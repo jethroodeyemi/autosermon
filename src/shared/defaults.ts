@@ -1,0 +1,407 @@
+/**
+ * Canonical defaults and factory helpers.
+ *
+ * Both processes construct domain objects from here so a slide created by the
+ * AI service in main is byte-identical in shape to one created by the editor.
+ */
+import type {
+  Background,
+  DisplayLayout,
+  Schedule,
+  Session,
+  Settings,
+  Slide,
+  TextStyle,
+  TextTemplate,
+  Theme
+} from './types'
+
+export const CANVAS = { width: 1920, height: 1080 } as const
+
+export const PRESET_BACKGROUNDS = [
+  'radial-gradient(ellipse at 30% 30%,#0b2a52,#020617 70%)',
+  'radial-gradient(ellipse at 30% 30%,#4a1020,#0a0204 70%)',
+  'radial-gradient(ellipse at 30% 30%,#0b3b2c,#02110c 70%)',
+  'radial-gradient(ellipse at 30% 30%,#3d2a08,#0d0902 70%)',
+  'radial-gradient(ellipse at 30% 30%,#2a2a2a,#050505 70%)'
+]
+
+export const SONG_GROUPS: Array<[string, string, string]> = [
+  ['Verse', '#3b82f6', 'V'],
+  ['Verse 1', '#3b82f6', '1'],
+  ['Verse 2', '#3b82f6', '2'],
+  ['Verse 3', '#3b82f6', '3'],
+  ['Verse 4', '#3b82f6', '4'],
+  ['Chorus', '#e0407a', 'C'],
+  ['Chorus 1', '#e0407a', 'Off'],
+  ['Chorus 2', '#e0407a', 'Off'],
+  ['Bridge', '#8b5cf6', 'B'],
+  ['Bridge 1', '#8b5cf6', 'Off'],
+  ['Pre-Chorus', '#d946ef', 'P'],
+  ['Tag', '#f97316', 'T'],
+  ['Intro', '#eab308', 'I'],
+  ['Ending', '#eab308', 'E'],
+  ['Outro', '#eab308', 'O'],
+  ['Interlude', '#22c55e', 'Off'],
+  ['Vamp', '#22c55e', 'Off'],
+  ['Turnaround', '#22c55e', 'Off']
+]
+
+export const defaultTextStyle = (over: Partial<TextStyle> = {}): TextStyle => ({
+  fontFamily: 'Geist',
+  fontSize: null,
+  fontWeight: 600,
+  italic: false,
+  underline: false,
+  strikethrough: false,
+  color: '#ffffff',
+  align: 'center',
+  verticalAlign: 'middle',
+  lineHeight: 1.2,
+  letterSpacing: 0,
+  textTransform: 'none',
+  list: 'none',
+  autofit: 'shrink',
+  padding: 4,
+  boxBackground: null,
+  boxOpacity: 72,
+  stroke: null,
+  shadow: null,
+  highlightColor: '#8b9cf5',
+  ...over
+})
+
+export const solidBg = (value = '#000000'): Background => ({ type: 'solid', value })
+export const gradientBg = (value: string): Background => ({ type: 'gradient', value })
+
+let counter = 0
+/** Deterministic-enough id: time + counter + entropy. Safe in both processes. */
+export const makeId = (): string =>
+  `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`
+
+export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
+  id: makeId(),
+  kind: 'text',
+  background: gradientBg(PRESET_BACKGROUNDS[0]),
+  transition: { kind: 'fade', duration: 220 },
+  layers: [
+    {
+      id: makeId(),
+      kind: 'text',
+      name: text.split('\n')[0]?.slice(0, 40) || 'Text',
+      rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text,
+      style: defaultTextStyle(),
+      highlights: [],
+      linkedKey: null
+    }
+  ],
+  ...over
+})
+
+export const blankSlide = (bgIndex = 0): Slide =>
+  textSlide('', { background: gradientBg(PRESET_BACKGROUNDS[bgIndex % PRESET_BACKGROUNDS.length]) })
+
+export const timerSlide = (over: Partial<Slide> = {}): Slide => ({
+  id: makeId(),
+  kind: 'timer',
+  title: 'Countdown',
+  background: gradientBg('linear-gradient(135deg,#0f2440 0%,#4a2a1e 45%,#8a5a2e 60%,#141a33 100%)'),
+  transition: { kind: 'fade', duration: 220 },
+  layers: [
+    {
+      id: makeId(),
+      kind: 'timer',
+      name: 'Timer',
+      rect: { x: 240, y: 340, w: CANVAS.width - 480, h: 400 },
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      format: 'ms',
+      showSessionName: false,
+      hideWhenInactive: false,
+      onEnd: 'zero',
+      onOverrun: 'color',
+      style: defaultTextStyle({ fontFamily: 'Geist Mono', fontSize: 220 })
+    }
+  ],
+  ...over
+})
+
+/* ------------------------------------------------------------ themes */
+
+export const builtInThemes = (): Theme[] => {
+  const now = Date.now()
+  const mk = (name: string, bg: Background, sample: string, style: Partial<TextStyle> = {}): Theme => ({
+    id: `theme-${name.toLowerCase().replace(/\s+/g, '-')}`,
+    name,
+    system: true,
+    active: true,
+    background: bg,
+    textStyle: defaultTextStyle(style),
+    layers: [],
+    sampleText: sample,
+    createdAt: now,
+    updatedAt: now
+  })
+  return [
+    mk('Gradient Colors', gradientBg(PRESET_BACKGROUNDS[1]), 'This is a line of text'),
+    mk('Colors', solidBg('#f59e0b'), 'Jesus Is Risen', { color: '#1a1a1a' }),
+    mk('Starter pack', solidBg('#111111'), 'This is line one'),
+    mk('Midnight', gradientBg(PRESET_BACKGROUNDS[0]), 'Peace be with you'),
+    mk('Forest', gradientBg(PRESET_BACKGROUNDS[2]), 'Be still and know')
+  ]
+}
+
+/* --------------------------------------------------------- templates */
+
+export const builtInTemplates = (): TextTemplate[] => {
+  const now = Date.now()
+  const mk = (
+    name: string,
+    initials: string,
+    color: string,
+    over: Partial<TextTemplate> = {}
+  ): TextTemplate => ({
+    id: `tpl-${name.toLowerCase().replace(/\s+/g, '-')}`,
+    name,
+    initials,
+    color,
+    processing: 'simple',
+    simpleSplit: 'paragraph',
+    everyN: 2,
+    regex: '^(Verse|Chorus|Bridge)\\s*\\d*',
+    javascript: '// return an array of slide strings\nexport default (text) => text.split(/\\n\\s*\\n/)',
+    aiPrompt:
+      'Split the text into presentation slides.\n- Use “highlights” for dates, times, place names, proper nouns, scripture references, and numbers — each phrase must appear exactly as in that slide’s body text.\n- Slide count is driven by length: long sources yield more slides; never merge unrelated paragraphs into one slide.',
+    aiProvider: 'cloud',
+    aiModel: '',
+    layouts: [1, 2],
+    scripture: { autoLoad: false, translation: 'KJV', verseNumbers: 'superscript' },
+    createdAt: now,
+    updatedAt: now,
+    ...over
+  })
+  return [
+    mk('Announcement', 'An', '#4f46e5'),
+    mk('Sermon Notes', 'Se', '#059669', { processing: 'ai' }),
+    mk('Prayer Points', 'Pr', '#2563eb', { simpleSplit: 'line' }),
+    mk('Reading Slides', 'Re', '#d97706', { simpleSplit: 'sentence' }),
+    mk('Lyrics Import', 'Ly', '#0891b2', { processing: 'regex' })
+  ]
+}
+
+/* ----------------------------------------------------------- layouts */
+
+export const defaultLayouts = (): DisplayLayout[] => {
+  const scriptureStyle = defaultTextStyle({ fontSize: null, autofit: 'shrink' })
+  const refStyle = defaultTextStyle({ color: '#f0a24b', fontSize: null, autofit: 'shrink' })
+  return [
+    {
+      id: 'layout-scripture',
+      name: 'Scripture',
+      target: 'scripture',
+      preset: 'full',
+      background: gradientBg(PRESET_BACKGROUNDS[4]),
+      regions: [
+        { kind: 'scripture', rect: { x: 6, y: 30, w: 88, h: 40 }, style: scriptureStyle, visible: true },
+        { kind: 'reference', rect: { x: 6, y: 72, w: 88, h: 11 }, style: refStyle, visible: true }
+      ],
+      showTranslationName: true,
+      showVerseNumber: true,
+      verseNumberStyle: 'superscript',
+      fadeOnChange: true,
+      showNoteType: false
+    },
+    {
+      id: 'layout-notes',
+      name: 'AI notes',
+      target: 'notes',
+      preset: 'lower',
+      background: solidBg('#000000'),
+      regions: [
+        {
+          kind: 'note',
+          rect: { x: 6, y: 72, w: 88, h: 18 },
+          style: defaultTextStyle({ fontSize: null, autofit: 'shrink', boxBackground: 'rgba(2,6,23,.72)' }),
+          visible: true
+        }
+      ],
+      showTranslationName: false,
+      showVerseNumber: false,
+      verseNumberStyle: 'hidden',
+      fadeOnChange: true,
+      showNoteType: false
+    }
+  ]
+}
+
+/* ---------------------------------------------------------- schedule */
+
+export const sampleSchedule = (): Schedule => {
+  const now = Date.now()
+  const mk = (name: string, start: string, mins: number, minister = ''): Session => ({
+    id: makeId(),
+    name,
+    start,
+    duration: mins * 60,
+    minister,
+    triggerItemId: null,
+    triggerSlideIndex: null,
+    triggered: false
+  })
+  return {
+    id: 'schedule-default',
+    name: 'Sunday morning',
+    sessions: [
+      mk('Opening Prayer', '10:30', 2),
+      mk('Worship & Praise', '10:32', 13, 'Worship team'),
+      mk('Call to Worship (Psalm 3)', '10:45', 3),
+      mk('Announcements', '10:48', 5),
+      mk('Sermon', '10:53', 35, 'Pastor'),
+      mk('Closing', '11:28', 5)
+    ],
+    createdAt: now,
+    updatedAt: now
+  }
+}
+
+/* ---------------------------------------------------------- settings */
+
+export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
+  toggleAutoTrigger: { key: 'A', enabled: true },
+  toggleTranscription: { key: 'Shift+T', enabled: true },
+  toggleRecording: { key: 'Shift+R', enabled: true },
+  clearOutput: { key: 'Shift+X', enabled: true },
+  stageGoNext: { key: 'Shift+N', enabled: true },
+  toggleStageTimer: { key: 'Shift+S', enabled: true },
+  quickTimer: { key: 'Shift+Space', enabled: true },
+  quickImport: { key: 'Shift+I', enabled: true },
+  slideSearch: { key: 'Mod+K', enabled: true },
+  openAssistant: { key: 'Shift+A', enabled: true },
+  nextSlide: { key: 'Space', enabled: true },
+  prevSlide: { key: 'Backspace', enabled: true },
+  blackout: { key: 'Shift+B', enabled: true },
+  openSettings: { key: 'Mod+,', enabled: true }
+}
+
+export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
+  version: 1,
+  account: {
+    email: null,
+    signedIn: false,
+    deviceName: 'This computer',
+    deviceId: makeId(),
+    plan: 'free'
+  },
+  transcription: {
+    mode: 'browser',
+    cloudProvider: 'autosermon',
+    localModel: 'whisper-base.en',
+    remoteUrl: '',
+    language: 'en',
+    microphoneId: 'default',
+    noiseReduction: false,
+    sampleRate: 48000,
+    keepHistory: true,
+    historyDays: 90,
+    silenceTimeout: 8,
+    punctuation: true
+  },
+  bible: {
+    defaultTranslation: 'KJV',
+    starred: ['KJV'],
+    searchMode: 'offline',
+    textFirst: true,
+    threshold: 80,
+    paraphrase: {
+      enabled: true,
+      mode: 'offline',
+      model: 'default',
+      strict: true,
+      threshold: 60,
+      minChunkWords: 6,
+      maxChunkWords: 0,
+      priorChunks: 3
+    },
+    aiNotes: {
+      enabled: false,
+      guidance:
+        'Capture concise, quotable notes as the sermon unfolds. Prefer the speaker’s own wording. One idea per note, at most 18 words. Skip filler, greetings and repetition.'
+    },
+    general: {
+      followNewDetections: false,
+      addDetectedToHistory: true,
+      addDetectedToChatOnGoLive: true,
+      followAlong: true,
+      followLiveInBibleTab: true,
+      openBibleOnGoLive: true,
+      goLiveOnEnter: true,
+      versePredictions: true,
+      hoverPreview: true,
+      directColor: '#22c55e',
+      paraphraseColor: '#f97316'
+    }
+  },
+  display: {
+    secondDisplay: false,
+    displayId: null,
+    web: { enabled: false, port: 9876 },
+    ndi: { enabled: false, resolution: '1080p', fps: 30 },
+    timer: { show: false, fontSize: 150 },
+    fadeScripture: true,
+    scriptureLayoutId: 'layout-scripture',
+    notesLayoutId: 'layout-notes'
+  },
+  songs: {
+    hotkeysEnabled: true,
+    onlyWhenLyricDeck: true,
+    groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
+  },
+  recovery: { retentionDays: 60 },
+  integrations: { testimonies: false, proPresenter: false, liveVerses: false },
+  recorder: {
+    cameraId: 'default',
+    videoAudioId: 'default',
+    audioId: 'default',
+    outputFolder: '',
+    naming: 'session-timestamp',
+    includeSessionName: true,
+    videoBitrate: 6_000_000,
+    audioOnlyEnabled: false
+  },
+  network: {
+    port: 9876,
+    autoStart: false,
+    remoteMedia: { enabled: false, pin: '' },
+    syncMode: 'off',
+    syncPeers: [],
+    api: { enabled: false, token: '' }
+  },
+  features: { slides: true, timer: true, bible: true, recorder: true },
+  midi: { deviceId: '', channel: 1, note: 60, velocity: 127 },
+  hotkeys: DEFAULT_HOTKEYS,
+  ai: {
+    defaultProvider: 'cloud',
+    defaultModel: '',
+    providers: {
+      cloud: { hasKey: false },
+      openai: { hasKey: false, defaultModel: 'gpt-4o-mini' },
+      anthropic: { hasKey: false, defaultModel: 'claude-sonnet-5' },
+      gemini: { hasKey: false, defaultModel: 'gemini-2.0-flash' },
+      groq: { hasKey: false, defaultModel: 'llama-3.3-70b-versatile' },
+      ollama: { hasKey: false, baseUrl: 'http://127.0.0.1:11434', defaultModel: 'llama3.1' }
+    },
+    assistantEnabled: true
+  },
+  version_channel: 'main',
+  diagnostics: { crash: true, usage: true },
+  panels: {},
+  ui: { theme: 'dark', thumbWidth: 260, view: 'grid', onboardingDone: false, tourDone: false },
+  ...over
+})

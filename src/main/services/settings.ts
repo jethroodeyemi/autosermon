@@ -1,0 +1,554 @@
+/**
+ * Settings and secret storage.
+ *
+ * `settings.json` is the single persisted blob for user preferences. It is
+ * always read back through a deep merge over `defaultSettings()` so a file
+ * written by an older build gains new keys instead of breaking the renderer.
+ * API keys never live in that file: they go into `secrets.json`, encrypted
+ * with the OS keychain via `safeStorage`, and only a boolean `hasKey` ever
+ * crosses IPC.
+ */
+import { dialog, safeStorage } from 'electron'
+import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { defaultSettings } from '../../shared/defaults'
+import type { SaveDialogResult } from '../../shared/ipc'
+import type { AiProviderId, Settings } from '../../shared/types'
+import type { AppPaths, ServiceContext, ServiceModule } from '../context'
+import { log } from '../log'
+
+/** Cross-service surface published as `ctx.services.secrets`. */
+export interface SecretsApi {
+  /** Decrypted key for a provider, or null when none is stored. */
+  get: (provider: AiProviderId) => string | null
+  set: (provider: AiProviderId, key: string) => Promise<void>
+  clear: (provider: AiProviderId) => Promise<void>
+  /** Providers that currently have a key on disk. */
+  list: () => AiProviderId[]
+}
+
+declare module '../context' {
+  interface Services {
+    secrets?: SecretsApi
+  }
+}
+
+/** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
+const SETTINGS_VERSION = 1
+const WRITE_DEBOUNCE_MS = 250
+
+const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
+
+interface SecretsFile {
+  version: number
+  /** false means the keys are stored as plain text because no keychain exists. */
+  encrypted: boolean
+  /** provider id -> base64 ciphertext (encrypted) or the raw key (plaintext). */
+  providers: Record<string, string>
+}
+
+export interface SettingsStore {
+  get: () => Settings
+  patch: (patch: unknown) => Promise<Settings>
+  replace: (next: unknown) => Promise<Settings>
+  reset: () => Promise<Settings>
+  onChange: (listener: (settings: Settings) => void) => () => void
+  secrets: SecretsApi
+  /** Force any debounced write to disk and wait for it. */
+  flush: () => Promise<void>
+}
+
+/* ------------------------------------------------------------------ state */
+
+let paths: AppPaths | null = null
+let secretsPath = ''
+let current: Settings = defaultSettings()
+let secrets: SecretsFile = { version: 1, encrypted: false, providers: {} }
+let store: SettingsStore | null = null
+let ctxRef: ServiceContext | null = null
+let warnedPlaintext = false
+
+const listeners = new Set<(settings: Settings) => void>()
+let writeTimer: NodeJS.Timeout | null = null
+let writeChain: Promise<void> = Promise.resolve()
+
+/* ----------------------------------------------------------- primitives */
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isMissing = (err: unknown): boolean =>
+  (err as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
+
+/** Merge `patch` into `base`. Objects recurse; arrays and scalars replace. */
+function deepMerge<T>(base: T, patch: unknown): T {
+  if (!isRecord(patch)) return base
+  if (!isRecord(base)) return patch as T
+  const out: Record<string, unknown> = { ...(base as Record<string, unknown>) }
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue
+    const existing = out[key]
+    if (isRecord(value) && isRecord(existing)) out[key] = deepMerge(existing, value)
+    else if (Array.isArray(value)) out[key] = value.slice()
+    else out[key] = value
+  }
+  return out as T
+}
+
+async function writeJsonAtomic(file: string, data: unknown): Promise<void> {
+  const tmp = `${file}.tmp`
+  const text = `${JSON.stringify(data, null, 2)}\n`
+  try {
+    await writeFile(tmp, text, 'utf8')
+    await rename(tmp, file)
+  } catch (err) {
+    await unlink(tmp).catch(() => undefined)
+    throw err
+  }
+}
+
+/* ---------------------------------------------------------- migrations */
+
+type Migration = (data: Record<string, unknown>) => Record<string, unknown>
+
+/**
+ * Keyed by the version being migrated *from*. Version 0 covers every file
+ * written before `version` existed.
+ */
+const migrations: Record<number, Migration> = {
+  0: (data) => {
+    // Pre-1.0 builds kept provider API keys inline in settings.json. Strip
+    // them here; `loadSecrets` has already harvested them into the keychain.
+    const ai = isRecord(data.ai) ? data.ai : null
+    const providers = ai && isRecord(ai.providers) ? ai.providers : null
+    if (providers) {
+      for (const config of Object.values(providers)) {
+        if (!isRecord(config)) continue
+        if (typeof config.apiKey === 'string') {
+          config.hasKey = config.apiKey.length > 0
+          delete config.apiKey
+        }
+      }
+    }
+    return data
+  }
+}
+
+/** Pull any plaintext keys out of a legacy settings blob. */
+function harvestLegacyKeys(data: Record<string, unknown>): Array<[AiProviderId, string]> {
+  const found: Array<[AiProviderId, string]> = []
+  const ai = isRecord(data.ai) ? data.ai : null
+  const providers = ai && isRecord(ai.providers) ? ai.providers : null
+  if (!providers) return found
+  for (const [name, config] of Object.entries(providers)) {
+    if (!isRecord(config)) continue
+    const key = config.apiKey
+    if (typeof key === 'string' && key.trim() && isProvider(name)) found.push([name, key.trim()])
+  }
+  return found
+}
+
+function migrate(raw: Record<string, unknown>): Record<string, unknown> {
+  let data = raw
+  let version = typeof data.version === 'number' && Number.isFinite(data.version) ? data.version : 0
+  while (version < SETTINGS_VERSION) {
+    const step = migrations[version]
+    if (!step) break
+    try {
+      data = step(data)
+    } catch (err) {
+      log.error(`settings: migration ${version} -> ${version + 1} failed`, err)
+      break
+    }
+    version += 1
+  }
+  data.version = SETTINGS_VERSION
+  return data
+}
+
+function isProvider(value: string): value is AiProviderId {
+  return (PROVIDERS as string[]).includes(value)
+}
+
+/* -------------------------------------------------------------- secrets */
+
+function encode(value: string, encrypted: boolean): string {
+  // Plaintext keys are stored verbatim: obfuscating them would imply a
+  // protection that does not exist, and the warning already says so.
+  if (!encrypted) return value
+  return safeStorage.encryptString(value).toString('base64')
+}
+
+function decode(value: string, encrypted: boolean): string | null {
+  if (!encrypted) return value
+  try {
+    if (!safeStorage.isEncryptionAvailable()) {
+      log.warn('settings: an encrypted key exists but the OS keychain is unavailable')
+      return null
+    }
+    return safeStorage.decryptString(Buffer.from(value, 'base64'))
+  } catch (err) {
+    log.error('settings: could not decrypt a stored secret', err)
+    return null
+  }
+}
+
+function warnPlaintextOnce(): void {
+  if (warnedPlaintext) return
+  warnedPlaintext = true
+  log.warn('settings: OS encryption unavailable — API keys are stored unencrypted')
+  ctxRef?.toast('warn', 'This system has no secure keychain, so AI keys are stored unencrypted.')
+}
+
+/** Re-encode every stored value when the encryption mode changes. */
+function alignEncryptionMode(): boolean {
+  const available = safeStorage.isEncryptionAvailable()
+  if (!available) warnPlaintextOnce()
+  if (available === secrets.encrypted) return available
+
+  const migrated: Record<string, string> = {}
+  for (const [name, value] of Object.entries(secrets.providers)) {
+    const plain = decode(value, secrets.encrypted)
+    if (plain === null) continue
+    migrated[name] = encode(plain, available)
+  }
+  secrets = { version: 1, encrypted: available, providers: migrated }
+  log.info(`settings: secrets re-encoded (encrypted=${available})`)
+  return available
+}
+
+async function persistSecrets(): Promise<void> {
+  try {
+    await writeJsonAtomic(secretsPath, secrets)
+  } catch (err) {
+    log.error('settings: could not write secrets.json', err)
+    ctxRef?.toast('error', 'Could not save the API key to disk.')
+    throw new Error('Could not save the API key to disk.')
+  }
+}
+
+async function loadSecrets(file: string): Promise<SecretsFile> {
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
+    if (isRecord(parsed)) {
+      // `values` was the field name used by the first 2.0 betas.
+      const bag = isRecord(parsed.providers)
+        ? parsed.providers
+        : isRecord(parsed.values)
+          ? parsed.values
+          : null
+      if (bag) {
+        const providers: Record<string, string> = {}
+        for (const [name, value] of Object.entries(bag)) {
+          if (typeof value === 'string' && value.length > 0) providers[name] = value
+        }
+        return { version: 1, encrypted: parsed.encrypted === true, providers }
+      }
+    }
+  } catch (err) {
+    if (!isMissing(err)) log.warn('settings: secrets.json is unreadable, starting empty', err)
+  }
+  return { version: 1, encrypted: false, providers: {} }
+}
+
+const secretsApi: SecretsApi = {
+  get(provider) {
+    const stored = secrets.providers[provider]
+    if (!stored) return null
+    const value = decode(stored, secrets.encrypted)
+    return value && value.length > 0 ? value : null
+  },
+  async set(provider, key) {
+    const trimmed = typeof key === 'string' ? key.trim() : ''
+    if (!trimmed) {
+      await secretsApi.clear(provider)
+      return
+    }
+    const encrypted = alignEncryptionMode()
+    secrets.providers[provider] = encode(trimmed, encrypted)
+    await persistSecrets()
+    await applyPatch({ ai: { providers: { [provider]: { hasKey: true } } } })
+    log.info(`settings: stored an API key for "${provider}"`)
+  },
+  async clear(provider) {
+    if (!(provider in secrets.providers)) {
+      await applyPatch({ ai: { providers: { [provider]: { hasKey: false } } } })
+      return
+    }
+    delete secrets.providers[provider]
+    await persistSecrets()
+    await applyPatch({ ai: { providers: { [provider]: { hasKey: false } } } })
+    log.info(`settings: cleared the API key for "${provider}"`)
+  },
+  list() {
+    return PROVIDERS.filter((provider) => Boolean(secrets.providers[provider]))
+  }
+}
+
+/* --------------------------------------------------------- persistence */
+
+function saveNow(): Promise<void> {
+  const file = paths?.settingsFile
+  if (!file) return writeChain
+  const snapshot = current
+  writeChain = writeChain
+    .then(() => writeJsonAtomic(file, snapshot))
+    .catch((err) => {
+      log.error('settings: could not write settings.json', err)
+      ctxRef?.toast('error', 'Could not save settings to disk.')
+    })
+  return writeChain
+}
+
+function scheduleSave(): void {
+  if (writeTimer) clearTimeout(writeTimer)
+  writeTimer = setTimeout(() => {
+    writeTimer = null
+    void saveNow()
+  }, WRITE_DEBOUNCE_MS)
+  writeTimer.unref?.()
+}
+
+async function flush(): Promise<void> {
+  if (writeTimer) {
+    clearTimeout(writeTimer)
+    writeTimer = null
+    await saveNow()
+  }
+  await writeChain
+}
+
+function notify(): void {
+  for (const listener of listeners) {
+    try {
+      listener(current)
+    } catch (err) {
+      log.error('settings: a change listener threw', err)
+    }
+  }
+}
+
+/** `hasKey` is derived from the secret store — never trusted from a patch. */
+function syncHasKey(settings: Settings): Settings {
+  // Rebuild rather than mutate: deepMerge shares untouched branches with the
+  // previous snapshot, and a pending disk write must not change underneath us.
+  const providers = {} as Settings['ai']['providers']
+  for (const provider of PROVIDERS) {
+    const config = settings.ai.providers[provider] ?? { hasKey: false }
+    providers[provider] = { ...config, hasKey: Boolean(secrets.providers[provider]) }
+  }
+  return { ...settings, ai: { ...settings.ai, providers } }
+}
+
+async function applyPatch(patch: unknown): Promise<Settings> {
+  const next = deepMerge(current, patch)
+  next.version = SETTINGS_VERSION
+  current = syncHasKey(next)
+  scheduleSave()
+  notify()
+  return current
+}
+
+async function replaceAll(next: unknown): Promise<Settings> {
+  const deviceId = current.account.deviceId
+  const merged = deepMerge(defaultSettings(), next)
+  merged.version = SETTINGS_VERSION
+  if (!merged.account.deviceId) merged.account.deviceId = deviceId
+  current = syncHasKey(merged)
+  scheduleSave()
+  notify()
+  return current
+}
+
+/* ------------------------------------------------------------- bootstrap */
+
+/**
+ * Load settings + secrets from disk. Called once from `src/main/index.ts`
+ * before any service registers, because `ctx.settings()` must already work.
+ */
+export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
+  paths = appPaths
+  secretsPath = join(appPaths.root, 'secrets.json')
+  secrets = await loadSecrets(secretsPath)
+
+  let stored: Record<string, unknown> | null = null
+  try {
+    const parsed: unknown = JSON.parse(await readFile(appPaths.settingsFile, 'utf8'))
+    if (isRecord(parsed)) stored = parsed
+    else log.warn('settings: settings.json is not an object, using defaults')
+  } catch (err) {
+    if (isMissing(err)) log.info('settings: no settings.json yet, writing defaults')
+    else log.error('settings: settings.json is unreadable, falling back to defaults', err)
+  }
+
+  if (stored) {
+    // Rescue plaintext keys from pre-1.0 files before the migration deletes them.
+    const legacy = harvestLegacyKeys(stored)
+    if (legacy.length > 0) {
+      const encrypted = alignEncryptionMode()
+      for (const [provider, key] of legacy) secrets.providers[provider] = encode(key, encrypted)
+      await persistSecrets().catch((err) => log.error('settings: legacy key rescue failed', err))
+      log.info(`settings: moved ${legacy.length} legacy API key(s) into secure storage`)
+    }
+    current = syncHasKey(deepMerge(defaultSettings(), migrate(stored)))
+  } else {
+    current = syncHasKey(defaultSettings())
+  }
+
+  // The E2E harness drives the app itself, so the first-run overlays would
+  // only ever sit in front of what a spec is trying to click. Specs that want
+  // them set the flag to 0 and get a genuine first run.
+  if (process.env.AUTOSERMON_SKIP_ONBOARDING === '1') {
+    current = { ...current, ui: { ...current.ui, onboardingDone: true, tourDone: true } }
+  }
+
+  // Write immediately so a first run leaves a complete file behind.
+  await saveNow()
+
+  store = {
+    get: () => current,
+    patch: applyPatch,
+    replace: replaceAll,
+    reset: async () => {
+      const deviceId = current.account.deviceId
+      const fresh = defaultSettings()
+      fresh.account.deviceId = deviceId
+      current = syncHasKey(fresh)
+      scheduleSave()
+      notify()
+      log.info('settings: reset to defaults')
+      return current
+    },
+    onChange: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    secrets: secretsApi,
+    flush
+  }
+  return store
+}
+
+/* ---------------------------------------------------------- import/export */
+
+function looksLikeSettings(value: unknown): value is Record<string, unknown> {
+  return (
+    isRecord(value) &&
+    isRecord(value.ui) &&
+    isRecord(value.display) &&
+    isRecord(value.bible) &&
+    isRecord(value.transcription)
+  )
+}
+
+function exportPayload(): Record<string, unknown> {
+  // Deliberately excludes secrets.json — an exported file is safe to email.
+  return {
+    app: 'AutoSermon',
+    kind: 'settings',
+    format: SETTINGS_VERSION,
+    exportedAt: Date.now(),
+    settings: current
+  }
+}
+
+async function exportSettings(ctx: ServiceContext): Promise<SaveDialogResult> {
+  const stamp = new Date().toISOString().slice(0, 10)
+  const options = {
+    title: 'Export settings',
+    defaultPath: `autosermon-settings-${stamp}.json`,
+    filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+  }
+  const win = ctx.mainWindow()
+  const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+  if (result.canceled || !result.filePath) return { canceled: true, path: null }
+
+  try {
+    await writeJsonAtomic(result.filePath, exportPayload())
+    ctx.toast('success', 'Settings exported.')
+    return { canceled: false, path: result.filePath }
+  } catch (err) {
+    log.error('settings: export failed', err)
+    ctx.toast('error', 'Could not write the settings file.')
+    return { canceled: true, path: null }
+  }
+}
+
+async function importSettings(ctx: ServiceContext): Promise<{ ok: boolean; error?: string }> {
+  const options = {
+    title: 'Import settings',
+    properties: ['openFile' as const],
+    filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+  }
+  const win = ctx.mainWindow()
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  const file = result.filePaths[0]
+  if (result.canceled || !file) return { ok: false, error: 'Cancelled' }
+
+  try {
+    const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
+    const candidate = isRecord(parsed) && looksLikeSettings(parsed.settings) ? parsed.settings : parsed
+    if (!looksLikeSettings(candidate)) {
+      const error = 'That file does not look like an AutoSermon settings export.'
+      ctx.toast('error', error)
+      return { ok: false, error }
+    }
+    await replaceAll(migrate({ ...candidate }))
+    await flush()
+    ctx.toast('success', 'Settings imported.')
+    log.info(`settings: imported from ${file}`)
+    return { ok: true }
+  } catch (err) {
+    const error = err instanceof Error ? err.message : String(err)
+    log.error('settings: import failed', err)
+    ctx.toast('error', 'Could not read that settings file.')
+    return { ok: false, error }
+  }
+}
+
+/* --------------------------------------------------------------- module */
+
+const mod: ServiceModule = {
+  name: 'settings',
+
+  register(ctx) {
+    if (!store) {
+      throw new Error('settings: initSettings() must run before the service registers')
+    }
+    const active = store
+    ctxRef = ctx
+    ctx.services.secrets = secretsApi
+
+    ctx.handle('settings:get', async () => current)
+
+    ctx.handle('settings:patch', async (patch) => applyPatch(patch))
+
+    ctx.handle('settings:reset', async () => {
+      const next = await active.reset()
+      ctx.toast('success', 'Settings restored to defaults.')
+      return next
+    })
+
+    ctx.handle('settings:setSecret', async (provider, key) => {
+      if (!isProvider(provider)) throw new Error(`Unknown AI provider "${String(provider)}"`)
+      await secretsApi.set(provider, key)
+    })
+
+    ctx.handle('settings:clearSecret', async (provider) => {
+      if (!isProvider(provider)) throw new Error(`Unknown AI provider "${String(provider)}"`)
+      await secretsApi.clear(provider)
+    })
+
+    ctx.handle('settings:export', async () => exportSettings(ctx))
+
+    ctx.handle('settings:import', async () => importSettings(ctx))
+  },
+
+  async dispose() {
+    await flush()
+  }
+}
+
+export default mod

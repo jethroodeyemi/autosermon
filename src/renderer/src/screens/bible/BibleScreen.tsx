@@ -1,0 +1,152 @@
+/**
+ * The Bible workspace: detected verses on the left, the chat / chapter browser
+ * in the middle, and the shared program + live transcript rail on the right.
+ */
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import type { BibleTranslation } from '@shared/types'
+import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { Button, Tabs, cx } from '@/components/ui'
+import { useStore, type VerseTab } from '@/store'
+import { ProgramPanel } from '@/screens/service/ProgramPanel'
+import { TranscriptPanel } from '@/screens/service/TranscriptPanel'
+import { ChapterTab } from './ChapterTab'
+import { ChatTab } from './ChatTab'
+import { DetectedPanel } from './DetectedPanel'
+import { TranslationPicker } from './TranslationPicker'
+import s from './bible.module.css'
+
+const PANELS: PanelSpec[] = [
+  { id: 'detected', defaultSize: 300, minSize: 240, maxSize: 460 },
+  { id: 'centre', flex: true },
+  { id: 'rail', defaultSize: 360, minSize: 300, maxSize: 560 }
+]
+
+const PANEL_IDS = PANELS.map((p) => p.id)
+
+const TABS: Array<{ value: VerseTab; label: string; title: string }> = [
+  { value: 'chat', label: 'Chat', title: 'Search history and phrase search' },
+  { value: 'bible', label: 'Bible', title: 'Chapter browser' }
+]
+
+export const BibleScreen: React.FC = () => {
+  const verseTab = useStore((st) => st.verseTab)
+  const setVerseTab = useStore((st) => st.setVerseTab)
+  const translation = useStore((st) => st.translation)
+  const setTranslation = useStore((st) => st.setTranslation)
+  const updateHistory = useStore((st) => st.updateHistory)
+  const setUpdateHistory = useStore((st) => st.setUpdateHistory)
+  const starred = useStore((st) => st.settings?.bible.starred ?? [])
+  const panels = useStore((st) => st.settings?.panels)
+  const savePanelSizes = useStore((st) => st.savePanelSizes)
+  const translationsModal = useStore((st) => st.translationsModal)
+
+  const [translations, setTranslations] = useState<BibleTranslation[]>([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  const { initialSizes, onSizes } = useLocalPanelSizes('bible', panels, savePanelSizes, PANEL_IDS)
+
+  /** Installed translations are a screen-local read, so they come from IPC. */
+  const reload = useCallback(() => {
+    setLoading(true)
+    window.autosermon['bible:translations']()
+      .then((list) => {
+        setTranslations(list)
+        setError(null)
+      })
+      .catch((err: unknown) => {
+        setTranslations([])
+        setError(err instanceof Error ? err.message : String(err))
+      })
+      .finally(() => setLoading(false))
+  }, [])
+
+  useEffect(() => reload(), [reload])
+
+  // The translations modal is where installs happen; refresh once it closes.
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !translationsModal) reload()
+    wasOpen.current = translationsModal
+  }, [translationsModal, reload])
+
+  const quick = starred.filter((id) => id !== translation).slice(0, 5)
+
+  return (
+    <PanelGroup
+      id="bible"
+      className={s.screen}
+      panels={PANELS}
+      initialSizes={initialSizes}
+      onSizes={onSizes}
+    >
+      <DetectedPanel />
+
+      <section className={s.centre}>
+        <div className={s.tabRow}>
+          <Tabs<VerseTab> value={verseTab} options={TABS} onChange={setVerseTab} height={52} />
+          <span style={{ flex: 1 }} />
+
+          <div className={s.quickWrap}>
+            {quick.map((id) => (
+              <button
+                key={id}
+                type="button"
+                className={s.quickTrans}
+                title={`Switch to ${id}`}
+                onClick={() => void setTranslation(id)}
+              >
+                {id}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className={cx(s.transBtn, pickerOpen && s.transBtnOn)}
+            title="Change Bible translation"
+            aria-expanded={pickerOpen}
+            onClick={() => setPickerOpen((o) => !o)}
+          >
+            {translation} <span className={s.caret}>▾</span>
+          </button>
+
+          <label className={s.checkLabel} title="Add searched verses to history" style={{ marginLeft: 8 }}>
+            <input type="checkbox" checked={updateHistory} onChange={(e) => setUpdateHistory(e.target.checked)} />
+            Update history
+          </label>
+
+          <TranslationPicker
+            open={pickerOpen}
+            onClose={() => setPickerOpen(false)}
+            translations={translations}
+            loading={loading}
+            error={error}
+            onReload={reload}
+          />
+        </div>
+
+        {error && !loading && (
+          <div className={s.screenError}>
+            <span style={{ flex: 1 }}>Could not read your installed translations. {error}</span>
+            <Button size="xs" title="Try again" onClick={reload}>
+              Retry
+            </Button>
+          </div>
+        )}
+
+        {verseTab === 'chat' ? (
+          <ChatTab translations={translations} />
+        ) : (
+          <ChapterTab translations={translations} loading={loading} />
+        )}
+      </section>
+
+      <aside className={s.rail}>
+        <ProgramPanel />
+        <TranscriptPanel />
+      </aside>
+    </PanelGroup>
+  )
+}

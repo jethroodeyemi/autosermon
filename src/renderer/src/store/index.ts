@@ -1,0 +1,1083 @@
+/**
+ * Application store.
+ *
+ * One Zustand store, organised into slices by domain. Screens read narrow
+ * selectors; all mutation goes through the actions here so IPC round-trips and
+ * optimistic UI stay in one place.
+ */
+import { create } from 'zustand'
+import { subscribeWithSelector } from 'zustand/middleware'
+import { signedOutAccount, type AccountState } from '@shared/entitlements'
+import type {
+  AiNote,
+  AiProviderInfo,
+  Detection,
+  DisplayInfo,
+  DisplayLayout,
+  Folder,
+  Id,
+  MainEvent,
+  MediaAsset,
+  Playlist,
+  ProgramContent,
+  ProgramState,
+  RecorderStatus,
+  UpdateStatus,
+  Schedule,
+  SearchResult,
+  ServiceItem,
+  Settings,
+  Slide,
+  TextTemplate,
+  Theme,
+  TimerState,
+  TranscriptLine,
+  TranscriptionStatus,
+  Verse
+} from '@shared/types'
+import type { DeepPartial, ServerStatus } from '@shared/ipc'
+import { newId } from '@/lib/id'
+
+const api = (): Window['autosermon'] => window.autosermon
+
+export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
+export type LeftTab = 'playlist' | 'library' | 'notes'
+export type VerseTab = 'chat' | 'bible'
+export type DetFilter = 'All' | 'Verses' | 'AI Notes' | 'Starred'
+
+export interface ChatEntry {
+  id: Id
+  query: string
+  results: SearchResult[]
+  at: number
+  error?: string
+  loading?: boolean
+}
+
+export interface AssistantMessage {
+  id: Id
+  role: 'user' | 'assistant'
+  text: string
+  pending?: boolean
+  /** Actions the assistant performed, surfaced as chips under the reply. */
+  actions?: Array<{ name: string; summary: string }>
+}
+
+export interface AppState {
+  /* ---------------------------------------------------------- boot */
+  ready: boolean
+  bootError: string | null
+
+  /* ------------------------------------------------------ settings */
+  settings: Settings | null
+
+  /* ------------------------------------------------------- library */
+  items: ServiceItem[]
+  playlists: Playlist[]
+  folders: Folder[]
+  themes: Theme[]
+  templates: TextTemplate[]
+  schedules: Schedule[]
+  layouts: DisplayLayout[]
+  media: MediaAsset[]
+  deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
+
+  /* ----------------------------------------------- navigation / ui */
+  screen: Screen
+  leftTab: LeftTab
+  verseTab: VerseTab
+  settingsPage: string
+  settingsTab: string | null
+  activePlaylistId: Id | null
+  activeItemId: Id | null
+  selectedSlideIndex: number
+  view: 'grid' | 'list'
+  thumbWidth: number
+  slideFilter: string
+
+  /* -------------------------------------------------------- output */
+  program: ProgramState
+  displays: DisplayInfo[]
+  /** `${itemId}:${slideIndex}` of whatever is live, for the red outline. */
+  liveKey: string | null
+
+  /* -------------------------------------------------- transcription */
+  transcription: TranscriptionStatus
+  transcript: TranscriptLine[]
+  detections: Detection[]
+  aiNotes: AiNote[]
+  detFilter: DetFilter
+  autoLive: boolean
+  transcriptQuery: string
+  autoScroll: boolean
+
+  /* ------------------------------------------------------- scripture */
+  translation: string
+  chatEntries: ChatEntry[]
+  bibleRef: string
+  chapterVerses: Verse[]
+  currentVerseIndex: number
+  selectedChatVerse: string | null
+  bibleSearchEnabled: boolean
+  bibleSearchLocal: boolean
+  updateHistory: boolean
+
+  /* ----------------------------------------------------------- timer */
+  timer: TimerState
+  schedule: Schedule | null
+
+  /* -------------------------------------------------------- recorder */
+  recorder: RecorderStatus
+
+  /* --------------------------------------------------------- account */
+  account: AccountState
+
+  /* --------------------------------------------------------- updates */
+  update: UpdateStatus
+  /** Version the operator dismissed, so the banner stays gone until the next one. */
+  updateDismissed: string | null
+
+  /* --------------------------------------------------------- overlays */
+  searchOpen: boolean
+  editorOpen: boolean
+  editorItemId: Id | null
+  editorThemeId: Id | null
+  layoutOpen: boolean
+  assistantOpen: boolean
+  mediaModal: null | 'media' | 'image' | 'video'
+  translationsModal: boolean
+  quickImportOpen: boolean
+  transcriptHistoryOpen: boolean
+  compareOpen: { ref: string } | null
+  shortcutsOpen: boolean
+  onboardingOpen: boolean
+  tourOpen: boolean
+
+  /* -------------------------------------------------------- assistant */
+  assistantMessages: AssistantMessage[]
+  assistantBusy: boolean
+  assistantConversationId: string
+
+  /* --------------------------------------------------------- network */
+  server: ServerStatus
+  aiProviders: AiProviderInfo[]
+}
+
+export interface AppActions {
+  boot: () => Promise<void>
+  handleEvent: (e: MainEvent) => void
+  dismissUpdate: () => void
+  refreshAccount: () => Promise<void>
+
+  /* settings */
+  patchSettings: (patch: DeepPartial<Settings>) => Promise<void>
+  savePanelSizes: (groupId: string, sizes: number[]) => void
+
+  /* navigation */
+  setScreen: (screen: Screen) => void
+  setLeftTab: (tab: LeftTab) => void
+  setVerseTab: (tab: VerseTab) => void
+  setSettingsPage: (page: string, tab?: string | null) => void
+  setActiveItem: (id: Id | null) => void
+  setActivePlaylist: (id: Id | null) => void
+  selectSlide: (index: number) => void
+  setView: (v: 'grid' | 'list') => void
+  setThumbWidth: (w: number) => void
+  setSlideFilter: (q: string) => void
+
+  /* library */
+  refreshLibrary: () => Promise<void>
+  saveItem: (item: ServiceItem) => Promise<void>
+  updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<void>
+  deleteItem: (id: Id) => Promise<void>
+  duplicateItem: (id: Id) => Promise<void>
+  createItem: (partial?: Partial<ServiceItem>) => Promise<ServiceItem>
+  addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
+  updateSlide: (itemId: Id, index: number, mutate: (s: Slide) => Slide) => Promise<void>
+  removeSlide: (itemId: Id, index: number) => Promise<void>
+  moveSlide: (itemId: Id, from: number, to: number) => Promise<void>
+  savePlaylist: (p: Playlist) => Promise<void>
+  deletePlaylist: (id: Id) => Promise<void>
+  createPlaylist: (name: string) => Promise<Playlist>
+  saveTheme: (t: Theme) => Promise<void>
+  deleteTheme: (id: Id) => Promise<void>
+  applyTheme: (itemId: Id, themeId: Id) => Promise<void>
+  saveTemplate: (t: TextTemplate) => Promise<void>
+  deleteTemplate: (id: Id) => Promise<void>
+  saveLayout: (l: DisplayLayout) => Promise<void>
+  saveSchedule: (s: Schedule) => Promise<void>
+
+  /* output */
+  goLive: (content: ProgramContent, key?: string | null) => Promise<void>
+  goLiveSlide: (itemId: Id, index: number) => Promise<void>
+  clearLive: () => Promise<void>
+  setAudience: (live: boolean) => Promise<void>
+  nextSlide: () => Promise<void>
+  prevSlide: () => Promise<void>
+  setDisplay: (id: number | null) => Promise<void>
+
+  /* transcription */
+  toggleTranscription: () => Promise<void>
+  newTranscriptSession: () => Promise<void>
+  setDetFilter: (f: DetFilter) => void
+  setAutoLive: (on: boolean) => void
+  starDetection: (id: Id) => void
+  setTranscriptQuery: (q: string) => void
+  setAutoScroll: (on: boolean) => void
+
+  /* scripture */
+  setTranslation: (t: string) => Promise<void>
+  runSearch: (query: string) => Promise<void>
+  loadChapter: (ref: string) => Promise<void>
+  setBibleRef: (r: string) => void
+  setCurrentVerse: (i: number) => void
+  setBibleSearchEnabled: (on: boolean) => void
+  setBibleSearchLocal: (local: boolean) => void
+  setUpdateHistory: (on: boolean) => void
+  clearHistory: () => void
+
+  /* timer */
+  refreshTimer: () => Promise<void>
+
+  /* overlays */
+  setOverlay: (patch: Partial<Pick<AppState,
+    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'assistantOpen' | 'mediaModal'
+    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen'
+    | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'>>) => void
+  closeOverlays: () => void
+  openEditor: (itemId?: Id, slideIndex?: number) => void
+  openThemeEditor: (themeId: Id) => void
+
+  /* assistant */
+  sendAssistant: (prompt: string) => Promise<void>
+  clearAssistant: () => void
+
+  /* infra */
+  refreshServer: () => Promise<void>
+  refreshProviders: () => Promise<void>
+}
+
+export type Store = AppState & AppActions
+
+const emptyProgram: ProgramState = {
+  content: null,
+  live: false,
+  displayId: null,
+  blackout: false,
+  showTimer: false,
+  transition: { kind: 'fade', duration: 220 }
+}
+
+const emptyTimer: TimerState = {
+  mode: 'countdown',
+  running: false,
+  remaining: 300,
+  duration: 300,
+  targetTime: '11:00',
+  hidden: false,
+  currentSessionId: null,
+  autoPlay: false,
+  allowOverrun: false,
+  useDurations: false,
+  triggerOnce: true,
+  overrunPolicy: 'none'
+}
+
+const emptyRecorder: RecorderStatus = {
+  video: { state: 'idle', elapsed: 0, file: null },
+  audio: { state: 'idle', elapsed: 0, file: null },
+  diskFree: 0,
+  diskTotal: 0
+}
+
+const emptyServer: ServerStatus = {
+  running: false,
+  port: 9876,
+  url: null,
+  displayUrl: null,
+  remoteUrl: null,
+  apiUrl: null,
+  addresses: []
+}
+
+export const useStore = create<Store>()(
+  subscribeWithSelector((set, get) => ({
+    /* ------------------------------------------------------- state */
+    ready: false,
+    bootError: null,
+    settings: null,
+
+    items: [],
+    playlists: [],
+    folders: [],
+    themes: [],
+    templates: [],
+    schedules: [],
+    layouts: [],
+    media: [],
+    deleted: [],
+
+    screen: 'service',
+    leftTab: 'playlist',
+    verseTab: 'bible',
+    settingsPage: 'account',
+    settingsTab: null,
+    activePlaylistId: null,
+    activeItemId: null,
+    selectedSlideIndex: 0,
+    view: 'grid',
+    thumbWidth: 260,
+    slideFilter: '',
+
+    program: emptyProgram,
+    displays: [],
+    liveKey: null,
+
+    transcription: { state: 'idle', mode: 'browser', elapsed: 0, level: 0 },
+    transcript: [],
+    detections: [],
+    aiNotes: [],
+    detFilter: 'All',
+    autoLive: false,
+    transcriptQuery: '',
+    autoScroll: true,
+
+    translation: 'KJV',
+    chatEntries: [],
+    bibleRef: 'John 3',
+    chapterVerses: [],
+    currentVerseIndex: 0,
+    selectedChatVerse: null,
+    bibleSearchEnabled: true,
+    bibleSearchLocal: true,
+    updateHistory: true,
+
+    timer: emptyTimer,
+    schedule: null,
+
+    recorder: emptyRecorder,
+
+    account: signedOutAccount(),
+
+    update: { state: 'idle' },
+    updateDismissed: null,
+
+    searchOpen: false,
+    editorOpen: false,
+    editorItemId: null,
+    editorThemeId: null,
+    layoutOpen: false,
+    assistantOpen: false,
+    mediaModal: null,
+    translationsModal: false,
+    quickImportOpen: false,
+    transcriptHistoryOpen: false,
+    compareOpen: null,
+    shortcutsOpen: false,
+    onboardingOpen: false,
+    tourOpen: false,
+
+    assistantMessages: [],
+    assistantBusy: false,
+    assistantConversationId: newId(),
+
+    server: emptyServer,
+    aiProviders: [],
+
+    /* ------------------------------------------------------ actions */
+
+    async boot() {
+      try {
+        const [settings, snapshot, displays, program, timer, server, account] = await Promise.all([
+          api()['settings:get'](),
+          api()['library:snapshot'](),
+          api()['program:displays'](),
+          api()['program:state'](),
+          api()['timer:state'](),
+          api()['server:status'](),
+          api()['account:state']()
+        ])
+        const firstPlaylist = snapshot.playlists[0] ?? null
+        const firstItemId = firstPlaylist?.itemIds[0] ?? snapshot.items[0]?.id ?? null
+        set({
+          settings,
+          items: snapshot.items,
+          playlists: snapshot.playlists,
+          folders: snapshot.folders,
+          themes: snapshot.themes,
+          templates: snapshot.templates,
+          schedules: snapshot.schedules,
+          layouts: snapshot.layouts,
+          media: snapshot.media,
+          deleted: snapshot.deleted,
+          displays,
+          program,
+          timer,
+          server,
+          account,
+          schedule: snapshot.schedules[0] ?? null,
+          activePlaylistId: firstPlaylist?.id ?? null,
+          activeItemId: firstItemId,
+          translation: settings.bible.defaultTranslation,
+          thumbWidth: settings.ui.thumbWidth,
+          view: settings.ui.view,
+          bibleSearchLocal: settings.bible.searchMode === 'offline',
+          transcription: { state: 'idle', mode: settings.transcription.mode, elapsed: 0, level: 0 },
+          ready: true
+        })
+        await get().loadChapter(get().bibleRef)
+        void get().refreshProviders()
+      } catch (err) {
+        set({ bootError: err instanceof Error ? err.message : String(err), ready: true })
+      }
+    },
+
+    handleEvent(e) {
+      switch (e.type) {
+        case 'transcription:status':
+          set({ transcription: e.status })
+          break
+        case 'transcription:line':
+          set((st) => {
+            const idx = st.transcript.findIndex((l) => l.id === e.line.id)
+            if (idx >= 0) {
+              const next = st.transcript.slice()
+              next[idx] = e.line
+              return { transcript: next }
+            }
+            return { transcript: [...st.transcript, e.line] }
+          })
+          break
+        case 'transcription:detection':
+          set((st) => ({ detections: [e.detection, ...st.detections].slice(0, 500) }))
+          if (get().autoLive && e.detection.verses.length) {
+            void get().goLive({
+              type: 'scripture',
+              verses: e.detection.verses,
+              ref: e.detection.ref,
+              translation: get().translation
+            })
+          }
+          break
+        case 'transcription:note':
+          set((st) => ({ aiNotes: [e.note, ...st.aiNotes].slice(0, 300) }))
+          break
+        case 'program:state':
+          set({ program: e.state })
+          break
+        case 'timer:state':
+          set({ timer: e.state })
+          break
+        case 'displays:changed':
+          set({ displays: e.displays })
+          break
+        case 'settings:changed':
+          set({ settings: e.settings })
+          break
+        case 'library:changed':
+          void get().refreshLibrary()
+          break
+        case 'server:status':
+          void get().refreshServer()
+          break
+        case 'recorder:status':
+          set({ recorder: e.status })
+          break
+        case 'update:status':
+          set({ update: e.status })
+          break
+        case 'account:changed':
+          set({ account: e.account })
+          break
+        default:
+          break
+      }
+    },
+
+    async refreshAccount() {
+      try {
+        set({ account: await api()['account:refresh']() })
+      } catch {
+        // A gateway that cannot be reached leaves the cached entitlements in
+        // place; the operator keeps the plan they had.
+      }
+    },
+
+    /** Hides the banner for this version only; a newer build brings it back. */
+    dismissUpdate: () => set((st) => ({ updateDismissed: st.update.version ?? 'unknown' })),
+
+    /* ----------------------------------------------------- settings */
+
+    async patchSettings(patch) {
+      const settings = await api()['settings:patch'](patch)
+      set({ settings })
+    },
+
+    savePanelSizes(groupId, sizes) {
+      const cur = get().settings
+      if (!cur) return
+      const panels = { ...cur.panels, [groupId]: sizes }
+      set({ settings: { ...cur, panels } })
+      void api()['settings:patch']({ panels })
+    },
+
+    /* --------------------------------------------------- navigation */
+
+    setScreen: (screen) => set({ screen, searchOpen: false }),
+    setLeftTab: (leftTab) => set({ leftTab }),
+    setVerseTab: (verseTab) => set({ verseTab }),
+    setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
+    setActiveItem: (activeItemId) => set({ activeItemId, selectedSlideIndex: 0 }),
+    setActivePlaylist: (activePlaylistId) => {
+      const pl = get().playlists.find((p) => p.id === activePlaylistId)
+      set({ activePlaylistId, activeItemId: pl?.itemIds[0] ?? null, selectedSlideIndex: 0 })
+    },
+    selectSlide: (selectedSlideIndex) => set({ selectedSlideIndex }),
+    setView: (view) => {
+      set({ view })
+      void get().patchSettings({ ui: { view } })
+    },
+    setThumbWidth: (thumbWidth) => {
+      set({ thumbWidth })
+      void api()['settings:patch']({ ui: { thumbWidth } })
+    },
+    setSlideFilter: (slideFilter) => set({ slideFilter }),
+
+    /* ------------------------------------------------------ library */
+
+    async refreshLibrary() {
+      const snapshot = await api()['library:snapshot']()
+      set({
+        items: snapshot.items,
+        playlists: snapshot.playlists,
+        folders: snapshot.folders,
+        themes: snapshot.themes,
+        templates: snapshot.templates,
+        schedules: snapshot.schedules,
+        layouts: snapshot.layouts,
+        media: snapshot.media,
+        deleted: snapshot.deleted
+      })
+    },
+
+    async saveItem(item) {
+      const saved = await api()['library:saveItem'](item)
+      set((st) => ({
+        items: st.items.some((i) => i.id === saved.id)
+          ? st.items.map((i) => (i.id === saved.id ? saved : i))
+          : [...st.items, saved]
+      }))
+    },
+
+    async updateItem(id, mutate) {
+      const item = get().items.find((i) => i.id === id)
+      if (!item) return
+      const next = { ...mutate(item), updatedAt: Date.now() }
+      set((st) => ({ items: st.items.map((i) => (i.id === id ? next : i)) }))
+      await api()['library:saveItem'](next)
+    },
+
+    async deleteItem(id) {
+      await api()['library:deleteItem'](id)
+      set((st) => {
+        const items = st.items.filter((i) => i.id !== id)
+        const playlists = st.playlists.map((p) => ({ ...p, itemIds: p.itemIds.filter((x) => x !== id) }))
+        return {
+          items,
+          playlists,
+          activeItemId: st.activeItemId === id ? items[0]?.id ?? null : st.activeItemId
+        }
+      })
+      void get().refreshLibrary()
+    },
+
+    async duplicateItem(id) {
+      const copy = await api()['library:duplicateItem'](id)
+      set((st) => ({ items: [...st.items, copy] }))
+      const pid = get().activePlaylistId
+      if (pid) {
+        const pl = get().playlists.find((p) => p.id === pid)
+        if (pl) {
+          const at = pl.itemIds.indexOf(id)
+          const itemIds = pl.itemIds.slice()
+          itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
+          await get().savePlaylist({ ...pl, itemIds })
+        }
+      }
+    },
+
+    async createItem(partial) {
+      const now = Date.now()
+      const item: ServiceItem = {
+        id: newId(),
+        kind: 'presentation',
+        name: 'Untitled item',
+        color: '#8b9cf5',
+        slides: [],
+        tags: [],
+        themeId: null,
+        arrangement: null,
+        folderId: null,
+        createdAt: now,
+        updatedAt: now,
+        ...partial
+      }
+      const saved = await api()['library:saveItem'](item)
+      set((st) => ({ items: [...st.items, saved], activeItemId: saved.id, selectedSlideIndex: 0 }))
+      const pid = get().activePlaylistId
+      const pl = get().playlists.find((p) => p.id === pid)
+      if (pl) await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, saved.id] })
+      return saved
+    },
+
+    async addSlides(itemId, slides, at) {
+      await get().updateItem(itemId, (item) => {
+        const next = item.slides.slice()
+        next.splice(at ?? next.length, 0, ...slides)
+        return { ...item, slides: next }
+      })
+    },
+
+    async updateSlide(itemId, index, mutate) {
+      await get().updateItem(itemId, (item) => {
+        const slides = item.slides.slice()
+        if (!slides[index]) return item
+        slides[index] = mutate(slides[index])
+        return { ...item, slides }
+      })
+    },
+
+    async removeSlide(itemId, index) {
+      await get().updateItem(itemId, (item) => ({
+        ...item,
+        slides: item.slides.filter((_, i) => i !== index)
+      }))
+      set((st) => ({ selectedSlideIndex: Math.max(0, Math.min(st.selectedSlideIndex, index - 1)) }))
+    },
+
+    async moveSlide(itemId, from, to) {
+      await get().updateItem(itemId, (item) => {
+        const slides = item.slides.slice()
+        const [moved] = slides.splice(from, 1)
+        if (!moved) return item
+        slides.splice(to, 0, moved)
+        return { ...item, slides }
+      })
+      set({ selectedSlideIndex: to })
+    },
+
+    async savePlaylist(p) {
+      const saved = await api()['library:savePlaylist'](p)
+      set((st) => ({
+        playlists: st.playlists.some((x) => x.id === saved.id)
+          ? st.playlists.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.playlists, saved]
+      }))
+    },
+
+    async deletePlaylist(id) {
+      await api()['library:deletePlaylist'](id)
+      set((st) => {
+        const playlists = st.playlists.filter((p) => p.id !== id)
+        return {
+          playlists,
+          activePlaylistId: st.activePlaylistId === id ? playlists[0]?.id ?? null : st.activePlaylistId
+        }
+      })
+    },
+
+    async createPlaylist(name) {
+      const now = Date.now()
+      const pl: Playlist = { id: newId(), name, itemIds: [], createdAt: now, updatedAt: now }
+      const saved = await api()['library:savePlaylist'](pl)
+      set((st) => ({ playlists: [...st.playlists, saved], activePlaylistId: saved.id, activeItemId: null }))
+      return saved
+    },
+
+    async saveTheme(t) {
+      const saved = await api()['library:saveTheme'](t)
+      set((st) => ({
+        themes: st.themes.some((x) => x.id === saved.id)
+          ? st.themes.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.themes, saved]
+      }))
+    },
+
+    async deleteTheme(id) {
+      await api()['library:deleteTheme'](id)
+      set((st) => ({ themes: st.themes.filter((t) => t.id !== id) }))
+    },
+
+    async applyTheme(itemId, themeId) {
+      const theme = get().themes.find((t) => t.id === themeId)
+      if (!theme) return
+      await get().updateItem(itemId, (item) => ({
+        ...item,
+        themeId,
+        slides: item.slides.map((sl) => ({
+          ...sl,
+          background: { ...theme.background },
+          layers: sl.layers.map((l) =>
+            l.kind === 'text' ? { ...l, style: { ...theme.textStyle } } : l
+          )
+        }))
+      }))
+    },
+
+    async saveTemplate(t) {
+      const saved = await api()['library:saveTemplate'](t)
+      set((st) => ({
+        templates: st.templates.some((x) => x.id === saved.id)
+          ? st.templates.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.templates, saved]
+      }))
+    },
+
+    async deleteTemplate(id) {
+      await api()['library:deleteTemplate'](id)
+      set((st) => ({ templates: st.templates.filter((t) => t.id !== id) }))
+    },
+
+    async saveLayout(l) {
+      const saved = await api()['library:saveLayout'](l)
+      set((st) => ({
+        layouts: st.layouts.some((x) => x.id === saved.id)
+          ? st.layouts.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.layouts, saved]
+      }))
+    },
+
+    async saveSchedule(sch) {
+      const saved = await api()['library:saveSchedule'](sch)
+      set((st) => ({
+        schedule: saved,
+        schedules: st.schedules.some((x) => x.id === saved.id)
+          ? st.schedules.map((x) => (x.id === saved.id ? saved : x))
+          : [...st.schedules, saved]
+      }))
+      await api()['timer:setSchedule'](saved)
+    },
+
+    /* ------------------------------------------------------- output */
+
+    async goLive(content, key) {
+      await api()['program:show'](content)
+      set({ liveKey: key ?? null })
+    },
+
+    async goLiveSlide(itemId, index) {
+      const item = get().items.find((i) => i.id === itemId)
+      const slide = item?.slides[index]
+      if (!item || !slide) return
+      await get().goLive({ type: 'slide', itemId, slideIndex: index, slide }, `${itemId}:${index}`)
+      set({ activeItemId: itemId, selectedSlideIndex: index })
+    },
+
+    async clearLive() {
+      await api()['program:clear']()
+      set({ liveKey: null })
+    },
+
+    async setAudience(live) {
+      await api()['program:setLive'](live)
+    },
+
+    async nextSlide() {
+      const { liveKey, activeItemId, selectedSlideIndex, items } = get()
+      const itemId = liveKey ? liveKey.split(':')[0] : activeItemId
+      const cur = liveKey ? Number(liveKey.split(':')[1]) : selectedSlideIndex
+      const item = items.find((i) => i.id === itemId)
+      if (!item) return
+      if (cur + 1 < item.slides.length) return get().goLiveSlide(item.id, cur + 1)
+      // Roll onto the next item in the playlist.
+      const pl = get().playlists.find((p) => p.id === get().activePlaylistId)
+      if (!pl) return
+      const next = pl.itemIds[pl.itemIds.indexOf(item.id) + 1]
+      if (next) await get().goLiveSlide(next, 0)
+    },
+
+    async prevSlide() {
+      const { liveKey, activeItemId, selectedSlideIndex, items } = get()
+      const itemId = liveKey ? liveKey.split(':')[0] : activeItemId
+      const cur = liveKey ? Number(liveKey.split(':')[1]) : selectedSlideIndex
+      const item = items.find((i) => i.id === itemId)
+      if (!item) return
+      if (cur - 1 >= 0) return get().goLiveSlide(item.id, cur - 1)
+      const pl = get().playlists.find((p) => p.id === get().activePlaylistId)
+      if (!pl) return
+      const prev = pl.itemIds[pl.itemIds.indexOf(item.id) - 1]
+      const prevItem = get().items.find((i) => i.id === prev)
+      if (prevItem) await get().goLiveSlide(prevItem.id, Math.max(0, prevItem.slides.length - 1))
+    },
+
+    async setDisplay(id) {
+      await api()['program:setDisplay'](id)
+    },
+
+    /* ------------------------------------------------ transcription */
+
+    async toggleTranscription() {
+      const st = get().transcription.state
+      if (st === 'listening' || st === 'starting') await api()['transcribe:stop']()
+      else await api()['transcribe:start']()
+    },
+
+    async newTranscriptSession() {
+      await api()['transcribe:newSession']()
+      set({ transcript: [], detections: [], aiNotes: [] })
+    },
+
+    setDetFilter: (detFilter) => set({ detFilter }),
+    setAutoLive: (autoLive) => set({ autoLive }),
+    starDetection: (id) =>
+      set((st) => ({
+        detections: st.detections.map((d) => (d.id === id ? { ...d, starred: !d.starred } : d))
+      })),
+    setTranscriptQuery: (transcriptQuery) => set({ transcriptQuery }),
+    setAutoScroll: (autoScroll) => set({ autoScroll }),
+
+    /* ---------------------------------------------------- scripture */
+
+    async setTranslation(t) {
+      set({ translation: t })
+      await get().patchSettings({ bible: { defaultTranslation: t } })
+      await get().loadChapter(get().bibleRef)
+    },
+
+    async runSearch(query) {
+      const q = query.trim()
+      if (!q) return
+      const id = newId()
+      set((st) => ({ chatEntries: [...st.chatEntries, { id, query: q, results: [], at: Date.now(), loading: true }] }))
+      try {
+        const results = await api()['bible:search']({
+          text: q,
+          translation: get().translation,
+          mode: get().bibleSearchEnabled ? (get().bibleSearchLocal ? 'text' : 'ai') : 'text',
+          threshold: get().settings?.bible.threshold ?? 80,
+          limit: 40
+        })
+        set((st) => ({
+          chatEntries: st.chatEntries.map((e) => (e.id === id ? { ...e, results, loading: false } : e))
+        }))
+      } catch (err) {
+        set((st) => ({
+          chatEntries: st.chatEntries.map((e) =>
+            e.id === id ? { ...e, loading: false, error: err instanceof Error ? err.message : String(err) } : e
+          )
+        }))
+      }
+    },
+
+    async loadChapter(ref) {
+      try {
+        const refs = await api()['bible:parseRef'](ref)
+        const parsed = refs[0]
+        if (!parsed) return
+        const verses = await api()['bible:chapter'](get().translation, parsed.book, parsed.chapter)
+        set({
+          chapterVerses: verses,
+          bibleRef: ref,
+          currentVerseIndex: parsed.verse ? Math.max(0, parsed.verse - 1) : 0
+        })
+      } catch {
+        /* leave the previous chapter in place on a bad reference */
+      }
+    },
+
+    setBibleRef: (bibleRef) => set({ bibleRef }),
+    setCurrentVerse: (currentVerseIndex) => set({ currentVerseIndex }),
+    setBibleSearchEnabled: (bibleSearchEnabled) => set({ bibleSearchEnabled }),
+    setBibleSearchLocal: (bibleSearchLocal) => set({ bibleSearchLocal }),
+    setUpdateHistory: (updateHistory) => set({ updateHistory }),
+    clearHistory: () => set({ chatEntries: [] }),
+
+    /* -------------------------------------------------------- timer */
+
+    async refreshTimer() {
+      set({ timer: await api()['timer:state']() })
+    },
+
+    /* ----------------------------------------------------- overlays */
+
+    setOverlay: (patch) => set(patch as Partial<AppState>),
+
+    closeOverlays: () =>
+      set({
+        searchOpen: false,
+        editorOpen: false,
+        layoutOpen: false,
+        mediaModal: null,
+        translationsModal: false,
+        quickImportOpen: false,
+        transcriptHistoryOpen: false,
+        compareOpen: null,
+        shortcutsOpen: false,
+        editorThemeId: null
+      }),
+
+    openEditor: (itemId, slideIndex) =>
+      set((st) => ({
+        editorOpen: true,
+        editorItemId: itemId ?? st.activeItemId,
+        editorThemeId: null,
+        selectedSlideIndex: slideIndex ?? st.selectedSlideIndex
+      })),
+
+    openThemeEditor: (themeId) => set({ editorOpen: true, editorThemeId: themeId, editorItemId: null }),
+
+    /* ---------------------------------------------------- assistant */
+
+    async sendAssistant(prompt) {
+      const userMsg: AssistantMessage = { id: newId(), role: 'user', text: prompt }
+      const pendingId = newId()
+      set((st) => ({
+        assistantMessages: [...st.assistantMessages, userMsg, { id: pendingId, role: 'assistant', text: '', pending: true }],
+        assistantBusy: true
+      }))
+      try {
+        const st = get()
+        const item = st.items.find((i) => i.id === st.activeItemId)
+        const context = {
+          screen: st.screen,
+          activeItem: item ? { id: item.id, name: item.name, slides: item.slides.length } : null,
+          selectedSlideIndex: st.selectedSlideIndex,
+          translation: st.translation,
+          playlist: st.playlists.find((p) => p.id === st.activePlaylistId)?.name ?? null,
+          schedule: st.schedule?.sessions.map((x) => ({ name: x.name, duration: x.duration })) ?? [],
+          live: st.program.content?.type ?? null,
+          transcriptTail: st.transcript.slice(-6).map((l) => l.text)
+        }
+        const res = await api()['ai:assistant'](prompt, context, st.assistantConversationId)
+        const actions = await runAssistantActions(res.actions)
+        set((s2) => ({
+          assistantMessages: s2.assistantMessages.map((m) =>
+            m.id === pendingId ? { ...m, text: res.text, pending: false, actions } : m
+          ),
+          assistantBusy: false
+        }))
+      } catch (err) {
+        set((s2) => ({
+          assistantMessages: s2.assistantMessages.map((m) =>
+            m.id === pendingId
+              ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() }
+              : m
+          ),
+          assistantBusy: false
+        }))
+      }
+    },
+
+    clearAssistant: () => set({ assistantMessages: [], assistantConversationId: newId() }),
+
+    /* -------------------------------------------------------- infra */
+
+    async refreshServer() {
+      set({ server: await api()['server:status']() })
+    },
+
+    async refreshProviders() {
+      try {
+        set({ aiProviders: await api()['ai:providers']() })
+      } catch {
+        set({ aiProviders: [] })
+      }
+    }
+  }))
+)
+
+/**
+ * Executes the tool calls the assistant asked for against the live store.
+ * Returning a summary per action lets the drawer show what actually happened.
+ */
+async function runAssistantActions(
+  actions: Array<{ name: string; args: Record<string, unknown> }>
+): Promise<Array<{ name: string; summary: string }>> {
+  const store = useStore.getState()
+  const done: Array<{ name: string; summary: string }> = []
+  for (const a of actions) {
+    try {
+      switch (a.name) {
+        case 'navigate': {
+          const screen = a.args.screen as Screen
+          store.setScreen(screen)
+          done.push({ name: a.name, summary: `Opened ${screen}` })
+          break
+        }
+        case 'create_slides': {
+          const slides = a.args.slides as Slide[]
+          const name = (a.args.name as string) ?? 'AI slides'
+          const item = await store.createItem({ name, kind: 'presentation' })
+          await store.addSlides(item.id, slides)
+          done.push({ name: a.name, summary: `Created “${name}” with ${slides.length} slides` })
+          break
+        }
+        case 'go_live': {
+          const itemId = (a.args.itemId as string) ?? store.activeItemId
+          const index = (a.args.slideIndex as number) ?? 0
+          if (itemId) await store.goLiveSlide(itemId, index)
+          done.push({ name: a.name, summary: 'Sent to program output' })
+          break
+        }
+        case 'clear_output': {
+          await store.clearLive()
+          done.push({ name: a.name, summary: 'Cleared output' })
+          break
+        }
+        case 'set_timer': {
+          const seconds = a.args.seconds as number
+          await window.autosermon['timer:set']({ duration: seconds })
+          await window.autosermon['timer:start']()
+          done.push({ name: a.name, summary: `Timer set to ${Math.round(seconds / 60)} min` })
+          break
+        }
+        case 'search_scripture': {
+          store.setScreen('verses')
+          store.setVerseTab('chat')
+          await store.runSearch(a.args.query as string)
+          done.push({ name: a.name, summary: `Searched “${a.args.query as string}”` })
+          break
+        }
+        case 'show_scripture': {
+          const ref = a.args.ref as string
+          const parsed = await window.autosermon['bible:parseRef'](ref)
+          if (parsed[0]) {
+            const verses = await window.autosermon['bible:verses'](store.translation, parsed[0])
+            await store.goLive({ type: 'scripture', verses, ref, translation: store.translation })
+            done.push({ name: a.name, summary: `Showed ${ref}` })
+          }
+          break
+        }
+        case 'update_schedule': {
+          const sessions = a.args.sessions as Schedule['sessions']
+          const cur = store.schedule
+          if (cur) await store.saveSchedule({ ...cur, sessions })
+          done.push({ name: a.name, summary: `Schedule updated (${sessions.length} sessions)` })
+          break
+        }
+        default:
+          done.push({ name: a.name, summary: 'Unsupported action' })
+      }
+    } catch (err) {
+      done.push({ name: a.name, summary: `Failed: ${err instanceof Error ? err.message : String(err)}` })
+    }
+  }
+  return done
+}
+
+/* ------------------------------------------------------- selectors */
+
+export const useActiveItem = (): ServiceItem | null => {
+  const id = useStore((s) => s.activeItemId)
+  const items = useStore((s) => s.items)
+  return items.find((i) => i.id === id) ?? null
+}
+
+export const useActivePlaylistItems = (): ServiceItem[] => {
+  const pid = useStore((s) => s.activePlaylistId)
+  const playlists = useStore((s) => s.playlists)
+  const items = useStore((s) => s.items)
+  const pl = playlists.find((p) => p.id === pid)
+  if (!pl) return items
+  return pl.itemIds.map((id) => items.find((i) => i.id === id)).filter((x): x is ServiceItem => !!x)
+}

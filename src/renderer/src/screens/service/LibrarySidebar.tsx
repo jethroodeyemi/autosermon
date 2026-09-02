@@ -1,0 +1,674 @@
+/**
+ * Left sidebar: the service running order, the library, and live AI notes.
+ *
+ * The Playlist tab is the operator's running order — playlists at the top,
+ * the selected playlist's service items below, reorderable by drag. The Library
+ * tab is everything ever saved; dragging a library item onto the Playlist tab
+ * drops it into the running order.
+ */
+import React, { useCallback, useMemo, useRef, useState } from 'react'
+import type { Folder, Id, Playlist, ServiceItem } from '@shared/types'
+import { useStore, type LeftTab } from '@/store'
+import { newId } from '@/lib/id'
+import {
+  Button,
+  ConfirmDialog,
+  Dot,
+  FolderIcon,
+  InputGroup,
+  PromptDialog,
+  SearchIcon,
+  cx,
+  useMenu,
+  useToast,
+  type MenuItemSpec
+} from '@/components/ui'
+import { AiNotesPanel } from './AiNotesPanel'
+import s from './service.module.css'
+
+const ITEM_DRAG = 'application/x-autosermon-playlist-item'
+const LIB_DRAG = 'application/x-autosermon-library-item'
+
+const TABS: Array<{ id: LeftTab; label: string; tip: string }> = [
+  { id: 'playlist', label: 'Playlist', tip: 'Playlists and service items' },
+  { id: 'library', label: 'Library', tip: 'Saved songs and presentations' },
+  { id: 'notes', label: 'AI notes', tip: 'Live sermon notes' }
+]
+
+type PromptKind = 'newPlaylist' | 'renamePlaylist' | 'newFolder' | 'renameFolder'
+interface PromptState {
+  kind: PromptKind
+  id?: Id
+  value: string
+}
+interface ConfirmState {
+  kind: 'playlist' | 'folder'
+  id: Id
+  name: string
+}
+
+export interface LibrarySidebarProps {
+  /** Opens the shared "+ Add content" dropdown owned by the screen. */
+  onAddContent: (e: React.MouseEvent) => void
+  /** The design's service-item context menu, built once by the screen. */
+  itemMenuFor: (item: ServiceItem) => MenuItemSpec[]
+}
+
+export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor }) => {
+  const leftTab = useStore((st) => st.leftTab)
+  const setLeftTab = useStore((st) => st.setLeftTab)
+  const playlists = useStore((st) => st.playlists)
+  const activePlaylistId = useStore((st) => st.activePlaylistId)
+  const setActivePlaylist = useStore((st) => st.setActivePlaylist)
+  const items = useStore((st) => st.items)
+  const folders = useStore((st) => st.folders)
+  const activeItemId = useStore((st) => st.activeItemId)
+  const setActiveItem = useStore((st) => st.setActiveItem)
+  const createPlaylist = useStore((st) => st.createPlaylist)
+  const savePlaylist = useStore((st) => st.savePlaylist)
+  const deletePlaylist = useStore((st) => st.deletePlaylist)
+  const saveSchedule = useStore((st) => st.saveSchedule)
+  const schedule = useStore((st) => st.schedule)
+  const setScreen = useStore((st) => st.setScreen)
+  const refreshLibrary = useStore((st) => st.refreshLibrary)
+
+  const { menu, openAt } = useMenu()
+  const { push } = useToast()
+
+  const [prompt, setPrompt] = useState<PromptState | null>(null)
+  const [confirm, setConfirm] = useState<ConfirmState | null>(null)
+  const [query, setQuery] = useState('')
+  const [folderFilter, setFolderFilter] = useState<Id | null>(null)
+  const [dragItem, setDragItem] = useState<Id | null>(null)
+  const [dropRow, setDropRow] = useState<{ id: Id; after: boolean } | null>(null)
+  const [libDragActive, setLibDragActive] = useState(false)
+  const tabSwitch = useRef<number | null>(null)
+
+  const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
+  const playlistItems = useMemo(
+    () =>
+      playlist
+        ? playlist.itemIds
+            .map((id) => items.find((i) => i.id === id))
+            .filter((x): x is ServiceItem => Boolean(x))
+        : items,
+    [playlist, items]
+  )
+
+  const itemCount = (id: Id): number => items.find((i) => i.id === id)?.slides.length ?? 0
+
+  /* --------------------------------------------------------- playlists */
+
+  const persistOrder = useCallback(
+    (itemIds: Id[]) => {
+      if (!playlist) return
+      void savePlaylist({ ...playlist, itemIds, updatedAt: Date.now() })
+    },
+    [playlist, savePlaylist]
+  )
+
+  const addToPlaylist = useCallback(
+    (itemId: Id, at?: number) => {
+      if (!playlist) {
+        push('warn', 'Create or select a playlist first.')
+        return
+      }
+      const itemIds = playlist.itemIds.filter((x) => x !== itemId)
+      itemIds.splice(at ?? itemIds.length, 0, itemId)
+      persistOrder(itemIds)
+      setActiveItem(itemId)
+      setLeftTab('playlist')
+    },
+    [persistOrder, playlist, push, setActiveItem, setLeftTab]
+  )
+
+  const loadIntoSchedule = useCallback(
+    async (p: Playlist): Promise<void> => {
+      try {
+        const sessions = await window.autosermon['timer:sessionFromPlaylist'](p.id)
+        const now = Date.now()
+        await saveSchedule(
+          schedule
+            ? { ...schedule, sessions, updatedAt: now }
+            : { id: newId(), name: p.name, sessions, createdAt: now, updatedAt: now }
+        )
+        setScreen('timer')
+        push('success', `Loaded ${sessions.length} sessions into the timer schedule.`)
+      } catch (err) {
+        push('error', `Could not build a schedule. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push, saveSchedule, schedule, setScreen]
+  )
+
+  const exportPlaylist = useCallback(
+    async (p: Playlist): Promise<void> => {
+      try {
+        const res = await window.autosermon['doc:export']('service', [p.id])
+        if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+      } catch (err) {
+        push('error', `Export failed. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
+  const duplicatePlaylist = useCallback(
+    async (p: Playlist): Promise<void> => {
+      const now = Date.now()
+      await savePlaylist({ ...p, id: newId(), name: `${p.name} Copy`, createdAt: now, updatedAt: now })
+      push('success', `Duplicated “${p.name}”.`)
+    },
+    [push, savePlaylist]
+  )
+
+  const playlistMenu = useCallback(
+    (p: Playlist | null): MenuItemSpec[] => [
+      { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+      {
+        label: 'Rename',
+        disabled: !p,
+        onSelect: () => p && setPrompt({ kind: 'renamePlaylist', id: p.id, value: p.name })
+      },
+      { label: 'Duplicate', disabled: !p, onSelect: () => p && void duplicatePlaylist(p) },
+      { label: 'Export playlist', disabled: !p, onSelect: () => p && void exportPlaylist(p) },
+      { label: 'Load into timer schedule', disabled: !p, onSelect: () => p && void loadIntoSchedule(p) },
+      { sep: true },
+      {
+        label: 'Delete',
+        danger: true,
+        disabled: !p,
+        onSelect: () => p && setConfirm({ kind: 'playlist', id: p.id, name: p.name })
+      }
+    ],
+    [duplicatePlaylist, exportPlaylist, loadIntoSchedule]
+  )
+
+  /* ----------------------------------------------------------- folders */
+
+  const folderMenu = useCallback(
+    (f: Folder): MenuItemSpec[] => [
+      {
+        label: 'Open',
+        onSelect: () => {
+          setFolderFilter(f.id)
+          setLeftTab('library')
+        }
+      },
+      { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
+      { label: 'New folder inside', onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
+      { sep: true },
+      { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
+    ],
+    [setLeftTab]
+  )
+
+  const submitPrompt = useCallback(
+    async (value: string): Promise<void> => {
+      if (!prompt) return
+      try {
+        if (prompt.kind === 'newPlaylist') {
+          await createPlaylist(value)
+          push('success', `Created “${value}”.`)
+        } else if (prompt.kind === 'renamePlaylist') {
+          const target = playlists.find((p) => p.id === prompt.id)
+          if (target) await savePlaylist({ ...target, name: value, updatedAt: Date.now() })
+        } else if (prompt.kind === 'newFolder') {
+          await window.autosermon['library:saveFolder']({ id: newId(), name: value, parentId: prompt.id ?? null })
+          await refreshLibrary()
+        } else {
+          const target = folders.find((f) => f.id === prompt.id)
+          if (target) {
+            await window.autosermon['library:saveFolder']({ ...target, name: value })
+            await refreshLibrary()
+          }
+        }
+      } catch (err) {
+        push('error', `That did not work. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [createPlaylist, folders, playlists, prompt, push, refreshLibrary, savePlaylist]
+  )
+
+  const runConfirm = useCallback(async (): Promise<void> => {
+    if (!confirm) return
+    try {
+      if (confirm.kind === 'playlist') {
+        await deletePlaylist(confirm.id)
+        push('success', `Deleted “${confirm.name}”.`)
+      } else {
+        await window.autosermon['library:deleteFolder'](confirm.id)
+        if (folderFilter === confirm.id) setFolderFilter(null)
+        await refreshLibrary()
+        push('success', `Deleted folder “${confirm.name}”.`)
+      }
+    } catch (err) {
+      push('error', `Delete failed. ${err instanceof Error ? err.message : ''}`.trim())
+    }
+  }, [confirm, deletePlaylist, folderFilter, push, refreshLibrary])
+
+  /* -------------------------------------------------------------- drag */
+
+  const onItemDragStart = (id: Id) => (e: React.DragEvent) => {
+    if (!playlist) {
+      e.preventDefault()
+      return
+    }
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData(ITEM_DRAG, id)
+    setDragItem(id)
+  }
+
+  const onRowDragOver = (id: Id) => (e: React.DragEvent) => {
+    if (!dragItem && !libDragActive) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = dragItem ? 'move' : 'copy'
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const after = e.clientY > r.top + r.height / 2
+    setDropRow((prev) => (prev && prev.id === id && prev.after === after ? prev : { id, after }))
+  }
+
+  const onRowDrop = (id: Id) => (e: React.DragEvent) => {
+    e.preventDefault()
+    const libId = e.dataTransfer.getData(LIB_DRAG)
+    const target = dropRow?.id === id ? dropRow : { id, after: false }
+    setDropRow(null)
+    setLibDragActive(false)
+    if (!playlist) return
+    const baseIds = playlist.itemIds
+    const anchor = baseIds.indexOf(id)
+    const insertAt = anchor < 0 ? baseIds.length : anchor + (target.after ? 1 : 0)
+
+    if (libId) {
+      setDragItem(null)
+      addToPlaylist(libId, insertAt)
+      return
+    }
+    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
+    setDragItem(null)
+    if (!from) return
+    const without = baseIds.filter((x) => x !== from)
+    const shift = baseIds.indexOf(from) < insertAt ? 1 : 0
+    without.splice(Math.max(0, insertAt - shift), 0, from)
+    persistOrder(without)
+  }
+
+  const onListDrop = (e: React.DragEvent): void => {
+    e.preventDefault()
+    const libId = e.dataTransfer.getData(LIB_DRAG)
+    setDropRow(null)
+    setLibDragActive(false)
+    if (libId) {
+      addToPlaylist(libId)
+      return
+    }
+    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
+    setDragItem(null)
+    if (!from || !playlist) return
+    const without = playlist.itemIds.filter((x) => x !== from)
+    without.push(from)
+    persistOrder(without)
+  }
+
+  /** Hovering the Playlist tab mid-drag switches to it, so a cross-tab drop works. */
+  const onTabDragOver = (id: LeftTab) => (e: React.DragEvent) => {
+    if (!libDragActive && !dragItem) return
+    e.preventDefault()
+    if (leftTab === id || tabSwitch.current !== null) return
+    tabSwitch.current = window.setTimeout(() => {
+      tabSwitch.current = null
+      setLeftTab(id)
+    }, 250)
+  }
+  const clearTabSwitch = (): void => {
+    if (tabSwitch.current !== null) {
+      window.clearTimeout(tabSwitch.current)
+      tabSwitch.current = null
+    }
+  }
+
+  /* ---------------------------------------------------------- library */
+
+  const libraryItems = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return items.filter((i) => {
+      if (folderFilter && i.folderId !== folderFilter) return false
+      if (!q) return true
+      return (
+        i.name.toLowerCase().includes(q) ||
+        (i.artist ?? '').toLowerCase().includes(q) ||
+        i.tags.some((t) => t.toLowerCase().includes(q))
+      )
+    })
+  }, [items, query, folderFilter])
+
+  /* ------------------------------------------------------------ render */
+
+  return (
+    <aside className={s.sidebar}>
+      <div className={s.tabsRow}>
+        <div className={s.sideTabs} role="tablist">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              role="tab"
+              aria-selected={leftTab === t.id}
+              title={t.tip}
+              className={cx(s.sideTab, leftTab === t.id && s.sideTabOn)}
+              onClick={() => setLeftTab(t.id)}
+              onDragOver={onTabDragOver(t.id)}
+              onDragLeave={clearTabSwitch}
+            >
+              {t.label}
+              {leftTab === t.id && <span className={s.sideTabUnderline} />}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {leftTab === 'playlist' && (
+        <div className={s.tabBody} data-tour="playlist">
+          <section>
+            <div className={s.sectionHead}>
+              <span className="label">Playlists</span>
+              <button
+                type="button"
+                className={s.plusBtn}
+                title="New playlist"
+                aria-label="New playlist"
+                onClick={() => setPrompt({ kind: 'newPlaylist', value: '' })}
+              >
+                +
+              </button>
+            </div>
+            {playlists.length === 0 ? (
+              <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
+                <p className={s.dashedText} style={{ fontSize: 12 }}>
+                  No playlists yet. A playlist is one service&apos;s running order.
+                </p>
+                <Button size="xs" onClick={() => setPrompt({ kind: 'newPlaylist', value: '' })}>
+                  New playlist
+                </Button>
+              </div>
+            ) : (
+              <div className={s.rowList}>
+                {playlists.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={cx(s.navRow, p.id === activePlaylistId && s.navRowOn)}
+                    title={`${p.name} · ${p.itemIds.length} items · right-click for options`}
+                    onClick={() => setActivePlaylist(p.id)}
+                    onContextMenu={(e) => openAt(e, playlistMenu(p))}
+                  >
+                    <FolderIcon size={14} />
+                    <span className={s.rowName}>{p.name}</span>
+                    <span className={s.rowCount}>{p.itemIds.length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section>
+            <div className={s.sectionHead}>
+              <div className={s.sectionTitles}>
+                <span className="label truncate">{playlist?.name ?? 'All items'}</span>
+                <span className={s.sectionSub}>
+                  {playlistItems.length} service item{playlistItems.length === 1 ? '' : 's'}
+                </span>
+              </div>
+              <button
+                type="button"
+                className={s.plusBtn}
+                title="Add service item"
+                aria-label="Add service item"
+                onClick={onAddContent}
+              >
+                +
+              </button>
+            </div>
+
+            {playlistItems.length === 0 ? (
+              <div
+                className={cx(s.dashed, libDragActive && s.dropZone)}
+                style={{ padding: 16, gap: 8 }}
+                onDragOver={(e) => {
+                  if (libDragActive) e.preventDefault()
+                }}
+                onDrop={onListDrop}
+              >
+                <p className={s.dashedText} style={{ fontSize: 12 }}>
+                  Nothing in this playlist yet. Add content, or drag songs in from the Library tab.
+                </p>
+                <Button size="xs" onClick={onAddContent}>
+                  + Add content
+                </Button>
+              </div>
+            ) : (
+              <div
+                className={cx(s.rowList, libDragActive && s.dropZone)}
+                onDragOver={(e) => {
+                  if (libDragActive || dragItem) e.preventDefault()
+                }}
+                onDrop={onListDrop}
+              >
+                {playlistItems.map((it) => {
+                  const dropping = dropRow?.id === it.id
+                  return (
+                    <button
+                      key={it.id}
+                      type="button"
+                      className={cx(
+                        s.navRow,
+                        it.id === activeItemId && s.navRowOn,
+                        dragItem === it.id && s.dragging,
+                        dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
+                      )}
+                      title={`${it.name} · ${it.slides.length} slides · right-click for options`}
+                      draggable={Boolean(playlist)}
+                      onDragStart={onItemDragStart(it.id)}
+                      onDragOver={onRowDragOver(it.id)}
+                      onDrop={onRowDrop(it.id)}
+                      onDragEnd={() => {
+                        setDragItem(null)
+                        setDropRow(null)
+                      }}
+                      onClick={() => setActiveItem(it.id)}
+                      onContextMenu={(e) => openAt(e, itemMenuFor(it))}
+                    >
+                      <span className={s.itemDot} style={{ background: it.color }} />
+                      <span className={s.rowName}>{it.name}</span>
+                      <span className={s.rowCount}>{it.slides.length}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {!playlist && playlistItems.length > 0 && (
+              <p className={s.subtleNote} style={{ marginTop: 8 }}>
+                No playlist selected — showing the whole library. Create a playlist to set a running order.
+              </p>
+            )}
+          </section>
+        </div>
+      )}
+
+      {leftTab === 'library' && (
+        <div className={s.tabBody} style={{ gap: 8 }}>
+          <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
+            <span className="label">Folders</span>
+            <button
+              type="button"
+              className={s.plusBtn}
+              title="New folder"
+              aria-label="New folder"
+              onClick={() => setPrompt({ kind: 'newFolder', value: '' })}
+            >
+              +
+            </button>
+          </div>
+
+          {folders.length === 0 ? (
+            <p className={s.subtleNote}>No folders yet. Folders group songs and presentations in the library.</p>
+          ) : (
+            <div className={s.rowList}>
+              {folders.map((f) => (
+                <div
+                  key={f.id}
+                  className={s.folderRow}
+                  style={folderFilter === f.id ? { borderColor: 'var(--border-strong)' } : undefined}
+                  title="Right-click for folder options"
+                  onContextMenu={(e) => openAt(e, folderMenu(f))}
+                >
+                  <button
+                    type="button"
+                    className={s.folderName}
+                    title={folderFilter === f.id ? 'Show every item' : `Show only ${f.name}`}
+                    onClick={() => setFolderFilter((cur) => (cur === f.id ? null : f.id))}
+                    style={{ display: 'flex', alignItems: 'center', gap: 10 }}
+                  >
+                    <span style={{ display: 'inline-flex', transform: folderFilter === f.id ? 'rotate(90deg)' : undefined }}>
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--fg-subtle)" strokeWidth={2.5} aria-hidden>
+                        <path d="m9 6 6 6-6 6" />
+                      </svg>
+                    </span>
+                    <span className={s.rowName}>{f.name}</span>
+                  </button>
+                  <span className={s.rowCount}>{items.filter((i) => i.folderId === f.id).length}</span>
+                  <button
+                    type="button"
+                    className={s.iconX}
+                    title="Delete folder"
+                    aria-label={`Delete folder ${f.name}`}
+                    onClick={() => setConfirm({ kind: 'folder', id: f.id, name: f.name })}
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className={s.sectionHead} style={{ paddingTop: 12, paddingBottom: 0 }}>
+            <span className="label">{folderFilter ? 'Folder contents' : 'All items'}</span>
+            <span className={s.rowCount}>{libraryItems.length}</span>
+          </div>
+
+          <InputGroup>
+            <SearchIcon size={12} color="var(--fg-subtle)" />
+            <input
+              value={query}
+              placeholder="Search library"
+              title="Filter the library by name, artist or tag"
+              aria-label="Search library"
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button type="button" className={s.iconX} title="Clear search" aria-label="Clear library search" onClick={() => setQuery('')}>
+                ×
+              </button>
+            )}
+          </InputGroup>
+
+          {libraryItems.length === 0 ? (
+            <div className={s.dashed} style={{ padding: 16, gap: 8, flex: 'none' }}>
+              <p className={s.dashedText} style={{ fontSize: 12 }}>
+                {items.length === 0
+                  ? 'Your library is empty. Import songs, presentations or a service file to fill it.'
+                  : 'Nothing here matches that search.'}
+              </p>
+              {items.length === 0 ? (
+                <Button size="xs" onClick={onAddContent}>
+                  + Add content
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  onClick={() => {
+                    setQuery('')
+                    setFolderFilter(null)
+                  }}
+                >
+                  Clear filters
+                </Button>
+              )}
+            </div>
+          ) : (
+            <div className={s.rowList}>
+              {libraryItems.map((it) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  className={cx(s.libRow, it.id === activeItemId && s.navRowOn)}
+                  title={`${it.name}${it.artist ? ` · ${it.artist}` : ''} · ${it.slides.length} slides · drag onto the Playlist tab to add`}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.effectAllowed = 'copy'
+                    e.dataTransfer.setData(LIB_DRAG, it.id)
+                    setLibDragActive(true)
+                  }}
+                  onDragEnd={() => {
+                    setLibDragActive(false)
+                    setDropRow(null)
+                    clearTabSwitch()
+                  }}
+                  onClick={() => setActiveItem(it.id)}
+                  onContextMenu={(e) =>
+                    openAt(e, [
+                      { label: 'Add to playlist', disabled: !playlist, onSelect: () => addToPlaylist(it.id) },
+                      { sep: true },
+                      ...itemMenuFor(it)
+                    ])
+                  }
+                >
+                  <Dot color={it.color} />
+                  <span className={s.rowName}>{it.name}</span>
+                  <span className={s.rowCount}>{itemCount(it.id)}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {leftTab === 'notes' && <AiNotesPanel />}
+
+      <PromptDialog
+        open={prompt !== null}
+        title={
+          prompt?.kind === 'newPlaylist'
+            ? 'New playlist'
+            : prompt?.kind === 'renamePlaylist'
+              ? 'Rename playlist'
+              : prompt?.kind === 'newFolder'
+                ? 'New folder'
+                : 'Rename folder'
+        }
+        label={prompt?.kind === 'newFolder' || prompt?.kind === 'renameFolder' ? 'Folder name' : 'Playlist name'}
+        defaultValue={prompt?.value ?? ''}
+        placeholder={prompt?.kind === 'newPlaylist' ? 'Sunday morning' : undefined}
+        confirmLabel={prompt?.kind.startsWith('new') ? 'Create' : 'Rename'}
+        onSubmit={(v) => void submitPrompt(v)}
+        onClose={() => setPrompt(null)}
+      />
+
+      <ConfirmDialog
+        open={confirm !== null}
+        danger
+        title={confirm?.kind === 'playlist' ? 'Delete playlist' : 'Delete folder'}
+        confirmLabel="Delete"
+        message={
+          confirm?.kind === 'playlist'
+            ? `Delete “${confirm.name}”? The service items inside stay in your library.`
+            : `Delete the folder “${confirm?.name ?? ''}”? Items inside move back to the top level.`
+        }
+        onConfirm={() => void runConfirm()}
+        onClose={() => setConfirm(null)}
+      />
+
+      {menu}
+    </aside>
+  )
+}

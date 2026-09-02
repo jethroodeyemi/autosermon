@@ -1,0 +1,254 @@
+// AutoSermon web data model.
+//
+// Scope is deliberately narrow: the desktop app owns all service content
+// (slides, playlists, transcripts) on the user's own machine and never syncs it
+// here. This database backs only the account side — who you are, what you pay
+// for, what you have consumed, and which machines are signed in.
+//
+//   npx prisma migrate dev
+//   npx prisma studio
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// A person, mirrored from Clerk. Clerk owns credentials; we own entitlements.
+model User {
+  id        String   @id @default(cuid())
+  /// Clerk's user id — the join key for every webhook.
+  clerkId   String   @unique
+  email     String   @unique
+  name      String?
+  imageUrl  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships Membership[]
+  devices     Device[]
+  usageEvents UsageEvent[]
+
+  @@index([email])
+}
+
+/// The billable entity. A solo user still gets one, so billing has a single shape.
+model Organization {
+  id        String   @id @default(cuid())
+  /// Clerk organization id, when the account was created as a team.
+  clerkOrgId String? @unique
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  memberships   Membership[]
+  subscription  Subscription?
+  devices       Device[]
+  usageEvents   UsageEvent[]
+  usagePeriods  UsagePeriod[]
+  apiKeys       ApiKey[]
+
+  @@index([slug])
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  MEMBER
+}
+
+model Membership {
+  id             String       @id @default(cuid())
+  userId         String
+  organizationId String
+  role           Role         @default(MEMBER)
+  createdAt      DateTime     @default(now())
+
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@index([organizationId])
+}
+
+/* ----------------------------------------------------------- billing */
+
+enum Plan {
+  FREE
+  STANDARD
+  PRO
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  TRIALING
+  PAST_DUE
+  CANCELED
+  INCOMPLETE
+}
+
+enum BillingPeriod {
+  MONTHLY
+  YEARLY
+}
+
+model Subscription {
+  id             String             @id @default(cuid())
+  organizationId String             @unique
+  plan           Plan               @default(FREE)
+  status         SubscriptionStatus @default(ACTIVE)
+  period         BillingPeriod      @default(MONTHLY)
+
+  /// Stripe identifiers; null while the org is on the free plan.
+  stripeCustomerId     String? @unique
+  stripeSubscriptionId String? @unique
+  stripePriceId        String?
+
+  currentPeriodStart DateTime @default(now())
+  currentPeriodEnd   DateTime
+  cancelAtPeriodEnd  Boolean  @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+/* ------------------------------------------------------------- usage */
+
+enum UsageKind {
+  /// Cloud transcription, measured in seconds and billed as minutes.
+  TRANSCRIPTION
+  /// AI credits: slide generation, notes, summaries, assistant turns.
+  AI_CREDIT
+}
+
+/// One metered event, reported by a desktop device. Append-only: the workspace
+/// charts read from UsagePeriod rollups, not from this table.
+model UsageEvent {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String?
+  deviceId       String?
+  kind           UsageKind
+  /// Seconds for TRANSCRIPTION, credits for AI_CREDIT.
+  quantity       Int
+  /// e.g. "deepgram", "openai:gpt-4o-mini" — for cost attribution.
+  source         String?
+  /// Idempotency key so a retrying device cannot double-charge.
+  clientEventId  String
+  occurredAt     DateTime
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  device       Device?      @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@unique([organizationId, clientEventId])
+  @@index([organizationId, kind, occurredAt])
+}
+
+/// Rolled-up balances for the current cycle. The workspace reads these.
+model UsagePeriod {
+  id             String    @id @default(cuid())
+  organizationId String
+  kind           UsageKind
+  periodStart    DateTime
+  periodEnd      DateTime
+  /// Seconds (transcription) or credits (AI) consumed this period.
+  used           Int       @default(0)
+  /// Allowance for the period, derived from the plan at period start.
+  allowance      Int
+  updatedAt      DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, kind, periodStart])
+  @@index([organizationId, kind])
+}
+
+/* ------------------------------------------------------------ devices */
+
+enum DevicePlatform {
+  MACOS
+  WINDOWS
+  LINUX
+}
+
+/// A desktop install signed into this account. Plans cap how many may be active.
+model Device {
+  id             String         @id @default(cuid())
+  organizationId String
+  userId         String
+  /// The stable id the desktop app generates on first run.
+  installId      String
+  name           String
+  platform       DevicePlatform
+  appVersion     String
+  lastSeenAt     DateTime       @default(now())
+  revokedAt      DateTime?
+  createdAt      DateTime       @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usageEvents  UsageEvent[]
+
+  @@unique([organizationId, installId])
+  @@index([organizationId, revokedAt])
+}
+
+/// Long-lived token the desktop app uses to report usage and call cloud AI.
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  name           String
+  /// SHA-256 of the token; the plaintext is shown once at creation.
+  hashedKey      String    @unique
+  /// First 8 characters, for display ("as_live_a1b2c3d4…").
+  prefix         String
+  lastUsedAt     DateTime?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+}
+
+/* ------------------------------------------------------------ releases */
+
+/// Desktop builds served by the download page and the in-app updater.
+model Release {
+  id          String         @id @default(cuid())
+  version     String
+  platform    DevicePlatform
+  arch        String
+  channel     String         @default("main")
+  /// Object key in storage; resolved to a signed URL at download time.
+  fileKey     String
+  fileSize    Int
+  sha512      String
+  notes       String?
+  publishedAt DateTime       @default(now())
+
+  @@unique([version, platform, arch, channel])
+  @@index([channel, publishedAt])
+}
+
+/// Contact-form submissions from the marketing site.
+model ContactMessage {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  church    String?
+  message   String
+  handled   Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

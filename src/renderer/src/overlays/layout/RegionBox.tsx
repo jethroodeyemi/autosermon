@@ -1,0 +1,313 @@
+/**
+ * One region of a DisplayLayout, drawn on the layout editor's 16:9 stage.
+ *
+ * The box is dragged to move and has eight handles to resize. Every geometry
+ * value it emits is a percentage of the canvas (LayoutRegion.rect is 0..100),
+ * so what the operator arranges here is exactly what ProgramView paints on the
+ * projector. Pointer deltas are converted through the live stage rect on every
+ * move, values snap to whole percent, and the box grabs the canvas centre
+ * lines so a "perfectly centred" layout really is centred.
+ */
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { LayoutRegion, Rect } from '@shared/types'
+import { cx } from '@/components/ui'
+import s from './layout.module.css'
+
+/** Which centre lines the current gesture is snapped to. */
+export interface SnapState {
+  v: boolean
+  h: boolean
+}
+
+type HandleId = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'
+
+const HANDLES: Array<{ id: HandleId; x: number; y: number; cls: string; title: string }> = [
+  { id: 'nw', x: 0, y: 0, cls: s.hNW, title: 'Resize from the top-left corner' },
+  { id: 'n', x: 50, y: 0, cls: s.hN, title: 'Resize from the top edge' },
+  { id: 'ne', x: 100, y: 0, cls: s.hNE, title: 'Resize from the top-right corner' },
+  { id: 'w', x: 0, y: 50, cls: s.hW, title: 'Resize from the left edge' },
+  { id: 'e', x: 100, y: 50, cls: s.hE, title: 'Resize from the right edge' },
+  { id: 'sw', x: 0, y: 100, cls: s.hSW, title: 'Resize from the bottom-left corner' },
+  { id: 's', x: 50, y: 100, cls: s.hS, title: 'Resize from the bottom edge' },
+  { id: 'se', x: 100, y: 100, cls: s.hSE, title: 'Resize from the bottom-right corner' }
+]
+
+/** Smallest region the operator can make, in percent of the canvas. */
+const MIN_W = 6
+const MIN_H = 4
+/** How close (in percent) a centre has to be before it snaps. */
+const SNAP = 1.4
+
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/**
+ * Shrinks the sample text until it fits its region — the same treatment
+ * ProgramView gives real content, so the preview does not lie.
+ */
+const FitText: React.FC<{ base: number; align: string; children: React.ReactNode }> = ({
+  base,
+  align,
+  children
+}) => {
+  const outer = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(1)
+
+  useLayoutEffect(() => {
+    const el = outer.current
+    const inner = el?.firstElementChild as HTMLElement | null
+    if (!el || !inner) return
+    const measure = (): void => {
+      inner.style.transform = 'scale(1)'
+      const next = Math.min(1, el.clientWidth / inner.scrollWidth, el.clientHeight / inner.scrollHeight)
+      const safe = Number.isFinite(next) && next > 0 ? next : 1
+      inner.style.transform = `scale(${safe})`
+      setScale(safe)
+    }
+    measure()
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  })
+
+  return (
+    <div ref={outer} className={s.regionFit} style={{ alignItems: align }}>
+      <div className={s.fitInner} style={{ fontSize: base, transform: `scale(${scale})` }}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export interface RegionBoxProps {
+  region: LayoutRegion
+  /** Human name shown on the tag above a selected box. */
+  label: string
+  selected: boolean
+  /** Font size in px for auto-sized text at the current stage size. */
+  base: number
+  /** stageWidth / 1920 — scales padding, stroke and shadow like the projector. */
+  scale: number
+  /** The stage element the rect is a percentage of. */
+  stage: HTMLElement | null
+  onSelect: () => void
+  onChange: (rect: Rect) => void
+  onSnap: (snap: SnapState) => void
+  onContextMenu: (e: React.MouseEvent) => void
+  children: React.ReactNode
+}
+
+export const RegionBox: React.FC<RegionBoxProps> = ({
+  region,
+  label,
+  selected,
+  base,
+  scale,
+  stage,
+  onSelect,
+  onChange,
+  onSnap,
+  onContextMenu,
+  children
+}) => {
+  const gesture = useRef<{ handle: HandleId | null; x: number; y: number; rect: Rect } | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  // Keep the live callbacks in a ref so the window listeners stay stable.
+  const latest = useRef({ onChange, onSnap, stage })
+  latest.current = { onChange, onSnap, stage }
+
+  useEffect(() => {
+    if (!busy) return
+
+    const move = (e: PointerEvent): void => {
+      const g = gesture.current
+      const host = latest.current.stage
+      if (!g || !host) return
+      const box = host.getBoundingClientRect()
+      if (box.width === 0 || box.height === 0) return
+      const dx = ((e.clientX - g.x) / box.width) * 100
+      const dy = ((e.clientY - g.y) / box.height) * 100
+      const snap: SnapState = { v: false, h: false }
+
+      let next: Rect
+      if (!g.handle) {
+        let x = Math.round(g.rect.x + dx)
+        let y = Math.round(g.rect.y + dy)
+        if (Math.abs(x + g.rect.w / 2 - 50) <= SNAP) {
+          x = 50 - g.rect.w / 2
+          snap.v = true
+        }
+        if (Math.abs(y + g.rect.h / 2 - 50) <= SNAP) {
+          y = 50 - g.rect.h / 2
+          snap.h = true
+        }
+        next = {
+          ...g.rect,
+          x: clamp(x, 0, 100 - g.rect.w),
+          y: clamp(y, 0, 100 - g.rect.h)
+        }
+      } else {
+        let x = g.rect.x
+        let y = g.rect.y
+        let w = g.rect.w
+        let h = g.rect.h
+        const hx = g.handle.includes('w') ? -1 : g.handle.includes('e') ? 1 : 0
+        const hy = g.handle.includes('n') ? -1 : g.handle.includes('s') ? 1 : 0
+
+        if (hx === -1) {
+          const right = x + w
+          x = clamp(Math.round(x + dx), 0, right - MIN_W)
+          w = right - x
+        } else if (hx === 1) {
+          w = clamp(Math.round(w + dx), MIN_W, 100 - x)
+        }
+        if (hy === -1) {
+          const bottom = y + h
+          y = clamp(Math.round(y + dy), 0, bottom - MIN_H)
+          h = bottom - y
+        } else if (hy === 1) {
+          h = clamp(Math.round(h + dy), MIN_H, 100 - y)
+        }
+
+        // Grab the centre lines by nudging only the edge being dragged.
+        if (hx !== 0 && Math.abs(x + w / 2 - 50) <= SNAP) {
+          if (hx === 1 && 2 * (50 - x) >= MIN_W) {
+            w = 2 * (50 - x)
+            snap.v = true
+          } else if (hx === -1) {
+            const right = x + w
+            const nx = 100 - right
+            if (nx >= 0 && right - nx >= MIN_W) {
+              x = nx
+              w = right - nx
+              snap.v = true
+            }
+          }
+        }
+        if (hy !== 0 && Math.abs(y + h / 2 - 50) <= SNAP) {
+          if (hy === 1 && 2 * (50 - y) >= MIN_H) {
+            h = 2 * (50 - y)
+            snap.h = true
+          } else if (hy === -1) {
+            const bottom = y + h
+            const ny = 100 - bottom
+            if (ny >= 0 && bottom - ny >= MIN_H) {
+              y = ny
+              h = bottom - ny
+              snap.h = true
+            }
+          }
+        }
+        next = { x, y, w, h }
+      }
+
+      latest.current.onSnap(snap)
+      latest.current.onChange(next)
+    }
+
+    const end = (): void => {
+      gesture.current = null
+      setBusy(false)
+      latest.current.onSnap({ v: false, h: false })
+      document.body.style.userSelect = ''
+    }
+
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+    }
+  }, [busy])
+
+  const begin =
+    (handle: HandleId | null) =>
+    (e: React.PointerEvent): void => {
+      if (e.button !== 0) return
+      e.preventDefault()
+      e.stopPropagation()
+      onSelect()
+      gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect } }
+      document.body.style.userSelect = 'none'
+      setBusy(true)
+    }
+
+  const st = region.style
+  const decoration = [st.underline ? 'underline' : null, st.strikethrough ? 'line-through' : null]
+    .filter(Boolean)
+    .join(' ')
+
+  const content: React.CSSProperties = {
+    justifyContent: st.align === 'left' ? 'flex-start' : st.align === 'right' ? 'flex-end' : 'center',
+    textAlign: st.align,
+    color: st.color,
+    fontFamily:
+      st.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${st.fontFamily}, Geist, sans-serif`,
+    fontWeight: st.fontWeight,
+    fontStyle: st.italic ? 'italic' : undefined,
+    lineHeight: st.lineHeight,
+    letterSpacing: st.letterSpacing ? `${st.letterSpacing}em` : undefined,
+    textTransform: st.textTransform === 'none' ? undefined : st.textTransform,
+    textDecoration: decoration || undefined,
+    padding: st.padding * scale,
+    background: st.boxBackground ?? undefined,
+    WebkitTextStroke: st.stroke ? `${Math.max(0, st.stroke.width) * scale}px ${st.stroke.color}` : undefined,
+    textShadow: st.shadow
+      ? `${st.shadow.x * scale}px ${st.shadow.y * scale}px ${st.shadow.blur * scale}px ${st.shadow.color}`
+      : undefined
+  }
+
+  const vAlign = st.verticalAlign === 'top' ? 'start' : st.verticalAlign === 'bottom' ? 'end' : 'center'
+
+  return (
+    <div
+      className={cx(
+        s.region,
+        selected && s.regionOn,
+        !region.visible && s.regionHidden,
+        !busy && s.regionAnimated
+      )}
+      style={{
+        left: `${region.rect.x}%`,
+        top: `${region.rect.y}%`,
+        width: `${region.rect.w}%`,
+        height: `${region.rect.h}%`
+      }}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selected}
+      aria-label={`${label} region`}
+      title={`${label} · drag to move, handles to resize, arrow keys to nudge`}
+      onPointerDown={begin(null)}
+      onContextMenu={onContextMenu}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onSelect()
+        }
+      }}
+    >
+      {selected && <span className={s.regionTint} />}
+      <div className={s.regionInner} style={content}>
+        <FitText base={base} align={vAlign}>
+          {children}
+        </FitText>
+      </div>
+      {selected && <span className={s.regionTag}>{label}</span>}
+      {selected &&
+        HANDLES.map((h) => (
+          <button
+            key={h.id}
+            type="button"
+            className={cx(s.handle, h.cls)}
+            style={{ left: `${h.x}%`, top: `${h.y}%` }}
+            title={h.title}
+            aria-label={h.title}
+            onPointerDown={begin(h.id)}
+          />
+        ))}
+    </div>
+  )
+}

@@ -1,0 +1,2169 @@
+/**
+ * The library store — the on-disk home for everything the operator creates.
+ *
+ * One JSON file per collection lives under `paths.library`. Everything is held
+ * in memory for the life of the process and written back atomically on a short
+ * debounce, so a Sunday-morning crash mid-write can never leave a church with a
+ * half-written `items.json`. Deletes are soft: an item goes to `trash.json`
+ * with a stamp and is purged once `settings.recovery.retentionDays` has passed.
+ *
+ * This module also owns the document surface (`doc:*`): export, import, slide
+ * image rendering and whole-library backup/restore. The container format and
+ * every foreign parser live in `formats.ts` / `importers.ts`; nothing here
+ * re-implements them.
+ */
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { app, dialog } from 'electron'
+import {
+  PRESET_BACKGROUNDS,
+  builtInTemplates,
+  builtInThemes,
+  defaultLayouts,
+  gradientBg,
+  makeId,
+  sampleSchedule,
+  textSlide,
+  timerSlide
+} from '@shared/defaults'
+import type { ImportResult, LibrarySnapshot, OpenDialogResult, SaveDialogResult } from '@shared/ipc'
+import type {
+  AutoSermonDocKind,
+  Background,
+  DisplayLayout,
+  Folder,
+  Id,
+  Layer,
+  MediaAsset,
+  Playlist,
+  Schedule,
+  ServiceItem,
+  Slide,
+  TextStyle,
+  TextTemplate,
+  Theme
+} from '@shared/types'
+import type { ServiceContext, ServiceModule } from '../context'
+import { log } from '../log'
+import {
+  ALL_DOC_EXTENSIONS,
+  DOC_EXTENSIONS,
+  DOC_LABELS,
+  DocumentError,
+  FOREIGN_EXTENSIONS,
+  type AssetBundleSource,
+  type BackupPayload,
+  type DocumentAsset,
+  type ImportContext,
+  type ReadDocumentResult,
+  coerceFolder,
+  coerceItem,
+  coerceLayout,
+  coercePlaylist,
+  coerceSchedule,
+  coerceTemplate,
+  coerceTheme,
+  collectItemAssets,
+  collectLayoutAssets,
+  collectThemeAssets,
+  createRemap,
+  extOf,
+  isRecord,
+  kindForFile,
+  readDocument,
+  readJsonFile,
+  reidFolders,
+  reidItems,
+  reidLayout,
+  reidPlaylist,
+  reidSchedule,
+  reidTemplate,
+  reidThemes,
+  relinkItems,
+  writeDocument,
+  writeJsonAtomic
+} from './formats'
+import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
+import { OffscreenRenderer, mediaStore } from './media'
+
+/* --------------------------------------------------------------- tunables */
+
+/** Collapse a burst of edits into one write; the editor autosaves per keystroke. */
+const WRITE_DEBOUNCE_MS = 200
+/** Slide canvas the PNG exporter renders at. */
+const EXPORT_WIDTH = 1920
+const EXPORT_HEIGHT = 1080
+/** Data-URL pages get unwieldy past this; bigger backgrounds fall back to black. */
+const MAX_EMBED_BYTES = 8_000_000
+/** `doc:readTextFile` is for lyrics and notes, not for opening a database. */
+const MAX_TEXT_BYTES = 24_000_000
+/** Cap on `library:search` results — the palette shows far fewer than this. */
+const SEARCH_LIMIT = 60
+
+const DAY_MS = 86_400_000
+
+/* ------------------------------------------------------------- collections */
+
+type CollectionName =
+  | 'items'
+  | 'playlists'
+  | 'folders'
+  | 'themes'
+  | 'templates'
+  | 'schedules'
+  | 'layouts'
+  | 'trash'
+
+const COLLECTION_FILES: Record<CollectionName, string> = {
+  items: 'items.json',
+  playlists: 'playlists.json',
+  folders: 'folders.json',
+  themes: 'themes.json',
+  templates: 'templates.json',
+  schedules: 'schedules.json',
+  layouts: 'layouts.json',
+  trash: 'trash.json'
+}
+
+const COLLECTION_VERSION = 1
+
+/** A soft-deleted item, kept whole so a restore is lossless. */
+interface TrashEntry {
+  id: Id
+  /** The item's own kind ('song', 'presentation', …) so recovery can label it. */
+  kind: string
+  name: string
+  deletedAt: number
+  /** Slide count, denormalised for the recovery list. */
+  slides: number
+  item: ServiceItem
+  /** Playlists the item belonged to, so restoring puts it back in the service. */
+  playlistIds: Id[]
+}
+
+/* ------------------------------------------------------------- tiny utils */
+
+const nowStamp = (): number => Date.now()
+
+const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
+
+/** Deterministic output root used instead of an OS dialog under test. */
+const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
+
+const dateStamp = (): string => new Date().toISOString().slice(0, 10)
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Filesystem-safe, human-readable file name fragment. */
+const safeFileName = (name: string, fallback = 'AutoSermon'): string => {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  return cleaned || fallback
+}
+
+const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n))
+
+const recordsOf = (value: unknown): unknown[] => {
+  if (Array.isArray(value)) return value
+  if (isRecord(value) && Array.isArray(value.records)) return value.records
+  return []
+}
+
+const upsert = <T extends { id: Id }>(list: T[], record: T): T => {
+  const at = list.findIndex((entry) => entry.id === record.id)
+  if (at >= 0) list[at] = record
+  else list.push(record)
+  return record
+}
+
+const removeById = <T extends { id: Id }>(list: T[], id: Id): T | null => {
+  const at = list.findIndex((entry) => entry.id === id)
+  if (at < 0) return null
+  return list.splice(at, 1)[0] ?? null
+}
+
+/** Every text layer's copy, joined — the searchable body of a slide. */
+const slideText = (slide: Slide): string => {
+  const parts: string[] = []
+  if (slide.title) parts.push(slide.title)
+  for (const layer of slide.layers) {
+    if (layer.kind === 'text' && layer.text.trim()) parts.push(layer.text)
+  }
+  return parts.join('\n')
+}
+
+const firstLine = (text: string, max = 70): string => {
+  const line = text.split('\n').find((l) => l.trim().length > 0)?.trim() ?? ''
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line
+}
+
+/* ---------------------------------------------------------------- seeding */
+
+const HYMN_LINES: Array<[string, string]> = [
+  ['Verse 1', 'Amazing grace, how sweet the sound\nThat saved a wretch like me'],
+  ['Verse 1', 'I once was lost, but now am found\nWas blind, but now I see'],
+  ['Verse 2', "'Twas grace that taught my heart to fear\nAnd grace my fears relieved"],
+  ['Verse 2', 'How precious did that grace appear\nThe hour I first believed'],
+  ['Chorus', "My chains are gone, I've been set free\nMy God, my Savior has ransomed me"],
+  ['Chorus', 'And like a flood His mercy reigns\nUnending love, amazing grace']
+]
+
+const newItem = (over: Partial<ServiceItem> & Pick<ServiceItem, 'name' | 'kind' | 'slides'>): ServiceItem => {
+  const at = nowStamp()
+  return {
+    id: makeId(),
+    color: '#8b9cf5',
+    themeId: null,
+    arrangement: null,
+    folderId: null,
+    tags: [],
+    createdAt: at,
+    updatedAt: at,
+    ...over
+  }
+}
+
+/** The three items a brand-new library opens with. */
+const seedItems = (): ServiceItem[] => {
+  const assets = newItem({
+    kind: 'assets',
+    name: 'Service Assets',
+    color: '#e5484d',
+    slides: [
+      textSlide('Welcome to Church', { title: 'Welcome' }),
+      timerSlide(),
+      textSlide('Thank you for joining us', { title: 'Thank you' })
+    ]
+  })
+
+  const grace = newItem({
+    kind: 'song',
+    name: 'Amazing Grace',
+    color: '#e5484d',
+    artist: 'John Newton',
+    slides: HYMN_LINES.map(([group, text]) =>
+      textSlide(text, {
+        group,
+        background: gradientBg(PRESET_BACKGROUNDS[group === 'Chorus' ? 1 : 0])
+      })
+    )
+  })
+
+  const blank = newItem({
+    kind: 'presentation',
+    name: 'Untitled item',
+    color: '#8b9cf5',
+    slides: [textSlide('')]
+  })
+
+  return [assets, grace, blank]
+}
+
+const seedPlaylist = (items: ServiceItem[]): Playlist => {
+  const at = nowStamp()
+  return {
+    id: makeId(),
+    name: 'Sample Service',
+    itemIds: items.map((item) => item.id),
+    date: dateStamp(),
+    createdAt: at,
+    updatedAt: at
+  }
+}
+
+/* ------------------------------------------------------------ search index */
+
+interface SearchHit {
+  id: Id
+  kind: string
+  title: string
+  sub: string
+  color: string
+  slideIndex?: number
+}
+
+interface SearchEntry extends SearchHit {
+  /** Lowercased primary label. */
+  titleKey: string
+  /** Lowercased secondary label. */
+  subKey: string
+  /** Lowercased body (slide copy, artist, session names…). */
+  bodyKey: string
+  /** Nudges whole records above individual slides at equal text relevance. */
+  boost: number
+}
+
+const FIELD_WEIGHTS = { title: 100, body: 42, sub: 18 } as const
+
+const isWordStart = (field: string, at: number): boolean => {
+  if (at === 0) return true
+  const prev = field.charAt(at - 1)
+  return /[\s\-–—:,.;()[\]"'/]/.test(prev)
+}
+
+/** How well one token matches one field. 0 means "not present". */
+const scoreField = (field: string, token: string, weight: number): number => {
+  if (!field) return 0
+  const at = field.indexOf(token)
+  if (at < 0) return 0
+  let score = weight
+  if (field === token) score += weight * 3
+  else if (at === 0) score += weight * 2
+  else if (isWordStart(field, at)) score += weight
+  // Earlier matches read as more relevant than ones buried in a paragraph.
+  score += ((Math.max(0, 60 - at) / 60) * weight) / 5
+  return score
+}
+
+const scoreEntry = (entry: SearchEntry, tokens: string[]): number => {
+  let total = entry.boost
+  for (const token of tokens) {
+    const best = Math.max(
+      scoreField(entry.titleKey, token, FIELD_WEIGHTS.title),
+      scoreField(entry.bodyKey, token, FIELD_WEIGHTS.body),
+      scoreField(entry.subKey, token, FIELD_WEIGHTS.sub)
+    )
+    // Every token has to land somewhere, otherwise this is not a match.
+    if (best === 0) return 0
+    total += best
+  }
+  return total
+}
+
+/* ------------------------------------------------------ slide PNG renderer */
+
+/**
+ * Single quotes throughout: these strings land inside a double-quoted HTML
+ * `style` attribute, and a stray double quote would close it and silently drop
+ * every declaration after it.
+ */
+const RENDER_FALLBACK_FONTS = "ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif"
+
+const esc = (value: unknown): string =>
+  String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+
+/** Strip anything that could break out of a style attribute. */
+const cssSafe = (value: unknown): string => String(value ?? '').replace(/[<>;{}"']/g, '')
+
+const num = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback
+
+const fontStack = (family: string): string => {
+  const clean = family.replace(/[^0-9A-Za-z ._-]/g, '').trim()
+  return `${clean ? `'${clean}',` : ''}${RENDER_FALLBACK_FONTS}`
+}
+
+const V_ALIGN: Record<string, string> = { top: 'flex-start', middle: 'center', bottom: 'flex-end' }
+
+const objectFit = (fit: string | undefined): string =>
+  fit === 'contain' ? 'contain' : fit === 'fill' ? 'fill' : 'cover'
+
+const boxCss = (layer: Layer): string =>
+  `left:${num(layer.rect.x, 0)}px;top:${num(layer.rect.y, 0)}px;` +
+  `width:${num(layer.rect.w, EXPORT_WIDTH)}px;height:${num(layer.rect.h, EXPORT_HEIGHT)}px;` +
+  `opacity:${num(layer.opacity, 1)};transform:rotate(${num(layer.rotation, 0)}deg);`
+
+const textCss = (style: TextStyle): string => {
+  let out = `justify-content:${V_ALIGN[style.verticalAlign] ?? 'center'};`
+  out += `font-family:${fontStack(style.fontFamily)};font-weight:${num(style.fontWeight, 600)};`
+  if (style.italic) out += 'font-style:italic;'
+  const decorations: string[] = []
+  if (style.underline) decorations.push('underline')
+  if (style.strikethrough) decorations.push('line-through')
+  if (decorations.length) out += `text-decoration:${decorations.join(' ')};`
+  out += `color:${cssSafe(style.color) || '#ffffff'};`
+  out += `text-align:${cssSafe(style.align) || 'center'};`
+  out += `line-height:${num(style.lineHeight, 1.2)};`
+  out += `letter-spacing:${num(style.letterSpacing, 0)}px;`
+  out += `text-transform:${cssSafe(style.textTransform) || 'none'};`
+  out += `padding:${Math.max(0, num(style.padding, 0))}px;`
+  if (style.boxBackground) out += `background:${cssSafe(style.boxBackground)};border-radius:14px;`
+  if (style.stroke && num(style.stroke.width, 0) > 0) {
+    out += `-webkit-text-stroke:${num(style.stroke.width, 0)}px ${cssSafe(style.stroke.color) || '#000'};`
+  }
+  if (style.shadow) {
+    out +=
+      `text-shadow:${num(style.shadow.x, 0)}px ${num(style.shadow.y, 0)}px ` +
+      `${num(style.shadow.blur, 0)}px ${cssSafe(style.shadow.color) || 'rgba(0,0,0,.6)'};`
+  }
+  return out
+}
+
+/** Autofit bounds, mirroring the projection renderer so exports match the screen. */
+const fitMeta = (style: TextStyle): { fit: boolean; max: number; start: number } => {
+  const size = style.fontSize
+  const mode = style.autofit
+  if (size === null) return { fit: true, max: mode === 'off' ? 96 : 260, start: 96 }
+  if (mode === 'off') return { fit: false, max: size, start: size }
+  return { fit: true, max: mode === 'both' ? Math.max(size, size * 2.2) : size, start: size }
+}
+
+const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** Render one line with the layer's highlight phrases picked out. */
+const markedLine = (line: string, phrases: string[], color: string): string => {
+  const wanted = phrases.filter((p) => p.trim().length > 0).sort((a, b) => b.length - a.length)
+  if (wanted.length === 0) return esc(line)
+  const pattern = new RegExp(`(${wanted.map(escapeRegex).join('|')})`, 'g')
+  let out = ''
+  let last = 0
+  let match: RegExpExecArray | null
+  while ((match = pattern.exec(line)) !== null) {
+    if (match[0].length === 0) {
+      pattern.lastIndex += 1
+      continue
+    }
+    out += esc(line.slice(last, match.index))
+    out += `<i style="font-style:inherit;color:${cssSafe(color) || '#8b9cf5'}">${esc(match[0])}</i>`
+    last = match.index + match[0].length
+  }
+  return out + esc(line.slice(last))
+}
+
+const textBody = (text: string, phrases: string[], style: TextStyle): string => {
+  const lines = text.split('\n')
+  if (style.list === 'bullet' || style.list === 'number') {
+    const tag = style.list === 'bullet' ? 'ul' : 'ol'
+    const items = lines
+      .map((line) => `<li>${markedLine(line, phrases, style.highlightColor)}</li>`)
+      .join('')
+    return `<${tag} style="margin:0;padding-left:1.3em;text-align:left">${items}</${tag}>`
+  }
+  return lines.map((line) => markedLine(line, phrases, style.highlightColor)).join('<br>')
+}
+
+const staticClock = (format: 'ms' | 'hms'): string => (format === 'hms' ? '00:00:00' : '00:00')
+
+/** Media a slide needs, resolved to inline data URIs (nothing else loads offline). */
+type AssetUrls = Map<Id, string>
+
+const mediaUrl = (assetId: Id | null | undefined, url: string | null | undefined, assets: AssetUrls): string => {
+  if (typeof url === 'string' && /^https?:\/\//i.test(url)) return url
+  if (!assetId) return ''
+  return assets.get(assetId) ?? ''
+}
+
+const layerHtml = (layer: Layer, assets: AssetUrls): string => {
+  if (!layer.visible) return ''
+  const box = boxCss(layer)
+
+  if (layer.kind === 'text') {
+    const meta = fitMeta(layer.style)
+    const body = textBody(layer.text, layer.highlights, layer.style)
+    return (
+      `<div class="ly" style="${box}">` +
+      `<div class="tx${meta.fit ? ' fitme' : ''}" data-max="${meta.max}" ` +
+      `style="${textCss(layer.style)}font-size:${meta.start}px">${body}</div></div>`
+    )
+  }
+
+  if (layer.kind === 'timer') {
+    const meta = fitMeta(layer.style)
+    return (
+      `<div class="ly" style="${box}">` +
+      `<div class="tx" style="${textCss(layer.style)}font-size:${meta.max}px">` +
+      `${esc(staticClock(layer.format))}</div></div>`
+    )
+  }
+
+  if (layer.kind === 'shape') {
+    let style = `background:${cssSafe(layer.fill) || '#ffffff'};`
+    if (layer.stroke && num(layer.stroke.width, 0) > 0) {
+      style += `border:${num(layer.stroke.width, 0)}px solid ${cssSafe(layer.stroke.color) || '#000'};`
+    }
+    if (layer.shape === 'circle' || layer.shape === 'ellipse') style += 'border-radius:50%;'
+    else if (layer.shape === 'triangle') style += 'clip-path:polygon(50% 0,100% 100%,0 100%);'
+    else if (layer.shape === 'star') {
+      style +=
+        'clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);'
+    } else if (layer.shape === 'arrow') {
+      style += 'clip-path:polygon(0 30%,62% 30%,62% 4%,100% 50%,62% 96%,62% 70%,0 70%);'
+    } else {
+      style += `border-radius:${Math.max(0, num(layer.radius, layer.shape === 'rounded' ? 28 : 0))}px;`
+    }
+    return `<div class="ly" style="${box}${style}"></div>`
+  }
+
+  if (layer.kind === 'icon') {
+    const size = Math.round(num(layer.rect.h, 120) * 0.78)
+    return (
+      `<div class="ly" style="${box}display:flex;align-items:center;justify-content:center;` +
+      `color:${cssSafe(layer.color) || '#ffffff'};font-size:${size}px">${esc(layer.glyph)}</div>`
+    )
+  }
+
+  if (layer.kind === 'html') {
+    // The operator's own markup, rendered in a sandboxed offscreen page.
+    const scoped = layer.css ? `<style>${layer.css.split('</').join('')}</style>` : ''
+    return `<div class="ly" style="${box}">${scoped}${layer.html}</div>`
+  }
+
+  const src = mediaUrl(layer.assetId, layer.url, assets)
+  const radius = Math.max(0, num(layer.radius, 0))
+  if (!src) {
+    // A video frame cannot be grabbed from a still render; leave the plate.
+    return layer.kind === 'video'
+      ? `<div class="ly" style="${box}background:#000;border-radius:${radius}px"></div>`
+      : ''
+  }
+  return (
+    `<div class="ly" style="${box}border-radius:${radius}px;overflow:hidden">` +
+    `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:${objectFit(layer.fit)}"></div>`
+  )
+}
+
+const backgroundCss = (background: Background, assets: AssetUrls): string => {
+  if (background.type === 'image') {
+    const src = background.assetId ? assets.get(background.assetId) : undefined
+    if (src) {
+      return (
+        `background-image:url('${src}');background-size:${objectFit(background.fit)};` +
+        'background-position:center;background-repeat:no-repeat;background-color:#000'
+      )
+    }
+    return 'background:#000'
+  }
+  if (background.type === 'video') return 'background:#000'
+  return `background:${cssSafe(background.value) || '#000'}`
+}
+
+/**
+ * Shrink-to-fit, binary searched. Runs on load so the capture a beat later sees
+ * the settled layout — the same 13-step search the projection window uses.
+ */
+const AUTOFIT_SCRIPT = [
+  '(function(){',
+  'var ns=document.querySelectorAll(".fitme");',
+  'for(var i=0;i<ns.length;i++){',
+  'var n=ns[i],p=n.parentNode;if(!p)continue;',
+  'var maxH=p.clientHeight||1080,maxW=p.clientWidth||1920;',
+  'var hi=parseFloat(n.getAttribute("data-max"))||160,lo=8,best=lo,mid,k;',
+  'if(!(hi>lo))hi=lo+1;',
+  'for(k=0;k<13;k++){mid=(lo+hi)/2;n.style.fontSize=mid+"px";',
+  'if(n.scrollHeight<=maxH+1&&n.scrollWidth<=maxW+1){best=mid;lo=mid}else{hi=mid}}',
+  'n.style.fontSize=Math.max(8,Math.floor(best))+"px";}',
+  'document.documentElement.setAttribute("data-fitted","1");',
+  '})();'
+].join('')
+
+const slideDocument = (slide: Slide, assets: AssetUrls): string => {
+  const dim = Math.min(1, Math.max(0, num(slide.background.dim, 0)))
+  const layers = slide.layers.map((layer) => layerHtml(layer, assets)).join('')
+  return (
+    '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>slide</title><style>' +
+    '*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}' +
+    `html,body{width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;color:#fff;` +
+    `font:600 16px/1.2 ${RENDER_FALLBACK_FONTS};-webkit-font-smoothing:antialiased}` +
+    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000}` +
+    '.bg{position:absolute;inset:0}.dim{position:absolute;inset:0;background:#000}' +
+    '.ly{position:absolute;overflow:hidden}' +
+    '.tx{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;' +
+    'text-wrap:balance;overflow-wrap:break-word}' +
+    '</style></head><body><div id="stage">' +
+    `<div class="bg" style="${backgroundCss(slide.background, assets)}"></div>` +
+    (dim > 0 ? `<div class="dim" style="opacity:${dim}"></div>` : '') +
+    layers +
+    `</div><script>${AUTOFIT_SCRIPT}</script></body></html>`
+  )
+}
+
+/** Resolve every image a slide references into a base64 data URI. */
+const resolveSlideAssets = async (slide: Slide): Promise<AssetUrls> => {
+  const urls: AssetUrls = new Map()
+  const store = mediaStore()
+  if (!store) return urls
+
+  const wanted = new Set<Id>()
+  if (slide.background.type === 'image' && slide.background.assetId) wanted.add(slide.background.assetId)
+  for (const layer of slide.layers) {
+    if (layer.kind === 'image' && layer.assetId) wanted.add(layer.assetId)
+  }
+
+  for (const id of wanted) {
+    try {
+      const found = await store.bytes(id)
+      if (!found || found.bytes.byteLength > MAX_EMBED_BYTES) continue
+      const base64 = Buffer.from(found.bytes).toString('base64')
+      urls.set(id, `data:${found.mime};base64,${base64}`)
+    } catch (err) {
+      log.warn(`library: could not embed media ${id} in the slide render`, err)
+    }
+  }
+  return urls
+}
+
+/* ------------------------------------------------------------- the store */
+
+class LibraryStore {
+  items: ServiceItem[] = []
+  playlists: Playlist[] = []
+  folders: Folder[] = []
+  themes: Theme[] = []
+  templates: TextTemplate[] = []
+  schedules: Schedule[] = []
+  layouts: DisplayLayout[] = []
+  trash: TrashEntry[] = []
+
+  private dirty = new Set<CollectionName>()
+  private timer: NodeJS.Timeout | null = null
+  private chain: Promise<void> = Promise.resolve()
+  private index: SearchEntry[] | null = null
+  private disposed = false
+
+  constructor(private readonly ctx: ServiceContext) {}
+
+  private file(name: CollectionName): string {
+    return join(this.ctx.paths.library, COLLECTION_FILES[name])
+  }
+
+  /* ------------------------------------------------------------ loading */
+
+  /**
+   * Read one collection. `missing` means "no usable collection on disk" — a
+   * genuine first run, or a damaged file that has been parked — which is the
+   * signal to lay down the built-ins again.
+   */
+  private async loadCollection<T>(
+    name: CollectionName,
+    coerce: (value: unknown) => T | null
+  ): Promise<{ records: T[]; missing: boolean }> {
+    const file = this.file(name)
+    const read = await readJsonFile(file)
+    if (!read.ok) {
+      if (read.missing) return { records: [], missing: true }
+      // Never silently discard a church's work: park the bad file, start this
+      // collection from the built-ins, and say where the original went.
+      log.error(`library: ${COLLECTION_FILES[name]} is unreadable (${read.error})`)
+      const parked = `${file}.corrupt-${Date.now()}`
+      try {
+        await rename(file, parked)
+        this.ctx.toast('error', `${COLLECTION_FILES[name]} was damaged; the original is kept as ${basename(parked)}.`)
+        log.warn(`library: kept the damaged file at ${parked}`)
+      } catch (err) {
+        log.error('library: could not park the damaged file', err)
+        this.ctx.toast('error', `${COLLECTION_FILES[name]} is damaged and could not be read.`)
+      }
+      return { records: [], missing: true }
+    }
+    const records: T[] = []
+    for (const raw of recordsOf(read.value)) {
+      const record = coerce(raw)
+      if (record) records.push(record)
+    }
+    return { records, missing: false }
+  }
+
+  async load(): Promise<void> {
+    await mkdir(this.ctx.paths.library, { recursive: true })
+
+    const [items, playlists, folders, themes, templates, schedules, layouts, trash] = await Promise.all([
+      this.loadCollection('items', coerceItem),
+      this.loadCollection('playlists', coercePlaylist),
+      this.loadCollection('folders', coerceFolder),
+      this.loadCollection('themes', coerceTheme),
+      this.loadCollection('templates', coerceTemplate),
+      this.loadCollection('schedules', coerceSchedule),
+      this.loadCollection('layouts', coerceLayout),
+      this.loadCollection('trash', coerceTrashEntry)
+    ])
+
+    this.items = items.records
+    this.playlists = playlists.records
+    this.folders = folders.records
+    this.themes = themes.records
+    this.templates = templates.records
+    this.schedules = schedules.records
+    this.layouts = layouts.records
+    this.trash = trash.records
+
+    // Built-ins are seeded per collection, so a user who has cleared their
+    // songs still gets the starter themes when a new install writes them.
+    if (themes.missing && this.themes.length === 0) {
+      this.themes = builtInThemes()
+      this.markDirty('themes')
+    }
+    if (templates.missing && this.templates.length === 0) {
+      this.templates = builtInTemplates()
+      this.markDirty('templates')
+    }
+    if (layouts.missing && this.layouts.length === 0) {
+      this.layouts = defaultLayouts()
+      this.markDirty('layouts')
+    }
+    if (schedules.missing && this.schedules.length === 0) {
+      this.schedules = [sampleSchedule()]
+      this.markDirty('schedules')
+    }
+    if (items.missing && playlists.missing && this.items.length === 0 && this.playlists.length === 0) {
+      const seeded = seedItems()
+      this.items = seeded
+      this.playlists = [seedPlaylist(seeded)]
+      this.markDirty('items')
+      this.markDirty('playlists')
+      log.info('library: first run — seeded the sample service')
+    }
+
+    this.purgeExpired()
+  }
+
+  /* ------------------------------------------------------------ writing */
+
+  markDirty(...names: CollectionName[]): void {
+    for (const name of names) this.dirty.add(name)
+    this.index = null
+    this.schedule()
+  }
+
+  private schedule(): void {
+    if (this.timer || this.disposed) return
+    this.timer = setTimeout(() => {
+      this.timer = null
+      void this.flush()
+    }, WRITE_DEBOUNCE_MS)
+    this.timer.unref?.()
+  }
+
+  private snapshotOf(name: CollectionName): unknown[] {
+    switch (name) {
+      case 'items':
+        return this.items
+      case 'playlists':
+        return this.playlists
+      case 'folders':
+        return this.folders
+      case 'themes':
+        return this.themes
+      case 'templates':
+        return this.templates
+      case 'schedules':
+        return this.schedules
+      case 'layouts':
+        return this.layouts
+      default:
+        return this.trash
+    }
+  }
+
+  /** Write every dirty collection atomically, then tell the other windows. */
+  flush(): Promise<void> {
+    if (this.dirty.size === 0) return this.chain
+    const pending = [...this.dirty]
+    this.dirty.clear()
+
+    this.chain = this.chain
+      .then(async () => {
+        let wrote = 0
+        for (const name of pending) {
+          try {
+            await writeJsonAtomic(this.file(name), {
+              version: COLLECTION_VERSION,
+              savedAt: nowStamp(),
+              records: this.snapshotOf(name)
+            })
+            wrote += 1
+          } catch (err) {
+            log.error(`library: could not write ${COLLECTION_FILES[name]}`, err)
+            this.ctx.toast('error', `AutoSermon could not save your ${name}. Check disk space.`)
+            // Keep it dirty so the next mutation retries the write.
+            this.dirty.add(name)
+          }
+        }
+        if (wrote > 0) this.ctx.emit({ type: 'library:changed' })
+      })
+      .catch((err) => {
+        log.error('library: write chain failed', err)
+      })
+
+    return this.chain
+  }
+
+  async close(): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer)
+      this.timer = null
+    }
+    await this.flush()
+    await this.chain
+    this.disposed = true
+  }
+
+  /* ------------------------------------------------------------- lookups */
+
+  getItem(id: Id): ServiceItem | undefined {
+    return this.items.find((item) => item.id === id)
+  }
+
+  getPlaylist(id: Id): Playlist | undefined {
+    return this.playlists.find((playlist) => playlist.id === id)
+  }
+
+  getTheme(id: Id): Theme | undefined {
+    return this.themes.find((theme) => theme.id === id)
+  }
+
+  getTemplate(id: Id): TextTemplate | undefined {
+    return this.templates.find((template) => template.id === id)
+  }
+
+  getLayout(id: Id): DisplayLayout | undefined {
+    return this.layouts.find((layout) => layout.id === id)
+  }
+
+  getSchedule(id: Id): Schedule | undefined {
+    return this.schedules.find((schedule) => schedule.id === id)
+  }
+
+  /** True when an incoming document's id already resolves here (built-in or not). */
+  knowsId(id: Id): boolean {
+    return Boolean(this.getTheme(id) ?? this.getTemplate(id) ?? this.getLayout(id))
+  }
+
+  /* -------------------------------------------------------------- trash */
+
+  purgeExpired(): void {
+    const days = this.ctx.settings().recovery.retentionDays
+    if (!Number.isFinite(days) || days <= 0) return
+    const cutoff = nowStamp() - days * DAY_MS
+    const keep = this.trash.filter((entry) => entry.deletedAt >= cutoff)
+    if (keep.length === this.trash.length) return
+    log.info(`library: purged ${this.trash.length - keep.length} expired item(s) from recovery`)
+    this.trash = keep
+    this.markDirty('trash')
+  }
+
+  /* ------------------------------------------------------------ snapshot */
+
+  /**
+   * Copies of the collection arrays, never the live ones: a snapshot crossing
+   * IPC is cloned anyway, but `ctx.services.library.snapshot()` hands these
+   * straight to another service, and no one else may reorder our state.
+   */
+  snapshot(): LibrarySnapshot {
+    const media: MediaAsset[] = mediaStore()?.list() ?? []
+    return {
+      items: [...this.items],
+      playlists: [...this.playlists],
+      folders: [...this.folders],
+      themes: [...this.themes],
+      templates: [...this.templates],
+      schedules: [...this.schedules],
+      layouts: [...this.layouts],
+      media,
+      deleted: this.trash.map((entry) => ({
+        id: entry.id,
+        kind: entry.kind,
+        name: entry.name,
+        deletedAt: entry.deletedAt,
+        slides: entry.slides
+      }))
+    }
+  }
+
+  /* -------------------------------------------------------------- search */
+
+  private buildIndex(): SearchEntry[] {
+    const entries: SearchEntry[] = []
+
+    for (const item of this.items) {
+      const sub =
+        item.artist ??
+        `${item.kind.charAt(0).toUpperCase()}${item.kind.slice(1)} · ${item.slides.length} slide${
+          item.slides.length === 1 ? '' : 's'
+        }`
+      const body = [item.artist ?? '', ...item.tags, item.ccli ?? ''].join(' ')
+      entries.push({
+        id: item.id,
+        kind: 'item',
+        title: item.name,
+        sub,
+        color: item.color,
+        titleKey: item.name.toLowerCase(),
+        subKey: sub.toLowerCase(),
+        bodyKey: body.toLowerCase(),
+        boost: 30
+      })
+
+      item.slides.forEach((slide, slideIndex) => {
+        const text = slideText(slide)
+        if (!text.trim()) return
+        const label = firstLine(text)
+        const context = slide.group ? `${item.name} · ${slide.group}` : item.name
+        entries.push({
+          id: item.id,
+          kind: 'slide',
+          title: label,
+          sub: context,
+          color: item.color,
+          slideIndex,
+          titleKey: label.toLowerCase(),
+          subKey: context.toLowerCase(),
+          bodyKey: text.toLowerCase(),
+          boost: 0
+        })
+      })
+    }
+
+    for (const playlist of this.playlists) {
+      const sub = `Service · ${playlist.itemIds.length} item${playlist.itemIds.length === 1 ? '' : 's'}`
+      entries.push({
+        id: playlist.id,
+        kind: 'playlist',
+        title: playlist.name,
+        sub,
+        color: '#8b9cf5',
+        titleKey: playlist.name.toLowerCase(),
+        subKey: sub.toLowerCase(),
+        bodyKey: (playlist.notes ?? '').toLowerCase(),
+        boost: 22
+      })
+    }
+
+    for (const theme of this.themes) {
+      const sub = theme.system ? 'Theme · built in' : 'Theme'
+      const color = theme.background.type === 'solid' ? theme.background.value : '#8b9cf5'
+      entries.push({
+        id: theme.id,
+        kind: 'theme',
+        title: theme.name,
+        sub,
+        color,
+        titleKey: theme.name.toLowerCase(),
+        subKey: sub.toLowerCase(),
+        bodyKey: theme.sampleText.toLowerCase(),
+        boost: 14
+      })
+    }
+
+    for (const schedule of this.schedules) {
+      for (const session of schedule.sessions) {
+        const sub = `${schedule.name}${session.start ? ` · ${session.start}` : ''}`
+        entries.push({
+          id: schedule.id,
+          kind: 'session',
+          title: session.name,
+          sub,
+          color: '#f0a24b',
+          titleKey: session.name.toLowerCase(),
+          subKey: sub.toLowerCase(),
+          bodyKey: `${session.minister ?? ''} ${session.notes ?? ''}`.toLowerCase(),
+          boost: 12
+        })
+      }
+    }
+
+    return entries
+  }
+
+  search(query: string): SearchHit[] {
+    const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0) return []
+    if (!this.index) this.index = this.buildIndex()
+
+    const scored: Array<{ entry: SearchEntry; score: number }> = []
+    for (const entry of this.index) {
+      const score = scoreEntry(entry, tokens)
+      if (score > 0) scored.push({ entry, score })
+    }
+    scored.sort((a, b) => b.score - a.score || a.entry.title.length - b.entry.title.length)
+
+    return scored.slice(0, SEARCH_LIMIT).map(({ entry }) => {
+      const hit: SearchHit = {
+        id: entry.id,
+        kind: entry.kind,
+        title: entry.title,
+        sub: entry.sub,
+        color: entry.color
+      }
+      if (entry.slideIndex !== undefined) hit.slideIndex = entry.slideIndex
+      return hit
+    })
+  }
+}
+
+/** Trash rows are our own shape, so validate them here rather than in formats. */
+const coerceTrashEntry = (value: unknown): TrashEntry | null => {
+  if (!isRecord(value)) return null
+  const item = coerceItem(value.item)
+  if (!item) return null
+  return {
+    id: typeof value.id === 'string' && value.id ? value.id : item.id,
+    kind: typeof value.kind === 'string' ? value.kind : item.kind,
+    name: typeof value.name === 'string' ? value.name : item.name,
+    deletedAt: typeof value.deletedAt === 'number' ? value.deletedAt : nowStamp(),
+    slides: typeof value.slides === 'number' ? value.slides : item.slides.length,
+    item,
+    playlistIds: Array.isArray(value.playlistIds)
+      ? value.playlistIds.filter((id): id is string => typeof id === 'string')
+      : []
+  }
+}
+
+/* ------------------------------------------------------------- dialogues */
+
+const openDialogFor = async (
+  ctx: ServiceContext,
+  options: Electron.OpenDialogOptions
+): Promise<string[]> => {
+  const win = ctx.mainWindow()
+  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+  return result.canceled ? [] : result.filePaths
+}
+
+/**
+ * Ask where to save. Under E2E the OS dialog is replaced by a deterministic
+ * temp path so the suite can drive exports end to end.
+ */
+const saveDialogFor = async (
+  ctx: ServiceContext,
+  options: Electron.SaveDialogOptions,
+  e2ePath: string
+): Promise<string | null> => {
+  if (isE2E()) {
+    await mkdir(e2eDir(), { recursive: true })
+    return e2ePath
+  }
+  const win = ctx.mainWindow()
+  const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+  return result.canceled || !result.filePath ? null : result.filePath
+}
+
+const DOC_FILTERS = [
+  { name: 'AutoSermon documents', extensions: [...ALL_DOC_EXTENSIONS, ...FOREIGN_EXTENSIONS] },
+  { name: 'AutoSermon', extensions: ALL_DOC_EXTENSIONS },
+  { name: 'Text and lyrics', extensions: ['txt', 'md'] },
+  { name: 'ProPresenter', extensions: ['pro', 'pro6', 'pro5'] },
+  { name: 'Data', extensions: ['xml', 'json', 'csv'] },
+  { name: 'All files', extensions: ['*'] }
+]
+
+/* ------------------------------------------------------------ doc helpers */
+
+const emptyCreated = (): ImportResult['created'] => ({
+  items: [],
+  playlists: [],
+  themes: [],
+  templates: [],
+  schedules: []
+})
+
+const bundleSource = (): AssetBundleSource => ({
+  read: async (id) => {
+    const store = mediaStore()
+    if (!store) return null
+    try {
+      return await store.bytes(id)
+    } catch (err) {
+      log.warn(`library: could not read media ${id} while writing a document`, err)
+      return null
+    }
+  }
+})
+
+/** Copy bundled media into the library; hashing means identical bytes keep their id. */
+const absorbAssets = async (assets: DocumentAsset[]): Promise<Map<Id, Id>> => {
+  const map = new Map<Id, Id>()
+  const store = mediaStore()
+  if (!store || assets.length === 0) return map
+  for (const asset of assets) {
+    try {
+      const imported = await store.importBuffer(asset.file, asset.bytes, asset.mime)
+      map.set(asset.id, imported.id)
+    } catch (err) {
+      log.warn(`library: bundled media "${asset.file}" could not be imported`, err)
+    }
+  }
+  try {
+    await store.flush()
+  } catch (err) {
+    log.warn('library: media index flush after import failed', err)
+  }
+  return map
+}
+
+const retargetBackground = (background: Background, map: Map<Id, Id>): void => {
+  if (!background.assetId) return
+  const next = map.get(background.assetId)
+  if (next) background.assetId = next
+}
+
+/** Rewrite asset references in place, without touching any other id. */
+const retargetSlides = (slides: Slide[], map: Map<Id, Id>): void => {
+  if (map.size === 0) return
+  for (const slide of slides) {
+    retargetBackground(slide.background, map)
+    for (const layer of slide.layers) {
+      if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) {
+        const next = map.get(layer.assetId)
+        if (next) layer.assetId = next
+      }
+    }
+  }
+}
+
+const retargetTheme = (theme: Theme, map: Map<Id, Id>): void => {
+  if (map.size === 0) return
+  retargetBackground(theme.background, map)
+  for (const layer of theme.layers) {
+    if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) {
+      const next = map.get(layer.assetId)
+      if (next) layer.assetId = next
+    }
+  }
+}
+
+/* -------------------------------------------------------- text to slides */
+
+/** Optional richer surface the AI service may publish; absent in offline builds. */
+type AiSlidesFn = (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
+
+const aiSlideBridge = (ctx: ServiceContext): AiSlidesFn | null => {
+  const ai: unknown = ctx.services.ai
+  if (!isRecord(ai)) return null
+  const fn = ai.slidesFromText
+  return typeof fn === 'function' ? (fn as AiSlidesFn) : null
+}
+
+const AI_SLIDES_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    slides: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          text: { type: 'string' },
+          title: { type: 'string' },
+          group: { type: 'string' }
+        },
+        required: ['text']
+      }
+    }
+  },
+  required: ['slides']
+}
+
+const parseLooseJson = (raw: string): unknown => {
+  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(raw)
+  const body = (fenced?.[1] ?? raw).trim()
+  const start = body.search(/[[{]/)
+  if (start < 0) return null
+  try {
+    return JSON.parse(body.slice(start)) as unknown
+  } catch {
+    return null
+  }
+}
+
+/** Ask the configured model for slide splits; any wobble falls back to the splitter. */
+const aiSlidesViaComplete = async (
+  ctx: ServiceContext,
+  text: string,
+  template: TextTemplate
+): Promise<Slide[] | null> => {
+  const ai = ctx.services.ai
+  if (!ai?.configured()) return null
+
+  const chosen = ai.defaults()
+  const provider = template.aiProvider || chosen.provider
+  const model = template.aiModel || (provider === chosen.provider ? chosen.model : '')
+
+  try {
+    const response = await ai.complete({
+      provider,
+      model,
+      temperature: 0.2,
+      json: AI_SLIDES_SCHEMA,
+      messages: [
+        {
+          role: 'system',
+          content: `${
+            template.aiPrompt || 'Split the text into presentation slides.'
+          }\nReply with JSON: {"slides":[{"text":"…","group":"…","title":"…"}]}. Keep the operator's wording.`
+        },
+        { role: 'user', content: text }
+      ]
+    })
+
+    const parsed = parseLooseJson(response.text)
+    const rows = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.slides : null
+    if (!Array.isArray(rows)) return null
+
+    const slides: Slide[] = []
+    for (const row of rows) {
+      const body = typeof row === 'string' ? row : isRecord(row) ? String(row.text ?? '') : ''
+      if (!body.trim()) continue
+      const over: Partial<Slide> = {}
+      if (isRecord(row)) {
+        if (typeof row.group === 'string' && row.group.trim()) over.group = row.group.trim()
+        if (typeof row.title === 'string' && row.title.trim()) over.title = row.title.trim()
+      }
+      slides.push(textSlide(body.trim(), over))
+    }
+    return slides.length > 0 ? slides : null
+  } catch (err) {
+    log.warn('library: AI slide split failed, using the deterministic splitter', err)
+    return null
+  }
+}
+
+/* ------------------------------------------------------------------ module */
+
+let store: LibraryStore | null = null
+
+const mod: ServiceModule = {
+  name: 'library',
+
+  async register(ctx: ServiceContext): Promise<void> {
+    const library = new LibraryStore(ctx)
+    store = library
+
+    try {
+      await library.load()
+    } catch (err) {
+      log.error('library: failed to open the library', err)
+      ctx.toast('error', `Your library could not be opened: ${errorText(err)}`)
+    }
+
+    /* ------------------------------------------------- cross-service API */
+
+    ctx.services.library = {
+      snapshot: async () => library.snapshot(),
+      getItem: (id) => library.getItem(id),
+      saveItem: async (item) => saveItem(item),
+      getTheme: (id) => library.getTheme(id),
+      getTemplate: (id) => library.getTemplate(id),
+      getLayout: (id) => library.getLayout(id),
+      getSchedule: (id) => library.getSchedule(id)
+    }
+
+    /* ------------------------------------------------------------ items */
+
+    function saveItem(raw: ServiceItem): ServiceItem {
+      const incoming = coerceItem(raw)
+      if (!incoming) throw new Error('That item could not be saved because its data was unreadable.')
+      const existing = library.getItem(incoming.id)
+      const saved: ServiceItem = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.items, saved)
+      library.markDirty('items')
+      return saved
+    }
+
+    ctx.handle('library:snapshot', async () => library.snapshot())
+
+    ctx.handle('library:saveItem', async (item) => saveItem(item))
+
+    ctx.handle('library:deleteItem', async (id) => {
+      const item = library.getItem(id)
+      if (!item) return
+      const playlistIds: Id[] = []
+      for (const playlist of library.playlists) {
+        if (!playlist.itemIds.includes(id)) continue
+        playlistIds.push(playlist.id)
+        playlist.itemIds = playlist.itemIds.filter((entry) => entry !== id)
+        playlist.updatedAt = nowStamp()
+      }
+      removeById(library.items, id)
+      library.trash = library.trash.filter((entry) => entry.id !== id)
+      library.trash.unshift({
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        deletedAt: nowStamp(),
+        slides: item.slides.length,
+        item,
+        playlistIds
+      })
+      library.markDirty('items', 'playlists', 'trash')
+      log.info(`library: "${item.name}" moved to recovery`)
+    })
+
+    ctx.handle('library:restoreItem', async (id) => {
+      const at = library.trash.findIndex((entry) => entry.id === id)
+      if (at < 0) {
+        ctx.toast('warn', 'That item is no longer in recovery.')
+        return
+      }
+      const [entry] = library.trash.splice(at, 1)
+      upsert(library.items, entry.item)
+      for (const playlistId of entry.playlistIds) {
+        const playlist = library.getPlaylist(playlistId)
+        if (!playlist || playlist.itemIds.includes(entry.id)) continue
+        playlist.itemIds.push(entry.id)
+        playlist.updatedAt = nowStamp()
+      }
+      library.markDirty('items', 'playlists', 'trash')
+      ctx.toast('success', `"${entry.name}" is back in your library.`)
+    })
+
+    ctx.handle('library:purgeDeleted', async (id) => {
+      if (typeof id === 'string' && id) {
+        const before = library.trash.length
+        library.trash = library.trash.filter((entry) => entry.id !== id)
+        if (library.trash.length === before) return
+        library.markDirty('trash')
+        return
+      }
+      if (library.trash.length === 0) return
+      const count = library.trash.length
+      library.trash = []
+      library.markDirty('trash')
+      ctx.toast('info', `Removed ${count} item${count === 1 ? '' : 's'} permanently.`)
+    })
+
+    ctx.handle('library:duplicateItem', async (id) => {
+      const source = library.getItem(id)
+      if (!source) throw new Error('That item is no longer in your library.')
+
+      const copy = structuredClone(source)
+      const slideIds = new Map<Id, Id>()
+      copy.id = makeId()
+      copy.name = `${source.name} copy`
+      copy.createdAt = nowStamp()
+      copy.updatedAt = copy.createdAt
+      for (const slide of copy.slides) {
+        const next = makeId()
+        slideIds.set(slide.id, next)
+        slide.id = next
+        for (const layer of slide.layers) layer.id = makeId()
+      }
+      if (copy.arrangement) {
+        copy.arrangement = copy.arrangement
+          .map((slideId) => slideIds.get(slideId) ?? null)
+          .filter((slideId): slideId is Id => slideId !== null)
+      }
+
+      const at = library.items.findIndex((item) => item.id === id)
+      if (at >= 0) library.items.splice(at + 1, 0, copy)
+      else library.items.push(copy)
+      library.markDirty('items')
+      return copy
+    })
+
+    /* -------------------------------------------------------- playlists */
+
+    ctx.handle('library:savePlaylist', async (playlist) => {
+      const incoming = coercePlaylist(playlist)
+      if (!incoming) throw new Error('That service could not be saved because its data was unreadable.')
+      const existing = library.getPlaylist(incoming.id)
+      const saved: Playlist = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.playlists, saved)
+      library.markDirty('playlists')
+      return saved
+    })
+
+    ctx.handle('library:deletePlaylist', async (id) => {
+      if (!removeById(library.playlists, id)) return
+      library.markDirty('playlists')
+    })
+
+    /* ---------------------------------------------------------- folders */
+
+    ctx.handle('library:saveFolder', async (folder) => {
+      const incoming = coerceFolder(folder)
+      if (!incoming) throw new Error('That folder could not be saved.')
+      // A folder may not become its own ancestor, or the sidebar loops forever.
+      if (incoming.parentId === incoming.id) incoming.parentId = null
+      let cursor = incoming.parentId
+      const seen = new Set<Id>([incoming.id])
+      while (cursor) {
+        if (seen.has(cursor)) {
+          incoming.parentId = null
+          break
+        }
+        seen.add(cursor)
+        cursor = library.folders.find((entry) => entry.id === cursor)?.parentId ?? null
+      }
+      upsert(library.folders, incoming)
+      library.markDirty('folders')
+      return incoming
+    })
+
+    ctx.handle('library:deleteFolder', async (id) => {
+      const folder = removeById(library.folders, id)
+      if (!folder) return
+      // Grandchildren move up rather than vanishing with their parent.
+      for (const child of library.folders) {
+        if (child.parentId === id) child.parentId = folder.parentId
+      }
+      let touchedItems = false
+      for (const item of library.items) {
+        if (item.folderId !== id) continue
+        item.folderId = folder.parentId
+        item.updatedAt = nowStamp()
+        touchedItems = true
+      }
+      library.markDirty('folders')
+      if (touchedItems) library.markDirty('items')
+    })
+
+    /* ----------------------------------------------------------- themes */
+
+    ctx.handle('library:saveTheme', async (theme) => {
+      const incoming = coerceTheme(theme)
+      if (!incoming) throw new Error('That theme could not be saved.')
+      const existing = library.getTheme(incoming.id)
+      const saved: Theme = {
+        ...incoming,
+        // The starter pack stays flagged as system however it is edited.
+        system: existing?.system ?? incoming.system,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.themes, saved)
+      library.markDirty('themes')
+      return saved
+    })
+
+    ctx.handle('library:deleteTheme', async (id) => {
+      const theme = library.getTheme(id)
+      if (!theme) return
+      if (theme.system) {
+        ctx.toast('warn', `"${theme.name}" is a built-in theme and cannot be deleted.`)
+        return
+      }
+      removeById(library.themes, id)
+      let touchedItems = false
+      for (const item of library.items) {
+        if (item.themeId !== id) continue
+        item.themeId = null
+        item.updatedAt = nowStamp()
+        touchedItems = true
+      }
+      library.markDirty('themes')
+      if (touchedItems) library.markDirty('items')
+    })
+
+    /* -------------------------------------------------------- templates */
+
+    ctx.handle('library:saveTemplate', async (template) => {
+      const incoming = coerceTemplate(template)
+      if (!incoming) throw new Error('That template could not be saved.')
+      const existing = library.getTemplate(incoming.id)
+      const saved: TextTemplate = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.templates, saved)
+      library.markDirty('templates')
+      return saved
+    })
+
+    ctx.handle('library:deleteTemplate', async (id) => {
+      if (!removeById(library.templates, id)) return
+      library.markDirty('templates')
+    })
+
+    /* -------------------------------------------------------- schedules */
+
+    ctx.handle('library:saveSchedule', async (schedule) => {
+      const incoming = coerceSchedule(schedule)
+      if (!incoming) throw new Error('That schedule could not be saved.')
+      const existing = library.getSchedule(incoming.id)
+      const saved: Schedule = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.schedules, saved)
+      library.markDirty('schedules')
+      return saved
+    })
+
+    ctx.handle('library:deleteSchedule', async (id) => {
+      if (!removeById(library.schedules, id)) return
+      library.markDirty('schedules')
+    })
+
+    /* ---------------------------------------------------------- layouts */
+
+    ctx.handle('library:saveLayout', async (layout) => {
+      const incoming = coerceLayout(layout)
+      if (!incoming) throw new Error('That display layout could not be saved.')
+      upsert(library.layouts, incoming)
+      library.markDirty('layouts')
+      return incoming
+    })
+
+    ctx.handle('library:deleteLayout', async (id) => {
+      const layout = removeById(library.layouts, id)
+      if (!layout) return
+      library.markDirty('layouts')
+
+      // Never leave the audience display pointing at a layout that is gone.
+      const display = ctx.settings().display
+      const replacement = library.layouts.find((entry) => entry.target === layout.target)?.id ?? null
+      const patch: { display: { scriptureLayoutId?: Id | null; notesLayoutId?: Id | null } } = { display: {} }
+      if (display.scriptureLayoutId === id) patch.display.scriptureLayoutId = replacement
+      if (display.notesLayoutId === id) patch.display.notesLayoutId = replacement
+      if (Object.keys(patch.display).length > 0) {
+        try {
+          await ctx.patchSettings(patch)
+        } catch (err) {
+          log.warn('library: could not repoint the display layout setting', err)
+        }
+      }
+    })
+
+    /* ----------------------------------------------------------- search */
+
+    ctx.handle('library:search', async (q) => library.search(typeof q === 'string' ? q : ''))
+
+    /* ------------------------------------------------------------ export */
+
+    const exportDocument = async (kind: AutoSermonDocKind, ids: Id[]): Promise<SaveDialogResult> => {
+      const extension = DOC_EXTENSIONS[kind]
+      const assetIds = new Set<Id>()
+      let payload: unknown = null
+      let name = 'AutoSermon'
+
+      switch (kind) {
+        case 'service': {
+          const playlist =
+            ids.map((id) => library.getPlaylist(id)).find((entry): entry is Playlist => Boolean(entry)) ??
+            null
+          const items = playlist
+            ? playlist.itemIds
+                .map((id) => library.getItem(id))
+                .filter((item): item is ServiceItem => Boolean(item))
+            : ids.map((id) => library.getItem(id)).filter((item): item is ServiceItem => Boolean(item))
+          if (!playlist && items.length === 0) {
+            ctx.toast('warn', 'Select a service or some items to export first.')
+            return { canceled: true, path: null }
+          }
+          const at = nowStamp()
+          const resolved: Playlist = playlist ?? {
+            id: makeId(),
+            name: 'Exported service',
+            itemIds: items.map((item) => item.id),
+            date: dateStamp(),
+            createdAt: at,
+            updatedAt: at
+          }
+          const themeIds = new Set(
+            items.map((item) => item.themeId).filter((id): id is Id => typeof id === 'string')
+          )
+          const themes = [...themeIds]
+            .map((id) => library.getTheme(id))
+            .filter((theme): theme is Theme => Boolean(theme))
+          const itemIdSet = new Set(items.map((item) => item.id))
+          const schedule = library.schedules.find((entry) =>
+            entry.sessions.some((session) => session.triggerItemId && itemIdSet.has(session.triggerItemId))
+          )
+          collectItemAssets(items, assetIds)
+          collectThemeAssets(themes, assetIds)
+          name = resolved.name
+          payload = schedule
+            ? { playlist: resolved, items, themes, schedule }
+            : { playlist: resolved, items, themes }
+          break
+        }
+        case 'item': {
+          const item = ids.map((id) => library.getItem(id)).find((entry): entry is ServiceItem => Boolean(entry))
+          if (!item) {
+            ctx.toast('warn', 'Select an item to export first.')
+            return { canceled: true, path: null }
+          }
+          if (ids.length > 1) {
+            ctx.toast('info', 'An item file holds one item — export a service to keep several together.')
+          }
+          const theme = item.themeId ? library.getTheme(item.themeId) : undefined
+          const themes = theme ? [theme] : []
+          collectItemAssets([item], assetIds)
+          collectThemeAssets(themes, assetIds)
+          name = item.name
+          payload = { item, themes }
+          break
+        }
+        case 'theme': {
+          const theme = ids.map((id) => library.getTheme(id)).find((entry): entry is Theme => Boolean(entry))
+          if (!theme) {
+            ctx.toast('warn', 'Select a theme to export first.')
+            return { canceled: true, path: null }
+          }
+          collectThemeAssets([theme], assetIds)
+          name = theme.name
+          payload = { theme }
+          break
+        }
+        case 'template': {
+          const template = ids
+            .map((id) => library.getTemplate(id))
+            .find((entry): entry is TextTemplate => Boolean(entry))
+          if (!template) {
+            ctx.toast('warn', 'Select a template to export first.')
+            return { canceled: true, path: null }
+          }
+          name = template.name
+          payload = { template }
+          break
+        }
+        case 'schedule': {
+          const schedule = ids
+            .map((id) => library.getSchedule(id))
+            .find((entry): entry is Schedule => Boolean(entry))
+          if (!schedule) {
+            ctx.toast('warn', 'Select a schedule to export first.')
+            return { canceled: true, path: null }
+          }
+          name = schedule.name
+          payload = { schedule }
+          break
+        }
+        case 'layout': {
+          const layout = ids
+            .map((id) => library.getLayout(id))
+            .find((entry): entry is DisplayLayout => Boolean(entry))
+          if (!layout) {
+            ctx.toast('warn', 'Select a display layout to export first.')
+            return { canceled: true, path: null }
+          }
+          collectLayoutAssets([layout], assetIds)
+          name = layout.name
+          payload = { layout }
+          break
+        }
+        case 'backup': {
+          const media = mediaStore()?.list() ?? []
+          for (const asset of media) assetIds.add(asset.id)
+          name = `AutoSermon-backup-${dateStamp()}`
+          payload = backupPayload(ctx, library, media)
+          break
+        }
+        default: {
+          // Translations are installed, indexed and removed by the Bible
+          // service; the library never holds their verse payload.
+          ctx.toast('info', 'Bible translations are managed in the Bible tab, not the library.')
+          return { canceled: true, path: null }
+        }
+      }
+
+      const fileName = `${safeFileName(name)}.${extension}`
+      const target = await saveDialogFor(
+        ctx,
+        {
+          title: `Export ${DOC_LABELS[kind]}`,
+          defaultPath: fileName,
+          filters: [{ name: DOC_LABELS[kind], extensions: [extension] }]
+        },
+        join(e2eDir(), `${kind}.${extension}`)
+      )
+      if (!target) return { canceled: true, path: null }
+
+      try {
+        const written = await writeDocument(target, kind, payload, [...assetIds], bundleSource(), {
+          version: app.getVersion()
+        })
+        const mb = written.bytes / 1_000_000
+        ctx.toast(
+          'success',
+          `Exported ${basename(target)}${written.assets > 0 ? ` with ${written.assets} media file(s)` : ''} · ${
+            mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(written.bytes / 1000))} KB`
+          }.`
+        )
+        log.info(`library: exported ${kind} to ${target}`)
+        return { canceled: false, path: target }
+      } catch (err) {
+        log.error('library: export failed', err)
+        ctx.toast('error', `Export failed: ${errorText(err)}`)
+        return { canceled: true, path: null }
+      }
+    }
+
+    ctx.handle('doc:export', async (kind, ids) => {
+      const safeKind: AutoSermonDocKind = typeof kind === 'string' && kind in DOC_EXTENSIONS ? kind : 'item'
+      const safeIds = Array.isArray(ids) ? ids.filter((id): id is Id => typeof id === 'string') : []
+      return exportDocument(safeKind, safeIds)
+    })
+
+    ctx.handle('doc:backup', async () => exportDocument('backup', []))
+
+    /* ------------------------------------------------------------ import */
+
+    /** Merge one validated AutoSermon document into the library, re-idding it. */
+    const absorbDocument = async (
+      document: ReadDocumentResult,
+      created: ImportResult['created']
+    ): Promise<void> => {
+      const remap = createRemap()
+      const assetMap = await absorbAssets(document.assets)
+      for (const [oldId, newId] of assetMap) remap.keep(oldId, newId)
+
+      const importCtx: ImportContext = {
+        remap,
+        isBuiltIn: (id) => library.knowsId(id),
+        hasAsset: (id) => mediaStore()?.has(id) ?? false
+      }
+
+      const addThemes = (themes: Theme[]): void => {
+        for (const theme of reidThemes(themes, importCtx)) {
+          upsert(library.themes, theme)
+          created.themes.push(theme.id)
+        }
+        if (themes.length > 0) library.markDirty('themes')
+      }
+
+      const addItems = (items: ServiceItem[]): ServiceItem[] => {
+        const cloned = reidItems(items, importCtx)
+        relinkItems(cloned, importCtx)
+        for (const item of cloned) {
+          upsert(library.items, item)
+          created.items.push(item.id)
+        }
+        if (cloned.length > 0) library.markDirty('items')
+        return cloned
+      }
+
+      const body = document.body
+      switch (body.kind) {
+        case 'service': {
+          addThemes(body.service.themes)
+          addItems(body.service.items)
+          const playlist = reidPlaylist(body.service.playlist, importCtx)
+          upsert(library.playlists, playlist)
+          created.playlists.push(playlist.id)
+          library.markDirty('playlists')
+          if (body.service.schedule) {
+            const schedule = reidSchedule(body.service.schedule, importCtx)
+            upsert(library.schedules, schedule)
+            created.schedules.push(schedule.id)
+            library.markDirty('schedules')
+          }
+          break
+        }
+        case 'item': {
+          addThemes(body.item.themes)
+          addItems([body.item.item])
+          break
+        }
+        case 'theme': {
+          addThemes([body.theme])
+          break
+        }
+        case 'template': {
+          const template = reidTemplate(body.template, importCtx)
+          if (template) {
+            upsert(library.templates, template)
+            created.templates.push(template.id)
+            library.markDirty('templates')
+          }
+          break
+        }
+        case 'schedule': {
+          const schedule = reidSchedule(body.schedule, importCtx)
+          upsert(library.schedules, schedule)
+          created.schedules.push(schedule.id)
+          library.markDirty('schedules')
+          break
+        }
+        case 'layout': {
+          const layout = reidLayout(body.layout, importCtx)
+          if (layout) {
+            upsert(library.layouts, layout)
+            library.markDirty('layouts')
+          }
+          break
+        }
+        case 'backup': {
+          // Importing a backup merges it alongside the current library;
+          // `doc:restore` is the one that replaces everything.
+          const folders = reidFolders(body.backup.folders, importCtx)
+          for (const folder of folders) upsert(library.folders, folder)
+          if (folders.length > 0) library.markDirty('folders')
+
+          addThemes(body.backup.themes)
+
+          for (const raw of body.backup.templates) {
+            const template = reidTemplate(raw, importCtx)
+            if (!template) continue
+            upsert(library.templates, template)
+            created.templates.push(template.id)
+            library.markDirty('templates')
+          }
+          for (const raw of body.backup.layouts) {
+            const layout = reidLayout(raw, importCtx)
+            if (!layout) continue
+            upsert(library.layouts, layout)
+            library.markDirty('layouts')
+          }
+
+          addItems(body.backup.items)
+
+          for (const raw of body.backup.playlists) {
+            const playlist = reidPlaylist(raw, importCtx)
+            upsert(library.playlists, playlist)
+            created.playlists.push(playlist.id)
+            library.markDirty('playlists')
+          }
+          for (const raw of body.backup.schedules) {
+            const schedule = reidSchedule(raw, importCtx)
+            upsert(library.schedules, schedule)
+            created.schedules.push(schedule.id)
+            library.markDirty('schedules')
+          }
+          break
+        }
+        default:
+          throw new DocumentError('Bible translations are installed from the Bible tab, not imported here.')
+      }
+    }
+
+    const importFiles = async (paths: string[]): Promise<ImportResult> => {
+      const created = emptyCreated()
+      const problems: string[] = []
+      let lastKind: AutoSermonDocKind | undefined
+
+      for (const file of paths) {
+        const docKind = kindForFile(file)
+        try {
+          if (docKind) {
+            const document = await readDocument(file)
+            await absorbDocument(document, created)
+            lastKind = document.manifest.kind
+          } else if (FOREIGN_EXTENSIONS.includes(extOf(file))) {
+            const foreign = await importForeignFile(file)
+            for (const item of foreign.items) {
+              upsert(library.items, item)
+              created.items.push(item.id)
+            }
+            for (const schedule of foreign.schedules) {
+              upsert(library.schedules, schedule)
+              created.schedules.push(schedule.id)
+            }
+            if (foreign.items.length > 0) library.markDirty('items')
+            if (foreign.schedules.length > 0) library.markDirty('schedules')
+            problems.push(...foreign.warnings)
+            if (foreign.items.length === 0 && foreign.schedules.length === 0 && foreign.warnings.length === 0) {
+              problems.push(`${basename(file)}: nothing to import.`)
+            }
+          } else {
+            problems.push(`${basename(file)}: AutoSermon does not know this file type.`)
+          }
+        } catch (err) {
+          const message = err instanceof DocumentError ? err.message : errorText(err)
+          log.error(`library: import of ${file} failed`, err)
+          problems.push(`${basename(file)}: ${message}`)
+        }
+      }
+
+      const total =
+        created.items.length +
+        created.playlists.length +
+        created.themes.length +
+        created.templates.length +
+        created.schedules.length
+
+      if (total > 0) {
+        ctx.toast('success', `Imported ${total} record${total === 1 ? '' : 's'} from ${paths.length} file(s).`)
+      }
+      for (const problem of problems.slice(0, 3)) ctx.toast('warn', problem)
+
+      const result: ImportResult = { ok: total > 0, created }
+      if (lastKind) result.kind = lastKind
+      if (total === 0) result.error = problems[0] ?? 'Nothing could be imported from that file.'
+      return result
+    }
+
+    ctx.handle('doc:import', async (paths) => {
+      let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
+      if (chosen.length === 0) {
+        if (isE2E()) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
+        chosen = await openDialogFor(ctx, {
+          title: 'Import into your library',
+          properties: ['openFile', 'multiSelections'],
+          filters: DOC_FILTERS
+        })
+      }
+      if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
+      return importFiles(chosen)
+    })
+
+    /* ----------------------------------------------------------- restore */
+
+    ctx.handle('doc:restore', async () => {
+      const created = emptyCreated()
+      if (isE2E()) return { ok: false, created, error: 'Cancelled' }
+
+      const [file] = await openDialogFor(ctx, {
+        title: 'Restore from a backup',
+        properties: ['openFile'],
+        filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
+      })
+      if (!file) return { ok: false, created, error: 'Cancelled' }
+
+      let document: ReadDocumentResult
+      try {
+        document = await readDocument(file)
+      } catch (err) {
+        const error = err instanceof DocumentError ? err.message : errorText(err)
+        ctx.toast('error', error)
+        return { ok: false, created, error }
+      }
+
+      if (document.body.kind !== 'backup') {
+        const error = 'That file is not an AutoSermon backup. Use Import for single documents.'
+        ctx.toast('error', error)
+        return { ok: false, created, error }
+      }
+      const backup = document.body.backup
+
+      // Keep a copy of what is being replaced — a restore is irreversible otherwise.
+      try {
+        const safety = join(
+          ctx.paths.library,
+          `pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.${DOC_EXTENSIONS.backup}`
+        )
+        await writeDocument(safety, 'backup', backupPayload(ctx, library, mediaStore()?.list() ?? []), [], undefined, {
+          version: app.getVersion()
+        })
+        log.info(`library: pre-restore snapshot written to ${safety}`)
+      } catch (err) {
+        log.warn('library: could not write the pre-restore snapshot', err)
+      }
+
+      const assetMap = await absorbAssets(document.assets)
+      for (const item of backup.items) retargetSlides(item.slides, assetMap)
+      for (const theme of backup.themes) retargetTheme(theme, assetMap)
+      for (const layout of backup.layouts) retargetBackground(layout.background, assetMap)
+
+      library.items = backup.items
+      library.playlists = backup.playlists
+      library.folders = backup.folders
+      library.themes = backup.themes.length > 0 ? backup.themes : builtInThemes()
+      library.templates = backup.templates.length > 0 ? backup.templates : builtInTemplates()
+      library.schedules = backup.schedules
+      library.layouts = backup.layouts.length > 0 ? backup.layouts : defaultLayouts()
+      library.trash = []
+      library.markDirty(
+        'items',
+        'playlists',
+        'folders',
+        'themes',
+        'templates',
+        'schedules',
+        'layouts',
+        'trash'
+      )
+      await library.flush()
+
+      created.items = library.items.map((entry) => entry.id)
+      created.playlists = library.playlists.map((entry) => entry.id)
+      created.themes = library.themes.map((entry) => entry.id)
+      created.templates = library.templates.map((entry) => entry.id)
+      created.schedules = library.schedules.map((entry) => entry.id)
+
+      if (backup.settings) {
+        try {
+          await ctx.patchSettings(backup.settings)
+        } catch (err) {
+          log.warn('library: the backup settings could not be applied', err)
+        }
+      }
+
+      ctx.emit({ type: 'library:changed' })
+      ctx.toast('success', `Restored ${created.items.length} item(s) from ${basename(file)}.`)
+      log.info(`library: restored from ${file}`)
+      return { ok: true, kind: 'backup' as AutoSermonDocKind, created }
+    })
+
+    /* ------------------------------------------------------ slide images */
+
+    ctx.handle('doc:exportSlideImages', async (itemId) => {
+      const item = library.getItem(itemId)
+      if (!item) {
+        ctx.toast('warn', 'That item is no longer in your library.')
+        return { canceled: true, path: null }
+      }
+      const ordered = orderedSlides(item)
+      if (ordered.length === 0) {
+        ctx.toast('warn', `"${item.name}" has no slides to export.`)
+        return { canceled: true, path: null }
+      }
+
+      let folder: string
+      if (isE2E()) {
+        folder = join(e2eDir(), 'slides', safeFileName(item.name))
+        await mkdir(folder, { recursive: true })
+      } else {
+        const [chosen] = await openDialogFor(ctx, {
+          title: `Export "${item.name}" as images`,
+          buttonLabel: 'Export here',
+          properties: ['openDirectory', 'createDirectory']
+        })
+        if (!chosen) return { canceled: true, path: null }
+        folder = join(chosen, safeFileName(item.name))
+        await mkdir(folder, { recursive: true })
+      }
+
+      const renderer = new OffscreenRenderer()
+      let written = 0
+      try {
+        for (let index = 0; index < ordered.length; index += 1) {
+          const slide = ordered[index]
+          const assets = await resolveSlideAssets(slide)
+          let png: Buffer
+          try {
+            png = await renderer.capture(slideDocument(slide, assets), EXPORT_WIDTH, EXPORT_HEIGHT)
+          } catch (err) {
+            // A huge embedded background can defeat the data: URL. Losing the
+            // artwork beats losing the slide, so retry with the text only.
+            log.warn(`library: slide ${index + 1} render retried without media`, err)
+            png = await renderer.capture(
+              slideDocument(slide, new Map()),
+              EXPORT_WIDTH,
+              EXPORT_HEIGHT
+            )
+          }
+          const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
+          const file = join(folder, `${pad2(index + 1)} ${label}.png`)
+          await writeFile(file, png)
+          written += 1
+        }
+      } catch (err) {
+        log.error('library: slide image export failed', err)
+        ctx.toast('error', `Slide export failed after ${written} image(s): ${errorText(err)}`)
+        return written > 0 ? { canceled: false, path: folder } : { canceled: true, path: null }
+      } finally {
+        renderer.dispose()
+      }
+
+      ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'}.`)
+      log.info(`library: wrote ${written} slide images to ${folder}`)
+      return { canceled: false, path: folder }
+    })
+
+    /* -------------------------------------------------------- text tools */
+
+    ctx.handle('doc:importText', async (text, templateId) => {
+      const body = typeof text === 'string' ? text : ''
+      if (!body.trim()) return { slides: [] }
+
+      const template = typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined
+      if (!template) return { slides: slidesFromText(body) }
+
+      if (template.processing === 'ai') {
+        const bridge = aiSlideBridge(ctx)
+        if (bridge) {
+          try {
+            const slides = await bridge(body, template.id)
+            if (slides.length > 0) return { slides }
+          } catch (err) {
+            log.warn('library: the AI service could not split that text', err)
+          }
+        }
+        const viaModel = await aiSlidesViaComplete(ctx, body, template)
+        if (viaModel && viaModel.length > 0) return { slides: viaModel }
+        // No provider, no internet, or a bad reply — the church still gets slides.
+      }
+
+      const slides = slidesFromTemplate(body, template)
+      return { slides: slides.length > 0 ? slides : slidesFromText(body) }
+    })
+
+    ctx.handle('doc:openDialog', async (filters, multi) => {
+      if (isE2E()) return { canceled: true, paths: [] } satisfies OpenDialogResult
+      const safeFilters = Array.isArray(filters)
+        ? filters
+            .filter((entry): entry is { name: string; extensions: string[] } => isRecord(entry))
+            .map((entry) => ({
+              name: typeof entry.name === 'string' ? entry.name : 'Files',
+              extensions: Array.isArray(entry.extensions)
+                ? entry.extensions.filter((ext): ext is string => typeof ext === 'string')
+                : ['*']
+            }))
+        : []
+      const properties: Array<'openFile' | 'multiSelections'> = multi
+        ? ['openFile', 'multiSelections']
+        : ['openFile']
+      const paths = await openDialogFor(ctx, {
+        title: 'Choose a file',
+        properties,
+        filters: safeFilters.length > 0 ? safeFilters : [{ name: 'All files', extensions: ['*'] }]
+      })
+      return { canceled: paths.length === 0, paths }
+    })
+
+    ctx.handle('doc:readTextFile', async (path) => {
+      if (typeof path !== 'string' || !path) throw new Error('No file was given to read.')
+      try {
+        const buffer = await readFile(path)
+        if (buffer.byteLength > MAX_TEXT_BYTES) {
+          throw new Error('That file is too large to open as text.')
+        }
+        return buffer.toString('utf8')
+      } catch (err) {
+        const message = errorText(err)
+        log.error(`library: could not read ${path}`, err)
+        ctx.toast('error', `Could not read ${basename(path)}: ${message}`)
+        throw new Error(`Could not read ${basename(path)}: ${message}`)
+      }
+    })
+  },
+
+  ready(): void {
+    const library = store
+    if (!library) return
+    log.info(
+      `library: ${library.items.length} item(s), ${library.playlists.length} service(s), ` +
+        `${library.themes.length} theme(s), ${library.templates.length} template(s), ` +
+        `${library.schedules.length} schedule(s), ${library.trash.length} in recovery`
+    )
+  },
+
+  async dispose(): Promise<void> {
+    const library = store
+    store = null
+    if (!library) return
+    try {
+      await library.close()
+    } catch (err) {
+      log.error('library: final flush failed', err)
+    }
+  }
+}
+
+/* --------------------------------------------------------------- helpers */
+
+/** Playback order: the saved arrangement when there is one, else natural order. */
+function orderedSlides(item: ServiceItem): Slide[] {
+  if (!item.arrangement || item.arrangement.length === 0) return item.slides
+  const byId = new Map(item.slides.map((slide) => [slide.id, slide]))
+  const ordered = item.arrangement
+    .map((id) => byId.get(id))
+    .filter((slide): slide is Slide => slide !== undefined)
+  return ordered.length > 0 ? ordered : item.slides
+}
+
+function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaAsset[]): BackupPayload {
+  return {
+    savedAt: nowStamp(),
+    appVersion: app.getVersion(),
+    settings: ctx.settings(),
+    items: library.items,
+    playlists: library.playlists,
+    folders: library.folders,
+    themes: library.themes,
+    templates: library.templates,
+    schedules: library.schedules,
+    layouts: library.layouts,
+    media
+  }
+}
+
+export default mod

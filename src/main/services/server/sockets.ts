@@ -1,0 +1,222 @@
+/**
+ * The /ws hub.
+ *
+ * One WebSocketServer in `noServer` mode is attached to the HTTP listener so a
+ * single port serves both the pages and the live feed. Clients pick channels
+ * with `{"sub":["program","timer"]}`; every message they get back is a
+ * `HubMessage`. Sockets that miss two heartbeats are dropped — projectors on a
+ * flaky church wifi disappear without a close frame all the time.
+ */
+import type { IncomingMessage, Server as HttpServer } from 'node:http'
+import type { Duplex } from 'node:stream'
+import { WebSocket, WebSocketServer, type RawData } from 'ws'
+
+export const CHANNELS = ['program', 'timer', 'transcript'] as const
+export type Channel = (typeof CHANNELS)[number]
+
+export const isChannel = (value: unknown): value is Channel =>
+  typeof value === 'string' && (CHANNELS as readonly string[]).includes(value)
+
+export interface HubMessage {
+  ch: Channel | 'hello'
+  /** Wall clock of the change, used by peer sync for last-write-wins. */
+  at: number
+  /** Device id of the instance the change originated on. */
+  origin: string
+  data: unknown
+}
+
+export interface HubOptions {
+  /** Our device id; stamped on every message we originate. */
+  origin: () => string
+  /** Current payload for a channel, sent the moment a client subscribes. */
+  snapshot: (channel: Channel) => unknown
+  /** Payload for the hello frame. */
+  hello: () => unknown
+  /** Reject upgrades from origins we do not serve. */
+  allowOrigin: (origin: string | undefined) => boolean
+  log: (message: string) => void
+}
+
+const MAX_CLIENTS = 64
+const HEARTBEAT_MS = 30_000
+
+interface Client {
+  socket: WebSocket
+  subs: Set<Channel>
+  alive: boolean
+  ip: string
+}
+
+export class SocketHub {
+  private readonly wss: WebSocketServer
+  private readonly clients = new Map<WebSocket, Client>()
+  private readonly last = new Map<Channel, HubMessage>()
+  private heartbeat: NodeJS.Timeout | null = null
+  private upgrade: ((req: IncomingMessage, socket: Duplex, head: Buffer) => void) | null = null
+  private host: HttpServer | null = null
+
+  constructor(private readonly opts: HubOptions) {
+    this.wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024, clientTracking: false })
+  }
+
+  /** Take over `upgrade` for the /ws path on this HTTP server. */
+  attach(server: HttpServer): void {
+    this.detach()
+    this.host = server
+    this.upgrade = (req, socket, head): void => {
+      let path = '/'
+      try {
+        path = new URL(req.url ?? '/', 'http://local').pathname
+      } catch {
+        path = '/'
+      }
+      if (path !== '/ws') return
+      if (!this.opts.allowOrigin(req.headers.origin)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      if (this.clients.size >= MAX_CLIENTS) {
+        socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      this.wss.handleUpgrade(req, socket, head, (ws) => this.accept(ws, req))
+    }
+    server.on('upgrade', this.upgrade)
+
+    this.heartbeat = setInterval(() => {
+      for (const client of [...this.clients.values()]) {
+        if (!client.alive) {
+          this.drop(client.socket, true)
+          continue
+        }
+        client.alive = false
+        try {
+          client.socket.ping()
+        } catch {
+          this.drop(client.socket, true)
+        }
+      }
+    }, HEARTBEAT_MS)
+    this.heartbeat.unref?.()
+  }
+
+  private detach(): void {
+    if (this.host && this.upgrade) this.host.off('upgrade', this.upgrade)
+    this.host = null
+    this.upgrade = null
+    if (this.heartbeat) clearInterval(this.heartbeat)
+    this.heartbeat = null
+  }
+
+  private accept(socket: WebSocket, req: IncomingMessage): void {
+    const client: Client = {
+      socket,
+      subs: new Set<Channel>(),
+      alive: true,
+      ip: req.socket.remoteAddress ?? '?'
+    }
+    this.clients.set(socket, client)
+    socket.on('pong', () => {
+      client.alive = true
+    })
+    socket.on('message', (raw: RawData) => this.onMessage(client, raw))
+    socket.on('error', () => this.drop(socket, true))
+    socket.on('close', () => this.clients.delete(socket))
+    this.sendTo(socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: this.opts.hello() })
+  }
+
+  private onMessage(client: Client, raw: RawData): void {
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw.toString())
+    } catch {
+      return
+    }
+    if (typeof parsed !== 'object' || parsed === null) return
+    const msg = parsed as Record<string, unknown>
+
+    const subs = msg.sub
+    if (Array.isArray(subs)) {
+      for (const entry of subs) {
+        if (!isChannel(entry) || client.subs.has(entry)) continue
+        client.subs.add(entry)
+        const cached = this.last.get(entry)
+        const data = cached ? cached.data : this.opts.snapshot(entry)
+        this.sendTo(client.socket, {
+          ch: entry,
+          at: cached?.at ?? Date.now(),
+          origin: cached?.origin ?? this.opts.origin(),
+          data
+        })
+      }
+    }
+    const unsubs = msg.unsub
+    if (Array.isArray(unsubs)) {
+      for (const entry of unsubs) if (isChannel(entry)) client.subs.delete(entry)
+    }
+    if (msg.ping) this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: { pong: true } })
+  }
+
+  private sendTo(socket: WebSocket, message: HubMessage): void {
+    if (socket.readyState !== WebSocket.OPEN) return
+    try {
+      socket.send(JSON.stringify(message))
+    } catch (err) {
+      this.opts.log(`socket send failed: ${String(err)}`)
+      this.drop(socket, true)
+    }
+  }
+
+  private drop(socket: WebSocket, hard: boolean): void {
+    this.clients.delete(socket)
+    try {
+      if (hard) socket.terminate()
+      else socket.close(1001, 'server shutting down')
+    } catch {
+      /* already gone */
+    }
+  }
+
+  /** Push a payload to every subscriber of `channel`. */
+  broadcast(channel: Channel, data: unknown, origin = this.opts.origin(), at = Date.now()): void {
+    const message: HubMessage = { ch: channel, at, origin, data }
+    this.last.set(channel, message)
+    const frame = JSON.stringify(message)
+    for (const client of [...this.clients.values()]) {
+      if (!client.subs.has(channel)) continue
+      if (client.socket.readyState !== WebSocket.OPEN) {
+        this.drop(client.socket, true)
+        continue
+      }
+      try {
+        client.socket.send(frame)
+      } catch {
+        this.drop(client.socket, true)
+      }
+    }
+  }
+
+  /** Latest payload pushed on a channel, if any. */
+  latest(channel: Channel): HubMessage | undefined {
+    return this.last.get(channel)
+  }
+
+  clientCount(): number {
+    return this.clients.size
+  }
+
+  close(): void {
+    this.detach()
+    for (const client of [...this.clients.values()]) this.drop(client.socket, false)
+    this.clients.clear()
+    this.last.clear()
+    try {
+      this.wss.close()
+    } catch {
+      /* nothing listening */
+    }
+  }
+}

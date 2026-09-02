@@ -1,0 +1,880 @@
+/**
+ * The express app behind the LAN server: pages, media, and the /api/v1 control
+ * API.
+ *
+ * Design notes that matter on a Sunday morning:
+ *  - Everything reads `ctx.settings()` per request, so toggling the API or the
+ *    upload PIN takes effect without restarting the listener.
+ *  - Two ways in. External integrations present the bearer token from
+ *    Settings > Network. The /remote page presents a per-run remote token that
+ *    only unlocks the transport-control subset, so the real API token never has
+ *    to be embedded in a web page.
+ *  - Nothing here returns a filesystem path, a settings blob or a secret.
+ */
+import { createWriteStream } from 'node:fs'
+import { mkdir, rename, rm, stat } from 'node:fs/promises'
+import path from 'node:path'
+import { randomUUID, timingSafeEqual } from 'node:crypto'
+import express, { type Express, type NextFunction, type Request, type RequestHandler, type Response } from 'express'
+import type { ServiceContext } from '../../context'
+import type { LibrarySnapshot } from '../../../shared/ipc'
+import type {
+  Id,
+  ProgramContent,
+  ProgramState,
+  ServiceItem,
+  Slide,
+  TimerState,
+  VerseRef
+} from '../../../shared/types'
+import type { SocketHub } from './sockets'
+import { displayPage, errorPage, landingPage, mediaPage, pinPage, remotePage } from './pages'
+
+/* --------------------------------------------------------------- limits */
+
+export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
+const MAX_UPLOAD_FILES = 12
+const API_RATE_PER_SEC = 20
+const API_BURST = 40
+const SNAPSHOT_TTL_MS = 750
+
+const MEDIA_EXT: Record<string, 'image' | 'video' | 'audio'> = {
+  '.jpg': 'image', '.jpeg': 'image', '.png': 'image', '.gif': 'image', '.webp': 'image',
+  '.avif': 'image', '.bmp': 'image', '.svg': 'image', '.heic': 'image',
+  '.mp4': 'video', '.mov': 'video', '.m4v': 'video', '.webm': 'video', '.mkv': 'video', '.avi': 'video',
+  '.mp3': 'audio', '.wav': 'audio', '.m4a': 'audio', '.aac': 'audio', '.ogg': 'audio', '.flac': 'audio'
+}
+
+/**
+ * The slice of the app the server drives. `index.ts` builds this from
+ * `ctx.services` plus renderer fallbacks, so routes never poke at other
+ * services directly.
+ */
+export interface Controls {
+  programState: () => ProgramState | null
+  timerState: () => TimerState | null
+  show: (content: ProgramContent) => Promise<void>
+  clear: () => Promise<void>
+  blackout: (on: boolean) => Promise<void>
+  step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
+  timerStart: (seconds?: number) => Promise<void>
+  timerPause: () => Promise<void>
+  timerReset: (seconds?: number) => Promise<void>
+  timerSession: (sessionId: Id) => Promise<void>
+}
+
+export interface HttpDeps {
+  ctx: ServiceContext
+  version: string
+  hub: SocketHub
+  controls: Controls
+  /** Non-internal IPv4 addresses we are reachable on. */
+  addresses: () => string[]
+  port: () => number
+  /** Token handed to the /remote page for this server run. */
+  remoteToken: () => string
+  /** Live PIN sessions for the media upload page. */
+  mediaSessions: Set<string>
+  /** Verse-number / translation-name flags the display page honours. */
+  displayConfig: () => Record<string, unknown>
+  /** Hand freshly uploaded files to the media library. */
+  registerMedia: (files: string[]) => Promise<number>
+  log: (message: string) => void
+}
+
+/* ------------------------------------------------------------- helpers */
+
+const json = (res: Response, code: number, body: unknown): void => {
+  res.status(code).type('application/json').send(JSON.stringify(body))
+}
+
+const fail = (res: Response, code: number, error: string): void => json(res, code, { ok: false, error })
+
+const guard =
+  (fn: (req: Request, res: Response) => Promise<void> | void): RequestHandler =>
+  (req, res, next): void => {
+    try {
+      const out = fn(req, res)
+      if (out instanceof Promise) out.catch(next)
+    } catch (err) {
+      next(err)
+    }
+  }
+
+const str = (value: unknown): string | undefined => (typeof value === 'string' && value.length ? value : undefined)
+
+const body = (req: Request): Record<string, unknown> =>
+  typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {}
+
+const query = (req: Request, key: string): string | undefined => {
+  const value = (req.query as Record<string, unknown>)[key]
+  return typeof value === 'string' ? value : undefined
+}
+
+const safeEqual = (a: string, b: string): boolean => {
+  if (!a || !b || a.length !== b.length) return false
+  return timingSafeEqual(Buffer.from(a), Buffer.from(b))
+}
+
+const cookies = (req: Request): Record<string, string> => {
+  const out: Record<string, string> = {}
+  const header = req.headers.cookie
+  if (!header) return out
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=')
+    if (eq < 1) continue
+    out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim())
+  }
+  return out
+}
+
+/** Slide order honouring the item's arrangement. */
+export const orderedSlides = (item: ServiceItem): Slide[] => {
+  if (!item.arrangement || item.arrangement.length === 0) return item.slides
+  const byId = new Map(item.slides.map((s) => [s.id, s]))
+  const out: Slide[] = []
+  for (const id of item.arrangement) {
+    const slide = byId.get(id)
+    if (slide) out.push(slide)
+  }
+  return out.length ? out : item.slides
+}
+
+export const formatRef = (ref: VerseRef): string => {
+  const base = `${ref.book} ${ref.chapter}:${ref.verse}`
+  if (ref.endChapter && ref.endChapter !== ref.chapter) return `${base}-${ref.endChapter}:${ref.endVerse ?? 1}`
+  if (ref.endVerse && ref.endVerse !== ref.verse) return `${base}-${ref.endVerse}`
+  return base
+}
+
+/* -------------------------------------------------------- rate limiter */
+
+class TokenBucket {
+  private readonly buckets = new Map<string, { tokens: number; at: number }>()
+
+  constructor(
+    private readonly rate: number,
+    private readonly burst: number
+  ) {}
+
+  take(key: string): boolean {
+    const now = Date.now()
+    const bucket = this.buckets.get(key) ?? { tokens: this.burst, at: now }
+    bucket.tokens = Math.min(this.burst, bucket.tokens + ((now - bucket.at) / 1000) * this.rate)
+    bucket.at = now
+    if (this.buckets.size > 512) this.prune(now)
+    if (bucket.tokens < 1) {
+      this.buckets.set(key, bucket)
+      return false
+    }
+    bucket.tokens -= 1
+    this.buckets.set(key, bucket)
+    return true
+  }
+
+  private prune(now: number): void {
+    for (const [key, bucket] of this.buckets) if (now - bucket.at > 60_000) this.buckets.delete(key)
+  }
+}
+
+/* ------------------------------------------------------ multipart parse */
+
+interface UploadedFile {
+  field: string
+  filename: string
+  mime: string
+  tempPath: string
+  size: number
+}
+
+interface MultipartResult {
+  fields: Record<string, string>
+  files: UploadedFile[]
+}
+
+const sanitizeName = (raw: string): string => {
+  const base = path.basename(String(raw).replace(/\\/g, '/'))
+  const cleaned = base
+    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '')
+    .replace(/^\.+/, '')
+    .trim()
+  return cleaned.slice(0, 120) || 'upload'
+}
+
+const writeAsync = (stream: NodeJS.WritableStream, chunk: Buffer): Promise<void> =>
+  new Promise((resolve, reject) => {
+    stream.write(chunk, (err) => (err ? reject(err) : resolve()))
+  })
+
+const endAsync = (stream: NodeJS.WritableStream): Promise<void> =>
+  new Promise((resolve) => {
+    stream.end(() => resolve())
+  })
+
+/**
+ * Streaming multipart/form-data reader. File parts go straight to disk so a
+ * 400MB video never sits in the heap; the whole request is capped.
+ */
+const parseMultipart = async (
+  req: Request,
+  opts: { dir: string; maxBytes: number; maxFiles: number }
+): Promise<MultipartResult> => {
+  const type = req.headers['content-type'] ?? ''
+  const match = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(type)
+  const boundary = match?.[1] ?? match?.[2]
+  if (!boundary) throw Object.assign(new Error('missing multipart boundary'), { status: 400 })
+
+  const sep = Buffer.from(`\r\n--${boundary.trim()}`)
+  const result: MultipartResult = { fields: {}, files: [] }
+  // Annotated: Buffer.concat widens the backing store to ArrayBufferLike.
+  let buf: Buffer = Buffer.from('\r\n')
+  let state: 'seek' | 'headers' | 'body' | 'done' = 'seek'
+  let total = 0
+
+  let sink: NodeJS.WritableStream | null = null
+  let current: UploadedFile | null = null
+  let fieldName = ''
+  let fieldValue: Buffer[] = []
+
+  const finishPart = async (): Promise<void> => {
+    if (current && sink) {
+      await endAsync(sink)
+      result.files.push(current)
+    } else if (fieldName) {
+      result.fields[fieldName] = Buffer.concat(fieldValue).toString('utf8').slice(0, 4096)
+    }
+    sink = null
+    current = null
+    fieldName = ''
+    fieldValue = []
+  }
+
+  const cleanup = async (): Promise<void> => {
+    if (sink) await endAsync(sink)
+    const stale = current ? [current.tempPath] : []
+    for (const file of stale) await rm(file, { force: true }).catch(() => undefined)
+  }
+
+  try {
+    for await (const raw of req) {
+      const chunk = Buffer.isBuffer(raw) ? raw : Buffer.from(String(raw))
+      total += chunk.length
+      if (total > opts.maxBytes) throw Object.assign(new Error('upload too large'), { status: 413 })
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk
+
+      let progress = true
+      while (progress && state !== 'done') {
+        progress = false
+        if (state === 'seek') {
+          const idx = buf.indexOf(sep)
+          if (idx === -1) {
+            if (buf.length > sep.length) buf = buf.subarray(buf.length - sep.length + 1)
+            break
+          }
+          const after = idx + sep.length
+          if (buf.length < after + 2) break
+          const tail = buf.subarray(after, after + 2).toString('latin1')
+          if (tail === '--') {
+            state = 'done'
+            buf = Buffer.alloc(0)
+            break
+          }
+          buf = buf.subarray(after + (tail === '\r\n' ? 2 : 0))
+          state = 'headers'
+          progress = true
+        } else if (state === 'headers') {
+          const end = buf.indexOf('\r\n\r\n')
+          if (end === -1) break
+          const head = buf.subarray(0, end).toString('utf8')
+          buf = buf.subarray(end + 4)
+          const disp = /content-disposition:[^\r\n]*/i.exec(head)?.[0] ?? ''
+          const name = /name="([^"]*)"/i.exec(disp)?.[1] ?? ''
+          const filename = /filename="([^"]*)"/i.exec(disp)?.[1]
+          const mime = /content-type:\s*([^\r\n;]+)/i.exec(head)?.[1]?.trim() ?? 'application/octet-stream'
+          if (typeof filename === 'string' && filename.length > 0) {
+            if (result.files.length >= opts.maxFiles) {
+              throw Object.assign(new Error('too many files in one upload'), { status: 413 })
+            }
+            const clean = sanitizeName(filename)
+            const tempPath = path.join(opts.dir, `.upload-${randomUUID()}.part`)
+            current = { field: name, filename: clean, mime, tempPath, size: 0 }
+            sink = createWriteStream(tempPath)
+          } else {
+            fieldName = name || 'field'
+          }
+          state = 'body'
+          progress = true
+        } else if (state === 'body') {
+          const idx = buf.indexOf(sep)
+          if (idx === -1) {
+            const keep = sep.length - 1
+            if (buf.length > keep) {
+              const slab = buf.subarray(0, buf.length - keep)
+              buf = buf.subarray(buf.length - keep)
+              if (current && sink) {
+                current.size += slab.length
+                await writeAsync(sink, slab)
+              } else if (fieldValue.length < 64) {
+                fieldValue.push(slab)
+              }
+            }
+            break
+          }
+          const slab = buf.subarray(0, idx)
+          if (current && sink) {
+            current.size += slab.length
+            await writeAsync(sink, slab)
+          } else {
+            fieldValue.push(slab)
+          }
+          buf = buf.subarray(idx)
+          await finishPart()
+          state = 'seek'
+          progress = true
+        }
+      }
+    }
+    if (state !== 'done') throw Object.assign(new Error('upload ended early'), { status: 400 })
+    return result
+  } catch (err) {
+    await cleanup()
+    for (const file of result.files) await rm(file.tempPath, { force: true }).catch(() => undefined)
+    throw err
+  }
+}
+
+/* ------------------------------------------------------------- the app */
+
+export const createHttpApp = (deps: HttpDeps): Express => {
+  const { ctx, controls, hub } = deps
+  const app = express()
+  const limiter = new TokenBucket(API_RATE_PER_SEC, API_BURST)
+
+  app.disable('x-powered-by')
+  app.set('etag', false)
+
+  /* --- snapshot cache: the library is read on nearly every page hit --- */
+  let cached: { at: number; value: LibrarySnapshot } | null = null
+  const snapshot = async (): Promise<LibrarySnapshot | null> => {
+    if (cached && Date.now() - cached.at < SNAPSHOT_TTL_MS) return cached.value
+    const library = ctx.services.library
+    if (!library) return null
+    try {
+      const value = await library.snapshot()
+      cached = { at: Date.now(), value }
+      return value
+    } catch (err) {
+      deps.log(`library snapshot failed: ${String(err)}`)
+      return null
+    }
+  }
+
+  const allowedOrigins = (): Set<string> => {
+    const out = new Set<string>()
+    const port = deps.port()
+    for (const host of ['localhost', '127.0.0.1', ...deps.addresses()]) {
+      out.add(`http://${host}:${port}`)
+      out.add(`https://${host}:${port}`)
+    }
+    return out
+  }
+
+  /* --- security headers + LAN-only CORS --- */
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff')
+    res.setHeader('Referrer-Policy', 'no-referrer')
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; " +
+        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws: wss:; " +
+        "font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'"
+    )
+    const origin = req.headers.origin
+    if (origin) {
+      const host = req.headers.host ? `http://${req.headers.host}` : ''
+      if (!allowedOrigins().has(origin) && origin !== host) {
+        json(res, 403, { ok: false, error: 'origin not allowed' })
+        return
+      }
+      res.setHeader('Access-Control-Allow-Origin', origin)
+      res.setHeader('Vary', 'Origin')
+      res.setHeader('Access-Control-Allow-Credentials', 'true')
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-AutoSermon-Remote')
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+      res.setHeader('Access-Control-Max-Age', '600')
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end()
+      return
+    }
+    next()
+  })
+
+  /* ------------------------------------------------------------ pages */
+
+  app.get('/healthz', (_req, res) => {
+    json(res, 200, {
+      ok: true,
+      version: deps.version,
+      app: 'AutoSermon',
+      name: ctx.settings().account.deviceName
+    })
+  })
+
+  app.get('/', (_req, res) => {
+    const s = ctx.settings()
+    res.type('html').send(
+      landingPage({
+        version: deps.version,
+        deviceName: s.account.deviceName,
+        addresses: deps.addresses(),
+        port: deps.port(),
+        remoteMedia: s.network.remoteMedia.enabled,
+        apiEnabled: s.network.api.enabled
+      })
+    )
+  })
+
+  app.get('/display', (_req, res) => {
+    res.type('html').send(displayPage({ version: deps.version, display: deps.displayConfig() }))
+  })
+
+  app.get('/remote', (_req, res) => {
+    res.type('html').send(
+      remotePage({ version: deps.version, token: deps.remoteToken(), deviceName: ctx.settings().account.deviceName })
+    )
+  })
+
+  /* ------------------------------------------------------------ media */
+
+  const mediaUnlocked = (req: Request): boolean => {
+    const pin = ctx.settings().network.remoteMedia.pin.trim()
+    if (!pin) return true
+    const token = cookies(req)['as_media']
+    return Boolean(token && deps.mediaSessions.has(token))
+  }
+
+  app.get('/media', (req, res) => {
+    const s = ctx.settings()
+    if (!s.network.remoteMedia.enabled) {
+      res.status(404).type('html').send(errorPage(404, 'Remote media upload is switched off on this machine.'))
+      return
+    }
+    if (!mediaUnlocked(req)) {
+      res.type('html').send(pinPage())
+      return
+    }
+    res.type('html').send(
+      mediaPage({ version: deps.version, maxBytes: MAX_UPLOAD_BYTES, accept: 'images, video, audio' })
+    )
+  })
+
+  app.post('/media/pin', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+    const s = ctx.settings()
+    if (!s.network.remoteMedia.enabled) {
+      res.status(404).type('html').send(errorPage(404, 'Remote media upload is switched off.'))
+      return
+    }
+    const pin = s.network.remoteMedia.pin.trim()
+    const given = String(body(req).pin ?? '').trim()
+    if (!pin || safeEqual(given, pin)) {
+      const token = randomUUID()
+      deps.mediaSessions.add(token)
+      res.setHeader('Set-Cookie', `as_media=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
+      res.redirect(303, '/media')
+      return
+    }
+    res.status(401).type('html').send(pinPage('That PIN did not match. Try again.'))
+  })
+
+  app.post(
+    '/media/upload',
+    guard(async (req, res) => {
+      const s = ctx.settings()
+      if (!s.network.remoteMedia.enabled) return fail(res, 404, 'remote media upload is disabled')
+      if (!mediaUnlocked(req)) return fail(res, 401, 'pin required')
+      const declared = Number(req.headers['content-length'] ?? 0)
+      if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
+        return fail(res, 413, `upload exceeds the ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))}MB limit`)
+      }
+
+      await mkdir(ctx.paths.media, { recursive: true })
+      let parsed: MultipartResult
+      try {
+        parsed = await parseMultipart(req, {
+          dir: ctx.paths.media,
+          maxBytes: MAX_UPLOAD_BYTES,
+          maxFiles: MAX_UPLOAD_FILES
+        })
+      } catch (err) {
+        const status = typeof (err as { status?: number }).status === 'number' ? (err as { status: number }).status : 400
+        return fail(res, status, err instanceof Error ? err.message : 'upload failed')
+      }
+      if (parsed.files.length === 0) return fail(res, 400, 'no file in the request')
+
+      const accepted: string[] = []
+      const rejected: string[] = []
+      for (const file of parsed.files) {
+        const ext = path.extname(file.filename).toLowerCase()
+        if (!MEDIA_EXT[ext]) {
+          rejected.push(file.filename)
+          await rm(file.tempPath, { force: true }).catch(() => undefined)
+          continue
+        }
+        const target = await uniquePath(ctx.paths.media, file.filename)
+        try {
+          await rename(file.tempPath, target)
+          accepted.push(target)
+        } catch (err) {
+          deps.log(`upload rename failed: ${String(err)}`)
+          rejected.push(file.filename)
+          await rm(file.tempPath, { force: true }).catch(() => undefined)
+        }
+      }
+      if (accepted.length === 0) {
+        return fail(res, 415, rejected.length ? `unsupported file type: ${rejected.join(', ')}` : 'nothing accepted')
+      }
+      const added = await deps.registerMedia(accepted)
+      cached = null
+      ctx.toast('success', `Received ${accepted.length} file${accepted.length === 1 ? '' : 's'} over the network`)
+      json(res, 200, {
+        ok: true,
+        added,
+        files: accepted.map((p) => path.basename(p)),
+        rejected
+      })
+    })
+  )
+
+  /** Media bytes for the browser display. Never escapes the media root. */
+  app.get(
+    '/asset/:id',
+    guard(async (req, res) => {
+      const snap = await snapshot()
+      if (!snap) return fail(res, 503, 'library not ready')
+      const asset = snap.media.find((m) => m.id === req.params.id)
+      if (!asset) return fail(res, 404, 'not found')
+      const root = path.resolve(ctx.paths.media)
+      const full = path.resolve(root, asset.file)
+      if (full !== root && !full.startsWith(root + path.sep)) return fail(res, 403, 'forbidden')
+      try {
+        await stat(full)
+      } catch {
+        return fail(res, 404, 'file missing')
+      }
+      res.setHeader('Cache-Control', 'public, max-age=300')
+      res.sendFile(full, { dotfiles: 'deny' }, (err) => {
+        if (err && !res.headersSent) fail(res, 404, 'not found')
+      })
+    })
+  )
+
+  /* -------------------------------------------------------------- api */
+
+  const api = express.Router()
+  const REMOTE_PATHS = /^\/(?:status|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|blackout|next|previous))$/
+
+  api.use(express.json({ limit: '256kb' }))
+
+  api.use((req, res, next) => {
+    if (!limiter.take(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
+      res.setHeader('Retry-After', '1')
+      json(res, 429, { ok: false, error: 'rate limit exceeded' })
+      return
+    }
+    const s = ctx.settings()
+    const header = req.headers.authorization ?? ''
+    const bearer = /^Bearer\s+(.+)$/i.exec(header)?.[1]?.trim() ?? ''
+    if (s.network.api.enabled && s.network.api.token && bearer && safeEqual(bearer, s.network.api.token)) {
+      next()
+      return
+    }
+    const remote = String(req.headers['x-autosermon-remote'] ?? '')
+    if (remote && safeEqual(remote, deps.remoteToken()) && REMOTE_PATHS.test(req.path)) {
+      next()
+      return
+    }
+    if (!s.network.api.enabled && !remote) {
+      json(res, 404, { ok: false, error: 'control API is disabled' })
+      return
+    }
+    res.setHeader('WWW-Authenticate', 'Bearer realm="AutoSermon"')
+    json(res, 401, { ok: false, error: 'unauthorized' })
+  })
+
+  const contentSummary = (state: ProgramState | null): Record<string, unknown> | null => {
+    const content = state?.content
+    if (!content) return null
+    if (content.type === 'slide') {
+      return {
+        type: 'slide',
+        itemId: content.itemId,
+        slideIndex: content.slideIndex,
+        title: content.slide?.title ?? null,
+        group: content.slide?.group ?? null
+      }
+    }
+    if (content.type === 'scripture') {
+      return { type: 'scripture', ref: content.ref, translation: content.translation, verses: content.verses.length }
+    }
+    if (content.type === 'note') return { type: 'note', text: content.note.text, kind: content.note.type }
+    return { type: 'message', text: content.text }
+  }
+
+  api.get('/status', (_req, res) => {
+    const s = ctx.settings()
+    const program = controls.programState()
+    const timer = controls.timerState()
+    const transcription = ctx.services.transcription?.status() ?? null
+    json(res, 200, {
+      ok: true,
+      app: 'AutoSermon',
+      version: deps.version,
+      device: s.account.deviceName,
+      clients: hub.clientCount(),
+      output: program
+        ? {
+            live: program.live,
+            blackout: program.blackout,
+            showTimer: program.showTimer,
+            displayId: program.displayId,
+            content: contentSummary(program)
+          }
+        : null,
+      timer,
+      transcription: transcription ? { state: transcription.state, mode: transcription.mode, elapsed: transcription.elapsed } : null
+    })
+  })
+
+  api.get(
+    '/library',
+    guard(async (_req, res) => {
+      const snap = await snapshot()
+      if (!snap) return fail(res, 503, 'library not ready')
+      json(res, 200, {
+        ok: true,
+        playlists: snap.playlists.map((p) => ({ id: p.id, name: p.name, date: p.date ?? null, itemIds: p.itemIds })),
+        items: snap.items.map((i) => ({
+          id: i.id,
+          name: i.name,
+          kind: i.kind,
+          artist: i.artist ?? null,
+          slides: orderedSlides(i).length
+        })),
+        media: snap.media.map((m) => ({ id: m.id, name: m.name, kind: m.kind, size: m.size }))
+      })
+    })
+  )
+
+  api.post(
+    '/output/slide',
+    guard(async (req, res) => {
+      const payload = body(req)
+      const itemId = str(payload.itemId)
+      const slideIndex = Number(payload.slideIndex ?? 0)
+      if (!itemId) return fail(res, 400, 'itemId is required')
+      if (!Number.isInteger(slideIndex) || slideIndex < 0) return fail(res, 400, 'slideIndex must be a positive integer')
+      const item = ctx.services.library?.getItem(itemId)
+      if (!item) return fail(res, 404, 'item not found')
+      const slides = orderedSlides(item)
+      const slide = slides[slideIndex]
+      if (!slide) return fail(res, 404, `slide ${slideIndex} not found (item has ${slides.length})`)
+      await controls.show({ type: 'slide', itemId, slideIndex, slide })
+      json(res, 200, { ok: true, itemId, slideIndex, slides: slides.length })
+    })
+  )
+
+  api.post(
+    '/output/scripture',
+    guard(async (req, res) => {
+      const payload = body(req)
+      const ref = str(payload.ref)
+      if (!ref) return fail(res, 400, 'ref is required')
+      const bible = ctx.services.bible
+      if (!bible) return fail(res, 503, 'bible service not ready')
+      const translation = str(payload.translation) ?? ctx.settings().bible.defaultTranslation
+      const parsed = bible.parse(ref)
+      if (parsed.length === 0) return fail(res, 400, `could not read "${ref}" as a scripture reference`)
+      const verses = bible.verses(translation, parsed[0])
+      if (verses.length === 0) return fail(res, 404, `no verses for ${ref} in ${translation}`)
+      const formatted = formatRef(parsed[0])
+      await controls.show({ type: 'scripture', verses, ref: formatted, translation })
+      json(res, 200, { ok: true, ref: formatted, translation, verses: verses.length })
+    })
+  )
+
+  api.post(
+    '/output/message',
+    guard(async (req, res) => {
+      const text = str(body(req).text)
+      if (text === undefined) return fail(res, 400, 'text is required')
+      await controls.show({ type: 'message', text: text.slice(0, 2000) })
+      json(res, 200, { ok: true })
+    })
+  )
+
+  api.post(
+    '/output/clear',
+    guard(async (_req, res) => {
+      await controls.clear()
+      json(res, 200, { ok: true })
+    })
+  )
+
+  api.post(
+    '/output/blackout',
+    guard(async (req, res) => {
+      const raw = body(req).on
+      const on = typeof raw === 'boolean' ? raw : !(controls.programState()?.blackout ?? false)
+      await controls.blackout(on)
+      json(res, 200, { ok: true, blackout: on })
+    })
+  )
+
+  const step = (delta: number): RequestHandler =>
+    guard(async (_req, res) => {
+      const result = await controls.step(delta)
+      if (!result.ok) return fail(res, 409, result.error ?? 'cannot move from the current output')
+      json(res, 200, { ok: true, itemId: result.itemId, slideIndex: result.slideIndex })
+    })
+
+  api.post('/output/next', step(1))
+  api.post('/output/previous', step(-1))
+
+  api.get('/timer', (_req, res) => {
+    const timer = controls.timerState()
+    if (!timer) return fail(res, 503, 'timer service not ready')
+    json(res, 200, { ok: true, timer })
+  })
+
+  const seconds = (req: Request): number | undefined => {
+    const raw = body(req).seconds
+    const value = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN
+    return Number.isFinite(value) && value >= 0 ? Math.round(value) : undefined
+  }
+
+  api.post(
+    '/timer/start',
+    guard(async (req, res) => {
+      await controls.timerStart(seconds(req))
+      json(res, 200, { ok: true, timer: controls.timerState() })
+    })
+  )
+
+  api.post(
+    '/timer/pause',
+    guard(async (_req, res) => {
+      await controls.timerPause()
+      json(res, 200, { ok: true, timer: controls.timerState() })
+    })
+  )
+
+  api.post(
+    '/timer/reset',
+    guard(async (req, res) => {
+      await controls.timerReset(seconds(req))
+      json(res, 200, { ok: true, timer: controls.timerState() })
+    })
+  )
+
+  api.post(
+    '/timer/session',
+    guard(async (req, res) => {
+      const sessionId = str(body(req).sessionId)
+      if (!sessionId) return fail(res, 400, 'sessionId is required')
+      await controls.timerSession(sessionId)
+      json(res, 200, { ok: true, timer: controls.timerState() })
+    })
+  )
+
+  api.get(
+    '/bible/search',
+    guard(async (req, res) => {
+      const q = query(req, 'q')
+      if (!q) return fail(res, 400, 'q is required')
+      const bible = ctx.services.bible
+      if (!bible) return fail(res, 503, 'bible service not ready')
+      const s = ctx.settings()
+      const results = await bible.search({
+        text: q,
+        translation: query(req, 'translation') ?? s.bible.defaultTranslation,
+        mode: 'auto',
+        threshold: s.bible.threshold,
+        limit: Math.min(100, Number(query(req, 'limit') ?? 25) || 25)
+      })
+      json(res, 200, {
+        ok: true,
+        results: results.map((r) => ({ verse: r.verse, score: r.score, matchedBy: r.matchedBy }))
+      })
+    })
+  )
+
+  api.get(
+    '/bible/verses',
+    guard(async (req, res) => {
+      const ref = query(req, 'ref')
+      if (!ref) return fail(res, 400, 'ref is required')
+      const bible = ctx.services.bible
+      if (!bible) return fail(res, 503, 'bible service not ready')
+      const translation = query(req, 'translation') ?? ctx.settings().bible.defaultTranslation
+      const parsed = bible.parse(ref)
+      if (parsed.length === 0) return fail(res, 400, `could not read "${ref}" as a scripture reference`)
+      const verses = bible.verses(translation, parsed[0])
+      json(res, 200, { ok: true, ref: formatRef(parsed[0]), translation, verses })
+    })
+  )
+
+  api.get('/transcript', (req, res) => {
+    const session = ctx.services.transcription?.currentSession() ?? null
+    if (!session) return json(res, 200, { ok: true, session: null, lines: [] })
+    const limit = Math.min(500, Number(query(req, 'limit') ?? 100) || 100)
+    json(res, 200, {
+      ok: true,
+      session: { id: session.id, title: session.title, startedAt: session.startedAt },
+      lines: session.lines.slice(-limit)
+    })
+  })
+
+  api.use((_req, res) => fail(res, 404, 'unknown endpoint'))
+
+  app.use('/api/v1', api)
+
+  /* ------------------------------------------------------- fall-through */
+
+  app.use((req, res) => {
+    if (req.path.startsWith('/api/')) {
+      fail(res, 404, 'unknown endpoint')
+      return
+    }
+    res.status(404).type('html').send(errorPage(404, 'That page is not part of the AutoSermon server.'))
+  })
+
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    deps.log(`${req.method} ${req.originalUrl} failed: ${String(err)}`)
+    if (res.headersSent) return
+    const raw = typeof err === 'object' && err !== null ? (err as { status?: unknown }).status : undefined
+    const status = typeof raw === 'number' && raw >= 400 && raw < 600 ? raw : 500
+    const message = err instanceof Error ? err.message : 'internal error'
+    if (req.originalUrl.startsWith('/api/') || req.originalUrl.startsWith('/media/upload')) fail(res, status, message)
+    else res.status(status).type('html').send(errorPage(status, 'Something went wrong serving that page.'))
+  })
+
+  return app
+}
+
+/* --------------------------------------------------------------- misc */
+
+const uniquePath = async (dir: string, filename: string): Promise<string> => {
+  const ext = path.extname(filename)
+  const stem = path.basename(filename, ext)
+  for (let n = 0; n < 500; n++) {
+    const candidate = path.join(dir, n === 0 ? filename : `${stem} (${n})${ext}`)
+    try {
+      await stat(candidate)
+    } catch {
+      return candidate
+    }
+  }
+  return path.join(dir, `${stem}-${randomUUID().slice(0, 8)}${ext}`)
+}

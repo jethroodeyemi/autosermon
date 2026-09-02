@@ -1,0 +1,792 @@
+/**
+ * AutoSermon shared domain model.
+ *
+ * Everything in this file is structural data that crosses the main <-> renderer
+ * boundary, gets persisted to disk, or is serialised into one of the AutoSermon
+ * file formats. Keep it free of runtime imports so it can be consumed from the
+ * main process, the preload bridge, the renderer and the projection window.
+ */
+
+/* ------------------------------------------------------------------ ids */
+
+export type Id = string
+
+/* -------------------------------------------------------------- slides */
+
+export type SlideKind = 'text' | 'timer' | 'image' | 'video' | 'scripture' | 'blank'
+
+export type LayerKind = 'text' | 'timer' | 'html' | 'icon' | 'shape' | 'image' | 'video'
+
+export type TextAlign = 'left' | 'center' | 'right' | 'justify'
+export type VerticalAlign = 'top' | 'middle' | 'bottom'
+export type TextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize'
+export type ListStyle = 'none' | 'bullet' | 'number'
+export type Autofit = 'off' | 'both' | 'shrink'
+export type MediaFit = 'contain' | 'cover' | 'fill'
+
+/** A background is either a flat colour, a CSS gradient, or a media file. */
+export interface Background {
+  type: 'solid' | 'gradient' | 'image' | 'video'
+  /** CSS colour or gradient string; used when type is solid/gradient. */
+  value: string
+  /** Media library asset id; used when type is image/video. */
+  assetId?: Id
+  fit?: MediaFit
+  /** Video only. */
+  loop?: boolean
+  autoplay?: boolean
+  muted?: boolean
+  /** 0..1 dim overlay painted above the background. */
+  dim?: number
+}
+
+export interface TextStyle {
+  fontFamily: string
+  /** null = autofit decides. */
+  fontSize: number | null
+  fontWeight: number
+  italic: boolean
+  underline: boolean
+  strikethrough: boolean
+  color: string
+  align: TextAlign
+  verticalAlign: VerticalAlign
+  lineHeight: number
+  letterSpacing: number
+  textTransform: TextTransform
+  list: ListStyle
+  autofit: Autofit
+  padding: number
+  /** Text-box background behind the glyphs. */
+  boxBackground: string | null
+  boxOpacity: number
+  stroke: { width: number; color: string } | null
+  shadow: { x: number; y: number; blur: number; color: string } | null
+  /** Colour applied to `highlights` ranges. */
+  highlightColor: string
+}
+
+/** Rect in canvas units (canvas is `SlideCanvas.width` x `SlideCanvas.height`). */
+export interface Rect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+export interface LayerBase {
+  id: Id
+  kind: LayerKind
+  name: string
+  rect: Rect
+  rotation: number
+  opacity: number
+  visible: boolean
+  locked: boolean
+}
+
+export interface TextLayer extends LayerBase {
+  kind: 'text'
+  text: string
+  style: TextStyle
+  /** Phrases inside `text` rendered in the highlight colour. */
+  highlights: string[]
+  /** When set, this text box mirrors the same-named box on every slide. */
+  linkedKey: string | null
+}
+
+export interface TimerLayer extends LayerBase {
+  kind: 'timer'
+  format: 'ms' | 'hms'
+  showSessionName: boolean
+  hideWhenInactive: boolean
+  onEnd: 'zero' | 'hide'
+  onOverrun: 'color' | 'blink'
+  style: TextStyle
+}
+
+export interface HtmlLayer extends LayerBase {
+  kind: 'html'
+  html: string
+  css: string
+}
+
+export interface IconLayer extends LayerBase {
+  kind: 'icon'
+  glyph: string
+  color: string
+}
+
+export type ShapeName = 'rectangle' | 'rounded' | 'circle' | 'ellipse' | 'triangle' | 'star' | 'arrow'
+
+export interface ShapeLayer extends LayerBase {
+  kind: 'shape'
+  shape: ShapeName
+  fill: string
+  stroke: { width: number; color: string } | null
+  radius: number
+}
+
+export interface MediaLayer extends LayerBase {
+  kind: 'image' | 'video'
+  assetId: Id | null
+  /** Remote URL when the media came from the web rather than the library. */
+  url: string | null
+  fit: MediaFit
+  loop: boolean
+  autoplay: boolean
+  muted: boolean
+  radius: number
+}
+
+export type Layer = TextLayer | TimerLayer | HtmlLayer | IconLayer | ShapeLayer | MediaLayer
+
+export interface SlideCanvas {
+  width: number
+  height: number
+}
+
+export type TransitionKind = 'none' | 'fade' | 'slide' | 'zoom'
+
+export interface Transition {
+  kind: TransitionKind
+  /** milliseconds */
+  duration: number
+}
+
+export interface Slide {
+  id: Id
+  kind: SlideKind
+  /** Optional short label shown under the thumbnail. */
+  title?: string
+  /** Song section ("Verse 1", "Chorus"), drives the group colour + hotkeys. */
+  group?: string
+  background: Background
+  layers: Layer[]
+  transition: Transition
+  notes?: string
+  /** Scripture provenance when this slide was built from a verse. */
+  scripture?: { ref: string; translation: string }
+  /** Timer session bound to this slide, started when the slide goes live. */
+  timerSessionId?: Id | null
+}
+
+/* ------------------------------------------------- library / service items */
+
+export type ItemKind = 'song' | 'presentation' | 'scripture' | 'media' | 'assets'
+
+export interface ServiceItem {
+  id: Id
+  kind: ItemKind
+  name: string
+  /** Accent dot colour in the sidebar. */
+  color: string
+  artist?: string
+  copyright?: string
+  ccli?: string
+  themeId?: Id | null
+  slides: Slide[]
+  /** Arrangement: slide ids in playback order; null = natural order. */
+  arrangement?: Id[] | null
+  folderId?: Id | null
+  tags: string[]
+  createdAt: number
+  updatedAt: number
+}
+
+export interface Playlist {
+  id: Id
+  name: string
+  /** Ids of ServiceItems, in service order. */
+  itemIds: Id[]
+  date?: string
+  notes?: string
+  createdAt: number
+  updatedAt: number
+}
+
+export interface Folder {
+  id: Id
+  name: string
+  parentId: Id | null
+}
+
+/* --------------------------------------------------------------- themes */
+
+export interface Theme {
+  id: Id
+  name: string
+  system: boolean
+  /** Shown in the Theme picker menus. */
+  active: boolean
+  background: Background
+  /** Applied to the primary text box of any slide the theme is applied to. */
+  textStyle: TextStyle
+  /** Optional extra layers stamped onto each slide (logos, lower thirds). */
+  layers: Layer[]
+  sampleText: string
+  createdAt: number
+  updatedAt: number
+}
+
+/* ------------------------------------------------------------ scripture */
+
+export interface BibleTranslation {
+  /** Uppercase abbreviation, e.g. "KJV". */
+  id: string
+  name: string
+  language: string
+  /** true once the verse payload exists on disk. */
+  installed: boolean
+  /** Bytes on disk. */
+  size?: number
+  /** Where it came from. */
+  source: 'builtin' | 'download' | 'import' | 'thirdparty'
+  copyright?: string
+  starred?: boolean
+}
+
+export interface BibleBook {
+  /** Canonical index, 1-66 for the protestant canon. */
+  index: number
+  name: string
+  abbr: string
+  testament: 'OT' | 'NT'
+  chapters: number
+  /** Verse count per chapter, 1-indexed by position. */
+  verseCounts: number[]
+}
+
+export interface VerseRef {
+  book: string
+  bookIndex: number
+  chapter: number
+  verse: number
+  /** Set when the reference spans a range, e.g. Romans 8:1-4. */
+  endVerse?: number
+  endChapter?: number
+}
+
+export interface Verse {
+  ref: string
+  bookIndex: number
+  book: string
+  chapter: number
+  verse: number
+  text: string
+  translation: string
+}
+
+export type DetectionKind = 'direct' | 'paraphrase' | 'note'
+
+export interface Detection {
+  id: Id
+  kind: DetectionKind
+  /** Formatted reference, e.g. "John 3:16". */
+  ref: string
+  verses: Verse[]
+  /** 0..100 */
+  confidence: number
+  /** Transcript text that triggered the detection. */
+  sourceText: string
+  at: number
+  starred: boolean
+  read: boolean
+  /** Set once the detection has been pushed to the program output. */
+  wentLive: boolean
+}
+
+export interface AiNote {
+  id: Id
+  text: string
+  type: 'point' | 'quote' | 'application' | 'summary'
+  at: number
+  starred: boolean
+  shared: boolean
+}
+
+export interface SearchQuery {
+  text: string
+  translation: string
+  /** Semantic/AI search vs plain text search. */
+  mode: 'auto' | 'text' | 'ai'
+  threshold: number
+  limit?: number
+}
+
+export interface SearchResult {
+  verse: Verse
+  score: number
+  /** Character ranges in verse.text worth highlighting. */
+  highlights: Array<[number, number]>
+  matchedBy: 'reference' | 'text' | 'semantic'
+}
+
+/* ----------------------------------------------------------- transcript */
+
+export interface TranscriptLine {
+  id: Id
+  /** Seconds since session start. */
+  t: number
+  text: string
+  /** false while the ASR is still refining this line. */
+  final: boolean
+  confidence?: number
+  speaker?: string
+}
+
+export interface TranscriptSession {
+  id: Id
+  startedAt: number
+  endedAt: number | null
+  lines: TranscriptLine[]
+  detections: Detection[]
+  notes: AiNote[]
+  title: string
+}
+
+export type TranscriptionMode = 'cloud' | 'local' | 'browser' | 'remote'
+
+export type TranscriptionState = 'idle' | 'starting' | 'listening' | 'error' | 'stopping'
+
+export interface TranscriptionStatus {
+  state: TranscriptionState
+  mode: TranscriptionMode
+  /** Provider-facing detail, surfaced in the UI when state is 'error'. */
+  message?: string
+  /** Seconds elapsed in the current session. */
+  elapsed: number
+  /** Input level 0..1 for the meter. */
+  level: number
+}
+
+/* ------------------------------------------------------------ timer */
+
+export type TimerMode = 'countdown' | 'countto'
+
+export interface Session {
+  id: Id
+  name: string
+  /** "10:30" 24h clock start, optional. */
+  start?: string
+  /** Seconds. */
+  duration: number
+  minister?: string
+  /** Service item to trigger when the session starts. */
+  triggerItemId?: Id | null
+  triggerSlideIndex?: number | null
+  triggered: boolean
+  notes?: string
+}
+
+export interface Schedule {
+  id: Id
+  name: string
+  sessions: Session[]
+  createdAt: number
+  updatedAt: number
+}
+
+export type OverrunPolicy = 'none' | 'compress' | 'shift'
+
+export interface TimerState {
+  mode: TimerMode
+  running: boolean
+  /** Seconds remaining; negative once overrunning. */
+  remaining: number
+  /** Configured duration in seconds. */
+  duration: number
+  /** Target wall-clock time for 'countto' mode, "HH:MM". */
+  targetTime: string
+  hidden: boolean
+  currentSessionId: Id | null
+  autoPlay: boolean
+  allowOverrun: boolean
+  useDurations: boolean
+  triggerOnce: boolean
+  overrunPolicy: OverrunPolicy
+}
+
+/* --------------------------------------------------------------- media */
+
+export interface MediaAsset {
+  id: Id
+  name: string
+  kind: 'image' | 'video' | 'audio'
+  /** Path relative to the media library root. */
+  file: string
+  mime: string
+  size: number
+  width?: number
+  height?: number
+  /** Seconds, video/audio only. */
+  duration?: number
+  thumb?: string
+  tags: string[]
+  createdAt: number
+}
+
+/* -------------------------------------------------------------- output */
+
+export type OutputTargetKind = 'display' | 'window' | 'web' | 'ndi'
+
+export interface DisplayInfo {
+  id: number
+  label: string
+  bounds: { x: number; y: number; width: number; height: number }
+  primary: boolean
+  scaleFactor: number
+}
+
+/** What the audience is currently seeing. */
+export interface ProgramState {
+  /** null when output is cleared. */
+  content: ProgramContent | null
+  /** Audience output enabled (the "On air" pill). */
+  live: boolean
+  /** Display id the audience window is on, or null for none. */
+  displayId: number | null
+  /** Black / logo / clear stage states. */
+  blackout: boolean
+  showTimer: boolean
+  transition: Transition
+}
+
+export type ProgramContent =
+  | { type: 'slide'; itemId: Id; slideIndex: number; slide: Slide }
+  | { type: 'scripture'; verses: Verse[]; ref: string; translation: string }
+  | { type: 'note'; note: AiNote }
+  | { type: 'message'; text: string }
+
+/* ------------------------------------------------- display layout editor */
+
+export type LayoutRegionKind = 'scripture' | 'reference' | 'note' | 'timer' | 'message'
+
+export interface LayoutRegion {
+  kind: LayoutRegionKind
+  /** Percentages of the canvas, 0..100. */
+  rect: Rect
+  style: TextStyle
+  visible: boolean
+}
+
+export interface DisplayLayout {
+  id: Id
+  name: string
+  /** Which content family this layout drives. */
+  target: 'scripture' | 'notes'
+  preset: 'lower' | 'full' | 'custom'
+  background: Background
+  regions: LayoutRegion[]
+  showTranslationName: boolean
+  showVerseNumber: boolean
+  verseNumberStyle: 'superscript' | 'inline' | 'hidden'
+  fadeOnChange: boolean
+  showNoteType: boolean
+}
+
+/* ------------------------------------------------------------- templates */
+
+export type TemplateProcessing = 'simple' | 'regex' | 'javascript' | 'ai'
+export type SimpleSplit = 'line' | 'paragraph' | 'sentence' | 'everyN'
+
+export interface TextTemplate {
+  id: Id
+  name: string
+  initials: string
+  color: string
+  glyph?: string
+  processing: TemplateProcessing
+  simpleSplit: SimpleSplit
+  everyN: number
+  regex: string
+  javascript: string
+  aiPrompt: string
+  aiProvider: AiProviderId
+  aiModel: string
+  /** Layout variants (1..6 boxes) the template may emit. */
+  layouts: number[]
+  scripture: {
+    autoLoad: boolean
+    translation: string
+    verseNumbers: 'superscript' | 'inline' | 'hidden'
+  }
+  createdAt: number
+  updatedAt: number
+}
+
+/* ---------------------------------------------------------------- AI */
+
+export type AiProviderId = 'cloud' | 'openai' | 'anthropic' | 'gemini' | 'groq' | 'ollama'
+
+export interface AiModelInfo {
+  id: string
+  name: string
+  /** Rough capability hints used to pick sensible defaults. */
+  vision?: boolean
+  embedding?: boolean
+  contextWindow?: number
+}
+
+export interface AiProviderInfo {
+  id: AiProviderId
+  name: string
+  /** Whether a usable key/endpoint is configured. */
+  configured: boolean
+  /** Populated after a successful models fetch. */
+  models: AiModelInfo[]
+  error?: string
+}
+
+export interface AiMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool'
+  content: string
+  /** Assistant tool calls, or the id being responded to for role 'tool'. */
+  toolCalls?: AiToolCall[]
+  toolCallId?: string
+  name?: string
+}
+
+export interface AiToolCall {
+  id: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface AiToolResult {
+  id: string
+  name: string
+  ok: boolean
+  result?: unknown
+  error?: string
+}
+
+export interface AiCompletionRequest {
+  provider: AiProviderId
+  model: string
+  messages: AiMessage[]
+  temperature?: number
+  maxTokens?: number
+  /** JSON schema the response must satisfy. */
+  json?: Record<string, unknown>
+  tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>
+  signalId?: string
+}
+
+export interface AiCompletionResponse {
+  text: string
+  toolCalls: AiToolCall[]
+  usage?: { input: number; output: number }
+  model: string
+  provider: AiProviderId
+}
+
+/* ------------------------------------------------------------- settings */
+
+export interface AiProviderConfig {
+  /** Stored encrypted via Electron safeStorage; never returned to the renderer. */
+  hasKey: boolean
+  baseUrl?: string
+  defaultModel?: string
+}
+
+export interface Settings {
+  version: number
+  account: {
+    email: string | null
+    signedIn: boolean
+    deviceName: string
+    deviceId: string
+    plan: 'free' | 'standard' | 'pro'
+  }
+  transcription: {
+    mode: TranscriptionMode
+    cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai'
+    localModel: string
+    remoteUrl: string
+    language: string
+    microphoneId: string
+    noiseReduction: boolean
+    sampleRate: 16000 | 44100 | 48000
+    keepHistory: boolean
+    historyDays: number
+    silenceTimeout: number
+    punctuation: boolean
+  }
+  bible: {
+    defaultTranslation: string
+    starred: string[]
+    searchMode: 'online' | 'offline'
+    textFirst: boolean
+    threshold: number
+    paraphrase: {
+      enabled: boolean
+      mode: 'online' | 'offline'
+      model: string
+      strict: boolean
+      threshold: number
+      minChunkWords: number
+      maxChunkWords: number
+      priorChunks: number
+    }
+    aiNotes: { enabled: boolean; guidance: string }
+    general: {
+      followNewDetections: boolean
+      addDetectedToHistory: boolean
+      addDetectedToChatOnGoLive: boolean
+      followAlong: boolean
+      followLiveInBibleTab: boolean
+      openBibleOnGoLive: boolean
+      goLiveOnEnter: boolean
+      versePredictions: boolean
+      hoverPreview: boolean
+      directColor: string
+      paraphraseColor: string
+    }
+  }
+  display: {
+    secondDisplay: boolean
+    displayId: number | null
+    web: { enabled: boolean; port: number }
+    ndi: { enabled: boolean; resolution: '720p' | '1080p' | '4k'; fps: 24 | 30 | 60 }
+    timer: { show: boolean; fontSize: number }
+    fadeScripture: boolean
+    scriptureLayoutId: Id | null
+    notesLayoutId: Id | null
+  }
+  songs: {
+    hotkeysEnabled: boolean
+    onlyWhenLyricDeck: boolean
+    groups: Array<{ name: string; color: string; key: string; enabled: boolean }>
+  }
+  recovery: { retentionDays: number }
+  integrations: {
+    testimonies: boolean
+    proPresenter: boolean
+    liveVerses: boolean
+  }
+  recorder: {
+    cameraId: string
+    videoAudioId: string
+    audioId: string
+    outputFolder: string
+    naming: 'session-timestamp' | 'timestamp'
+    includeSessionName: boolean
+    videoBitrate: number
+    audioOnlyEnabled: boolean
+  }
+  network: {
+    port: number
+    autoStart: boolean
+    remoteMedia: { enabled: boolean; pin: string }
+    syncMode: 'off' | 'master' | 'slave' | 'peer'
+    syncPeers: string[]
+    api: { enabled: boolean; token: string }
+  }
+  features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean }
+  midi: { deviceId: string; channel: number; note: number; velocity: number }
+  hotkeys: Record<string, { key: string; enabled: boolean }>
+  ai: {
+    defaultProvider: AiProviderId
+    defaultModel: string
+    providers: Record<AiProviderId, AiProviderConfig>
+    assistantEnabled: boolean
+  }
+  version_channel: 'main' | 'beta' | 'nightly'
+  diagnostics: { crash: boolean; usage: boolean }
+  /** Persisted panel sizes, keyed by panel group id. */
+  panels: Record<string, number[]>
+  ui: {
+    theme: 'dark' | 'light'
+    thumbWidth: number
+    view: 'grid' | 'list'
+    onboardingDone: boolean
+    /** The interactive walkthrough has been completed or skipped. */
+    tourDone: boolean
+  }
+}
+
+/* ----------------------------------------------------------- app events */
+
+/** Events pushed from the main process to renderers. */
+export type MainEvent =
+  | { type: 'transcription:status'; status: TranscriptionStatus }
+  | { type: 'transcription:line'; line: TranscriptLine }
+  | { type: 'transcription:detection'; detection: Detection }
+  | { type: 'transcription:note'; note: AiNote }
+  | { type: 'program:state'; state: ProgramState }
+  | { type: 'timer:state'; state: TimerState }
+  | { type: 'displays:changed'; displays: DisplayInfo[] }
+  | { type: 'library:changed' }
+  | { type: 'settings:changed'; settings: Settings }
+  | { type: 'server:status'; running: boolean; url: string | null }
+  | { type: 'recorder:status'; status: RecorderStatus }
+  | { type: 'update:status'; status: UpdateStatus }
+  | { type: 'account:changed'; account: import('./entitlements').AccountState }
+  /** Device-code sign-in finished, one way or the other. */
+  | { type: 'account:signInResult'; ok: boolean; message?: string }
+  | { type: 'toast'; level: 'info' | 'success' | 'warn' | 'error'; message: string }
+  | { type: 'assistant:stream'; id: string; delta: string; done: boolean }
+  | { type: 'menu:action'; action: string }
+
+export interface RecorderStatus {
+  video: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }
+  audio: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }
+  diskFree: number
+  diskTotal: number
+}
+
+export interface UpdateStatus {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
+  version?: string
+  percent?: number
+  message?: string
+}
+
+/* ------------------------------------------------------- file formats */
+
+/**
+ * Every AutoSermon document is a zip container with a `manifest.json` at the
+ * root. `kind` selects the payload schema; `app`/`format` allow forward
+ * compatible readers.
+ */
+export interface DocumentManifest {
+  app: 'AutoSermon'
+  format: number
+  kind: AutoSermonDocKind
+  version: string
+  createdAt: number
+  /** Set for documents exported from a signed-in account. */
+  author?: string
+  /** Media files bundled alongside the payload. */
+  assets: Array<{ id: Id; file: string; mime: string; size: number }>
+}
+
+export type AutoSermonDocKind =
+  | 'service' // .assvc  — playlist + every item + media
+  | 'item' // .asitem — one song/presentation
+  | 'theme' // .astheme
+  | 'template' // .astpl
+  | 'schedule' // .assched
+  | 'layout' // .aslayout
+  | 'bible' // .asbible
+  | 'backup' // .asbak   — whole library
+
+export interface ServiceDocument {
+  playlist: Playlist
+  items: ServiceItem[]
+  themes: Theme[]
+  schedule?: Schedule
+}
+
+export interface ItemDocument {
+  item: ServiceItem
+  themes: Theme[]
+}
+
+export interface BibleDocument {
+  translation: BibleTranslation
+  books: BibleBook[]
+  /** Flat verse rows, ordered canonically. */
+  verses: Array<{ b: number; c: number; v: number; t: string }>
+}

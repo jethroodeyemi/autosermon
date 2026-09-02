@@ -1,0 +1,502 @@
+/* ============================================================
+   Display layout editor.
+
+   A full-screen overlay: dotted stage on the left, inspector on
+   the right. Colours come from the token set only — the stage
+   itself paints the operator's real DisplayLayout background.
+   ============================================================ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  z-index: var(--z-overlay);
+  display: flex;
+  flex-direction: column;
+  animation: fadeIn 0.15s ease;
+}
+
+.header {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.title {
+  font-weight: 600;
+  font-size: 13px;
+  margin-left: 8px;
+}
+
+/* --------------------------------------------------------- stage */
+
+.stageWrap {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 40px;
+  overflow: auto;
+  background-color: var(--sunken);
+  background-image: radial-gradient(var(--hover) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+.stage {
+  position: relative;
+  flex: none;
+  width: min(100%, 1100px);
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  box-shadow: var(--shadow-canvas);
+}
+
+.stageLayer {
+  position: absolute;
+  inset: 0;
+}
+.stageVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.stageDim {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
+.guideV,
+.guideH {
+  position: absolute;
+  background: var(--info);
+  pointer-events: none;
+  z-index: 3;
+}
+.guideV {
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.guideH {
+  top: 50%;
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+
+.caption {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-align: center;
+}
+.captionKeys {
+  font-family: var(--font-mono);
+  color: var(--fg-faint);
+}
+
+/* -------------------------------------------------------- region */
+
+.region {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  cursor: move;
+  z-index: 2;
+}
+.region:hover {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+.regionAnimated {
+  transition: left 0.3s, top 0.3s, width 0.3s, height 0.3s;
+}
+.regionOn,
+.regionOn:hover {
+  border-color: var(--info);
+}
+.regionHidden {
+  border-style: dashed;
+  opacity: 0.45;
+}
+.regionInner {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  display: flex;
+}
+.regionFit {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+.regionTint {
+  position: absolute;
+  inset: 0;
+  background: rgba(139, 156, 245, 0.06);
+  pointer-events: none;
+}
+.regionTag {
+  position: absolute;
+  left: -1px;
+  top: -19px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--info);
+  color: #05070f;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.handle {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  border: 1px solid var(--info);
+  border-radius: 0;
+  background: #fff;
+  transform: translate(-50%, -50%);
+}
+.handle:hover {
+  background: var(--info);
+}
+
+/* ----------------------------------------------------- inspector */
+
+.inspector {
+  flex: 1;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  overflow: auto;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+}
+.label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+}
+.labelValue {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--fg-muted);
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.grid4 {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.numField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.themeBtn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s;
+}
+.themeBtn:hover {
+  border-color: var(--border-hover);
+}
+.themeSwatch {
+  width: 40px;
+  height: 24px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong);
+  flex: none;
+}
+
+.rowLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.check:hover {
+  color: var(--fg);
+}
+.checkDisabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.rangeRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.rangeRow input[type='range'] {
+  flex: 1;
+  min-width: 0;
+}
+
+.effectBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  width: 100%;
+}
+.effectBtn:hover {
+  background: var(--hover);
+}
+.effectMeta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.popover {
+  width: 268px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.popTitle {
+  font-size: 12px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.popRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+.popRow > span:first-child {
+  width: 46px;
+  flex: none;
+}
+
+.swatchGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.swatch {
+  aspect-ratio: 1;
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  padding: 0;
+}
+.swatch:hover {
+  border-color: var(--border-hover);
+}
+.swatchOn {
+  border-color: var(--fg);
+}
+
+.mediaBtn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  width: 100%;
+  text-align: left;
+}
+.mediaBtn:hover {
+  border-color: var(--border-hover);
+}
+.mediaName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-subtle);
+  text-wrap: pretty;
+}
+
+/* ------------------------------------------------ handle cursors */
+
+.hNW,
+.hSE {
+  cursor: nwse-resize;
+}
+.hNE,
+.hSW {
+  cursor: nesw-resize;
+}
+.hN,
+.hS {
+  cursor: ns-resize;
+}
+.hW,
+.hE {
+  cursor: ew-resize;
+}
+
+/* --------------------------------------------------- fitted text */
+
+.fitInner {
+  width: 100%;
+  transform-origin: center;
+  white-space: pre-wrap;
+  text-wrap: balance;
+}
+
+/* ------------------------------------------------- stage extras */
+
+.stageEmpty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  gap: 6px;
+  color: rgba(255, 255, 255, 0.34);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.errorBar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid rgba(229, 72, 77, 0.35);
+  background: rgba(229, 72, 77, 0.08);
+  color: var(--fg);
+  font-size: 12px;
+}
+
+.presetHint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* ----------------------------------------------- inspector bits */
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.split {
+  display: flex;
+  gap: 8px;
+}
+.split > * {
+  flex: 1;
+  min-width: 0;
+}
+
+.sizeField {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.dangerText {
+  color: var(--danger);
+}

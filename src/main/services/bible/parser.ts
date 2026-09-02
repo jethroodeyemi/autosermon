@@ -1,0 +1,457 @@
+/**
+ * Deterministic scripture reference parsing.
+ *
+ * This is the zero-latency tier of detection: it runs on every transcript
+ * chunk and on every keystroke in the search box, so it is a hand-written
+ * scanner over a cached book-name regex rather than a pile of backtracking
+ * patterns. It understands written references ("Rom 8:1-4", "Matt 5:3-12; 6:9")
+ * and spoken ones ("second Timothy three sixteen") alike, because spoken
+ * numbers are folded to digits before scanning.
+ */
+import type { BibleBook, VerseRef } from '../../../shared/types'
+import {
+  AMBIGUOUS_ALIASES,
+  bookByIndex,
+  bookNamePattern,
+  findBook,
+  normaliseBookKey,
+  verseCount
+} from './books'
+
+/* -------------------------------------------------------- number words */
+
+type NumberTable = Record<string, number | undefined>
+
+const ONES: NumberTable = {
+  zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16,
+  seventeen: 17, eighteen: 18, nineteen: 19
+}
+
+const TENS: NumberTable = {
+  twenty: 20, thirty: 30, forty: 40, fourty: 40, fifty: 50, sixty: 60, seventy: 70,
+  eighty: 80, ninety: 90
+}
+
+const ORDINALS: NumberTable = {
+  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8,
+  ninth: 9, tenth: 10, eleventh: 11, twelfth: 12, thirteenth: 13, fourteenth: 14,
+  fifteenth: 15, sixteenth: 16, seventeenth: 17, eighteenth: 18, nineteenth: 19,
+  twentieth: 20, thirtieth: 30, fortieth: 40, fiftieth: 50, hundredth: 100
+}
+
+const NUMBER_WORDS: string[] = [
+  ...Object.keys(ONES),
+  ...Object.keys(TENS),
+  ...Object.keys(ORDINALS),
+  'hundred',
+  'and'
+].sort((a, b) => b.length - a.length)
+
+/** Matches a whole run of adjacent number words, e.g. "one hundred and nineteen". */
+const NUMBER_RUN = new RegExp(
+  `\\b(?:${NUMBER_WORDS.join('|')})(?:[\\s-]+(?:${NUMBER_WORDS.join('|')}))*\\b`,
+  'gi'
+)
+
+interface ReadNumber {
+  value: number
+  next: number
+}
+
+const unitAt = (words: string[], i: number): number | undefined => {
+  const w = words[i]
+  if (w === undefined) return undefined
+  return ONES[w] ?? ORDINALS[w]
+}
+
+/**
+ * Reads one number starting at `i`. Adjacent values that cannot legally
+ * combine stay separate, which is what makes "John three sixteen" land on
+ * 3 and 16 rather than 316.
+ */
+const readNumber = (words: string[], i: number): ReadNumber | null => {
+  const w = words[i]
+  if (w === undefined) return null
+
+  const ordinal = ORDINALS[w]
+  if (ordinal !== undefined) return { value: ordinal, next: i + 1 }
+
+  if (w === 'hundred') return { value: 100, next: i + 1 }
+
+  const tens = TENS[w]
+  if (tens !== undefined) {
+    const unit = unitAt(words, i + 1)
+    if (unit !== undefined && unit >= 1 && unit <= 9) return { value: tens + unit, next: i + 2 }
+    return { value: tens, next: i + 1 }
+  }
+
+  const one = ONES[w]
+  if (one === undefined) return null
+
+  let j = i + 1
+  if (words[j] !== 'hundred' || one < 1 || one > 9) return { value: one, next: j }
+
+  let value = one * 100
+  j += 1
+  if (words[j] === 'and') j += 1
+
+  const tens2 = words[j] === undefined ? undefined : TENS[words[j]]
+  if (tens2 !== undefined) {
+    value += tens2
+    j += 1
+    const unit2 = unitAt(words, j)
+    if (unit2 !== undefined && unit2 >= 1 && unit2 <= 9) {
+      value += unit2
+      j += 1
+    }
+    return { value, next: j }
+  }
+
+  const unit2 = unitAt(words, j)
+  if (unit2 !== undefined && unit2 >= 1) {
+    value += unit2
+    j += 1
+  }
+  return { value, next: j }
+}
+
+/**
+ * Folds spoken numbers into digits: "first John four eight" -> "1 John 4 8",
+ * "chapter one hundred and nineteen" -> "chapter 119". Words that only look
+ * like part of a number ("and") are passed through untouched.
+ */
+export function normaliseNumberWords(s: string): string {
+  if (!s) return s
+  return s.replace(NUMBER_RUN, (run) => {
+    const tokens = run.split(/[\s-]+/).filter(Boolean)
+    const lower = tokens.map((t) => t.toLowerCase())
+    const out: string[] = []
+    let i = 0
+    while (i < tokens.length) {
+      const num = readNumber(lower, i)
+      if (num) {
+        out.push(String(num.value))
+        i = num.next
+      } else {
+        out.push(tokens[i])
+        i += 1
+      }
+    }
+    return out.join(' ')
+  })
+}
+
+/* ------------------------------------------------------------ scanning */
+
+/** Cached: building the alternation costs more than a whole parse. */
+let bookRe: RegExp | null = null
+const bookRegex = (): RegExp => {
+  if (!bookRe) bookRe = new RegExp(`\\b(${bookNamePattern()})\\b\\.?`, 'gi')
+  return bookRe
+}
+
+const WS = /[ \t]*/y
+const SPACE = /[ \t]+/y
+const INT = /\d{1,3}/y
+const CHAPTER_WORD = /(?:chapters|chapter|chapt|chaps|chap|chs|ch)\b\.?/iy
+const VERSE_WORD = /(?:verses|verse|vss|vs|vv|v)\b\.?/iy
+const COLON = /[ \t]*[:.][ \t]*/y
+const DASH = /[ \t]*(?:-|through\b|thru\b|to\b)[ \t]*/iy
+const COMMA = /[ \t]*,[ \t]*/y
+const SEMI = /[ \t]*;[ \t]*/y
+
+/** Sticky match at exactly `pos`; returns the end offset, or -1 for no match. */
+const at = (re: RegExp, s: string, pos: number): number => {
+  re.lastIndex = pos
+  return re.exec(s) === null ? -1 : re.lastIndex
+}
+
+/** Sticky integer match at exactly `pos`; -1 for no match. `INT.lastIndex` holds the end. */
+const intAt = (s: string, pos: number): number => {
+  INT.lastIndex = pos
+  const m = INT.exec(s)
+  return m === null ? -1 : Number(m[0])
+}
+
+const MAX_REFS = 64
+
+interface Body {
+  refs: VerseRef[]
+  end: number
+  /** True when the reference was explicit (a colon, or the word chapter/verse). */
+  strict: boolean
+}
+
+/**
+ * Parses everything that follows a book name: chapter, verse lists, ranges,
+ * cross-chapter ranges and `;`-separated groups.
+ */
+const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
+  const refs: VerseRef[] = []
+  let i = at(WS, s, pos)
+  let strict = false
+
+  const push = (chapter: number, verse: number, endChapter?: number, endVerse?: number): void => {
+    if (refs.length >= MAX_REFS) return
+    if (chapter < 1 || chapter > book.chapters) return
+    const max = verseCount(book.index, chapter)
+    if (max === 0) return
+    const v = Math.min(Math.max(verse, 1), max)
+
+    let ec = endChapter
+    if (ec !== undefined) {
+      if (ec <= chapter) ec = undefined
+      else if (ec > book.chapters) ec = book.chapters
+    }
+
+    const ref: VerseRef = { book: book.name, bookIndex: book.index, chapter, verse: v }
+    if (ec !== undefined) {
+      const endMax = verseCount(book.index, ec)
+      ref.endChapter = ec
+      ref.endVerse = endVerse === undefined ? endMax : Math.min(Math.max(endVerse, 1), endMax)
+    } else if (endVerse !== undefined) {
+      const clamped = Math.min(Math.max(endVerse, 1), max)
+      if (clamped > v) ref.endVerse = clamped
+    }
+    refs.push(ref)
+  }
+
+  const wholeChapter = (chapter: number): void => {
+    push(chapter, 1, undefined, verseCount(book.index, chapter))
+  }
+
+  /** Verse list for `chapter`, continuing from an already-read first verse. */
+  const verseSequence = (startChapter: number, startVerse: number): void => {
+    let chapter = startChapter
+    let verse = startVerse
+    for (;;) {
+      let endChapter: number | undefined
+      let endVerse: number | undefined
+
+      const dashEnd = at(DASH, s, i)
+      if (dashEnd >= 0) {
+        const a = intAt(s, dashEnd)
+        if (a >= 0) {
+          let after = INT.lastIndex
+          const colonEnd = at(COLON, s, after)
+          if (colonEnd >= 0) {
+            const b = intAt(s, colonEnd)
+            if (b >= 0) {
+              endChapter = a
+              endVerse = b
+              after = INT.lastIndex
+            } else {
+              endVerse = a
+            }
+          } else {
+            endVerse = a
+          }
+          i = after
+        }
+      }
+
+      push(chapter, verse, endChapter, endVerse)
+      if (refs.length >= MAX_REFS) return
+
+      const commaEnd = at(COMMA, s, i)
+      if (commaEnd < 0) return
+      const next = intAt(s, commaEnd)
+      if (next < 0) return
+      const afterNext = INT.lastIndex
+
+      const colonEnd = at(COLON, s, afterNext)
+      if (colonEnd >= 0) {
+        const nextVerse = intAt(s, colonEnd)
+        if (nextVerse >= 0) {
+          // "John 3:16, 4:2" - the comma introduced a new chapter.
+          chapter = next
+          verse = nextVerse
+          i = INT.lastIndex
+          continue
+        }
+      }
+      verse = next
+      i = afterNext
+    }
+  }
+
+  // Optional leading "chapter".
+  const chapterWordEnd = at(CHAPTER_WORD, s, i)
+  if (chapterWordEnd >= 0) {
+    const afterWord = at(WS, s, chapterWordEnd)
+    if (intAt(s, afterWord) >= 0) {
+      strict = true
+      i = afterWord
+    }
+  }
+
+  const first = intAt(s, i)
+  if (first < 0) return null
+  i = INT.lastIndex
+
+  if (book.chapters === 1 && !strict) {
+    // Jude 3 / Philemon 6 / 3 John 4 name a verse, not a chapter.
+    verseSequence(1, first)
+  } else {
+    const chapter = first
+    let verse = -1
+    let done = false
+
+    const colonEnd = at(COLON, s, i)
+    if (colonEnd >= 0) {
+      const v = intAt(s, colonEnd)
+      if (v >= 0) {
+        verse = v
+        i = INT.lastIndex
+        strict = true
+      }
+    }
+
+    if (verse < 0) {
+      const spaceEnd = at(SPACE, s, i)
+      if (spaceEnd >= 0) {
+        const verseWordEnd = at(VERSE_WORD, s, spaceEnd)
+        if (verseWordEnd >= 0) {
+          const v = intAt(s, at(WS, s, verseWordEnd))
+          if (v >= 0) {
+            verse = v
+            i = INT.lastIndex
+            strict = true
+          }
+        }
+      }
+    }
+
+    if (verse < 0) {
+      // Chapter range with no verses: "John 3-4".
+      const dashEnd = at(DASH, s, i)
+      if (dashEnd >= 0) {
+        const endChapter = intAt(s, dashEnd)
+        if (endChapter > chapter && endChapter <= book.chapters) {
+          i = INT.lastIndex
+          push(chapter, 1, endChapter, verseCount(book.index, endChapter))
+          done = true
+        }
+      }
+    }
+
+    if (!done && verse < 0) {
+      // Spoken form: "John 3 16". Only accepted when the number really is a
+      // verse of that chapter, so "Psalm 23 1000 years ago" stays whole-chapter.
+      const spaceEnd = at(SPACE, s, i)
+      if (spaceEnd >= 0) {
+        const v = intAt(s, spaceEnd)
+        if (v >= 1 && v <= verseCount(book.index, chapter)) {
+          verse = v
+          i = INT.lastIndex
+        }
+      }
+    }
+
+    if (!done) {
+      if (verse < 0) wholeChapter(chapter)
+      else verseSequence(chapter, verse)
+    }
+  }
+
+  // "; 6:9" or "; 6" continues with another chapter of the same book.
+  for (;;) {
+    if (refs.length >= MAX_REFS) break
+    const semiEnd = at(SEMI, s, i)
+    if (semiEnd < 0) break
+    const chapter = intAt(s, semiEnd)
+    if (chapter < 0) break
+    const afterChapter = INT.lastIndex
+    const colonEnd = at(COLON, s, afterChapter)
+    if (colonEnd >= 0) {
+      const v = intAt(s, colonEnd)
+      if (v < 0) break
+      i = INT.lastIndex
+      strict = true
+      verseSequence(chapter, v)
+    } else {
+      i = afterChapter
+      wholeChapter(chapter)
+    }
+  }
+
+  return { refs, end: i, strict }
+}
+
+/** Dashes, exotic spaces and full-width punctuation folded to ASCII. */
+const prepare = (text: string): string =>
+  normaliseNumberWords(
+    text
+      .replace(/[‐-―−]/g, '-')
+      .replace(/[   ]/g, ' ')
+      .replace(/：/g, ':')
+  )
+
+/**
+ * Every scripture reference in `text`, in the order they appear. Chapters that
+ * do not exist are dropped; verses past the end of a chapter are clamped to the
+ * last verse. A chapter-only reference ("Psalm 23") comes back as the whole
+ * chapter: verse 1 through `endVerse`.
+ */
+export function parseReferences(text: string): VerseRef[] {
+  if (!text) return []
+  const s = prepare(text)
+  const re = bookRegex()
+  re.lastIndex = 0
+
+  const out: VerseRef[] = []
+  const seen = new Set<string>()
+  let m: RegExpExecArray | null
+
+  while ((m = re.exec(s)) !== null) {
+    if (out.length >= MAX_REFS) break
+    const key = normaliseBookKey(m[1])
+    const book = findBook(key)
+    if (!book) continue
+
+    const body = parseBody(s, re.lastIndex, book)
+    if (!body || body.refs.length === 0) continue
+    if (AMBIGUOUS_ALIASES.has(key) && !body.strict) continue
+
+    for (const ref of body.refs) {
+      const id = refKey(ref)
+      if (seen.has(id)) continue
+      seen.add(id)
+      out.push(ref)
+      if (out.length >= MAX_REFS) break
+    }
+    if (body.end > re.lastIndex) re.lastIndex = body.end
+  }
+
+  return out
+}
+
+/** Human form of a reference: "John 3:16", "Romans 8:1-4", "Psalm 23". */
+export function formatRef(ref: VerseRef): string {
+  const book = bookByIndex(ref.bookIndex)
+  const name = book?.name ?? ref.book
+  const { chapter, verse, endChapter, endVerse } = ref
+
+  if (endChapter !== undefined && endChapter > chapter) {
+    const end = endVerse ?? verseCount(ref.bookIndex, endChapter)
+    return `${name} ${chapter}:${verse}-${endChapter}:${end}`
+  }
+
+  if (book && book.chapters === 1) {
+    return endVerse !== undefined && endVerse > verse
+      ? `${name} ${verse}-${endVerse}`
+      : `${name} ${verse}`
+  }
+
+  const max = verseCount(ref.bookIndex, chapter)
+  if (verse === 1 && max > 0 && endVerse === max) return `${name} ${chapter}`
+  return endVerse !== undefined && endVerse > verse
+    ? `${name} ${chapter}:${verse}-${endVerse}`
+    : `${name} ${chapter}:${verse}`
+}
+
+/** Stable identity for a reference, used for de-duplication across services. */
+export function refKey(ref: VerseRef): string {
+  return `${ref.bookIndex}|${ref.chapter}|${ref.verse}|${ref.endChapter ?? ''}|${ref.endVerse ?? ''}`
+}

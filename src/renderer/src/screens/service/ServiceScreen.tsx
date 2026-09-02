@@ -1,0 +1,914 @@
+/**
+ * Service — the live-production workspace.
+ *
+ * Three resizable panes: the running order on the left, the slide deck in the
+ * middle, and the program preview plus live transcription on the right. This
+ * file owns the stage chrome (header, toolbar, footer), multi-selection, the
+ * clipboard and every menu the design specifies for slides and service items;
+ * the panes themselves live in their own components.
+ */
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Id, ServiceItem, Slide, Theme } from '@shared/types'
+import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
+import { useStore } from '@/store'
+import { groupColor as GROUP_COLORS } from '@/theme/tokens'
+import { minutes, timeRange } from '@/lib/format'
+import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import {
+  Button,
+  ConfirmDialog,
+  Dot,
+  Empty,
+  InputGroup,
+  Kbd,
+  Modal,
+  PromptDialog,
+  SearchIcon,
+  Segmented,
+  Spinner,
+  useMenu,
+  useToast,
+  type MenuItemSpec
+} from '@/components/ui'
+import { LibrarySidebar } from './LibrarySidebar'
+import { ProgramPanel } from './ProgramPanel'
+import { TranscriptPanel } from './TranscriptPanel'
+import { SlideGrid, type SlideEntry } from './SlideGrid'
+import { cloneSlide, slideExcerpt, slideText, useAssetResolver } from './SlideCard'
+import s from './service.module.css'
+
+const PANELS: PanelSpec[] = [
+  { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
+  { id: 'stage', flex: true },
+  { id: 'rail', defaultSize: 360, minSize: 300, maxSize: 560 }
+]
+const PANEL_IDS = PANELS.map((p) => p.id)
+
+/** Marks the service item a slide deck hands off to; stored on the item. */
+const DEFAULT_TAG = 'presentation-default:'
+const QUICK_OUTPUTS = 'Quick outputs'
+
+/** Slides copied inside the app keep their full fidelity, unlike text on the OS clipboard. */
+let slideClipboard: Slide[] = []
+
+const replaceFirstText = (slide: Slide, text: string): Slide => {
+  let done = false
+  return {
+    ...slide,
+    layers: slide.layers.map((l) => {
+      if (done || l.kind !== 'text') return l
+      done = true
+      return { ...l, text }
+    })
+  }
+}
+
+export const ServiceScreen: React.FC = () => {
+  /* ------------------------------------------------------------ store */
+  const settings = useStore((st) => st.settings)
+  const savePanelSizes = useStore((st) => st.savePanelSizes)
+  const items = useStore((st) => st.items)
+  const playlists = useStore((st) => st.playlists)
+  const themes = useStore((st) => st.themes)
+  const schedule = useStore((st) => st.schedule)
+  const activeItemId = useStore((st) => st.activeItemId)
+  const activePlaylistId = useStore((st) => st.activePlaylistId)
+  const selectedSlideIndex = useStore((st) => st.selectedSlideIndex)
+  const selectSlide = useStore((st) => st.selectSlide)
+  const view = useStore((st) => st.view)
+  const setView = useStore((st) => st.setView)
+  const thumbWidth = useStore((st) => st.thumbWidth)
+  const setThumbWidth = useStore((st) => st.setThumbWidth)
+  const slideFilter = useStore((st) => st.slideFilter)
+  const setSlideFilter = useStore((st) => st.setSlideFilter)
+  const liveKey = useStore((st) => st.liveKey)
+  const timer = useStore((st) => st.timer)
+  const setOverlay = useStore((st) => st.setOverlay)
+  const openEditor = useStore((st) => st.openEditor)
+  const setScreen = useStore((st) => st.setScreen)
+  const setSettingsPage = useStore((st) => st.setSettingsPage)
+  const setActiveItem = useStore((st) => st.setActiveItem)
+  const createItem = useStore((st) => st.createItem)
+  const updateItem = useStore((st) => st.updateItem)
+  const deleteItem = useStore((st) => st.deleteItem)
+  const addSlides = useStore((st) => st.addSlides)
+  const updateSlide = useStore((st) => st.updateSlide)
+  const removeSlide = useStore((st) => st.removeSlide)
+  const moveSlide = useStore((st) => st.moveSlide)
+  const applyTheme = useStore((st) => st.applyTheme)
+  const goLiveSlide = useStore((st) => st.goLiveSlide)
+  const setAudience = useStore((st) => st.setAudience)
+  const refreshLibrary = useStore((st) => st.refreshLibrary)
+
+  const { menu, openAt, openUnder } = useMenu()
+  const { push } = useToast()
+  const resolveAsset = useAssetResolver()
+  const { initialSizes, onSizes } = useLocalPanelSizes('service', settings?.panels, savePanelSizes, PANEL_IDS)
+
+  const item = items.find((i) => i.id === activeItemId) ?? null
+  const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
+
+  /* ------------------------------------------------------- selection */
+  const [selection, setSelection] = useState<number[]>([0])
+  const anchor = useRef<number>(0)
+  const stageRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    setSelection([0])
+    anchor.current = 0
+  }, [activeItemId])
+
+  useEffect(() => {
+    // Keep in step when something else (hotkeys, the assistant) moves the caret.
+    setSelection((cur) => (cur.length === 1 && cur[0] === selectedSlideIndex ? cur : [selectedSlideIndex]))
+    anchor.current = selectedSlideIndex
+  }, [selectedSlideIndex])
+
+  const onSelect = useCallback(
+    (index: number, e: React.MouseEvent) => {
+      if (e.shiftKey) {
+        const from = Math.min(anchor.current, index)
+        const to = Math.max(anchor.current, index)
+        const range: number[] = []
+        for (let i = from; i <= to; i += 1) range.push(i)
+        setSelection(range)
+        return
+      }
+      if (e.metaKey || e.ctrlKey) {
+        setSelection((cur) => (cur.includes(index) ? cur.filter((i) => i !== index) : [...cur, index].sort((a, b) => a - b)))
+        anchor.current = index
+        return
+      }
+      anchor.current = index
+      setSelection([index])
+      selectSlide(index)
+    },
+    [selectSlide]
+  )
+
+  /* ------------------------------------------------------- filtering */
+  const entries: SlideEntry[] = useMemo(() => {
+    if (!item) return []
+    const q = slideFilter.trim().toLowerCase()
+    const all = item.slides.map((slide, index) => ({ slide, index }))
+    if (!q) return all
+    return all.filter(
+      ({ slide }) =>
+        slideText(slide).toLowerCase().includes(q) ||
+        (slide.title ?? '').toLowerCase().includes(q) ||
+        (slide.group ?? '').toLowerCase().includes(q)
+    )
+  }, [item, slideFilter])
+
+  const liveIndex = useMemo(() => {
+    if (!liveKey || !item) return null
+    const [id, idx] = liveKey.split(':')
+    return id === item.id ? Number(idx) : null
+  }, [liveKey, item])
+
+  const groupColorOf = useCallback(
+    (group: string | undefined): string | undefined => {
+      if (!group) return undefined
+      const fromSettings = settings?.songs.groups.find((g) => g.name === group)?.color
+      return fromSettings ?? GROUP_COLORS[group]
+    },
+    [settings?.songs.groups]
+  )
+
+  /* --------------------------------------------------------- dialogs */
+  const [renameTarget, setRenameTarget] = useState<ServiceItem | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null)
+  const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
+
+  /* ---------------------------------------------------- slide actions */
+
+  const newSlide = useCallback(
+    async (at?: number): Promise<void> => {
+      if (!item) return
+      const slide = textSlide('New slide', {
+        background: gradientBg(PRESET_BACKGROUNDS[item.slides.length % PRESET_BACKGROUNDS.length])
+      })
+      await addSlides(item.id, [slide], at)
+      const index = at ?? item.slides.length
+      setSelection([index])
+      anchor.current = index
+      selectSlide(index)
+      stageRef.current?.focus()
+    },
+    [addSlides, item, selectSlide]
+  )
+
+  const copySlides = useCallback(
+    (indices: number[]) => {
+      if (!item) return
+      const picked = indices.map((i) => item.slides[i]).filter(Boolean)
+      if (picked.length === 0) return
+      slideClipboard = picked
+      void window.autosermon['system:clipboardWrite'](picked.map(slideText).filter(Boolean).join('\n\n'))
+      push('info', picked.length === 1 ? 'Slide copied.' : `${picked.length} slides copied.`)
+    },
+    [item, push]
+  )
+
+  const pasteSlides = useCallback(
+    async (at?: number): Promise<void> => {
+      if (!item) return
+      if (slideClipboard.length) {
+        await addSlides(item.id, slideClipboard.map(cloneSlide), at)
+        push('success', `Pasted ${slideClipboard.length} slide${slideClipboard.length === 1 ? '' : 's'}.`)
+        return
+      }
+      const text = (await window.autosermon['system:clipboardRead']()).trim()
+      if (!text) {
+        push('info', 'There is nothing on the clipboard to paste.')
+        return
+      }
+      await addSlides(item.id, [textSlide(text)], at)
+      push('success', 'Pasted the clipboard as a slide.')
+    },
+    [addSlides, item, push]
+  )
+
+  const duplicateSlide = useCallback(
+    async (index: number): Promise<void> => {
+      if (!item?.slides[index]) return
+      await addSlides(item.id, [cloneSlide(item.slides[index])], index + 1)
+      setSelection([index + 1])
+      anchor.current = index + 1
+    },
+    [addSlides, item]
+  )
+
+  const splitSlide = useCallback(
+    async (index: number): Promise<void> => {
+      const slide = item?.slides[index]
+      if (!item || !slide) return
+      const text = slideText(slide)
+      const raw = text.includes('\n\n') ? text.split(/\n\s*\n/) : text.split(/\n/)
+      const parts = raw.map((p) => p.trim()).filter(Boolean)
+      if (parts.length < 2) {
+        push('info', 'Nothing to split — this slide holds a single block of text.')
+        return
+      }
+      const made = parts.map((p) => replaceFirstText(cloneSlide(slide), p))
+      await updateItem(item.id, (it) => {
+        const slides = it.slides.slice()
+        slides.splice(index, 1, ...made)
+        return { ...it, slides }
+      })
+      push('success', `Split into ${made.length} slides.`)
+    },
+    [item, push, updateItem]
+  )
+
+  const addToQuickOutputs = useCallback(
+    async (index: number): Promise<void> => {
+      const slide = item?.slides[index]
+      if (!slide) return
+      const existing = items.find((i) => i.name === QUICK_OUTPUTS)
+      const target = existing ?? (await createItem({ name: QUICK_OUTPUTS, kind: 'assets', color: '#f0a24b' }))
+      await addSlides(target.id, [cloneSlide(slide)])
+      push('success', `Added to “${QUICK_OUTPUTS}”.`)
+    },
+    [addSlides, createItem, item, items, push]
+  )
+
+  const confirmDeleteSlides = useCallback(async (): Promise<void> => {
+    if (!item || !deleteSlides) return
+    const doomed = new Set(deleteSlides)
+    await updateItem(item.id, (it) => ({ ...it, slides: it.slides.filter((_, i) => !doomed.has(i)) }))
+    const next = Math.max(0, Math.min(...deleteSlides) - 1)
+    setSelection([next])
+    anchor.current = next
+    selectSlide(next)
+    push('success', `Deleted ${doomed.size} slide${doomed.size === 1 ? '' : 's'}.`)
+  }, [deleteSlides, item, push, selectSlide, updateItem])
+
+  const askDelete = useCallback(
+    (index: number) => {
+      const indices = selection.length > 1 && selection.includes(index) ? selection : [index]
+      if (indices.length === 1) {
+        if (!item) return
+        void removeSlide(item.id, indices[0])
+        return
+      }
+      setDeleteSlides(indices)
+    },
+    [item, removeSlide, selection]
+  )
+
+  /* ----------------------------------------------------------- menus */
+
+  const themeItems = useCallback(
+    (target: ServiceItem | null): MenuItemSpec[] => {
+      const rows: MenuItemSpec[] = themes.length
+        ? themes.map((t: Theme) => ({
+            label: t.name + (t.system ? ' (default)' : ''),
+            checked: target?.themeId === t.id,
+            onSelect: () => {
+              if (!target) return
+              void applyTheme(target.id, t.id).then(() => push('success', `Applied “${t.name}”.`))
+            }
+          }))
+        : [{ label: 'No themes yet', disabled: true }]
+      return [...rows, { sep: true }, { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }]
+    },
+    [applyTheme, push, setSettingsPage, themes]
+  )
+
+  const downloadImages = useCallback(
+    async (target: ServiceItem): Promise<void> => {
+      try {
+        const res = await window.autosermon['doc:exportSlideImages'](target.id)
+        if (!res.canceled && res.path) push('success', `Slide images written to ${res.path}`)
+      } catch (err) {
+        push('error', `Could not export images. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
+  const itemMenuFor = useCallback(
+    (target: ServiceItem): MenuItemSpec[] => [
+      {
+        label: 'Copy slides',
+        onSelect: () => {
+          slideClipboard = target.slides
+          void window.autosermon['system:clipboardWrite'](target.slides.map(slideText).filter(Boolean).join('\n\n'))
+          push('info', `${target.slides.length} slides copied.`)
+        }
+      },
+      { label: 'Download slide images', onSelect: () => void downloadImages(target) },
+      { label: 'Edit service item', onSelect: () => openEditor(target.id, 0) },
+      { label: 'Edit name', onSelect: () => setRenameTarget(target) },
+      { label: 'Theme', items: themeItems(target) },
+      { sep: true },
+      { label: 'Delete', danger: true, onSelect: () => setDeleteTarget(target) }
+    ],
+    [downloadImages, openEditor, push, themeItems]
+  )
+
+  const importDocuments = useCallback(async (): Promise<void> => {
+    try {
+      const res = await window.autosermon['doc:import']()
+      if (!res.ok) {
+        if (res.error) push('error', res.error)
+        return
+      }
+      await refreshLibrary()
+      const created = res.created.items.length
+      push('success', created ? `Imported ${created} item${created === 1 ? '' : 's'}.` : 'Import finished.')
+      if (res.created.items[0]) setActiveItem(res.created.items[0])
+    } catch (err) {
+      push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
+    }
+  }, [push, refreshLibrary, setActiveItem])
+
+  const startWebDisplay = useCallback(async (): Promise<void> => {
+    try {
+      const status = await window.autosermon['server:start']()
+      push(
+        'success',
+        status.displayUrl ? `Live slides available at ${status.displayUrl}` : 'Live slides server started.'
+      )
+      if (status.displayUrl) void window.autosermon['app:openExternal'](status.displayUrl)
+    } catch (err) {
+      push('error', `Could not start live slides. ${err instanceof Error ? err.message : ''}`.trim())
+    }
+  }, [push])
+
+  const [networkOpen, setNetworkOpen] = useState(false)
+  const [networkBusy, setNetworkBusy] = useState(false)
+  const [networkError, setNetworkError] = useState<string | null>(null)
+  const [networkSources, setNetworkSources] = useState<Array<{ name: string; url: string }>>([])
+
+  const scanNetwork = useCallback(async (): Promise<void> => {
+    setNetworkBusy(true)
+    setNetworkError(null)
+    try {
+      setNetworkSources(await window.autosermon['server:scan']())
+    } catch (err) {
+      setNetworkSources([])
+      setNetworkError(err instanceof Error ? err.message : 'The network could not be reached.')
+    } finally {
+      setNetworkBusy(false)
+    }
+  }, [])
+
+  const openNetwork = useCallback(() => {
+    setNetworkOpen(true)
+    void scanNetwork()
+  }, [scanNetwork])
+
+  const addContentItems = useCallback(
+    (): MenuItemSpec[] => [
+      { label: 'Quick import', right: '⇧I', onSelect: () => setOverlay({ quickImportOpen: true }) },
+      {
+        label: 'Blank presentation',
+        onSelect: () => {
+          void createItem({ name: 'Untitled item', kind: 'presentation', slides: [textSlide('Click to add text')] })
+        }
+      },
+      { label: 'Import from text', onSelect: () => setOverlay({ quickImportOpen: true }) },
+      {
+        label: 'Lyrics / songs',
+        items: [
+          { label: 'Song lyrics', onSelect: () => void importDocuments() },
+          { label: 'Bulk import text files', onSelect: () => void importDocuments() },
+          { label: 'Import songs from other apps', onSelect: () => void importDocuments() }
+        ]
+      },
+      { label: 'Media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
+      { label: 'Bible verse', onSelect: () => setScreen('verses') },
+      { label: 'Live slides', onSelect: () => void startWebDisplay() },
+      { label: 'From network', onSelect: openNetwork }
+    ],
+    [createItem, importDocuments, openNetwork, setOverlay, setScreen, startWebDisplay]
+  )
+
+  const openAddContent = useCallback(
+    (e: React.MouseEvent) => openUnder(e, addContentItems()),
+    [addContentItems, openUnder]
+  )
+
+  const presentationDefault = useMemo(() => {
+    const tag = item?.tags.find((t) => t.startsWith(DEFAULT_TAG))
+    const id = tag?.slice(DEFAULT_TAG.length) ?? null
+    return { id, name: items.find((i) => i.id === id)?.name ?? null }
+  }, [item, items])
+
+  const setPresentationDefault = useCallback(
+    (id: Id | null) => {
+      if (!item) return
+      void updateItem(item.id, (it) => ({
+        ...it,
+        tags: [...it.tags.filter((t) => !t.startsWith(DEFAULT_TAG)), ...(id ? [`${DEFAULT_TAG}${id}`] : [])]
+      }))
+      push('info', id ? `Default presentation set to “${items.find((i) => i.id === id)?.name ?? ''}”.` : 'Default presentation cleared.')
+    },
+    [item, items, push, updateItem]
+  )
+
+  const groupOptions = useMemo(
+    () =>
+      settings?.songs.groups.map((g) => ({ name: g.name, color: g.color })) ??
+      Object.entries(GROUP_COLORS).map(([name, color]) => ({ name, color })),
+    [settings?.songs.groups]
+  )
+
+  const slideMenu = useCallback(
+    (index: number): MenuItemSpec[] => {
+      if (!item) return []
+      const slide = item.slides[index]
+      if (!slide) return []
+      const many = selection.length > 1 && selection.includes(index)
+      return [
+        { label: 'Quick edit', right: '↵', onSelect: () => openEditor(item.id, index) },
+        { label: 'Edit slide', right: 'E', onSelect: () => openEditor(item.id, index) },
+        { label: 'Go live', right: '⇧↵', onSelect: () => void goLiveSlide(item.id, index) },
+        { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: '⌘C', onSelect: () => copySlides(many ? selection : [index]) },
+        { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
+        { sep: true },
+        {
+          label: 'Group',
+          items: [
+            {
+              label: 'Ungroup',
+              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, group: undefined }))
+            },
+            ...groupOptions.map((g) => ({
+              label: g.name,
+              dot: g.color,
+              checked: slide.group === g.name,
+              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, group: g.name }))
+            }))
+          ]
+        },
+        {
+          label: 'Timer',
+          items: [
+            {
+              label: 'None',
+              checked: !slide.timerSessionId,
+              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, timerSessionId: null }))
+            },
+            ...(schedule?.sessions.length
+              ? schedule.sessions.map((sess) => ({
+                  label: `${sess.name} (${sess.start ? timeRange(sess.start, sess.duration) : minutes(sess.duration)})`,
+                  checked: slide.timerSessionId === sess.id,
+                  onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, timerSessionId: sess.id }))
+                }))
+              : [{ label: 'No timer sessions yet', disabled: true } as MenuItemSpec])
+          ]
+        },
+        {
+          label: `Presentation default: ${presentationDefault.name ?? 'None'}`,
+          items: [
+            { label: 'None', checked: !presentationDefault.id, onSelect: () => setPresentationDefault(null) },
+            ...items.map((other) => ({
+              label: other.name,
+              dot: other.color,
+              checked: presentationDefault.id === other.id,
+              onSelect: () => setPresentationDefault(other.id)
+            }))
+          ]
+        },
+        { label: 'Theme', items: themeItems(item) },
+        { sep: true },
+        { label: 'Duplicate', right: '⌘D', onSelect: () => void duplicateSlide(index) },
+        { label: 'Split', onSelect: () => void splitSlide(index) },
+        {
+          label: many ? `Delete ${selection.length} slides` : 'Delete',
+          right: '⌫',
+          danger: true,
+          onSelect: () => askDelete(index)
+        }
+      ]
+    },
+    [
+      addToQuickOutputs,
+      askDelete,
+      copySlides,
+      duplicateSlide,
+      goLiveSlide,
+      groupOptions,
+      item,
+      items,
+      openEditor,
+      presentationDefault,
+      schedule,
+      selection,
+      setPresentationDefault,
+      splitSlide,
+      themeItems,
+      updateSlide
+    ]
+  )
+
+  const gridMenu = useCallback(
+    (): MenuItemSpec[] => [
+      { label: 'New slide', onSelect: () => void newSlide() },
+      { label: 'Paste slide', right: '⌘V', onSelect: () => void pasteSlides() },
+      { label: 'Insert media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
+      { sep: true },
+      {
+        label: 'Select all',
+        right: '⌘A',
+        onSelect: () => setSelection(item ? item.slides.map((_, i) => i) : [])
+      }
+    ],
+    [item, newSlide, pasteSlides, setOverlay]
+  )
+
+  /* -------------------------------------------------------- keyboard */
+
+  const onKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      const el = e.target as HTMLElement
+      if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) return
+      if (!item) return
+      const mod = e.metaKey || e.ctrlKey
+      const key = e.key.toLowerCase()
+
+      if (e.key === 'Delete' && selection.length > 0) {
+        e.preventDefault()
+        e.stopPropagation()
+        setDeleteSlides(selection)
+      } else if (e.key === 'Enter' && selection.length === 1) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (e.shiftKey) void goLiveSlide(item.id, selection[0])
+        else openEditor(item.id, selection[0])
+      } else if (mod && key === 'a') {
+        e.preventDefault()
+        e.stopPropagation()
+        setSelection(item.slides.map((_, i) => i))
+      } else if (mod && key === 'c' && selection.length > 0) {
+        e.stopPropagation()
+        copySlides(selection)
+      } else if (mod && key === 'd' && selection.length === 1) {
+        e.preventDefault()
+        e.stopPropagation()
+        void duplicateSlide(selection[0])
+      } else if (mod && key === 'v') {
+        e.stopPropagation()
+        void pasteSlides()
+      } else if (!mod && key === 'e' && selection.length === 1) {
+        e.preventDefault()
+        e.stopPropagation()
+        openEditor(item.id, selection[0])
+      }
+    },
+    [copySlides, duplicateSlide, goLiveSlide, item, openEditor, pasteSlides, selection]
+  )
+
+  /* ---------------------------------------------------------- render */
+
+  const present = useCallback(() => {
+    if (!item || item.slides.length === 0) {
+      push('info', 'Add a slide before presenting.')
+      return
+    }
+    void goLiveSlide(item.id, 0).then(() => setAudience(true))
+  }, [goLiveSlide, item, push, setAudience])
+
+  const stage = (
+    <section
+      className={s.stage}
+      ref={stageRef}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      aria-label="Slide deck"
+    >
+      <div className={s.stageHeader}>
+        <div className={s.titleWrap}>
+          <span className={s.itemName} title={item?.name}>
+            {item?.name ?? 'No service item'}
+          </span>
+          <span className={s.itemMeta}>
+            {item ? `${item.slides.length} slides` : '0 slides'}
+            {playlist ? ` · in ${playlist.name}` : ''}
+          </span>
+        </div>
+        <Button title="Add content: import, songs, media, Bible verse…" onClick={openAddContent}>
+          + Add content <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
+        </Button>
+        <Button
+          title="Generate slides from text with AI"
+          onClick={() => setOverlay({ quickImportOpen: true })}
+        >
+          <Dot color="var(--accent)" />
+          AI slide builder
+        </Button>
+        <Button
+          title="Apply a theme to this item"
+          disabled={!item}
+          onClick={(e) => openUnder(e, themeItems(item))}
+        >
+          Theme <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
+        </Button>
+        <Button
+          icon
+          variant="subtle"
+          title="More: copy, download, rename, delete"
+          aria-label="Service item options"
+          disabled={!item}
+          onClick={(e) => item && openUnder(e, itemMenuFor(item))}
+        >
+          ···
+        </Button>
+      </div>
+
+      <div className={s.toolbar}>
+        <InputGroup style={{ width: 240 }}>
+          <SearchIcon size={12} color="var(--fg-subtle)" />
+          <input
+            value={slideFilter}
+            placeholder="Filter slides"
+            title="Filter slides in this item"
+            aria-label="Filter slides"
+            onChange={(e) => setSlideFilter(e.target.value)}
+          />
+          {slideFilter && (
+            <button
+              type="button"
+              className={s.iconX}
+              title="Clear filter"
+              aria-label="Clear slide filter"
+              onClick={() => setSlideFilter('')}
+            >
+              ×
+            </button>
+          )}
+        </InputGroup>
+        <span className="spacer" />
+        <Segmented
+          value={view}
+          onChange={setView}
+          options={[
+            { value: 'grid', label: 'Grid', title: 'Thumbnail grid' },
+            { value: 'list', label: 'List', title: 'Compact list' }
+          ]}
+        />
+        <span className={s.sizeLabel}>Size</span>
+        <input
+          type="range"
+          min={180}
+          max={420}
+          value={thumbWidth}
+          title="Thumbnail size"
+          aria-label="Thumbnail size"
+          onChange={(e) => setThumbWidth(Number(e.target.value))}
+          style={{ width: 100 }}
+        />
+        <Button size="md" style={{ marginLeft: 8 }} title="Present from the first slide" onClick={present}>
+          ▶ Present
+        </Button>
+      </div>
+
+      {item ? (
+        <SlideGrid
+          item={item}
+          entries={entries}
+          view={view}
+          thumbWidth={thumbWidth}
+          selection={selection}
+          liveIndex={liveIndex}
+          filtering={slideFilter.trim().length > 0}
+          timerSeconds={timer.remaining}
+          timerActive={timer.running}
+          resolveAsset={resolveAsset}
+          groupColorOf={groupColorOf}
+          onSelect={onSelect}
+          onGoLive={(i) => void goLiveSlide(item.id, i)}
+          onEdit={(i) => openEditor(item.id, i)}
+          onSlideContext={(i, e) => {
+            if (!selection.includes(i)) {
+              anchor.current = i
+              setSelection([i])
+              selectSlide(i)
+            }
+            openAt(e, slideMenu(i))
+          }}
+          onBackgroundContext={(e) => openAt(e, gridMenu())}
+          onNewSlide={() => void newSlide()}
+          onMove={(from, to) => void moveSlide(item.id, from, to)}
+          onClearFilter={() => setSlideFilter('')}
+          onAddContent={openAddContent}
+        />
+      ) : (
+        <div className={s.stageEmpty}>
+          <Empty dashed>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <p style={{ margin: 0, maxWidth: 380, lineHeight: 1.6 }} className="pretty">
+                {items.length === 0
+                  ? 'Your library is empty. Create a blank presentation or import a service to get started.'
+                  : 'Pick a service item on the left, or add something new to this playlist.'}
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button variant="primary" size="md" onClick={openAddContent}>
+                  + Add content
+                </Button>
+                {items[0] && (
+                  <Button size="md" onClick={() => setActiveItem(items[0].id)}>
+                    Open “{items[0].name}”
+                  </Button>
+                )}
+              </div>
+            </div>
+          </Empty>
+        </div>
+      )}
+
+      <div className={s.footer}>
+        <span>Click to preview · double-click to go live · right-click for options · </span>
+        <Kbd>Space</Kbd>
+        <span>next</span>
+        <span className="spacer" />
+        <Button
+          size="md"
+          title="Insert image or video from the media library"
+          onClick={() => setOverlay({ mediaModal: 'media' })}
+        >
+          Media
+        </Button>
+        <Button
+          size="md"
+          title="Open the full slide editor"
+          disabled={!item}
+          onClick={() => item && openEditor(item.id, selection[0] ?? 0)}
+        >
+          Open slide editor
+        </Button>
+      </div>
+    </section>
+  )
+
+  return (
+    <>
+      <PanelGroup
+        id="service"
+        panels={PANELS}
+        initialSizes={initialSizes}
+        onSizes={onSizes}
+        className={s.screen}
+      >
+        <LibrarySidebar onAddContent={openAddContent} itemMenuFor={itemMenuFor} />
+        {stage}
+        <div className={s.rail}>
+          <ProgramPanel />
+          <TranscriptPanel />
+        </div>
+      </PanelGroup>
+
+      <PromptDialog
+        open={renameTarget !== null}
+        title="Rename service item"
+        label="Name"
+        defaultValue={renameTarget?.name ?? ''}
+        confirmLabel="Rename"
+        onSubmit={(value) => {
+          if (renameTarget) void updateItem(renameTarget.id, (it) => ({ ...it, name: value }))
+        }}
+        onClose={() => setRenameTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        danger
+        title="Delete service item"
+        confirmLabel="Delete"
+        message={`Delete “${deleteTarget?.name ?? ''}” and its ${deleteTarget?.slides.length ?? 0} slides? You can restore it from Settings → Recovery.`}
+        onConfirm={() => {
+          if (deleteTarget) void deleteItem(deleteTarget.id)
+        }}
+        onClose={() => setDeleteTarget(null)}
+      />
+
+      <ConfirmDialog
+        open={deleteSlides !== null}
+        danger
+        title="Delete slides"
+        confirmLabel="Delete"
+        message={
+          deleteSlides && item
+            ? `Delete ${deleteSlides.length} slide${deleteSlides.length === 1 ? '' : 's'} from “${item.name}”? The first is “${slideExcerpt(
+                item.slides[deleteSlides[0]] ?? item.slides[0]
+              ).slice(0, 60)}”.`
+            : ''
+        }
+        onConfirm={() => void confirmDeleteSlides()}
+        onClose={() => setDeleteSlides(null)}
+      />
+
+      <Modal
+        open={networkOpen}
+        onClose={() => setNetworkOpen(false)}
+        title="Add from network"
+        sub="AutoSermon instances sharing content on this network"
+        width={480}
+        footer={
+          <>
+            <Button onClick={() => setSettingsPage('network')}>Network settings…</Button>
+            <span className="spacer" />
+            <Button onClick={() => void scanNetwork()} disabled={networkBusy}>
+              {networkBusy ? 'Scanning…' : 'Scan again'}
+            </Button>
+          </>
+        }
+      >
+        {networkBusy ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)' }}>
+            <Spinner />
+            Looking for AutoSermon sources…
+          </div>
+        ) : networkError ? (
+          <p style={{ margin: 0, color: 'var(--danger)', lineHeight: 1.6 }} className="pretty">
+            {networkError}
+          </p>
+        ) : networkSources.length === 0 ? (
+          <Empty dashed>
+            <p style={{ margin: 0, maxWidth: 340 }} className="pretty">
+              No AutoSermon sources answered on this network. Make sure the other machine has its network server
+              running, then scan again.
+            </p>
+          </Empty>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {networkSources.map((source) => (
+              <div
+                key={source.url}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 10,
+                  padding: '10px 12px',
+                  border: '1px solid var(--border-strong)',
+                  borderRadius: 'var(--r-lg)',
+                  background: 'var(--surface)'
+                }}
+              >
+                <Dot color="var(--success)" />
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: 'block', fontWeight: 500 }}>{source.name}</span>
+                  <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                    {source.url}
+                  </span>
+                </span>
+                <Button
+                  size="md"
+                  title="Open this source in your browser"
+                  onClick={() => void window.autosermon['app:openExternal'](source.url)}
+                >
+                  Open
+                </Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+
+      {menu}
+    </>
+  )
+}

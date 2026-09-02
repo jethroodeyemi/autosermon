@@ -1,0 +1,18 @@
+node_modules/
+dist/
+out/
+release/
+_design/
+*.log
+.DS_Store
+.vite/
+coverage/
+test-results/
+playwright-report/
+
+# Vendored by scripts/build-bible.mjs; regenerate rather than committing 5 MB.
+resources/bibles/*.json
+
+# Scratch screenshots from driving the app.
+shots/
+shot-*.png

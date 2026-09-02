@@ -1,0 +1,196 @@
+/**
+ * The application menu.
+ *
+ * Anything that depends on renderer state (the current playlist, the live
+ * slide, an open editor) is expressed as a `menu:action` event rather than
+ * being executed here — main has no idea what the operator is looking at.
+ * The menu is rebuilt whenever the display topology changes so the
+ * Output ▸ Choose display submenu stays truthful.
+ */
+import { app, Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import type { ServiceContext } from './context'
+import { log } from './log'
+import { listDisplays, onDisplaysChanged } from './windows'
+
+const DOCS_URL = 'https://autosermon.app/docs'
+const ISSUES_URL = 'https://autosermon.app/support'
+
+let unsubscribeDisplays: (() => void) | null = null
+
+function openExternal(url: string): void {
+  shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
+}
+
+export function buildMenu(ctx: ServiceContext): void {
+  // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
+  if (!unsubscribeDisplays) {
+    unsubscribeDisplays = onDisplaysChanged(() => buildMenu(ctx))
+  }
+
+  const isMac = process.platform === 'darwin'
+  const send =
+    (action: string) =>
+    (): void =>
+      ctx.emit({ type: 'menu:action', action })
+
+  const settings = ctx.settings()
+  const activeDisplayId = settings.display.displayId
+  const blackout = ctx.services.program?.state().blackout ?? false
+
+  const displayItems: MenuItemConstructorOptions[] = [
+    {
+      label: 'No output display',
+      type: 'radio',
+      checked: activeDisplayId === null,
+      click: send('output:display:none')
+    },
+    { type: 'separator' },
+    ...listDisplays().map<MenuItemConstructorOptions>((display) => ({
+      label: `${display.label}${display.primary ? ' (primary)' : ''} — ${display.bounds.width}×${display.bounds.height}`,
+      type: 'radio',
+      checked: activeDisplayId === display.id,
+      click: send(`output:display:${display.id}`)
+    }))
+  ]
+
+  const fileMenu: MenuItemConstructorOptions = {
+    label: '&File',
+    submenu: [
+      { label: 'New Playlist', accelerator: 'CmdOrCtrl+Shift+N', click: send('playlist:new') },
+      { label: 'New Item', accelerator: 'CmdOrCtrl+N', click: send('item:new') },
+      { type: 'separator' },
+      { label: 'Import…', accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
+      { label: 'Export…', accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
+      { label: 'Backup…', accelerator: 'CmdOrCtrl+Alt+B', click: send('doc:backup') },
+      { type: 'separator' },
+      { label: 'Restore from Backup…', click: send('doc:restore') },
+      ...(isMac
+        ? []
+        : ([
+            { type: 'separator' },
+            { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings:open') },
+            { type: 'separator' },
+            { role: 'quit', label: 'Exit' }
+          ] as MenuItemConstructorOptions[]))
+    ]
+  }
+
+  const editMenu: MenuItemConstructorOptions = {
+    label: '&Edit',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      ...(isMac
+        ? ([
+            { role: 'pasteAndMatchStyle' },
+            { role: 'delete' },
+            { role: 'selectAll' },
+            { type: 'separator' },
+            { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }
+          ] as MenuItemConstructorOptions[])
+        : ([{ role: 'delete' }, { type: 'separator' }, { role: 'selectAll' }] as MenuItemConstructorOptions[])),
+      { type: 'separator' },
+      { label: 'Find Slide…', accelerator: 'CmdOrCtrl+K', click: send('slide:search') }
+    ]
+  }
+
+  const viewMenu: MenuItemConstructorOptions = {
+    label: '&View',
+    submenu: [
+      { role: 'reload' },
+      { role: 'forceReload' },
+      { role: 'toggleDevTools' },
+      { type: 'separator' },
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      { role: 'zoomOut' },
+      { type: 'separator' },
+      { role: 'togglefullscreen' }
+    ]
+  }
+
+  const outputMenu: MenuItemConstructorOptions = {
+    label: '&Output',
+    submenu: [
+      { label: 'Go Live', accelerator: 'CmdOrCtrl+Return', click: send('output:golive') },
+      { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
+      {
+        label: 'Blackout',
+        accelerator: 'CmdOrCtrl+Shift+B',
+        type: 'checkbox',
+        checked: blackout,
+        click: send('output:blackout')
+      },
+      { type: 'separator' },
+      { label: 'Choose Display', submenu: displayItems },
+      { type: 'separator' },
+      { label: 'Display Layouts…', click: send('output:layouts') }
+    ]
+  }
+
+  const helpMenu: MenuItemConstructorOptions = {
+    role: 'help',
+    label: '&Help',
+    submenu: [
+      { label: 'Keyboard Shortcuts', accelerator: 'CmdOrCtrl+/', click: send('help:shortcuts') },
+      { label: 'Documentation', click: () => openExternal(DOCS_URL) },
+      { label: 'Report an Issue', click: () => openExternal(ISSUES_URL) },
+      { type: 'separator' },
+      { label: 'Open Log Folder', click: send('help:logs') },
+      ...(isMac ? [] : ([{ type: 'separator' }, { label: 'About AutoSermon', click: send('help:about') }] as MenuItemConstructorOptions[]))
+    ]
+  }
+
+  const template: MenuItemConstructorOptions[] = []
+
+  if (isMac) {
+    template.push({
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'About AutoSermon' },
+        { type: 'separator' },
+        { label: 'Check for Updates…', click: send('app:checkUpdates') },
+        { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings:open') },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' }
+      ]
+    })
+  }
+
+  template.push(fileMenu, editMenu, viewMenu, outputMenu)
+
+  if (isMac) {
+    template.push({
+      role: 'window',
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }]
+    })
+  } else {
+    // Windows and Linux keep update checks in Help, where users expect them.
+    const submenu = helpMenu.submenu as MenuItemConstructorOptions[]
+    submenu.splice(3, 0, { type: 'separator' }, { label: 'Check for Updates…', click: send('app:checkUpdates') })
+  }
+
+  template.push(helpMenu)
+
+  try {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+  } catch (err) {
+    log.error('menu: could not build the application menu', err)
+  }
+}
+
+/** Stop rebuilding the menu on display changes (used during shutdown). */
+export function disposeMenu(): void {
+  unsubscribeDisplays?.()
+  unsubscribeDisplays = null
+}

@@ -1,0 +1,245 @@
+/**
+ * Voice commands.
+ *
+ * Matched against final transcript lines only. To keep ordinary preaching from
+ * driving the output, a command must be the entire utterance or its whole
+ * trailing clause — "now, next slide" fires, "we should move on to the next
+ * slide in a moment" does not.
+ */
+import { normaliseNumberWords, formatRef } from './detect'
+import type { ServiceContext } from '../../context'
+import type { ProgramContent, Slide, Verse, VerseRef } from '../../../shared/types'
+
+/** Longest chapter in the canon (Psalm 119) — the upper bound when probing. */
+const MAX_VERSE = 176
+
+interface ProgramExtras {
+  /** Published by the program service; not part of the frozen Services shape. */
+  blackout?: (on: boolean) => void
+}
+
+const normalise = (text: string): string =>
+  normaliseNumberWords(text)
+    .toLowerCase()
+    .replace(/[^\w\s:-]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/** The utterance itself, plus its final clause when the line has punctuation. */
+const candidates = (raw: string): string[] => {
+  const whole = normalise(raw)
+  const clauses = raw.split(/[,.;:!?]+/).map((part) => normalise(part)).filter(Boolean)
+  const tail = clauses.length ? clauses[clauses.length - 1] : ''
+  return tail && tail !== whole ? [whole, tail] : [whole]
+}
+
+export interface VoiceCommands {
+  /** Returns true when the line was consumed as a command. */
+  handle: (text: string) => boolean
+}
+
+export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
+  const enabled = (): boolean => ctx.settings().hotkeys.voiceCommands?.enabled !== false
+  const slidesEnabled = (): boolean => ctx.settings().songs.hotkeysEnabled
+
+  const scriptureContent = (): { verses: Verse[]; translation: string } | null => {
+    const content = ctx.services.program?.state().content
+    if (!content || content.type !== 'scripture' || !content.verses.length) return null
+    return { verses: content.verses, translation: content.translation }
+  }
+
+  const resolve = (translation: string, ref: VerseRef): Verse[] => {
+    const bible = ctx.services.bible
+    if (!bible) return []
+    try {
+      return bible.verses(translation, ref)
+    } catch {
+      return []
+    }
+  }
+
+  const showRef = (translation: string, ref: VerseRef): boolean => {
+    const verses = resolve(translation, ref)
+    if (!verses.length) return false
+    ctx.services.program?.show({
+      type: 'scripture',
+      verses,
+      ref: formatRef(ref),
+      translation
+    })
+    return true
+  }
+
+  const refFrom = (verse: Verse, chapter: number, number: number): VerseRef => ({
+    book: verse.book,
+    bookIndex: verse.bookIndex,
+    chapter,
+    verse: number
+  })
+
+  /** Highest verse that exists in a chapter, found by binary search. */
+  const lastVerseOf = (translation: string, verse: Verse, chapter: number): number => {
+    let low = 1
+    let high = MAX_VERSE
+    let best = 0
+    while (low <= high) {
+      const mid = Math.floor((low + high) / 2)
+      if (resolve(translation, refFrom(verse, chapter, mid)).length) {
+        best = mid
+        low = mid + 1
+      } else {
+        high = mid - 1
+      }
+    }
+    return best
+  }
+
+  const nextVerse = (): boolean => {
+    const current = scriptureContent()
+    if (!current) return false
+    const last = current.verses[current.verses.length - 1]
+    if (showRef(current.translation, refFrom(last, last.chapter, last.verse + 1))) return true
+    if (showRef(current.translation, refFrom(last, last.chapter + 1, 1))) return true
+    ctx.toast('warn', 'Already at the end of the book.')
+    return true
+  }
+
+  const previousVerse = (): boolean => {
+    const current = scriptureContent()
+    if (!current) return false
+    const first = current.verses[0]
+    if (first.verse > 1) {
+      if (showRef(current.translation, refFrom(first, first.chapter, first.verse - 1))) return true
+    } else if (first.chapter > 1) {
+      const end = lastVerseOf(current.translation, first, first.chapter - 1)
+      if (end && showRef(current.translation, refFrom(first, first.chapter - 1, end))) return true
+    }
+    ctx.toast('warn', 'Already at the start of the book.')
+    return true
+  }
+
+  const changeChapter = (delta: number): boolean => {
+    const current = scriptureContent()
+    if (!current) return false
+    const anchor = current.verses[0]
+    const chapter = anchor.chapter + delta
+    if (chapter < 1 || !showRef(current.translation, refFrom(anchor, chapter, 1))) {
+      ctx.toast('warn', delta > 0 ? 'No further chapters in this book.' : 'Already at chapter 1.')
+    }
+    return true
+  }
+
+  const goToVerse = (number: number): boolean => {
+    const current = scriptureContent()
+    if (!current) return false
+    const anchor = current.verses[0]
+    if (!showRef(current.translation, refFrom(anchor, anchor.chapter, number))) {
+      ctx.toast('warn', `${anchor.book} ${anchor.chapter} has no verse ${number}.`)
+    }
+    return true
+  }
+
+  /** Playback order honours a saved arrangement when the item has one. */
+  const playbackOrder = (slides: Slide[], arrangement: string[] | null | undefined): Slide[] => {
+    if (!arrangement || !arrangement.length) return slides
+    const out: Slide[] = []
+    for (const id of arrangement) {
+      const slide = slides.find((s) => s.id === id)
+      if (slide) out.push(slide)
+    }
+    return out.length ? out : slides
+  }
+
+  const moveSlide = (delta: number): boolean => {
+    if (!slidesEnabled()) return false
+    const program = ctx.services.program
+    const library = ctx.services.library
+    const content = program?.state().content
+    if (!program || !library || !content || content.type !== 'slide') return false
+    const item = library.getItem(content.itemId)
+    if (!item) return false
+    const order = playbackOrder(item.slides, item.arrangement)
+    const index = content.slideIndex + delta
+    if (index < 0 || index >= order.length) {
+      ctx.toast('warn', delta > 0 ? 'Last slide.' : 'First slide.')
+      return true
+    }
+    const next: ProgramContent = {
+      type: 'slide',
+      itemId: content.itemId,
+      slideIndex: index,
+      slide: order[index]
+    }
+    program.show(next)
+    return true
+  }
+
+  const clearScreen = (): boolean => {
+    const program = ctx.services.program
+    if (!program) return false
+    program.clear()
+    return true
+  }
+
+  const blackout = (): boolean => {
+    const program = ctx.services.program
+    if (!program) return false
+    const extras = program as unknown as ProgramExtras
+    if (typeof extras.blackout === 'function') extras.blackout(true)
+    else program.clear() // graceful fallback until the program service exposes blackout
+    return true
+  }
+
+  const rules: Array<{ label: string; re: RegExp; run: (match: RegExpMatchArray) => boolean }> = [
+    { label: 'next verse', re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
+    {
+      label: 'previous verse',
+      re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) verse$/,
+      run: () => previousVerse()
+    },
+    { label: 'next chapter', re: /^(?:go to the |go to |show )?next chapter$/, run: () => changeChapter(1) },
+    {
+      label: 'previous chapter',
+      re: /^(?:go (?:to |back to )?)?(?:previous|prev|last) chapter$/,
+      run: () => changeChapter(-1)
+    },
+    {
+      label: 'go to verse',
+      re: /^(?:go to|jump to|show|show me) verse (\d{1,3})$/,
+      run: (m) => goToVerse(Number(m[1]))
+    },
+    { label: 'clear screen', re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
+    { label: 'next slide', re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
+    {
+      label: 'previous slide',
+      re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) slide$/,
+      run: () => moveSlide(-1)
+    },
+    { label: 'blackout', re: /^black ?out(?: the screen)?$/, run: () => blackout() }
+  ]
+
+  return {
+    handle(text: string): boolean {
+      if (!enabled()) return false
+      for (const phrase of candidates(text)) {
+        if (!phrase) continue
+        for (const rule of rules) {
+          const match = rule.re.exec(phrase)
+          if (!match) continue
+          let fired = false
+          try {
+            fired = rule.run(match)
+          } catch (err) {
+            ctx.toast('error', `Voice command failed: ${err instanceof Error ? err.message : String(err)}`)
+            return true
+          }
+          if (fired) {
+            ctx.toast('info', `Voice: ${rule.label}`)
+            return true
+          }
+        }
+      }
+      return false
+    }
+  }
+}

@@ -1,0 +1,120 @@
+/**
+ * OS integration: media permissions, disk space and MIDI.
+ *
+ * MIDI note: Electron's main process has no Web MIDI implementation and we ship
+ * no native modules, so the renderer owns MIDI directly through
+ * `navigator.requestMIDIAccess()`. These two handlers stay honest about that
+ * rather than pretending to enumerate ports from here.
+ */
+import { mkdir, statfs } from 'node:fs/promises'
+import { shell, systemPreferences } from 'electron'
+import type { ServiceContext, ServiceModule } from '../context'
+import type { DeviceInfo, PermissionState } from '../../shared/ipc'
+
+const MIDI_HINT = 'MIDI is handled in the app window — open Settings → MIDI while the window is focused'
+
+/** Where the OS privacy panel for a given capability lives. */
+const PRIVACY_URLS: Record<'darwin' | 'win32', Record<'microphone' | 'camera', string>> = {
+  darwin: {
+    microphone: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+    camera: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Camera'
+  },
+  win32: {
+    microphone: 'ms-settings:privacy-microphone',
+    camera: 'ms-settings:privacy-webcam'
+  }
+}
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+const mediaStatus = (kind: 'microphone' | 'camera'): PermissionState['microphone'] => {
+  if (process.platform !== 'darwin' && process.platform !== 'win32') return 'unknown'
+  try {
+    switch (systemPreferences.getMediaAccessStatus(kind)) {
+      case 'granted':
+        return 'granted'
+      case 'denied':
+        return 'denied'
+      case 'restricted':
+        return 'restricted'
+      default:
+        // 'not-determined' — nothing has been asked for yet.
+        return 'unknown'
+    }
+  } catch {
+    return 'unknown'
+  }
+}
+
+const permissions = (): PermissionState => ({
+  microphone: mediaStatus('microphone'),
+  camera: mediaStatus('camera'),
+  // Desktop apps are not sandboxed away from the network on any platform we ship.
+  network: 'granted'
+})
+
+const diskSpace = async (path: string): Promise<{ free: number; total: number }> => {
+  try {
+    await mkdir(path, { recursive: true })
+  } catch {
+    // Fall through: statfs on a missing path simply fails below.
+  }
+  try {
+    const stats = await statfs(path)
+    return {
+      free: Number(stats.bavail) * Number(stats.bsize),
+      total: Number(stats.blocks) * Number(stats.bsize)
+    }
+  } catch {
+    // statfs is Node 18+ and not implemented on every filesystem; report
+    // "unknown" instead of failing the call.
+    return { free: 0, total: 0 }
+  }
+}
+
+const mod: ServiceModule = {
+  name: 'system',
+
+  register(context: ServiceContext): void {
+    context.handle('system:permissions', async () => permissions())
+
+    context.handle('system:requestPermission', async (what) => {
+      if (process.platform === 'darwin') {
+        try {
+          const granted = await systemPreferences.askForMediaAccess(what)
+          if (!granted) {
+            context.toast(
+              'warn',
+              `${what === 'microphone' ? 'Microphone' : 'Camera'} access was denied — enable it in System Settings → Privacy & Security.`
+            )
+          }
+        } catch (err) {
+          context.toast('error', `Could not request ${what} access: ${errorText(err)}`)
+        }
+        return permissions()
+      }
+
+      const platform = process.platform === 'win32' ? 'win32' : null
+      if (platform) {
+        try {
+          await shell.openExternal(PRIVACY_URLS[platform][what])
+          context.toast('info', `Allow AutoSermon to use the ${what} in the Windows privacy settings.`)
+        } catch (err) {
+          context.toast('error', `Could not open the privacy settings: ${errorText(err)}`)
+        }
+      } else {
+        context.toast('info', `Grant ${what} access to AutoSermon in your system settings.`)
+      }
+      return permissions()
+    })
+
+    context.handle('system:disk', async () => diskSpace(context.paths.recordings))
+
+    // The renderer enumerates MIDI ports with the Web MIDI API; main has none.
+    context.handle('system:midiDevices', async (): Promise<DeviceInfo[]> => [])
+
+    context.handle('system:midiTest', async () => ({ ok: false, error: MIDI_HINT }))
+  }
+}
+
+export default mod

@@ -1,0 +1,1030 @@
+/**
+ * The AutoSermon document container.
+ *
+ * Every `.as*` file is a zip holding `manifest.json`, `payload.json` and an
+ * optional `assets/` folder. This module is the only place that reads or writes
+ * one: it validates the manifest, coerces the payload into the domain model
+ * before anyone trusts it, and re-identifies documents on import so the same
+ * file can be imported twice without clobbering existing work.
+ */
+import { readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
+import type {
+  AutoSermonDocKind,
+  Background,
+  BibleBook,
+  BibleDocument,
+  BibleTranslation,
+  DisplayLayout,
+  DocumentManifest,
+  Folder,
+  Id,
+  ItemDocument,
+  Layer,
+  LayoutRegion,
+  MediaAsset,
+  Playlist,
+  Rect,
+  Schedule,
+  ServiceDocument,
+  ServiceItem,
+  Session,
+  Settings,
+  Slide,
+  TextStyle,
+  TextTemplate,
+  Theme,
+  Transition
+} from '@shared/types'
+
+/* ------------------------------------------------------------- constants */
+
+/** Bumped whenever the container or a payload gains a breaking change. */
+export const FORMAT_VERSION = 1
+
+/** Refuse anything larger; a document this big is a mistake or an attack. */
+const MAX_DOC_BYTES = 1_200_000_000
+
+export const DOC_EXTENSIONS: Record<AutoSermonDocKind, string> = {
+  service: 'assvc',
+  item: 'asitem',
+  theme: 'astheme',
+  template: 'astpl',
+  schedule: 'assched',
+  layout: 'aslayout',
+  bible: 'asbible',
+  backup: 'asbak'
+}
+
+export const DOC_LABELS: Record<AutoSermonDocKind, string> = {
+  service: 'AutoSermon service',
+  item: 'AutoSermon item',
+  theme: 'AutoSermon theme',
+  template: 'AutoSermon template',
+  schedule: 'AutoSermon schedule',
+  layout: 'AutoSermon display layout',
+  bible: 'AutoSermon translation',
+  backup: 'AutoSermon backup'
+}
+
+const KIND_BY_EXT = Object.entries(DOC_EXTENSIONS).reduce<Record<string, AutoSermonDocKind>>(
+  (acc, [kind, ext]) => {
+    acc[ext] = kind as AutoSermonDocKind
+    return acc
+  },
+  {}
+)
+
+export const ALL_DOC_EXTENSIONS: string[] = Object.values(DOC_EXTENSIONS)
+
+/** Foreign formats `doc:import` understands, handled by `importers.ts`. */
+export const FOREIGN_EXTENSIONS = ['txt', 'md', 'pro', 'pro6', 'pro5', 'xml', 'json', 'csv']
+
+export const extOf = (file: string): string => extname(file).replace(/^\./, '').toLowerCase()
+
+export const kindForFile = (file: string): AutoSermonDocKind | null => KIND_BY_EXT[extOf(file)] ?? null
+
+/* ---------------------------------------------------------------- guards */
+
+export const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const isStr = (v: unknown): v is string => typeof v === 'string'
+
+const str = (v: unknown, fb = ''): string => (typeof v === 'string' ? v : fb)
+
+const num = (v: unknown, fb = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fb)
+
+const bool = (v: unknown, fb = false): boolean => (typeof v === 'boolean' ? v : fb)
+
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
+
+const strList = (v: unknown): string[] => arr(v).filter(isStr)
+
+const nullableStr = (v: unknown): string | null => (typeof v === 'string' ? v : null)
+
+const clamp = (n: number, lo: number, hi: number): number => (n < lo ? lo : n > hi ? hi : n)
+
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fb: T): T =>
+  typeof v === 'string' && (allowed as readonly string[]).includes(v) ? (v as T) : fb
+
+const notNull = <T>(v: T | null): v is T => v !== null
+
+/** Assign only when the incoming value has the right primitive type. */
+const setStr = <T, K extends keyof T>(o: Partial<T>, k: K, v: unknown): void => {
+  if (typeof v === 'string') o[k] = v as T[K]
+}
+const setNum = <T, K extends keyof T>(o: Partial<T>, k: K, v: unknown): void => {
+  if (typeof v === 'number' && Number.isFinite(v)) o[k] = v as T[K]
+}
+const setBool = <T, K extends keyof T>(o: Partial<T>, k: K, v: unknown): void => {
+  if (typeof v === 'boolean') o[k] = v as T[K]
+}
+const setEnum = <T, K extends keyof T>(
+  o: Partial<T>,
+  k: K,
+  v: unknown,
+  allowed: readonly string[]
+): void => {
+  if (typeof v === 'string' && allowed.includes(v)) o[k] = v as T[K]
+}
+
+/* -------------------------------------------------------------- coercion */
+
+const ALIGNS = ['left', 'center', 'right', 'justify'] as const
+const VALIGNS = ['top', 'middle', 'bottom'] as const
+const TRANSFORMS = ['none', 'uppercase', 'lowercase', 'capitalize'] as const
+const LISTS = ['none', 'bullet', 'number'] as const
+const AUTOFITS = ['off', 'both', 'shrink'] as const
+const FITS = ['contain', 'cover', 'fill'] as const
+const BG_TYPES = ['solid', 'gradient', 'image', 'video'] as const
+const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video'] as const
+const SLIDE_KINDS = ['text', 'timer', 'image', 'video', 'scripture', 'blank'] as const
+const SHAPES = ['rectangle', 'rounded', 'circle', 'ellipse', 'triangle', 'star', 'arrow'] as const
+const TRANSITIONS = ['none', 'fade', 'slide', 'zoom'] as const
+const REGION_KINDS = ['scripture', 'reference', 'note', 'timer', 'message'] as const
+const MEDIA_KINDS = ['image', 'video', 'audio'] as const
+const ITEM_KINDS = ['song', 'presentation', 'scripture', 'media', 'assets'] as const
+const PROCESSINGS = ['simple', 'regex', 'javascript', 'ai'] as const
+const SPLITS = ['line', 'paragraph', 'sentence', 'everyN'] as const
+const PROVIDERS = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] as const
+const VERSE_NUMBERS = ['superscript', 'inline', 'hidden'] as const
+
+const coerceStroke = (v: unknown): { width: number; color: string } | null =>
+  isRecord(v) ? { width: num(v.width, 1), color: str(v.color, '#000000') } : null
+
+const coerceShadow = (v: unknown): { x: number; y: number; blur: number; color: string } | null =>
+  isRecord(v)
+    ? { x: num(v.x), y: num(v.y), blur: num(v.blur, 8), color: str(v.color, 'rgba(0,0,0,.6)') }
+    : null
+
+export const coerceTextStyle = (v: unknown): TextStyle => {
+  if (!isRecord(v)) return defaultTextStyle()
+  const o: Partial<TextStyle> = {}
+  setStr(o, 'fontFamily', v.fontFamily)
+  if (v.fontSize === null) o.fontSize = null
+  else setNum(o, 'fontSize', v.fontSize)
+  setNum(o, 'fontWeight', v.fontWeight)
+  setBool(o, 'italic', v.italic)
+  setBool(o, 'underline', v.underline)
+  setBool(o, 'strikethrough', v.strikethrough)
+  setStr(o, 'color', v.color)
+  setEnum(o, 'align', v.align, ALIGNS)
+  setEnum(o, 'verticalAlign', v.verticalAlign, VALIGNS)
+  setNum(o, 'lineHeight', v.lineHeight)
+  setNum(o, 'letterSpacing', v.letterSpacing)
+  setEnum(o, 'textTransform', v.textTransform, TRANSFORMS)
+  setEnum(o, 'list', v.list, LISTS)
+  setEnum(o, 'autofit', v.autofit, AUTOFITS)
+  setNum(o, 'padding', v.padding)
+  if (v.boxBackground === null || typeof v.boxBackground === 'string') {
+    o.boxBackground = nullableStr(v.boxBackground)
+  }
+  setNum(o, 'boxOpacity', v.boxOpacity)
+  o.stroke = coerceStroke(v.stroke)
+  o.shadow = coerceShadow(v.shadow)
+  setStr(o, 'highlightColor', v.highlightColor)
+  return defaultTextStyle(o)
+}
+
+export const coerceBackground = (v: unknown): Background => {
+  if (!isRecord(v)) return { type: 'solid', value: '#000000' }
+  const bg: Background = {
+    type: oneOf(v.type, BG_TYPES, 'solid'),
+    value: str(v.value, '#000000')
+  }
+  if (typeof v.assetId === 'string') bg.assetId = v.assetId
+  bg.fit = oneOf(v.fit, FITS, 'cover')
+  if (typeof v.loop === 'boolean') bg.loop = v.loop
+  if (typeof v.autoplay === 'boolean') bg.autoplay = v.autoplay
+  if (typeof v.muted === 'boolean') bg.muted = v.muted
+  if (typeof v.dim === 'number') bg.dim = clamp(v.dim, 0, 1)
+  return bg
+}
+
+const coerceRect = (v: unknown, fb?: Rect): Rect => {
+  const base = fb ?? { x: 0, y: 0, w: CANVAS.width, h: CANVAS.height }
+  if (!isRecord(v)) return base
+  return { x: num(v.x, base.x), y: num(v.y, base.y), w: num(v.w, base.w), h: num(v.h, base.h) }
+}
+
+const coerceTransition = (v: unknown): Transition =>
+  isRecord(v)
+    ? { kind: oneOf(v.kind, TRANSITIONS, 'fade'), duration: clamp(num(v.duration, 220), 0, 10_000) }
+    : { kind: 'fade', duration: 220 }
+
+export const coerceLayer = (v: unknown): Layer | null => {
+  if (!isRecord(v)) return null
+  const kind = oneOf(v.kind, LAYER_KINDS, 'text')
+  const base = {
+    id: str(v.id) || makeId(),
+    name: str(v.name, kind),
+    rect: coerceRect(v.rect),
+    rotation: num(v.rotation, 0),
+    opacity: clamp(num(v.opacity, 1), 0, 1),
+    visible: bool(v.visible, true),
+    locked: bool(v.locked, false)
+  }
+  switch (kind) {
+    case 'text':
+      return {
+        ...base,
+        kind: 'text',
+        text: str(v.text),
+        style: coerceTextStyle(v.style),
+        highlights: strList(v.highlights),
+        linkedKey: nullableStr(v.linkedKey)
+      }
+    case 'timer':
+      return {
+        ...base,
+        kind: 'timer',
+        format: oneOf(v.format, ['ms', 'hms'] as const, 'ms'),
+        showSessionName: bool(v.showSessionName, false),
+        hideWhenInactive: bool(v.hideWhenInactive, false),
+        onEnd: oneOf(v.onEnd, ['zero', 'hide'] as const, 'zero'),
+        onOverrun: oneOf(v.onOverrun, ['color', 'blink'] as const, 'color'),
+        style: coerceTextStyle(v.style)
+      }
+    case 'html':
+      return { ...base, kind: 'html', html: str(v.html), css: str(v.css) }
+    case 'icon':
+      return { ...base, kind: 'icon', glyph: str(v.glyph, '★'), color: str(v.color, '#ffffff') }
+    case 'shape':
+      return {
+        ...base,
+        kind: 'shape',
+        shape: oneOf(v.shape, SHAPES, 'rectangle'),
+        fill: str(v.fill, '#ffffff'),
+        stroke: coerceStroke(v.stroke),
+        radius: num(v.radius, 0)
+      }
+    default:
+      return {
+        ...base,
+        kind,
+        assetId: nullableStr(v.assetId),
+        url: nullableStr(v.url),
+        fit: oneOf(v.fit, FITS, 'contain'),
+        loop: bool(v.loop, kind === 'video'),
+        autoplay: bool(v.autoplay, kind === 'video'),
+        muted: bool(v.muted, true),
+        radius: num(v.radius, 0)
+      }
+  }
+}
+
+export const coerceSlide = (v: unknown): Slide | null => {
+  if (!isRecord(v)) return null
+  const slide: Slide = {
+    id: str(v.id) || makeId(),
+    kind: oneOf(v.kind, SLIDE_KINDS, 'text'),
+    background: coerceBackground(v.background),
+    layers: arr(v.layers).map(coerceLayer).filter(notNull),
+    transition: coerceTransition(v.transition)
+  }
+  if (typeof v.title === 'string') slide.title = v.title
+  if (typeof v.group === 'string') slide.group = v.group
+  if (typeof v.notes === 'string') slide.notes = v.notes
+  if (isRecord(v.scripture)) {
+    slide.scripture = { ref: str(v.scripture.ref), translation: str(v.scripture.translation) }
+  }
+  if (typeof v.timerSessionId === 'string' || v.timerSessionId === null) {
+    slide.timerSessionId = nullableStr(v.timerSessionId)
+  }
+  return slide
+}
+
+export const coerceItem = (v: unknown): ServiceItem | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  const item: ServiceItem = {
+    id: str(v.id) || makeId(),
+    kind: oneOf(v.kind, ITEM_KINDS, 'presentation'),
+    name: str(v.name, 'Untitled item'),
+    color: str(v.color, '#8b9cf5'),
+    slides: arr(v.slides).map(coerceSlide).filter(notNull),
+    tags: strList(v.tags),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+  if (typeof v.artist === 'string') item.artist = v.artist
+  if (typeof v.copyright === 'string') item.copyright = v.copyright
+  if (typeof v.ccli === 'string') item.ccli = v.ccli
+  if (typeof v.themeId === 'string' || v.themeId === null) item.themeId = nullableStr(v.themeId)
+  if (Array.isArray(v.arrangement)) item.arrangement = strList(v.arrangement)
+  else if (v.arrangement === null) item.arrangement = null
+  if (typeof v.folderId === 'string' || v.folderId === null) item.folderId = nullableStr(v.folderId)
+  return item
+}
+
+export const coercePlaylist = (v: unknown): Playlist | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  const pl: Playlist = {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled playlist'),
+    itemIds: strList(v.itemIds),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+  if (typeof v.date === 'string') pl.date = v.date
+  if (typeof v.notes === 'string') pl.notes = v.notes
+  return pl
+}
+
+export const coerceFolder = (v: unknown): Folder | null => {
+  if (!isRecord(v)) return null
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled folder'),
+    parentId: nullableStr(v.parentId)
+  }
+}
+
+export const coerceTheme = (v: unknown): Theme | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled theme'),
+    system: bool(v.system, false),
+    active: bool(v.active, true),
+    background: coerceBackground(v.background),
+    textStyle: coerceTextStyle(v.textStyle),
+    layers: arr(v.layers).map(coerceLayer).filter(notNull),
+    sampleText: str(v.sampleText, 'This is a line of text'),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+}
+
+const coerceSession = (v: unknown): Session | null => {
+  if (!isRecord(v)) return null
+  const s: Session = {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled session'),
+    duration: clamp(num(v.duration, 300), 0, 86_400),
+    triggered: bool(v.triggered, false)
+  }
+  if (typeof v.start === 'string') s.start = v.start
+  if (typeof v.minister === 'string') s.minister = v.minister
+  if (typeof v.notes === 'string') s.notes = v.notes
+  if (typeof v.triggerItemId === 'string' || v.triggerItemId === null) {
+    s.triggerItemId = nullableStr(v.triggerItemId)
+  }
+  if (typeof v.triggerSlideIndex === 'number') s.triggerSlideIndex = v.triggerSlideIndex
+  else if (v.triggerSlideIndex === null) s.triggerSlideIndex = null
+  return s
+}
+
+export const coerceSchedule = (v: unknown): Schedule | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled schedule'),
+    sessions: arr(v.sessions).map(coerceSession).filter(notNull),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+}
+
+export const coerceTemplate = (v: unknown): TextTemplate | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  const sc = isRecord(v.scripture) ? v.scripture : {}
+  const tpl: TextTemplate = {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled template'),
+    initials: str(v.initials, 'Un').slice(0, 2),
+    color: str(v.color, '#4f46e5'),
+    processing: oneOf(v.processing, PROCESSINGS, 'simple'),
+    simpleSplit: oneOf(v.simpleSplit, SPLITS, 'paragraph'),
+    everyN: clamp(num(v.everyN, 2), 1, 40),
+    regex: str(v.regex),
+    javascript: str(v.javascript),
+    aiPrompt: str(v.aiPrompt),
+    aiProvider: oneOf(v.aiProvider, PROVIDERS, 'cloud'),
+    aiModel: str(v.aiModel),
+    layouts: arr(v.layouts)
+      .filter((n): n is number => typeof n === 'number')
+      .map((n) => clamp(Math.round(n), 1, 6)),
+    scripture: {
+      autoLoad: bool(sc.autoLoad, false),
+      translation: str(sc.translation, 'KJV'),
+      verseNumbers: oneOf(sc.verseNumbers, VERSE_NUMBERS, 'superscript')
+    },
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+  if (typeof v.glyph === 'string') tpl.glyph = v.glyph
+  return tpl
+}
+
+const coerceRegion = (v: unknown): LayoutRegion | null => {
+  if (!isRecord(v)) return null
+  return {
+    kind: oneOf(v.kind, REGION_KINDS, 'scripture'),
+    rect: coerceRect(v.rect, { x: 6, y: 30, w: 88, h: 40 }),
+    style: coerceTextStyle(v.style),
+    visible: bool(v.visible, true)
+  }
+}
+
+export const coerceLayout = (v: unknown): DisplayLayout | null => {
+  if (!isRecord(v)) return null
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name, 'Untitled layout'),
+    target: oneOf(v.target, ['scripture', 'notes'] as const, 'scripture'),
+    preset: oneOf(v.preset, ['lower', 'full', 'custom'] as const, 'custom'),
+    background: coerceBackground(v.background),
+    regions: arr(v.regions).map(coerceRegion).filter(notNull),
+    showTranslationName: bool(v.showTranslationName, true),
+    showVerseNumber: bool(v.showVerseNumber, true),
+    verseNumberStyle: oneOf(v.verseNumberStyle, VERSE_NUMBERS, 'superscript'),
+    fadeOnChange: bool(v.fadeOnChange, true),
+    showNoteType: bool(v.showNoteType, false)
+  }
+}
+
+export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
+  if (!isRecord(v)) return null
+  const file = str(v.file)
+  const id = str(v.id)
+  if (!file || !id) return null
+  const asset: MediaAsset = {
+    id,
+    name: str(v.name, file),
+    kind: oneOf(v.kind, MEDIA_KINDS, 'image'),
+    file,
+    mime: str(v.mime, 'application/octet-stream'),
+    size: num(v.size, 0),
+    tags: strList(v.tags),
+    createdAt: num(v.createdAt, Date.now())
+  }
+  if (typeof v.width === 'number') asset.width = v.width
+  if (typeof v.height === 'number') asset.height = v.height
+  if (typeof v.duration === 'number') asset.duration = v.duration
+  if (typeof v.thumb === 'string') asset.thumb = v.thumb
+  return asset
+}
+
+const coerceBibleTranslation = (v: unknown): BibleTranslation | null => {
+  if (!isRecord(v)) return null
+  const id = str(v.id).toUpperCase()
+  if (!id) return null
+  const t: BibleTranslation = {
+    id,
+    name: str(v.name, id),
+    language: str(v.language, 'en'),
+    installed: bool(v.installed, true),
+    source: oneOf(v.source, ['builtin', 'download', 'import', 'thirdparty'] as const, 'import')
+  }
+  if (typeof v.size === 'number') t.size = v.size
+  if (typeof v.copyright === 'string') t.copyright = v.copyright
+  if (typeof v.starred === 'boolean') t.starred = v.starred
+  return t
+}
+
+const coerceBibleBook = (v: unknown): BibleBook | null => {
+  if (!isRecord(v)) return null
+  const name = str(v.name)
+  if (!name) return null
+  return {
+    index: num(v.index, 1),
+    name,
+    abbr: str(v.abbr, name.slice(0, 3)),
+    testament: oneOf(v.testament, ['OT', 'NT'] as const, 'OT'),
+    chapters: num(v.chapters, 1),
+    verseCounts: arr(v.verseCounts).filter((n): n is number => typeof n === 'number')
+  }
+}
+
+/* ---------------------------------------------------------- payload types */
+
+/** Body of a `.asbak`: every collection plus the settings that produced it. */
+export interface BackupPayload {
+  savedAt: number
+  appVersion: string
+  settings: Settings | null
+  items: ServiceItem[]
+  playlists: Playlist[]
+  folders: Folder[]
+  themes: Theme[]
+  templates: TextTemplate[]
+  schedules: Schedule[]
+  layouts: DisplayLayout[]
+  media: MediaAsset[]
+}
+
+/** Validated document body, discriminated by the manifest kind. */
+export type DocumentBody =
+  | { kind: 'service'; service: ServiceDocument }
+  | { kind: 'item'; item: ItemDocument }
+  | { kind: 'theme'; theme: Theme }
+  | { kind: 'template'; template: TextTemplate }
+  | { kind: 'schedule'; schedule: Schedule }
+  | { kind: 'layout'; layout: DisplayLayout }
+  | { kind: 'bible'; bible: BibleDocument }
+  | { kind: 'backup'; backup: BackupPayload }
+
+export interface DocumentAsset {
+  id: Id
+  file: string
+  mime: string
+  bytes: Uint8Array
+}
+
+export interface ReadDocumentResult {
+  manifest: DocumentManifest
+  body: DocumentBody
+  assets: DocumentAsset[]
+}
+
+/** Thrown for anything a human needs to read: the message is user-facing. */
+export class DocumentError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'DocumentError'
+  }
+}
+
+const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
+  if (!isRecord(raw)) throw new DocumentError('The document body is missing or damaged.')
+  switch (kind) {
+    case 'service': {
+      const playlist = coercePlaylist(raw.playlist)
+      if (!playlist) throw new DocumentError('This service file has no playlist.')
+      const service: ServiceDocument = {
+        playlist,
+        items: arr(raw.items).map(coerceItem).filter(notNull),
+        themes: arr(raw.themes).map(coerceTheme).filter(notNull)
+      }
+      const schedule = coerceSchedule(raw.schedule)
+      if (schedule) service.schedule = schedule
+      return { kind, service }
+    }
+    case 'item': {
+      const item = coerceItem(raw.item)
+      if (!item) throw new DocumentError('This item file has no item.')
+      return { kind, item: { item, themes: arr(raw.themes).map(coerceTheme).filter(notNull) } }
+    }
+    case 'theme': {
+      const theme = coerceTheme(raw.theme ?? raw)
+      if (!theme) throw new DocumentError('This theme file has no theme.')
+      return { kind, theme }
+    }
+    case 'template': {
+      const template = coerceTemplate(raw.template ?? raw)
+      if (!template) throw new DocumentError('This template file has no template.')
+      return { kind, template }
+    }
+    case 'schedule': {
+      const schedule = coerceSchedule(raw.schedule ?? raw)
+      if (!schedule) throw new DocumentError('This schedule file has no schedule.')
+      return { kind, schedule }
+    }
+    case 'layout': {
+      const layout = coerceLayout(raw.layout ?? raw)
+      if (!layout) throw new DocumentError('This layout file has no layout.')
+      return { kind, layout }
+    }
+    case 'bible': {
+      const translation = coerceBibleTranslation(raw.translation)
+      if (!translation) throw new DocumentError('This translation file has no translation header.')
+      const verses = arr(raw.verses).reduce<BibleDocument['verses']>((acc, row) => {
+        if (!isRecord(row)) return acc
+        const text = str(row.t)
+        if (!text) return acc
+        acc.push({ b: num(row.b, 1), c: num(row.c, 1), v: num(row.v, 1), t: text })
+        return acc
+      }, [])
+      if (verses.length === 0) throw new DocumentError('This translation file has no verses.')
+      return {
+        kind,
+        bible: { translation, books: arr(raw.books).map(coerceBibleBook).filter(notNull), verses }
+      }
+    }
+    default: {
+      const backup: BackupPayload = {
+        savedAt: num(raw.savedAt, Date.now()),
+        appVersion: str(raw.appVersion, '0.0.0'),
+        settings: isRecord(raw.settings) ? (raw.settings as unknown as Settings) : null,
+        items: arr(raw.items).map(coerceItem).filter(notNull),
+        playlists: arr(raw.playlists).map(coercePlaylist).filter(notNull),
+        folders: arr(raw.folders).map(coerceFolder).filter(notNull),
+        themes: arr(raw.themes).map(coerceTheme).filter(notNull),
+        templates: arr(raw.templates).map(coerceTemplate).filter(notNull),
+        schedules: arr(raw.schedules).map(coerceSchedule).filter(notNull),
+        layouts: arr(raw.layouts).map(coerceLayout).filter(notNull),
+        media: arr(raw.media).map(coerceMediaAsset).filter(notNull)
+      }
+      return { kind: 'backup', backup }
+    }
+  }
+}
+
+/* ------------------------------------------------------------- read/write */
+
+const decodeJson = (bytes: Uint8Array, what: string): unknown => {
+  let text: string
+  try {
+    text = strFromU8(bytes)
+  } catch {
+    throw new DocumentError(`The ${what} in this document is not readable text.`)
+  }
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    throw new DocumentError(`The ${what} in this document is damaged (invalid JSON).`)
+  }
+}
+
+const validateManifest = (raw: unknown): DocumentManifest => {
+  if (!isRecord(raw)) throw new DocumentError('This file has no AutoSermon manifest.')
+  if (raw.app !== 'AutoSermon') {
+    throw new DocumentError('This file was not created by AutoSermon.')
+  }
+  const format = num(raw.format, 0)
+  if (format < 1) throw new DocumentError('This document does not declare a format version.')
+  if (format > FORMAT_VERSION) {
+    throw new DocumentError(
+      `This document uses format ${format}, newer than this copy of AutoSermon understands (${FORMAT_VERSION}). Update AutoSermon to open it.`
+    )
+  }
+  const kind = raw.kind
+  if (typeof kind !== 'string' || !(kind in DOC_EXTENSIONS)) {
+    throw new DocumentError(`Unknown document kind "${String(kind)}".`)
+  }
+  const manifest: DocumentManifest = {
+    app: 'AutoSermon',
+    format,
+    kind: kind as AutoSermonDocKind,
+    version: str(raw.version, '0.0.0'),
+    createdAt: num(raw.createdAt, Date.now()),
+    assets: arr(raw.assets).reduce<DocumentManifest['assets']>((acc, entry) => {
+      if (!isRecord(entry)) return acc
+      const id = str(entry.id)
+      const file = basename(str(entry.file).replace(/\\/g, '/'))
+      if (!id || !file || file === '.' || file === '..') return acc
+      acc.push({ id, file, mime: str(entry.mime, 'application/octet-stream'), size: num(entry.size) })
+      return acc
+    }, [])
+  }
+  if (typeof raw.author === 'string') manifest.author = raw.author
+  return manifest
+}
+
+/**
+ * Open a document. Never throws anything but `DocumentError`, and every message
+ * is safe to show the operator.
+ */
+export const readDocument = async (file: string): Promise<ReadDocumentResult> => {
+  let bytes: Uint8Array
+  try {
+    const info = await stat(file)
+    if (!info.isFile()) throw new DocumentError('That path is not a file.')
+    if (info.size > MAX_DOC_BYTES) {
+      throw new DocumentError('That document is too large to open safely.')
+    }
+    bytes = await readFile(file)
+  } catch (err) {
+    if (err instanceof DocumentError) throw err
+    throw new DocumentError(`Could not read ${basename(file)}: ${(err as Error).message}`)
+  }
+
+  let entries: Record<string, Uint8Array>
+  try {
+    entries = unzipSync(bytes)
+  } catch {
+    throw new DocumentError(
+      `${basename(file)} is not a readable AutoSermon document (the archive could not be opened).`
+    )
+  }
+
+  const manifestBytes = entries['manifest.json']
+  if (!manifestBytes) throw new DocumentError('This file has no AutoSermon manifest.')
+  const manifest = validateManifest(decodeJson(manifestBytes, 'manifest'))
+
+  const payloadBytes = entries['payload.json']
+  if (!payloadBytes) throw new DocumentError('This document has no payload.')
+  const body = parsePayload(manifest.kind, decodeJson(payloadBytes, 'payload'))
+
+  // Only ever trust the manifest for asset names, and only names — never paths.
+  const assets: DocumentAsset[] = []
+  const seen = new Set<string>()
+  for (const entry of manifest.assets) {
+    const data = entries[`assets/${entry.file}`]
+    if (!data || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    assets.push({ id: entry.id, file: entry.file, mime: entry.mime, bytes: data })
+  }
+  if (assets.length === 0) {
+    for (const [name, data] of Object.entries(entries)) {
+      if (!name.startsWith('assets/') || name.endsWith('/')) continue
+      const short = basename(name)
+      if (!short || short.startsWith('.')) continue
+      const id = short.replace(/\.[^.]+$/, '')
+      if (!id || seen.has(id)) continue
+      seen.add(id)
+      assets.push({ id, file: short, mime: 'application/octet-stream', bytes: data })
+    }
+  }
+
+  return { manifest, body, assets }
+}
+
+/** Resolves a media library id to the bytes bundled into `assets/`. */
+export interface AssetBundleSource {
+  read: (id: Id) => Promise<{ file: string; mime: string; bytes: Uint8Array } | null>
+}
+
+export interface WriteDocumentResult {
+  path: string
+  assets: number
+  bytes: number
+}
+
+const writeFileAtomic = async (file: string, data: Uint8Array): Promise<void> => {
+  const tmp = `${file}.tmp`
+  await writeFile(tmp, data)
+  await rename(tmp, file)
+}
+
+/** Write JSON through a temp file so a crash mid-write cannot corrupt it. */
+export const writeJsonAtomic = async (file: string, value: unknown): Promise<void> => {
+  const tmp = `${file}.tmp`
+  await writeFile(tmp, JSON.stringify(value), 'utf8')
+  await rename(tmp, file)
+}
+
+export type ReadJsonResult =
+  | { ok: true; value: unknown }
+  | { ok: false; missing: boolean; error: string }
+
+/** Read JSON without throwing; callers decide what a missing file means. */
+export const readJsonFile = async (file: string): Promise<ReadJsonResult> => {
+  let text: string
+  try {
+    text = await readFile(file, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    return { ok: false, missing: code === 'ENOENT', error: (err as Error).message }
+  }
+  try {
+    return { ok: true, value: JSON.parse(text) as unknown }
+  } catch (err) {
+    return { ok: false, missing: false, error: (err as Error).message }
+  }
+}
+
+/**
+ * Write a document. Referenced media is pulled through `source` and stored
+ * uncompressed (it is already compressed) next to the JSON payload.
+ */
+export const writeDocument = async (
+  file: string,
+  kind: AutoSermonDocKind,
+  payload: unknown,
+  assetIds: Id[] = [],
+  source?: AssetBundleSource,
+  meta: { version?: string; author?: string } = {}
+): Promise<WriteDocumentResult> => {
+  const manifest: DocumentManifest = {
+    app: 'AutoSermon',
+    format: FORMAT_VERSION,
+    kind,
+    version: meta.version ?? '0.0.0',
+    createdAt: Date.now(),
+    assets: []
+  }
+  if (meta.author) manifest.author = meta.author
+
+  const files: Zippable = {}
+  if (source) {
+    for (const id of new Set(assetIds)) {
+      if (!id) continue
+      const found = await source.read(id)
+      if (!found) continue
+      const name = basename(found.file.replace(/\\/g, '/')) || `${id}.bin`
+      files[`assets/${name}`] = [found.bytes, { level: 0 }]
+      manifest.assets.push({ id, file: name, mime: found.mime, size: found.bytes.byteLength })
+    }
+  }
+
+  files['manifest.json'] = [strToU8(JSON.stringify(manifest, null, 2)), { level: 6 }]
+  files['payload.json'] = [strToU8(JSON.stringify(payload)), { level: 6 }]
+
+  let zipped: Uint8Array
+  try {
+    zipped = zipSync(files, { level: 6 })
+  } catch (err) {
+    throw new DocumentError(`Could not build the document: ${(err as Error).message}`)
+  }
+  await writeFileAtomic(file, zipped)
+  return { path: file, assets: manifest.assets.length, bytes: zipped.byteLength }
+}
+
+/* -------------------------------------------------------------- re-idding */
+
+export interface Remap {
+  /** Mint a new id for `oldId` (idempotent). */
+  assign: (oldId: Id) => Id
+  /** Record a mapping decided elsewhere (e.g. a deduped media import). */
+  keep: (oldId: Id, newId: Id) => void
+  /** The mapped id, or null when this id was never seen. */
+  lookup: (oldId: Id | null | undefined) => Id | null
+  /**
+   * Mapped id, else the original when it still resolves in the destination
+   * library, else null.
+   */
+  resolve: (oldId: Id | null | undefined, existsLocally?: (id: Id) => boolean) => Id | null
+  size: () => number
+}
+
+export const createRemap = (): Remap => {
+  const map = new Map<Id, Id>()
+  return {
+    assign: (oldId) => {
+      const existing = map.get(oldId)
+      if (existing) return existing
+      const next = makeId()
+      map.set(oldId, next)
+      return next
+    },
+    keep: (oldId, newId) => {
+      map.set(oldId, newId)
+    },
+    lookup: (oldId) => (typeof oldId === 'string' ? map.get(oldId) ?? null : null),
+    resolve: (oldId, existsLocally) => {
+      if (typeof oldId !== 'string' || !oldId) return null
+      const mapped = map.get(oldId)
+      if (mapped) return mapped
+      return existsLocally?.(oldId) ? oldId : null
+    },
+    size: () => map.size
+  }
+}
+
+export interface ImportContext {
+  remap: Remap
+  /** The destination already ships a built-in with this id (theme/template/layout). */
+  isBuiltIn: (id: Id) => boolean
+  /** The destination media library already holds this asset id. */
+  hasAsset: (id: Id) => boolean
+}
+
+const remapBackgroundAsset = (bg: Background, ctx: ImportContext): void => {
+  if (bg.assetId === undefined) return
+  const next = ctx.remap.resolve(bg.assetId, ctx.hasAsset)
+  if (next) bg.assetId = next
+  else {
+    delete bg.assetId
+    if (bg.type === 'image' || bg.type === 'video') {
+      bg.type = 'solid'
+      bg.value = bg.value.startsWith('#') ? bg.value : '#000000'
+    }
+  }
+}
+
+const remapSlideRefs = (slide: Slide, ctx: ImportContext): void => {
+  remapBackgroundAsset(slide.background, ctx)
+  for (const layer of slide.layers) {
+    if (layer.kind === 'image' || layer.kind === 'video') {
+      layer.assetId = ctx.remap.resolve(layer.assetId, ctx.hasAsset)
+    }
+  }
+  if (slide.timerSessionId) {
+    slide.timerSessionId = ctx.remap.lookup(slide.timerSessionId)
+  }
+}
+
+/** Assign fresh ids to items, slides and layers, then fix every reference. */
+export const reidItems = (items: ServiceItem[], ctx: ImportContext): ServiceItem[] => {
+  const clones = items.map((item) => structuredClone(item))
+  for (const item of clones) {
+    item.id = ctx.remap.assign(item.id)
+    for (const slide of item.slides) {
+      slide.id = ctx.remap.assign(slide.id)
+      for (const layer of slide.layers) layer.id = ctx.remap.assign(layer.id)
+    }
+  }
+  return clones
+}
+
+export const relinkItems = (items: ServiceItem[], ctx: ImportContext): void => {
+  for (const item of items) {
+    item.themeId = ctx.remap.resolve(item.themeId, ctx.isBuiltIn)
+    if (item.arrangement) {
+      item.arrangement = item.arrangement
+        .map((id) => ctx.remap.lookup(id))
+        .filter((id): id is Id => id !== null)
+    }
+    item.folderId = ctx.remap.lookup(item.folderId)
+    for (const slide of item.slides) remapSlideRefs(slide, ctx)
+  }
+}
+
+/** Built-in themes keep their id so imports do not clone the starter pack. */
+export const reidThemes = (themes: Theme[], ctx: ImportContext): Theme[] => {
+  const created: Theme[] = []
+  for (const raw of themes) {
+    if (ctx.isBuiltIn(raw.id)) {
+      ctx.remap.keep(raw.id, raw.id)
+      continue
+    }
+    const theme = structuredClone(raw)
+    theme.id = ctx.remap.assign(theme.id)
+    theme.system = false
+    for (const layer of theme.layers) layer.id = ctx.remap.assign(layer.id)
+    remapBackgroundAsset(theme.background, ctx)
+    for (const layer of theme.layers) {
+      if (layer.kind === 'image' || layer.kind === 'video') {
+        layer.assetId = ctx.remap.resolve(layer.assetId, ctx.hasAsset)
+      }
+    }
+    created.push(theme)
+  }
+  return created
+}
+
+export const reidPlaylist = (playlist: Playlist, ctx: ImportContext): Playlist => {
+  const next = structuredClone(playlist)
+  next.id = ctx.remap.assign(next.id)
+  next.itemIds = next.itemIds.map((id) => ctx.remap.lookup(id)).filter((id): id is Id => id !== null)
+  return next
+}
+
+export const reidSchedule = (schedule: Schedule, ctx: ImportContext): Schedule => {
+  const next = structuredClone(schedule)
+  next.id = ctx.remap.assign(next.id)
+  for (const session of next.sessions) {
+    session.id = ctx.remap.assign(session.id)
+    session.triggerItemId = ctx.remap.lookup(session.triggerItemId)
+    if (!session.triggerItemId) session.triggerSlideIndex = null
+    session.triggered = false
+  }
+  return next
+}
+
+export const reidTemplate = (template: TextTemplate, ctx: ImportContext): TextTemplate | null => {
+  if (ctx.isBuiltIn(template.id)) {
+    ctx.remap.keep(template.id, template.id)
+    return null
+  }
+  const next = structuredClone(template)
+  next.id = ctx.remap.assign(next.id)
+  return next
+}
+
+export const reidLayout = (layout: DisplayLayout, ctx: ImportContext): DisplayLayout | null => {
+  if (ctx.isBuiltIn(layout.id)) {
+    ctx.remap.keep(layout.id, layout.id)
+    return null
+  }
+  const next = structuredClone(layout)
+  next.id = ctx.remap.assign(next.id)
+  remapBackgroundAsset(next.background, ctx)
+  return next
+}
+
+export const reidFolders = (folders: Folder[], ctx: ImportContext): Folder[] => {
+  const clones = folders.map((f) => structuredClone(f))
+  for (const folder of clones) folder.id = ctx.remap.assign(folder.id)
+  for (const folder of clones) folder.parentId = ctx.remap.lookup(folder.parentId)
+  return clones
+}
+
+/* ------------------------------------------------------- asset collection */
+
+export const collectSlideAssets = (slides: Slide[], into: Set<Id>): void => {
+  for (const slide of slides) {
+    if (slide.background.assetId) into.add(slide.background.assetId)
+    for (const layer of slide.layers) {
+      if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
+    }
+  }
+}
+
+export const collectItemAssets = (items: ServiceItem[], into: Set<Id>): void => {
+  for (const item of items) collectSlideAssets(item.slides, into)
+}
+
+export const collectThemeAssets = (themes: Theme[], into: Set<Id>): void => {
+  for (const theme of themes) {
+    if (theme.background.assetId) into.add(theme.background.assetId)
+    for (const layer of theme.layers) {
+      if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
+    }
+  }
+}
+
+export const collectLayoutAssets = (layouts: DisplayLayout[], into: Set<Id>): void => {
+  for (const layout of layouts) {
+    if (layout.background.assetId) into.add(layout.background.assetId)
+  }
+}

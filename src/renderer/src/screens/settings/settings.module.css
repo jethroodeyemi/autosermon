@@ -1,0 +1,740 @@
+/* ============================================================
+   Settings screen.
+   The shell (resizable nav + scrolling content column), the row
+   kit that mirrors the design's row renderers, and the handful
+   of bespoke surfaces (monitors, themes, song groups, templates,
+   the icon library and the template preview strip).
+   ============================================================ */
+
+/* ------------------------------------------------------------ shell */
+
+.nav {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 12px;
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.navLabel {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+  padding: 0 10px 10px;
+}
+.navItem {
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  transition: background 0.12s, color 0.12s;
+}
+.navItem:hover {
+  background: var(--selected);
+  color: var(--fg);
+}
+.navItemOn {
+  background: var(--selected);
+  color: var(--fg);
+}
+.navDot {
+  margin-left: auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex: none;
+}
+
+.content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 40px 48px;
+  max-width: 920px;
+  width: 100%;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.headText {
+  flex: 1;
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sub {
+  margin: 6px 0 0;
+  color: var(--fg-muted);
+  font-size: 14px;
+  text-wrap: pretty;
+}
+.headActions {
+  display: flex;
+  gap: 8px;
+  flex: none;
+}
+
+.tabsWrap {
+  margin-bottom: 24px;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-bottom: 48px;
+}
+
+/* -------------------------------------------------------- row kit */
+
+/* Visual-only switch: the whole Row is the button, so this must never be
+   focusable itself. Geometry matches the Toggle primitive exactly. */
+.switch {
+  width: 28px;
+  height: 16px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  position: relative;
+  flex: none;
+  transition: background 0.15s, border-color 0.15s;
+}
+.switchOn {
+  background: var(--inverted);
+  border-color: var(--inverted);
+}
+.knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--fg-subtle);
+  transition: left 0.15s, background 0.15s;
+}
+.knobOn {
+  left: 14px;
+  background: var(--inverted-fg);
+}
+
+.value {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg);
+  white-space: nowrap;
+}
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.note {
+  padding: 14px 20px;
+  font-size: 13px;
+  color: var(--fg-muted);
+  border-bottom: 1px solid var(--border-subtle);
+  text-wrap: pretty;
+  line-height: 1.55;
+}
+.note:last-child {
+  border-bottom: 0;
+}
+.noteWarn {
+  color: var(--warning);
+}
+.noteInner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.noteDot {
+  margin-top: 6px;
+}
+.disabledBlock {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* --------------------------------------------------------- pills */
+
+.pills {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.pill {
+  height: 28px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.pill:hover {
+  color: var(--fg);
+}
+.pillOn {
+  background: var(--hover);
+  color: var(--fg);
+}
+.pillCount {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.pillSolid {
+  border-color: var(--inverted);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+}
+
+/* ------------------------------------------------------ monitors */
+
+.monitors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.monitor {
+  width: 200px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.12s;
+}
+.monitor:hover {
+  border-color: var(--border-hover);
+}
+.monitorOn {
+  border-color: var(--fg);
+}
+.monitorTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 18px;
+}
+.monitorScreen {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  display: grid;
+  place-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-ghost);
+}
+.monitorName {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitorRes {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+/* -------------------------------------------------------- themes */
+
+.themeGrid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  padding: 16px 20px;
+}
+.themeCard {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: var(--surface);
+  position: relative;
+  transition: border-color 0.12s;
+}
+.themeCard:hover {
+  border-color: var(--border-hover);
+}
+.themePreview {
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 600;
+  font-size: 13px;
+  text-align: center;
+  padding: 10px;
+  position: relative;
+  overflow: hidden;
+}
+.themeText {
+  position: relative;
+  text-wrap: balance;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.themeOverlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.themeCard:hover .themeOverlay,
+.themeOverlay:focus-within {
+  opacity: 1;
+}
+.circleBtn {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid var(--fg-ghost);
+  background: var(--surface);
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 12px;
+  display: grid;
+  place-items: center;
+}
+.circleBtn:hover {
+  border-color: var(--fg);
+}
+.circleBtnPrimary {
+  border-color: var(--inverted);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+}
+.themeMeta {
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.themeName {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.themeCount {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+.themeFoot {
+  padding: 0 12px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.themeNew {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 13px;
+  cursor: pointer;
+  min-height: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: border-color 0.12s, color 0.12s;
+}
+.themeNew:hover {
+  border-color: var(--fg-ghost);
+  color: var(--fg);
+}
+.themeNewPlus {
+  font-size: 22px;
+  line-height: 1;
+}
+.themeNewHint {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+/* ---------------------------------------------------- song groups */
+
+.songRow {
+  display: grid;
+  grid-template-columns: 1fr 28px 110px 80px auto auto;
+  gap: 12px;
+  align-items: center;
+  min-height: 48px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.songRow:last-child {
+  border-bottom: 0;
+}
+.songName {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  flex: none;
+}
+.keyCap {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 3px 8px;
+  background: var(--surface);
+  text-align: center;
+  white-space: nowrap;
+}
+.keyCapArmed {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+.keyCapOff {
+  color: var(--fg-subtle);
+}
+.colorDot {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  cursor: pointer;
+}
+
+/* ----------------------------------------------------- templates */
+
+.tplRow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.tplRow:last-child {
+  border-bottom: 0;
+}
+.tplRow:hover {
+  background: var(--surface);
+}
+.tplTile {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  flex: none;
+}
+.tplTileLg {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  display: grid;
+  place-items: center;
+  font-size: 15px;
+  font-weight: 600;
+  color: #fff;
+  cursor: pointer;
+}
+.tplName {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* --------------------------------------------------- icon library */
+
+.iconCats {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.iconGrid {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 8px;
+  max-height: 300px;
+  overflow: auto;
+}
+.iconCell {
+  aspect-ratio: 1;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 18px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+.iconCell:hover {
+  background: var(--hover);
+  border-color: var(--border-hover);
+}
+.iconCellOn {
+  border-color: var(--fg);
+}
+
+/* ------------------------------------------------ template editor */
+
+.editorHead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+.editorTitle {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.editorName {
+  color: var(--fg-subtle);
+  font-size: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  min-width: 0;
+}
+.fieldHint {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  text-wrap: pretty;
+}
+.fieldError {
+  font-size: 12px;
+  color: var(--danger);
+}
+.fieldRow {
+  display: flex;
+  gap: 16px;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.radioRow {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.radio {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--fg-ghost);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.radio:hover {
+  background: var(--hover);
+}
+.radioOn {
+  border-color: var(--fg);
+}
+.radioMark {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid var(--fg-subtle);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.radioDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: transparent;
+}
+.radioDotOn {
+  background: var(--fg);
+}
+.collapse {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 20px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+  text-align: left;
+}
+.collapse:hover {
+  background: var(--surface);
+}
+.collapseChevron {
+  color: var(--fg-subtle);
+  width: 10px;
+  flex: none;
+}
+.collapseHint {
+  flex: 1;
+  text-align: right;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  font-weight: 400;
+}
+.previewStrip {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.previewSlide {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  flex: none;
+}
+.previewIndex {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-subtle);
+  padding: 4px 6px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--surface);
+}
+
+/* -------------------------------------------------------- lists */
+
+.listRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 13px;
+}
+.listRow:last-child {
+  border-bottom: 0;
+}
+.listMain {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.listSub {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------- meters */
+
+.meter {
+  width: 160px;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--border-subtle);
+  overflow: hidden;
+  flex: none;
+}
+.meterFill {
+  height: 100%;
+  background: var(--fg);
+  transition: width 0.08s linear;
+}

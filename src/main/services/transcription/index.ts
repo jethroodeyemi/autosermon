@@ -1,0 +1,453 @@
+/**
+ * Live transcription service.
+ *
+ * Owns the current TranscriptSession, the paragraph/line bookkeeping, the
+ * status heartbeat and the wiring between the mode drivers, the verse-detection
+ * pipeline, AI notes and voice commands. Audio capture stays in the renderer;
+ * this service only ever receives text or PCM that the renderer pushes.
+ */
+import { makeId } from '../../../shared/defaults'
+import { createDetector, type Detector } from './detect'
+import { createNotes, type NotesEngine } from './notes'
+import { createSessionStore, type SessionStore } from './sessions'
+import { createVoiceCommands, type VoiceCommands } from './voice'
+import {
+  TARGET_RATE,
+  createDriver,
+  installLocalModel,
+  listLocalModels,
+  pcm16Rms,
+  resamplePcm16,
+  type DriverHost,
+  type TranscriptionDriver
+} from './modes'
+import type { ServiceContext, ServiceModule } from '../../context'
+import type {
+  AiNote,
+  Detection,
+  Id,
+  TranscriptLine,
+  TranscriptSession,
+  TranscriptionMode,
+  TranscriptionState,
+  TranscriptionStatus
+} from '../../../shared/types'
+
+/* ------------------------------------------------------------------ state */
+
+let ctxRef: ServiceContext | null = null
+let store: SessionStore | null = null
+let detector: Detector | null = null
+let notes: NotesEngine | null = null
+let voice: VoiceCommands | null = null
+
+let driver: TranscriptionDriver | null = null
+let session: TranscriptSession | null = null
+let status: TranscriptionStatus = { state: 'idle', mode: 'browser', elapsed: 0, level: 0 }
+
+let ticker: NodeJS.Timeout | null = null
+let activeLine: TranscriptLine | null = null
+/** Text of the active paragraph that the ASR has already finalised. */
+let committed = ''
+let lastActivityAt = 0
+let lastAudioAt = 0
+let lastResultAt = 0
+let meter = 0
+
+const ctxOrThrow = (): ServiceContext => {
+  if (!ctxRef) throw new Error('Transcription service is not registered yet.')
+  return ctxRef
+}
+
+/* --------------------------------------------------------------- sessions */
+
+const pad2 = (value: number): string => String(value).padStart(2, '0')
+
+const sessionTitle = (at: Date): string =>
+  `Service ${at.getFullYear()}-${pad2(at.getMonth() + 1)}-${pad2(at.getDate())} ${pad2(at.getHours())}:${pad2(at.getMinutes())}`
+
+const blankSession = (): TranscriptSession => {
+  const now = new Date()
+  return {
+    id: makeId(),
+    startedAt: now.getTime(),
+    endedAt: null,
+    lines: [],
+    detections: [],
+    notes: [],
+    title: sessionTitle(now)
+  }
+}
+
+const resetLineState = (): void => {
+  activeLine = null
+  committed = ''
+  lastActivityAt = 0
+}
+
+const ensureSession = (): TranscriptSession => {
+  if (!session) {
+    session = blankSession()
+    detector?.reset()
+    notes?.reset()
+    resetLineState()
+    store?.save(session)
+  }
+  return session
+}
+
+/* ----------------------------------------------------------------- status */
+
+const currentLevel = (): number => {
+  const now = Date.now()
+  if (now - lastAudioAt < 1500) return Math.min(1, meter)
+  // Browser and remote modes never send PCM, so the meter falls back to a
+  // coarse "words are arriving" indicator rather than sitting dead at zero.
+  if (driver && !driver.wantsAudio && now - lastResultAt < 1500) return 0.4
+  return 0
+}
+
+const elapsedSeconds = (): number => (session ? Math.max(0, (Date.now() - session.startedAt) / 1000) : 0)
+
+const publishStatus = (): void => {
+  const ctx = ctxRef
+  if (!ctx) return
+  status = { ...status, elapsed: Math.round(elapsedSeconds()), level: currentLevel() }
+  ctx.emit({ type: 'transcription:status', status })
+}
+
+const setState = (state: TranscriptionState, message?: string): void => {
+  status = { ...status, state, message }
+  publishStatus()
+}
+
+/**
+ * Cloud-minute metering.
+ *
+ * Only AutoSermon Cloud draws on the subscription — a church using its own
+ * Deepgram key is spending its own money. Minutes are reported as they are
+ * consumed rather than only at stop, so a three-hour service is still counted
+ * if the machine is closed on the lectern without stopping cleanly.
+ */
+let billableFrom = 0
+let meteredSeconds = 0
+
+const meterCloudMinutes = (final = false): void => {
+  if (!billableFrom) return
+  const used = Math.max(0, (Date.now() - billableFrom) / 1000)
+  const owed = used - meteredSeconds
+  // Report in whole minutes while running; settle the remainder at the end.
+  if (!final && owed < 60) return
+  if (owed <= 0) return
+  meteredSeconds = used
+  ctxRef?.services.account?.meter('minutes', owed / 60)
+}
+
+const startTicker = (): void => {
+  if (ticker) return
+  ticker = setInterval(() => {
+    meter *= 0.7
+    meterCloudMinutes()
+    publishStatus()
+  }, 1000)
+}
+
+const stopTicker = (): void => {
+  if (!ticker) return
+  clearInterval(ticker)
+  ticker = null
+}
+
+/* ------------------------------------------------------------------ lines */
+
+const emitLine = (line: TranscriptLine): void => {
+  ctxRef?.emit({ type: 'transcription:line', line: { ...line } })
+}
+
+const finaliseActiveLine = (): void => {
+  if (!activeLine || activeLine.final) return
+  activeLine.final = true
+  emitLine(activeLine)
+  if (session) store?.save(session)
+}
+
+/** Everything a driver recognises lands here — interim and final alike. */
+const handleResult = (text: string, final: boolean): void => {
+  const ctx = ctxRef
+  if (!ctx) return
+  const clean = text.replace(/\s+/g, ' ').trim()
+  if (!clean) return
+
+  const current = ensureSession()
+  const now = Date.now()
+  const silence = Math.max(1, ctx.settings().transcription.silenceTimeout)
+
+  // A long enough gap ends the paragraph and starts a new line id.
+  if (!activeLine || (lastActivityAt && (now - lastActivityAt) / 1000 > silence)) {
+    finaliseActiveLine()
+    activeLine = {
+      id: makeId(),
+      t: Math.round(((now - current.startedAt) / 1000) * 100) / 100,
+      text: '',
+      final: false
+    }
+    committed = ''
+    current.lines.push(activeLine)
+  }
+
+  lastActivityAt = now
+  lastResultAt = now
+
+  if (final) {
+    committed = committed ? `${committed} ${clean}` : clean
+    activeLine.text = committed
+    activeLine.final = true
+  } else {
+    // Interim results reuse the same id so the renderer replaces, not appends.
+    activeLine.text = committed ? `${committed} ${clean}` : clean
+    activeLine.final = false
+  }
+
+  emitLine(activeLine)
+  store?.save(current)
+
+  if (!final) return
+  // Voice commands consume the line so a command is not treated as content.
+  if (voice?.handle(clean)) return
+  detector?.onFinalLine(clean)
+  notes?.push(clean)
+}
+
+const onDetection = (detection: Detection): void => {
+  const ctx = ctxRef
+  if (!ctx) return
+  if (session && ctx.settings().bible.general.addDetectedToHistory) {
+    session.detections.push(detection)
+    store?.save(session)
+  }
+  ctx.emit({ type: 'transcription:detection', detection })
+}
+
+const onNote = (note: AiNote): void => {
+  if (!session) return
+  session.notes.push(note)
+  store?.save(session)
+}
+
+/* ---------------------------------------------------------------- control */
+
+const driverHost = (): DriverHost => ({
+  ctx: ctxOrThrow(),
+  emitLine: handleResult,
+  setState: (state, message) => setState(state, message)
+})
+
+const stopDriver = async (): Promise<void> => {
+  const active = driver
+  driver = null
+  if (!active) return
+  try {
+    await active.stop()
+  } catch {
+    /* teardown is best effort */
+  }
+}
+
+const start = async (mode?: TranscriptionMode): Promise<void> => {
+  const ctx = ctxOrThrow()
+  const target = mode ?? ctx.settings().transcription.mode
+
+  if (driver && (status.state === 'listening' || status.state === 'starting')) {
+    if (driver.mode === target) return
+    await stopDriver()
+  }
+
+  ensureSession()
+  status = { state: 'starting', mode: target, elapsed: Math.round(elapsedSeconds()), level: 0 }
+  publishStatus()
+
+  try {
+    const next = await createDriver(target, driverHost())
+    await next.start()
+    driver = next
+    // The fallback ladder may have handed back a different engine; the status
+    // must name the one actually running.
+    status = { ...status, mode: next.mode }
+    billableFrom =
+      next.mode === 'cloud' && ctx.settings().transcription.cloudProvider === 'autosermon' ? Date.now() : 0
+    meteredSeconds = 0
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    await stopDriver()
+    status = { state: 'error', mode: target, message, elapsed: Math.round(elapsedSeconds()), level: 0 }
+    publishStatus()
+    ctx.toast('error', message)
+    throw new Error(message)
+  }
+
+  meter = 0
+  lastAudioAt = 0
+  lastResultAt = Date.now()
+  startTicker()
+  if (status.state !== 'error') setState('listening')
+}
+
+const stop = async (): Promise<void> => {
+  if (!driver && status.state === 'idle') return
+  setState('stopping')
+  stopTicker()
+  await stopDriver()
+  meterCloudMinutes(true)
+  billableFrom = 0
+  finaliseActiveLine()
+  await notes?.flush()
+  if (session) {
+    session.endedAt = Date.now()
+    store?.save(session)
+  }
+  await store?.flush()
+  meter = 0
+  status = { state: 'idle', mode: status.mode, elapsed: Math.round(elapsedSeconds()), level: 0 }
+  publishStatus()
+}
+
+/* --------------------------------------------------------------- module */
+
+const mod: ServiceModule = {
+  name: 'transcription',
+
+  register(ctx: ServiceContext): void {
+    ctxRef = ctx
+    store = createSessionStore(ctx, () => session)
+    detector = createDetector(ctx, onDetection)
+    notes = createNotes(ctx, onNote)
+    voice = createVoiceCommands(ctx)
+    status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }
+
+    ctx.handle('transcribe:start', async (mode?: TranscriptionMode): Promise<void> => {
+      await start(mode)
+    })
+
+    ctx.handle('transcribe:stop', async (): Promise<void> => {
+      await stop()
+    })
+
+    ctx.handle('transcribe:pushAudio', async (chunk: ArrayBuffer, final: boolean): Promise<void> => {
+      const pcm = toBuffer(chunk as unknown)
+      if (!pcm || !pcm.length) return
+      // Level metering runs even in browser mode, where no driver wants audio.
+      meter = Math.max(pcm16Rms(pcm), meter)
+      lastAudioAt = Date.now()
+      if (!driver?.wantsAudio) return
+      const rate = ctx.settings().transcription.sampleRate || TARGET_RATE
+      try {
+        driver.pushAudio(resamplePcm16(pcm, rate, TARGET_RATE), final)
+      } catch (err) {
+        setState('listening', err instanceof Error ? err.message : String(err))
+      }
+    })
+
+    ctx.handle('transcribe:pushText', async (text: string, final: boolean): Promise<void> => {
+      if (!driver) return // nothing is listening; the renderer is ahead of us
+      try {
+        driver.pushText(text, final)
+      } catch (err) {
+        setState('listening', err instanceof Error ? err.message : String(err))
+      }
+    })
+
+    ctx.handle('transcribe:newSession', async (): Promise<TranscriptSession> => {
+      finaliseActiveLine()
+      if (session) {
+        session.endedAt = Date.now()
+        store?.save(session)
+      }
+      await notes?.flush()
+      await store?.flush()
+      session = null
+      const next = ensureSession()
+      publishStatus()
+      return next
+    })
+
+    ctx.handle('transcribe:sessions', async () => (store ? store.list() : []))
+
+    ctx.handle('transcribe:session', async (id: Id): Promise<TranscriptSession | null> =>
+      store ? store.get(id) : null
+    )
+
+    ctx.handle('transcribe:deleteSession', async (id: Id): Promise<void> => {
+      if (session?.id === id) {
+        await stop()
+        session = null
+        resetLineState()
+      }
+      await store?.remove(id)
+    })
+
+    ctx.handle('transcribe:exportSession', async (id: Id, format: 'txt' | 'srt' | 'json') => {
+      await store?.flush()
+      return store ? store.exportSession(id, format) : { canceled: true, path: null }
+    })
+
+    ctx.handle('transcribe:detect', async (text: string): Promise<Detection[]> => {
+      if (!detector) return []
+      try {
+        return await detector.detectNow(text)
+      } catch (err) {
+        ctx.toast('error', `Detection failed: ${err instanceof Error ? err.message : String(err)}`)
+        return []
+      }
+    })
+
+    // The renderer enumerates real devices through navigator.mediaDevices; main
+    // has no access, so an empty list is the honest answer.
+    ctx.handle('transcribe:devices', async () => [])
+
+    ctx.handle('transcribe:localModels', async () => {
+      try {
+        return await listLocalModels(ctx)
+      } catch {
+        return []
+      }
+    })
+
+    ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
+
+    ctx.services.transcription = {
+      status: () => status,
+      currentSession: () => session
+    }
+  },
+
+  async ready(): Promise<void> {
+    // Retention runs once settings are guaranteed to be loaded.
+    await store?.init()
+  },
+
+  async dispose(): Promise<void> {
+    stopTicker()
+    await stopDriver()
+    finaliseActiveLine()
+    if (session) session.endedAt = session.endedAt ?? Date.now()
+    if (session) store?.save(session)
+    notes?.dispose()
+    await store?.flush()
+    store?.dispose()
+  }
+}
+
+/** IPC hands us an ArrayBuffer, but structured clone may deliver a view. */
+const toBuffer = (chunk: unknown): Buffer | null => {
+  if (!chunk) return null
+  if (Buffer.isBuffer(chunk)) return chunk
+  if (chunk instanceof ArrayBuffer) return Buffer.from(chunk)
+  if (ArrayBuffer.isView(chunk)) {
+    return Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+  }
+  const bag = chunk as { data?: unknown }
+  if (Array.isArray(bag.data)) return Buffer.from(bag.data as number[])
+  return null
+}
+
+export default mod

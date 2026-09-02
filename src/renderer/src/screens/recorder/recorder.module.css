@@ -1,0 +1,494 @@
+/* ============================================================
+   Recorder screen — camera + microphone capture.
+   Values lifted from _design/AutoSermon.dc.html (<!-- RECORDER -->).
+   ============================================================ */
+
+.screen {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* ---------------------------------------------------------- header */
+
+.header {
+  height: 56px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border);
+}
+
+.title {
+  font-weight: 600;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+  flex: 1;
+}
+
+.storageLabel {
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+
+.diskBar {
+  width: 140px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
+  flex: none;
+}
+
+.diskFill {
+  height: 100%;
+  background: var(--fg-muted);
+  transition: width 0.3s, background 0.3s;
+}
+.diskFillLow {
+  background: var(--warning);
+}
+.diskFillCritical {
+  background: var(--danger);
+}
+
+.diskText {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* --------------------------------------------------------- section */
+
+.section {
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  overflow: auto;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.sectionTitle {
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.status {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--fg-subtle);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+.statusReady {
+  color: var(--success);
+}
+.statusRecording {
+  color: var(--danger);
+}
+.statusWarn {
+  color: var(--warning);
+}
+
+.format {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+
+.deviceRow {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  flex: none;
+}
+
+.note {
+  font-size: 11px;
+  color: var(--warning);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --------------------------------------------------------- preview */
+
+.stage {
+  display: grid;
+  grid-template-columns: 1fr 24px;
+  gap: 10px;
+  flex: 1;
+  min-height: 240px;
+}
+
+.preview {
+  position: relative;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  padding: 24px;
+  overflow: hidden;
+  min-height: 0;
+}
+
+.video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.glyphBox {
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.glyphCam {
+  width: 14px;
+  height: 10px;
+  border: 1.5px solid var(--fg-subtle);
+  border-radius: 2px;
+}
+
+.glyphMic {
+  width: 8px;
+  height: 14px;
+  border: 1.5px solid var(--fg-subtle);
+  border-radius: 4px;
+}
+
+.panelTitle {
+  font-weight: 500;
+}
+
+.panelDesc {
+  color: var(--fg-subtle);
+  font-size: 12px;
+  margin-top: 4px;
+  max-width: 280px;
+  text-wrap: pretty;
+}
+
+.panelActions {
+  display: flex;
+  gap: 8px;
+}
+
+.recPill {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  z-index: 1;
+}
+
+.recDot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff;
+  animation: pulse 1.4s infinite;
+}
+
+/* ----------------------------------------------------------- meter */
+
+.meter {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--sunken);
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  padding: 3px;
+  min-height: 0;
+}
+
+.meterBar {
+  height: 4px;
+  border-radius: 1px;
+  opacity: 0.15;
+  flex: none;
+}
+
+/* ------------------------------------------------------- transport */
+
+.transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding-top: 8px;
+  flex: none;
+}
+
+.clock {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  min-width: 110px;
+  text-align: right;
+  color: var(--fg-subtle);
+}
+.clockOn {
+  color: var(--fg);
+}
+
+.round {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 11px;
+  display: grid;
+  place-items: center;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.round:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.round:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.roundOn {
+  border-color: var(--info);
+  color: var(--info);
+}
+.roundOff {
+  border-color: var(--border-strong);
+  color: var(--fg-ghost);
+}
+
+.record {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  border: 1px solid var(--danger);
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.2s, opacity 0.2s;
+  padding: 0;
+}
+.record:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.recordOn {
+  background: var(--danger);
+}
+.recordInner {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--danger);
+  transition: width 0.2s, height 0.2s, border-radius 0.2s, background 0.2s;
+}
+.recordInnerOn {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  background: #fff;
+}
+
+.recordSm {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 1px solid var(--danger);
+  background: transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: background 0.2s, opacity 0.2s;
+  padding: 0;
+}
+.recordSm:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.recordSmInner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--danger);
+  transition: width 0.2s, height 0.2s, border-radius 0.2s, background 0.2s;
+}
+.recordSmInnerOn {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #fff;
+}
+
+/* ----------------------------------------------------------- audio */
+
+.audioOff {
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--fg-muted);
+  flex: none;
+}
+
+.audioBox {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: var(--sunken);
+  flex: none;
+}
+
+.wave {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 64px;
+}
+
+.waveBar {
+  flex: 1;
+  height: 20%;
+  background: var(--fg-muted);
+  border-radius: 1px;
+}
+
+.waveRow {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.waveClock {
+  font-family: var(--font-mono);
+  font-size: 22px;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.smallBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.smallBtn:hover {
+  background: var(--hover);
+}
+.smallBtnMuted {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.12s;
+}
+.smallBtnMuted:hover {
+  color: var(--fg);
+}
+.primaryBtn {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--inverted);
+  border-radius: var(--r);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.primaryBtn:hover {
+  background: var(--inverted-hover);
+  border-color: var(--inverted-hover);
+}
+
+/* ------------------------------------------------------ help modal */
+
+.help {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+.helpList {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.helpRaw {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--sunken);
+  padding: 8px 10px;
+  word-break: break-word;
+  user-select: text;
+}

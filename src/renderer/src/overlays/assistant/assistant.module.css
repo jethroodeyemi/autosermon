@@ -1,0 +1,233 @@
+/* ============================================================
+   Assistant drawer.
+
+   A right-hand drawer that sits below the 48px app header. It is
+   resizable from its left edge and persists that width through
+   the panel-size store, so an operator who wants a wide chat gets
+   one on every launch.
+   ============================================================ */
+
+.drawer {
+  position: fixed;
+  top: 48px;
+  right: 0;
+  bottom: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--border-strong);
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  box-shadow: var(--shadow-drawer);
+  animation: fadeIn 0.15s ease;
+}
+
+/* 1px seam with a wider grab zone, matching the panel handles. */
+.resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -1px;
+  width: 1px;
+  cursor: col-resize;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  z-index: 2;
+  touch-action: none;
+}
+.resize::after {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+}
+.resizeLine {
+  position: absolute;
+  inset: 0;
+  background: transparent;
+  transition: background 0.12s;
+}
+.resize:hover .resizeLine,
+.resize:focus-visible .resizeLine,
+.resizeOn .resizeLine {
+  background: var(--border-hover);
+}
+.resizeOn .resizeLine {
+  background: var(--fg-muted);
+}
+.resize:focus-visible {
+  outline: none;
+}
+
+/* -------------------------------------------------------- header */
+
+.header {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.title {
+  font-weight: 600;
+  flex: 1;
+}
+.hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
+/* ---------------------------------------------------------- body */
+
+.body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 20px;
+}
+.introCopy {
+  margin: 0 0 6px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.chip {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.12s;
+}
+.chip:hover {
+  background: var(--hover);
+}
+
+/* ------------------------------------------------------ messages */
+
+.row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-start;
+  max-width: 100%;
+}
+.rowUser {
+  align-items: flex-end;
+}
+
+.bubble {
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: var(--r-xl);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  user-select: text;
+}
+.bubbleUser {
+  border-color: var(--inverted);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+}
+.pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-subtle);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 85%;
+}
+.actionChip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 11px;
+  max-width: 100%;
+}
+.actionChip span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* -------------------------------------------------------- footer */
+
+.banner {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(240, 162, 75, 0.35);
+  border-radius: var(--r-lg);
+  background: rgba(240, 162, 75, 0.08);
+  color: var(--fg-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.bannerBody {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  text-wrap: pretty;
+}
+
+.composer {
+  flex: none;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  max-height: 132px;
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  font-size: 13px;
+  line-height: 1.5;
+  resize: none;
+  overflow-y: auto;
+}

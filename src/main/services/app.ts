@@ -1,0 +1,390 @@
+/**
+ * Application-level plumbing: identity, shell integration, window chrome
+ * controls for the custom title bar, clipboard, and auto-updates.
+ *
+ * electron-updater is loaded lazily and only in packaged builds — in dev there
+ * is no `app-update.yml`, so a check would only ever produce a confusing error.
+ */
+import { app, BrowserWindow, clipboard, shell } from 'electron'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import type { UpdateStatus } from '../../shared/types'
+import type { ServiceContext, ServiceModule } from '../context'
+import { log } from '../log'
+
+const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
+
+/** electron-updater channel names for our release tracks. */
+const CHANNELS: Record<string, string> = { main: 'latest', beta: 'beta', nightly: 'alpha' }
+
+/** The slice of electron-updater's AppUpdater this service actually uses. */
+interface UpdaterLike {
+  autoDownload: boolean
+  autoInstallOnAppQuit: boolean
+  channel: string | null
+  logger: unknown
+  on: (event: string, listener: (...args: unknown[]) => void) => unknown
+  checkForUpdates: () => Promise<unknown>
+  downloadUpdate: () => Promise<unknown>
+  quitAndInstall: (isSilent?: boolean, isForceRunAfter?: boolean) => void
+}
+
+let ctxRef: ServiceContext | null = null
+let updater: UpdaterLike | null = null
+let updaterFailed = false
+let status: UpdateStatus = { state: 'idle' }
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}
+
+/* ---------------------------------------------------------------- updates */
+
+function setStatus(next: UpdateStatus): void {
+  status = next
+  ctxRef?.emit({ type: 'update:status', status: next })
+}
+
+function isUpdaterLike(value: unknown): value is UpdaterLike {
+  return (
+    isRecord(value) &&
+    typeof value.checkForUpdates === 'function' &&
+    typeof value.downloadUpdate === 'function' &&
+    typeof value.quitAndInstall === 'function' &&
+    typeof value.on === 'function'
+  )
+}
+
+/**
+ * electron-updater is CommonJS and exposes `autoUpdater` as a lazy getter, so
+ * Node's ESM interop only surfaces it under `default`. The getter constructs a
+ * platform updater on first read and can throw, hence the try/catch.
+ */
+function pickAutoUpdater(mod: unknown): UpdaterLike | null {
+  const candidates: unknown[] = [mod]
+  if (isRecord(mod)) candidates.push(mod.default)
+  for (const candidate of candidates) {
+    if (!isRecord(candidate)) continue
+    let value: unknown
+    try {
+      value = candidate.autoUpdater
+    } catch (err) {
+      log.error('update: reading autoUpdater threw', err)
+      continue
+    }
+    if (isUpdaterLike(value)) return value
+  }
+  return null
+}
+
+function versionOf(info: unknown): string | undefined {
+  if (isRecord(info) && typeof info.version === 'string') return info.version
+  return undefined
+}
+
+function percentOf(progress: unknown): number | undefined {
+  if (isRecord(progress) && typeof progress.percent === 'number') {
+    return Math.max(0, Math.min(100, Math.round(progress.percent)))
+  }
+  return undefined
+}
+
+async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
+  if (updater) return updater
+  if (updaterFailed) return null
+
+  try {
+    const mod: unknown = await import('electron-updater')
+    const instance = pickAutoUpdater(mod)
+    if (!instance) {
+      updaterFailed = true
+      log.error('update: electron-updater did not expose an autoUpdater')
+      return null
+    }
+
+    // Deliberate downloads only: a 200 MB fetch that starts by itself mid-service
+    // is exactly what a church on a metered link does not want.
+    instance.autoDownload = false
+    instance.autoInstallOnAppQuit = true
+    instance.logger = {
+      info: (message: unknown) => log.info('update:', message),
+      warn: (message: unknown) => log.warn('update:', message),
+      error: (message: unknown) => log.error('update:', message),
+      debug: (message: unknown) => log.debug('update:', message)
+    }
+
+    const channel = CHANNELS[ctx.settings().version_channel]
+    if (channel && channel !== 'latest') instance.channel = channel
+
+    instance.on('checking-for-update', () => setStatus({ state: 'checking' }))
+    instance.on('update-available', (info: unknown) => {
+      setStatus({ state: 'available', version: versionOf(info) })
+    })
+    instance.on('update-not-available', () => {
+      setStatus({ state: 'idle', message: 'AutoSermon is up to date.' })
+    })
+    instance.on('download-progress', (progress: unknown) => {
+      setStatus({ state: 'downloading', percent: percentOf(progress) })
+    })
+    instance.on('update-downloaded', (info: unknown) => {
+      const version = versionOf(info)
+      setStatus({ state: 'ready', version })
+      ctx.toast('success', `AutoSermon ${version ?? 'update'} is ready to install.`)
+    })
+    instance.on('error', (err: unknown) => {
+      log.error('update: updater error', err)
+      setStatus({ state: 'error', message: errorText(err) })
+    })
+
+    updater = instance
+    return updater
+  } catch (err) {
+    updaterFailed = true
+    log.error('update: electron-updater failed to load', err)
+    return null
+  }
+}
+
+/** Returns the updater, or null after explaining to the user why it is absent. */
+async function requireUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
+  if (!app.isPackaged) {
+    setStatus({ state: 'idle', message: 'Updates are disabled in development builds.' })
+    ctx.toast('info', 'Updates are disabled in development builds.')
+    return null
+  }
+  const instance = await loadUpdater(ctx)
+  if (!instance) {
+    setStatus({ state: 'error', message: 'The updater is unavailable on this install.' })
+    ctx.toast('error', 'The updater is unavailable on this install.')
+  }
+  return instance
+}
+
+/* ---------------------------------------------------------------- windows */
+
+/** Chrome buttons always drive the operator window, never the audience one. */
+function chromeTarget(ctx: ServiceContext): BrowserWindow | null {
+  const main = ctx.mainWindow()
+  if (main && !main.isDestroyed()) return main
+  const focused = BrowserWindow.getFocusedWindow()
+  return focused && !focused.isDestroyed() ? focused : null
+}
+
+/* ------------------------------------------------------------------ paths */
+
+function shellPaths(): Record<string, string> {
+  const names = ['userData', 'home', 'temp', 'desktop', 'documents', 'downloads', 'videos', 'music', 'exe'] as const
+  const out: Record<string, string> = {}
+  for (const name of names) {
+    try {
+      out[name] = app.getPath(name)
+    } catch {
+      // Not every location exists on every platform; skip the ones that don't.
+    }
+  }
+  return out
+}
+
+/* ----------------------------------------------------------------- module */
+
+const mod: ServiceModule = {
+  name: 'app',
+
+  register(ctx) {
+    ctxRef = ctx
+
+    /* ----- identity ----- */
+
+    ctx.handle('app:info', async () => ({
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      paths: {
+        ...shellPaths(),
+        root: ctx.paths.root,
+        library: ctx.paths.library,
+        media: ctx.paths.media,
+        bibles: ctx.paths.bibles,
+        transcripts: ctx.paths.transcripts,
+        recordings: ctx.paths.recordings,
+        trash: ctx.paths.trash,
+        models: ctx.paths.models,
+        logs: ctx.paths.logs,
+        settingsFile: ctx.paths.settingsFile,
+        logFile: join(ctx.paths.logs, 'main.log'),
+        electron: process.versions.electron ?? '',
+        node: process.versions.node ?? '',
+        chrome: process.versions.chrome ?? ''
+      }
+    }))
+
+    /* ----- lifecycle ----- */
+
+    ctx.handle('app:quit', async () => {
+      log.info('app: quit requested by the renderer')
+      // Let the invoke reply reach the renderer before the window tears down.
+      setImmediate(() => app.quit())
+    })
+
+    ctx.handle('app:relaunch', async () => {
+      log.info('app: relaunch requested by the renderer')
+      setImmediate(() => {
+        app.relaunch()
+        app.quit()
+      })
+    })
+
+    /* ----- shell integration ----- */
+
+    ctx.handle('app:openExternal', async (url) => {
+      let parsed: URL
+      try {
+        parsed = new URL(url)
+      } catch {
+        throw new Error(`"${url}" is not a valid link.`)
+      }
+      if (!ALLOWED_EXTERNAL.has(parsed.protocol)) {
+        ctx.toast('warn', `Blocked a link using the unsupported "${parsed.protocol}" scheme.`)
+        throw new Error(`Refusing to open a "${parsed.protocol}" link.`)
+      }
+      try {
+        await shell.openExternal(parsed.toString())
+      } catch (err) {
+        log.error(`app: openExternal failed for ${url}`, err)
+        ctx.toast('error', 'Could not open that link in your browser.')
+        throw new Error('Could not open that link in your browser.')
+      }
+    })
+
+    ctx.handle('app:showItemInFolder', async (target) => {
+      if (!target || !existsSync(target)) {
+        ctx.toast('warn', 'That file is no longer on disk.')
+        throw new Error(`Nothing to reveal at "${target}"`)
+      }
+      shell.showItemInFolder(target)
+    })
+
+    ctx.handle('app:openPath', async (target) => {
+      if (!target) throw new Error('No path was supplied.')
+      const failure = await shell.openPath(target)
+      if (failure) {
+        log.error(`app: openPath failed for ${target}: ${failure}`)
+        ctx.toast('error', `Could not open "${target}".`)
+        throw new Error(failure)
+      }
+    })
+
+    /* ----- updates ----- */
+
+    ctx.handle('app:checkUpdates', async () => {
+      const instance = await requireUpdater(ctx)
+      if (!instance) return
+      try {
+        await instance.checkForUpdates()
+      } catch (err) {
+        log.error('update: check failed', err)
+        setStatus({ state: 'error', message: errorText(err) })
+        ctx.toast('error', 'Could not check for updates right now.')
+      }
+    })
+
+    ctx.handle('app:downloadUpdate', async () => {
+      const instance = await requireUpdater(ctx)
+      if (!instance) return
+      if (status.state === 'ready' || status.state === 'downloading') return
+      try {
+        setStatus({ state: 'downloading', version: status.version, percent: 0 })
+        await instance.downloadUpdate()
+      } catch (err) {
+        log.error('update: download failed', err)
+        setStatus({ state: 'error', message: errorText(err) })
+        ctx.toast('error', 'Could not download the update.')
+      }
+    })
+
+    ctx.handle('app:installUpdate', async () => {
+      const instance = await requireUpdater(ctx)
+      if (!instance) return
+      if (status.state !== 'ready') {
+        try {
+          setStatus({ state: 'downloading', percent: status.percent })
+          await instance.downloadUpdate()
+        } catch (err) {
+          log.error('update: download failed', err)
+          setStatus({ state: 'error', message: errorText(err) })
+          ctx.toast('error', 'Could not download the update.')
+          return
+        }
+      }
+      log.info('update: installing and restarting')
+      // Quit from a fresh tick so this invoke resolves first.
+      setImmediate(() => instance.quitAndInstall(false, true))
+    })
+
+    /* ----- window chrome ----- */
+
+    ctx.handle('window:minimize', async () => {
+      chromeTarget(ctx)?.minimize()
+    })
+
+    ctx.handle('window:maximize', async () => {
+      const win = chromeTarget(ctx)
+      if (!win) return
+      if (win.isMaximized()) win.unmaximize()
+      else win.maximize()
+    })
+
+    ctx.handle('window:close', async () => {
+      chromeTarget(ctx)?.close()
+    })
+
+    ctx.handle('window:isMaximized', async () => chromeTarget(ctx)?.isMaximized() ?? false)
+
+    /* ----- clipboard ----- */
+
+    ctx.handle('system:clipboardWrite', async (text) => {
+      clipboard.writeText(typeof text === 'string' ? text : String(text))
+    })
+
+    ctx.handle('system:clipboardRead', async () => clipboard.readText())
+
+    /* Keep the renderer's maximize affordance in sync with the OS. */
+    const wireWindow = (win: BrowserWindow): void => {
+      const push = (): void => ctx.emit({ type: 'menu:action', action: 'window:maximized-changed' })
+      win.on('maximize', push)
+      win.on('unmaximize', push)
+    }
+    app.on('browser-window-created', (_event, win) => wireWindow(win))
+    const existing = ctx.mainWindow()
+    if (existing) wireWindow(existing)
+  },
+
+  async ready() {
+    // A quiet check a few seconds after launch keeps operators current without
+    // ever interrupting a service that is already under way.
+    if (!app.isPackaged || !ctxRef) return
+    const ctx = ctxRef
+    const timer = setTimeout(() => {
+      void (async () => {
+        const instance = await loadUpdater(ctx)
+        if (!instance) return
+        try {
+          await instance.checkForUpdates()
+        } catch (err) {
+          log.warn('update: background check failed', err)
+        }
+      })()
+    }, 8000)
+    timer.unref?.()
+  },
+
+  dispose() {
+    ctxRef = null
+    updater = null
+  }
+}
+
+export default mod

@@ -1,0 +1,661 @@
+/**
+ * The LAN server service.
+ *
+ * Composes the four pieces that are already written — the express app
+ * (`http.ts`), the websocket hub (`sockets.ts`), the served pages (`pages.ts`,
+ * reached through http.ts) and instance sync (`sync.ts`) — onto one Node HTTP
+ * listener, and publishes `status` / `broadcast` for the rest of the app.
+ *
+ * Design notes:
+ *  - `broadcast` is a no-op while the server is off. Program, timer and
+ *    recorder all call it on every state change through optional chaining, and
+ *    a church without the LAN server switched on must not see errors for it.
+ *  - The control surface `http.ts` needs is wider than `ctx.services` declares.
+ *    Everything that exists as a cross-service handle is used directly; the
+ *    rest (blackout, the timer transport) is driven the same way the operator's
+ *    own UI drives it — by asking the operator window to make the IPC call.
+ *  - Nothing on this listener is reachable from the internet, and nothing it
+ *    serves contains a filesystem path or a secret. See http.ts for the auth.
+ */
+import { createServer, type Server as HttpServer } from 'node:http'
+import { networkInterfaces } from 'node:os'
+import { rm } from 'node:fs/promises'
+import { basename } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { app } from 'electron'
+import type { ApiKey, ServerStatus } from '../../../shared/ipc'
+import type { DisplayLayout, Id, ProgramState, TimerState } from '../../../shared/types'
+import { defaultLayouts } from '../../../shared/defaults'
+import type { ServiceContext, ServiceModule } from '../../context'
+import { log } from '../../log'
+import { mediaStore } from '../media'
+import { createHttpApp, orderedSlides, type Controls } from './http'
+import { SocketHub, isChannel, type Channel } from './sockets'
+import { SyncManager } from './sync'
+
+/** A scan probe has to fail fast: a whole /24 is swept in parallel batches. */
+const PROBE_TIMEOUT_MS = 700
+const PROBE_CONCURRENCY = 48
+/** Guard rail so an exotic netmask can never turn a scan into a port sweep. */
+const MAX_PROBE_HOSTS = 1024
+/** How often open sync connections are reconciled with the settings. */
+const SYNC_REFRESH_MS = 15_000
+
+/* ------------------------------------------------------------------ state */
+
+let ctxRef: ServiceContext | null = null
+let httpServer: HttpServer | null = null
+let hub: SocketHub | null = null
+let sync: SyncManager | null = null
+let syncTicker: NodeJS.Timeout | null = null
+let listeningPort = 0
+let starting: Promise<ServerStatus> | null = null
+let stopping: Promise<ServerStatus> | null = null
+
+/** Token the /remote page carries for this run; regenerated on every start. */
+let remoteToken = randomUUID()
+const mediaSessions = new Set<string>()
+
+const ctxOrThrow = (): ServiceContext => {
+  if (!ctxRef) throw new Error('The server service is not registered yet.')
+  return ctxRef
+}
+
+const describe = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/* --------------------------------------------------------------- network */
+
+/** Every non-internal IPv4 address this machine answers on. */
+const addresses = (): string[] => {
+  const out: string[] = []
+  try {
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const entry of entries ?? []) {
+        if (entry.internal) continue
+        // Node <18 reported family as the number 4; both shapes are accepted.
+        if (entry.family !== 'IPv4' && (entry.family as string | number) !== 4) continue
+        if (!entry.address || entry.address.startsWith('169.254.')) continue
+        out.push(entry.address)
+      }
+    }
+  } catch (err) {
+    log.warn('server: could not enumerate network interfaces', err)
+  }
+  return out
+}
+
+const configuredPort = (): number => {
+  const port = ctxRef?.settings().network.port ?? 9876
+  return Number.isInteger(port) && port > 0 && port < 65_536 ? port : 9876
+}
+
+const port = (): number => listeningPort || configuredPort()
+
+const baseUrl = (): string | null => {
+  if (!httpServer) return null
+  const host = addresses()[0] ?? '127.0.0.1'
+  return `http://${host}:${port()}`
+}
+
+const status = (): ServerStatus => {
+  const url = baseUrl()
+  const apiEnabled = ctxRef?.settings().network.api.enabled === true
+  return {
+    running: httpServer !== null,
+    port: port(),
+    url,
+    displayUrl: url ? `${url}/display` : null,
+    remoteUrl: url ? `${url}/remote` : null,
+    apiUrl: url && apiEnabled ? `${url}/api/v1` : null,
+    addresses: addresses()
+  }
+}
+
+const publishStatus = (): void => {
+  const current = status()
+  ctxRef?.emit({ type: 'server:status', running: current.running, url: current.url })
+}
+
+/* ----------------------------------------------------------- app controls */
+
+const programState = (): ProgramState | null => {
+  try {
+    return ctxRef?.services.program?.state() ?? null
+  } catch {
+    return null
+  }
+}
+
+const timerState = (): TimerState | null => {
+  try {
+    return ctxRef?.services.timer?.state() ?? null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Blackout and the timer transport exist only as IPC handlers, so the LAN
+ * server reaches them the way the operator's own UI does: through the bridge
+ * the preload already exposes on the operator window. Nothing new is trusted —
+ * the arguments are serialised as JSON and the call goes to the same typed API
+ * the renderer calls.
+ */
+const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
+  const win = ctxRef?.mainWindow()
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+    throw new Error('The AutoSermon window is not open on the host machine.')
+  }
+  // U+2028/U+2029 are legal in JSON but terminate a line in JavaScript, so they
+  // have to go back in as escape sequences rather than raw characters.
+  const literal = JSON.stringify([key, ...args]).replace(
+    /[\u2028\u2029]/g,
+    (c) => '\\u' + c.charCodeAt(0).toString(16)
+  )
+  const done = await win.webContents.executeJavaScript(
+    `(function(a){var api=window.autosermon;` +
+      `if(!api||typeof api[a[0]]!=='function')return false;` +
+      `return Promise.resolve(api[a[0]].apply(api,a.slice(1))).then(function(){return true})})(${literal})`,
+    true
+  )
+  if (done !== true) throw new Error('AutoSermon is still starting up on the host machine.')
+}
+
+const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }> => {
+  const ctx = ctxOrThrow()
+  const program = ctx.services.program
+  if (!program) return { ok: false, error: 'the output service is not ready' }
+
+  const content = programState()?.content
+  if (!content) return { ok: false, error: 'nothing is on the output to move from' }
+  if (content.type !== 'slide') return { ok: false, error: `cannot step through ${content.type} output` }
+
+  const item = ctx.services.library?.getItem(content.itemId)
+  if (!item) return { ok: false, error: 'that presentation is no longer in the library' }
+
+  const slides = orderedSlides(item)
+  const index = content.slideIndex + delta
+  if (index < 0) return { ok: false, error: 'already on the first slide' }
+  if (index >= slides.length) return { ok: false, error: 'already on the last slide' }
+
+  program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] })
+  return { ok: true, itemId: content.itemId, slideIndex: index }
+}
+
+const controls: Controls = {
+  programState,
+  timerState,
+
+  show: async (content) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.show(content)
+  },
+
+  clear: async () => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.clear()
+  },
+
+  blackout: async (on) => {
+    if ((programState()?.blackout ?? false) === on) return
+    await viaRenderer('program:blackout', on)
+  },
+
+  step,
+
+  timerStart: async (seconds) => {
+    if (typeof seconds === 'number' && seconds >= 0) {
+      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
+      await viaRenderer('timer:reset')
+    }
+    await viaRenderer('timer:start')
+  },
+
+  timerPause: async () => {
+    await viaRenderer('timer:pause')
+  },
+
+  timerReset: async (seconds) => {
+    if (typeof seconds === 'number' && seconds >= 0) {
+      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
+    }
+    await viaRenderer('timer:reset')
+  },
+
+  timerSession: async (sessionId) => {
+    const timer = ctxOrThrow().services.timer
+    if (!timer) throw new Error('the timer service is not ready')
+    timer.startSession(sessionId)
+  }
+}
+
+/* ------------------------------------------------------- display + media */
+
+const layoutFor = (id: Id | null, target: 'scripture' | 'notes'): DisplayLayout | undefined => {
+  const fromLibrary = id ? ctxRef?.services.library?.getLayout(id) : undefined
+  if (fromLibrary) return fromLibrary
+  const builtIn = defaultLayouts()
+  return builtIn.find((layout) => layout.id === id) ?? builtIn.find((layout) => layout.target === target)
+}
+
+/** The verse-number / translation-name flags the browser display honours. */
+const displayConfig = (): Record<string, unknown> => {
+  const settings = ctxRef?.settings()
+  const scripture = layoutFor(settings?.display.scriptureLayoutId ?? null, 'scripture')
+  const notes = layoutFor(settings?.display.notesLayoutId ?? null, 'notes')
+  return {
+    showTranslationName: scripture?.showTranslationName !== false,
+    showVerseNumber: scripture?.showVerseNumber !== false,
+    verseNumberStyle: scripture?.verseNumberStyle ?? 'superscript',
+    showNoteType: notes?.showNoteType === true,
+    fadeScripture: settings?.display.fadeScripture !== false
+  }
+}
+
+/**
+ * Files arrive already staged inside the media root by the upload route, so
+ * they are handed to the library and the staging copy is dropped once the
+ * store has taken its own content-addressed copy.
+ */
+const registerMedia = async (files: string[]): Promise<number> => {
+  const store = mediaStore()
+  if (!store) return 0
+  const imported = await store.importPaths(files)
+  await store.flush()
+  for (const file of files) {
+    // The store names its copy by content hash; anything else is our staging
+    // file and would otherwise sit in the media folder unreferenced forever.
+    if (imported.some((asset) => asset.file === basename(file))) continue
+    await rm(file, { force: true }).catch(() => undefined)
+  }
+  if (imported.length > 0) ctxRef?.emit({ type: 'library:changed' })
+  return imported.length
+}
+
+/* ------------------------------------------------------------- websocket */
+
+const deviceId = (): string => ctxRef?.settings().account.deviceId ?? 'unknown'
+
+const snapshotFor = (channel: Channel): unknown => {
+  if (channel === 'program') return { state: programState(), display: displayConfig() }
+  if (channel === 'timer') return { state: timerState() }
+  const session = ctxRef?.services.transcription?.currentSession() ?? null
+  return session
+    ? { session: { id: session.id, title: session.title, startedAt: session.startedAt }, lines: session.lines.slice(-50) }
+    : { session: null, lines: [] }
+}
+
+const allowOrigin = (origin: string | undefined): boolean => {
+  // Native clients and same-origin page scripts send no Origin header.
+  if (!origin) return true
+  const allowed = new Set<string>()
+  for (const host of ['localhost', '127.0.0.1', ...addresses()]) {
+    allowed.add(`http://${host}:${port()}`)
+    allowed.add(`https://${host}:${port()}`)
+  }
+  return allowed.has(origin)
+}
+
+const broadcast = (channel: string, payload: unknown): void => {
+  const active = hub
+  // Program/timer/recorder publish on every state change; while the server is
+  // off this has to be a silent no-op, never a throw.
+  if (!active || !isChannel(channel)) return
+  const stamp = sync ? sync.stamp() : { origin: deviceId(), at: Date.now() }
+  const data =
+    channel === 'program' ? { state: payload, display: displayConfig() } : { state: payload }
+  try {
+    active.broadcast(channel, data, stamp.origin, stamp.at)
+  } catch (err) {
+    log.warn(`server: broadcast on "${channel}" failed`, err)
+  }
+}
+
+/* ------------------------------------------------------------ start/stop */
+
+const listen = (server: HttpServer, wanted: number): Promise<number> =>
+  new Promise<number>((resolve, reject) => {
+    const onError = (err: NodeJS.ErrnoException): void => {
+      server.off('listening', onListening)
+      reject(err)
+    }
+    const onListening = (): void => {
+      server.off('error', onError)
+      const address = server.address()
+      resolve(typeof address === 'object' && address !== null ? address.port : wanted)
+    }
+    server.once('error', onError)
+    server.once('listening', onListening)
+    server.listen(wanted, '0.0.0.0')
+  })
+
+const startServer = async (): Promise<ServerStatus> => {
+  const ctx = ctxOrThrow()
+  if (httpServer) return status()
+  if (starting) return starting
+
+  starting = (async (): Promise<ServerStatus> => {
+    remoteToken = randomUUID()
+    mediaSessions.clear()
+
+    const nextHub = new SocketHub({
+      origin: deviceId,
+      snapshot: snapshotFor,
+      hello: () => ({
+        app: 'AutoSermon',
+        version: app.getVersion(),
+        device: ctx.settings().account.deviceName,
+        display: displayConfig()
+      }),
+      allowOrigin,
+      log: (message) => log.debug(`server: ${message}`)
+    })
+
+    const expressApp = createHttpApp({
+      ctx,
+      version: app.getVersion(),
+      hub: nextHub,
+      controls,
+      addresses,
+      port,
+      remoteToken: () => remoteToken,
+      mediaSessions,
+      displayConfig,
+      registerMedia,
+      log: (message) => log.info(`server: ${message}`)
+    })
+
+    const server = createServer(expressApp)
+    server.keepAliveTimeout = 20_000
+    server.headersTimeout = 25_000
+
+    const wanted = configuredPort()
+    try {
+      listeningPort = await listen(server, wanted)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      nextHub.close()
+      // The callback matters: closing a server that never listened emits an
+      // 'error' event instead, and by now nothing is listening for one.
+      server.close(() => undefined)
+      listeningPort = 0
+      const message =
+        code === 'EADDRINUSE'
+          ? `Port ${wanted} is already in use. Pick another port in Settings → Network.`
+          : code === 'EACCES'
+            ? `This machine will not let AutoSermon open port ${wanted}. Try a port above 1024.`
+            : `The network server could not start: ${describe(err)}`
+      ctx.toast('error', message)
+      log.error(`server: listen on ${wanted} failed: ${describe(err)}`)
+      publishStatus()
+      throw new Error(message)
+    }
+
+    // Once listening, a socket-level error must never reach the process as an
+    // unhandled 'error' event and take the service down mid-service.
+    server.on('error', (err) => log.error(`server: ${describe(err)}`))
+
+    nextHub.attach(server)
+    httpServer = server
+    hub = nextHub
+
+    sync = new SyncManager({
+      mode: () => ctx.settings().network.syncMode,
+      peers: () => ctx.settings().network.syncPeers,
+      port: () => port(),
+      deviceId,
+      controls,
+      log: (message) => log.info(`server: ${message}`)
+    })
+    sync.start()
+    // SyncManager re-reads settings on refresh(), and refresh() is a diff of
+    // wanted-vs-open connections, so a cheap tick is all it takes for a peer
+    // added mid-service to come online without restarting the server.
+    syncTicker = setInterval(() => {
+      try {
+        sync?.refresh()
+      } catch (err) {
+        log.warn('server: sync refresh failed', err)
+      }
+    }, SYNC_REFRESH_MS)
+    syncTicker.unref?.()
+
+    const current = status()
+    log.info(`server: listening on ${current.url ?? `port ${listeningPort}`}`)
+    publishStatus()
+    return current
+  })().finally(() => {
+    starting = null
+  })
+
+  return starting
+}
+
+const closeHttp = (server: HttpServer): Promise<void> =>
+  new Promise<void>((resolve) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    // A projector holding a keep-alive socket must not delay a quit.
+    const guard = setTimeout(done, 2000)
+    guard.unref?.()
+    server.close(() => {
+      clearTimeout(guard)
+      done()
+    })
+    server.closeAllConnections?.()
+  })
+
+const stopServer = async (): Promise<ServerStatus> => {
+  if (stopping) return stopping
+  const server = httpServer
+  const active = hub
+  const manager = sync
+  if (!server) {
+    publishStatus()
+    return status()
+  }
+
+  stopping = (async (): Promise<ServerStatus> => {
+    httpServer = null
+    hub = null
+    sync = null
+    if (syncTicker) clearInterval(syncTicker)
+    syncTicker = null
+    try {
+      manager?.stop()
+    } catch (err) {
+      log.warn('server: sync did not stop cleanly', err)
+    }
+    try {
+      active?.close()
+    } catch (err) {
+      log.warn('server: socket hub did not close cleanly', err)
+    }
+    await closeHttp(server)
+    listeningPort = 0
+    mediaSessions.clear()
+    log.info('server: stopped')
+    const current = status()
+    publishStatus()
+    return current
+  })().finally(() => {
+    stopping = null
+  })
+
+  return stopping
+}
+
+/* ----------------------------------------------------------------- scan */
+
+interface Found {
+  name: string
+  url: string
+}
+
+const probe = async (host: string, probePort: number): Promise<Found | null> => {
+  const url = `http://${host}:${probePort}`
+  try {
+    const res = await fetch(`${url}/healthz`, {
+      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      headers: { accept: 'application/json' }
+    })
+    if (!res.ok) return null
+    const body: unknown = await res.json()
+    if (typeof body !== 'object' || body === null) return null
+    const record = body as Record<string, unknown>
+    if (record.app !== 'AutoSermon') return null
+    const name = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : host
+    return { name, url }
+  } catch {
+    // Unreachable, not AutoSermon, or too slow to be useful — all the same
+    // answer to the operator.
+    return null
+  }
+}
+
+/** Every host on our own /24s, plus whatever peers are configured by hand. */
+const scanTargets = (): Array<{ host: string; port: number }> => {
+  const settings = ctxRef?.settings()
+  const ports = new Set<number>([configuredPort()])
+  if (listeningPort) ports.add(listeningPort)
+
+  const mine = new Set(addresses())
+  const targets = new Map<string, { host: string; port: number }>()
+
+  const add = (host: string, target: number): void => {
+    const key = `${host}:${target}`
+    if (targets.has(key) || targets.size >= MAX_PROBE_HOSTS) return
+    targets.set(key, { host, port: target })
+  }
+
+  for (const entry of settings?.network.syncPeers ?? []) {
+    const raw = entry.trim()
+    if (!raw) continue
+    try {
+      const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `http://${raw}`)
+      const peerPort = parsed.port ? Number(parsed.port) : configuredPort()
+      if (parsed.hostname) add(parsed.hostname, peerPort)
+    } catch {
+      // A peer entry that is not a host at all is simply skipped.
+    }
+  }
+
+  try {
+    for (const entries of Object.values(networkInterfaces())) {
+      for (const entry of entries ?? []) {
+        if (entry.internal) continue
+        // Node <18 reported family as the number 4; both shapes are accepted.
+        if (entry.family !== 'IPv4' && (entry.family as string | number) !== 4) continue
+        // Only a /24 is swept: anything wider would be a port sweep of the
+        // whole building, which is not a thing this app should ever do.
+        if (entry.netmask !== '255.255.255.0') continue
+        const prefix = entry.address.split('.').slice(0, 3).join('.')
+        for (let host = 1; host < 255; host++) {
+          const address = `${prefix}.${host}`
+          if (mine.has(address)) continue
+          for (const target of ports) add(address, target)
+        }
+      }
+    }
+  } catch (err) {
+    log.warn('server: could not enumerate subnets for the scan', err)
+  }
+
+  return [...targets.values()]
+}
+
+const scan = async (): Promise<Found[]> => {
+  const targets = scanTargets()
+  if (targets.length === 0) return []
+
+  const found = new Map<string, Found>()
+  let cursor = 0
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = cursor++
+      if (index >= targets.length) return
+      const target = targets[index]
+      const hit = await probe(target.host, target.port)
+      if (hit && !found.has(hit.url)) found.set(hit.url, hit)
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(PROBE_CONCURRENCY, targets.length) }, worker)
+  await Promise.all(workers)
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/* --------------------------------------------------------------- module */
+
+const mod: ServiceModule = {
+  name: 'server',
+
+  register(ctx: ServiceContext): void {
+    ctxRef = ctx
+
+    ctx.handle('server:start', async (): Promise<ServerStatus> => {
+      try {
+        return await startServer()
+      } catch (err) {
+        // The toast has already gone out; hand the caller the real state back
+        // so a failed start does not leave the UI showing a spinner.
+        log.error(`server: start failed: ${describe(err)}`)
+        return status()
+      }
+    })
+
+    ctx.handle('server:stop', async (): Promise<ServerStatus> => {
+      try {
+        return await stopServer()
+      } catch (err) {
+        ctx.toast('error', `The network server could not be stopped: ${describe(err)}`)
+        return status()
+      }
+    })
+
+    ctx.handle('server:status', async (): Promise<ServerStatus> => status())
+
+    ctx.handle('server:scan', async (): Promise<Found[]> => {
+      try {
+        return await scan()
+      } catch (err) {
+        ctx.toast('error', `The network scan failed: ${describe(err)}`)
+        return []
+      }
+    })
+
+    ctx.services.server = { status, broadcast }
+  },
+
+  async ready(): Promise<void> {
+    if (!ctxRef) return
+    if (!ctxRef.settings().network.autoStart) {
+      publishStatus()
+      return
+    }
+    try {
+      await startServer()
+    } catch (err) {
+      // startServer has already toasted and logged; autostart must never stop
+      // the app from finishing its boot.
+      log.warn(`server: autostart failed: ${describe(err)}`)
+    }
+  },
+
+  async dispose(): Promise<void> {
+    try {
+      await stopServer()
+    } catch (err) {
+      log.error(`server: shutdown failed: ${describe(err)}`)
+    }
+    ctxRef = null
+  }
+}
+
+export default mod

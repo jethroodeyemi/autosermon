@@ -1,0 +1,258 @@
+/**
+ * Resizable panel groups.
+ *
+ * Every multi-pane screen in AutoSermon uses these instead of a fixed
+ * grid-template so operators can size the sidebar, stage and inspector to
+ * their booth. Sizes are stored per group id and persisted to settings, so a
+ * layout survives restarts.
+ *
+ * Sizes are kept in pixels for fixed-ish side panels and expressed through
+ * `flex` for the stage, which means the stage absorbs window resizes while
+ * the sidebars keep the width the operator chose.
+ */
+import React, { useCallback, useEffect, useId, useRef, useState } from 'react'
+import s from './panels.module.css'
+import { cx } from '../ui'
+
+export interface PanelSpec {
+  /** Stable key inside the group; also the persistence key. */
+  id: string
+  /** Starting size in px. Ignored when `flex` is true. */
+  defaultSize?: number
+  minSize?: number
+  maxSize?: number
+  /** The flexible pane. Exactly one panel per group should set this. */
+  flex?: boolean
+  /** Hidden panels are skipped, along with their adjacent handle. */
+  hidden?: boolean
+}
+
+interface PanelGroupProps {
+  /** Persistence key, e.g. "service" or "editor". */
+  id: string
+  direction?: 'horizontal' | 'vertical'
+  panels: PanelSpec[]
+  children: React.ReactNode
+  className?: string
+  style?: React.CSSProperties
+  /** Called with the pixel sizes of the non-flex panels whenever they settle. */
+  onSizes?: (sizes: Record<string, number>) => void
+  /** Initial sizes restored from settings. */
+  initialSizes?: Record<string, number>
+}
+
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+
+/**
+ * `children` must contain exactly one node per non-hidden panel, in the same
+ * order as `panels`.
+ */
+export const PanelGroup: React.FC<PanelGroupProps> = ({
+  id,
+  direction = 'horizontal',
+  panels,
+  children,
+  className,
+  style,
+  onSizes,
+  initialSizes
+}) => {
+  const horizontal = direction === 'horizontal'
+  const visible = panels.filter((p) => !p.hidden)
+
+  const [sizes, setSizes] = useState<Record<string, number>>(() => {
+    const out: Record<string, number> = {}
+    for (const p of panels) {
+      if (p.flex) continue
+      out[p.id] = initialSizes?.[p.id] ?? p.defaultSize ?? 260
+    }
+    return out
+  })
+
+  // Adopt persisted sizes once they arrive (settings load asynchronously).
+  const adopted = useRef(false)
+  useEffect(() => {
+    if (adopted.current || !initialSizes) return
+    const keys = Object.keys(initialSizes)
+    if (keys.length === 0) return
+    adopted.current = true
+    setSizes((prev) => {
+      const next = { ...prev }
+      for (const p of panels) {
+        if (p.flex) continue
+        const v = initialSizes[p.id]
+        if (typeof v === 'number') next[p.id] = clamp(v, p.minSize ?? 120, p.maxSize ?? 900)
+      }
+      return next
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialSizes])
+
+  const containerRef = useRef<HTMLDivElement>(null)
+  const drag = useRef<{ panelId: string; start: number; startSize: number; sign: 1 | -1 } | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+
+  const onPointerMove = useCallback((e: PointerEvent) => {
+    const d = drag.current
+    if (!d) return
+    const pos = horizontal ? e.clientX : e.clientY
+    const delta = (pos - d.start) * d.sign
+    const spec = panels.find((p) => p.id === d.panelId)
+    const next = clamp(d.startSize + delta, spec?.minSize ?? 120, spec?.maxSize ?? 900)
+    setSizes((prev) => (prev[d.panelId] === next ? prev : { ...prev, [d.panelId]: next }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [horizontal, panels])
+
+  const endDrag = useCallback(() => {
+    if (!drag.current) return
+    drag.current = null
+    setDragging(null)
+    document.body.style.cursor = ''
+    document.body.style.userSelect = ''
+    setSizes((cur) => {
+      onSizes?.(cur)
+      return cur
+    })
+  }, [onSizes])
+
+  useEffect(() => {
+    window.addEventListener('pointermove', onPointerMove)
+    window.addEventListener('pointerup', endDrag)
+    window.addEventListener('pointercancel', endDrag)
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove)
+      window.removeEventListener('pointerup', endDrag)
+      window.removeEventListener('pointercancel', endDrag)
+    }
+  }, [onPointerMove, endDrag])
+
+  const startDrag = (panelId: string, sign: 1 | -1) => (e: React.PointerEvent) => {
+    e.preventDefault()
+    drag.current = {
+      panelId,
+      start: horizontal ? e.clientX : e.clientY,
+      startSize: sizes[panelId] ?? 260,
+      sign
+    }
+    setDragging(panelId)
+    document.body.style.cursor = horizontal ? 'col-resize' : 'row-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  /** Double-click a handle to restore that panel's default width. */
+  const resetPanel = (panelId: string) => () => {
+    const spec = panels.find((p) => p.id === panelId)
+    if (!spec?.defaultSize) return
+    setSizes((prev) => {
+      const next = { ...prev, [panelId]: spec.defaultSize as number }
+      onSizes?.(next)
+      return next
+    })
+  }
+
+  /** Keyboard resize for accessibility: arrows nudge, Home resets. */
+  const onHandleKey = (panelId: string, sign: 1 | -1) => (e: React.KeyboardEvent) => {
+    const spec = panels.find((p) => p.id === panelId)
+    const step = e.shiftKey ? 40 : 10
+    const dec = horizontal ? 'ArrowLeft' : 'ArrowUp'
+    const inc = horizontal ? 'ArrowRight' : 'ArrowDown'
+    if (e.key !== dec && e.key !== inc && e.key !== 'Home') return
+    e.preventDefault()
+    setSizes((prev) => {
+      const cur = prev[panelId] ?? spec?.defaultSize ?? 260
+      const raw =
+        e.key === 'Home'
+          ? spec?.defaultSize ?? 260
+          : cur + (e.key === inc ? step : -step) * sign
+      const next = { ...prev, [panelId]: clamp(raw, spec?.minSize ?? 120, spec?.maxSize ?? 900) }
+      onSizes?.(next)
+      return next
+    })
+  }
+
+  const nodes = React.Children.toArray(children)
+
+  return (
+    <div
+      ref={containerRef}
+      className={cx(s.group, horizontal ? s.horizontal : s.vertical, className)}
+      style={style}
+      data-panel-group={id}
+    >
+      {visible.map((p, i) => {
+        const child = nodes[i]
+        const isLast = i === visible.length - 1
+        // The handle belongs to whichever neighbouring panel is resizable.
+        const nextPanel = visible[i + 1]
+        const handleTarget = !p.flex ? { id: p.id, sign: 1 as const } : nextPanel && !nextPanel.flex ? { id: nextPanel.id, sign: -1 as const } : null
+
+        return (
+          <React.Fragment key={p.id}>
+            <div
+              className={cx(s.panel, p.flex && s.panelFlex)}
+              style={
+                p.flex
+                  ? undefined
+                  : horizontal
+                    ? { width: sizes[p.id], minWidth: p.minSize, maxWidth: p.maxSize }
+                    : { height: sizes[p.id], minHeight: p.minSize, maxHeight: p.maxSize }
+              }
+              data-panel={p.id}
+            >
+              {child}
+            </div>
+            {!isLast && handleTarget && (
+              <div
+                role="separator"
+                aria-orientation={horizontal ? 'vertical' : 'horizontal'}
+                aria-label={`Resize ${handleTarget.id} panel`}
+                tabIndex={0}
+                className={cx(s.handle, horizontal ? s.handleV : s.handleH, dragging === handleTarget.id && s.handleActive)}
+                onPointerDown={startDrag(handleTarget.id, handleTarget.sign)}
+                onDoubleClick={resetPanel(handleTarget.id)}
+                onKeyDown={onHandleKey(handleTarget.id, handleTarget.sign)}
+                title="Drag to resize · double-click to reset"
+              >
+                <span className={s.handleLine} />
+              </div>
+            )}
+            {!isLast && !handleTarget && <div className={cx(s.divider, horizontal ? s.dividerV : s.dividerH)} />}
+          </React.Fragment>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * Convenience wrapper that wires a PanelGroup to persisted settings.
+ * `usePanelSizes` lives in the store; this keeps Panels dependency-free.
+ */
+export function useLocalPanelSizes(
+  groupId: string,
+  persisted: Record<string, number[]> | undefined,
+  save: (groupId: string, sizes: number[]) => void,
+  panelIds: string[]
+): { initialSizes: Record<string, number>; onSizes: (sizes: Record<string, number>) => void } {
+  const stored = persisted?.[groupId]
+  const initialSizes: Record<string, number> = {}
+  if (stored) panelIds.forEach((id, i) => { if (typeof stored[i] === 'number') initialSizes[id] = stored[i] })
+
+  const onSizes = useCallback(
+    (sizes: Record<string, number>) => save(groupId, panelIds.map((id) => sizes[id] ?? 0)),
+    [groupId, save, panelIds.join('|')] // eslint-disable-line react-hooks/exhaustive-deps
+  )
+  return { initialSizes, onSizes }
+}
+
+/** A titled, scrollable pane body — the standard content shell inside a panel. */
+export const Pane: React.FC<
+  React.PropsWithChildren<{ className?: string; style?: React.CSSProperties; scroll?: boolean }>
+> = ({ children, className, style, scroll }) => {
+  const uid = useId()
+  return (
+    <div key={uid} className={cx(s.pane, scroll && 'scroll', className)} style={style}>
+      {children}
+    </div>
+  )
+}

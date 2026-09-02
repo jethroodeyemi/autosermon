@@ -1,0 +1,409 @@
+/**
+ * The scripture card, plus the verse actions every Bible surface shares.
+ *
+ * Chat results, chapter rows and detected verses all offer the same verbs —
+ * go live, add as slide, copy, star, compare — so they live here once and the
+ * three surfaces only decide which of them to show.
+ */
+import React, { useCallback, useEffect, useState } from 'react'
+import type { AiNote, Detection, SearchResult, Verse } from '@shared/types'
+import { PRESET_BACKGROUNDS, gradientBg, makeId, textSlide } from '@shared/defaults'
+import { Button, cx, useToast, type MenuItemSpec } from '@/components/ui'
+import { useStore } from '@/store'
+import s from './bible.module.css'
+
+/* --------------------------------------------------------------- text */
+
+/** Renders `text`, painting the `SearchResult.highlights` character ranges. */
+export const Highlighted: React.FC<{ text: string; ranges?: Array<[number, number]> }> = ({ text, ranges }) => {
+  if (!ranges || ranges.length === 0) return <>{text}</>
+  const clean = ranges
+    .filter((r) => Array.isArray(r) && r[1] > r[0])
+    .map(([a, b]) => [Math.max(0, Math.min(a, text.length)), Math.max(0, Math.min(b, text.length))] as [number, number])
+    .sort((a, b) => a[0] - b[0])
+  const out: React.ReactNode[] = []
+  let at = 0
+  clean.forEach(([a, b], i) => {
+    const start = Math.max(at, a)
+    const end = Math.max(start, b)
+    if (start > at) out.push(text.slice(at, start))
+    if (end > start) {
+      out.push(
+        <mark key={`h${i}`} className={s.hl}>
+          {text.slice(start, end)}
+        </mark>
+      )
+    }
+    at = Math.max(at, end)
+  })
+  if (at < text.length) out.push(text.slice(at))
+  return <>{out}</>
+}
+
+/** Trimmed verse text used for the optional hover preview tooltips. */
+export const preview = (text: string, limit = 140): string =>
+  text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text
+
+/* ------------------------------------------------------------ actions */
+
+export interface VerseActions {
+  /** Push scripture to the program output, honouring the go-live settings. */
+  goLiveVerses: (verses: Verse[], ref: string) => Promise<void>
+  goLiveNote: (note: AiNote) => Promise<void>
+  addSlide: (text: string, ref?: string) => Promise<void>
+  copyText: (text: string) => Promise<void>
+  openInBibleTab: (ref: string) => Promise<void>
+  compare: (ref: string) => void
+  /** Appends a result set to the Chat tab's search history. */
+  addToHistory: (query: string, verses: Verse[]) => void
+  /** Star / unstar a verse; starred verses join the star filter in Detected. */
+  toggleStar: (ref: string, verses: Verse[]) => void
+  isStarred: (ref: string) => boolean
+}
+
+const asResults = (verses: Verse[]): SearchResult[] =>
+  verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
+
+export function useVerseActions(): VerseActions {
+  const { push } = useToast()
+  const starredRefs = useStore((st) =>
+    st.detections
+      .filter((d) => d.starred)
+      .map((d) => d.ref)
+      .join('\u0000')
+  )
+
+  const addToHistory = useCallback((query: string, verses: Verse[]) => {
+    if (verses.length === 0) return
+    useStore.setState((st) => {
+      const last = st.chatEntries[st.chatEntries.length - 1]
+      if (last && last.query === query && !last.loading) return st
+      return { chatEntries: [...st.chatEntries, { id: makeId(), query, results: asResults(verses), at: Date.now() }] }
+    })
+  }, [])
+
+  const goLiveVerses = useCallback(
+    async (verses: Verse[], ref: string) => {
+      const st = useStore.getState()
+      if (verses.length === 0) {
+        push('warn', `${ref} has no verse text in ${st.translation}.`)
+        return
+      }
+      try {
+        await st.goLive({ type: 'scripture', verses, ref, translation: st.translation }, null)
+      } catch (err) {
+        push('error', `Could not send ${ref} to the output. ${err instanceof Error ? err.message : ''}`.trim())
+        return
+      }
+      const general = st.settings?.bible.general
+      if (general?.addDetectedToChatOnGoLive) addToHistory(ref, verses)
+      if (general?.openBibleOnGoLive) {
+        st.setVerseTab('bible')
+        void st.loadChapter(ref)
+      }
+    },
+    [push, addToHistory]
+  )
+
+  const goLiveNote = useCallback(
+    async (note: AiNote) => {
+      try {
+        await useStore.getState().goLive({ type: 'note', note }, null)
+      } catch (err) {
+        push('error', `Could not send the note to the output. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
+  const addSlide = useCallback(
+    async (text: string, ref?: string) => {
+      const st = useStore.getState()
+      const body = ref ? `${text}\n\n${ref} (${st.translation})` : text
+      const slide = textSlide(body, {
+        kind: 'scripture',
+        title: ref,
+        background: gradientBg(PRESET_BACKGROUNDS[2]),
+        ...(ref ? { scripture: { ref, translation: st.translation } } : {})
+      })
+      try {
+        let itemId = st.activeItemId
+        if (!itemId || !st.items.some((i) => i.id === itemId)) {
+          const created = await st.createItem({ name: ref ?? 'Scripture', kind: 'scripture', color: '#46a758' })
+          itemId = created.id
+        }
+        await useStore.getState().addSlides(itemId, [slide])
+        push('success', ref ? `${ref} added as a slide.` : 'Slide added.')
+      } catch (err) {
+        push('error', `Could not add the slide. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
+  const copyText = useCallback(
+    async (text: string) => {
+      try {
+        await window.autosermon['system:clipboardWrite'](text)
+        push('success', 'Copied to the clipboard.')
+      } catch {
+        push('error', 'Could not write to the clipboard.')
+      }
+    },
+    [push]
+  )
+
+  const openInBibleTab = useCallback(async (ref: string) => {
+    const st = useStore.getState()
+    st.setScreen('verses')
+    st.setVerseTab('bible')
+    await st.loadChapter(ref)
+  }, [])
+
+  const compare = useCallback((ref: string) => {
+    useStore.getState().setOverlay({ compareOpen: { ref } })
+  }, [])
+
+  const toggleStar = useCallback(
+    (ref: string, verses: Verse[]) => {
+      const st = useStore.getState()
+      const existing = st.detections.find((d) => d.ref === ref)
+      if (existing) {
+        st.starDetection(existing.id)
+        push('info', existing.starred ? `${ref} unstarred.` : `${ref} starred.`)
+        return
+      }
+      const detection: Detection = {
+        id: makeId(),
+        kind: 'direct',
+        ref,
+        verses,
+        confidence: 100,
+        sourceText: '',
+        at: Date.now(),
+        starred: true,
+        read: true,
+        wentLive: false
+      }
+      useStore.setState((prev) => ({ detections: [detection, ...prev.detections] }))
+      push('info', `${ref} starred.`)
+    },
+    [push]
+  )
+
+  const isStarred = useCallback((ref: string) => starredRefs.split('\u0000').includes(ref), [starredRefs])
+
+  return { goLiveVerses, goLiveNote, addSlide, copyText, openInBibleTab, compare, addToHistory, toggleStar, isStarred }
+}
+
+/* -------------------------------------------------------------- menus */
+
+export interface VerseMenuOptions {
+  ref: string
+  text: string
+  verses: Verse[]
+  /** Chat results offer "Open in Bible tab"; the chapter list is already there. */
+  includeOpenInBible?: boolean
+}
+
+/** The right-click list the design specifies for every verse surface. */
+export function verseMenuItems(a: VerseActions, o: VerseMenuOptions): MenuItemSpec[] {
+  const items: MenuItemSpec[] = [
+    { label: 'Go live', right: '⇧↵', onSelect: () => void a.goLiveVerses(o.verses, o.ref) }
+  ]
+  if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref) })
+  items.push(
+    { label: 'Add as slide', onSelect: () => void a.addSlide(o.text, o.ref) },
+    { label: 'Copy text', onSelect: () => void a.copyText(`${o.text}\n${o.ref}`) },
+    { label: 'Star', checked: a.isStarred(o.ref), onSelect: () => a.toggleStar(o.ref, o.verses) },
+    { sep: true },
+    { label: 'Compare translations', onSelect: () => a.compare(o.ref) }
+  )
+  return items
+}
+
+/* --------------------------------------------------------------- card */
+
+export interface VerseCardProps {
+  verse: Verse
+  /** Chat cards carry the translation badge, star and prev/next navigation. */
+  variant?: 'chat' | 'chapter'
+  highlights?: Array<[number, number]>
+  selected?: boolean
+  /** Chapter rows paint green while the verse is the current one. */
+  live?: boolean
+  onSelect?: (v: Verse) => void
+  onGoLive: (v: Verse) => void
+  onMenu: (e: React.MouseEvent, v: Verse) => void
+  starred?: boolean
+  onStar?: (v: Verse) => void
+  hoverPreview?: boolean
+  cardRef?: React.Ref<HTMLElement>
+}
+
+export const VerseCard: React.FC<VerseCardProps> = ({
+  verse,
+  variant = 'chat',
+  highlights,
+  selected,
+  live,
+  onSelect,
+  onGoLive,
+  onMenu,
+  starred,
+  onStar,
+  hoverPreview,
+  cardRef
+}) => {
+  const translation = useStore((st) => st.translation)
+  const [cur, setCur] = useState<Verse>(verse)
+  const [busy, setBusy] = useState<'prev' | 'next' | null>(null)
+  const [edge, setEdge] = useState<{ prev: boolean; next: boolean }>({ prev: false, next: false })
+  const { push } = useToast()
+
+  useEffect(() => {
+    setCur(verse)
+    setEdge({ prev: false, next: false })
+  }, [verse])
+
+  const moved = cur.ref !== verse.ref
+
+  const step = async (dir: 'prev' | 'next'): Promise<void> => {
+    const target = cur.verse + (dir === 'prev' ? -1 : 1)
+    if (target < 1) {
+      setEdge((e) => ({ ...e, prev: true }))
+      return
+    }
+    setBusy(dir)
+    try {
+      const next = await window.autosermon['bible:verses'](translation, {
+        book: cur.book,
+        bookIndex: cur.bookIndex,
+        chapter: cur.chapter,
+        verse: target
+      })
+      if (next[0]) setCur(next[0])
+      else setEdge((e) => ({ ...e, [dir]: true }))
+    } catch (err) {
+      push(
+        'error',
+        `Could not load the ${dir === 'prev' ? 'previous' : 'next'} verse. ${err instanceof Error ? err.message : ''}`.trim()
+      )
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  /** Hands the verse's whole chapter to the chapter browser and switches to it. */
+  const openChapter = async (): Promise<void> => {
+    const store = useStore.getState()
+    try {
+      await store.loadChapter(`${cur.book} ${cur.chapter}:${cur.verse}`)
+      store.setVerseTab('bible')
+    } catch (err) {
+      push(
+        'error',
+        `Could not open ${cur.book} ${cur.chapter}. ${err instanceof Error ? err.message : ''}`.trim()
+      )
+    }
+  }
+
+  return (
+    <article
+      ref={cardRef}
+      className={cx(s.card, variant === 'chapter' && s.cardChapter, selected && s.cardSel, live && s.cardLive)}
+      title={
+        hoverPreview
+          ? `${cur.ref} — ${preview(cur.text)}`
+          : `${cur.ref} · double-click to go live · right-click for options`
+      }
+      onClick={() => onSelect?.(cur)}
+      onDoubleClick={() => onGoLive(cur)}
+      onContextMenu={(e) => onMenu(e, cur)}
+    >
+      <div className={s.cardHead}>
+        <span className={s.cardRef}>{cur.ref}</span>
+        {variant === 'chat' && (
+          <>
+            <span className={s.transBadge}>{cur.translation || translation}</span>
+            {onStar && (
+              <button
+                type="button"
+                className={cx(s.starBtn, starred && s.starOn)}
+                title={starred ? 'Unstar this verse' : 'Star this verse'}
+                aria-label={starred ? `Unstar ${cur.ref}` : `Star ${cur.ref}`}
+                aria-pressed={!!starred}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onStar(cur)
+                }}
+              >
+                {starred ? '★' : '☆'}
+              </button>
+            )}
+          </>
+        )}
+        <span style={{ flex: 1 }} />
+        {variant === 'chapter' && <span className={s.cardNum}>v{cur.verse}</span>}
+      </div>
+
+      <p className={s.cardText}>
+        <Highlighted text={cur.text} ranges={moved ? undefined : highlights} />
+      </p>
+
+      {variant === 'chat' && (
+        <div className={s.cardNav}>
+          <button
+            type="button"
+            className={s.navBtn}
+            title="Previous verse"
+            disabled={busy !== null || edge.prev || cur.verse <= 1}
+            onClick={(e) => {
+              e.stopPropagation()
+              void step('prev')
+            }}
+          >
+            {'←'} Prev verse
+          </button>
+          <button
+            type="button"
+            className={s.navBtn}
+            title="Next verse"
+            disabled={busy !== null || edge.next}
+            onClick={(e) => {
+              e.stopPropagation()
+              void step('next')
+            }}
+          >
+            Next verse {'→'}
+          </button>
+          <button
+            type="button"
+            className={s.navBtn}
+            title={`Open ${cur.book} ${cur.chapter} in the chapter browser`}
+            onClick={(e) => {
+              e.stopPropagation()
+              void openChapter()
+            }}
+          >
+            Full chapter
+          </button>
+          {moved && (
+            <button
+              type="button"
+              className={s.navBtn}
+              title={`Back to ${verse.ref}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                setCur(verse)
+                setEdge({ prev: false, next: false })
+              }}
+            >
+              Back to {verse.ref}
+            </button>
+          )}
+        </div>
+      )}
+    </article>
+  )
+}

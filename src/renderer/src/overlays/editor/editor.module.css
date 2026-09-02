@@ -1,0 +1,955 @@
+/* ============================================================
+   Slide editor overlay.
+   Values are lifted from the design canvas (SLIDE EDITOR block);
+   every colour goes through a token so the light theme follows.
+   ============================================================ */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  animation: fadeIn 0.15s ease;
+}
+
+/* ------------------------------------------------------------ header */
+
+.header {
+  height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ghostBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: color 0.12s, background 0.12s;
+}
+.ghostBtn:hover {
+  color: var(--fg);
+}
+
+.textBtn {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s;
+}
+.textBtn:hover {
+  background: var(--hover);
+}
+.textBtnOn {
+  background: var(--hover);
+}
+
+.titleWrap {
+  display: flex;
+  flex-direction: column;
+  margin-left: 8px;
+  min-width: 0;
+}
+.title {
+  font-weight: 600;
+  font-size: 13px;
+}
+.sub {
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+.themePill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-pill);
+  font-size: 11px;
+  color: var(--fg-muted);
+  margin-left: 8px;
+  flex: none;
+}
+
+.unsaved {
+  font-size: 11px;
+  color: var(--warning);
+  border: 1px solid rgba(240, 162, 75, 0.4);
+  border-radius: var(--r-pill);
+  padding: 2px 8px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.toolGroup {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  padding: 2px;
+  flex: none;
+}
+.toolBtn {
+  width: 30px;
+  height: 26px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.toolBtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.toolBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.toolBtnOn {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* Split save control */
+.saveWrap {
+  display: flex;
+  flex: none;
+}
+.saveBtn {
+  height: 30px;
+  padding: 0 14px;
+  border: 1px solid var(--inverted);
+  border-radius: var(--r) 0 0 var(--r);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.saveBtn:hover {
+  background: var(--inverted-hover);
+  border-color: var(--inverted-hover);
+}
+.saveCaret {
+  height: 30px;
+  width: 26px;
+  border: 1px solid var(--inverted);
+  border-left: 1px solid #999;
+  border-radius: 0 var(--r) var(--r) 0;
+  background: var(--inverted);
+  color: var(--inverted-fg);
+  font-size: 11px;
+  cursor: pointer;
+}
+.saveCaret:hover {
+  background: var(--inverted-hover);
+  border-color: var(--inverted-hover);
+}
+
+/* ----------------------------------------------------------- popovers */
+
+.pop {
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 10px;
+  box-shadow: var(--shadow-menu);
+}
+.popTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+  padding: 0 2px 8px;
+}
+.popSearch {
+  height: 22px;
+  width: 120px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 11px;
+  outline: 0;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.popSearch:focus {
+  border-color: var(--border-focus);
+}
+.iconGrid {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+}
+.iconCell {
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  cursor: pointer;
+  width: 100%;
+}
+.iconCell:hover {
+  background: var(--hover);
+  border-color: var(--border-hover);
+}
+.shapeGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.shapeBtn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.shapeBtn:hover {
+  background: var(--hover);
+  border-color: var(--border-hover);
+}
+.shapeSwatch {
+  width: 18px;
+  height: 14px;
+  border: 1.5px solid var(--fg-muted);
+  flex: none;
+}
+
+/* ------------------------------------------------------------- body */
+
+.body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+.leftPane {
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: var(--bg);
+}
+.rightPane {
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 16px;
+  overflow: auto;
+  height: 100%;
+  background: var(--bg);
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  flex: none;
+}
+.secLabel {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+}
+.miniBtn {
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+  display: grid;
+  place-items: center;
+}
+.miniBtn:hover:not(:disabled) {
+  color: var(--fg);
+  background: var(--hover);
+}
+.miniBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* --------------------------------------------------------- slide list */
+
+.slidesScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.slideRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+  position: relative;
+  border-radius: var(--r);
+}
+.slideRowLabel {
+  font-size: 11px;
+  color: var(--fg-subtle);
+  padding-left: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.slideRowOn .slideRowLabel {
+  color: var(--fg);
+}
+.slideGrid {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  gap: 6px;
+  align-items: center;
+}
+.grip {
+  color: var(--fg-ghost);
+  font-size: 12px;
+  cursor: grab;
+  user-select: none;
+  line-height: 1;
+  text-align: center;
+}
+.grip:active {
+  cursor: grabbing;
+}
+.thumb {
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  overflow: hidden;
+  position: relative;
+  background: var(--bg);
+  display: block;
+  width: 100%;
+}
+.thumbOn {
+  border-color: var(--inverted);
+  box-shadow: 0 0 0 1px var(--inverted);
+}
+.thumbLive {
+  border-color: var(--danger);
+}
+.groupDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  flex: none;
+}
+.dragging {
+  opacity: 0.4;
+}
+.dropBefore::before,
+.dropAfter::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--info);
+  border-radius: 2px;
+}
+.dropBefore::before {
+  top: -5px;
+}
+.dropAfter::after {
+  bottom: -5px;
+}
+
+/* --------------------------------------------------------- layer list */
+
+.layersWrap {
+  border-top: 1px solid var(--border);
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  flex: none;
+}
+.layersScroll {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow: auto;
+  min-height: 0;
+}
+.layerRow {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  position: relative;
+}
+.layerRow:hover {
+  background: var(--selected);
+}
+.layerRowOn {
+  background: var(--selected);
+  border-color: var(--border-hover);
+}
+.layerHidden .layerName {
+  color: var(--fg-faint);
+  text-decoration: line-through;
+}
+.eyeBtn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+  line-height: 1;
+  width: 12px;
+}
+.eyeBtn:hover {
+  color: var(--fg);
+}
+.layerMain {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.layerGlyph {
+  font-family: var(--font-mono);
+  color: var(--fg-subtle);
+  width: 22px;
+  flex: none;
+  font-size: 11px;
+}
+.layerName {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------------- stage */
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  background: var(--sunken);
+}
+.stageScroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: safe center;
+  justify-content: safe center;
+  padding: 40px;
+  position: relative;
+  background-image: radial-gradient(var(--hover) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+.stageHand {
+  cursor: grab;
+}
+.stageHand:active {
+  cursor: grabbing;
+}
+.canvasHolder {
+  position: relative;
+  flex: none;
+}
+.frame {
+  position: relative;
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-canvas);
+  overflow: hidden;
+  /* Shows through wherever a slide has no background fill. */
+  background-color: #0b0b0b;
+  background-image: linear-gradient(45deg, #141414 25%, transparent 25%),
+    linear-gradient(-45deg, #141414 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #141414 75%),
+    linear-gradient(-45deg, transparent 75%, #141414 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}
+.frameClip {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.transFade {
+  animation: fadeIn var(--trans-ms, 220ms) ease;
+}
+.transSlide {
+  animation: editorSlideIn var(--trans-ms, 220ms) ease;
+}
+.transZoom {
+  animation: editorZoomIn var(--trans-ms, 220ms) ease;
+}
+@keyframes editorSlideIn {
+  from {
+    transform: translateX(6%);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes editorZoomIn {
+  from {
+    transform: scale(1.06);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+.overlayLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.selBox {
+  position: absolute;
+  outline: 1px solid var(--info);
+  pointer-events: none;
+}
+.selBoxMulti {
+  outline-style: dashed;
+}
+.handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  margin: -5px 0 0 -5px;
+  background: var(--bg);
+  border: 1px solid var(--info);
+  border-radius: 2px;
+  pointer-events: auto;
+}
+.guideV,
+.guideH {
+  position: absolute;
+  background: var(--warning);
+  pointer-events: none;
+  opacity: 0.9;
+}
+.guideV {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+.guideH {
+  left: 0;
+  right: 0;
+  height: 1px;
+}
+.marquee {
+  position: absolute;
+  border: 1px solid var(--info);
+  background: rgba(139, 156, 245, 0.12);
+  pointer-events: none;
+}
+.gridOverlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.5;
+}
+
+.ruler {
+  position: absolute;
+  background: var(--bg);
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  border-color: var(--border);
+  border-style: solid;
+  overflow: hidden;
+  pointer-events: none;
+}
+.rulerX {
+  left: 0;
+  right: 0;
+  top: -20px;
+  height: 20px;
+  border-width: 1px 1px 0 1px;
+  border-radius: var(--r) var(--r) 0 0;
+}
+.rulerY {
+  top: 0;
+  bottom: 0;
+  left: -20px;
+  width: 20px;
+  border-width: 1px 0 1px 1px;
+  border-radius: var(--r) 0 0 var(--r);
+}
+.tick {
+  position: absolute;
+  background: var(--border-hover);
+}
+.tickLabel {
+  position: absolute;
+  color: var(--fg-faint);
+}
+
+.emptyStage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ------------------------------------------------------------ footer */
+
+.footer {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--fg-subtle);
+  background: var(--bg);
+}
+.zoomPill {
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 1px 6px;
+}
+.footBtn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.footBtn:hover {
+  color: var(--fg);
+  background: var(--hover);
+}
+.footBtnOn {
+  background: var(--hover);
+  color: var(--fg);
+  border-color: var(--border-hover);
+}
+.dims {
+  font-family: var(--font-mono);
+}
+
+/* --------------------------------------------------------- inspector */
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: none;
+}
+.sectionGap10 {
+  gap: 10px;
+}
+.note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.fieldLabel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.fieldLabelCaps {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.numInput {
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  outline: 0;
+  width: 100%;
+  min-width: 0;
+  transition: border-color 0.12s;
+}
+.numInput:focus {
+  border-color: var(--border-focus);
+}
+
+.two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.rowBetween {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mono {
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+
+.group {
+  display: flex;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+.groupBtn {
+  flex: 1;
+  height: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+  min-width: 0;
+}
+.groupBtn:hover {
+  color: var(--fg);
+}
+.groupBtnOn {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.lookGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+.lookBtn {
+  height: 44px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 11px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  padding: 0 6px;
+}
+.lookBtn:hover {
+  border-color: var(--border-hover);
+}
+.lookBtnOn {
+  border-color: var(--inverted);
+}
+
+.presetGrid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+.presetSwatch {
+  aspect-ratio: 1;
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  cursor: pointer;
+  padding: 0;
+}
+.presetSwatchOn {
+  border-color: var(--inverted);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+.actionBtn {
+  flex: 1;
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.actionBtn:hover {
+  background: var(--hover);
+}
+.actionDanger {
+  color: var(--danger);
+}
+.actionDanger:hover {
+  background: rgba(229, 72, 77, 0.08);
+  border-color: var(--danger);
+}
+
+.code {
+  height: 180px;
+  padding: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--sunken);
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  outline: 0;
+  resize: vertical;
+  width: 100%;
+}
+.code:focus {
+  border-color: var(--border-focus);
+}
+.codeShort {
+  height: 120px;
+}
+.htmlPreview {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: #000;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  position: relative;
+}
+.htmlPreviewInner {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+}
+
+.emptyPanel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-lg);
+  padding: 20px 16px;
+}
+
+.errorPane {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: 40px;
+}
+.errorCard {
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  text-align: center;
+  align-items: center;
+}

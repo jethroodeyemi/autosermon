@@ -1,0 +1,92 @@
+appId: com.autosermon.app
+productName: AutoSermon
+copyright: Copyright © 2026 AutoSermon
+
+directories:
+  buildResources: build
+  output: release/${version}
+
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!_design/*'
+  - '!scripts/*'
+  - '!tests/*'
+  - '!docs/*'
+  - '!electron.vite.config.{js,ts,mjs,cjs}'
+  - '!electron-builder.yml'
+  - '!playwright.config.ts'
+  - '!{.eslintrc,.prettierrc,tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml,package-lock.json}'
+
+# Bible translations and other read-only payloads ride along unpacked so they can
+# be streamed from disk rather than unpacked out of the asar at runtime.
+extraResources:
+  - from: resources
+    to: resources
+    filter:
+      - '**/*'
+
+asarUnpack:
+  - resources/**
+
+# ---------------------------------------------------------------- macOS
+mac:
+  category: public.app-category.productivity
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+  icon: build/icon.icns
+  darkModeSupport: true
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSMicrophoneUsageDescription: AutoSermon listens to the service so it can transcribe the sermon and detect scripture references.
+    NSCameraUsageDescription: AutoSermon records video of your service when you start the recorder.
+    NSLocalNetworkUsageDescription: AutoSermon serves the audience display and remote control to other devices on your network.
+
+dmg:
+  artifactName: ${productName}-${version}-${arch}.${ext}
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+
+# -------------------------------------------------------------- Windows
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: ${productName}-${version}-${arch}-setup.${ext}
+
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: AutoSermon
+
+# ----------------------------------------------------------------- Linux
+linux:
+  target:
+    - AppImage
+    - deb
+  category: AudioVideo
+  icon: build/icon.png
+  maintainer: AutoSermon
+
+publish:
+  provider: generic
+  url: https://updates.autosermon.app/${channel}

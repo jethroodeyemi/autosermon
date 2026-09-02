@@ -1,0 +1,425 @@
+/**
+ * Account, subscription and quota.
+ *
+ * Sign-in uses the OAuth device-authorization flow: the app shows a short code,
+ * the operator approves it in a browser, and the app polls until a refresh
+ * token comes back. A desktop app must never render someone's password, and a
+ * volunteer at a media desk should not have to type one into a kiosk window.
+ *
+ * Everything here is offline-tolerant. The last confirmed entitlement snapshot
+ * is cached on disk and keeps working without a network; local metering keeps
+ * counting so a spent allowance still holds. What it will not do is fail
+ * closed — if the gateway is unreachable, the operator keeps the plan they had.
+ */
+import { shell, safeStorage } from 'electron'
+import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
+import { join } from 'node:path'
+import {
+  emptyUsage,
+  gate as gateFor,
+  planOf,
+  signedOutAccount,
+  windowElapsed,
+  effectivePlan,
+  type AccountState,
+  type FeatureId,
+  type GateResult,
+  type PlanId,
+  type Usage
+} from '../../shared/entitlements'
+import type { ServiceContext, ServiceModule } from '../context'
+import { log } from '../log'
+
+/** Where the gateway lives. Overridable so a dev build can point at localhost. */
+const GATEWAY =
+  process.env.AUTOSERMON_GATEWAY?.replace(/\/+$/, '') ??
+  (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://autosermon.app')
+
+/** Slow the poll down if the gateway asks us to; never faster than this. */
+const MIN_POLL_MS = 3_000
+/** Entitlements are re-read this often while the app is open. */
+const REFRESH_MS = 15 * 60_000
+
+let ctxRef: ServiceContext | null = null
+let state: AccountState = signedOutAccount()
+/** Long-lived credential. Encrypted at rest; never leaves the main process. */
+let refreshToken: string | null = null
+/** Short-lived bearer, kept in memory only. */
+let access: { token: string; expiresAt: number } | null = null
+let pollTimer: NodeJS.Timeout | null = null
+let refreshTimer: NodeJS.Timeout | null = null
+let signInAbort: AbortController | null = null
+/** Usage accumulated locally since the last successful report. */
+let unreported: { credits: number; minutes: number } = { credits: 0, minutes: 0 }
+
+const stateFile = (): string => join(ctxRef!.paths.root, 'account.json')
+const tokenFile = (): string => join(ctxRef!.paths.root, 'account.token')
+
+/* --------------------------------------------------------------- persistence */
+
+interface Persisted {
+  version: 1
+  account: AccountState
+  unreported: { credits: number; minutes: number }
+}
+
+const save = async (): Promise<void> => {
+  if (!ctxRef) return
+  const body: Persisted = { version: 1, account: state, unreported }
+  const tmp = `${stateFile()}.tmp`
+  try {
+    await writeFile(tmp, JSON.stringify(body, null, 2), 'utf8')
+    await rename(tmp, stateFile())
+  } catch (err) {
+    log.warn('account: could not persist state', err)
+  }
+}
+
+const load = async (): Promise<void> => {
+  try {
+    const raw = await readFile(stateFile(), 'utf8')
+    const parsed = JSON.parse(raw) as Partial<Persisted>
+    if (parsed.account && typeof parsed.account === 'object') {
+      state = { ...signedOutAccount(), ...parsed.account, usage: { ...emptyUsage(), ...parsed.account.usage } }
+    }
+    if (parsed.unreported) {
+      unreported = {
+        credits: Number(parsed.unreported.credits) || 0,
+        minutes: Number(parsed.unreported.minutes) || 0
+      }
+    }
+  } catch {
+    // No file on first run, or an unreadable one: start signed out.
+  }
+  rollWindows()
+}
+
+/**
+ * Tokens go through the OS keychain when it is available. When it is not
+ * (a bare Linux box with no keyring), we keep the operator signed in rather
+ * than refusing to work — the file is in userData, which is already where the
+ * library lives.
+ */
+const saveToken = async (token: string | null): Promise<void> => {
+  refreshToken = token
+  if (!ctxRef) return
+  try {
+    if (!token) {
+      await unlink(tokenFile()).catch(() => undefined)
+      return
+    }
+    const usable = safeStorage.isEncryptionAvailable()
+    const body = usable
+      ? JSON.stringify({ enc: true, v: safeStorage.encryptString(token).toString('base64') })
+      : JSON.stringify({ enc: false, v: token })
+    await writeFile(tokenFile(), body, 'utf8')
+  } catch (err) {
+    log.warn('account: could not persist the sign-in token', err)
+  }
+}
+
+const loadToken = async (): Promise<void> => {
+  try {
+    const raw = JSON.parse(await readFile(tokenFile(), 'utf8')) as { enc?: boolean; v?: string }
+    if (!raw.v) return
+    refreshToken = raw.enc ? safeStorage.decryptString(Buffer.from(raw.v, 'base64')) : raw.v
+  } catch {
+    refreshToken = null
+  }
+}
+
+/* -------------------------------------------------------------- local state */
+
+const publish = (): void => {
+  ctxRef?.emit({ type: 'account:changed', account: state })
+  void save()
+}
+
+/** Zeroes a metered counter once its allowance window has rolled over. */
+const rollWindows = (): void => {
+  const plan = effectivePlan(state)
+  const since = state.usage.since
+  const creditsStale = windowElapsed(plan.limits.creditPeriod, since)
+  const minutesStale = windowElapsed(plan.limits.minutePeriod, since)
+  if (!creditsStale && !minutesStale) return
+  state = {
+    ...state,
+    usage: {
+      ...state.usage,
+      credits: creditsStale ? 0 : state.usage.credits,
+      minutes: minutesStale ? 0 : state.usage.minutes,
+      since: new Date().toISOString()
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ gateway */
+
+interface FetchOpts {
+  method?: string
+  body?: unknown
+  auth?: boolean
+  timeoutMs?: number
+  signal?: AbortSignal
+}
+
+/** One place that knows how to talk to the gateway, so failures read alike. */
+const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 15_000)
+  if (opts.signal) opts.signal.addEventListener('abort', () => controller.abort(), { once: true })
+
+  const headers: Record<string, string> = { accept: 'application/json' }
+  if (opts.body !== undefined) headers['content-type'] = 'application/json'
+  if (opts.auth) {
+    const bearer = await accessToken()
+    if (!bearer) throw new Error('Not signed in.')
+    headers.authorization = `Bearer ${bearer}`
+  }
+
+  try {
+    const res = await fetch(`${GATEWAY}${path}`, {
+      method: opts.method ?? 'GET',
+      headers,
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      signal: controller.signal
+    })
+    const text = await res.text()
+    const parsed: unknown = text ? JSON.parse(text) : {}
+    if (!res.ok) {
+      const message =
+        (parsed as { error?: string; message?: string }).error ??
+        (parsed as { message?: string }).message ??
+        `Request failed (${res.status})`
+      throw Object.assign(new Error(message), { status: res.status })
+    }
+    return parsed as T
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Exchanges the refresh token for a bearer, reusing one until it nearly expires. */
+const accessToken = async (): Promise<string | null> => {
+  if (access && access.expiresAt > Date.now() + 30_000) return access.token
+  if (!refreshToken) return null
+  try {
+    const res = await call<{ accessToken: string; expiresIn: number }>('/api/v1/device/refresh', {
+      method: 'POST',
+      body: { refreshToken }
+    })
+    access = { token: res.accessToken, expiresAt: Date.now() + res.expiresIn * 1000 }
+    return access.token
+  } catch (err) {
+    const status = (err as { status?: number }).status
+    // Only a definitive rejection signs the operator out. A flaky network must
+    // not throw away a working session in the middle of a service.
+    if (status === 401 || status === 403) {
+      log.warn('account: the stored sign-in was rejected; signing out')
+      await hardSignOut('Your session expired. Sign in again to use AutoSermon Cloud.')
+    }
+    return null
+  }
+}
+
+interface MeResponse {
+  email: string
+  plan: PlanId
+  active: boolean
+  usage: Partial<Usage>
+}
+
+/** Pulls the authoritative entitlement snapshot. Never throws at the caller. */
+const syncEntitlements = async (): Promise<AccountState> => {
+  if (!refreshToken) return state
+  try {
+    // Hand over anything metered locally since the last sync so the gateway's
+    // ledger stays in step, then take its numbers as the truth.
+    const body =
+      unreported.credits > 0 || unreported.minutes > 0
+        ? { usedCredits: unreported.credits, usedMinutes: unreported.minutes }
+        : {}
+    const me = await call<MeResponse>('/api/v1/me', { method: 'POST', body, auth: true })
+    unreported = { credits: 0, minutes: 0 }
+    state = {
+      signedIn: true,
+      email: me.email ?? state.email,
+      plan: planOf(me.plan).id,
+      active: Boolean(me.active),
+      usage: { ...emptyUsage(), ...me.usage, since: me.usage?.since ?? new Date().toISOString() },
+      syncedAt: new Date().toISOString()
+    }
+    publish()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    log.warn('account: entitlement sync failed', message)
+    state = { ...state, offlineReason: message }
+    publish()
+  }
+  return state
+}
+
+/* ------------------------------------------------------------ device sign-in */
+
+interface DeviceStart {
+  deviceCode: string
+  userCode: string
+  verificationUrl: string
+  expiresIn: number
+  interval?: number
+}
+
+const stopPolling = (): void => {
+  if (pollTimer) clearTimeout(pollTimer)
+  pollTimer = null
+  signInAbort?.abort()
+  signInAbort = null
+}
+
+const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: string; expiresIn: number }> => {
+  stopPolling()
+  const start = await call<DeviceStart>('/api/v1/device/authorize', {
+    method: 'POST',
+    body: { deviceName: ctx.settings().account.deviceName, deviceId: ctx.settings().account.deviceId }
+  })
+
+  const deadline = Date.now() + start.expiresIn * 1000
+  const interval = Math.max(MIN_POLL_MS, (start.interval ?? 5) * 1000)
+  signInAbort = new AbortController()
+  const abort = signInAbort.signal
+
+  const poll = async (): Promise<void> => {
+    if (abort.aborted) return
+    if (Date.now() > deadline) {
+      ctx.emit({ type: 'account:signInResult', ok: false, message: 'The sign-in code expired. Try again.' })
+      stopPolling()
+      return
+    }
+    try {
+      const res = await call<{ refreshToken: string }>('/api/v1/device/token', {
+        method: 'POST',
+        body: { deviceCode: start.deviceCode },
+        signal: abort
+      })
+      await saveToken(res.refreshToken)
+      access = null
+      await syncEntitlements()
+      ctx.emit({ type: 'account:signInResult', ok: true })
+      ctx.toast('success', `Signed in as ${state.email ?? 'your account'}.`)
+      stopPolling()
+    } catch (err) {
+      if (abort.aborted) return
+      const status = (err as { status?: number }).status
+      // 428 is the flow's "still waiting for the browser" answer.
+      if (status === 428 || status === 404) {
+        pollTimer = setTimeout(() => void poll(), interval)
+        return
+      }
+      const message = err instanceof Error ? err.message : 'Sign-in failed.'
+      ctx.emit({ type: 'account:signInResult', ok: false, message })
+      stopPolling()
+    }
+  }
+
+  pollTimer = setTimeout(() => void poll(), interval)
+  return { url: start.verificationUrl, code: start.userCode, expiresIn: start.expiresIn }
+}
+
+/** Drops every credential locally, whether or not the gateway can be reached. */
+const hardSignOut = async (notice?: string): Promise<AccountState> => {
+  stopPolling()
+  await saveToken(null)
+  access = null
+  unreported = { credits: 0, minutes: 0 }
+  state = signedOutAccount()
+  publish()
+  if (notice) ctxRef?.toast('info', notice)
+  return state
+}
+
+/* ------------------------------------------------------------------ module */
+
+const mod: ServiceModule = {
+  name: 'account',
+
+  async register(ctx) {
+    ctxRef = ctx
+    await load()
+    await loadToken()
+
+    ctx.handle('account:state', async () => {
+      rollWindows()
+      return state
+    })
+
+    ctx.handle('account:signIn', async () => beginSignIn(ctx))
+
+    ctx.handle('account:cancelSignIn', async () => {
+      stopPolling()
+    })
+
+    ctx.handle('account:signOut', async () => {
+      // Best-effort revoke; local sign-out happens regardless.
+      if (refreshToken) {
+        try {
+          await call('/api/v1/device/revoke', { method: 'POST', body: { refreshToken }, timeoutMs: 5_000 })
+        } catch {
+          // The device is signed out here either way; the gateway expires it.
+        }
+      }
+      return hardSignOut()
+    })
+
+    ctx.handle('account:refresh', async () => {
+      rollWindows()
+      return syncEntitlements()
+    })
+
+    ctx.handle('account:openWorkspace', async (page) => {
+      const path = page === 'billing' ? '/workspace/billing' : page === 'download' ? '/workspace/download' : '/workspace'
+      await shell.openExternal(`${GATEWAY}${path}`)
+    })
+
+    ctx.services.account = {
+      state: () => state,
+      gate: (feature: FeatureId, metered?: 'credits' | 'minutes'): GateResult => {
+        rollWindows()
+        return gateFor(state, feature, metered)
+      },
+      meter: (metered, amount) => {
+        if (!Number.isFinite(amount) || amount <= 0) return
+        rollWindows()
+        const usage: Usage = {
+          ...state.usage,
+          credits: state.usage.credits + (metered === 'credits' ? amount : 0),
+          minutes: state.usage.minutes + (metered === 'minutes' ? amount : 0)
+        }
+        state = { ...state, usage }
+        unreported = {
+          credits: unreported.credits + (metered === 'credits' ? amount : 0),
+          minutes: unreported.minutes + (metered === 'minutes' ? amount : 0)
+        }
+        publish()
+      },
+      token: accessToken,
+      gateway: () => GATEWAY
+    }
+  },
+
+  async ready() {
+    if (refreshToken) void syncEntitlements()
+    refreshTimer = setInterval(() => {
+      rollWindows()
+      if (refreshToken) void syncEntitlements()
+    }, REFRESH_MS)
+  },
+
+  async dispose() {
+    stopPolling()
+    if (refreshTimer) clearInterval(refreshTimer)
+    refreshTimer = null
+    await save()
+  }
+}
+
+export default mod

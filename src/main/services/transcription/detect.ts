@@ -1,0 +1,517 @@
+/**
+ * Two-tier verse detection.
+ *
+ * Tier 1 is a zero-latency reference parse of every final line, run against both
+ * the raw text and a spoken-number normalisation of it ("John chapter three
+ * verse sixteen" -> "john 3:16"). Tier 2 is the optional paraphrase pass: a
+ * rolling window of recent lines is split into word chunks and matched
+ * semantically. Tier 2 always runs off the hot path and is abandoned as soon as
+ * a newer line arrives, so it can never delay a direct hit.
+ */
+import { makeId } from '../../../shared/defaults'
+import type { ServiceContext } from '../../context'
+import type { Detection, Verse, VerseRef } from '../../../shared/types'
+
+/* ------------------------------------------------- spoken-number handling */
+
+const ONES: Record<string, number> = {
+  zero: 0,
+  one: 1,
+  two: 2,
+  three: 3,
+  four: 4,
+  five: 5,
+  six: 6,
+  seven: 7,
+  eight: 8,
+  nine: 9,
+  ten: 10,
+  eleven: 11,
+  twelve: 12,
+  thirteen: 13,
+  fourteen: 14,
+  fifteen: 15,
+  sixteen: 16,
+  seventeen: 17,
+  eighteen: 18,
+  nineteen: 19,
+  first: 1,
+  second: 2,
+  third: 3,
+  fourth: 4,
+  fifth: 5,
+  sixth: 6,
+  seventh: 7,
+  eighth: 8,
+  ninth: 9,
+  tenth: 10,
+  eleventh: 11,
+  twelfth: 12,
+  thirteenth: 13,
+  fourteenth: 14,
+  fifteenth: 15,
+  sixteenth: 16,
+  seventeenth: 17,
+  eighteenth: 18,
+  nineteenth: 19
+}
+
+const TENS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fourty: 40, // common ASR spelling
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90,
+  twentieth: 20,
+  thirtieth: 30,
+  fortieth: 40,
+  fiftieth: 50,
+  sixtieth: 60,
+  seventieth: 70,
+  eightieth: 80,
+  ninetieth: 90
+}
+
+/**
+ * Book words that arm number-word conversion. Deliberately excludes book names
+ * that are also everyday English (Acts, Numbers, Job, Mark, James, Song, Kings,
+ * Judges, Ruth, Titus) — spoken digits still reach tier 1 through the raw pass,
+ * and leaving them out keeps "he acts three times" from minting a reference.
+ */
+const BOOK_WORDS = new Set([
+  'genesis',
+  'exodus',
+  'leviticus',
+  'deuteronomy',
+  'joshua',
+  'samuel',
+  'chronicles',
+  'ezra',
+  'nehemiah',
+  'esther',
+  'psalm',
+  'psalms',
+  'proverbs',
+  'ecclesiastes',
+  'solomon',
+  'isaiah',
+  'jeremiah',
+  'lamentations',
+  'ezekiel',
+  'daniel',
+  'hosea',
+  'joel',
+  'amos',
+  'obadiah',
+  'jonah',
+  'micah',
+  'nahum',
+  'habakkuk',
+  'zephaniah',
+  'haggai',
+  'zechariah',
+  'malachi',
+  'matthew',
+  'luke',
+  'john',
+  'romans',
+  'corinthians',
+  'galatians',
+  'ephesians',
+  'philippians',
+  'colossians',
+  'thessalonians',
+  'timothy',
+  'philemon',
+  'hebrews',
+  'peter',
+  'jude',
+  'revelation',
+  'revelations',
+  'gen',
+  'ex',
+  'lev',
+  'deut',
+  'josh',
+  'ps',
+  'prov',
+  'eccl',
+  'isa',
+  'jer',
+  'lam',
+  'ezek',
+  'dan',
+  'matt',
+  'lk',
+  'jn',
+  'rom',
+  'cor',
+  'gal',
+  'eph',
+  'phil',
+  'col',
+  'thess',
+  'tim',
+  'phlm',
+  'heb',
+  'pet',
+  'rev'
+])
+
+const CUE_WORDS = new Set(['chapter', 'chapters', 'verse', 'verses'])
+const JOIN_WORDS = new Set(['and', 'through', 'thru', 'to', 'until'])
+
+interface Token {
+  word: string
+  /** Punctuation that followed the word, e.g. "," or "." */
+  tail: string
+}
+
+const tokenize = (text: string): Token[] => {
+  const out: Token[] = []
+  for (const raw of text.split(/\s+/)) {
+    if (!raw) continue
+    // Hyphenated compounds ("twenty-three") are two number words.
+    for (const piece of raw.split('-').filter(Boolean)) {
+      const match = /^([^\w]*)([\w'’]*)(.*)$/.exec(piece)
+      if (!match) continue
+      const word = match[2] ?? ''
+      const tail = `${match[1] ?? ''}${match[3] ?? ''}`
+      if (word) out.push({ word, tail })
+    }
+  }
+  return out
+}
+
+const BREAKS_CONTEXT = /[.,;:!?]/
+
+/**
+ * Converts spelled numbers to digits, but only inside a scripture context — a
+ * book name, a chapter/verse cue, or a running reference. Sentence punctuation
+ * closes the context so "John, three of us went" is left alone.
+ */
+export const normaliseNumberWords = (text: string): string => {
+  const tokens = tokenize(text)
+  const parts: string[] = []
+  let armed = false
+  let run: number[] = []
+  let runTail = ''
+
+  const flushRun = (): void => {
+    if (!run.length) return
+    // "one hundred nineteen" -> 119, "twenty three" -> 23, "three sixteen" -> 3 16
+    const emitted: number[] = []
+    let current = 0
+    for (const value of run) {
+      if (value === 100) {
+        current = (current || 1) * 100
+        continue
+      }
+      if (current === 0) {
+        current = value
+        continue
+      }
+      // 20 + 3, or 100 + 19; otherwise the numbers are separate (3, then 16).
+      if ((current % 100 === 0 && value < 100) || (current % 10 === 0 && current < 100 && value < 10)) {
+        current += value
+        continue
+      }
+      emitted.push(current)
+      current = value
+    }
+    if (current) emitted.push(current)
+    parts.push(emitted.map((n) => String(n)).join(' ') + runTail)
+    run = []
+    runTail = ''
+  }
+
+  for (const token of tokens) {
+    const lower = token.word.toLowerCase()
+    const numeric = ONES[lower] ?? TENS[lower] ?? (lower === 'hundred' ? 100 : undefined)
+    const isDigits = /^\d+$/.test(lower)
+
+    if (armed && numeric !== undefined) {
+      run.push(numeric)
+      runTail = token.tail
+      if (BREAKS_CONTEXT.test(token.tail)) {
+        flushRun()
+        armed = false
+      }
+      continue
+    }
+
+    flushRun()
+    parts.push(token.word + token.tail)
+
+    if (BOOK_WORDS.has(lower) || CUE_WORDS.has(lower) || isDigits) armed = true
+    else if (armed && JOIN_WORDS.has(lower)) armed = true
+    else armed = false
+
+    if (BREAKS_CONTEXT.test(token.tail) && !CUE_WORDS.has(lower)) armed = false
+  }
+  flushRun()
+  return parts.join(' ')
+}
+
+/** Rewrites spoken reference grammar into the canonical "Book 3:16-18" form. */
+export const canonicaliseRefs = (text: string): string =>
+  text
+    .replace(
+      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      '$1:$2-$3'
+    )
+    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+)?verses?\s+(\d+)/gi, '$1:$2')
+    .replace(/\bchapters?\s+(\d+)/gi, '$1')
+    .replace(/(\d+)\s*,?\s*verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1:$2-$3')
+    .replace(/(\d+)\s*,?\s*verses?\s+(\d+)/gi, '$1:$2')
+    // "John three sixteen" once the numbers are digits.
+    .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
+      BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
+    )
+    .replace(/(\d+:\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1-$2')
+
+export const normaliseForDetection = (text: string): string =>
+  canonicaliseRefs(normaliseNumberWords(text))
+
+/* ------------------------------------------------------------ ref helpers */
+
+export const formatRef = (ref: VerseRef): string => {
+  const chapter = `${ref.book} ${ref.chapter}`
+  if (!ref.verse) return chapter
+  const base = `${chapter}:${ref.verse}`
+  if (ref.endChapter && ref.endChapter !== ref.chapter) {
+    return `${base}-${ref.endChapter}:${ref.endVerse ?? 1}`
+  }
+  if (ref.endVerse && ref.endVerse !== ref.verse) return `${base}-${ref.endVerse}`
+  return base
+}
+
+const dedupeKey = (ref: string): string => ref.toLowerCase().replace(/\s+/g, ' ').trim()
+
+/* ------------------------------------------------------ overlap (strict mode) */
+
+const STOPWORDS = new Set([
+  'the','a','an','and','or','but','if','of','to','in','on','at','for','with','as','is','are','was','were','be','been',
+  'am','it','its','this','that','these','those','he','she','they','we','you','i','him','her','them','us','my','your',
+  'his','their','our','not','no','so','then','there','here','shall','will','would','can','could','may','might','do',
+  'does','did','have','has','had','from','by','all','any','who','whom','which','what','when','where','how','because',
+  'unto','thee','thou','thy','ye','hath','doth','saith','also','into','upon','out','up','down','one','than','said'
+])
+
+const stem = (word: string): string => {
+  const w = word.toLowerCase().replace(/[^a-z']/g, '')
+  if (w.length > 4 && w.endsWith('ing')) return w.slice(0, -3)
+  if (w.length > 4 && w.endsWith('ed')) return w.slice(0, -2)
+  if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1)
+  return w
+}
+
+const contentTokens = (text: string): Set<string> => {
+  const out = new Set<string>()
+  for (const raw of text.split(/\s+/)) {
+    const word = stem(raw)
+    if (word.length > 2 && !STOPWORDS.has(word)) out.add(word)
+  }
+  return out
+}
+
+/** Strict paraphrase mode: the chunk must genuinely share wording with the verse. */
+export const overlapScore = (chunk: string, verseText: string): number => {
+  const a = contentTokens(chunk)
+  const b = contentTokens(verseText)
+  if (a.size === 0 || b.size === 0) return 0
+  let shared = 0
+  for (const token of a) if (b.has(token)) shared++
+  if (shared < 2) return 0
+  return shared / Math.min(a.size, b.size)
+}
+
+/* ----------------------------------------------------------- chunk window */
+
+export const chunkWords = (words: string[], min: number, max: number): string[] => {
+  const floor = Math.max(1, min)
+  if (words.length < floor) return []
+  if (max <= 0 || words.length <= max) return [words.join(' ')]
+  const step = Math.max(1, Math.floor(max / 2))
+  const out: string[] = []
+  for (let i = 0; i < words.length; i += step) {
+    const slice = words.slice(i, i + max)
+    if (slice.length < floor) break
+    out.push(slice.join(' '))
+    if (i + max >= words.length) break
+  }
+  return out
+}
+
+/* -------------------------------------------------------------- detector */
+
+export interface Detector {
+  /** Runs both tiers for a newly finalised transcript line. */
+  onFinalLine: (text: string) => void
+  /** On-demand run over arbitrary text; emits nothing. */
+  detectNow: (text: string) => Promise<Detection[]>
+  /** Clears the rolling window and the dedupe ring (new session). */
+  reset: () => void
+}
+
+const RECENT_LIMIT = 20
+
+export const createDetector = (
+  ctx: ServiceContext,
+  onDetection: (detection: Detection) => void
+): Detector => {
+  const recent: string[] = []
+  let window: string[] = []
+  let generation = 0
+  let queue: Promise<void> = Promise.resolve()
+
+  const seen = (ref: string): boolean => recent.includes(dedupeKey(ref))
+
+  const remember = (ref: string): void => {
+    recent.push(dedupeKey(ref))
+    if (recent.length > RECENT_LIMIT) recent.splice(0, recent.length - RECENT_LIMIT)
+  }
+
+  const translation = (): string => ctx.settings().bible.defaultTranslation || 'KJV'
+
+  const build = (
+    kind: Detection['kind'],
+    ref: string,
+    verses: Verse[],
+    confidence: number,
+    sourceText: string
+  ): Detection => ({
+    id: makeId(),
+    kind,
+    ref,
+    verses,
+    confidence: Math.max(0, Math.min(100, Math.round(confidence))),
+    sourceText,
+    at: Date.now(),
+    starred: false,
+    read: false,
+    wentLive: false
+  })
+
+  /** Tier 1 — synchronous reference parse. Never touches the network. */
+  const tier1 = (text: string): Detection[] => {
+    const bible = ctx.services.bible
+    if (!bible) return []
+    const out: Detection[] = []
+    const local = new Set<string>()
+    const candidates = new Set([text, normaliseForDetection(text)])
+    const t = translation()
+
+    for (const candidate of candidates) {
+      let refs: VerseRef[] = []
+      try {
+        refs = bible.parse(candidate)
+      } catch {
+        continue
+      }
+      for (const ref of refs) {
+        const label = formatRef(ref)
+        const key = dedupeKey(label)
+        if (local.has(key)) continue
+        local.add(key)
+        let verses: Verse[] = []
+        try {
+          verses = bible.verses(t, ref)
+        } catch {
+          verses = []
+        }
+        if (!verses.length) continue
+        out.push(build('direct', label, verses, 100, text))
+      }
+    }
+    return out
+  }
+
+  /** Tier 2 — paraphrase matching over a rolling window of recent lines. */
+  const tier2 = async (lines: string[], sourceText: string): Promise<Detection[]> => {
+    const settings = ctx.settings().bible
+    const para = settings.paraphrase
+    const bible = ctx.services.bible
+    if (!para.enabled || !bible?.semantic) return []
+
+    const words = lines.join(' ').split(/\s+/).filter(Boolean)
+    const chunks = chunkWords(words, para.minChunkWords, para.maxChunkWords)
+    if (!chunks.length) return []
+
+    const t = translation()
+    const out: Detection[] = []
+    const local = new Set<string>()
+
+    for (const chunk of chunks) {
+      let hits
+      try {
+        hits = await bible.semantic(chunk, t, para.threshold, 3)
+      } catch {
+        continue
+      }
+      for (const hit of hits) {
+        const percent = hit.score <= 1 ? hit.score * 100 : hit.score
+        if (percent < para.threshold) continue
+        if (para.strict && overlapScore(chunk, hit.verse.text) < 0.25) continue
+        const label = hit.verse.ref || `${hit.verse.book} ${hit.verse.chapter}:${hit.verse.verse}`
+        const key = dedupeKey(label)
+        if (local.has(key)) continue
+        local.add(key)
+        out.push(build('paraphrase', label, [hit.verse], percent, sourceText))
+      }
+    }
+    return out
+  }
+
+  return {
+    onFinalLine(text: string): void {
+      const line = text.trim()
+      if (!line) return
+
+      for (const detection of tier1(line)) {
+        if (seen(detection.ref)) continue
+        remember(detection.ref)
+        onDetection(detection)
+      }
+
+      const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
+      window.push(line)
+      if (window.length > priors + 1) window = window.slice(-(priors + 1))
+
+      const gen = ++generation
+      const snapshot = [...window]
+      queue = queue
+        .then(async () => {
+          // A newer line has already superseded this window — drop the work.
+          if (gen !== generation) return
+          const found = await tier2(snapshot, line)
+          if (gen !== generation) return
+          for (const detection of found) {
+            if (seen(detection.ref)) continue
+            remember(detection.ref)
+            onDetection(detection)
+          }
+        })
+        .catch(() => undefined)
+    },
+
+    async detectNow(text: string): Promise<Detection[]> {
+      const line = text.trim()
+      if (!line) return []
+      const direct = tier1(line)
+      const taken = new Set(direct.map((d) => dedupeKey(d.ref)))
+      const paraphrase = await tier2([line], line)
+      return [...direct, ...paraphrase.filter((d) => !taken.has(dedupeKey(d.ref)))]
+    },
+
+    reset(): void {
+      recent.length = 0
+      window = []
+      generation++
+    }
+  }
+}

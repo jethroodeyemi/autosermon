@@ -1,0 +1,996 @@
+/* ============================================================
+   Bible screen — detected verses, scripture search, chapter browser.
+   Values lifted from _design/AutoSermon.dc.html (<!-- BIBLE -->).
+   ============================================================ */
+
+.screen {
+  /* Local tokens for the handful of design colours that are not global. */
+  --verse-body: #d4d4d4;
+  --row-hover: #0f0f0f;
+  --live-bg: rgba(70, 167, 88, 0.08);
+  --live-border: rgba(70, 167, 88, 0.45);
+  --pop-ground: #000000;
+
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* =========================================================== detected */
+
+.detPanel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.detHeader {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.detTitle {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detToggles {
+  flex: none;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-bottom: 1px solid var(--border);
+}
+
+.togRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+}
+.togRow:hover {
+  background: var(--row-hover);
+}
+.togLabel {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+/** Inline "60 %" numeric field used beside the Paraphrase toggle. */
+.numField {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  flex: none;
+  cursor: text;
+}
+.numField:focus-within {
+  border-color: var(--border-focus);
+}
+.numField input {
+  width: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: right;
+  outline: 0;
+  padding: 0;
+  -moz-appearance: textfield;
+}
+.numField input::-webkit-outer-spin-button,
+.numField input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.detEmpty {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.detBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.detRow {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 0;
+  border-radius: var(--r);
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.12s, background 0.12s;
+  animation: fadeIn 0.25s ease;
+}
+.detRow:hover {
+  border-color: var(--border-hover);
+  background: var(--surface);
+}
+.detRowOn {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+/** Left rule: green for a direct quote, orange for a paraphrase. */
+.detRule {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px 0 0 2px;
+}
+
+.detHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.detRef {
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+.detConf {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-faint);
+}
+
+.detUnread {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.detTime {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-ghost);
+}
+
+.detLive {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--success);
+  border: 1px solid rgba(70, 167, 88, 0.45);
+  border-radius: var(--r-sm);
+  padding: 0 4px;
+}
+
+.detText {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--verse-body);
+  text-wrap: pretty;
+}
+
+.detSource {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--fg-subtle);
+  text-wrap: pretty;
+}
+
+.detActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.starBtn {
+  border: 0;
+  background: transparent;
+  color: var(--fg-faint);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 0;
+  flex: none;
+}
+.starBtn:hover {
+  color: var(--fg);
+}
+.starOn {
+  color: var(--warning);
+}
+
+.noteType {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--info);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.emptyCopy {
+  margin: 0;
+  max-width: 220px;
+  text-wrap: pretty;
+}
+
+/* ============================================================= centre */
+
+.centre {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tabRow {
+  height: 52px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+
+.transBtn {
+  height: 28px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  transition: background 0.12s, border-color 0.12s;
+}
+.transBtn:hover {
+  background: var(--hover);
+}
+.transBtnOn {
+  background: var(--hover);
+  border-color: var(--border-hover);
+}
+.caret {
+  color: var(--fg-subtle);
+}
+
+/* Starred translations get quick buttons; they yield space first. */
+.quickWrap {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  flex: 0 1 auto;
+}
+
+.quickTrans {
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.quickTrans:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.quickTrans {
+  flex: none;
+}
+
+.checkLabel {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.checkLabel input {
+  accent-color: var(--fg);
+  margin: 0;
+}
+
+.screenError {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 20px 0;
+  padding: 8px 12px;
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  background: rgba(229, 72, 77, 0.06);
+  border-radius: var(--r);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* ------------------------------------------------ translation picker */
+
+.transPop {
+  width: 320px;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.transBadge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  padding: 1px 5px;
+  flex: none;
+}
+
+.transHint {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--fg-subtle);
+  padding: 0 2px;
+}
+.transCount {
+  font-family: var(--font-mono);
+}
+
+.transList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 260px;
+  overflow: auto;
+  margin: 0 -2px;
+  padding: 0 2px;
+}
+
+.transItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--pop-ground);
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  flex: none;
+  transition: border-color 0.12s;
+}
+.transItem:hover {
+  border-color: var(--border-hover);
+}
+.transItemOn {
+  border-color: var(--fg-faint);
+}
+.transPick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.transAbbr {
+  font-family: var(--font-mono);
+  font-weight: 500;
+  min-width: 46px;
+}
+.transName {
+  flex: 1;
+  color: var(--fg-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popInput {
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--pop-ground);
+  color: var(--fg);
+  font-size: 12px;
+  outline: 0;
+  flex: none;
+}
+.popInput:focus {
+  border-color: var(--border-focus);
+}
+
+.popError {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  background: rgba(229, 72, 77, 0.06);
+  border-radius: var(--r);
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.45;
+}
+
+.browseEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 4px 12px;
+}
+
+.popNote {
+  margin: 0;
+  padding: 14px 4px;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg-subtle);
+  text-wrap: pretty;
+}
+
+/* =============================================================== chat */
+
+.chatBody {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.historyHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 22px;
+}
+
+.chatEmpty {
+  flex: 1;
+  min-height: 180px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  text-align: center;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.entry {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.queryRow {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  align-items: center;
+}
+
+.queryPill {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+  font-size: 13px;
+  font-weight: 500;
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  cursor: pointer;
+}
+.queryPill:hover {
+  background: var(--inverted-hover);
+}
+
+.foundLine {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.stateRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  padding: 12px 16px;
+}
+.errorRow {
+  border-color: rgba(229, 72, 77, 0.35);
+  background: rgba(229, 72, 77, 0.06);
+  color: var(--fg-muted);
+}
+.errorTitle {
+  color: var(--danger);
+  font-weight: 500;
+}
+
+.suggestRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+/* ---------------------------------------------------------- composer */
+
+.composer {
+  flex: none;
+  border-top: 1px solid var(--border);
+  padding: 12px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.composerForm {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+
+.composerInput {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  outline: 0;
+  transition: border-color 0.12s;
+}
+.composerInput:focus {
+  border-color: var(--border-focus);
+}
+
+.searchBtn {
+  height: 38px;
+  padding: 0 14px;
+  border-radius: var(--r-lg);
+  font-size: 13px;
+}
+
+.hintRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+  flex-wrap: wrap;
+}
+.hintCode {
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+
+/* Shared "Bible search · Local/Cloud · Threshold" strip. */
+.segMd {
+  border-radius: var(--r-md);
+}
+.threshold {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--fg-subtle);
+  cursor: text;
+  flex: none;
+}
+.threshold:focus-within {
+  border-color: var(--border-focus);
+}
+.threshold input {
+  width: 28px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: right;
+  outline: 0;
+  padding: 0;
+  -moz-appearance: textfield;
+}
+.threshold input::-webkit-outer-spin-button,
+.threshold input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.thresholdPct {
+  font-family: var(--font-mono);
+  color: var(--fg-muted);
+}
+
+/* ========================================================= verse card */
+
+.card {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: transparent;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+  scroll-margin: 16px;
+}
+.card:hover {
+  border-color: var(--border-hover);
+}
+.cardSel {
+  background: var(--surface);
+  border-color: var(--border-hover);
+}
+.cardChapter {
+  padding: 12px 16px;
+  gap: 6px;
+}
+.cardLive {
+  background: var(--live-bg);
+  border-color: var(--live-border);
+}
+
+.cardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cardRef {
+  font-weight: 600;
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.cardNum {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-faint);
+}
+
+.cardText {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--verse-body);
+  text-wrap: pretty;
+}
+
+.hl {
+  background: transparent;
+  color: var(--info);
+  font-weight: 600;
+}
+
+.cardNav {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.navBtn {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s;
+}
+.navBtn:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--border-hover);
+}
+.navBtn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.goliveMd {
+  height: 24px;
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+/* ==================================================== chapter browser */
+
+/** Lets a shared <Empty> fill the remaining height of the centre column. */
+.grow {
+  flex: 1;
+  min-height: 0;
+}
+
+.chapterHead {
+  flex: none;
+  padding: 16px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chapterDesc {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  margin-top: 4px;
+}
+
+.refForm {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+}
+
+.refInput {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  outline: 0;
+  transition: border-color 0.12s;
+}
+.refInput:focus {
+  border-color: var(--border-focus);
+}
+.refInputBad {
+  border-color: rgba(229, 72, 77, 0.55);
+}
+
+.loadBtn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-lg);
+}
+
+.refError {
+  margin: 0;
+  font-size: 11px;
+  color: var(--danger);
+}
+
+.ctrlRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+  position: relative;
+}
+
+.verseList {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  outline: 0;
+}
+.verseList:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--border-focus);
+}
+
+/* ==================================================== browse popover */
+
+.browse {
+  right: 0;
+  top: 34px;
+  width: 640px;
+  height: 380px;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  overflow: hidden;
+}
+
+.browseCol {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--border);
+}
+.browseCol:last-child {
+  border-right: 0;
+}
+
+.browseColHead {
+  padding: 12px 12px 6px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: none;
+}
+
+.browseColBody {
+  overflow: auto;
+  padding: 0 6px 6px;
+  min-height: 0;
+  flex: 1;
+}
+
+.browseSearch {
+  margin: 0 8px 6px;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--pop-ground);
+  color: var(--fg);
+  font-size: 12px;
+  outline: 0;
+  flex: none;
+}
+.browseSearch:focus {
+  border-color: var(--border-focus);
+}
+
+.browseItem {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  scroll-margin: 8px;
+}
+.browseItem:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.browseItemOn {
+  background: var(--hover);
+  color: var(--fg);
+}
+.browseMono {
+  font-family: var(--font-mono);
+}
+.browseChevron {
+  color: var(--fg-faint);
+}
+
+/* ============================================================== rail */
+
+.rail {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}

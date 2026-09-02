@@ -1,0 +1,130 @@
+/* Product tour: four shade panes leave a real hole around the target, so the
+   highlighted control keeps its own colours rather than being tinted. */
+
+.root {
+  position: fixed;
+  inset: 0;
+  z-index: 400;
+}
+
+.shade {
+  position: fixed;
+  background: rgba(0, 0, 0, 0.66);
+  animation: tourFade 0.18s ease;
+}
+
+@keyframes tourFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Outline only — no fill, so the control underneath stays readable. */
+.ring {
+  position: fixed;
+  border: 1px solid var(--inverted);
+  border-radius: var(--r);
+  box-shadow: 0 0 0 3px rgba(237, 237, 237, 0.14);
+  pointer-events: none;
+  transition:
+    top 0.16s ease,
+    left 0.16s ease,
+    width 0.16s ease,
+    height 0.16s ease;
+}
+
+.card {
+  position: fixed;
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-modal);
+  background: var(--surface);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+  animation: tourCard 0.18s ease;
+}
+
+@keyframes tourCard {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+}
+
+.body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg-muted);
+  text-wrap: pretty;
+}
+
+.foot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.skip {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  color: var(--fg-subtle);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.skip:hover {
+  color: var(--fg);
+}
+
+.dots {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.dot,
+.dotOn {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--border-hover);
+}
+
+.dotOn {
+  background: var(--inverted);
+}

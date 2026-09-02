@@ -1,0 +1,899 @@
+/**
+ * Importers for content that did not come from AutoSermon.
+ *
+ * Every parser here is best-effort and total: a malformed file yields warnings
+ * plus whatever could be salvaged, never an exception. `doc:import` dispatches
+ * to `importForeignFile` by extension; the template splitters are also used by
+ * `doc:importText`.
+ */
+import { readFile } from 'node:fs/promises'
+import { basename, extname } from 'node:path'
+import vm from 'node:vm'
+import { unzipSync } from 'fflate'
+import { makeId, textSlide } from '@shared/defaults'
+import type { Schedule, ServiceItem, Session, Slide, TextTemplate } from '@shared/types'
+import { coerceItem, coerceSchedule, coerceSlide, isRecord } from './formats'
+
+export interface TextChunk {
+  text: string
+  title?: string
+  group?: string
+}
+
+export interface ForeignImport {
+  items: ServiceItem[]
+  schedules: Schedule[]
+  warnings: string[]
+}
+
+const empty = (): ForeignImport => ({ items: [], schedules: [], warnings: [] })
+
+const nowPair = (): { createdAt: number; updatedAt: number } => {
+  const now = Date.now()
+  return { createdAt: now, updatedAt: now }
+}
+
+export const makeItem = (
+  name: string,
+  kind: ServiceItem['kind'],
+  slides: Slide[],
+  extra: Partial<ServiceItem> = {}
+): ServiceItem => ({
+  id: makeId(),
+  kind,
+  name: name.trim() || 'Untitled item',
+  color: kind === 'song' ? '#e0407a' : '#8b9cf5',
+  slides,
+  tags: [],
+  themeId: null,
+  arrangement: null,
+  folderId: null,
+  ...nowPair(),
+  ...extra
+})
+
+/* -------------------------------------------------------------- text util */
+
+const normalise = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/ /g, ' ')
+
+export const splitParagraphs = (text: string): string[] =>
+  normalise(text)
+    .split(/\n\s*\n+/)
+    .map((p) => p.replace(/[ \t]+$/gm, '').trim())
+    .filter((p) => p.length > 0)
+
+const splitSentences = (text: string): string[] =>
+  normalise(text)
+    .split(/(?<=[.!?…])\s+(?=[A-Z"'“‘(])/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
+const splitLines = (text: string): string[] =>
+  normalise(text)
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+
+const chunkEvery = (parts: string[], n: number): string[] => {
+  const out: string[] = []
+  for (let i = 0; i < parts.length; i += n) out.push(parts.slice(i, i + n).join('\n'))
+  return out
+}
+
+/* ------------------------------------------------------------ song groups */
+
+const GROUP_PATTERNS: Array<[RegExp, string]> = [
+  [/^pre[\s-]?chorus$|^p$/i, 'Pre-Chorus'],
+  [/^verse\s*(\d+)?$|^v\s*(\d+)?$/i, 'Verse'],
+  [/^chorus\s*(\d+)?$|^c\s*(\d+)?$/i, 'Chorus'],
+  [/^bridge\s*(\d+)?$|^b\s*(\d+)?$/i, 'Bridge'],
+  [/^tag$|^t$/i, 'Tag'],
+  [/^intro$|^i$/i, 'Intro'],
+  [/^ending$|^e$/i, 'Ending'],
+  [/^outro$|^o$/i, 'Outro'],
+  [/^interlude$/i, 'Interlude'],
+  [/^vamp$/i, 'Vamp'],
+  [/^turnaround$/i, 'Turnaround'],
+  [/^refrain$/i, 'Chorus']
+]
+
+/** Map a foreign section label ("V1", "Verse 2:", "c") onto our group names. */
+export const canonicalGroup = (raw: string): string | null => {
+  const label = raw.replace(/^\[|\]$/g, '').replace(/:$/, '').trim()
+  if (!label) return null
+  for (const [re, name] of GROUP_PATTERNS) {
+    const m = re.exec(label)
+    if (!m) continue
+    const n = m[1] ?? m[2]
+    return n ? `${name} ${n}` : name
+  }
+  return null
+}
+
+/* ------------------------------------------------------------ slide build */
+
+export const slidesFromChunks = (chunks: TextChunk[]): Slide[] =>
+  chunks
+    .filter((c) => c.text.trim().length > 0)
+    .map((c) => {
+      const over: Partial<Slide> = {}
+      if (c.title) over.title = c.title
+      if (c.group) over.group = c.group
+      return textSlide(c.text.trim(), over)
+    })
+
+/** The no-template fallback: one slide per blank-line separated block. */
+export const slidesFromText = (text: string): Slide[] => {
+  const paragraphs = splitParagraphs(text)
+  if (paragraphs.length > 0) return slidesFromChunks(paragraphs.map((p) => ({ text: p })))
+  const lines = splitLines(text)
+  return slidesFromChunks(lines.map((l) => ({ text: l })))
+}
+
+/* ---------------------------------------------------- template processing */
+
+const runJavaScriptTemplate = (source: string, text: string): string[] => {
+  const src = source.replace(/^\s*export\s+default\s*/m, '').trim()
+  if (!src) return splitParagraphs(text)
+  const context = vm.createContext({ __text: text })
+  const attempts = [
+    `(() => { const __f = (${src}); return typeof __f === 'function' ? __f(__text) : __f })()`,
+    `(() => { const __f = function (text) { ${src} }; return __f(__text) })()`
+  ]
+  for (const code of attempts) {
+    try {
+      const result: unknown = vm.runInContext(code, context, { timeout: 1500 })
+      if (typeof result === 'string') return splitParagraphs(result)
+      if (Array.isArray(result)) {
+        const strings = result.map((r) => (typeof r === 'string' ? r : isRecord(r) ? String(r.text ?? '') : ''))
+        const kept = strings.filter((s) => s.trim().length > 0)
+        if (kept.length > 0) return kept
+      }
+    } catch {
+      // try the next shape
+    }
+  }
+  return splitParagraphs(text)
+}
+
+const splitByRegex = (text: string, pattern: string): TextChunk[] => {
+  let re: RegExp
+  try {
+    re = new RegExp(pattern, 'gm')
+  } catch {
+    return splitParagraphs(text).map((t) => ({ text: t }))
+  }
+  const src = normalise(text)
+  const marks: Array<{ index: number; label: string; length: number }> = []
+  for (const m of src.matchAll(re)) {
+    if (m.index === undefined) continue
+    marks.push({ index: m.index, label: m[0].trim(), length: m[0].length })
+    if (marks.length > 500) break
+  }
+  if (marks.length === 0) return splitParagraphs(text).map((t) => ({ text: t }))
+
+  const out: TextChunk[] = []
+  const lead = src.slice(0, marks[0].index).trim()
+  if (lead) out.push({ text: lead })
+  marks.forEach((mark, i) => {
+    const end = i + 1 < marks.length ? marks[i + 1].index : src.length
+    const body = src.slice(mark.index + mark.length, end).trim()
+    if (!body) return
+    const group = canonicalGroup(mark.label)
+    for (const part of splitParagraphs(body)) {
+      const chunk: TextChunk = { text: part }
+      if (group) chunk.group = group
+      else chunk.title = mark.label.slice(0, 60)
+      out.push(chunk)
+    }
+  })
+  return out
+}
+
+/** Apply a template's non-AI processing. AI templates are handled by the caller. */
+export const chunksFromTemplate = (text: string, template: TextTemplate): TextChunk[] => {
+  switch (template.processing) {
+    case 'regex':
+      return splitByRegex(text, template.regex)
+    case 'javascript':
+      return runJavaScriptTemplate(template.javascript, text).map((t) => ({ text: t }))
+    case 'ai':
+    case 'simple':
+    default: {
+      switch (template.simpleSplit) {
+        case 'line':
+          return splitLines(text).map((t) => ({ text: t }))
+        case 'sentence':
+          return splitSentences(text).map((t) => ({ text: t }))
+        case 'everyN':
+          return chunkEvery(splitLines(text), Math.max(1, template.everyN)).map((t) => ({ text: t }))
+        case 'paragraph':
+        default:
+          return splitParagraphs(text).map((t) => ({ text: t }))
+      }
+    }
+  }
+}
+
+export const slidesFromTemplate = (text: string, template: TextTemplate): Slide[] =>
+  slidesFromChunks(chunksFromTemplate(text, template))
+
+/* ------------------------------------------------------------- tiny XML */
+
+export interface XmlNode {
+  name: string
+  attrs: Record<string, string>
+  children: XmlNode[]
+  text: string
+}
+
+const decodeEntities = (s: string): string =>
+  s
+    .replace(/&#x([0-9a-f]+);/gi, (_m, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);/g, (_m, d: string) => String.fromCodePoint(Number(d)))
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, '&')
+
+const parseAttrs = (raw: string): Record<string, string> => {
+  const attrs: Record<string, string> = {}
+  for (const m of raw.matchAll(/([\w:.-]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
+    attrs[m[1]] = decodeEntities(m[3] ?? m[4] ?? '')
+  }
+  return attrs
+}
+
+/** Forgiving XML reader — enough for OpenSong, OpenLP and ProPresenter 5/6. */
+export const parseXml = (src: string): XmlNode => {
+  const root: XmlNode = { name: '#root', attrs: {}, children: [], text: '' }
+  const stack: XmlNode[] = [root]
+  const top = (): XmlNode => stack[stack.length - 1]
+  let i = 0
+  let guard = 0
+  while (i < src.length && guard++ < 500_000) {
+    const lt = src.indexOf('<', i)
+    if (lt < 0) {
+      top().text += decodeEntities(src.slice(i))
+      break
+    }
+    if (lt > i) top().text += decodeEntities(src.slice(i, lt))
+    if (src.startsWith('<!--', lt)) {
+      const end = src.indexOf('-->', lt)
+      i = end < 0 ? src.length : end + 3
+      continue
+    }
+    if (src.startsWith('<![CDATA[', lt)) {
+      const end = src.indexOf(']]>', lt)
+      top().text += src.slice(lt + 9, end < 0 ? src.length : end)
+      i = end < 0 ? src.length : end + 3
+      continue
+    }
+    if (src.startsWith('<?', lt) || src.startsWith('<!', lt)) {
+      const end = src.indexOf('>', lt)
+      i = end < 0 ? src.length : end + 1
+      continue
+    }
+    // Find the closing angle bracket, ignoring ones inside quoted attributes.
+    let j = lt + 1
+    let quote = ''
+    while (j < src.length) {
+      const ch = src[j]
+      if (quote) {
+        if (ch === quote) quote = ''
+      } else if (ch === '"' || ch === "'") quote = ch
+      else if (ch === '>') break
+      j += 1
+    }
+    if (j >= src.length) break
+    const raw = src.slice(lt + 1, j)
+    i = j + 1
+    if (raw.startsWith('/')) {
+      const name = raw.slice(1).trim()
+      for (let k = stack.length - 1; k > 0; k -= 1) {
+        if (stack[k].name === name) {
+          stack.length = k
+          break
+        }
+      }
+      continue
+    }
+    const selfClosing = raw.endsWith('/')
+    const body = selfClosing ? raw.slice(0, -1) : raw
+    const space = body.search(/\s/)
+    const name = (space < 0 ? body : body.slice(0, space)).trim()
+    if (!name) continue
+    const node: XmlNode = {
+      name,
+      attrs: space < 0 ? {} : parseAttrs(body.slice(space)),
+      children: [],
+      text: ''
+    }
+    top().children.push(node)
+    if (!selfClosing) stack.push(node)
+  }
+  return root
+}
+
+export const findAll = (node: XmlNode, name: string): XmlNode[] => {
+  const out: XmlNode[] = []
+  const walk = (n: XmlNode): void => {
+    for (const child of n.children) {
+      if (child.name === name) out.push(child)
+      walk(child)
+    }
+  }
+  walk(node)
+  return out
+}
+
+export const findFirst = (node: XmlNode, name: string): XmlNode | null => findAll(node, name)[0] ?? null
+
+export const textOf = (node: XmlNode | null): string => {
+  if (!node) return ''
+  let out = node.text
+  for (const child of node.children) out += textOf(child)
+  return out
+}
+
+/* ------------------------------------------------------------------ RTF */
+
+const RTF_SKIP_GROUPS = /\{\\\*[^{}]*\}/g
+
+/** Reduce an RTF fragment to the words a slide actually shows. */
+export const stripRtf = (rtf: string): string => {
+  let s = rtf
+  for (let i = 0; i < 4; i += 1) s = s.replace(RTF_SKIP_GROUPS, '')
+  s = s.replace(/\\'([0-9a-f]{2})/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+  s = s.replace(/\\u(-?\d+)\s?\??/g, (_m, code: string) => {
+    const n = Number(code)
+    return String.fromCharCode(n < 0 ? n + 65536 : n)
+  })
+  s = s.replace(/\\(par|line|row)\b\s?/g, '\n')
+  s = s.replace(/\\(tab)\b\s?/g, '\t')
+  s = s.replace(/\\[a-z]+-?\d*\s?/gi, '')
+  s = s.replace(/[{}]/g, '')
+  return s
+    .split('\n')
+    .map((l) => l.replace(/\s+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}
+
+const decodeBase64Rtf = (value: string): string => {
+  try {
+    return stripRtf(Buffer.from(value, 'base64').toString('utf8'))
+  } catch {
+    return ''
+  }
+}
+
+/** Pull `{\rtf ... }` blocks straight out of a binary ProPresenter payload. */
+export const extractRtfBlocks = (buf: Uint8Array): string[] => {
+  const text = Buffer.from(buf).toString('latin1')
+  const out: string[] = []
+  let from = 0
+  while (out.length < 500) {
+    const start = text.indexOf('{\\rtf', from)
+    if (start < 0) break
+    let depth = 0
+    let end = -1
+    for (let i = start; i < text.length; i += 1) {
+      const ch = text[i]
+      if (ch === '\\') {
+        i += 1
+        continue
+      }
+      if (ch === '{') depth += 1
+      else if (ch === '}') {
+        depth -= 1
+        if (depth === 0) {
+          end = i
+          break
+        }
+      }
+    }
+    if (end < 0) break
+    const plain = stripRtf(text.slice(start, end + 1))
+    if (plain) out.push(plain)
+    from = end + 1
+  }
+  return out
+}
+
+/* --------------------------------------------------------- ProPresenter */
+
+const proSlidesFromXml = (root: XmlNode): TextChunk[] => {
+  const chunks: TextChunk[] = []
+  const groupings = findAll(root, 'RVSlideGrouping')
+  const containers = groupings.length > 0 ? groupings : [root]
+  for (const container of containers) {
+    const rawName = container.attrs.name ?? container.attrs.Name ?? ''
+    const group = canonicalGroup(rawName)
+    for (const slide of findAll(container, 'RVDisplaySlide')) {
+      const parts: string[] = []
+      for (const el of findAll(slide, 'RVTextElement')) {
+        const rtf = el.attrs.RTFData ?? ''
+        if (rtf) {
+          const plain = decodeBase64Rtf(rtf)
+          if (plain) parts.push(plain)
+          continue
+        }
+        // ProPresenter 5 keeps the payload in a child NSString.
+        for (const ns of findAll(el, 'NSString')) {
+          if (ns.attrs.rvXMLIvarName !== 'RTFData') continue
+          const plain = decodeBase64Rtf(textOf(ns).trim())
+          if (plain) parts.push(plain)
+        }
+      }
+      const text = parts.join('\n').trim()
+      if (!text) continue
+      const chunk: TextChunk = { text }
+      if (group) chunk.group = group
+      else if (rawName) chunk.title = rawName.slice(0, 60)
+      else {
+        const label = slide.attrs.label ?? ''
+        if (label) chunk.title = label.slice(0, 60)
+      }
+      chunks.push(chunk)
+    }
+  }
+  return chunks
+}
+
+const parseProPresenter = (buf: Uint8Array, name: string): ForeignImport => {
+  const result = empty()
+  const head = Buffer.from(buf.subarray(0, 4)).toString('latin1')
+  let chunks: TextChunk[] = []
+
+  if (head.startsWith('PK')) {
+    try {
+      const entries = unzipSync(buf)
+      for (const [entry, data] of Object.entries(entries)) {
+        if (data.byteLength === 0) continue
+        const asText = Buffer.from(data).toString('utf8')
+        if (asText.trimStart().startsWith('<')) {
+          chunks = chunks.concat(proSlidesFromXml(parseXml(asText)))
+        } else if (entry.toLowerCase().endsWith('.rtf')) {
+          const plain = stripRtf(asText)
+          if (plain) chunks.push({ text: plain })
+        }
+      }
+      if (chunks.length === 0) {
+        for (const data of Object.values(entries)) {
+          for (const block of extractRtfBlocks(data)) chunks.push({ text: block })
+        }
+      }
+    } catch {
+      result.warnings.push(`${name}: the ProPresenter bundle could not be unpacked.`)
+    }
+  } else {
+    const asText = Buffer.from(buf).toString('utf8')
+    if (asText.trimStart().startsWith('<')) {
+      chunks = proSlidesFromXml(parseXml(asText))
+    }
+    if (chunks.length === 0) {
+      chunks = extractRtfBlocks(buf).map((text) => ({ text }))
+    }
+  }
+
+  if (chunks.length === 0) {
+    result.warnings.push(
+      `${name}: no slide text could be recovered (ProPresenter 7 files store text in a binary format AutoSermon can only read partially).`
+    )
+    return result
+  }
+  const title = basename(name, extname(name))
+  const hasGroups = chunks.some((c) => c.group)
+  result.items.push(makeItem(title, hasGroups ? 'song' : 'presentation', slidesFromChunks(chunks)))
+  return result
+}
+
+/* --------------------------------------------------- OpenSong / OpenLP */
+
+const sectionsToChunks = (sections: Array<{ label: string; lines: string[] }>): TextChunk[] => {
+  const chunks: TextChunk[] = []
+  for (const section of sections) {
+    const group = canonicalGroup(section.label)
+    const blocks: string[][] = [[]]
+    for (const line of section.lines) {
+      if (line.trim() === '') blocks.push([])
+      else blocks[blocks.length - 1].push(line.trim())
+    }
+    for (const block of blocks) {
+      if (block.length === 0) continue
+      for (let i = 0; i < block.length; i += 4) {
+        const text = block.slice(i, i + 4).join('\n')
+        const chunk: TextChunk = { text }
+        if (group) chunk.group = group
+        else if (section.label) chunk.title = section.label.slice(0, 60)
+        chunks.push(chunk)
+      }
+    }
+  }
+  return chunks
+}
+
+const parseOpenSongLyrics = (lyrics: string): Array<{ label: string; lines: string[] }> => {
+  const sections: Array<{ label: string; lines: string[] }> = []
+  let current: { label: string; lines: string[] } = { label: '', lines: [] }
+  for (const raw of normalise(lyrics).split('\n')) {
+    const line = raw.replace(/\t/g, ' ')
+    const trimmed = line.trim()
+    if (trimmed.startsWith('.') || trimmed.startsWith(';')) continue
+    const marker = /^\[([^\]]+)\]/.exec(trimmed)
+    if (marker) {
+      if (current.lines.length > 0) sections.push(current)
+      current = { label: marker[1], lines: [] }
+      continue
+    }
+    current.lines.push(trimmed.replace(/^\d+\s?/, ''))
+  }
+  if (current.lines.length > 0) sections.push(current)
+  return sections
+}
+
+const parseSongXml = (xml: string, name: string): ForeignImport => {
+  const result = empty()
+  const root = parseXml(xml)
+
+  // OpenLP: <song><properties><titles><title>, <lyrics><verse type="v" label="1">
+  const openLpVerses = findAll(root, 'verse')
+  const lyricsNode = findFirst(root, 'lyrics')
+  if (openLpVerses.length > 0 && lyricsNode) {
+    const title =
+      textOf(findFirst(root, 'title')).trim() || basename(name, extname(name)) || 'Imported song'
+    const author = findAll(root, 'author')
+      .map((a) => textOf(a).trim())
+      .filter(Boolean)
+      .join(', ')
+    const sections = openLpVerses.map((verse) => {
+      const type = verse.attrs.type ?? ''
+      const label = verse.attrs.label ?? ''
+      const linesNode = findFirst(verse, 'lines')
+      const body = textOf(linesNode ?? verse)
+      return { label: `${type}${label}`, lines: normalise(body).split('\n') }
+    })
+    const chunks = sectionsToChunks(sections)
+    if (chunks.length > 0) {
+      const extra: Partial<ServiceItem> = {}
+      if (author) extra.artist = author
+      const ccli = textOf(findFirst(root, 'ccliNo')).trim()
+      if (ccli) extra.ccli = ccli
+      result.items.push(makeItem(title, 'song', slidesFromChunks(chunks), extra))
+      return result
+    }
+  }
+
+  // OpenSong: <song><title/><author/><lyrics>[V1] ...
+  const songNode = findFirst(root, 'song') ?? root
+  const lyrics = textOf(findFirst(songNode, 'lyrics'))
+  if (lyrics.trim()) {
+    const title =
+      textOf(findFirst(songNode, 'title')).trim() || basename(name, extname(name)) || 'Imported song'
+    const author = textOf(findFirst(songNode, 'author')).trim()
+    const copyright = textOf(findFirst(songNode, 'copyright')).trim()
+    const ccli = textOf(findFirst(songNode, 'ccli')).trim()
+    const chunks = sectionsToChunks(parseOpenSongLyrics(lyrics))
+    if (chunks.length > 0) {
+      const extra: Partial<ServiceItem> = {}
+      if (author) extra.artist = author
+      if (copyright) extra.copyright = copyright
+      if (ccli) extra.ccli = ccli
+      result.items.push(makeItem(title, 'song', slidesFromChunks(chunks), extra))
+      return result
+    }
+  }
+
+  // ProPresenter documents also arrive as .xml.
+  const proChunks = proSlidesFromXml(root)
+  if (proChunks.length > 0) {
+    result.items.push(
+      makeItem(basename(name, extname(name)), 'presentation', slidesFromChunks(proChunks))
+    )
+    return result
+  }
+
+  result.warnings.push(`${name}: no song or slide data was found in this XML file.`)
+  return result
+}
+
+/* ------------------------------------------------------------------ JSON */
+
+const parseJsonImport = (text: string, name: string): ForeignImport => {
+  const result = empty()
+  let raw: unknown
+  try {
+    raw = JSON.parse(text) as unknown
+  } catch (err) {
+    result.warnings.push(`${name}: not valid JSON (${(err as Error).message}).`)
+    return result
+  }
+  if (!isRecord(raw)) {
+    result.warnings.push(`${name}: the JSON root must be an object.`)
+    return result
+  }
+
+  // Our own payload shapes first.
+  if (Array.isArray(raw.items)) {
+    for (const entry of raw.items) {
+      const item = coerceItem(entry)
+      if (item && item.slides.length > 0) result.items.push(item)
+    }
+  }
+  const single = coerceItem(raw.item)
+  if (single && single.slides.length > 0) result.items.push(single)
+  const schedule = coerceSchedule(raw.schedule)
+  if (schedule && schedule.sessions.length > 0) result.schedules.push(schedule)
+
+  if (result.items.length === 0 && Array.isArray(raw.slides)) {
+    const slides: Slide[] = []
+    for (const entry of raw.slides) {
+      if (typeof entry === 'string') {
+        slides.push(textSlide(entry))
+        continue
+      }
+      const coerced = coerceSlide(entry)
+      if (coerced && coerced.layers.length > 0) {
+        slides.push(coerced)
+        continue
+      }
+      if (isRecord(entry)) {
+        const body = typeof entry.text === 'string' ? entry.text : ''
+        if (!body) continue
+        const over: Partial<Slide> = {}
+        if (typeof entry.title === 'string') over.title = entry.title
+        if (typeof entry.group === 'string') {
+          over.group = canonicalGroup(entry.group) ?? entry.group
+        }
+        slides.push(textSlide(body, over))
+      }
+    }
+    if (slides.length > 0) {
+      const title = typeof raw.title === 'string' ? raw.title : basename(name, extname(name))
+      const extra: Partial<ServiceItem> = {}
+      if (typeof raw.artist === 'string') extra.artist = raw.artist
+      const kind = slides.some((s) => s.group) ? 'song' : 'presentation'
+      result.items.push(makeItem(title, kind, slides, extra))
+    }
+  }
+
+  if (result.items.length === 0 && result.schedules.length === 0) {
+    result.warnings.push(`${name}: no items or schedule rows were recognised in this JSON file.`)
+  }
+  return result
+}
+
+/* ------------------------------------------------------------------- CSV */
+
+export const parseCsv = (text: string): string[][] => {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  const src = normalise(text)
+  for (let i = 0; i < src.length; i += 1) {
+    const ch = src[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (src[i + 1] === '"') {
+          field += '"'
+          i += 1
+        } else quoted = false
+      } else field += ch
+      continue
+    }
+    if (ch === '"') quoted = true
+    else if (ch === ',' || ch === ';' || ch === '\t') {
+      row.push(field)
+      field = ''
+    } else if (ch === '\n') {
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ''
+    } else field += ch
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field)
+    rows.push(row)
+  }
+  return rows.filter((r) => r.some((c) => c.trim().length > 0))
+}
+
+/** "5", "5 min", "5:00", "00:05:00", "90s" -> seconds. */
+export const parseDuration = (raw: string): number => {
+  const value = raw.trim().toLowerCase()
+  if (!value) return 300
+  if (value.includes(':')) {
+    const parts = value.split(':').map((p) => Number(p.replace(/[^\d.]/g, '')) || 0)
+    if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + Math.round(parts[2])
+    if (parts.length === 2) return parts[0] * 60 + Math.round(parts[1])
+  }
+  const n = Number(value.replace(/[^\d.]/g, ''))
+  if (!Number.isFinite(n) || n <= 0) return 300
+  if (/\bh(our)?s?\b/.test(value)) return Math.round(n * 3600)
+  if (/\bs(ec(ond)?s?)?\b/.test(value)) return Math.round(n)
+  return Math.round(n * 60)
+}
+
+const normaliseStart = (raw: string): string | null => {
+  const m = /^(\d{1,2})[:.](\d{2})\s*(am|pm)?$/i.exec(raw.trim())
+  if (!m) return null
+  let hour = Number(m[1])
+  const min = Number(m[2])
+  const suffix = m[3]?.toLowerCase()
+  if (suffix === 'pm' && hour < 12) hour += 12
+  if (suffix === 'am' && hour === 12) hour = 0
+  if (hour > 23 || min > 59) return null
+  return `${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}`
+}
+
+const parseScheduleCsv = (text: string, name: string): ForeignImport => {
+  const result = empty()
+  const rows = parseCsv(text)
+  if (rows.length === 0) {
+    result.warnings.push(`${name}: the file had no rows.`)
+    return result
+  }
+  const header = rows[0].map((c) => c.trim().toLowerCase())
+  const looksLikeHeader = header.some((c) => /name|title|start|time|duration|length|minister|speaker/.test(c))
+  const indexOf = (...names: string[]): number => {
+    for (const n of names) {
+      const at = header.findIndex((h) => h === n || h.includes(n))
+      if (at >= 0) return at
+    }
+    return -1
+  }
+  const cols = looksLikeHeader
+    ? {
+        name: indexOf('name', 'title', 'item'),
+        start: indexOf('start', 'time'),
+        duration: indexOf('duration', 'length', 'mins', 'minutes'),
+        minister: indexOf('minister', 'speaker', 'leader', 'who')
+      }
+    : { name: 0, start: 1, duration: 2, minister: 3 }
+
+  const sessions: Session[] = []
+  for (const row of rows.slice(looksLikeHeader ? 1 : 0)) {
+    const cell = (i: number): string => (i >= 0 && i < row.length ? row[i].trim() : '')
+    const sessionName = cell(cols.name)
+    if (!sessionName) continue
+    const session: Session = {
+      id: makeId(),
+      name: sessionName,
+      duration: parseDuration(cell(cols.duration)),
+      triggerItemId: null,
+      triggerSlideIndex: null,
+      triggered: false
+    }
+    const start = normaliseStart(cell(cols.start))
+    if (start) session.start = start
+    const minister = cell(cols.minister)
+    if (minister) session.minister = minister
+    sessions.push(session)
+  }
+  if (sessions.length === 0) {
+    result.warnings.push(`${name}: no schedule rows could be read (expected name, start, duration, minister).`)
+    return result
+  }
+  result.schedules.push({
+    id: makeId(),
+    name: basename(name, extname(name)) || 'Imported schedule',
+    sessions,
+    ...nowPair()
+  })
+  return result
+}
+
+/* -------------------------------------------------------- text / markdown */
+
+const parsePlainText = (text: string, name: string, markdown: boolean): ForeignImport => {
+  const result = empty()
+  const title = basename(name, extname(name)) || 'Imported text'
+  const chunks: TextChunk[] = []
+  let pendingTitle: string | undefined
+  let pendingGroup: string | undefined
+
+  for (const block of splitParagraphs(text)) {
+    const lines = block.split('\n')
+    const first = lines[0].trim()
+
+    const heading = markdown ? /^#{1,6}\s+(.*)$/.exec(first) : null
+    const bracket = /^\[([^\]]+)\]$/.exec(first)
+    const labelled = /^([A-Za-z][A-Za-z -]{0,18}\s*\d{0,2})\s*:$/.exec(first)
+    const label = heading?.[1] ?? bracket?.[1] ?? labelled?.[1]
+
+    if (label && lines.length === 1) {
+      const group = canonicalGroup(label)
+      if (group) {
+        pendingGroup = group
+        pendingTitle = undefined
+      } else {
+        pendingTitle = label.trim()
+        pendingGroup = undefined
+      }
+      continue
+    }
+
+    let body = block
+    let chunkTitle = pendingTitle
+    let chunkGroup = pendingGroup
+    if (label && lines.length > 1) {
+      body = lines.slice(1).join('\n').trim()
+      const group = canonicalGroup(label)
+      if (group) chunkGroup = group
+      else chunkTitle = label.trim()
+    }
+    if (markdown) {
+      body = body
+        .replace(/^\s{0,3}[-*+]\s+/gm, '• ')
+        .replace(/\*\*(.+?)\*\*/g, '$1')
+        .replace(/(^|\W)[*_](\S[^*_]*?)[*_](\W|$)/g, '$1$2$3')
+        .replace(/^>\s?/gm, '')
+    }
+    if (!body.trim()) continue
+    const chunk: TextChunk = { text: body }
+    if (chunkTitle) chunk.title = chunkTitle
+    if (chunkGroup) chunk.group = chunkGroup
+    chunks.push(chunk)
+    pendingTitle = undefined
+    pendingGroup = undefined
+  }
+
+  if (chunks.length === 0) {
+    result.warnings.push(`${name}: the file contained no readable text.`)
+    return result
+  }
+  const kind = chunks.some((c) => c.group) ? 'song' : 'presentation'
+  result.items.push(makeItem(title, kind, slidesFromChunks(chunks)))
+  return result
+}
+
+/* -------------------------------------------------------------- dispatch */
+
+/** Read one foreign file. Warnings explain anything that could not be parsed. */
+export const importForeignFile = async (file: string): Promise<ForeignImport> => {
+  const name = basename(file)
+  const ext = extname(file).replace(/^\./, '').toLowerCase()
+  let buf: Buffer
+  try {
+    buf = await readFile(file)
+  } catch (err) {
+    const failed = empty()
+    failed.warnings.push(`${name}: could not be read (${(err as Error).message}).`)
+    return failed
+  }
+  if (buf.byteLength > 80_000_000) {
+    const failed = empty()
+    failed.warnings.push(`${name}: too large to import as text.`)
+    return failed
+  }
+
+  try {
+    switch (ext) {
+      case 'pro':
+      case 'pro4':
+      case 'pro5':
+      case 'pro6':
+        return parseProPresenter(buf, name)
+      case 'xml':
+        return parseSongXml(buf.toString('utf8'), name)
+      case 'json':
+        return parseJsonImport(buf.toString('utf8'), name)
+      case 'csv':
+        return parseScheduleCsv(buf.toString('utf8'), name)
+      case 'md':
+      case 'markdown':
+        return parsePlainText(buf.toString('utf8'), name, true)
+      default:
+        return parsePlainText(buf.toString('utf8'), name, false)
+    }
+  } catch (err) {
+    const failed = empty()
+    failed.warnings.push(`${name}: import failed (${(err as Error).message}).`)
+    return failed
+  }
+}

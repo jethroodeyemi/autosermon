@@ -1,0 +1,243 @@
+/**
+ * AutoSermon main-process entry point.
+ *
+ * Boot order matters: paths, then logging, then settings (every service reads
+ * `ctx.settings()` during `register`), then the service modules in dependency
+ * order, then the IPC router, the window and the menu. Nothing is registered
+ * lazily — by the time the renderer's first invoke lands, every key is live.
+ */
+import { app, BrowserWindow, dialog } from 'electron'
+import { optimizer } from '@electron-toolkit/utils'
+import type { ServiceContext, ServiceModule } from './context'
+import { createContext, installRouter, missingKeys, scopeContext } from './ipc'
+import { flushLog, flushLogSync, initLog, log } from './log'
+import { buildMenu, disposeMenu } from './menu'
+import { resolvePaths } from './paths'
+import {
+  closeProjectionWindow,
+  createMainWindow,
+  getMainWindow,
+  getProjectionWindow,
+  initWindows,
+  registerAssetSchemePrivileges
+} from './windows'
+
+import settingsModule, { initSettings } from './services/settings'
+import appModule from './services/app'
+import accountModule from './services/account'
+import libraryModule from './services/library'
+import mediaModule from './services/media'
+import bibleModule from './services/bible'
+import aiModule from './services/ai'
+import programModule from './services/program'
+import timerModule from './services/timer'
+import transcriptionModule from './services/transcription'
+import recorderModule from './services/recorder'
+import serverModule from './services/server'
+import systemModule from './services/system'
+
+const APP_USER_MODEL_ID = 'com.autosermon.app'
+/** A hung service must never keep the app on screen after a quit request. */
+const DISPOSE_TIMEOUT_MS = 4000
+
+/** Registration order is dependency order: later modules may use earlier ones. */
+const MODULES: ServiceModule[] = [
+  settingsModule,
+  appModule,
+  accountModule,
+  libraryModule,
+  mediaModule,
+  bibleModule,
+  aiModule,
+  programModule,
+  timerModule,
+  transcriptionModule,
+  recorderModule,
+  serverModule,
+  systemModule
+]
+
+let ctx: ServiceContext | null = null
+let shuttingDown = false
+let shutdownComplete = false
+
+function describe(err: unknown): string {
+  return err instanceof Error ? (err.stack ?? err.message) : String(err)
+}
+
+function withTimeout(work: Promise<void>, ms: number, label: string): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = setTimeout(() => {
+      log.warn(`shutdown: ${label} did not finish within ${ms}ms; continuing`)
+      resolve()
+    }, ms)
+    timer.unref?.()
+    work
+      .catch((err) => log.error(`shutdown: ${label} failed`, err))
+      .finally(() => {
+        clearTimeout(timer)
+        resolve()
+      })
+  })
+}
+
+/* ------------------------------------------------------------------ boot */
+
+async function start(): Promise<void> {
+  app.setAppUserModelId(APP_USER_MODEL_ID)
+
+  const paths = resolvePaths()
+  await initLog(paths.logs)
+  log.info(
+    `AutoSermon ${app.getVersion()} starting — ${process.platform}/${process.arch}, ` +
+      `electron ${process.versions.electron}, node ${process.versions.node}`
+  )
+  log.info(`data root: ${paths.root}`)
+
+  // Settings load before the context exists because ctx.settings() must be
+  // answerable from the very first register() call.
+  const store = await initSettings(paths)
+
+  ctx = createContext({
+    paths,
+    settings: () => store.get(),
+    patchSettings: (patch) => store.patch(patch),
+    mainWindow: getMainWindow,
+    projectionWindow: getProjectionWindow,
+    owner: 'core'
+  })
+  const context = ctx
+
+  store.onChange((settings) => context.emit({ type: 'settings:changed', settings }))
+  initWindows({ paths, emit: (event) => context.emit(event) })
+
+  for (const service of MODULES) {
+    try {
+      await service.register(scopeContext(context, service.name))
+    } catch (err) {
+      log.error(`service "${service.name}" failed to register: ${describe(err)}`)
+      context.toast('error', `The ${service.name} service failed to start.`)
+    }
+  }
+
+  installRouter()
+
+  const missing = missingKeys()
+  if (missing.length > 0) {
+    log.warn(`ipc: ${missing.length} API key(s) have no handler — ${missing.join(', ')}`)
+  }
+
+  createMainWindow()
+  buildMenu(context)
+
+  for (const service of MODULES) {
+    if (!service.ready) continue
+    try {
+      await service.ready()
+    } catch (err) {
+      log.error(`service "${service.name}" ready() failed: ${describe(err)}`)
+    }
+  }
+
+  log.info(`startup complete — ${MODULES.length} services, ${missing.length} unimplemented key(s)`)
+}
+
+/* -------------------------------------------------------------- shutdown */
+
+async function shutdown(): Promise<void> {
+  log.info('shutdown: tearing down services')
+  disposeMenu()
+  closeProjectionWindow()
+
+  // Reverse order so dependents release their handles before their providers.
+  for (const service of [...MODULES].reverse()) {
+    if (!service.dispose) continue
+    try {
+      await withTimeout(Promise.resolve(service.dispose()), DISPOSE_TIMEOUT_MS, `${service.name}.dispose`)
+    } catch (err) {
+      log.error(`shutdown: "${service.name}" dispose threw: ${describe(err)}`)
+    }
+  }
+
+  log.info('shutdown: complete')
+  await flushLog()
+}
+
+function onBeforeQuit(event: Electron.Event): void {
+  if (shutdownComplete) return
+  event.preventDefault()
+  if (shuttingDown) return
+  shuttingDown = true
+  void shutdown()
+    .catch((err) => log.error(`shutdown failed: ${describe(err)}`))
+    .finally(() => {
+      shutdownComplete = true
+      app.quit()
+    })
+}
+
+/* --------------------------------------------------------------- process */
+
+function installCrashHandlers(): void {
+  process.on('uncaughtException', (err) => {
+    log.error(`uncaughtException: ${describe(err)}`)
+    flushLogSync()
+    ctx?.toast('error', `Something went wrong: ${err.message}`)
+  })
+
+  process.on('unhandledRejection', (reason) => {
+    log.error(`unhandledRejection: ${describe(reason)}`)
+    flushLogSync()
+    const message = reason instanceof Error ? reason.message : String(reason)
+    ctx?.toast('error', `Something went wrong: ${message}`)
+  })
+}
+
+/* ------------------------------------------------------------------ main */
+
+// Privileged schemes must be declared before the app is ready.
+registerAssetSchemePrivileges()
+
+if (!app.requestSingleInstanceLock()) {
+  // Another copy is already running; hand the activation to it and exit.
+  app.quit()
+} else {
+  installCrashHandlers()
+
+  app.on('second-instance', () => {
+    const win = getMainWindow()
+    if (win) {
+      if (win.isMinimized()) win.restore()
+      win.show()
+      win.focus()
+    } else if (app.isReady()) {
+      createMainWindow()
+    }
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
+  })
+
+  app.on('browser-window-created', (_event, win) => {
+    // F12 opens devtools in dev; CmdOrCtrl+R is ignored in production.
+    optimizer.watchWindowShortcuts(win)
+  })
+
+  app.on('before-quit', onBeforeQuit)
+  app.on('quit', () => flushLogSync())
+
+  app
+    .whenReady()
+    .then(start)
+    .catch((err) => {
+      log.error(`fatal: startup failed: ${describe(err)}`)
+      flushLogSync()
+      dialog.showErrorBox('AutoSermon could not start', describe(err))
+      app.exit(1)
+    })
+}

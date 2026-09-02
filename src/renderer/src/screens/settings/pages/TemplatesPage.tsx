@@ -1,0 +1,209 @@
+/**
+ * Text import templates.
+ *
+ * The list plus its header actions; editing hands off to TemplateEditor, which
+ * replaces the whole page exactly as the design does.
+ */
+import React, { useState } from 'react'
+import type { MenuItemSpec } from '@/components/ui'
+import type { TextTemplate } from '@shared/types'
+import { useStore } from '@/store'
+import { newId } from '@/lib/id'
+import { Button, Card, ConfirmDialog, Empty, Spinner, useMenu, useToast } from '@/components/ui'
+import { PageHead, Stack } from '../SettingsScreen'
+import { TemplateEditor } from './TemplateEditor'
+import c from '../settings.module.css'
+
+export const blankTemplate = (over: Partial<TextTemplate> = {}): TextTemplate => {
+  const now = Date.now()
+  return {
+    id: newId(),
+    name: 'New template',
+    initials: 'Nt',
+    color: '#22c55e',
+    processing: 'simple',
+    simpleSplit: 'paragraph',
+    everyN: 2,
+    regex: '^(Verse|Chorus|Bridge)\\s*\\d*',
+    javascript: '// return an array of slide strings\nexport default (text) => text.split(/\\n\\s*\\n/)',
+    aiPrompt:
+      'Split the text into presentation slides.\n- Use “highlights” for dates, times, place names, proper nouns, scripture references, and numbers — each phrase must appear exactly as in that slide’s body text.\n- Slide count is driven by length: long sources yield more slides; never merge unrelated paragraphs into one slide.',
+    aiProvider: 'cloud',
+    aiModel: '',
+    layouts: [1, 2],
+    scripture: { autoLoad: false, translation: 'KJV', verseNumbers: 'superscript' },
+    createdAt: now,
+    updatedAt: now,
+    ...over
+  }
+}
+
+export const TemplatesPage: React.FC = () => {
+  const templates = useStore((s) => s.templates)
+  const saveTemplate = useStore((s) => s.saveTemplate)
+  const deleteTemplate = useStore((s) => s.deleteTemplate)
+  const refreshLibrary = useStore((s) => s.refreshLibrary)
+  const { push } = useToast()
+  const { menu, openAt } = useMenu()
+
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [checked, setChecked] = useState<string[]>([])
+  const [deleting, setDeleting] = useState<TextTemplate | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const editing = templates.find((t) => t.id === editingId) ?? null
+
+  const create = async (): Promise<void> => {
+    const tpl = blankTemplate()
+    await saveTemplate(tpl)
+    setEditingId(tpl.id)
+  }
+
+  const duplicate = async (t: TextTemplate): Promise<void> => {
+    await saveTemplate(blankTemplate({ ...t, id: newId(), name: `${t.name} copy` }))
+    push('success', `Duplicated “${t.name}”.`)
+  }
+
+  const exportIds = async (ids: string[]): Promise<void> => {
+    if (ids.length === 0) {
+      push('warn', 'Nothing selected to export.')
+      return
+    }
+    try {
+      const res = await window.autosermon['doc:export']('template', ids)
+      if (!res.canceled && res.path) push('success', `Exported ${ids.length} template${ids.length === 1 ? '' : 's'}.`)
+    } catch (err) {
+      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  const importTemplates = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      const res = await window.autosermon['doc:import']()
+      if (res.ok) {
+        await refreshLibrary()
+        push('success', `Imported ${res.created.templates.length} template${res.created.templates.length === 1 ? '' : 's'}.`)
+      } else if (res.error) {
+        push('error', res.error)
+      }
+    } catch (err) {
+      push('error', `Import failed. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (editing) {
+    return <TemplateEditor template={editing} onClose={() => setEditingId(null)} />
+  }
+
+  const rowMenu = (t: TextTemplate): MenuItemSpec[] => [
+    { label: 'Edit template', onSelect: () => setEditingId(t.id) },
+    { label: 'Duplicate', onSelect: () => void duplicate(t) },
+    { label: 'Export', onSelect: () => void exportIds([t.id]) },
+    { sep: true },
+    { label: 'Delete', danger: true, onSelect: () => setDeleting(t) }
+  ]
+
+  return (
+    <>
+      <PageHead
+        id="templates"
+        actions={
+          <>
+            <Button onClick={() => void exportIds(templates.map((t) => t.id))} title="Export all templates">
+              Export all
+            </Button>
+            <Button
+              variant={checked.length ? 'default' : 'subtle'}
+              disabled={checked.length === 0}
+              onClick={() => void exportIds(checked)}
+              title="Export checked templates"
+            >
+              Export selected
+            </Button>
+            <Button onClick={() => void importTemplates()} disabled={busy} title="Import templates">
+              {busy ? <Spinner /> : null}
+              Import
+            </Button>
+            <Button variant="primary" onClick={() => void create()} title="Create a new template">
+              + Add template
+            </Button>
+          </>
+        }
+      />
+      <Stack>
+        <Card
+          title="Templates"
+          desc="A template decides how pasted or imported text becomes slides."
+        >
+          {templates.length === 0 ? (
+            <div style={{ padding: '16px 20px' }}>
+              <Empty dashed>
+                No templates yet. Add one to control how pasted sermon notes are split into slides.
+                <Button variant="primary" size="sm" onClick={() => void create()}>
+                  + Add template
+                </Button>
+              </Empty>
+            </div>
+          ) : (
+            templates.map((t) => (
+              <div
+                key={t.id}
+                className={c.tplRow}
+                title="Right-click for options"
+                onContextMenu={(e) => openAt(e, rowMenu(t))}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked.includes(t.id)}
+                  aria-label={`Select ${t.name}`}
+                  title={`Select ${t.name} for export`}
+                  onChange={(e) =>
+                    setChecked((prev) => (e.target.checked ? [...prev, t.id] : prev.filter((x) => x !== t.id)))
+                  }
+                />
+                <span className={c.tplTile} style={{ background: t.color }} aria-hidden>
+                  {t.glyph || t.initials}
+                </span>
+                <span className={c.tplName}>{t.name}</span>
+                <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t.processing}</span>
+                <Button size="sm" variant="subtle" onClick={() => setEditingId(t.id)} title="Edit template">
+                  Edit
+                </Button>
+                <Button
+                  size="sm"
+                  icon
+                  variant="subtle"
+                  onClick={() => setDeleting(t)}
+                  title={`Delete ${t.name}`}
+                  aria-label={`Delete ${t.name}`}
+                >
+                  ×
+                </Button>
+              </div>
+            ))
+          )}
+        </Card>
+      </Stack>
+
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete template"
+        danger
+        confirmLabel="Delete"
+        message={`“${deleting?.name ?? ''}” will be removed. Slides already created with it are not affected.`}
+        onConfirm={() => {
+          if (deleting) {
+            void deleteTemplate(deleting.id)
+            setChecked((prev) => prev.filter((x) => x !== deleting.id))
+          }
+        }}
+        onClose={() => setDeleting(null)}
+      />
+
+      {menu}
+    </>
+  )
+}

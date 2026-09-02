@@ -1,0 +1,893 @@
+/**
+ * The AutoSermon control set.
+ *
+ * Every screen composes from these. They are deliberately thin — layout stays
+ * in the screens, and these own only the visual language from the design.
+ */
+import React, {
+  createContext,
+  forwardRef,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState
+} from 'react'
+import { createPortal } from 'react-dom'
+import s from './ui.module.css'
+
+export const cx = (...parts: Array<string | false | null | undefined>): string =>
+  parts.filter(Boolean).join(' ')
+
+/* ------------------------------------------------------------- Button */
+
+type ButtonVariant = 'default' | 'primary' | 'ghost' | 'danger' | 'subtle' | 'golive'
+type ControlSize = 'xs' | 'sm' | 'md' | 'lg'
+
+export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  variant?: ButtonVariant
+  size?: ControlSize
+  icon?: boolean
+  block?: boolean
+}
+
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
+  { variant = 'default', size, icon, block, className, type = 'button', ...rest },
+  ref
+) {
+  return (
+    <button
+      ref={ref}
+      type={type}
+      className={cx(
+        s.btn,
+        variant === 'primary' && s.primary,
+        variant === 'ghost' && s.ghost,
+        variant === 'danger' && s.danger,
+        variant === 'subtle' && s.subtle,
+        variant === 'golive' && cx(s.golive, s.btn),
+        size === 'xs' && s.sizeXs,
+        size === 'sm' && s.sizeSm,
+        size === 'md' && s.sizeMd,
+        size === 'lg' && s.sizeLg,
+        icon && s.iconBtn,
+        block && s.block,
+        className
+      )}
+      {...rest}
+    />
+  )
+})
+
+/* -------------------------------------------------------------- Input */
+
+export interface InputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'size'> {
+  size?: 'sm' | 'md' | 'lg'
+  mono?: boolean
+}
+
+export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
+  { size = 'sm', mono, className, ...rest },
+  ref
+) {
+  return (
+    <input
+      ref={ref}
+      className={cx(
+        s.field,
+        size === 'md' && s.fieldMd,
+        size === 'lg' && s.fieldLg,
+        mono && s.fieldMono,
+        className
+      )}
+      {...rest}
+    />
+  )
+})
+
+/** Input with a leading adornment (search icon, label, etc). */
+export const InputGroup: React.FC<
+  React.PropsWithChildren<{ className?: string; style?: React.CSSProperties }>
+> = ({ children, className, style }) => (
+  <div className={cx(s.inputWrap, className)} style={{ height: 28, fontSize: 12, ...style }}>
+    {children}
+  </div>
+)
+
+export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttributes<HTMLTextAreaElement>>(
+  function Textarea({ className, spellCheck = false, ...rest }, ref) {
+    return <textarea ref={ref} spellCheck={spellCheck} className={cx(s.textarea, className)} {...rest} />
+  }
+)
+
+export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
+  size?: 'sm' | 'md'
+  options?: Array<string | { value: string; label: string }>
+}
+
+export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
+  { size = 'sm', options, className, children, ...rest },
+  ref
+) {
+  return (
+    <select ref={ref} className={cx(s.select, size === 'md' && s.selectMd, className)} {...rest}>
+      {options
+        ? options.map((o) => {
+            const value = typeof o === 'string' ? o : o.value
+            const label = typeof o === 'string' ? o : o.label
+            return (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            )
+          })
+        : children}
+    </select>
+  )
+})
+
+/* ------------------------------------------------------------- Toggle */
+
+export interface ToggleProps {
+  checked: boolean
+  onChange: (next: boolean) => void
+  disabled?: boolean
+  title?: string
+  'aria-label'?: string
+}
+
+export const Toggle: React.FC<ToggleProps> = ({ checked, onChange, disabled, title, ...aria }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={checked}
+    aria-label={aria['aria-label'] ?? title}
+    title={title}
+    disabled={disabled}
+    onClick={(e) => {
+      e.stopPropagation()
+      onChange(!checked)
+    }}
+    className={cx(s.toggle, checked && s.toggleOn)}
+  >
+    <span className={cx(s.knob, checked && s.knobOn)} />
+  </button>
+)
+
+/** Full-width label + toggle row, as used in the transcription menu. */
+export const ToggleRow: React.FC<{
+  label: React.ReactNode
+  checked: boolean
+  onChange: (next: boolean) => void
+  title?: string
+  right?: React.ReactNode
+}> = ({ label, checked, onChange, title, right }) => (
+  <button type="button" className={s.toggleRow} title={title} onClick={() => onChange(!checked)}>
+    <Toggle checked={checked} onChange={onChange} title={title} />
+    <span style={{ flex: 1 }}>{label}</span>
+    {right}
+  </button>
+)
+
+/* ---------------------------------------------------------- Segmented */
+
+export interface SegmentedOption<T extends string> {
+  value: T
+  label: React.ReactNode
+  title?: string
+  disabled?: boolean
+}
+
+export function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  size = 'md',
+  fill,
+  className
+}: {
+  value: T
+  options: Array<SegmentedOption<T>>
+  onChange: (next: T) => void
+  size?: 'sm' | 'xs' | 'md'
+  fill?: boolean
+  className?: string
+}): React.ReactElement {
+  return (
+    <div
+      className={cx(s.segmented, size === 'sm' && s.segSm, size === 'xs' && s.segXs, fill && s.segFill, className)}
+      role="tablist"
+    >
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="tab"
+          aria-selected={o.value === value}
+          title={o.title ?? (typeof o.label === 'string' ? o.label : undefined)}
+          disabled={o.disabled}
+          className={cx(s.segItem, o.value === value && s.segOn)}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------- Tabs */
+
+export function Tabs<T extends string>({
+  value,
+  options,
+  onChange,
+  bordered,
+  height,
+  className
+}: {
+  value: T
+  options: Array<{ value: T; label: React.ReactNode; title?: string }>
+  onChange: (next: T) => void
+  bordered?: boolean
+  height?: number
+  className?: string
+}): React.ReactElement {
+  return (
+    <div className={cx(s.tabs, bordered && s.tabsBordered, className)} role="tablist">
+      {options.map((o) => (
+        <button
+          key={o.value}
+          type="button"
+          role="tab"
+          aria-selected={o.value === value}
+          title={o.title}
+          className={cx(s.tab, o.value === value && s.tabOn)}
+          style={height ? { height } : undefined}
+          onClick={() => onChange(o.value)}
+        >
+          {o.label}
+          {o.value === value && <span className={s.tabUnderline} />}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------- Card */
+
+export const Card: React.FC<
+  React.PropsWithChildren<{ title?: React.ReactNode; desc?: React.ReactNode; actions?: React.ReactNode; className?: string }>
+> = ({ title, desc, actions, children, className }) => (
+  <section className={cx(s.card, className)}>
+    {(title || desc || actions) && (
+      <header className={s.cardHeader} style={actions ? { flexDirection: 'row', alignItems: 'center' } : undefined}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 3, flex: 1 }}>
+          {title && <span className={s.cardTitle}>{title}</span>}
+          {desc && <span className={s.cardDesc}>{desc}</span>}
+        </div>
+        {actions}
+      </header>
+    )}
+    {children}
+  </section>
+)
+
+export const CardBody: React.FC<React.PropsWithChildren<{ className?: string; style?: React.CSSProperties }>> = ({
+  children,
+  className,
+  style
+}) => (
+  <div className={cx(s.cardBody, className)} style={style}>
+    {children}
+  </div>
+)
+
+/** A settings row: label + description on the left, control on the right. */
+export const Row: React.FC<{
+  label?: React.ReactNode
+  desc?: React.ReactNode
+  children?: React.ReactNode
+  onClick?: () => void
+  title?: string
+  className?: string
+  style?: React.CSSProperties
+}> = ({ label, desc, children, onClick, title, className, style }) => {
+  const Tag = (onClick ? 'button' : 'div') as 'div'
+  return (
+    <Tag
+      className={cx(s.row, onClick && s.rowButton, className)}
+      title={title}
+      style={style}
+      {...(onClick ? { onClick, type: 'button' as const } : {})}
+    >
+      {(label || desc) && (
+        <span className={s.rowLabel}>
+          {label && <span>{label}</span>}
+          {desc && <span className={s.rowDesc}>{desc}</span>}
+        </span>
+      )}
+      {children}
+    </Tag>
+  )
+}
+
+/* --------------------------------------------------------------- Kbd */
+
+export const Kbd: React.FC<React.PropsWithChildren<{ className?: string }>> = ({ children, className }) => (
+  <kbd className={cx(s.kbd, className)}>{children}</kbd>
+)
+
+export const Badge: React.FC<
+  React.PropsWithChildren<{ color?: string; mono?: boolean; className?: string; title?: string }>
+> = ({ children, color, mono, className, title }) => (
+  <span className={cx(s.badge, mono && s.badgeMono, className)} style={color ? { color } : undefined} title={title}>
+    {children}
+  </span>
+)
+
+export const Dot: React.FC<{ color: string; pulse?: boolean; size?: number }> = ({ color, pulse, size = 6 }) => (
+  <span
+    className={cx(s.dot, pulse && s.dotPulse)}
+    style={{ background: color, width: size, height: size }}
+  />
+)
+
+export const Spinner: React.FC<{ className?: string }> = ({ className }) => (
+  <span className={cx(s.spinner, className)} />
+)
+
+export const Empty: React.FC<React.PropsWithChildren<{ dashed?: boolean; className?: string }>> = ({
+  children,
+  dashed,
+  className
+}) => <div className={cx(s.empty, dashed && s.emptyDashed, className)}>{children}</div>
+
+/* -------------------------------------------------------------- Menu */
+
+export interface MenuItemSpec {
+  /** A separator when true; every other field is ignored. */
+  sep?: boolean
+  label?: React.ReactNode
+  /** Right-aligned shortcut hint. */
+  right?: string
+  /** Colour swatch on the left. */
+  dot?: string
+  danger?: boolean
+  header?: boolean
+  disabled?: boolean
+  checked?: boolean
+  onSelect?: () => void
+  /** Nested submenu, opened on hover. */
+  items?: MenuItemSpec[]
+}
+
+export interface MenuPosition {
+  x: number
+  y: number
+}
+
+/**
+ * Floating menu used for both dropdowns and right-click menus. Positions
+ * itself inside the viewport and closes on outside click / Escape.
+ */
+export const Menu: React.FC<{
+  at: MenuPosition
+  items: MenuItemSpec[]
+  onClose: () => void
+  width?: number
+}> = ({ at, items, onClose, width = 236 }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const [pos, setPos] = useState(at)
+  const [openSub, setOpenSub] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    const x = Math.min(at.x, window.innerWidth - r.width - 8)
+    const y = Math.min(at.y, window.innerHeight - r.height - 8)
+    setPos({ x: Math.max(8, x), y: Math.max(8, y) })
+  }, [at.x, at.y, items.length])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [onClose])
+
+  return createPortal(
+    <div
+      style={{ position: 'fixed', inset: 0, zIndex: 90 }}
+      onClick={onClose}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        onClose()
+      }}
+    >
+      <div
+        ref={ref}
+        className={s.menu}
+        style={{ position: 'absolute', left: pos.x, top: pos.y, width }}
+        onClick={(e) => e.stopPropagation()}
+        role="menu"
+      >
+        {items.map((it, i) =>
+          it.sep ? (
+            <div key={i} className={s.menuSep} />
+          ) : it.header ? (
+            <div key={i} className={s.menuLabel}>
+              {it.label}
+            </div>
+          ) : (
+            <div key={i} style={{ position: 'relative' }} onMouseEnter={() => setOpenSub(it.items ? i : null)}>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={it.disabled}
+                className={cx(s.menuItem, it.danger && s.menuItemDanger, openSub === i && s.menuItemActive)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (it.items) return
+                  it.onSelect?.()
+                  onClose()
+                }}
+              >
+                {it.dot !== undefined ? (
+                  <span className={s.menuDot} style={{ background: it.dot }} />
+                ) : (
+                  <span className={s.menuDot} style={{ background: 'transparent' }} />
+                )}
+                <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.label}</span>
+                {it.checked && <span className={s.menuRight}>✓</span>}
+                <span className={s.menuRight}>{it.items ? '›' : it.right ?? ''}</span>
+              </button>
+              {it.items && openSub === i && (
+                <div
+                  className={s.menu}
+                  style={{
+                    position: 'absolute',
+                    left: '100%',
+                    top: 0,
+                    marginLeft: 4,
+                    width: 230,
+                    maxHeight: 440,
+                    overflow: 'auto',
+                    zIndex: 1
+                  }}
+                >
+                  {it.items.map((sub, j) =>
+                    sub.sep ? (
+                      <div key={j} className={s.menuSep} />
+                    ) : (
+                      <button
+                        key={j}
+                        type="button"
+                        className={cx(s.menuItem, sub.danger && s.menuItemDanger)}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          sub.onSelect?.()
+                          onClose()
+                        }}
+                      >
+                        <span className={s.menuDot} style={{ background: sub.dot ?? 'transparent' }} />
+                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub.label}</span>
+                        {sub.checked && <span className={s.menuRight}>✓</span>}
+                      </button>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+/* --------------------------------------------------- menu controller */
+
+interface MenuState {
+  at: MenuPosition
+  items: MenuItemSpec[]
+  width?: number
+}
+
+/**
+ * Hook giving a screen one imperative menu. `openAt` for context menus,
+ * `openUnder` to anchor a dropdown beneath the button that was clicked.
+ */
+export function useMenu(): {
+  menu: React.ReactNode
+  openAt: (e: React.MouseEvent, items: MenuItemSpec[], width?: number) => void
+  openUnder: (e: React.MouseEvent, items: MenuItemSpec[], width?: number) => void
+  close: () => void
+  isOpen: boolean
+} {
+  const [state, setState] = useState<MenuState | null>(null)
+  const close = useCallback(() => setState(null), [])
+
+  const openAt = useCallback((e: React.MouseEvent, items: MenuItemSpec[], width?: number) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setState({ at: { x: e.clientX, y: e.clientY }, items, width })
+  }, [])
+
+  const openUnder = useCallback((e: React.MouseEvent, items: MenuItemSpec[], width?: number) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    setState({ at: { x: r.left, y: r.bottom + 4 }, items, width })
+  }, [])
+
+  return {
+    menu: state ? <Menu at={state.at} items={state.items} width={state.width} onClose={close} /> : null,
+    openAt,
+    openUnder,
+    close,
+    isOpen: state !== null
+  }
+}
+
+/* ------------------------------------------------------------ Popover */
+
+/** Anchored popover that closes on outside click; used for inline pickers. */
+export const Popover: React.FC<
+  React.PropsWithChildren<{
+    open: boolean
+    onClose: () => void
+    /** Offsets relative to the positioned ancestor. */
+    style?: React.CSSProperties
+    className?: string
+  }>
+> = ({ open, onClose, style, className, children }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') onClose()
+    }
+    // Defer so the click that opened the popover does not immediately close it.
+    const t = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      clearTimeout(t)
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, onClose])
+
+  if (!open) return null
+  return (
+    <div
+      ref={ref}
+      className={cx('fade-in', className)}
+      style={{
+        position: 'absolute',
+        background: 'var(--surface)',
+        border: '1px solid var(--border-strong)',
+        borderRadius: 'var(--r-lg)',
+        boxShadow: 'var(--shadow-menu)',
+        zIndex: 60,
+        ...style
+      }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------- Modal */
+
+export const Modal: React.FC<
+  React.PropsWithChildren<{
+    open: boolean
+    onClose: () => void
+    title?: React.ReactNode
+    sub?: React.ReactNode
+    width?: number
+    align?: 'center' | 'top'
+    footer?: React.ReactNode
+    /** Rendered between the header and the scrolling body. */
+    beforeBody?: React.ReactNode
+    zIndex?: number
+    bodyPadding?: string
+  }>
+> = ({ open, onClose, title, sub, width = 640, align = 'center', footer, beforeBody, children, zIndex, bodyPadding }) => {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [open, onClose])
+
+  if (!open) return null
+  return createPortal(
+    <div
+      className={cx(s.backdrop, align === 'center' ? s.backdropCenter : s.backdropTop)}
+      style={zIndex ? { zIndex } : undefined}
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        className={s.modal}
+        style={{ width }}
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={typeof title === 'string' ? title : undefined}
+      >
+        {(title || sub) && (
+          <div className={s.modalHeader}>
+            <div style={{ flex: 1 }}>
+              {title && <div className={s.modalTitle}>{title}</div>}
+              {sub && <div className={s.modalSub}>{sub}</div>}
+            </div>
+            <Button variant="subtle" size="md" icon onClick={onClose} title="Close">
+              ×
+            </Button>
+          </div>
+        )}
+        {beforeBody}
+        <div className={s.modalBody} style={bodyPadding ? { padding: bodyPadding } : undefined}>
+          {children}
+        </div>
+        {footer && <div className={s.modalFooter}>{footer}</div>}
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+/** Yes/no confirmation built on Modal — used before destructive actions. */
+export const ConfirmDialog: React.FC<{
+  open: boolean
+  title: string
+  message: React.ReactNode
+  confirmLabel?: string
+  danger?: boolean
+  onConfirm: () => void
+  onClose: () => void
+}> = ({ open, title, message, confirmLabel = 'Confirm', danger, onConfirm, onClose }) => (
+  <Modal
+    open={open}
+    onClose={onClose}
+    title={title}
+    width={440}
+    zIndex={95}
+    footer={
+      <>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant={danger ? 'danger' : 'primary'} onClick={() => { onConfirm(); onClose() }}>
+          {confirmLabel}
+        </Button>
+      </>
+    }
+  >
+    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--fg-muted)' }} className="pretty">
+      {message}
+    </p>
+  </Modal>
+)
+
+/** Single-field prompt — rename, new playlist, new folder. */
+export const PromptDialog: React.FC<{
+  open: boolean
+  title: string
+  label?: string
+  defaultValue?: string
+  placeholder?: string
+  confirmLabel?: string
+  onSubmit: (value: string) => void
+  onClose: () => void
+}> = ({ open, title, label, defaultValue = '', placeholder, confirmLabel = 'Save', onSubmit, onClose }) => {
+  const [value, setValue] = useState(defaultValue)
+  useEffect(() => {
+    if (open) setValue(defaultValue)
+  }, [open, defaultValue])
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      width={420}
+      zIndex={95}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={!value.trim()}
+            onClick={() => {
+              onSubmit(value.trim())
+              onClose()
+            }}
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 12, color: 'var(--fg-muted)' }}>
+        {label}
+        <Input
+          size="md"
+          autoFocus
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => setValue(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && value.trim()) {
+              onSubmit(value.trim())
+              onClose()
+            }
+          }}
+        />
+      </label>
+    </Modal>
+  )
+}
+
+/* ------------------------------------------------------------- Toasts */
+
+export interface Toast {
+  id: string
+  level: 'info' | 'success' | 'warn' | 'error'
+  message: string
+}
+
+const ToastCtx = createContext<{ push: (level: Toast['level'], message: string) => void }>({
+  push: () => undefined
+})
+
+export const useToast = (): { push: (level: Toast['level'], message: string) => void } => useContext(ToastCtx)
+
+export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) => {
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const push = useCallback((level: Toast['level'], message: string) => {
+    const id = Math.random().toString(36).slice(2)
+    setToasts((t) => [...t, { id, level, message }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
+  }, [])
+
+  const colorFor = (l: Toast['level']): string =>
+    l === 'error' ? 'var(--danger)' : l === 'warn' ? 'var(--warning)' : l === 'success' ? 'var(--success)' : 'var(--info)'
+
+  return (
+    <ToastCtx.Provider value={{ push }}>
+      {children}
+      <div className={s.toastStack}>
+        {toasts.map((t) => (
+          <div key={t.id} className={s.toast} role="status">
+            <Dot color={colorFor(t.level)} />
+            <span style={{ flex: 1 }} className="pretty">
+              {t.message}
+            </span>
+            <Button
+              variant="ghost"
+              size="xs"
+              icon
+              title="Dismiss"
+              onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}
+            >
+              ×
+            </Button>
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  )
+}
+
+/* --------------------------------------------------------- misc atoms */
+
+export const SearchIcon: React.FC<{ size?: number; color?: string }> = ({ size = 14, color = 'currentColor' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} aria-hidden>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </svg>
+)
+
+export const FolderIcon: React.FC<{ size?: number; color?: string }> = ({ size = 14, color = 'var(--fg-muted)' }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} aria-hidden>
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </svg>
+)
+
+export const ChevronIcon: React.FC<{ size?: number; color?: string; dir?: 'right' | 'down' }> = ({
+  size = 12,
+  color = 'var(--fg-subtle)',
+  dir = 'right'
+}) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke={color}
+    strokeWidth={2.5}
+    aria-hidden
+    style={dir === 'down' ? { transform: 'rotate(90deg)' } : undefined}
+  >
+    <path d="m9 6 6 6-6 6" />
+  </svg>
+)
+
+/** Colour swatch + hex field pair, used across settings and the editors. */
+export const ColorField: React.FC<{
+  value: string
+  onChange: (hex: string) => void
+  title?: string
+  width?: number
+}> = ({ value, onChange, title, width = 110 }) => (
+  <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+    <input
+      type="color"
+      value={value}
+      title={title ?? 'Pick a color'}
+      onChange={(e) => onChange(e.target.value)}
+      style={{
+        width: 28,
+        height: 28,
+        padding: 0,
+        border: '1px solid var(--border-strong)',
+        borderRadius: 'var(--r)',
+        background: 'transparent',
+        cursor: 'pointer'
+      }}
+    />
+    <Input
+      mono
+      value={value}
+      title={title ?? 'Hex color'}
+      onChange={(e) => onChange(e.target.value)}
+      style={{ width, height: 28 }}
+    />
+  </span>
+)
+
+/** Range input with a monospace read-out, as used throughout settings. */
+export const RangeField: React.FC<{
+  value: number
+  min?: number
+  max?: number
+  step?: number
+  unit?: string
+  onChange: (n: number) => void
+  width?: number
+  title?: string
+}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title }) => (
+  <>
+    <input
+      type="range"
+      min={min}
+      max={max}
+      step={step}
+      value={value}
+      title={title}
+      onChange={(e) => onChange(Number(e.target.value))}
+      style={{ width }}
+    />
+    <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)', width: 44, textAlign: 'right' }}>
+      {value}
+      {unit}
+    </span>
+  </>
+)

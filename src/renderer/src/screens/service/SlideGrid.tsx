@@ -1,0 +1,276 @@
+/**
+ * The slide deck: thumbnail grid or compact list, with drag-reordering,
+ * multi-select and the trailing "New slide" tile from the design.
+ *
+ * The grid never owns slide data — it renders the entries the screen hands it
+ * (already filtered) and reports every intent back up, so a filtered view and
+ * the real slide order can never drift apart.
+ */
+import React, { useState } from 'react'
+import type { ServiceItem, Slide } from '@shared/types'
+import { Button, Empty, cx } from '@/components/ui'
+import { SlideCard, slideExcerpt } from './SlideCard'
+import s from './service.module.css'
+
+const DRAG_TYPE = 'application/x-autosermon-slide'
+
+export interface SlideEntry {
+  slide: Slide
+  /** Index inside `item.slides`. */
+  index: number
+}
+
+export interface SlideGridProps {
+  item: ServiceItem
+  entries: SlideEntry[]
+  view: 'grid' | 'list'
+  thumbWidth: number
+  selection: number[]
+  liveIndex: number | null
+  /** True while a filter is active — reordering is disabled to avoid surprises. */
+  filtering: boolean
+  timerSeconds: number
+  timerActive: boolean
+  resolveAsset: (id: string) => string | undefined
+  groupColorOf: (group: string | undefined) => string | undefined
+  onSelect: (index: number, e: React.MouseEvent) => void
+  onGoLive: (index: number) => void
+  onEdit: (index: number) => void
+  onSlideContext: (index: number, e: React.MouseEvent) => void
+  onBackgroundContext: (e: React.MouseEvent) => void
+  onNewSlide: () => void
+  onMove: (from: number, to: number) => void
+  onClearFilter: () => void
+  onAddContent: (e: React.MouseEvent) => void
+}
+
+export const SlideGrid: React.FC<SlideGridProps> = ({
+  item,
+  entries,
+  view,
+  thumbWidth,
+  selection,
+  liveIndex,
+  filtering,
+  timerSeconds,
+  timerActive,
+  resolveAsset,
+  groupColorOf,
+  onSelect,
+  onGoLive,
+  onEdit,
+  onSlideContext,
+  onBackgroundContext,
+  onNewSlide,
+  onMove,
+  onClearFilter,
+  onAddContent
+}) => {
+  const [dragFrom, setDragFrom] = useState<number | null>(null)
+  const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
+
+  const startDrag = (index: number, e: React.DragEvent): void => {
+    if (filtering) {
+      e.preventDefault()
+      return
+    }
+    e.dataTransfer.effectAllowed = 'move'
+    e.dataTransfer.setData(DRAG_TYPE, String(index))
+    setDragFrom(index)
+  }
+
+  const overDrag = (index: number, e: React.DragEvent, axis: 'x' | 'y'): void => {
+    if (dragFrom === null) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'move'
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    const after = axis === 'x' ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2
+    setDropAt((prev) => (prev && prev.index === index && prev.after === after ? prev : { index, after }))
+  }
+
+  const finishDrag = (index: number, e: React.DragEvent): void => {
+    e.preventDefault()
+    const from = dragFrom ?? Number(e.dataTransfer.getData(DRAG_TYPE))
+    setDragFrom(null)
+    setDropAt(null)
+    if (Number.isNaN(from)) return
+    const after = dropAt?.index === index ? dropAt.after : false
+    let to = after ? index + 1 : index
+    if (from < to) to -= 1
+    if (to !== from && to >= 0 && to < item.slides.length) onMove(from, to)
+  }
+
+  const endDrag = (): void => {
+    setDragFrom(null)
+    setDropAt(null)
+  }
+
+  const sideFor = (index: number): 'left' | 'right' | null => {
+    if (dragFrom === null || !dropAt || dropAt.index !== index) return null
+    return dropAt.after ? 'right' : 'left'
+  }
+
+  /* ------------------------------------------------------ empty states */
+
+  if (item.slides.length === 0) {
+    return (
+      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
+        <Empty dashed>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+            <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
+              “{item.name}” has no slides yet. Add a blank slide, import lyrics or text, or drop in media.
+            </p>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button variant="primary" size="md" onClick={onNewSlide} title="Add a blank slide">
+                New slide
+              </Button>
+              <Button size="md" onClick={onAddContent} title="Add content: import, songs, media, Bible verse…">
+                + Add content
+              </Button>
+            </div>
+          </div>
+        </Empty>
+      </div>
+    )
+  }
+
+  if (entries.length === 0) {
+    return (
+      <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+        <Empty dashed>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+            <p style={{ margin: 0 }}>No slides in this item match your filter.</p>
+            <Button size="md" onClick={onClearFilter} title="Clear the slide filter">
+              Clear filter
+            </Button>
+          </div>
+        </Empty>
+      </div>
+    )
+  }
+
+  /* ------------------------------------------------------------- list */
+
+  if (view === 'list') {
+    return (
+      <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+        <div className={s.list}>
+          {entries.map(({ slide, index }) => {
+            const drop = dragFrom !== null && dropAt?.index === index
+            return (
+              <div
+                key={slide.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={selection.includes(index)}
+                title={`Slide ${index + 1} · double-click to go live · right-click for options`}
+                className={cx(
+                  s.listRow,
+                  selection.includes(index) && s.listRowOn,
+                  liveIndex === index && s.listRowLive,
+                  dragFrom === index && s.dragging,
+                  drop && (dropAt?.after ? s.listDropBelow : s.listDropAbove)
+                )}
+                draggable={!filtering}
+                onDragStart={(e) => startDrag(index, e)}
+                onDragOver={(e) => overDrag(index, e, 'y')}
+                onDrop={(e) => finishDrag(index, e)}
+                onDragEnd={endDrag}
+                onClick={(e) => onSelect(index, e)}
+                onDoubleClick={() => onGoLive(index)}
+                onContextMenu={(e) => onSlideContext(index, e)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') onEdit(index)
+                }}
+              >
+                <span className={s.num}>{String(index + 1).padStart(2, '0')}</span>
+                {slide.group ? (
+                  <span className={s.groupChip} style={{ width: 96 }} title="Song section">
+                    <span className={s.groupDot} style={{ background: groupColorOf(slide.group) ?? 'var(--fg-subtle)' }} />
+                    {slide.group}
+                  </span>
+                ) : (
+                  <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
+                )}
+                <span className={s.listText}>{slideExcerpt(slide)}</span>
+                <span className={s.listActions}>
+                  <Button
+                    variant="golive"
+                    title="Send this slide to the program output"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onGoLive(index)
+                    }}
+                  >
+                    Go live
+                  </Button>
+                  <Button
+                    variant="subtle"
+                    size="xs"
+                    title="Open in slide editor"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      onEdit(index)
+                    }}
+                  >
+                    Edit
+                  </Button>
+                </span>
+              </div>
+            )
+          })}
+        </div>
+
+        <div style={{ marginTop: 12 }}>
+          <Button size="md" onClick={onNewSlide} title="Add a blank slide">
+            + New slide
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  /* ------------------------------------------------------------- grid */
+
+  return (
+    <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+      <div className={s.grid}>
+        {entries.map(({ slide, index }) => (
+          <SlideCard
+            key={slide.id}
+            slide={slide}
+            index={index}
+            width={thumbWidth}
+            selected={selection.includes(index)}
+            live={liveIndex === index}
+            groupColor={groupColorOf(slide.group)}
+            draggable={!filtering}
+            dropSide={sideFor(index)}
+            timerSeconds={timerSeconds}
+            timerActive={timerActive}
+            resolveAsset={resolveAsset}
+            onSelect={onSelect}
+            onGoLive={onGoLive}
+            onEdit={onEdit}
+            onContext={onSlideContext}
+            onDragStart={startDrag}
+            onDragOver={(i, e) => overDrag(i, e, 'x')}
+            onDrop={finishDrag}
+            onDragEnd={endDrag}
+          />
+        ))}
+
+        <button
+          type="button"
+          className={s.newTile}
+          style={{ width: thumbWidth }}
+          title="Add a blank slide"
+          onClick={onNewSlide}
+        >
+          <span className={s.newTilePlus}>+</span>
+          New slide
+        </button>
+      </div>
+    </div>
+  )
+}

@@ -1,0 +1,259 @@
+/* ============================================================
+   AutoSermon global stylesheet
+   Tokens mirror src/renderer/src/theme/tokens.ts — keep in sync.
+   ============================================================ */
+
+:root {
+  --bg: #000000;
+  --surface: #0a0a0a;
+  --sunken: #050505;
+  --hover: #1a1a1a;
+  --selected: #111111;
+
+  --border: #1f1f1f;
+  --border-strong: #262626;
+  --border-subtle: #141414;
+  --border-hover: #3a3a3a;
+  --border-focus: #555555;
+
+  --fg: #ededed;
+  --fg-muted: #a1a1a1;
+  --fg-subtle: #666666;
+  --fg-faint: #555555;
+  --fg-ghost: #444444;
+
+  --inverted: #ededed;
+  --inverted-hover: #cccccc;
+  --inverted-fg: #000000;
+
+  --danger: #e5484d;
+  --success: #46a758;
+  --warning: #f0a24b;
+  --info: #8b9cf5;
+  --accent: #7c3aed;
+
+  --font-sans: Geist, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --r-sm: 4px;
+  --r-md: 5px;
+  --r: 6px;
+  --r-lg: 8px;
+  --r-xl: 10px;
+  --r-modal: 12px;
+  --r-pill: 99px;
+
+  --shadow-menu: 0 12px 40px rgba(0, 0, 0, 0.6);
+  --shadow-modal: 0 24px 80px rgba(0, 0, 0, 0.7);
+  --shadow-drawer: -20px 0 60px rgba(0, 0, 0, 0.5);
+  --shadow-canvas: 0 30px 80px rgba(0, 0, 0, 0.6);
+
+  --z-popover: 60;
+  --z-overlay: 70;
+  --z-modal: 80;
+  --z-modal-top: 85;
+  --z-ctx: 90;
+  --z-toast: 100;
+
+  color-scheme: dark;
+}
+
+/* Light theme — same structure, inverted ramp. Opt-in via data-theme. */
+:root[data-theme='light'] {
+  --bg: #ffffff;
+  --surface: #fafafa;
+  --sunken: #f5f5f5;
+  --hover: #f0f0f0;
+  --selected: #ebebeb;
+  --border: #e5e5e5;
+  --border-strong: #d4d4d4;
+  --border-subtle: #ededed;
+  --border-hover: #a3a3a3;
+  --border-focus: #737373;
+  --fg: #171717;
+  --fg-muted: #525252;
+  --fg-subtle: #737373;
+  --fg-faint: #a3a3a3;
+  --fg-ghost: #d4d4d4;
+  --inverted: #171717;
+  --inverted-hover: #404040;
+  --inverted-fg: #ffffff;
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+a {
+  color: var(--fg);
+  text-decoration: none;
+}
+a:hover {
+  color: #fff;
+}
+
+input,
+select,
+button,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  white-space: nowrap;
+  flex: none;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--fg-subtle);
+}
+
+input,
+textarea {
+  user-select: text;
+}
+
+input[type='color']::-webkit-color-swatch-wrapper {
+  padding: 3px;
+}
+input[type='color']::-webkit-color-swatch {
+  border: 0;
+  border-radius: 3px;
+}
+
+input[type='range'] {
+  accent-color: var(--fg);
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--fg);
+  margin: 0;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--border-hover);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: 1px;
+}
+
+@keyframes pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------------------------------------------------------- utilities */
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.label {
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  color: var(--fg-subtle);
+  text-transform: uppercase;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.truncate {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pretty {
+  text-wrap: pretty;
+}
+
+.balance {
+  text-wrap: balance;
+}
+
+.scroll {
+  overflow: auto;
+  min-height: 0;
+}
+
+.fade-in {
+  animation: fadeIn 0.15s ease;
+}
+
+.drag-region {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}

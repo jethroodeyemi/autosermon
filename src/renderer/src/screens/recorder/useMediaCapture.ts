@@ -1,0 +1,626 @@
+/**
+ * Camera / microphone capture for the Recorder screen.
+ *
+ * Owns getUserMedia, the AnalyserNode behind the meters and the MediaRecorder
+ * that streams encoded chunks to the main process:
+ *
+ *   recorder:start(what) -> MediaRecorder(stream) -> ondataavailable
+ *     -> blob.arrayBuffer() -> recorder:writeChunk(what, buf)
+ *     -> on stop: recorder:stop(what)
+ *
+ * Capture state lives in a module-level registry rather than component state so
+ * that leaving the screen mid-take does not kill the recording — and so that a
+ * recording started from the global Shift+R hotkey (which only talks to the
+ * main process) still gets a real encoder attached here. Everything is released
+ * the moment nothing is recording: a camera light left on is a real bug.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react'
+
+export type CaptureKind = 'video' | 'audio'
+export type CaptureStatus = 'off' | 'starting' | 'live' | 'error'
+export type CaptureErrorCode = 'denied' | 'notfound' | 'busy' | 'unsupported' | 'unknown'
+
+export interface CaptureError {
+  code: CaptureErrorCode
+  /** Short headline, matching the design's permission panel. */
+  title: string
+  /** One-line explanation shown under the headline. */
+  detail: string
+  /** Raw platform message, kept for the "why is this happening" surface. */
+  raw: string
+}
+
+export type TransportState = 'idle' | 'recording' | 'paused'
+
+export type CaptureNotice = (level: 'info' | 'success' | 'warn' | 'error', message: string) => void
+
+export interface UseMediaCaptureOptions {
+  kind: CaptureKind
+  /** Open the device. False releases it (unless a recording is running). */
+  active: boolean
+  videoDeviceId?: string
+  audioDeviceId?: string
+  videoBitrate?: number
+  /** Transport state reported by the main process, so remote starts attach here. */
+  desired?: TransportState
+  onNotice?: CaptureNotice
+}
+
+export interface MediaCapture {
+  status: CaptureStatus
+  error: CaptureError | null
+  stream: MediaStream | null
+  recording: boolean
+  paused: boolean
+  /** True when a camera opened but its microphone could not be added. */
+  audioMissing: boolean
+  /** True when the open stream carries an audio track to measure. */
+  hasAudio: boolean
+  /** "WEBM · VP9 · 6.0 Mbps" — the real container the encoder chose. */
+  formatLabel: string
+  start: () => Promise<void>
+  stop: () => Promise<void>
+  togglePause: () => Promise<void>
+  retry: () => Promise<void>
+  /** Instantaneous input level, 0..1. Poll from a rAF loop. */
+  getLevel: () => number
+  /** `count` peak-amplitude buckets, 0..1, for the waveform. */
+  getBars: (count: number) => number[]
+}
+
+/* ------------------------------------------------------- registry */
+
+/**
+ * Byte view the analyser writes into. The ArrayBuffer is allocated explicitly:
+ * `getByteTimeDomainData` will not accept a view over a SharedArrayBuffer, and
+ * the bare `new Uint8Array(n)` overload widens to `ArrayBufferLike`.
+ */
+type ByteBuffer = Uint8Array<ArrayBuffer>
+const makeBuffer = (size: number): ByteBuffer => new Uint8Array(new ArrayBuffer(size))
+
+interface Entry {
+  status: CaptureStatus
+  error: CaptureError | null
+  stream: MediaStream | null
+  ctx: AudioContext | null
+  source: MediaStreamAudioSourceNode | null
+  analyser: AnalyserNode | null
+  buffer: ByteBuffer | null
+  recorder: MediaRecorder | null
+  paused: boolean
+  audioMissing: boolean
+  mimeType: string
+  /** Device signature the current stream was opened with. */
+  key: string
+  /** Guards async opens against a newer one. */
+  gen: number
+  /** Serialises chunk writes so `recorder:stop` lands after the last chunk. */
+  chain: Promise<void>
+  /** Set when the main process already stopped the take. */
+  skipStop: boolean
+  notify: CaptureNotice | null
+}
+
+const blank = (): Entry => ({
+  status: 'off',
+  error: null,
+  stream: null,
+  ctx: null,
+  source: null,
+  analyser: null,
+  buffer: null,
+  recorder: null,
+  paused: false,
+  audioMissing: false,
+  mimeType: '',
+  key: '',
+  gen: 0,
+  chain: Promise.resolve(),
+  skipStop: false,
+  notify: null
+})
+
+const entries: Record<CaptureKind, Entry> = { video: blank(), audio: blank() }
+const listeners: Record<CaptureKind, Set<() => void>> = { video: new Set(), audio: new Set() }
+
+const emit = (kind: CaptureKind): void => {
+  listeners[kind].forEach((fn) => fn())
+}
+
+const notify = (kind: CaptureKind, level: 'info' | 'success' | 'warn' | 'error', message: string): void => {
+  entries[kind].notify?.(level, message)
+}
+
+/* --------------------------------------------------------- errors */
+
+const describeError = (err: unknown, kind: CaptureKind): CaptureError => {
+  const device = kind === 'video' ? 'Camera' : 'Microphone'
+  const name = err instanceof DOMException ? err.name : ''
+  const raw = err instanceof Error ? err.message : String(err)
+  if (name === 'NotAllowedError' || name === 'SecurityError')
+    return {
+      code: 'denied',
+      title: `${device} permission denied`,
+      detail: `Allow ${device.toLowerCase()} access in system settings, then retry.`,
+      raw
+    }
+  if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError')
+    return {
+      code: 'notfound',
+      title: `No ${device.toLowerCase()} found`,
+      detail: `Connect a ${device.toLowerCase()} or pick a different device above, then retry.`,
+      raw
+    }
+  if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError')
+    return {
+      code: 'busy',
+      title: `${device} is in use`,
+      detail: `Another application is holding the ${device.toLowerCase()}. Close it, then retry.`,
+      raw
+    }
+  if (name === 'TypeError' || name === 'NotSupportedError')
+    return {
+      code: 'unsupported',
+      title: 'Capture is not available',
+      detail: 'This build cannot open capture devices. Check Settings → Permissions.',
+      raw
+    }
+  return {
+    code: 'unknown',
+    title: `${device} could not start`,
+    detail: raw || 'The device reported an unknown error.',
+    raw
+  }
+}
+
+/* ---------------------------------------------------- device open */
+
+const releaseAnalyser = (e: Entry): void => {
+  try {
+    e.source?.disconnect()
+    e.analyser?.disconnect()
+    void e.ctx?.close()
+  } catch {
+    /* an already-closed context throws; nothing to do. */
+  }
+  e.source = null
+  e.analyser = null
+  e.buffer = null
+  e.ctx = null
+}
+
+const attachAnalyser = (e: Entry, stream: MediaStream): void => {
+  releaseAnalyser(e)
+  const track = stream.getAudioTracks()[0]
+  if (!track) return
+  try {
+    const ctx = new AudioContext()
+    const source = ctx.createMediaStreamSource(new MediaStream([track]))
+    const analyser = ctx.createAnalyser()
+    analyser.fftSize = 1024
+    analyser.smoothingTimeConstant = 0.75
+    // Deliberately not connected to ctx.destination: that would feed back.
+    source.connect(analyser)
+    e.ctx = ctx
+    e.source = source
+    e.analyser = analyser
+    e.buffer = makeBuffer(analyser.fftSize)
+  } catch {
+    releaseAnalyser(e)
+  }
+}
+
+/** Stops every track and tears the analyser down. Never touches a live take. */
+const releaseCapture = (kind: CaptureKind): void => {
+  const e = entries[kind]
+  if (e.recorder) return
+  e.gen += 1
+  e.stream?.getTracks().forEach((t) => t.stop())
+  releaseAnalyser(e)
+  e.stream = null
+  e.key = ''
+  e.status = 'off'
+  e.error = null
+  e.audioMissing = false
+  emit(kind)
+}
+
+interface OpenParams {
+  key: string
+  videoDeviceId?: string
+  audioDeviceId?: string
+}
+
+const constraint = (id: string | undefined, exact: boolean): MediaTrackConstraints | boolean =>
+  !id || id === 'default' ? true : exact ? { deviceId: { exact: id } } : { deviceId: id }
+
+const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void> => {
+  const e = entries[kind]
+  if (e.recorder) return
+  releaseCapture(kind)
+  const gen = ++e.gen
+  e.status = 'starting'
+  e.error = null
+  e.audioMissing = false
+  emit(kind)
+
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+    e.status = 'error'
+    e.error = describeError(new DOMException('mediaDevices unavailable', 'NotSupportedError'), kind)
+    emit(kind)
+    return
+  }
+
+  const audio = constraint(params.audioDeviceId, true)
+  const video = kind === 'video' ? constraint(params.videoDeviceId, true) : false
+
+  const attempts: MediaStreamConstraints[] =
+    kind === 'video'
+      ? [
+          { video, audio },
+          { video: constraint(params.videoDeviceId, false), audio: true },
+          { video: true, audio: true },
+          { video: true, audio: false }
+        ]
+      : [{ audio }, { audio: constraint(params.audioDeviceId, false) }, { audio: true }]
+
+  let stream: MediaStream | null = null
+  let lastError: unknown = null
+  for (let i = 0; i < attempts.length; i += 1) {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia(attempts[i])
+      if (i > 0 && kind === 'video' && attempts[i].audio === false) e.audioMissing = true
+      break
+    } catch (err) {
+      lastError = err
+      // A denied permission will not be fixed by relaxing constraints.
+      if (err instanceof DOMException && (err.name === 'NotAllowedError' || err.name === 'SecurityError')) break
+    }
+  }
+
+  if (gen !== e.gen) {
+    stream?.getTracks().forEach((t) => t.stop())
+    return
+  }
+
+  if (!stream) {
+    e.status = 'error'
+    e.error = describeError(lastError, kind)
+    e.stream = null
+    emit(kind)
+    return
+  }
+
+  e.stream = stream
+  e.key = params.key
+  e.status = 'live'
+  e.error = null
+  attachAnalyser(e, stream)
+  // A device unplugged mid-service should surface as an error, not a frozen frame.
+  stream.getTracks().forEach((t) => {
+    t.onended = (): void => {
+      if (entries[kind].stream !== stream) return
+      entries[kind].status = 'error'
+      entries[kind].error = describeError(new DOMException('Device disconnected', 'NotFoundError'), kind)
+      emit(kind)
+    }
+  })
+  emit(kind)
+}
+
+/* ------------------------------------------------------ recording */
+
+const MIMES: Record<CaptureKind, string[]> = {
+  video: ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'],
+  audio: ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+}
+
+export const pickMimeType = (kind: CaptureKind): string => {
+  if (typeof MediaRecorder === 'undefined') return ''
+  return MIMES[kind].find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
+}
+
+/** "WEBM · VP9 · 6.0 Mbps" — what the encoder is actually producing. */
+export const formatLabel = (kind: CaptureKind, mimeType: string, bitrate?: number): string => {
+  const mime = mimeType || (kind === 'video' ? 'video/webm' : 'audio/webm')
+  const container = (mime.split(';')[0].split('/')[1] ?? 'webm').toUpperCase()
+  const codecs = /codecs=([^;]+)/.exec(mime)?.[1] ?? ''
+  const primary = (codecs.split(',')[0] || (kind === 'video' ? 'vp8' : 'opus')).toUpperCase()
+  const tail = kind === 'video' ? `${((bitrate ?? 6_000_000) / 1_000_000).toFixed(1)} Mbps` : '48 kHz'
+  return `${container} · ${primary} · ${tail}`
+}
+
+const runChain = (kind: CaptureKind, job: () => Promise<void>, quiet = false): void => {
+  const e = entries[kind]
+  e.chain = e.chain
+    .then(job)
+    .catch((err: unknown) => {
+      if (quiet) return
+      notify(kind, 'error', `The recording could not be written. ${err instanceof Error ? err.message : String(err)}`)
+    })
+}
+
+const startRecording = async (
+  kind: CaptureKind,
+  opts: { viaIpc: boolean; videoBitrate?: number }
+): Promise<void> => {
+  const e = entries[kind]
+  if (e.recorder) return
+  if (!e.stream || e.status !== 'live') {
+    notify(kind, 'error', `The ${kind === 'video' ? 'camera' : 'microphone'} is not running yet.`)
+    return
+  }
+  if (typeof MediaRecorder === 'undefined') {
+    notify(kind, 'error', 'This build has no media encoder available.')
+    return
+  }
+
+  if (opts.viaIpc) {
+    try {
+      await window.autosermon['recorder:start'](kind)
+    } catch (err) {
+      notify(kind, 'error', `Recording could not start. ${err instanceof Error ? err.message : String(err)}`)
+      return
+    }
+  }
+
+  const mimeType = pickMimeType(kind)
+  const config: MediaRecorderOptions = {}
+  if (mimeType) config.mimeType = mimeType
+  if (kind === 'video' && opts.videoBitrate) config.videoBitsPerSecond = opts.videoBitrate
+
+  const source = kind === 'audio' ? new MediaStream(e.stream.getAudioTracks()) : e.stream
+
+  let recorder: MediaRecorder
+  try {
+    recorder = new MediaRecorder(source, config)
+  } catch (err) {
+    notify(kind, 'error', `The encoder rejected this stream. ${err instanceof Error ? err.message : String(err)}`)
+    if (opts.viaIpc) await window.autosermon['recorder:stop'](kind).catch(() => undefined)
+    return
+  }
+
+  e.mimeType = recorder.mimeType || mimeType
+  e.skipStop = false
+
+  recorder.ondataavailable = (ev: BlobEvent): void => {
+    if (!ev.data || ev.data.size === 0) return
+    runChain(kind, async () => {
+      const buffer = await ev.data.arrayBuffer()
+      await window.autosermon['recorder:writeChunk'](kind, buffer)
+    })
+  }
+
+  recorder.onerror = (): void => {
+    notify(kind, 'error', `The ${kind} encoder failed. The take was stopped.`)
+    void stopRecording(kind, true)
+  }
+
+  recorder.onstop = (): void => {
+    const skip = entries[kind].skipStop
+    entries[kind].recorder = null
+    entries[kind].paused = false
+    entries[kind].skipStop = false
+    runChain(
+      kind,
+      async () => {
+        if (!skip) await window.autosermon['recorder:stop'](kind)
+      },
+      skip
+    )
+    emit(kind)
+  }
+
+  e.recorder = recorder
+  e.paused = false
+  // 1s timeslice: the main process gets a steady stream of writable chunks.
+  recorder.start(1000)
+  emit(kind)
+}
+
+const stopRecording = async (kind: CaptureKind, viaIpc: boolean): Promise<void> => {
+  const e = entries[kind]
+  if (!e.recorder) {
+    if (viaIpc) await window.autosermon['recorder:stop'](kind).catch(() => undefined)
+    return
+  }
+  e.skipStop = !viaIpc
+  try {
+    e.recorder.stop()
+  } catch {
+    e.recorder = null
+    emit(kind)
+  }
+}
+
+const pauseRecording = async (kind: CaptureKind, viaIpc: boolean): Promise<void> => {
+  const e = entries[kind]
+  if (!e.recorder) return
+  const resuming = e.recorder.state === 'paused'
+  try {
+    if (resuming) e.recorder.resume()
+    else e.recorder.pause()
+  } catch {
+    return
+  }
+  e.paused = !resuming
+  emit(kind)
+  if (viaIpc) {
+    try {
+      await window.autosermon['recorder:pause'](kind)
+    } catch (err) {
+      notify(kind, 'warn', `The recorder did not acknowledge the pause. ${err instanceof Error ? err.message : ''}`)
+    }
+  }
+}
+
+/* ----------------------------------------------------------- hook */
+
+export function useMediaCapture(options: UseMediaCaptureOptions): MediaCapture {
+  const { kind, active, videoDeviceId, audioDeviceId, videoBitrate, desired = 'idle', onNotice } = options
+  const [, force] = useState(0)
+  const bitrateRef = useRef(videoBitrate)
+  bitrateRef.current = videoBitrate
+
+  entries[kind].notify = onNotice ?? null
+
+  useEffect(() => {
+    const fn = (): void => force((n) => (n + 1) % 1_000_000)
+    const set = listeners[kind]
+    set.add(fn)
+    return () => {
+      set.delete(fn)
+    }
+  }, [kind])
+
+  const key = `${videoDeviceId ?? ''}|${audioDeviceId ?? ''}`
+
+  useEffect(() => {
+    const e = entries[kind]
+    if (!active) {
+      if (!e.recorder && (e.stream || e.status !== 'off')) releaseCapture(kind)
+      return
+    }
+    if (e.recorder) return
+    if (e.status === 'live' && e.key === key) return
+    if (e.status === 'starting') return
+    void openCapture(kind, { key, videoDeviceId, audioDeviceId })
+  }, [kind, active, key, videoDeviceId, audioDeviceId])
+
+  // Release the device when the screen goes away — but never a live take.
+  useEffect(
+    () => () => {
+      if (!entries[kind].recorder) releaseCapture(kind)
+    },
+    [kind]
+  )
+
+  // Follow transport changes that originated elsewhere (hotkey, remote, menu).
+  const statusNow = entries[kind].status
+  const lastDesired = useRef<TransportState>('idle')
+  useEffect(() => {
+    const e = entries[kind]
+    if (desired === lastDesired.current) return
+    if (desired === 'recording' && !e.recorder) {
+      // Wait for the device: this effect re-runs when the status changes.
+      if (e.status !== 'live') return
+      lastDesired.current = desired
+      void startRecording(kind, { viaIpc: false, videoBitrate: bitrateRef.current })
+      return
+    }
+    lastDesired.current = desired
+    if (desired === 'idle' && e.recorder) void stopRecording(kind, false)
+    else if (desired === 'paused' && e.recorder?.state === 'recording') void pauseRecording(kind, false)
+    else if (desired === 'recording' && e.recorder?.state === 'paused') void pauseRecording(kind, false)
+  }, [kind, desired, statusNow])
+
+  const e = entries[kind]
+
+  const start = useCallback(
+    () => startRecording(kind, { viaIpc: true, videoBitrate: bitrateRef.current }),
+    [kind]
+  )
+  const stop = useCallback(() => stopRecording(kind, true), [kind])
+  const togglePause = useCallback(() => pauseRecording(kind, true), [kind])
+  const retry = useCallback(
+    () => openCapture(kind, { key, videoDeviceId, audioDeviceId }),
+    [kind, key, videoDeviceId, audioDeviceId]
+  )
+
+  const getLevel = useCallback((): number => {
+    const cur = entries[kind]
+    if (!cur.analyser || !cur.buffer) return 0
+    cur.analyser.getByteTimeDomainData(cur.buffer)
+    let sum = 0
+    for (let i = 0; i < cur.buffer.length; i += 1) {
+      const v = (cur.buffer[i] - 128) / 128
+      sum += v * v
+    }
+    return Math.min(1, Math.sqrt(sum / cur.buffer.length) * 3.2)
+  }, [kind])
+
+  const getBars = useCallback(
+    (count: number): number[] => {
+      const cur = entries[kind]
+      if (!cur.analyser || !cur.buffer) return new Array<number>(count).fill(0)
+      cur.analyser.getByteTimeDomainData(cur.buffer)
+      const bucket = Math.floor(cur.buffer.length / count) || 1
+      const out = new Array<number>(count).fill(0)
+      for (let b = 0; b < count; b += 1) {
+        let peak = 0
+        for (let i = b * bucket; i < (b + 1) * bucket && i < cur.buffer.length; i += 1) {
+          peak = Math.max(peak, Math.abs(cur.buffer[i] - 128) / 128)
+        }
+        out[b] = Math.min(1, peak * 2.4)
+      }
+      return out
+    },
+    [kind]
+  )
+
+  return {
+    status: e.status,
+    error: e.error,
+    stream: e.stream,
+    recording: e.recorder !== null,
+    paused: e.paused,
+    audioMissing: e.audioMissing,
+    hasAudio: (e.stream?.getAudioTracks().length ?? 0) > 0,
+    formatLabel: formatLabel(kind, e.mimeType || pickMimeType(kind), videoBitrate),
+    start,
+    stop,
+    togglePause,
+    retry,
+    getLevel,
+    getBars
+  }
+}
+
+/* -------------------------------------------------------- devices */
+
+export interface MediaDeviceOption {
+  id: string
+  label: string
+}
+
+export interface MediaDevices {
+  cameras: MediaDeviceOption[]
+  microphones: MediaDeviceOption[]
+  /** Set when the device list itself could not be read. */
+  error: string | null
+  refresh: () => Promise<void>
+}
+
+/** Live device lists straight from the browser, refreshed on devicechange. */
+export function useMediaDevices(): MediaDevices {
+  const [cameras, setCameras] = useState<MediaDeviceOption[]>([])
+  const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([])
+  const [error, setError] = useState<string | null>(null)
+
+  const refresh = useCallback(async (): Promise<void> => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
+      setError('This build cannot enumerate capture devices.')
+      return
+    }
+    try {
+      const all = await navigator.mediaDevices.enumerateDevices()
+      const map = (list: MediaDeviceInfo[], noun: string): MediaDeviceOption[] =>
+        list.map((d, i) => ({ id: d.deviceId || 'default', label: d.label || `${noun} ${i + 1}` }))
+      setCameras(map(all.filter((d) => d.kind === 'videoinput'), 'Camera'))
+      setMicrophones(map(all.filter((d) => d.kind === 'audioinput'), 'Microphone'))
+      setError(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices) return
+    const onChange = (): void => void refresh()
+    navigator.mediaDevices.addEventListener('devicechange', onChange)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', onChange)
+  }, [refresh])
+
+  return { cameras, microphones, error, refresh }
+}
