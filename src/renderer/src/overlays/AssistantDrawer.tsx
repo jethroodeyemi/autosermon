@@ -8,6 +8,7 @@
  * the operator can see what the assistant actually did to their service.
  */
 import React, { useEffect, useRef, useState } from 'react'
+import { useEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -34,6 +35,7 @@ export const AssistantDrawer: React.FC = () => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const sendAssistant = useStore((st) => st.sendAssistant)
+  const assistantGate = useEntitlement('assistant', 'credits')
   const clearAssistant = useStore((st) => st.clearAssistant)
   const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
@@ -117,6 +119,9 @@ export const AssistantDrawer: React.FC = () => {
   const send = (text: string): void => {
     const value = text.trim()
     if (!value || busy) return
+    // Only our hosted tier is gated. A church on its own key pays its own
+    // bill, and `gate` returns allowed for it.
+    if (!assistantGate.allowed) return
     setDraft('')
     void sendAssistant(value)
   }
@@ -155,7 +160,8 @@ export const AssistantDrawer: React.FC = () => {
 
   const configured = providers.some((p) => p.configured)
   const turnedOff = assistantEnabled === false
-  const showBanner = turnedOff || (probed && !configured)
+  const locked = !assistantGate.allowed
+  const showBanner = turnedOff || locked || (probed && !configured)
 
   if (!open) return null
 
@@ -287,11 +293,23 @@ export const AssistantDrawer: React.FC = () => {
           <span className={s.bannerBody}>
             {turnedOff
               ? 'The assistant is switched off in settings, so it cannot act on your service yet.'
-              : 'No AI provider is configured, so the assistant can only answer with what it already knows.'}
+              : locked
+                ? assistantGate.message
+                : 'No AI provider is configured, so the assistant can only answer with what it already knows.'}
             <span>
-              <Button size="md" title="Open the AI providers settings page" onClick={openAiSettings}>
-                Set up AI providers
-              </Button>
+              {locked ? (
+                <Button
+                  size="md"
+                  title="Open the workspace to change plan"
+                  onClick={() => void window.autosermon['account:openWorkspace']('billing')}
+                >
+                  {assistantGate.needs ? `Upgrade to ${assistantGate.needs.name}` : 'See plans'}
+                </Button>
+              ) : (
+                <Button size="md" title="Open the AI providers settings page" onClick={openAiSettings}>
+                  Set up AI providers
+                </Button>
+              )}
             </span>
           </span>
         </div>
@@ -309,9 +327,9 @@ export const AssistantDrawer: React.FC = () => {
           rows={1}
           className={s.input}
           value={draft}
-          placeholder="Ask anything…"
+          placeholder={locked ? 'Included with a paid plan' : 'Ask anything…'}
           aria-label="Message the assistant"
-          disabled={busy}
+          disabled={busy || locked}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -323,8 +341,8 @@ export const AssistantDrawer: React.FC = () => {
         <Button
           type="submit"
           variant="primary"
-          title={busy ? 'Waiting for the assistant…' : 'Send (Enter)'}
-          disabled={busy || draft.trim().length === 0}
+          title={locked ? assistantGate.message : busy ? 'Waiting for the assistant…' : 'Send (Enter)'}
+          disabled={busy || locked || draft.trim().length === 0}
           style={{ height: 36 }}
         >
           {busy ? <Spinner /> : 'Send'}

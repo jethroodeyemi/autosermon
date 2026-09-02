@@ -9,6 +9,8 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
+import { useEntitlement } from '@/hooks/useEntitlement'
+import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
@@ -27,6 +29,7 @@ export const QuickImportModal: React.FC = () => {
   const open = useStore((st) => st.quickImportOpen)
   const setOverlay = useStore((st) => st.setOverlay)
   const templates = useStore((st) => st.templates)
+  const slideBuilder = useEntitlement('aiSlideBuilder', 'credits')
   const items = useStore((st) => st.items)
   const activeItemId = useStore((st) => st.activeItemId)
   const { push } = useToast()
@@ -94,6 +97,13 @@ export const QuickImportModal: React.FC = () => {
   const runAiPreview = useCallback(async () => {
     const body = text.trim()
     if (!body) return
+    // The toolbar badge is only a hint; this is the check that actually holds.
+    // Splitting templates still work, so a Free operator keeps a usable import.
+    if (!slideBuilder.allowed) {
+      setSlides([])
+      setError(slideBuilder.message)
+      return
+    }
     const id = ++requestRef.current
     setPreviewBusy(true)
     setError(null)
@@ -108,7 +118,7 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       if (requestRef.current === id) setPreviewBusy(false)
     }
-  }, [text, templateId])
+  }, [text, templateId, slideBuilder])
 
   const readFile = useCallback(async (file: File) => {
     try {
@@ -268,7 +278,9 @@ export const QuickImportModal: React.FC = () => {
           </div>
         )}
 
-        {isAi && (
+        {isAi && !slideBuilder.allowed && <LockNote gate={slideBuilder} />}
+
+        {isAi && slideBuilder.allowed && (
           <div className={s.noteBox}>
             <div className={s.rowBetween}>
               <span>

@@ -6,6 +6,8 @@
  */
 import React, { useState } from 'react'
 import type { DisplayInfo } from '@shared/types'
+import { useEntitlement } from '@/hooks/useEntitlement'
+import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Empty, useToast } from '@/components/ui'
 import {
@@ -153,11 +155,16 @@ const WebTab: React.FC = () => {
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
 
+  const webGate = useEntitlement('webOutput')
   if (!settings) return <PageBusy />
   const web = settings.display.web
   const url = server.displayUrl ?? (server.addresses[0] ? `http://${server.addresses[0]}:${server.port}/display` : null)
 
   const toggle = async (enabled: boolean): Promise<void> => {
+    if (enabled && !webGate.allowed) {
+      push('info', webGate.message)
+      return
+    }
     setBusy(true)
     try {
       await patchSettings({ display: { web: { enabled } } })
@@ -182,12 +189,14 @@ const WebTab: React.FC = () => {
   return (
     <Stack>
       <Card title="Web display">
+        {!webGate.allowed && <LockNote gate={webGate} />}
         <SwitchRow
           label="Web display"
           desc="Anyone on your network can open this URL to see the audience screen"
           checked={web.enabled}
-          disabled={busy}
+          disabled={busy || !webGate.allowed}
           onChange={(next) => void toggle(next)}
+          title={webGate.allowed ? undefined : webGate.message}
         />
         <StatusRow
           label="Local server"

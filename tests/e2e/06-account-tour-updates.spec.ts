@@ -201,3 +201,91 @@ test.describe('update banner', () => {
     await setUpdate({ state: 'idle' })
   })
 })
+
+test.describe('feature gating', () => {
+  /** Puts the renderer on a plan without touching the gateway. */
+  const asPlan = async (plan: string, active = true): Promise<void> => {
+    await h.page.evaluate(
+      (p) => {
+        const store = (window as unknown as { __STORE__: { setState: (x: unknown) => void; getState: () => { account: AccountState } } }).__STORE__
+        store.setState({
+          account: {
+            ...store.getState().account,
+            signedIn: p.plan !== 'free',
+            active: p.active,
+            plan: p.plan,
+            email: p.plan === 'free' ? null : 'media@church.org'
+          }
+        })
+      },
+      { plan, active }
+    )
+    await h.page.waitForTimeout(150)
+  }
+
+  test.afterAll(async () => {
+    await asPlan('free')
+  })
+
+  test('the AI slide builder is badged on Free and clean on Standard', async () => {
+    const { page } = h
+    await goTo(page, 'service')
+
+    await asPlan('free')
+    const button = page.getByRole('button', { name: /AI slide builder/ })
+    await expect(button).toContainText('Standard')
+
+    await asPlan('standard')
+    await expect(button).not.toContainText('Standard')
+  })
+
+  test('the assistant refuses to send on Free and accepts on Standard', async () => {
+    const { page } = h
+    await asPlan('free')
+    await page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }).__STORE__
+      store.getState().setOverlay({ assistantOpen: true })
+    })
+
+    const composer = page.getByLabel('Message the assistant')
+    await expect(composer).toBeDisabled()
+    await expect(page.getByRole('status')).toContainText('Standard')
+
+    await asPlan('standard')
+    await expect(composer).toBeEnabled()
+
+    await page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }).__STORE__
+      store.getState().setOverlay({ assistantOpen: false })
+    })
+  })
+
+  test('web display is locked on Free and unlocked on Standard', async () => {
+    const { page } = h
+    await asPlan('free')
+    await page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, t?: string) => void } } }).__STORE__
+      store.getState().setSettingsPage('display', 'Web display')
+    })
+    await page.waitForTimeout(300)
+
+    // Signed out, the gate asks for an account and names the plan; on
+    // Standard the note goes away and the switch becomes usable.
+    const note = page.getByText(/Web output needs an AutoSermon account on Standard/)
+    await expect(note).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Create an account' })).toBeVisible()
+
+    await asPlan('standard')
+    await expect(note).toBeHidden()
+  })
+
+  test('a lapsed subscription falls back to Free gating without signing out', async () => {
+    const { page } = h
+    await goTo(page, 'service')
+    await asPlan('pro', false)
+
+    const account = await storeState<AccountState>(page, 'account')
+    expect(account.signedIn).toBe(true)
+    await expect(page.getByRole('button', { name: /AI slide builder/ })).toContainText('Standard')
+  })
+})

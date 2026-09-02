@@ -10,6 +10,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Id, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
+import { useEntitlement } from '@/hooks/useEntitlement'
+import { LockBadge } from '@/components/Locked'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { minutes, timeRange } from '@/lib/format'
@@ -64,6 +66,7 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
 }
 
 export const ServiceScreen: React.FC = () => {
+  const slideBuilder = useEntitlement('aiSlideBuilder', 'credits')
   /* ------------------------------------------------------------ store */
   const settings = useStore((st) => st.settings)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
@@ -634,11 +637,12 @@ export const ServiceScreen: React.FC = () => {
           + Add content <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
         <Button
-          title="Generate slides from text with AI"
+          title={slideBuilder.allowed ? 'Generate slides from text with AI' : slideBuilder.message}
           onClick={() => setOverlay({ quickImportOpen: true })}
         >
-          <Dot color="var(--accent)" />
+          <Dot color={slideBuilder.allowed ? 'var(--accent)' : 'var(--fg-ghost)'} />
           AI slide builder
+          <LockBadge gate={slideBuilder} />
         </Button>
         <Button
           title="Apply a theme to this item"

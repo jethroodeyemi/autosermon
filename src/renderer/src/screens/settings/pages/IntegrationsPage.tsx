@@ -6,6 +6,8 @@
  * not there.
  */
 import React, { useEffect, useState } from 'react'
+import { useEntitlement } from '@/hooks/useEntitlement'
+import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Button, Card, Row, useToast } from '@/components/ui'
 import { NoteRow, PageBusy, PageHead, Stack, StatusRow, SwitchRow, useSettings } from '../SettingsScreen'
@@ -27,6 +29,7 @@ const readFolder = (): string => {
 }
 
 export const IntegrationsPage: React.FC = () => {
+  const proGate = useEntitlement('proPresenter')
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
   const server = useStore((s) => s.server)
@@ -101,10 +104,13 @@ export const IntegrationsPage: React.FC = () => {
             />
           ) : null}
 
+          {!proGate.allowed && <LockNote gate={proGate} />}
           <SwitchRow
             label="ProPresenter"
             desc="Text file output and slide triggers for Live Slides and Live Testimonies"
             checked={integrations.proPresenter}
+            disabled={!proGate.allowed}
+            title={proGate.allowed ? undefined : proGate.message}
             onChange={(proPresenter) => void patchSettings({ integrations: { proPresenter } })}
           />
           {integrations.proPresenter ? (
