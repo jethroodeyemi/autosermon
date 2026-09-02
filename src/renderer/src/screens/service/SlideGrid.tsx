@@ -136,7 +136,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   if (entries.length === 0) {
     return (
-      <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
             <p style={{ margin: 0 }}>No slides in this item match your filter.</p>
@@ -153,7 +153,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   if (view === 'list') {
     return (
-      <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
         <div className={s.list}>
           {entries.map(({ slide, index }) => {
             const drop = dragFrom !== null && dropAt?.index === index
@@ -233,7 +233,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   /* ------------------------------------------------------------- grid */
 
   return (
-    <div className={s.gridWrap} onContextMenu={onBackgroundContext}>
+    <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
       <div className={s.grid}>
         {entries.map(({ slide, index }) => (
           <SlideCard

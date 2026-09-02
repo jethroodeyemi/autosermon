@@ -1,193 +1,278 @@
 /**
  * Account.
  *
- * Sign in is deliberately local-only: there is no AutoSermon account server in
- * this build, so signing in records the address on this computer and says so
- * rather than pretending a session was created somewhere.
+ * Sign-in is the OAuth device-authorization flow: this window shows a short
+ * code, the operator approves it in a browser, and the main process polls
+ * until a token comes back. No password is ever typed into the app.
+ *
+ * Everything shown here — plan, allowances, devices — comes from the
+ * entitlement snapshot the main process keeps, so it stays correct offline.
  */
-import React, { useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import { useStore } from '@/store'
-import { Badge, Button, Card, Input, Row, Segmented, useToast } from '@/components/ui'
-import {
-  ActionRow,
-  InfoRow,
-  PageBusy,
-  PageHead,
-  Stack,
-  TextRow,
-  useSettings
-} from '../SettingsScreen'
+import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
+import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
+import { useAllowance } from '@/hooks/useEntitlement'
+import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-type Mode = 'Sign in' | 'Create account'
+const ORDER: PlanId[] = ['free', 'standard', 'pro', 'ultra']
 
-const PLAN_LABEL: Record<string, string> = {
-  free: 'Free',
-  standard: 'Standard',
-  pro: 'Pro'
+/** "1,800 min" / "30 h" — minutes read better as hours past a couple of hours. */
+const minutes = (n: number): string => {
+  if (!Number.isFinite(n)) return 'Unlimited'
+  if (n >= 120) return `${Math.round(n / 60)} h`
+  return `${Math.round(n)} min`
 }
 
-const PLAN_BLURB: Record<string, string> = {
-  free: 'Local transcription, the full slide and timer workspace, and one Bible translation.',
-  standard: 'Everything in Free plus cloud transcription and additional translations.',
-  pro: 'Everything in Standard plus AI notes, paraphrase detection and unlimited devices.'
-}
+const count = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
 
-const PRICING_URL = 'https://autosermon.app/pricing'
+/** A used/total bar. The same shape the workspace uses, so the two agree. */
+const Meter: React.FC<{ label: string; used: string; cap: string; fraction: number; note?: string }> = ({
+  label,
+  used,
+  cap,
+  fraction,
+  note
+}) => (
+  <div className={c.listRow} style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8, padding: '14px 20px' }}>
+    <Row>
+      <span style={{ flex: 1, fontWeight: 500 }}>{label}</span>
+      <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+        {used} / {cap}
+      </span>
+    </Row>
+    <span
+      aria-hidden
+      style={{ height: 4, borderRadius: 2, background: 'var(--hover)', overflow: 'hidden', display: 'block' }}
+    >
+      <span
+        style={{
+          display: 'block',
+          height: '100%',
+          width: `${Math.round(fraction * 100)}%`,
+          background: fraction >= 1 ? 'var(--warning)' : 'var(--inverted)',
+          transition: 'width .2s ease'
+        }}
+      />
+    </span>
+    {note && <span className={c.listSub}>{note}</span>}
+  </div>
+)
 
 export const AccountPage: React.FC = () => {
   const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
+  const account = useStore((s) => s.account)
+  const refreshAccount = useStore((s) => s.refreshAccount)
   const { push } = useToast()
 
-  const [mode, setMode] = useState<Mode>('Sign in')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
+  const [pending, setPending] = useState<{ url: string; code: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
-  if (!settings) return <PageBusy />
-  const account = settings.account
+  const plan = effectivePlan(account)
+  const credits = useAllowance('credits')
+  const mins = useAllowance('minutes')
 
-  const submit = async (): Promise<void> => {
-    const address = email.trim()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)) {
-      push('error', 'Enter a valid email address.')
-      return
-    }
-    if (password.length < 6) {
-      push('error', 'Passwords must be at least 6 characters.')
-      return
-    }
+  /* The outcome arrives from main once the browser half completes. */
+  useEffect(() => {
+    return window.autosermon.on((event) => {
+      if (event.type !== 'account:signInResult') return
+      setPending(null)
+      setBusy(false)
+      if (event.ok) push('success', 'Signed in.')
+      else push('error', event.message ?? 'Sign-in did not complete.')
+    })
+  }, [push])
+
+  const start = useCallback(async () => {
     setBusy(true)
     try {
-      await patchSettings({ account: { signedIn: true, email: address } })
-      setPassword('')
-      push(
-        'info',
-        mode === 'Sign in'
-          ? 'Signed in on this computer. Cloud sync is not connected yet, so nothing was sent anywhere.'
-          : 'Account details saved on this computer. Cloud sign-up is not connected yet.'
-      )
-    } finally {
+      const res = await window.autosermon['account:signIn']()
+      setPending({ url: res.url, code: res.code })
+      await window.autosermon['app:openExternal'](res.url)
+    } catch (err) {
       setBusy(false)
+      push('error', err instanceof Error ? err.message : 'Could not reach AutoSermon.')
     }
-  }
+  }, [push])
 
-  const signOut = async (): Promise<void> => {
-    await patchSettings({ account: { signedIn: false, email: null } })
-    setEmail('')
-    setPassword('')
+  const cancel = useCallback(async () => {
+    await window.autosermon['account:cancelSignIn']()
+    setPending(null)
+    setBusy(false)
+  }, [])
+
+  const signOut = useCallback(async () => {
+    const next = await window.autosermon['account:signOut']()
+    useStore.setState({ account: next })
     push('info', 'Signed out on this computer.')
-  }
+  }, [push])
 
-  const copyId = async (): Promise<void> => {
+  const refresh = useCallback(async () => {
+    setRefreshing(true)
     try {
-      await window.autosermon['system:clipboardWrite'](account.deviceId)
-      push('success', 'Device ID copied.')
-    } catch {
-      push('error', 'Could not copy the device ID.')
+      await refreshAccount()
+    } finally {
+      setRefreshing(false)
     }
-  }
+  }, [refreshAccount])
+
+  if (!settings) return <PageBusy />
+
+  const device = settings.account
 
   return (
     <>
-      <PageHead id="account" />
-      <Stack>
-        <Card title="Account session">
-          <Row>
-            <Segmented
-              fill
-              value={mode}
-              options={[
-                { value: 'Sign in' as Mode, label: 'Sign in', title: 'Sign in with an existing account' },
-                { value: 'Create account' as Mode, label: 'Create account', title: 'Create a new AutoSermon account' }
-              ]}
-              onChange={setMode}
-            />
-          </Row>
-          <Row label="Email">
-            <Input
-              type="email"
-              value={email}
-              autoComplete="username"
-              placeholder="you@example.com"
-              title="Account email address"
-              disabled={account.signedIn}
-              onChange={(e) => setEmail(e.target.value)}
-              style={{ width: 260, height: 30 }}
-            />
-          </Row>
-          <Row label="Password">
-            <Input
-              type="password"
-              value={password}
-              autoComplete={mode === 'Sign in' ? 'current-password' : 'new-password'}
-              placeholder="••••••••"
-              title="Account password"
-              disabled={account.signedIn}
-              onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void submit()
-              }}
-              style={{ width: 260, height: 30 }}
-            />
-          </Row>
-          {account.signedIn ? (
-            <Row
-              label={`Signed in as ${account.email ?? 'this computer'}`}
-              desc="Stored on this computer only — cloud sync is not connected in this build."
-            >
-              <Button onClick={() => void signOut()} title="Forget these account details">
+      <PageHead
+        id="account"
+        actions={
+          account.signedIn ? (
+            <>
+              <Button onClick={() => void refresh()} disabled={refreshing} title="Re-read your plan and usage">
+                {refreshing ? <Spinner /> : null}
+                Refresh
+              </Button>
+              <Button onClick={() => void signOut()} title="Sign this computer out">
                 Sign out
               </Button>
-            </Row>
+            </>
           ) : (
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() => void start()}
+              title="Sign in or create an account"
+            >
+              {busy ? <Spinner /> : null}
+              Sign in
+            </Button>
+          )
+        }
+      />
+
+      <Stack>
+        {pending && (
+          <Card title="Approve this sign-in">
+            <div
+              className={c.listRow}
+              style={{ flexDirection: 'column', alignItems: 'center', gap: 10, padding: 24 }}
+              aria-live="polite"
+            >
+              <span className="mono" style={{ fontSize: 32, letterSpacing: '.18em', fontWeight: 600 }}>
+                {pending.code}
+              </span>
+              <span className={c.listSub}>Waiting for approval in your browser…</span>
+            </div>
             <ActionRow
-              label="Not signed in"
-              desc="Sign in to sync your library and usage."
-              button={mode}
-              busy={busy}
-              title={mode === 'Sign in' ? 'Sign in on this computer' : 'Create an account on this computer'}
-              onClick={() => void submit()}
+              label="Did the browser not open?"
+              desc={pending.url}
+              button="Open again"
+              title="Open the approval page"
+              onClick={() => void window.autosermon['app:openExternal'](pending.url)}
             />
+            <ActionRow
+              label="Stop waiting"
+              desc="Cancel this sign-in attempt."
+              button="Cancel"
+              title="Cancel the sign-in"
+              onClick={() => void cancel()}
+            />
+          </Card>
+        )}
+
+        <Card title="Plan">
+          <InfoRow
+            label="Current plan"
+            value={
+              <Row>
+                <Badge>{plan.name}</Badge>
+                {account.signedIn && !account.active && (
+                  <span style={{ color: 'var(--warning)', fontSize: 12 }}>subscription inactive</span>
+                )}
+              </Row>
+            }
+          />
+          <InfoRow label="Signed in as" value={account.email ?? 'Not signed in'} />
+          {account.offlineReason && (
+            <NoteRow tone="warn">
+              Showing the last confirmed plan — {account.offlineReason}
+            </NoteRow>
+          )}
+          <ActionRow
+            label="Plans and billing"
+            desc={`${plan.name} · ${plan.price === 0 ? 'free forever' : `$${plan.price} / month`}`}
+            button={plan.id === 'free' ? 'See plans' : 'Manage'}
+            title="Open the workspace billing page"
+            onClick={() => void window.autosermon['account:openWorkspace']('billing')}
+          />
+        </Card>
+
+        <Card title="Usage">
+          <Meter
+            label="AI credits"
+            used={count(credits.used)}
+            cap={count(credits.cap)}
+            fraction={credits.fraction}
+            note={`Resets every ${plan.limits.creditPeriod}.`}
+          />
+          <Meter
+            label="Cloud transcription"
+            used={minutes(mins.used)}
+            cap={minutes(mins.cap)}
+            fraction={mins.fraction}
+            note={
+              plan.limits.minutePeriod === 'lifetime'
+                ? 'Lifetime allowance on Free.'
+                : 'Resets every month.'
+            }
+          />
+          <InfoRow
+            label="Devices"
+            value={`${account.usage.devices} of ${count(plan.limits.devices)} signed in`}
+          />
+          {account.syncedAt && (
+            <InfoRow label="Last checked" value={new Date(account.syncedAt).toLocaleString()} />
           )}
         </Card>
 
-        <Card title="Current device">
-          <TextRow
-            label="Device"
-            desc="The name other computers on your network see."
-            value={account.deviceName}
-            mono={false}
-            onCommit={(deviceName) => void patchSettings({ account: { deviceName: deviceName.trim() || 'This computer' } })}
-          />
-          <InfoRow
-            label="Device ID"
-            value={account.deviceId}
-            right={
-              <Button size="sm" onClick={() => void copyId()} title="Copy the device ID">
-                Copy
-              </Button>
-            }
-          />
-          <InfoRow label="Status" value={account.signedIn ? 'Signed in locally' : 'Not connected'} />
+        <Card title="What each plan includes">
+          {ORDER.map((id) => {
+            const p = PLANS[id]
+            return (
+              <InfoRow
+                key={id}
+                label={
+                  <Row>
+                    <span style={{ fontWeight: p.id === plan.id ? 600 : 400 }}>{p.name}</span>
+                    {p.id === plan.id && <Badge>current</Badge>}
+                    {!p.available && <Badge>coming soon</Badge>}
+                  </Row>
+                }
+                value={
+                  <span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>
+                    {count(p.limits.devices)} device{p.limits.devices === 1 ? '' : 's'} ·{' '}
+                    {count(p.limits.aiCredits)} credits / {p.limits.creditPeriod} ·{' '}
+                    {minutes(p.limits.cloudMinutes)}{' '}
+                    {p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'}
+                  </span>
+                }
+              />
+            )
+          })}
         </Card>
 
-        <Card title="Plan">
-          <Row label="Current plan" desc={PLAN_BLURB[account.plan]}>
-            <span className={c.controls}>
-              <Badge title="The plan stored for this computer">{PLAN_LABEL[account.plan] ?? account.plan}</Badge>
-            </span>
-          </Row>
+        <Card title="This device">
+          <InfoRow label="Name" value={device.deviceName} />
+          <InfoRow label="Device ID" value={<span className="mono">{device.deviceId}</span>} />
           <ActionRow
-            label={account.plan === 'pro' ? 'Manage subscription' : 'Upgrade'}
-            desc="Opens the AutoSermon pricing page in your browser."
-            button={account.plan === 'pro' ? 'Open billing' : 'Upgrade'}
-            title="Open the pricing page"
+            label="Copy device ID"
+            desc="Useful when reporting a problem."
+            button="Copy"
+            title="Copy the device ID to the clipboard"
             onClick={() => {
-              void window.autosermon['app:openExternal'](PRICING_URL).catch(() =>
-                push('error', 'Could not open your browser.')
-              )
+              void window.autosermon['system:clipboardWrite'](device.deviceId)
+              push('success', 'Device ID copied.')
             }}
           />
         </Card>

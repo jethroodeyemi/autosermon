@@ -142,7 +142,10 @@ export const ProductTour: React.FC = () => {
 
   const [index, setIndex] = useState(0)
   const [rect, setRect] = useState<Rect | null>(null)
-  const [ready, setReady] = useState(false)
+  /** False only before the very first target resolves, so the tour never
+   *  flashes an un-anchored card on open. After that the previous cut-out
+   *  stays put while the next one is located. */
+  const [started, setStarted] = useState(false)
   const cardRef = useRef<HTMLDivElement>(null)
 
   const step = STEPS[index]
@@ -155,7 +158,8 @@ export const ProductTour: React.FC = () => {
   useEffect(() => {
     if (open) {
       setIndex(0)
-      setReady(false)
+      setStarted(false)
+      setRect(null)
     }
   }, [open])
 
@@ -163,36 +167,39 @@ export const ProductTour: React.FC = () => {
   useEffect(() => {
     if (!open || !step) return
     const abort = new AbortController()
-    setReady(false)
     step.before?.()
 
     void (async () => {
       if (!step.target) {
         if (!abort.signal.aborted) {
           setRect(null)
-          setReady(true)
+          setStarted(true)
         }
         return
       }
       const el = await waitForTarget(step.target, abort.signal)
       if (abort.signal.aborted) return
       if (!el) {
-        // The target is not on screen — a workspace turned off, say. Move on
-        // rather than spotlighting nothing.
-        setIndex((i) => (i + 1 < STEPS.length ? i + 1 : i))
+        // The target is not on screen — a workspace turned off, say. Move past
+        // it rather than spotlighting nothing; if it was the last step, end.
+        setIndex((i) => {
+          if (i + 1 < STEPS.length) return i + 1
+          finish()
+          return i
+        })
         return
       }
       el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
       setRect(rectOf(el))
-      setReady(true)
+      setStarted(true)
     })()
 
     return () => abort.abort()
-  }, [open, index]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [open, index, finish]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /* Keep the cut-out on the element while the window resizes or scrolls. */
   useLayoutEffect(() => {
-    if (!open || !ready || !step?.target) return
+    if (!open || !started || !step?.target) return
     const track = (): void => {
       const el = document.querySelector(`[data-tour="${step.target}"]`)
       if (el) setRect(rectOf(el))
@@ -203,7 +210,7 @@ export const ProductTour: React.FC = () => {
       window.removeEventListener('resize', track)
       window.removeEventListener('scroll', track, true)
     }
-  }, [open, ready, step?.target])
+  }, [open, started, step?.target])
 
   const next = useCallback(() => {
     if (index + 1 >= STEPS.length) finish()
@@ -230,7 +237,7 @@ export const ProductTour: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [open, next, back, finish])
 
-  if (!open || !step || !ready) return null
+  if (!open || !step || !started) return null
 
   const last = index + 1 === STEPS.length
 

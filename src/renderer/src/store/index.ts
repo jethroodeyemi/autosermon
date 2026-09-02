@@ -472,7 +472,17 @@ export const useStore = create<Store>()(
           set({ displays: e.displays })
           break
         case 'settings:changed':
-          set({ settings: e.settings })
+          // A few settings are mirrored into the store so hot paths do not
+          // reach through `settings` on every render. They have to be
+          // re-derived here, or a change made anywhere but their own setter
+          // (the Settings screen, an import, another window) leaves the UI
+          // showing the old value.
+          set({
+            settings: e.settings,
+            thumbWidth: e.settings.ui.thumbWidth,
+            view: e.settings.ui.view,
+            bibleSearchLocal: e.settings.bible.searchMode === 'offline'
+          })
           break
         case 'library:changed':
           void get().refreshLibrary()
