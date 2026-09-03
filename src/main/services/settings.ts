@@ -340,8 +340,93 @@ function syncHasKey(settings: Settings): Settings {
   return { ...settings, ai: { ...settings.ai, providers } }
 }
 
+/* ----------------------------------------------------------- validation */
+
+const clampNum = (value: unknown, lo: number, hi: number, fallback: number): number => {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(hi, Math.max(lo, n))
+}
+
+/** Numeric fields with a range that must hold, whatever wrote them. */
+const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
+  { path: ['bible', 'threshold'], lo: 0, hi: 100 },
+  { path: ['bible', 'paraphrase', 'threshold'], lo: 0, hi: 100 },
+  { path: ['bible', 'paraphrase', 'minChunkWords'], lo: 0, hi: 100 },
+  { path: ['bible', 'paraphrase', 'maxChunkWords'], lo: 0, hi: 200 },
+  { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
+  { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
+  { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
+  { path: ['network', 'port'], lo: 1024, hi: 65535 },
+  { path: ['display', 'web', 'port'], lo: 1024, hi: 65535 },
+  { path: ['display', 'timerFontSize'], lo: 8, hi: 800 },
+  { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
+  { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 }
+]
+
+/** String fields that may only hold one of a fixed set. */
+const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
+  { path: ['ui', 'theme'], values: ['dark', 'light'] },
+  { path: ['ui', 'view'], values: ['grid', 'list'] },
+  { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote', 'browser'] },
+  {
+    path: ['transcription', 'cloudProvider'],
+    values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']
+  },
+  { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
+  { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
+  { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+  { path: ['display', 'ndi', 'resolution'], values: ['720p', '1080p', '4k'] },
+  { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
+  { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+]
+
+const at = (obj: unknown, path: string[]): unknown =>
+  path.reduce<unknown>((acc, key) => (acc as Record<string, unknown> | undefined)?.[key], obj)
+
+const setAt = (obj: Record<string, unknown>, path: string[], value: unknown): void => {
+  let node = obj
+  for (const key of path.slice(0, -1)) {
+    const child = node[key]
+    if (!child || typeof child !== 'object') return
+    node = child as Record<string, unknown>
+  }
+  node[path[path.length - 1]] = value
+}
+
+/**
+ * Coerces anything out of range or off-list back to something usable.
+ *
+ * Patches arrive from the renderer, the LAN HTTP API, an imported settings
+ * file and a sync peer. A threshold of 5000 would make every search return
+ * nothing, and a transcription mode no driver implements would fail every
+ * attempt to start — both silently, and both on a Sunday morning. The
+ * defaults are the fallback, so the app is always in a state it can run in.
+ */
+function sanitize(next: Settings): Settings {
+  const base = defaultSettings() as unknown as Record<string, unknown>
+  const out = next as unknown as Record<string, unknown>
+
+  for (const { path, lo, hi } of RANGES) {
+    const current = at(out, path)
+    if (current === undefined) continue
+    const fallback = clampNum(at(base, path), lo, hi, lo)
+    setAt(out, path, clampNum(current, lo, hi, fallback))
+  }
+
+  for (const { path, values } of ENUMS) {
+    const current = at(out, path)
+    if (current === undefined) continue
+    if (typeof current !== 'string' || !values.includes(current)) {
+      setAt(out, path, at(base, path))
+    }
+  }
+
+  return out as unknown as Settings
+}
+
 async function applyPatch(patch: unknown): Promise<Settings> {
-  const next = deepMerge(current, patch)
+  const next = sanitize(deepMerge(current, patch))
   next.version = SETTINGS_VERSION
   current = syncHasKey(next)
   scheduleSave()
@@ -351,7 +436,7 @@ async function applyPatch(patch: unknown): Promise<Settings> {
 
 async function replaceAll(next: unknown): Promise<Settings> {
   const deviceId = current.account.deviceId
-  const merged = deepMerge(defaultSettings(), next)
+  const merged = sanitize(deepMerge(defaultSettings(), next))
   merged.version = SETTINGS_VERSION
   if (!merged.account.deviceId) merged.account.deviceId = deviceId
   current = syncHasKey(merged)
