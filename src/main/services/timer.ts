@@ -451,6 +451,7 @@ const mod: ServiceModule = {
       }
       publish()
       persist()
+      return snapshotState()
     })
 
     context.handle('timer:start', async () => {

@@ -217,7 +217,23 @@ export interface ApiSchema {
   'program:snapshot': () => Promise<string>
 
   /* ----- timer ----- */
-  'timer:set': (patch: Partial<{ mode: TimerMode; duration: number; targetTime: string }>) => Promise<void>
+  /**
+   * Applies a timer patch and returns the resulting state, so the caller can
+   * see what actually took effect (a target time is normalised, a duration is
+   * clamped). The behaviour flags have no key of their own and ride here.
+   */
+  'timer:set': (
+    patch: Partial<{
+      mode: TimerMode
+      duration: number
+      targetTime: string
+      hidden: boolean
+      autoPlay: boolean
+      allowOverrun: boolean
+      useDurations: boolean
+      triggerOnce: boolean
+    }>
+  ) => Promise<import('./types').TimerState>
   'timer:start': () => Promise<void>
   'timer:pause': () => Promise<void>
   'timer:reset': () => Promise<void>
