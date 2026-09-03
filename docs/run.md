@@ -20,3 +20,7 @@ cd web && npm run dev     # http://localhost:3000
 Docker is already up; the web dev server is running too.
 
 Remove-Item -Recurse -Force "$env:APPDATA\autosermon"
+
+autosermon+clerk_test@example.com Sermon!Test9421 424242
+
+stripe listen --forward-to localhost:3000/api/webhooks/stripe

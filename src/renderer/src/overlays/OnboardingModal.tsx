@@ -32,7 +32,7 @@ import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo, Theme } from '@shared/types'
 import type { FormStep, PermissionState } from '@shared/ipc'
 import type { Plan } from '@shared/entitlements'
-import { FEATURE_LABELS, effectivePlan, planAdds, planOf, sellablePlans } from '@shared/entitlements'
+import { CONTACT_EMAIL, FEATURE_LABELS, PLANS, effectivePlan, planAdds, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
 import { Button, Spinner, cx } from '@/components/ui'
 import s from './onboarding.module.css'
@@ -705,6 +705,24 @@ const PlanStep: React.FC = () => {
           {error}
         </p>
       )}
+
+      {/* Scale is quoted, not sold, so it is named here rather than listed as
+          a card that cannot be chosen. */}
+      <p className={s.hint}>
+        Need more than {PLANS.pro.limits.devices} devices, or run several sites?{' '}
+        <button
+          type="button"
+          className={s.linkBtn}
+          onClick={() =>
+            void window.autosermon['app:openExternal'](
+              `mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent('AutoSermon Scale enquiry')}`
+            )
+          }
+        >
+          Talk to us about {PLANS.scale.name}
+        </button>
+        .
+      </p>
 
       <button
         type="button"

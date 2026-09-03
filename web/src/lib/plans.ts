@@ -8,6 +8,9 @@
  */
 import type { Plan as DbPlan } from '@prisma/client'
 
+/** Mirrors shared/entitlements.ts; the drift test keeps the two equal. */
+export const CONTACT_EMAIL = 'hello@autosermon.app'
+
 export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
 
 export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']

@@ -1,3 +1,4 @@
+import { CONTACT_EMAIL } from './plans'
 /**
  * Marketing copy, lifted from the design canvas.
  *
@@ -358,8 +359,8 @@ export const RELEASES: Release[] = [
 ]
 
 export const CONTACTS: Array<{ k: string; v: string }> = [
-  { k: 'Support', v: 'support@autosermon.app' },
-  { k: 'Partnerships', v: 'partners@autosermon.app' },
+  { k: 'Support', v: CONTACT_EMAIL },
+  { k: 'Partnerships', v: CONTACT_EMAIL },
   { k: 'Community', v: 'discord.gg/autosermon' }
 ]
 

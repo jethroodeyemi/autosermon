@@ -32,7 +32,7 @@ async function submit(formData: FormData): Promise<{ ok: boolean; error?: string
     })
     return { ok: true }
   } catch {
-    return { ok: false, error: 'We could not record that just now. Email support@autosermon.app instead.' }
+    return { ok: false, error: 'We could not record that just now. Email hello@autosermon.app instead.' }
   }
 }
 

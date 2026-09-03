@@ -29,7 +29,7 @@ export function ContactForm({
           </span>
           <h2 className={c.sentTitle}>Message received</h2>
           <p className={c.sentBody}>
-            We have it. If this is about a service happening right now, email support@autosermon.app so it
+            We have it. If this is about a service happening right now, email hello@autosermon.app so it
             lands in front of someone immediately.
           </p>
           <button type="button" className={c.linkBtn} onClick={() => setSent(false)}>

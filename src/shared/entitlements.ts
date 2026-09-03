@@ -12,6 +12,14 @@
  * because a quota rolled over.
  */
 
+/**
+ * The one address the platform writes to and from.
+ *
+ * A single mailbox, so nothing invents its own: support, partnerships and the
+ * Scale enquiry all land in the same place.
+ */
+export const CONTACT_EMAIL = 'hello@autosermon.app'
+
 export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
 
 export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']

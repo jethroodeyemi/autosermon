@@ -2,7 +2,7 @@
 
 import { useState } from 'react'
 import Link from 'next/link'
-import { PLAN_IDS, PLANS, yearlyMonthly } from '@/lib/plans'
+import { PLAN_IDS, PLANS, yearlyMonthly, CONTACT_EMAIL } from '@/lib/plans'
 import s from './planTable.module.css'
 
 /**
@@ -47,7 +47,7 @@ export function PlanTable(): React.JSX.Element {
           return (
             <article key={id} className={popular ? s.planOn : s.plan} data-plan={id}>
               {popular && <span className={s.badge}>Most popular</span>}
-              {!plan.available && <span className={s.badgeSoon}>Coming soon</span>}
+              {!plan.available && <span className={s.badgeSoon}>By arrangement</span>}
 
               <h2 className={s.name}>{plan.name}</h2>
               <p className={s.blurb}>{plan.blurb}</p>
@@ -65,9 +65,14 @@ export function PlanTable(): React.JSX.Element {
                   {plan.price === 0 ? 'Get started' : `Start ${plan.name}`}
                 </Link>
               ) : (
-                <span className={s.ctaDisabled} aria-disabled>
-                  Coming soon
-                </span>
+                /* Scale is quoted, not sold, so the call to action is a
+                   conversation rather than a disabled button. */
+                <a
+                  href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`AutoSermon ${plan.name} enquiry`)}`}
+                  className={popular ? s.ctaOn : s.cta}
+                >
+                  Talk to us
+                </a>
               )}
 
               <ul className={s.features}>

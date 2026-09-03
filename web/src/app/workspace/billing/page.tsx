@@ -96,7 +96,7 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
                   <span>
                     {p.name}
                     {id === plan ? ' · current' : ''}
-                    {!p.available ? ' · coming soon' : ''}
+                    {!p.available ? ' · by arrangement' : ''}
                   </span>
                   <span className={w.rowSub}>
                     {Number.isFinite(p.limits.devices) ? p.limits.devices : 'Unlimited'} device

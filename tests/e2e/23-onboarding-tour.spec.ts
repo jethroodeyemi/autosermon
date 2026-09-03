@@ -301,9 +301,11 @@ test.describe('the plan step', () => {
       await expect(h.page.locator(SETUP)).toContainText(`$${p.price}`)
       await expect(h.page.locator(SETUP)).toContainText(p.blurb)
     }
-    // Scale is a conversation, not a purchase, so it has no business in a step
-    // whose only question is what to do now.
-    await expect(h.page.locator(SETUP)).not.toContainText(PLANS.scale.name)
+    // Scale is a conversation, not a purchase: it must not be a card that can
+    // be chosen, but it IS named in the enquiry line beneath them.
+    const cards = h.page.locator(`${SETUP} [class*="plans"] > button`)
+    await expect(cards.filter({ hasText: PLANS.scale.name })).toHaveCount(0)
+    await expect(h.page.getByRole('button', { name: new RegExp(`Talk to us about ${PLANS.scale.name}`) })).toBeVisible()
   })
 
   test('the allowances are the ones the gateway will actually enforce', async () => {

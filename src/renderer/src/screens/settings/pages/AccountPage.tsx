@@ -246,7 +246,7 @@ export const AccountPage: React.FC = () => {
                   <Row>
                     <span style={{ fontWeight: p.id === plan.id ? 600 : 400 }}>{p.name}</span>
                     {p.id === plan.id && <Badge>current</Badge>}
-                    {!p.available && <Badge>coming soon</Badge>}
+                    {!p.available && <Badge>by arrangement</Badge>}
                   </Row>
                 }
                 value={
