@@ -143,3 +143,40 @@
   .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--border); }
   .stats { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* ------------------------------------------------------- account menu */
+
+.account {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.accountEmail {
+  font-size: 12px;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.accountOut {
+  height: 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.accountOut:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--border-hover);
+}
+.accountOut:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

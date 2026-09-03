@@ -62,6 +62,9 @@ const CLERK_FRONTEND_API = ((): string | null => {
 const MIN_POLL_MS = 3_000
 /** Entitlements are re-read this often while the app is open. */
 const REFRESH_MS = 15 * 60_000
+/** Floor between focus-triggered re-checks, so alt-tabbing cannot spam the gateway. */
+const FOCUS_SYNC_MS = 20_000
+let lastFocusSync = 0
 
 let ctxRef: ServiceContext | null = null
 let state: AccountState = signedOutAccount()
@@ -274,6 +277,22 @@ const syncEntitlements = async (): Promise<AccountState> => {
     }
     publish()
   } catch (err) {
+    const status = (err as { status?: number }).status
+    /*
+     * A rejection here is as definitive as one from the refresh endpoint.
+     *
+     * Signing a device out from the workspace revokes its session at once, but
+     * the app holds a cached access token for up to fifteen minutes and never
+     * calls refresh while it is valid — so the revoked machine kept working and
+     * read the 401 as "offline". Anything but an auth failure still means the
+     * network, and must not throw away a working session mid-service.
+     */
+    if (status === 401 || status === 403) {
+      log.warn('account: this device was signed out from the workspace')
+      access = null
+      await hardSignOut('This device was signed out from your workspace.')
+      return state
+    }
     const message = err instanceof Error ? err.message : String(err)
     log.warn('account: entitlement sync failed', message)
     state = { ...state, offlineReason: message }
@@ -569,6 +588,26 @@ const mod: ServiceModule = {
       rollWindows()
       if (refreshToken) void syncEntitlements()
     }, REFRESH_MS)
+
+    /*
+     * Re-check the moment the operator comes back to the window.
+     *
+     * Signing a device out from the workspace revokes it immediately on the
+     * server, but the app only noticed at its next 15-minute sync — so someone
+     * who revoked a machine and looked straight at it still saw it signed in,
+     * and reasonably concluded the button had done nothing. Focus is the point
+     * at which they are looking, and it costs one request.
+     *
+     * Throttled, because focus fires on every alt-tab during a service and the
+     * gateway does not need that.
+     */
+    app.on('browser-window-focus', () => {
+      if (!refreshToken) return
+      const now = Date.now()
+      if (now - lastFocusSync < FOCUS_SYNC_MS) return
+      lastFocusSync = now
+      void syncEntitlements()
+    })
   },
 
   async dispose() {

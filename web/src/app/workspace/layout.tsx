@@ -7,11 +7,12 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { currentUser } from '@/lib/auth'
+import { clerkConfigured, currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { PLANS, fromDbPlan } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
 import { WorkspaceNav } from '@/components/WorkspaceNav'
+import { AccountMenu } from '@/components/AccountMenu'
 import w from './workspace.module.css'
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }): Promise<React.JSX.Element> {
@@ -60,6 +61,8 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
             {plan === 'free' ? 'Upgrade plan' : 'Manage plan'}
           </Link>
         </div>
+
+        <AccountMenu email={user.email} configured={clerkConfigured()} />
       </aside>
 
       <div className={w.main}>{children}</div>
