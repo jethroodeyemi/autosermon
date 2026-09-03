@@ -134,7 +134,8 @@ export interface ApiSchema {
   'settings:setSecret': (provider: AiProviderId, key: string) => Promise<void>
   'settings:clearSecret': (provider: AiProviderId) => Promise<void>
   'settings:export': () => Promise<SaveDialogResult>
-  'settings:import': () => Promise<{ ok: boolean; error?: string }>
+  /** Imports from `path`, or opens a picker when none is given. */
+  'settings:import': (path?: string) => Promise<{ ok: boolean; error?: string }>
 
   /* ----- library ----- */
   'library:snapshot': () => Promise<LibrarySnapshot>

@@ -9,7 +9,8 @@
  * crosses IPC.
  */
 import { dialog, safeStorage } from 'electron'
-import { readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { defaultSettings } from '../../shared/defaults'
 import type { SaveDialogResult } from '../../shared/ipc'
@@ -546,14 +547,25 @@ async function exportSettings(ctx: ServiceContext): Promise<SaveDialogResult> {
     defaultPath: `autosermon-settings-${stamp}.json`,
     filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
   }
-  const win = ctx.mainWindow()
-  const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
-  if (result.canceled || !result.filePath) return { canceled: true, path: null }
+  // Under the E2E harness nobody can answer an OS dialog, so it would block
+  // the main process until the test timed out. Write somewhere deterministic
+  // instead, matching what library.ts does for its own exports.
+  let target: string
+  if (process.env.AUTOSERMON_E2E === '1') {
+    const dir = join(tmpdir(), 'autosermon-e2e-out')
+    await mkdir(dir, { recursive: true })
+    target = join(dir, `autosermon-settings-${stamp}.json`)
+  } else {
+    const win = ctx.mainWindow()
+    const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+    if (result.canceled || !result.filePath) return { canceled: true, path: null }
+    target = result.filePath
+  }
 
   try {
-    await writeJsonAtomic(result.filePath, exportPayload())
+    await writeJsonAtomic(target, exportPayload())
     ctx.toast('success', 'Settings exported.')
-    return { canceled: false, path: result.filePath }
+    return { canceled: false, path: target }
   } catch (err) {
     log.error('settings: export failed', err)
     ctx.toast('error', 'Could not write the settings file.')
@@ -561,16 +573,23 @@ async function exportSettings(ctx: ServiceContext): Promise<SaveDialogResult> {
   }
 }
 
-async function importSettings(ctx: ServiceContext): Promise<{ ok: boolean; error?: string }> {
-  const options = {
-    title: 'Import settings',
-    properties: ['openFile' as const],
-    filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+async function importSettings(
+  ctx: ServiceContext,
+  fromPath?: string
+): Promise<{ ok: boolean; error?: string }> {
+  let file = fromPath?.trim()
+
+  if (!file) {
+    const options = {
+      title: 'Import settings',
+      properties: ['openFile' as const],
+      filters: [{ name: 'AutoSermon settings', extensions: ['json'] }]
+    }
+    const win = ctx.mainWindow()
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    file = result.filePaths[0]
+    if (result.canceled || !file) return { ok: false, error: 'Cancelled' }
   }
-  const win = ctx.mainWindow()
-  const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-  const file = result.filePaths[0]
-  if (result.canceled || !file) return { ok: false, error: 'Cancelled' }
 
   try {
     const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
@@ -628,7 +647,7 @@ const mod: ServiceModule = {
 
     ctx.handle('settings:export', async () => exportSettings(ctx))
 
-    ctx.handle('settings:import', async () => importSettings(ctx))
+    ctx.handle('settings:import', async (path?: string) => importSettings(ctx, path))
   },
 
   async dispose() {

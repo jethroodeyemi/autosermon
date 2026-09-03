@@ -73,6 +73,22 @@ const kindFor = (name: string, mime: string): MediaAsset['kind'] => {
   return 'image'
 }
 
+/**
+ * Whether a file is media this app can actually render.
+ *
+ * `kindFor` falls through to 'image', so without this check any file at all —
+ * a .txt, an .exe — imported cleanly and was filed as an image. A slide
+ * referencing it would then show a broken picture on the audience display.
+ */
+const isSupportedMedia = (name: string, mime: string): boolean => {
+  const ext = cleanExt(name)
+  if (IMAGE_EXTENSIONS.includes(ext) || VIDEO_EXTENSIONS.includes(ext) || AUDIO_EXTENSIONS.includes(ext)) {
+    return true
+  }
+  // A drag-and-drop with no usable extension can still declare a media type.
+  return mime.startsWith('image/') || mime.startsWith('video/') || mime.startsWith('audio/')
+}
+
 /* --------------------------------------------------------- image probing */
 
 export interface Dimensions {
@@ -453,10 +469,15 @@ class MediaStoreImpl implements MediaStore {
 
   async importPaths(paths: string[]): Promise<MediaAsset[]> {
     const out: MediaAsset[] = []
+    const skipped: string[] = []
     for (const src of paths) {
       try {
         const info = await stat(src)
         if (!info.isFile()) continue
+        if (!isSupportedMedia(src, mimeFor(src))) {
+          skipped.push(basename(src))
+          continue
+        }
         const hash = await hashStream(src)
         const id = hash.slice(0, 32)
         const existing = this.assets.get(id)
@@ -475,6 +496,14 @@ class MediaStoreImpl implements MediaStore {
         this.ctx.toast('error', `Could not import ${basename(src)}: ${(err as Error).message}`)
       }
     }
+
+    // Say what was left behind. A silent drop looks like the import worked.
+    if (skipped.length === 1) {
+      this.ctx.toast('warn', `${skipped[0]} is not an image, video or audio file.`)
+    } else if (skipped.length > 1) {
+      this.ctx.toast('warn', `${skipped.length} files were skipped: not images, video or audio.`)
+    }
+
     return out
   }
 

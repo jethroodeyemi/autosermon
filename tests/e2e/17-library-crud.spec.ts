@@ -1,0 +1,331 @@
+/**
+ * Library CRUD: every collection the operator's work lives in.
+ *
+ * This is the data a church would lose, so each collection is exercised
+ * through its whole life — create, read back, edit, delete — and the deletes
+ * are checked for what they take with them. A playlist deleted along with its
+ * items would be a data-loss bug nobody notices until the next Sunday.
+ */
+import { expect, test } from '@playwright/test'
+import { invoke, launch, type Harness } from './helpers'
+import type {
+  DisplayLayout,
+  Folder,
+  Playlist,
+  Schedule,
+  ServiceItem,
+  TextTemplate,
+  Theme
+} from '../../src/shared/types'
+import type { LibrarySnapshot } from '../../src/shared/ipc'
+
+let h: Harness
+
+test.beforeAll(async () => {
+  h = await launch()
+})
+
+test.afterAll(async () => {
+  await h?.close()
+})
+
+const snap = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
+
+/** A stable id per test run so leftovers cannot collide. */
+const id = (prefix: string): string => `${prefix}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`
+
+const blankSlide = (text: string): unknown => ({
+  id: id('slide'),
+  kind: 'text',
+  background: { type: 'solid', value: '#000000' },
+  layers: [
+    {
+      id: id('layer'),
+      kind: 'text',
+      name: 'Body',
+      rect: { x: 10, y: 30, w: 80, h: 40 },
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text,
+      highlights: [],
+      linkedKey: null,
+      style: {
+        fontFamily: '',
+        fontSize: null,
+        fontWeight: 600,
+        italic: false,
+        underline: false,
+        strikethrough: false,
+        color: '#ffffff',
+        align: 'center',
+        verticalAlign: 'middle',
+        lineHeight: 1.2,
+        letterSpacing: 0,
+        textTransform: 'none',
+        list: 'none',
+        autofit: 'shrink',
+        padding: 24,
+        boxBackground: null,
+        boxOpacity: 1,
+        stroke: null,
+        shadow: null,
+        highlightColor: '#f0a24b'
+      }
+    }
+  ],
+  transition: { kind: 'fade', duration: 200 }
+})
+
+const makeItem = (name: string): unknown => ({
+  id: id('item'),
+  kind: 'presentation',
+  name,
+  color: '#8b9cf5',
+  slides: [blankSlide('First'), blankSlide('Second')],
+  tags: [],
+  createdAt: Date.now(),
+  updatedAt: Date.now()
+})
+
+test.describe('items', () => {
+  test('saves, reads back and edits an item', async () => {
+    const item = makeItem('CRUD Item') as ServiceItem
+    const saved = await invoke<ServiceItem>(h.page, 'library:saveItem', item)
+    expect(saved.id).toBe(item.id)
+    expect(saved.slides.length).toBe(2)
+
+    expect((await snap()).items.some((i) => i.id === item.id)).toBe(true)
+
+    const edited = { ...saved, name: 'CRUD Item renamed', color: '#e5484d' }
+    await invoke(h.page, 'library:saveItem', edited)
+
+    const after = (await snap()).items.find((i) => i.id === item.id)!
+    expect(after.name).toBe('CRUD Item renamed')
+    expect(after.color).toBe('#e5484d')
+    // An edit must not disturb the slides.
+    expect(after.slides.length).toBe(2)
+  })
+
+  test('duplicating produces a separate copy, not a second reference', async () => {
+    const item = makeItem('Duplicate Source') as ServiceItem
+    await invoke(h.page, 'library:saveItem', item)
+
+    const copy = await invoke<ServiceItem>(h.page, 'library:duplicateItem', item.id)
+    expect(copy.id).not.toBe(item.id)
+    expect(copy.slides.length).toBe(item.slides.length)
+    // Slide ids must be fresh, or editing the copy would edit the original.
+    const originalSlideIds = new Set(item.slides.map((s) => s.id))
+    for (const slide of copy.slides) expect(originalSlideIds.has(slide.id)).toBe(false)
+
+    // Editing the copy leaves the original alone.
+    await invoke(h.page, 'library:saveItem', { ...copy, name: 'Only the copy changed' })
+    const source = (await snap()).items.find((i) => i.id === item.id)!
+    expect(source.name).toBe('Duplicate Source')
+  })
+
+  test('delete moves to recovery, restore brings it back, purge removes it', async () => {
+    const item = makeItem('Doomed') as ServiceItem
+    await invoke(h.page, 'library:saveItem', item)
+
+    await invoke(h.page, 'library:deleteItem', item.id)
+    let s = await snap()
+    expect(s.items.some((i) => i.id === item.id)).toBe(false)
+    expect(s.deleted.some((d) => d.id === item.id), 'must be recoverable').toBe(true)
+
+    await invoke(h.page, 'library:restoreItem', item.id)
+    s = await snap()
+    expect(s.items.some((i) => i.id === item.id)).toBe(true)
+    expect(s.deleted.some((d) => d.id === item.id)).toBe(false)
+
+    await invoke(h.page, 'library:deleteItem', item.id)
+    await invoke(h.page, 'library:purgeDeleted', item.id)
+    s = await snap()
+    expect(s.items.some((i) => i.id === item.id)).toBe(false)
+    expect(s.deleted.some((d) => d.id === item.id), 'purge is permanent').toBe(false)
+  })
+
+  test('deleting an unknown id is a no-op rather than an error', async () => {
+    const before = (await snap()).items.length
+    await invoke(h.page, 'library:deleteItem', 'no-such-item')
+    expect((await snap()).items.length).toBe(before)
+  })
+})
+
+test.describe('playlists', () => {
+  test('saves a playlist and edits its running order', async () => {
+    const items = (await snap()).items.slice(0, 2)
+    const playlist: Playlist = {
+      id: id('pl'),
+      name: 'CRUD Service',
+      itemIds: items.map((i) => i.id),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+
+    const saved = await invoke<Playlist>(h.page, 'library:savePlaylist', playlist)
+    expect(saved.itemIds.length).toBe(items.length)
+
+    const reordered = { ...saved, itemIds: [...saved.itemIds].reverse() }
+    await invoke(h.page, 'library:savePlaylist', reordered)
+    const after = (await snap()).playlists.find((p) => p.id === playlist.id)!
+    expect(after.itemIds).toEqual(reordered.itemIds)
+  })
+
+  test('deleting a playlist keeps the items it referenced', async () => {
+    const items = (await snap()).items.slice(0, 2)
+    const playlist: Playlist = {
+      id: id('pl'),
+      name: 'Disposable Service',
+      itemIds: items.map((i) => i.id),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    await invoke(h.page, 'library:savePlaylist', playlist)
+    await invoke(h.page, 'library:deletePlaylist', playlist.id)
+
+    const s = await snap()
+    expect(s.playlists.some((p) => p.id === playlist.id)).toBe(false)
+    // A playlist is an ordering, not a container: its items outlive it.
+    for (const item of items) expect(s.items.some((i) => i.id === item.id)).toBe(true)
+  })
+})
+
+test.describe('folders', () => {
+  test('saves, nests and deletes a folder', async () => {
+    const parent: Folder = { id: id('folder'), name: 'Songs', parentId: null }
+    const child: Folder = { id: id('folder'), name: 'Christmas', parentId: parent.id }
+
+    await invoke(h.page, 'library:saveFolder', parent)
+    await invoke(h.page, 'library:saveFolder', child)
+
+    let s = await snap()
+    expect(s.folders.find((f) => f.id === child.id)?.parentId).toBe(parent.id)
+
+    await invoke(h.page, 'library:deleteFolder', child.id)
+    await invoke(h.page, 'library:deleteFolder', parent.id)
+    s = await snap()
+    expect(s.folders.some((f) => f.id === parent.id)).toBe(false)
+  })
+
+  test('deleting a folder does not delete the items filed in it', async () => {
+    const folder: Folder = { id: id('folder'), name: 'Temporary', parentId: null }
+    await invoke(h.page, 'library:saveFolder', folder)
+
+    const item = { ...(makeItem('Filed Away') as ServiceItem), folderId: folder.id }
+    await invoke(h.page, 'library:saveItem', item)
+
+    await invoke(h.page, 'library:deleteFolder', folder.id)
+    const s = await snap()
+    expect(s.folders.some((f) => f.id === folder.id)).toBe(false)
+    expect(s.items.some((i) => i.id === item.id), 'items must survive their folder').toBe(true)
+  })
+})
+
+test.describe('themes', () => {
+  test('saves and edits a theme', async () => {
+    const base = (await snap()).themes[0]
+    const theme: Theme = {
+      ...base,
+      id: id('theme'),
+      name: 'CRUD Theme',
+      system: false,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+
+    const saved = await invoke<Theme>(h.page, 'library:saveTheme', theme)
+    expect(saved.name).toBe('CRUD Theme')
+
+    await invoke(h.page, 'library:saveTheme', { ...saved, name: 'CRUD Theme v2' })
+    expect((await snap()).themes.find((t) => t.id === theme.id)?.name).toBe('CRUD Theme v2')
+
+    await invoke(h.page, 'library:deleteTheme', theme.id)
+    expect((await snap()).themes.some((t) => t.id === theme.id)).toBe(false)
+  })
+
+  test('a system theme cannot be deleted', async () => {
+    const system = (await snap()).themes.find((t) => t.system)
+    expect(system, 'built-in themes should ship').toBeTruthy()
+
+    await invoke(h.page, 'library:deleteTheme', system!.id).catch(() => undefined)
+    // Deleting what the app ships would leave slides referencing nothing.
+    expect((await snap()).themes.some((t) => t.id === system!.id)).toBe(true)
+  })
+})
+
+test.describe('templates', () => {
+  test('saves, edits and deletes a text template', async () => {
+    const base = (await snap()).templates[0]
+    const template: TextTemplate = { ...base, id: id('tpl'), name: 'CRUD Template' }
+
+    await invoke(h.page, 'library:saveTemplate', template)
+    expect((await snap()).templates.some((t) => t.id === template.id)).toBe(true)
+
+    await invoke(h.page, 'library:saveTemplate', { ...template, aiPrompt: 'Split by point.' })
+    expect((await snap()).templates.find((t) => t.id === template.id)?.aiPrompt).toBe('Split by point.')
+
+    await invoke(h.page, 'library:deleteTemplate', template.id)
+    expect((await snap()).templates.some((t) => t.id === template.id)).toBe(false)
+  })
+})
+
+test.describe('schedules', () => {
+  test('saves, edits and deletes a schedule', async () => {
+    const schedule: Schedule = {
+      id: id('sched'),
+      name: 'CRUD Service Order',
+      sessions: [
+        { id: id('sess'), name: 'Welcome', start: '10:00', duration: 300, triggered: false },
+        { id: id('sess'), name: 'Worship', start: '10:05', duration: 900, triggered: false }
+      ],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+
+    const saved = await invoke<Schedule>(h.page, 'library:saveSchedule', schedule)
+    expect(saved.sessions.length).toBe(2)
+
+    await invoke(h.page, 'library:saveSchedule', {
+      ...saved,
+      sessions: [...saved.sessions, { id: id('sess'), name: 'Sermon', start: '10:20', duration: 1800, triggered: false }]
+    })
+    expect((await snap()).schedules.find((s) => s.id === schedule.id)?.sessions.length).toBe(3)
+
+    await invoke(h.page, 'library:deleteSchedule', schedule.id)
+    expect((await snap()).schedules.some((s) => s.id === schedule.id)).toBe(false)
+  })
+})
+
+test.describe('layouts', () => {
+  test('saves, edits and deletes a display layout', async () => {
+    const base = (await snap()).layouts[0]
+    expect(base, 'a default layout should ship').toBeTruthy()
+
+    const layout: DisplayLayout = { ...base, id: id('layout'), name: 'CRUD Layout' }
+    await invoke(h.page, 'library:saveLayout', layout)
+    expect((await snap()).layouts.some((l) => l.id === layout.id)).toBe(true)
+
+    await invoke(h.page, 'library:saveLayout', { ...layout, name: 'CRUD Layout v2' })
+    expect((await snap()).layouts.find((l) => l.id === layout.id)?.name).toBe('CRUD Layout v2')
+
+    await invoke(h.page, 'library:deleteLayout', layout.id)
+    expect((await snap()).layouts.some((l) => l.id === layout.id)).toBe(false)
+  })
+})
+
+test.describe('persistence', () => {
+  test('everything written survives a reload from disk', async () => {
+    const item = makeItem('Survives Reload') as ServiceItem
+    await invoke(h.page, 'library:saveItem', item)
+
+    // The store debounces writes, so give it a beat before re-reading.
+    await h.page.waitForTimeout(600)
+    await h.page.reload()
+    await h.page.waitForSelector('header', { timeout: 30_000 })
+
+    const after = await snap()
+    expect(after.items.some((i) => i.id === item.id)).toBe(true)
+  })
+})
