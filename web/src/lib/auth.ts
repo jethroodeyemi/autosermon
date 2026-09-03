@@ -91,7 +91,19 @@ export async function currentUser(): Promise<User | null> {
     // The webhook usually creates this row; a first request that beats the
     // webhook should still work rather than 500.
     const { currentUser: clerkCurrentUser } = await import('@clerk/nextjs/server')
-    const profile = await clerkCurrentUser()
+    /*
+     * The same pending-session opt-out as auth() above, and it matters more
+     * here than it looks.
+     *
+     * Clerk's currentUser() wraps auth() and defaults to signed-out for a
+     * pending session, so without this the provisioning below is unreachable:
+     * the mirror row is never created, the lookup above misses again on every
+     * later request, and the account is stuck outside the app for good. That
+     * is precisely why one test account worked and a real one did not — the
+     * test account already had a row, written by the device sign-in, and
+     * returned before this line was ever reached.
+     */
+    const profile = await clerkCurrentUser({ treatPendingAsSignedOut: false })
     const email = profile?.emailAddresses[0]?.emailAddress
     if (!email) return null
     return provisionUser({

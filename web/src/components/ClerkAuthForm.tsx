@@ -18,7 +18,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useSignIn, useSignUp } from '@clerk/nextjs'
+import { useAuth, useSignIn, useSignUp } from '@clerk/nextjs'
 import type { OAuthStrategy } from '@clerk/types'
 import { safeNext } from '@/lib/next-url'
 import s from './auth.module.css'
@@ -42,12 +42,43 @@ const messageOf = (err: unknown): string => {
   return 'Something went wrong. Try again.'
 }
 
+/**
+ * Clerk refuses to open a second sign-in while this browser holds a session:
+ * HTTP 400 `session_exists`, whose longMessage is "You're already signed in."
+ *
+ * Every entry point hits the same wall — signIn.create, signUp.create, the
+ * reset flow and authenticateWithRedirect all post to the same endpoint. It is
+ * not a failure. It means they are already in, so the honest response is to
+ * take them where they were going.
+ */
+const alreadySignedIn = (err: unknown): boolean =>
+  ((err as { errors?: Array<{ code?: string }> })?.errors ?? []).some((e) => e.code === 'session_exists')
+
 export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
   const router = useRouter()
   // /activate and the workspace guard both bounce through here and need the
   // operator sent back where they started — the device code depends on it.
   const params = useSearchParams()
   const after = safeNext(params.get('next'))
+
+  /*
+   * The server guard in AuthPanel runs once, at render. This document can
+   * outlive it — another tab signs in, a token refresh lands, the page comes
+   * back from bfcache — and Clerk then refuses the attempt outright. Ask the
+   * same question on the client, continuously.
+   *
+   * `treatPendingAsSignedOut: false` for the reason auth.ts gives: a session
+   * carrying an unfinished Clerk task reads as `pending`, which useAuth maps
+   * to signed out by default. Clerk's own API disagrees — it rejects
+   * signIn.create on a pending session — so the default would leave this
+   * guard asleep on exactly the sessions that need it.
+   */
+  const { isLoaded: authLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false })
+  useEffect(() => {
+    if (!authLoaded || !isSignedIn) return
+    router.replace(after)
+    router.refresh()
+  }, [authLoaded, isSignedIn, after, router])
   const { isLoaded: siLoaded, signIn, setActive: setSignInActive } = useSignIn()
   const { isLoaded: suLoaded, signUp, setActive: setSignUpActive } = useSignUp()
   const ready = mode === 'sign-in' ? siLoaded : suLoaded
@@ -100,6 +131,10 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
       })
       // The browser navigates away; nothing after this runs on success.
     } catch (err) {
+      if (alreadySignedIn(err)) {
+        router.replace(after)
+        return
+      }
       setError(messageOf(err))
       setBusy(false)
     }
@@ -121,7 +156,26 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
         await done(() => setSignInActive({ session: res.createdSessionId }))
         return
       }
-      setError('Additional verification is required. Check your email for a code.')
+      /*
+       * Clerk wants a second factor. Telling the operator to check their email
+       * is a dead end on its own — nothing has been sent and there is no field
+       * to type it into. Prepare the factor and show the code step.
+       */
+      if (res.status === 'needs_second_factor') {
+        const second = (res.supportedSecondFactors ?? []).find((f) => f.strategy === 'email_code')
+        if (second && 'emailAddressId' in second) {
+          await signIn.prepareSecondFactor({
+            strategy: 'email_code',
+            emailAddressId: second.emailAddressId as string
+          })
+          setNotice(`We sent a code to ${email}.`)
+        }
+        // codeOnly stays false, which routes submitCode to attemptSecondFactor.
+        setCodeOnly(false)
+        setStep('code')
+        return
+      }
+      setError('That sign-in could not be completed here. Use a browser instead.')
       return
     }
 
@@ -161,6 +215,10 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
       if (mode === 'sign-in') await submitSignIn()
       else await submitSignUp()
     } catch (err) {
+      if (alreadySignedIn(err)) {
+        router.replace(after)
+        return
+      }
       setError(messageOf(err))
     } finally {
       setBusy(false)
