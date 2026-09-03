@@ -207,7 +207,17 @@ export const geminiProvider: Provider = {
     const generationConfig: Record<string, unknown> = {}
     if (typeof req.temperature === 'number') generationConfig.temperature = req.temperature
     if (req.maxTokens) generationConfig.maxOutputTokens = req.maxTokens
-    if (req.json) generationConfig.responseMimeType = 'application/json'
+    if (req.json) {
+      generationConfig.responseMimeType = 'application/json'
+      // Gemini 2.5+ are thinking models, and reasoning tokens are drawn from
+      // maxOutputTokens. Left alone, a structured reply is silently truncated
+      // mid-object and parses to nothing. Structured extraction does not need
+      // deliberation, and turning it off also cuts a second or more of latency
+      // off every call — which matters when the operator is live.
+      generationConfig.thinkingConfig = { thinkingBudget: 0 }
+      // Hand the schema over properly rather than only asking in prose.
+      if (typeof req.json === 'object') generationConfig.responseSchema = sanitizeSchema(req.json)
+    }
 
     const body: Record<string, unknown> = { contents: payload.contents }
     if (payload.system) body.systemInstruction = { parts: [{ text: payload.system }] }

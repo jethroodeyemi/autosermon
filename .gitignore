@@ -16,3 +16,11 @@ resources/bibles/*.json
 # Scratch screenshots from driving the app.
 shots/
 shot-*.png
+
+# Secrets. Never commit an API key.
+.env
+.env.*
+!.env.example
+
+# Local-only test credentials.
+.secrets/

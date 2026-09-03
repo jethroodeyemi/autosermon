@@ -28,29 +28,33 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  memberships Membership[]
-  devices     Device[]
-  usageEvents UsageEvent[]
+  memberships    Membership[]
+  devices        Device[]
+  usageEvents    UsageEvent[]
+  deviceCodes    DeviceCode[]
+  deviceSessions DeviceSession[]
 
   @@index([email])
 }
 
 /// The billable entity. A solo user still gets one, so billing has a single shape.
 model Organization {
-  id        String   @id @default(cuid())
+  id         String   @id @default(cuid())
   /// Clerk organization id, when the account was created as a team.
-  clerkOrgId String? @unique
-  name      String
-  slug      String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  clerkOrgId String?  @unique
+  name       String
+  slug       String   @unique
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 
-  memberships   Membership[]
-  subscription  Subscription?
-  devices       Device[]
-  usageEvents   UsageEvent[]
-  usagePeriods  UsagePeriod[]
-  apiKeys       ApiKey[]
+  memberships    Membership[]
+  subscription   Subscription?
+  devices        Device[]
+  usageEvents    UsageEvent[]
+  usagePeriods   UsagePeriod[]
+  apiKeys        ApiKey[]
+  deviceCodes    DeviceCode[]
+  deviceSessions DeviceSession[]
 
   @@index([slug])
 }
@@ -62,11 +66,11 @@ enum Role {
 }
 
 model Membership {
-  id             String       @id @default(cuid())
+  id             String   @id @default(cuid())
   userId         String
   organizationId String
-  role           Role         @default(MEMBER)
-  createdAt      DateTime     @default(now())
+  role           Role     @default(MEMBER)
+  createdAt      DateTime @default(now())
 
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
@@ -75,7 +79,9 @@ model Membership {
   @@index([organizationId])
 }
 
-/* ----------------------------------------------------------- billing */
+/**
+ * ----------------------------------------------------------- billing
+ */
 
 enum Plan {
   FREE
@@ -118,7 +124,9 @@ model Subscription {
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
 
-/* ------------------------------------------------------------- usage */
+/**
+ * ------------------------------------------------------------- usage
+ */
 
 enum UsageKind {
   /// Cloud transcription, measured in seconds and billed as minutes.
@@ -171,7 +179,9 @@ model UsagePeriod {
   @@index([organizationId, kind])
 }
 
-/* ------------------------------------------------------------ devices */
+/**
+ * ------------------------------------------------------------ devices
+ */
 
 enum DevicePlatform {
   MACOS
@@ -220,7 +230,9 @@ model ApiKey {
   @@index([organizationId])
 }
 
-/* ------------------------------------------------------------ releases */
+/**
+ * ------------------------------------------------------------ releases
+ */
 
 /// Desktop builds served by the download page and the in-app updater.
 model Release {
@@ -251,4 +263,70 @@ model ContactMessage {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/**
+ * ------------------------------------------------- device sign-in flow
+ */
+
+enum DeviceCodeStatus {
+  PENDING
+  APPROVED
+  DENIED
+  CLAIMED
+  EXPIRED
+}
+
+/// One in-flight OAuth device-authorization grant.
+///
+/// The desktop app shows `userCode` and polls with `deviceCode`. The browser
+/// half approves `userCode` while signed in, which stamps the user and org.
+/// The next poll exchanges it for a refresh token and marks it CLAIMED, so a
+/// captured code cannot be replayed.
+model DeviceCode {
+  id         String           @id @default(cuid())
+  /// Secret half, held only by the app that started the flow.
+  deviceCode String           @unique
+  /// Short human half, typed or confirmed in the browser.
+  userCode   String           @unique
+  status     DeviceCodeStatus @default(PENDING)
+
+  /// What the desktop app told us about itself, shown on the approval page.
+  deviceName String
+  installId  String
+  platform   DevicePlatform?
+  appVersion String?
+
+  /// Set when a signed-in browser approves the code.
+  userId         String?
+  organizationId String?
+
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+/// A desktop session. The refresh token is stored hashed and can be revoked
+/// from the workspace, which is what "sign out this device" actually does.
+model DeviceSession {
+  id             String    @id @default(cuid())
+  organizationId String
+  userId         String
+  deviceId       String
+  /// SHA-256 of the refresh token; the plaintext only ever reaches the device.
+  hashedToken    String    @unique
+  lastUsedAt     DateTime  @default(now())
+  revokedAt      DateTime?
+  expiresAt      DateTime
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, revokedAt])
+  @@index([deviceId])
 }

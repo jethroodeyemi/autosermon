@@ -180,7 +180,9 @@ const onDisplaysChanged = (): void => {
 
 const show = (content: ProgramContent): void => {
   state.content = content
-  if (content.type === 'slide' && content.slide.transition) {
+  // Defensive: this is also reachable from the LAN API and from a sync peer,
+  // and a malformed payload here would blank the audience display mid-service.
+  if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
   }
   publish()

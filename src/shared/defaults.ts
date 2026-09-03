@@ -179,7 +179,10 @@ export const builtInTemplates = (): TextTemplate[] => {
     javascript: '// return an array of slide strings\nexport default (text) => text.split(/\\n\\s*\\n/)',
     aiPrompt:
       'Split the text into presentation slides.\n- Use “highlights” for dates, times, place names, proper nouns, scripture references, and numbers — each phrase must appear exactly as in that slide’s body text.\n- Slide count is driven by length: long sources yield more slides; never merge unrelated paragraphs into one slide.',
-    aiProvider: 'cloud',
+    // Empty means "follow the operator's default provider". Pinning a
+    // shipped template to Cloud would ignore a church's own configured key
+    // and silently fall back to paragraph splitting on the Free plan.
+    aiProvider: '',
     aiModel: '',
     layouts: [1, 2],
     scripture: { autoLoad: false, translation: 'KJV', verseNumbers: 'superscript' },
@@ -321,7 +324,10 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     threshold: 80,
     paraphrase: {
       enabled: true,
-      mode: 'offline',
+      // Online by default: the local index is lexical and cannot recognise a
+      // real paraphrase. With no provider configured this degrades to the
+      // local match rather than failing.
+      mode: 'online',
       model: 'default',
       strict: true,
       threshold: 60,
@@ -393,7 +399,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
       cloud: { hasKey: false },
       openai: { hasKey: false, defaultModel: 'gpt-4o-mini' },
       anthropic: { hasKey: false, defaultModel: 'claude-sonnet-5' },
-      gemini: { hasKey: false, defaultModel: 'gemini-2.0-flash' },
+      gemini: { hasKey: false, defaultModel: 'gemini-flash-latest' },
       groq: { hasKey: false, defaultModel: 'llama-3.3-70b-versatile' },
       ollama: { hasKey: false, baseUrl: 'http://127.0.0.1:11434', defaultModel: 'llama3.1' }
     },

@@ -65,11 +65,16 @@ export const DEFAULT_BASE_URLS: Record<AiProviderId, string> = {
   ollama: 'http://127.0.0.1:11434'
 }
 
+/**
+ * Shipped defaults. Prefer a vendor's floating alias over a pinned release:
+ * a hard-coded version stops working the day it is retired, and the operator
+ * meets that failure mid-service rather than at install time.
+ */
 export const DEFAULT_MODELS: Record<AiProviderId, string> = {
   cloud: 'autosermon-standard',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-sonnet-5',
-  gemini: 'gemini-2.0-flash',
+  gemini: 'gemini-flash-latest',
   groq: 'llama-3.3-70b-versatile',
   ollama: 'llama3.1'
 }
@@ -506,6 +511,17 @@ const ENV_KEYS: Record<AiProviderId, string[]> = {
   groq: ['GROQ_API_KEY'],
   ollama: []
 }
+
+/**
+ * Whether a key for this provider is sitting in the environment.
+ *
+ * `process.env` is synchronous, so this lets the sync `configured()` check be
+ * correct on the very first call. Without it a key supplied by env var reads
+ * as "not configured" until some async path happens to look it up, and the
+ * first AI action of the session silently falls back to non-AI behaviour.
+ */
+export const hasEnvKey = (provider: AiProviderId): boolean =>
+  ENV_KEYS[provider].some((name) => Boolean(process.env[name]?.trim()))
 
 export const readKey = async (ctx: ServiceContext, provider: AiProviderId): Promise<string | null> => {
   if (KEYLESS_PROVIDERS.has(provider)) return null

@@ -36,6 +36,7 @@ import { pingOllama } from './ollama'
 import {
   AiError,
   DEFAULT_MODELS,
+  hasEnvKey,
   KEYLESS_PROVIDERS,
   PROVIDER_IDS,
   PROVIDER_LABELS,
@@ -91,6 +92,9 @@ const isConfigured = (provider: AiProviderId): boolean => {
     return Boolean(account?.signedIn && account.active)
   }
   if (keyed.has(provider)) return true
+  // An env-var key is readable synchronously, so it counts immediately rather
+  // than only after some async path has happened to resolve it.
+  if (hasEnvKey(provider)) return true
   const config = ctxRef?.settings().ai.providers[provider]
   return config?.hasKey === true
 }
@@ -198,7 +202,18 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
   // own OpenAI key is spending its own money and is never gated or metered.
   if (provider === 'cloud') {
     const verdict = ctx.services.account?.gate('assistant', 'credits')
-    if (verdict && !verdict.allowed) throw new AiError('cloud', verdict.message)
+    if (verdict && !verdict.allowed) {
+      // The gate is keyed on a feature, but this path serves slides, notes and
+      // the assistant alike, so the message names the tier rather than
+      // whichever feature happened to key the lookup.
+      const needs = verdict.needs ? ` on ${verdict.needs.name}` : ''
+      throw new AiError(
+        'cloud',
+        verdict.reason === 'quota'
+          ? verdict.message
+          : `AutoSermon Cloud needs an account${needs}. Pick your own AI provider in Settings → AI providers to use this now.`
+      )
+    }
   }
 
   const key = await resolveKey(provider)

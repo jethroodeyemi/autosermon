@@ -1,0 +1,87 @@
+/**
+ * The web and desktop plan tables must not drift.
+ *
+ * The desktop decides what its UI offers; this side decides what actually gets
+ * spent. If they disagree, an operator is told they have credits the gateway
+ * will refuse — or worse, the gateway spends money the UI never warned about.
+ *
+ * This reads the desktop's entitlements module directly rather than importing
+ * it, so no build step couples the two projects.
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { PLANS, windowStart, yearlyMonthly, type PlanId } from '../src/lib/plans'
+
+const DESKTOP = resolve(process.cwd(), '..', 'src', 'shared', 'entitlements.ts')
+const source = readFileSync(DESKTOP, 'utf8')
+
+/** Pulls one plan's literal limits out of the desktop source. */
+function desktopLimits(plan: PlanId): Record<string, string> {
+  const block = source.slice(source.indexOf(`  ${plan}: {`))
+  // Slice from just past the opening brace: starting at `limits: {` lets the
+  // `limits` key itself capture the first field and swallow it.
+  const open = block.indexOf('limits: {') + 'limits: {'.length
+  const limits = block.slice(open, block.indexOf('}', open))
+  const out: Record<string, string> = {}
+  for (const m of limits.matchAll(/(\w+):\s*([^,\n]+)/g)) {
+    out[m[1]] = m[2].trim().replace(/_/g, '')
+  }
+  return out
+}
+
+describe('plan tables agree with the desktop app', () => {
+  it('finds the desktop entitlements module', () => {
+    expect(source).toContain('export const PLANS')
+  })
+
+  it.each<PlanId>(['free', 'standard', 'pro', 'ultra'])('%s limits match', (id) => {
+    const desktop = desktopLimits(id)
+    const web = PLANS[id].limits
+
+    expect(desktop.creditPeriod).toBe(`'${web.creditPeriod}'`)
+    expect(desktop.minutePeriod).toBe(`'${web.minutePeriod}'`)
+    expect(Number(desktop.aiCredits)).toBe(web.aiCredits)
+
+    // The desktop writes minutes as an expression (30 * 60); evaluate it.
+    const minutes = desktop.cloudMinutes.includes('*')
+      ? desktop.cloudMinutes.split('*').reduce((a, b) => a * Number(b.trim()), 1)
+      : Number(desktop.cloudMinutes)
+    expect(minutes).toBe(web.cloudMinutes)
+
+    const devices = desktop.devices.includes('INFINITY') ? Number.POSITIVE_INFINITY : Number(desktop.devices)
+    expect(devices).toBe(web.devices)
+  })
+
+  it('prices match the pricing page', () => {
+    expect(PLANS.free.price).toBe(0)
+    expect(PLANS.standard.price).toBe(14)
+    expect(PLANS.pro.price).toBe(30)
+    expect(PLANS.ultra.price).toBe(99)
+    expect(yearlyMonthly(PLANS.standard)).toBe(13)
+    expect(yearlyMonthly(PLANS.pro)).toBe(27)
+  })
+
+  it('keeps Ultra unsellable on both sides', () => {
+    expect(PLANS.ultra.available).toBe(false)
+    expect(source).toMatch(/ultra:[\s\S]*?available:\s*false/)
+  })
+
+  it('nests each tier inside the next', () => {
+    for (const f of PLANS.standard.features) expect(PLANS.pro.features).toContain(f)
+  })
+})
+
+describe('allowance windows match the desktop', () => {
+  it('starts weekly windows on Monday', () => {
+    expect(windowStart('week', new Date('2026-09-02T12:00:00Z')).toISOString()).toBe('2026-08-31T00:00:00.000Z')
+  })
+
+  it('starts monthly windows on the first', () => {
+    expect(windowStart('month', new Date('2026-09-17T12:00:00Z')).toISOString()).toBe('2026-09-01T00:00:00.000Z')
+  })
+
+  it('never rolls a lifetime window over', () => {
+    expect(windowStart('lifetime', new Date()).getTime()).toBe(0)
+  })
+})

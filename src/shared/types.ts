@@ -502,7 +502,8 @@ export interface TextTemplate {
   regex: string
   javascript: string
   aiPrompt: string
-  aiProvider: AiProviderId
+  /** Empty follows the operator's default provider; a value pins this template. */
+  aiProvider: AiProviderId | ''
   aiModel: string
   /** Layout variants (1..6 boxes) the template may emit. */
   layouts: number[]

@@ -1,0 +1,135 @@
+/**
+ * Authentication.
+ *
+ * Clerk owns credentials; this app owns entitlements. When Clerk keys are
+ * configured every request resolves through Clerk. When they are not — a fresh
+ * clone, CI, or a contributor who has not signed up for Clerk yet — the app
+ * falls back to a local development identity so the workspace, the gateway and
+ * the test suite all still run.
+ *
+ * The fallback is refused outright in production. A build that shipped with it
+ * live would hand every visitor the same account.
+ */
+import { cookies } from 'next/headers'
+import { prisma } from './db'
+import type { User } from '@prisma/client'
+
+export const clerkConfigured = (): boolean =>
+  Boolean(process.env.CLERK_SECRET_KEY && process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)
+
+export const isProduction = (): boolean => process.env.NODE_ENV === 'production'
+
+/** Cookie the dev fallback uses to remember which local identity is active. */
+const DEV_COOKIE = 'autosermon_dev_user'
+
+export class AuthError extends Error {
+  constructor(
+    message: string,
+    readonly status = 401
+  ) {
+    super(message)
+    this.name = 'AuthError'
+  }
+}
+
+/**
+ * The Clerk user id for this request, or null when signed out.
+ *
+ * Clerk's helper is imported lazily: importing `@clerk/nextjs/server` in a
+ * project with no keys throws at module scope, which would take down routes
+ * that never needed auth in the first place.
+ */
+async function clerkUserId(): Promise<string | null> {
+  if (!clerkConfigured()) return null
+  try {
+    const { auth } = await import('@clerk/nextjs/server')
+    const { userId } = await auth()
+    return userId ?? null
+  } catch {
+    return null
+  }
+}
+
+/** Resolves the signed-in user, creating the local mirror row on first sight. */
+export async function currentUser(): Promise<User | null> {
+  const clerkId = await clerkUserId()
+
+  if (clerkId) {
+    const existing = await prisma.user.findUnique({ where: { clerkId } })
+    if (existing) return existing
+    // The webhook usually creates this row; a first request that beats the
+    // webhook should still work rather than 500.
+    const { currentUser: clerkCurrentUser } = await import('@clerk/nextjs/server')
+    const profile = await clerkCurrentUser()
+    const email = profile?.emailAddresses[0]?.emailAddress
+    if (!email) return null
+    return provisionUser({
+      clerkId,
+      email,
+      name: [profile?.firstName, profile?.lastName].filter(Boolean).join(' ') || null,
+      imageUrl: profile?.imageUrl ?? null
+    })
+  }
+
+  if (clerkConfigured() || isProduction()) return null
+
+  // Development fallback.
+  const jar = await cookies()
+  const email = jar.get(DEV_COOKIE)?.value
+  if (!email) return null
+  return prisma.user.findUnique({ where: { email } })
+}
+
+export async function requireUser(): Promise<User> {
+  const user = await currentUser()
+  if (!user) throw new AuthError('Sign in to continue.')
+  return user
+}
+
+/**
+ * Creates a user together with the organization that owns their subscription.
+ * A solo user still gets an organization so billing has exactly one shape.
+ */
+export async function provisionUser(input: {
+  clerkId: string
+  email: string
+  name?: string | null
+  imageUrl?: string | null
+}): Promise<User> {
+  return prisma.$transaction(async (tx) => {
+    const user = await tx.user.upsert({
+      where: { clerkId: input.clerkId },
+      update: { email: input.email, name: input.name ?? undefined, imageUrl: input.imageUrl ?? undefined },
+      create: {
+        clerkId: input.clerkId,
+        email: input.email,
+        name: input.name ?? null,
+        imageUrl: input.imageUrl ?? null
+      }
+    })
+
+    const membership = await tx.membership.findFirst({ where: { userId: user.id } })
+    if (membership) return user
+
+    const org = await tx.organization.create({
+      data: {
+        name: input.name ? `${input.name}'s church` : input.email.split('@')[0],
+        subscription: { create: { plan: 'FREE', status: 'ACTIVE', period: 'MONTHLY' } }
+      }
+    })
+    await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'OWNER' } })
+    return user
+  })
+}
+
+/** Dev-only: signs the local fallback identity in. Never reachable in prod. */
+export async function devSignIn(email: string): Promise<void> {
+  if (clerkConfigured() || isProduction()) throw new AuthError('Not available.', 404)
+  const jar = await cookies()
+  jar.set(DEV_COOKIE, email, { httpOnly: true, sameSite: 'lax', path: '/' })
+}
+
+export async function devSignOut(): Promise<void> {
+  const jar = await cookies()
+  jar.delete(DEV_COOKIE)
+}

@@ -567,7 +567,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         provider: chosen.provider,
         model: chosen.model,
         temperature: 0,
-        maxTokens: Math.min(4000, Math.max(600, source.length)),
+        maxTokens: Math.min(8000, Math.max(2000, Math.ceil(source.length / 2))),
         json: PROOFREAD_SCHEMA,
         messages: [
           { role: 'system', content: system },
@@ -581,7 +581,10 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         .map((change) => asString(change).trim())
         .filter(Boolean)
 
-      if (!corrected.trim()) return { text: source, changes: [] }
+      if (!corrected.trim()) {
+        ctx.toast('warn', 'The proofreader returned an unreadable reply, so the original text was kept.')
+        return { text: source, changes: [] }
+      }
       // A wildly different length means the model rewrote rather than corrected.
       if (Math.abs(corrected.length - source.length) > source.length * 0.4) {
         ctx.toast('warn', 'The proofreader changed too much, so the original text was kept.')

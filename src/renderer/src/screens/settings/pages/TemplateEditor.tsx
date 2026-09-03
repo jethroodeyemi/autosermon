@@ -96,6 +96,7 @@ const SAMPLE_TEXT =
 export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => void }> = ({ template, onClose }) => {
   const saveTemplate = useStore((s) => s.saveTemplate)
   const providers = useStore((s) => s.aiProviders)
+  const settings = useStore((s) => s.settings)
   const { push } = useToast()
 
   const [draft, setDraft] = useState<TextTemplate>(template)
@@ -171,14 +172,17 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
     }
   }, [draft, sample, saveTemplate])
 
-  const providerInfo = providers.find((p) => p.id === draft.aiProvider)
-  const providerModels = models[draft.aiProvider] ?? providerInfo?.models ?? []
+  // '' means "follow the operator's default", so resolve it for display.
+  const effectiveProvider: AiProviderId =
+    (draft.aiProvider as AiProviderId) || (settings?.ai.defaultProvider ?? 'cloud')
+  const providerInfo = providers.find((p) => p.id === effectiveProvider)
+  const providerModels = models[effectiveProvider] ?? providerInfo?.models ?? []
 
   const loadModels = async (): Promise<void> => {
     setModelsBusy(true)
     try {
-      const res = await window.autosermon['ai:models'](draft.aiProvider)
-      setModels((m) => ({ ...m, [draft.aiProvider]: res.models }))
+      const res = await window.autosermon['ai:models'](effectiveProvider)
+      setModels((m) => ({ ...m, [effectiveProvider]: res.models }))
     } catch (err) {
       push('error', `Could not load models. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -429,13 +433,19 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     value={draft.aiProvider}
                     title="Which service runs this template"
                     onChange={(e) => {
-                      set('aiProvider', e.target.value as AiProviderId)
+                      set('aiProvider', e.target.value as AiProviderId | '')
                       set('aiModel', '')
                     }}
-                    options={(Object.keys(PROVIDER_NAMES) as AiProviderId[]).map((id) => ({
-                      value: id,
-                      label: PROVIDER_NAMES[id]
-                    }))}
+                    options={[
+                      // Empty follows whatever the operator set as their
+                      // default, so a template does not go stale when they
+                      // switch providers.
+                      { value: '', label: 'Use my default provider' },
+                      ...(Object.keys(PROVIDER_NAMES) as AiProviderId[]).map((id) => ({
+                        value: id,
+                        label: PROVIDER_NAMES[id]
+                      }))
+                    ]}
                   />
                 </label>
                 <label className={c.field}>
@@ -464,7 +474,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     }}
                   >
                     <Dot color="var(--warning)" />
-                    Unable to load {PROVIDER_NAMES[draft.aiProvider]} models. Retry when the backend is ready.
+                    Unable to load {PROVIDER_NAMES[effectiveProvider]} models. Retry when the backend is ready.
                     <Button size="xs" disabled={modelsBusy} onClick={() => void loadModels()} title="Retry loading models">
                       {modelsBusy ? <Spinner /> : null}↻ Retry
                     </Button>
