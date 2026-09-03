@@ -647,15 +647,6 @@ const PlanStep: React.FC = () => {
     }
   }
 
-  if (!account.signedIn) {
-    return (
-      <p className={s.hint}>
-        Plans belong to an account. Go back a step to sign in, or carry on — AutoSermon runs on the free
-        tier without one.
-      </p>
-    )
-  }
-
   return (
     <>
       {lapsed && (
@@ -761,6 +752,8 @@ export const OnboardingModal: React.FC = () => {
   const [perms, setPerms] = useState<PermissionState | null>(null)
   const [asking, setAsking] = useState<'microphone' | 'camera' | null>(null)
   const [webChosen, setWebChosen] = useState(false)
+  const [installing, setInstalling] = useState<string | null>(null)
+  const [installError, setInstallError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
 
   const language = settings?.transcription.language ?? 'en'
@@ -795,22 +788,53 @@ export const OnboardingModal: React.FC = () => {
     if (open && !visible.includes(step)) setStep(STEP.account)
   }, [open, visible, step])
 
-  /* Installed translations come straight from the bible service. */
+  /*
+   * Installed translations AND the ones on offer.
+   *
+   * Only KJV ships with the app, so filtering to installed left this step
+   * showing a single option and no way to get another — a choice that is not
+   * a choice. The catalog is merged in so a translation can be installed here,
+   * which is the one moment the operator is actually being asked to pick one.
+   */
+  const loadTranslations = useCallback(async () => {
+    try {
+      const installed = await window.autosermon['bible:translations']()
+      setTranslations(installed)
+      // The catalog may need the network; a failure must not empty the list.
+      try {
+        const catalog = await window.autosermon['bible:catalog']()
+        const have = new Set(installed.map((t) => t.id))
+        setTranslations([...installed, ...catalog.filter((t) => !have.has(t.id))])
+      } catch {
+        /* installed-only is still a usable step */
+      }
+    } catch {
+      setTranslations([])
+    }
+  }, [])
+
   useEffect(() => {
     if (!open) return
-    let alive = true
-    void (async () => {
+    void loadTranslations()
+  }, [open, loadTranslations])
+
+  /** Downloads a translation, then makes it the one in use. */
+  const installTranslation = useCallback(
+    async (id: string) => {
+      setInstalling(id)
+      setInstallError(null)
       try {
-        const list = await window.autosermon['bible:translations']()
-        if (alive) setTranslations(list.filter((t) => t.installed))
-      } catch {
-        if (alive) setTranslations([])
+        await window.autosermon['bible:install'](id)
+        await loadTranslations()
+        await setTranslation(id)
+      } catch (err) {
+        setInstallError(err instanceof Error ? err.message : `Could not install ${id}.`)
+      } finally {
+        setInstalling(null)
       }
-    })()
-    return () => {
-      alive = false
-    }
-  }, [open])
+    },
+    [loadTranslations, setTranslation]
+  )
 
   /* Permission state is re-read on entering the step: the operator may have
      changed it in System Settings while this window was open. */
@@ -1024,26 +1048,55 @@ export const OnboardingModal: React.FC = () => {
               <>
                 <h1 className={s.h1}>Your Bible</h1>
                 <p className={s.lede}>
-                  Pick the translation detected verses appear in. Add more in Settings → Bible &amp; AI at any time.
+                  Pick the translation detected verses appear in. Any not yet on this computer downloads
+                  when you choose it. Add more in Settings → Bible &amp; AI at any time.
                 </p>
+                {installError && (
+                  <p className={s.error} role="alert">
+                    {installError}
+                  </p>
+                )}
                 {translations.length === 0 ? (
-                  <p className={s.hint}>No translations are installed yet. You can add them from Settings.</p>
+                  <p className={s.hint}>
+                    No translations are available right now. You can add them from Settings once this
+                    computer is online.
+                  </p>
                 ) : (
                   <div className={s.trGrid}>
-                    {translations.map((t) => (
-                      <button
-                        key={t.id}
-                        type="button"
-                        title={t.name}
-                        aria-pressed={translation === t.id}
-                        className={cx(s.tr, translation === t.id && s.trOn)}
-                        onClick={() => void setTranslation(t.id)}
-                      >
-                        <span className={s.trId}>{t.id}</span>
-                        <span className={s.trName}>{t.name}</span>
-                        <span className={s.radio} />
-                      </button>
-                    ))}
+                    {translations.map((t) => {
+                      const busy = installing === t.id
+                      return (
+                        <button
+                          key={t.id}
+                          type="button"
+                          title={
+                            t.installed
+                              ? t.name
+                              : `${t.name} — downloads to this computer, then becomes the one in use`
+                          }
+                          aria-pressed={translation === t.id}
+                          disabled={installing !== null}
+                          className={cx(s.tr, translation === t.id && s.trOn)}
+                          onClick={() =>
+                            t.installed ? void setTranslation(t.id) : void installTranslation(t.id)
+                          }
+                        >
+                          <span className={s.trId}>{t.id}</span>
+                          <span className={s.trName}>{t.name}</span>
+                          {busy ? (
+                            <Spinner />
+                          ) : t.installed ? (
+                            <span className={s.radio} />
+                          ) : (
+                            /* Marks the ones that still need fetching, so the
+                               wait is expected rather than a stall. */
+                            <span className={s.trGet} aria-hidden>
+                              ↓
+                            </span>
+                          )}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
                 <label className={s.field}>

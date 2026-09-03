@@ -289,11 +289,13 @@ test.describe('the plan step', () => {
   })
 
   test('every sellable tier is rendered, with the shared table prices', async () => {
+    // Plans belong to an account, so the step needs one to show them.
+    await setAccount(h, { signedIn: true, active: true, plan: 'free', email: 'media@church.org' })
     await goToStep(h, 2)
     await expect(h.page.locator(`${SETUP} [class*="counter"]`)).toContainText('Step 3 of 8 \u00b7 Plan')
 
     const sellable = Object.values(PLANS).filter((p) => p.available)
-    await expect(h.page.locator(`${SETUP} [class*="plans"] > div`)).toHaveCount(sellable.length)
+    await expect(h.page.locator(`${SETUP} [class*="plans"] > button`)).toHaveCount(sellable.length)
     for (const p of sellable) {
       await expect(h.page.locator(SETUP)).toContainText(p.name)
       await expect(h.page.locator(SETUP)).toContainText(`$${p.price}`)
@@ -305,6 +307,8 @@ test.describe('the plan step', () => {
   })
 
   test('the allowances are the ones the gateway will actually enforce', async () => {
+    // Plans belong to an account, so the step needs one to show them.
+    await setAccount(h, { signedIn: true, active: true, plan: 'free', email: 'media@church.org' })
     await goToStep(h, 2)
     const body = h.page.locator(SETUP)
     await expect(body).toContainText(`${PLANS.standard.limits.aiCredits.toLocaleString()} AI credits / month`)
@@ -314,21 +318,38 @@ test.describe('the plan step', () => {
     await expect(body).toContainText(`${PLANS.free.limits.cloudMinutes / 60} h cloud transcription lifetime`)
   })
 
-  test('does not pretend to take payment - it opens the workspace billing page', async () => {
+  test('a paid tier opens Stripe checkout, never a card field in the app', async () => {
+    await setAccount(h, { signedIn: true, active: true, plan: 'free', email: 'media@church.org' })
     await goToStep(h, 2)
-    // No Stripe dependency, no checkout route in the gateway, and the
-    // workspace billing page says so itself. A Subscribe button here would
-    // be a button that does nothing.
-    await expect(h.page.locator(SETUP)).not.toContainText(/subscribe|payment|card number/i)
+
+    // A desktop app must never be on the path of a card: the tier opens
+    // Stripe in the browser, and nothing here asks for card details.
+    await expect(h.page.locator(SETUP)).not.toContainText(/card number|cvc|expiry/i)
+    await expect(h.page.locator(`${SETUP} input[type="password"]`)).toHaveCount(0)
+
     // Product names must survive into the tier list: NDI, HD and ProPresenter
     // were lower-cased into prose once and stopped being recognisable.
     await expect(h.page.locator(SETUP)).toContainText('NDI output')
     await expect(h.page.locator(SETUP)).toContainText('ProPresenter output')
 
+    // Every sellable tier is a real control, not a label.
+    const cards = h.page.locator(`${SETUP} [class*="plans"] > button`)
+    for (let i = 0; i < (await cards.count()); i += 1) {
+      await expect(cards.nth(i)).toHaveAttribute('aria-pressed', /true|false/)
+    }
+
     const url = await openedBy(h, () =>
-      h.page.getByRole('button', { name: /Open plans in your browser/i }).click()
+      h.page.getByRole('button', { name: /View full plan details in your browser/i }).click()
     )
     expect(url).toContain('/workspace/billing')
+  })
+
+  test('the plan step is absent without an account, not shown empty', async () => {
+    // Plans belong to an account, so with none the step leaves the flow
+    // entirely rather than standing there with nothing to offer.
+    await setAccount(h, { signedIn: false, active: false, plan: 'free', email: null })
+    await expect(dots(h)).toHaveCount(7)
+    await expect(h.page.locator(`${SETUP} [aria-label="Step 3: Plan"]`)).toHaveCount(0)
   })
 
   test('continuing on Free is offered as a choice, not a silent default', async () => {

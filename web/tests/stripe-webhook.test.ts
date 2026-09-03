@@ -48,7 +48,15 @@ describe.skipIf(!up)('stripe webhook', () => {
   it.skipIf(!SECRET)('grants and then removes a plan, attributing by organization', async () => {
     const org = await prisma.organization.findFirst({ include: { subscription: true } })
     expect(org, 'a seeded organization is needed').toBeTruthy()
-    const before = org!.subscription!.plan
+    // Everything the handler writes has to go back, not just the plan: a
+    // leftover fake customer id would be handed to Stripe on the next real
+    // checkout and rejected as nonexistent.
+    const before = {
+      plan: org!.subscription!.plan,
+      customer: org!.subscription!.stripeCustomerId,
+      subscription: org!.subscription!.stripeSubscriptionId,
+      price: org!.subscription!.stripePriceId
+    }
 
     const send = async (status: string, plan: string): Promise<number> => {
       const body = JSON.stringify({
@@ -90,7 +98,12 @@ describe.skipIf(!up)('stripe webhook', () => {
 
     await prisma.subscription.update({
       where: { organizationId: org!.id },
-      data: { plan: before, stripeSubscriptionId: null, stripePriceId: null }
+      data: {
+        plan: before.plan,
+        stripeCustomerId: before.customer,
+        stripeSubscriptionId: before.subscription,
+        stripePriceId: before.price
+      }
     })
   })
 })

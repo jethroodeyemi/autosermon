@@ -11,6 +11,7 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { LayoutRegion, Rect } from '@shared/types'
 import { cx } from '@/components/ui'
+import { fitFontSize } from '@/lib/fit'
 import s from './layout.module.css'
 
 /** Which centre lines the current gesture is snapped to. */
@@ -41,8 +42,14 @@ const SNAP = 1.4
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
 /**
- * Shrinks the sample text until it fits its region — the same treatment
- * ProgramView gives real content, so the preview does not lie.
+ * Sizes the sample text until it fits its region — by font size, exactly as
+ * ProgramView does, so this preview cannot disagree with the projector.
+ *
+ * It used to scale with a transform, which is paint-only: the layout box stays
+ * oversized, CSS alignment pins it to the start edge rather than centring it,
+ * and the text paints below the box it was measured against. The editor is
+ * where a layout is designed, so a preview that lies here is worse than one
+ * that is merely small.
  */
 const FitText: React.FC<{ base: number; align: string; children: React.ReactNode }> = ({
   base,
@@ -50,18 +57,15 @@ const FitText: React.FC<{ base: number; align: string; children: React.ReactNode
   children
 }) => {
   const outer = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(1)
+  const [size, setSize] = useState(base)
 
   useLayoutEffect(() => {
     const el = outer.current
     const inner = el?.firstElementChild as HTMLElement | null
     if (!el || !inner) return
     const measure = (): void => {
-      inner.style.transform = 'scale(1)'
-      const next = Math.min(1, el.clientWidth / inner.scrollWidth, el.clientHeight / inner.scrollHeight)
-      const safe = Number.isFinite(next) && next > 0 ? next : 1
-      inner.style.transform = `scale(${safe})`
-      setScale(safe)
+      if (!el.clientWidth || !el.clientHeight) return
+      setSize(fitFontSize(el, inner, base))
     }
     measure()
     const ro = new ResizeObserver(measure)
@@ -71,7 +75,7 @@ const FitText: React.FC<{ base: number; align: string; children: React.ReactNode
 
   return (
     <div ref={outer} className={s.regionFit} style={{ alignItems: align }}>
-      <div className={s.fitInner} style={{ fontSize: base, transform: `scale(${scale})` }}>
+      <div className={s.fitInner} style={{ fontSize: size }}>
         {children}
       </div>
     </div>

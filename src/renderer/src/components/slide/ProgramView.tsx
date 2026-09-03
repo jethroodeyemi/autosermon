@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import type { DisplayLayout, LayoutRegion, ProgramContent, ProgramState, Transition, Verse } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { SlideView } from './SlideView'
+import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 
 export interface ProgramViewProps {
@@ -54,44 +55,6 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
 })
 
 /**
- * Floor and precision of the fit.
- *
- * The floor is 1px, not a readable size: the operator's Program preview is a
- * few hundred pixels wide, and a nine-verse passage there genuinely needs
- * two-point text. An unreadable thumbnail is a thumbnail; a clipped one is a
- * bug. The audience output has the whole projector and never comes near this.
- */
-const FIT_MIN_PX = 1
-const FIT_STEPS = 12
-/** Only float noise, so an accepted size cannot hide a visible pixel of overflow. */
-const FIT_EPSILON = 0.01
-
-/**
- * The painted bounds of an element's text, ink included.
- *
- * `scrollHeight` reports line boxes, and ink escapes them: a raised `<sup>`
- * verse number sits above its line box and descenders hang below theirs. The
- * union of the range rectangles is what the audience actually sees.
- */
-const inkBounds = (el: HTMLElement): { top: number; bottom: number; left: number; right: number } => {
-  const box = el.getBoundingClientRect()
-  let top = box.top
-  let bottom = box.bottom
-  let left = box.left
-  let right = box.right
-  const range = document.createRange()
-  range.selectNodeContents(el)
-  for (const r of range.getClientRects()) {
-    if (!r.width && !r.height) continue
-    top = Math.min(top, r.top)
-    bottom = Math.max(bottom, r.bottom)
-    left = Math.min(left, r.left)
-    right = Math.max(right, r.right)
-  }
-  return { top, bottom, left, right }
-}
-
-/**
  * Sizes its content until it fits, and keeps it fitting.
  *
  * A verse with its last line cut off is worse than no verse at all, so this
@@ -127,40 +90,8 @@ const FitText: React.FC<{
     const fit = (): void => {
       if (!el.clientWidth || !el.clientHeight) return
 
-      const fitsAt = (px: number): boolean => {
-        inner.style.fontSize = `${px}px`
-        // Reading geometry below forces the reflow this measurement needs.
-        const box = el.getBoundingClientRect()
-        const ink = inkBounds(inner)
-        return (
-          ink.top >= box.top - FIT_EPSILON &&
-          ink.bottom <= box.bottom + FIT_EPSILON &&
-          ink.left >= box.left - FIT_EPSILON &&
-          ink.right <= box.right + FIT_EPSILON &&
-          inner.scrollWidth <= el.clientWidth + 1
-        )
-      }
-
-      let best = FIT_MIN_PX
-      if (fitsAt(base)) {
-        best = base
-      } else {
-        let lo = FIT_MIN_PX
-        let hi = base
-        for (let i = 0; i < FIT_STEPS && hi - lo > 0.5; i++) {
-          const mid = (lo + hi) / 2
-          if (fitsAt(mid)) {
-            best = mid
-            lo = mid
-          } else {
-            hi = mid
-          }
-        }
-      }
-      inner.style.fontSize = `${best}px`
+      const best = fitFontSize(el, inner, base)
       setSize(best)
-      // Marks the fit as done so a test can wait for it instead of guessing at
-      // a delay — the fit runs on a rAF and again once fonts resolve.
       el.dataset.fit = 'settled'
     }
     const schedule = (): void => {

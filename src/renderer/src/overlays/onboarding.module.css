@@ -780,6 +780,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* A translation that still has to be fetched. */
+.trGet {
+  width: 14px;
+  flex: none;
+  text-align: center;
+  font-size: 12px;
+  color: var(--fg-subtle);
+}
+
 .radio {
   width: 14px;
   height: 14px;
