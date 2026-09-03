@@ -451,6 +451,10 @@ export const Menu: React.FC<{
               {it.items && openSub === i && (
                 <div
                   className={s.menu}
+                  // Same roles as the parent list: without them a screen
+                  // reader loses every submenu entry.
+                  role="menu"
+                  aria-label={typeof it.label === 'string' ? it.label : undefined}
                   style={{
                     position: 'absolute',
                     left: '100%',
@@ -469,6 +473,7 @@ export const Menu: React.FC<{
                       <button
                         key={j}
                         type="button"
+                        role="menuitem"
                         className={cx(s.menuItem, sub.danger && s.menuItemDanger)}
                         onClick={(e) => {
                           e.stopPropagation()
