@@ -639,3 +639,23 @@
   color: var(--fg-subtle);
   margin-top: 2px;
 }
+
+/* Peer row in the "load from another computer" picker. */
+.peerRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.peerRow:hover {
+  border-color: var(--border-hover);
+  background: var(--hover);
+}

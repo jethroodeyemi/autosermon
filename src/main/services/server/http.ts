@@ -573,7 +573,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   /* -------------------------------------------------------------- api */
 
   const api = express.Router()
-  const REMOTE_PATHS = /^\/(?:status|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|blackout|next|previous))$/
+  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|blackout|next|previous))$/
 
   api.use(express.json({ limit: '256kb' }))
 
@@ -746,6 +746,25 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     const timer = controls.timerState()
     if (!timer) return fail(res, 503, 'timer service not ready')
     json(res, 200, { ok: true, timer })
+  })
+
+  /**
+   * The schedule this machine is running, so another AutoSermon on the LAN can
+   * adopt it ("Load schedule → From network"). Read-only: a peer copies the
+   * run sheet, it does not take over the service.
+   */
+  api.get('/schedule', async (_req, res) => {
+    try {
+      const snapshot = await ctx.services.library?.snapshot()
+      const active = controls.timerState()?.currentSessionId ?? null
+      const schedule =
+        snapshot?.schedules.find((sch) => sch.sessions.some((session) => session.id === active)) ??
+        snapshot?.schedules[0] ??
+        null
+      json(res, 200, { ok: true, schedule })
+    } catch {
+      fail(res, 503, 'library not ready')
+    }
   })
 
   const seconds = (req: Request): number | undefined => {

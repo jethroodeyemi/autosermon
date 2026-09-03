@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode } from '@shared/types'
 import { makeId } from '@shared/defaults'
+import { useEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
@@ -308,6 +309,11 @@ export const TimerScreen: React.FC = () => {
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [templateNameOpen, setTemplateNameOpen] = useState(false)
   const [pendingTemplateDelete, setPendingTemplateDelete] = useState<Schedule | null>(null)
+  /** Set while an import is in flight, so the menu can show it is working. */
+  const [importing, setImporting] = useState(false)
+  /** Peers found by a network scan, awaiting the operator's choice. */
+  const [networkPeers, setNetworkPeers] = useState<Array<{ name: string; url: string }> | null>(null)
+  const imageGate = useEntitlement('scheduleImporter', 'credits')
 
   const [fields, setFields] = useState(() => splitDuration(timer.duration))
   const typing = useRef(false)
@@ -490,6 +496,116 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
+  /** Clears the schedule back to an empty one, so a service can be built fresh. */
+  const startNewSchedule = async (): Promise<void> => {
+    try {
+      await persist([], 'New schedule')
+      push('success', 'Started a new schedule.')
+    } catch (err) {
+      push('error', `Could not start a new schedule. ${errText(err)}`)
+    }
+  }
+
+  /** Imports a .asched / .assvc document the operator picks from disk. */
+  const scheduleFromFile = async (): Promise<void> => {
+    try {
+      const picked = await api['doc:openDialog'](
+        [
+          { name: 'AutoSermon schedule', extensions: ['asched', 'assvc', 'json'] },
+          { name: 'All files', extensions: ['*'] }
+        ],
+        false
+      )
+      if (picked.canceled || !picked.paths.length) return
+
+      const result = await api['doc:import'](picked.paths)
+      if (!result.ok) {
+        push('error', result.error ?? 'That file could not be read as a schedule.')
+        return
+      }
+      await refreshLibrary()
+      const madeId = result.created.schedules[0]
+      const made = useStore.getState().schedules.find((sch) => sch.id === madeId)
+      if (made) {
+        await loadSchedule(made)
+        return
+      }
+      push('warn', 'That file imported, but it contained no schedule.')
+    } catch (err) {
+      push('error', `Could not import that file. ${errText(err)}`)
+    }
+  }
+
+  /**
+   * Reads a photographed or screenshotted run sheet with the vision model.
+   * A paper order of service is what most churches actually have on the day.
+   */
+  const scheduleFromImage = async (): Promise<void> => {
+    if (!imageGate.allowed) {
+      push('info', imageGate.message)
+      return
+    }
+    try {
+      const picked = await api['doc:openDialog'](
+        [{ name: 'Image', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif'] }],
+        false
+      )
+      if (picked.canceled || !picked.paths[0]) return
+
+      setImporting(true)
+      const built = await api['ai:scheduleFromImage'](picked.paths[0])
+      if (built.length === 0) {
+        push('warn', 'No sessions could be read from that image.')
+        return
+      }
+      await persist(built, 'Imported schedule')
+      push('success', `Read ${built.length} sessions from the image.`)
+    } catch (err) {
+      push('error', `Could not read that image. ${errText(err)}`)
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  /** Pulls the running schedule from another AutoSermon machine on the LAN. */
+  const scheduleFromNetwork = async (): Promise<void> => {
+    setImporting(true)
+    try {
+      const found = await api['server:scan']()
+      if (found.length === 0) {
+        push('warn', 'No other AutoSermon computers answered on this network.')
+        return
+      }
+      setNetworkPeers(found)
+    } catch (err) {
+      push('error', `Could not scan the network. ${errText(err)}`)
+    } finally {
+      setImporting(false)
+    }
+  }
+
+  /** Fetches and adopts the schedule a chosen peer is serving. */
+  const adoptFromPeer = async (peer: { name: string; url: string }): Promise<void> => {
+    setNetworkPeers(null)
+    setImporting(true)
+    try {
+      const res = await fetch(`${peer.url.replace(/\/+$/, '')}/api/v1/schedule`)
+      if (!res.ok) throw new Error(`That computer answered ${res.status}.`)
+      const body = (await res.json()) as { schedule?: Schedule }
+      const sessions = body.schedule?.sessions ?? []
+      if (!sessions.length) {
+        push('warn', `${peer.name} has no schedule loaded.`)
+        return
+      }
+      await persist(sessions, body.schedule?.name ?? peer.name)
+      push('success', `Loaded ${sessions.length} sessions from ${peer.name}.`)
+    } catch (err) {
+      push('error', `Could not read the schedule from ${peer.name}. ${errText(err)}`)
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const saveTemplate = async (name: string): Promise<void> => {
     const copy: Schedule = {
       id: makeId(),
@@ -606,21 +722,27 @@ export const TimerScreen: React.FC = () => {
       [
         {
           label: 'Load schedule',
-          items:
-            schedules.length === 0 && playlists.length === 0
-              ? [{ label: 'Nothing saved yet', disabled: true }]
-              : [
-                  ...schedules.map((sch) => ({
-                    label: sch.name,
-                    checked: sch.id === schedule?.id,
-                    onSelect: () => void loadSchedule(sch)
-                  })),
-                  ...(schedules.length && playlists.length ? [{ sep: true }] : []),
-                  ...playlists.map((p) => ({
-                    label: `From ${p.name}`,
-                    onSelect: () => void fromPlaylist(p)
-                  }))
-                ]
+          items: [
+            { label: 'Start new schedule', onSelect: () => void startNewSchedule() },
+            { label: 'From file…', onSelect: () => void scheduleFromFile() },
+            {
+              label: imageGate.allowed ? 'From image (AI)' : 'From image (AI) — Standard',
+              disabled: importing,
+              onSelect: () => void scheduleFromImage()
+            },
+            { label: 'From network…', disabled: importing, onSelect: () => void scheduleFromNetwork() },
+            ...(schedules.length || playlists.length ? [{ sep: true }] : []),
+            ...schedules.map((sch) => ({
+              label: sch.name,
+              checked: sch.id === schedule?.id,
+              onSelect: () => void loadSchedule(sch)
+            })),
+            ...(schedules.length && playlists.length ? [{ sep: true }] : []),
+            ...playlists.map((p) => ({
+              label: `From ${p.name}`,
+              onSelect: () => void fromPlaylist(p)
+            }))
+          ]
         },
         { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
         { label: 'Templates…', onSelect: () => setTemplatesOpen(true) },
@@ -633,6 +755,32 @@ export const TimerScreen: React.FC = () => {
 
   const dialogs = (
     <>
+      {/* Peer picker: a scan can find several machines, so the operator chooses. */}
+      <Modal
+        open={networkPeers !== null}
+        onClose={() => setNetworkPeers(null)}
+        width={460}
+        title="Load from another computer"
+        sub="AutoSermon instances answering on this network."
+      >
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 4 }}>
+          {(networkPeers ?? []).map((peer) => (
+            <button
+              key={peer.url}
+              type="button"
+              className={css.peerRow}
+              title={`Load the schedule from ${peer.url}`}
+              onClick={() => void adoptFromPeer(peer)}
+            >
+              <span style={{ flex: 1, textAlign: 'left' }}>{peer.name}</span>
+              <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
+                {peer.url}
+              </span>
+            </button>
+          ))}
+        </div>
+      </Modal>
+
       <SessionDialog
         open={dialogOpen}
         session={editing}

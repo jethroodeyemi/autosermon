@@ -34,7 +34,8 @@ import type {
 /** Neighbours to ask the vector index for when the caller did not say. */
 const DEFAULT_SEMANTIC_LIMIT = 5
 /** Long enough after launch that nothing competes with the first paint. */
-const INDEX_WARMUP_MS = 8000
+/** Short: the index is what paraphrase detection needs, so start it promptly. */
+const INDEX_WARMUP_MS = 1200
 
 let store: BibleStore | null = null
 let deps: EmbedDeps | null = null

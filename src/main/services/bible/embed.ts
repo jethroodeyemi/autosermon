@@ -148,6 +148,13 @@ const fingerprintOf = (doc: LoadedBible): number => {
 
 /* ------------------------------------------------------------- caching */
 
+/**
+ * How long a query will wait for an in-flight index build before giving up.
+ * Long enough to cover the tail of a build that started at launch, short
+ * enough that a stuck build never holds up the operator.
+ */
+const QUERY_WAIT_MS = 4000
+
 const resident = new Map<string, ResidentIndex>()
 const building = new Map<string, Promise<{ ok: boolean; vectors: number }>>()
 /** Translations whose build already failed; do not retry on every keystroke. */
@@ -332,7 +339,14 @@ export async function buildIndex(
   return work
 }
 
-/** True once the vectors for a translation are usable without any more work. */
+/**
+ * True once the vectors for a translation are usable without any more work.
+ *
+ * `query()` returns an empty array both when nothing matches and when the
+ * index is still warming — very different answers for a live operator — so
+ * callers use this to tell them apart and fall back instead of showing an
+ * empty panel during the first seconds of a service.
+ */
 export const indexReady = (id: string): boolean => resident.has(id)
 
 /** True while a build is running. */
@@ -401,8 +415,21 @@ export async function query(
     index = await loadIndex(deps, id, doc)
   }
   if (!index) {
-    if (!failed.has(id)) scheduleIndex(deps, id, 0)
-    return []
+    if (failed.has(id)) return []
+    // Start the build here rather than via scheduleIndex: that one arms a
+    // timer, so nothing would be in `building` to wait on yet.
+    //
+    // Waiting beats returning "no match", which is indistinguishable from a
+    // real miss and leaves the operator with an empty panel during the first
+    // seconds of a service. Bounded, because a live service must not block.
+    const build = ensureIndex(deps, id, (percent, message) => {
+      if (percent === 0 || percent === 100) deps.ctx.toast('info', message)
+    })
+    index = await Promise.race([
+      build,
+      new Promise<ResidentIndex | null>((resolve) => setTimeout(() => resolve(null), QUERY_WAIT_MS))
+    ])
+    if (!index) return []
   }
 
   const { header, vectors } = index

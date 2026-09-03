@@ -16,6 +16,7 @@
  */
 import { parseReferences } from './parser'
 import { log } from '../../log'
+import { indexReady } from './embed'
 import { rerankParaphrase } from './rerank'
 import type { ServiceContext } from '../../context'
 import type { SearchQuery, SearchResult, Verse } from '@shared/types'
@@ -590,7 +591,13 @@ export async function runSearch(
   }
 
   if (results.length === 0 && mode === 'ai') {
-    results = textSearch(deps.store, doc, text, { limit, threshold })
+    // Nothing from the semantic tier. That happens for two very different
+    // reasons — genuinely no match, or the index is still warming during the
+    // first seconds after launch — and an empty panel is the wrong answer to
+    // the second one. Lexical scores are on a different scale to semantic
+    // confidence, so the semantic threshold is not applied to them.
+    const warming = !indexReady(translation)
+    results = textSearch(deps.store, doc, text, { limit, threshold: warming ? 0 : threshold })
   }
 
   return results.slice(0, limit)
