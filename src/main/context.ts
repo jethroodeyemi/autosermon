@@ -97,6 +97,8 @@ export interface Services {
     show: (content: import('../shared/types').ProgramContent) => void
     clear: () => void
     state: () => import('../shared/types').ProgramState
+    /** Cut the audience display to black without losing what is loaded. */
+    blackout: (on: boolean) => void
   }
   timer?: {
     state: () => import('../shared/types').TimerState

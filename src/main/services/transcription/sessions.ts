@@ -12,6 +12,7 @@ import path from 'node:path'
 import type { SaveDialogResult } from '../../../shared/ipc'
 import type { ServiceContext } from '../../context'
 import type { Id, TranscriptSession } from '../../../shared/types'
+import os from 'node:os'
 
 const DEBOUNCE_MS = 1500
 
@@ -255,17 +256,29 @@ export const createSessionStore = (
         defaultPath: `${safeName(session.title)}.${format}`,
         filters: [{ name: format.toUpperCase(), extensions: [format] }]
       }
-      const result = win
-        ? await dialog.showSaveDialog(win, options)
-        : await dialog.showSaveDialog(options)
-      if (result.canceled || !result.filePath) return { canceled: true, path: null }
+
+      // Under the E2E harness there is nobody to answer an OS dialog, so it
+      // would block the main process until the test timed out. Write to a
+      // deterministic path instead, matching what library.ts does.
+      let target: string
+      if (process.env.AUTOSERMON_E2E === '1') {
+        const dir = path.join(os.tmpdir(), 'autosermon-e2e-out')
+        await fs.mkdir(dir, { recursive: true })
+        target = path.join(dir, `${safeName(session.title)}.${format}`)
+      } else {
+        const result = win
+          ? await dialog.showSaveDialog(win, options)
+          : await dialog.showSaveDialog(options)
+        if (result.canceled || !result.filePath) return { canceled: true, path: null }
+        target = result.filePath
+      }
 
       const body =
         format === 'json' ? JSON.stringify(session, null, 2) : format === 'srt' ? toSrt(session) : toTxt(session)
       try {
-        await fs.writeFile(result.filePath, body, 'utf8')
-        ctx.toast('success', `Transcript exported to ${path.basename(result.filePath)}.`)
-        return { canceled: false, path: result.filePath }
+        await fs.writeFile(target, body, 'utf8')
+        ctx.toast('success', `Transcript exported to ${path.basename(target)}.`)
+        return { canceled: false, path: target }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         ctx.toast('error', `Export failed: ${message}`)

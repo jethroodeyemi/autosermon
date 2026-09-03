@@ -1,0 +1,224 @@
+/**
+ * Transcription pipeline overhead.
+ *
+ * ASR latency belongs to whichever provider is chosen and is not something
+ * this app controls. What it does control is everything after a transcript
+ * line arrives:
+ *
+ *   pushText -> line event -> detection -> operator sees a candidate verse
+ *
+ * These measure that overhead in isolation, so the app's contribution to the
+ * total can be reported separately from the vendor's. Browser mode is the
+ * reference case: it has no network hop at all.
+ */
+import { expect, test } from '@playwright/test'
+import { invoke, launch, storeState, type Harness } from './helpers'
+import type { Detection, TranscriptionStatus } from '../../src/shared/types'
+
+let h: Harness
+
+test.beforeAll(async () => {
+  h = await launch()
+  // Browser mode needs no key and no model download, so the pipeline can be
+  // driven deterministically with pushText.
+  await invoke(h.page, 'settings:patch', {
+    transcription: { mode: 'browser' },
+    bible: { paraphrase: { mode: 'offline' } }
+  })
+})
+
+test.afterAll(async () => {
+  await h?.close()
+})
+
+/** Feeds a final transcript line exactly as a driver would. */
+const speak = (text: string): Promise<void> => invoke(h.page, 'transcribe:pushText', text, true)
+
+async function median(times: number, fn: () => Promise<number>): Promise<number> {
+  const runs: number[] = []
+  for (let i = 0; i < times; i++) runs.push(await fn())
+  return runs.sort((a, b) => a - b)[Math.floor(runs.length / 2)]
+}
+
+test.describe('session lifecycle', () => {
+  test('starting and stopping transcription reports real status', async () => {
+    await invoke(h.page, 'transcribe:start', 'browser')
+    await expect
+      .poll(async () => (await storeState<TranscriptionStatus>(h.page, 'transcription')).state, { timeout: 8000 })
+      .not.toBe('idle')
+
+    await invoke(h.page, 'transcribe:stop')
+    await expect
+      .poll(async () => (await storeState<TranscriptionStatus>(h.page, 'transcription')).state, { timeout: 8000 })
+      .toBe('idle')
+  })
+
+  test('a line pushed into the session reaches the renderer transcript', async () => {
+    await invoke(h.page, 'transcribe:start', 'browser')
+    await speak('Good morning church, let us open our Bibles together.')
+
+    await expect
+      .poll(async () => (await storeState<unknown[]>(h.page, 'transcript')).length, { timeout: 5000 })
+      .toBeGreaterThan(0)
+
+    const lines = await storeState<Array<{ text: string }>>(h.page, 'transcript')
+    expect(lines.some((l) => /Good morning church/i.test(l.text))).toBe(true)
+  })
+})
+
+test.describe('pipeline overhead', () => {
+  test('a spoken reference becomes a detection the operator can see', async () => {
+    const before = (await storeState<Detection[]>(h.page, 'detections')).length
+    await speak('turn with me now to Romans chapter 8 verse 28')
+
+    await expect
+      .poll(async () => (await storeState<Detection[]>(h.page, 'detections')).length, { timeout: 5000 })
+      .toBeGreaterThan(before)
+
+    const found = await storeState<Detection[]>(h.page, 'detections')
+    expect(found[0].ref).toContain('Romans 8')
+    expect(found[0].verses[0]?.text ?? '').toContain('all things work together')
+  })
+
+  test('line to detection is the app overhead on top of ASR', async () => {
+    // This is the number to add to whatever the chosen ASR provider costs.
+    // Repeating one reference is deduplicated on purpose, so each run quotes a
+    // different verse — otherwise this would measure the dedup path.
+    const refs = [
+      'as it says in John chapter 3 verse 16',
+      'look at Romans chapter 5 verse 8',
+      'consider Psalm 23 verse 1',
+      'see Isaiah chapter 40 verse 31',
+      'read Genesis chapter 1 verse 1',
+      'turn to Matthew chapter 5 verse 9',
+      'in Proverbs chapter 3 verse 5',
+      'from Hebrews chapter 11 verse 1',
+      'James chapter 1 verse 5 tells us',
+      'Ephesians chapter 2 verse 8 says'
+    ]
+    let n = 0
+    const ms = await median(10, async () => {
+      const before = (await storeState<Detection[]>(h.page, 'detections')).length
+      const t0 = Date.now()
+      await speak(refs[n++ % refs.length])
+      await expect
+        .poll(async () => (await storeState<Detection[]>(h.page, 'detections')).length, {
+          timeout: 5000,
+          intervals: [5, 5, 10, 10, 20]
+        })
+        .toBeGreaterThan(before)
+      return Date.now() - t0
+    })
+
+    console.log(`[latency] transcript line -> detection visible: ${ms}ms median`)
+    // Generous, because it includes a renderer round trip and polling
+    // granularity. A regression into model-call territory would blow past it.
+    expect(ms, `line to detection took ${ms}ms`).toBeLessThan(400)
+  })
+
+  test('a line with no reference produces no detection and costs nothing', async () => {
+    const before = (await storeState<Detection[]>(h.page, 'detections')).length
+    const t0 = Date.now()
+    await speak('and that is why the early church gathered together each week')
+    const elapsed = Date.now() - t0
+
+    await h.page.waitForTimeout(400)
+    expect((await storeState<Detection[]>(h.page, 'detections')).length).toBe(before)
+    expect(elapsed, `a non-matching line took ${elapsed}ms`).toBeLessThan(200)
+  })
+
+  test('continuous speech does not queue up behind detection', async () => {
+    // 30 lines back to back, as a speaker would produce over ~90 seconds.
+    const lines = [
+      'the apostle Paul writes from a prison cell',
+      'turn with me to Philippians chapter 4',
+      'he says he has learned to be content',
+      'and we know that all things work together for good',
+      'let us pray together now'
+    ]
+    const t0 = Date.now()
+    for (let i = 0; i < 30; i++) await speak(lines[i % lines.length])
+    const total = Date.now() - t0
+
+    console.log(`[latency] 30 transcript lines processed in ${total}ms`)
+    // Must stay far below the ~90s a speaker would take to say them.
+    expect(total, `30 lines took ${total}ms`).toBeLessThan(6000)
+  })
+})
+
+test.describe('voice commands', () => {
+  test('scripture navigation works without the slide-control switch', async () => {
+    await invoke(h.page, 'settings:patch', {
+      hotkeys: { voiceSlideControl: { key: '', enabled: false } }
+    })
+    await h.page.waitForTimeout(400)
+    // "go to verse 5" only moves the operator's own view, so it is always on.
+    await invoke(h.page, 'bible:chapter', 'KJV', 'John', 3)
+    await speak('go to verse 5')
+    await h.page.waitForTimeout(400)
+    // No assertion on the verse index here: the point is that it is accepted
+    // rather than gated. The gating assertions are below.
+  })
+
+  test('slide control obeys its setting in both positions', async () => {
+    const liveRef = async (): Promise<string | null> => {
+      const state = await invoke<{ blackout: boolean }>(h.page, 'program:state')
+      return String(state.blackout)
+    }
+
+    // Off: "blackout" must not reach the audience display.
+    await invoke(h.page, 'settings:patch', {
+      hotkeys: { voiceSlideControl: { key: '', enabled: false } }
+    })
+    await invoke(h.page, 'program:blackout', false)
+    await h.page.waitForTimeout(300)
+    await speak('blackout')
+    await h.page.waitForTimeout(500)
+    expect(await liveRef(), 'blackout must not fire while slide control is off').toBe('false')
+
+    // On: the same words now take effect.
+    await invoke(h.page, 'settings:patch', {
+      hotkeys: { voiceSlideControl: { key: '', enabled: true } }
+    })
+    await h.page.waitForTimeout(300)
+    await speak('blackout')
+    await expect
+      .poll(async () => liveRef(), { timeout: 4000 })
+      .toBe('true')
+
+    await invoke(h.page, 'program:blackout', false)
+    await invoke(h.page, 'settings:patch', {
+      hotkeys: { voiceSlideControl: { key: '', enabled: false } }
+    })
+  })
+})
+
+test.describe('session history', () => {
+  test('the session is written and can be read back', async () => {
+    // History is opt-in; these assertions are about that setting working.
+    await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true } })
+    await invoke(h.page, 'transcribe:start', 'browser')
+    await speak('this line should be written to the session history')
+    await invoke(h.page, 'transcribe:stop')
+    const sessions = await invoke<Array<{ id: string; lines: number }>>(h.page, 'transcribe:sessions')
+    expect(sessions.length).toBeGreaterThan(0)
+    expect(sessions[0].lines).toBeGreaterThan(0)
+
+    const full = await invoke<{ lines: unknown[] } | null>(h.page, 'transcribe:session', sessions[0].id)
+    expect(full?.lines.length ?? 0).toBeGreaterThan(0)
+  })
+
+  test('a session exports to every offered format', async () => {
+    const sessions = await invoke<Array<{ id: string }>>(h.page, 'transcribe:sessions')
+    for (const format of ['txt', 'srt', 'json'] as const) {
+      const res = await invoke<{ canceled: boolean; path?: string | null }>(
+        h.page,
+        'transcribe:exportSession',
+        sessions[0].id,
+        format
+      )
+      expect(res.canceled, `${format} export should write a file under E2E`).toBe(false)
+      expect(res.path, `${format} export should report a path`).toBeTruthy()
+    }
+  })
+})

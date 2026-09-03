@@ -39,7 +39,14 @@ export interface VoiceCommands {
 }
 
 export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
-  const enabled = (): boolean => ctx.settings().hotkeys.voiceCommands?.enabled !== false
+/**
+ * Slide-control commands are opt-in because they change what the congregation
+ * is looking at; scripture navigation only moves the operator's own view and
+ * is always available. The Hotkeys settings page exposes exactly this one
+ * switch, and it must be the same key the page writes.
+ */
+  const slideControlEnabled = (): boolean =>
+    ctx.settings().hotkeys.voiceSlideControl?.enabled === true
   const slidesEnabled = (): boolean => ctx.settings().songs.hotkeysEnabled
 
   const scriptureContent = (): { verses: Verse[]; translation: string } | null => {
@@ -190,7 +197,13 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     return true
   }
 
-  const rules: Array<{ label: string; re: RegExp; run: (match: RegExpMatchArray) => boolean }> = [
+  const rules: Array<{
+    label: string
+    re: RegExp
+    run: (match: RegExpMatchArray) => boolean
+    /** Acts on the live output, so it obeys the opt-in setting. */
+    slideControl?: boolean
+  }> = [
     { label: 'next verse', re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
     {
       label: 'previous verse',
@@ -208,22 +221,23 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       re: /^(?:go to|jump to|show|show me) verse (\d{1,3})$/,
       run: (m) => goToVerse(Number(m[1]))
     },
-    { label: 'clear screen', re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
-    { label: 'next slide', re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
+    { slideControl: true, label: 'clear screen', re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
+    { slideControl: true, label: 'next slide', re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
     {
+      slideControl: true,
       label: 'previous slide',
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) slide$/,
       run: () => moveSlide(-1)
     },
-    { label: 'blackout', re: /^black ?out(?: the screen)?$/, run: () => blackout() }
+    { slideControl: true, label: 'blackout', re: /^black ?out(?: the screen)?$/, run: () => blackout() }
   ]
 
   return {
     handle(text: string): boolean {
-      if (!enabled()) return false
       for (const phrase of candidates(text)) {
         if (!phrase) continue
         for (const rule of rules) {
+          if (rule.slideControl && !slideControlEnabled()) continue
           const match = rule.re.exec(phrase)
           if (!match) continue
           let fired = false

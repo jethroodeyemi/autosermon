@@ -277,6 +277,8 @@ export const sampleSchedule = (): Schedule => {
 /* ---------------------------------------------------------- settings */
 
 export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
+  /** Slide-control voice commands. Off by default: they act on the live output. */
+  voiceSlideControl: { key: '', enabled: false },
   toggleAutoTrigger: { key: 'A', enabled: true },
   toggleTranscription: { key: 'Shift+T', enabled: true },
   toggleRecording: { key: 'Shift+R', enabled: true },

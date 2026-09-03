@@ -258,7 +258,15 @@ const mod: ServiceModule = {
 
     context.handle('program:snapshot', async () => snapshot())
 
-    context.services.program = { show, clear, state: cloneState }
+    context.services.program = {
+      show,
+      clear,
+      state: cloneState,
+      blackout: (on: boolean) => {
+        state.blackout = on
+        publish()
+      }
+    }
 
     try {
       screen.on('display-added', onDisplaysChanged)

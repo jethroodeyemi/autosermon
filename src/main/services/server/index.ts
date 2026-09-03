@@ -200,6 +200,14 @@ const controls: Controls = {
 
   blackout: async (on) => {
     if ((programState()?.blackout ?? false) === on) return
+    // Direct now that the program service publishes blackout. This used to go
+    // through the operator window, which meant the LAN remote could not black
+    // the screen while that window was closed.
+    const program = ctxRef?.services.program
+    if (program) {
+      program.blackout(on)
+      return
+    }
     await viaRenderer('program:blackout', on)
   },
 
