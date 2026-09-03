@@ -513,6 +513,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           </div>
           <Check
             label="Draw an outline around the glyphs"
+            title="Enable stroke"
             checked={!!st.stroke}
             onChange={(on) => onStyle({ stroke: on ? { width: 2, color: '#000000' } : null })}
           />
@@ -572,6 +573,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           </div>
           <Check
             label="Cast a shadow behind the text"
+            title="Enable text shadow"
             checked={!!st.shadow}
             onChange={(on) =>
               onStyle({ shadow: on ? { x: 0, y: 2, blur: 12, color: 'rgba(0,0,0,.75)' } : null })

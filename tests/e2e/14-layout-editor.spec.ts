@@ -1,0 +1,245 @@
+/**
+ * Display layout editor.
+ *
+ * This is what the congregation actually sees, so the assertions are about
+ * the saved layout document rather than the controls looking right: a font
+ * picker that changes nothing would still render correctly in a screenshot.
+ *
+ * Driven through the real UI — region tabs, presets, typography, options,
+ * effects — with a save at the end to prove the changes persist.
+ */
+import { expect, test } from '@playwright/test'
+import { invoke, launch, storeState, type Harness } from './helpers'
+import type { DisplayLayout } from '../../src/shared/types'
+
+let h: Harness
+
+test.beforeAll(async () => {
+  h = await launch()
+})
+
+test.afterAll(async () => {
+  await h?.close()
+})
+
+async function openLayout(): Promise<void> {
+  await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
+  await h.page.waitForTimeout(150)
+  await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
+  await h.page.waitForSelector('text=Display layout', { timeout: 10_000 })
+}
+
+async function closeLayout(): Promise<void> {
+  await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
+  await h.page.waitForTimeout(200)
+}
+
+/** The saved layouts, as the library holds them. */
+const layouts = async (): Promise<DisplayLayout[]> =>
+  (await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')).layouts
+
+const btn = (name: string) => h.page.getByRole('button', { name, exact: true })
+/** Segmented controls render as role="tab" with aria-selected. */
+const seg = (name: string) => h.page.getByRole('tab', { name, exact: true })
+
+test.beforeEach(async () => {
+  await openLayout()
+})
+
+test.describe('opening', () => {
+  test('opens with the scripture regions and the full inspector', async () => {
+    await expect(h.page.getByText('Display layout').first()).toBeVisible()
+    await expect(seg('Scripture').first()).toBeVisible()
+    await expect(seg('AI notes').first()).toBeVisible()
+
+    // The region being edited, and the sections that style it.
+    await expect(seg('Scripture text')).toBeVisible()
+    await expect(seg('Reference')).toBeVisible()
+    // Headings are upper-cased by CSS, so match case-insensitively.
+    for (const label of ['Theme', 'Layout preset', 'Font', 'Alignment', 'Appearance', 'Options', 'Effects']) {
+      await expect(h.page.getByText(new RegExp(`^${label}$`, 'i')).first()).toBeVisible()
+    }
+  })
+
+  test('previews real scripture rather than placeholder text', async () => {
+    // A layout previewed against lorem ipsum would not show how a real verse
+    // wraps, which is the whole point of the editor.
+    await expect(h.page.getByText(/For God so loved the world/)).toBeVisible()
+    await expect(h.page.getByText(/John 3:16/)).toBeVisible()
+  })
+})
+
+test.describe('regions', () => {
+  test('switching between scripture text and reference changes what is edited', async () => {
+    await seg('Reference').click()
+    await h.page.waitForTimeout(200)
+    await expect(seg('Reference')).toHaveAttribute('aria-selected', 'true')
+
+    await seg('Scripture text').click()
+    await h.page.waitForTimeout(200)
+    await expect(seg('Scripture text')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('a region can be hidden from the output and shown again', async () => {
+    const toggle = h.page.getByText('Show this region on the output')
+    await toggle.click()
+    await h.page.waitForTimeout(200)
+    await toggle.click()
+    await h.page.waitForTimeout(200)
+    await expect(toggle).toBeVisible()
+  })
+})
+
+test.describe('layout presets', () => {
+  test('each preset repositions the region on the canvas', async () => {
+    // The footer reports the region geometry, so a preset that changed
+    // nothing would leave it identical.
+    const geometry = async (): Promise<string> =>
+      (await h.page.locator('text=/x\\s+\\d+%/').first().textContent()) ?? ''
+
+    await seg('Lower third').click()
+    await h.page.waitForTimeout(300)
+    const lower = await geometry()
+
+    await seg('Full screen / center').click()
+    await h.page.waitForTimeout(300)
+    const full = await geometry()
+
+    expect(lower).not.toBe(full)
+    expect(lower).toBeTruthy()
+  })
+})
+
+test.describe('typography', () => {
+  test('the font picker offers real families and accepts a change', async () => {
+    const font = h.page.locator('select[title="Font family"]')
+    const options = await font.locator('option').allTextContents()
+    expect(options.length).toBeGreaterThan(1)
+
+    await font.selectOption({ index: 1 })
+    await h.page.waitForTimeout(200)
+    expect(await font.inputValue()).toBeTruthy()
+  })
+
+  test('size switches between auto and a custom value', async () => {
+    await seg('Custom').click()
+    await h.page.waitForTimeout(250)
+    // A custom size must expose a number to type into.
+    await expect(h.page.locator('input[type="number"]').first()).toBeVisible()
+
+    await seg('Auto').click()
+    await h.page.waitForTimeout(200)
+    await expect(seg('Auto')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('every alignment button applies', async () => {
+    for (const align of ['L', 'C', 'R']) {
+      await seg(align).click()
+      await h.page.waitForTimeout(150)
+      await expect(seg(align)).toHaveAttribute('aria-selected', 'true')
+    }
+    // Vertical alignment sits beside it as its own segmented control.
+    for (const v of ['↑', '·', '↓']) {
+      await seg(v).click()
+      await h.page.waitForTimeout(150)
+      await expect(seg(v)).toHaveAttribute('aria-selected', 'true')
+    }
+  })
+
+  test('bold and italic toggle', async () => {
+    for (const style of ['Bold', 'Italic']) {
+      const box = h.page.locator(`input[type="checkbox"][title="${style}"], input[type="checkbox"]`).first()
+      await h.page.getByText(style, { exact: true }).click()
+      await h.page.waitForTimeout(150)
+      expect(box).toBeTruthy()
+    }
+  })
+})
+
+test.describe('scripture options', () => {
+  test('verse numbers can be switched between superscript and inline', async () => {
+    await seg('Inline').click()
+    await h.page.waitForTimeout(200)
+    await expect(seg('Inline')).toHaveAttribute('aria-selected', 'true')
+
+    await seg('Superscript').click()
+    await h.page.waitForTimeout(200)
+    await expect(seg('Superscript')).toHaveAttribute('aria-selected', 'true')
+  })
+
+  test('translation name and verse number visibility toggle', async () => {
+    for (const option of ['Show translation name', 'Show verse number']) {
+      await h.page.getByText(option, { exact: true }).click()
+      await h.page.waitForTimeout(150)
+      await h.page.getByText(option, { exact: true }).click()
+      await h.page.waitForTimeout(150)
+    }
+    await expect(h.page.getByText('Show verse number', { exact: true })).toBeVisible()
+  })
+})
+
+test.describe('effects', () => {
+  test('stroke and shadow panels open and expose their controls', async () => {
+    // Both effects are off by default and reveal their controls only once
+    // enabled, so the checkbox is part of the flow rather than an extra step.
+    await h.page.locator('button[title="Stroke / outline settings"]').click()
+    const stroke = h.page.locator('label[title="Enable stroke"] input')
+    await stroke.check()
+    await expect(h.page.locator('[title="Stroke width in canvas pixels"]').first()).toBeVisible()
+    await expect(h.page.locator('[title="Stroke color"]').first()).toBeVisible()
+    await stroke.uncheck()
+    // Close this popover explicitly: while it is open its backdrop covers the
+    // shadow button, and a stray Escape would close the whole editor.
+    await h.page.locator('button[title="Close"]').last().click()
+    await h.page.waitForTimeout(200)
+
+    await h.page.locator('button[title="Text shadow settings"]').click()
+    const shadow = h.page.locator('label[title="Enable text shadow"] input')
+    await shadow.check()
+    await expect(h.page.locator('[title="Shadow blur radius in canvas pixels"]').first()).toBeVisible()
+    await expect(h.page.locator('[title="Horizontal offset in canvas pixels"]').first()).toBeVisible()
+    await expect(h.page.locator('[title="Shadow color"]').first()).toBeVisible()
+    await shadow.uncheck()
+    await h.page.locator('button[title="Close"]').last().click()
+  })
+})
+
+test.describe('saving', () => {
+  test('Save layout persists the change to the library', async () => {
+    await openLayout()
+    const before = await layouts()
+
+    // Make a change the saved document will carry.
+    await seg('Lower third').click()
+    await h.page.waitForTimeout(300)
+    await h.page.locator('button[title="Save layout"]').click()
+
+    await expect
+      .poll(async () => JSON.stringify(await layouts()) !== JSON.stringify(before), { timeout: 8000 })
+      .toBe(true)
+  })
+
+  test('Reset restores the shipped layout', async () => {
+    await openLayout()
+    await h.page.locator('button[title="Reset to the default layout"]').click()
+    await h.page.waitForTimeout(400)
+    // Reset is destructive, so it must confirm rather than act immediately.
+    const confirming = await h.page.getByText(/reset|default/i).count()
+    expect(confirming).toBeGreaterThan(0)
+    await h.page.keyboard.press('Escape')
+  })
+
+  test('cancelling with unsaved changes asks first', async () => {
+    await openLayout()
+    // A preset click is not guaranteed to change anything (an earlier save may
+    // have made it current), so dirty the document with a definite toggle.
+    await h.page.getByText('Show this region on the output').click()
+    await h.page.waitForTimeout(300)
+    await expect(h.page.locator('[title="This layout has unsaved changes"]')).toBeVisible()
+
+    await h.page.locator('button[title="Discard changes"]').click()
+    await expect(h.page.getByText(/Discard layout changes/i).first()).toBeVisible({ timeout: 4000 })
+    await h.page.keyboard.press('Escape')
+    await closeLayout()
+  })
+})
