@@ -593,15 +593,10 @@ const allowances = (p: Plan): string =>
 /**
  * The tiers, on the account just created.
  *
- * Nothing here takes money, because nothing anywhere takes money yet: there
- * is no Stripe dependency, no checkout route in the gateway, and the
- * workspace billing page says so itself. So this states what each tier costs
- * and includes and hands the operator to the workspace. A Subscribe button
- * that silently did nothing would be worse than the trip to the browser.
- *
- * The desktop cannot know whether a given deployment has checkout connected —
- * that is a server-side key — so the copy promises a page, not a purchase,
- * and lets the workspace tell the rest of the truth.
+ * Picking a paid tier opens Stripe checkout in the operator's browser, which
+ * is the only correct place for it: a desktop app must never be on the path of
+ * a card. Free — that is, a downgrade or cancellation — opens Stripe's portal,
+ * where the card and invoices already live.
  *
  * Every figure is read from the shared entitlements table and the "adds"
  * lines are derived from the feature sets, so a change to a plan reaches this
@@ -612,6 +607,54 @@ const PlanStep: React.FC = () => {
   const inForce = effectivePlan(account)
   const billed = planOf(account.plan)
   const lapsed = account.active === false && billed.id !== 'free'
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  /**
+   * Picking a paid plan opens Stripe in the operator's browser.
+   *
+   * A desktop app must never be on the path of a card, so the gateway mints
+   * the checkout url against this device's token and the browser does the
+   * rest. The plan only becomes real when Stripe's webhook says so, which
+   * this app picks up on its next sync — so setup carries on either way.
+   */
+  const choose = async (plan: string): Promise<void> => {
+    if (plan === inForce.id) return
+    if (plan === 'free') {
+      // Downgrades and cancellation live in Stripe's portal, which is also
+      // where the card and invoices are.
+      setBusy(plan)
+      setError(null)
+      try {
+        const { url } = await window.autosermon['account:billingPortal']()
+        await window.autosermon['app:openExternal'](url)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not open the billing portal.')
+      } finally {
+        setBusy(null)
+      }
+      return
+    }
+    setBusy(plan)
+    setError(null)
+    try {
+      const { url } = await window.autosermon['account:checkout'](plan)
+      await window.autosermon['app:openExternal'](url)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start checkout.')
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  if (!account.signedIn) {
+    return (
+      <p className={s.hint}>
+        Plans belong to an account. Go back a step to sign in, or carry on — AutoSermon runs on the free
+        tier without one.
+      </p>
+    )
+  }
 
   return (
     <>
@@ -625,7 +668,21 @@ const PlanStep: React.FC = () => {
         {sellablePlans().map((p) => {
           const adds = planAdds(p.id)
           return (
-            <div key={p.id} className={cx(s.plan, p.id === inForce.id && s.planOn)}>
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={p.id === inForce.id}
+              disabled={busy !== null}
+              className={cx(s.plan, p.id === inForce.id && s.planOn)}
+              onClick={() => void choose(p.id)}
+              title={
+                p.id === inForce.id
+                  ? `You are on ${p.name}`
+                  : p.price > 0
+                    ? `Subscribe to ${p.name} — opens Stripe in your browser`
+                    : 'Change or cancel your plan in Stripe'
+              }
+            >
               <div className={s.planTop}>
                 <span className={s.planName}>{p.name}</span>
                 {p.id === inForce.id && <span className={s.badge}>current</span>}
@@ -647,18 +704,26 @@ const PlanStep: React.FC = () => {
                   {p.id === 'free' ? 'Unlocks' : 'Adds'} {adds.map((f) => FEATURE_LABELS[f]).join(', ')}
                 </div>
               )}
-            </div>
+            </button>
           )
         })}
       </div>
 
+      {error && (
+        <p className={s.error} role="alert">
+          {error}
+        </p>
+      )}
+
       <button
         type="button"
         className={s.formCta}
+        disabled={busy !== null}
         onClick={() => void window.autosermon['account:openWorkspace']('billing')}
         title="Open the workspace billing page in your browser"
       >
-        Open plans in your browser
+        {busy ? <Spinner /> : null}
+        View full plan details in your browser
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
           <path d="M14 4h6v6M20 4l-9 9" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" strokeLinecap="round" />

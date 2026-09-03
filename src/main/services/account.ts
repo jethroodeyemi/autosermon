@@ -530,6 +530,19 @@ const mod: ServiceModule = {
     )
     ctx.handle('account:formAvailable', async () => CLERK_FRONTEND_API !== null)
 
+    /*
+     * Checkout and the billing portal are opened in the operator's browser.
+     * The app asks the gateway for a url — authenticated by the device token,
+     * so the plan is bought for the account this machine is signed into — and
+     * never handles a card itself.
+     */
+    ctx.handle('account:checkout', async (plan: string) =>
+      call<{ url: string }>('/api/v1/billing/checkout', { method: 'POST', body: { plan }, auth: true })
+    )
+    ctx.handle('account:billingPortal', async () =>
+      call<{ url: string }>('/api/v1/billing/portal', { method: 'POST', auth: true })
+    )
+
     ctx.handle('account:cancelSignIn', async () => {
       stopPolling()
     })

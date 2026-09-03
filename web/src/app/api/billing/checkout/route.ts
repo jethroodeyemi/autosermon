@@ -1,0 +1,52 @@
+/**
+ * Checkout for the signed-in workspace user.
+ *
+ * Separate from /api/v1/billing/checkout, which the desktop app calls with a
+ * device token. Same helper underneath, so there is one description of how a
+ * church starts paying — only the credential differs.
+ */
+import { checkoutUrl } from '@/lib/billing'
+import { currentUser } from '@/lib/auth'
+import { prisma } from '@/lib/db'
+import { isPaidPlan, stripeConfigured } from '@/lib/stripe'
+
+export const runtime = 'nodejs'
+
+export async function POST(req: Request): Promise<Response> {
+  if (!stripeConfigured()) {
+    return Response.json({ ok: false, error: 'Billing is not configured.' }, { status: 503 })
+  }
+  const user = await currentUser()
+  if (!user) return Response.json({ ok: false, error: 'Sign in first.' }, { status: 401 })
+
+  let body: Record<string, unknown>
+  try {
+    body = (await req.json()) as Record<string, unknown>
+  } catch {
+    return Response.json({ ok: false, error: 'Expected a JSON body.' }, { status: 400 })
+  }
+
+  const plan = String(body.plan ?? '').trim()
+  if (!isPaidPlan(plan)) return Response.json({ ok: false, error: 'That plan cannot be bought.' }, { status: 400 })
+
+  const membership = await prisma.membership.findFirst({
+    where: { userId: user.id },
+    include: { organization: true }
+  })
+  if (!membership) return Response.json({ ok: false, error: 'No workspace.' }, { status: 403 })
+
+  try {
+    const url = await checkoutUrl({
+      organizationId: membership.organizationId,
+      email: user.email,
+      orgName: membership.organization.name,
+      plan,
+      successPath: '/workspace/billing?checkout=done',
+      cancelPath: '/workspace/billing?checkout=cancelled'
+    })
+    return Response.json({ ok: true, url })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Could not start checkout.'
+    return Response.json({ ok: false, error: message }, { status: 502 })
+  }
+}

@@ -131,6 +131,16 @@ export interface ApiSchema {
    * their own laptop can just type their email. Creating an account is not
    * here on purpose: Clerk requires a browser bot-check for that.
    */
+  /**
+   * Starts a Stripe checkout for a paid plan and returns its url.
+   *
+   * The app opens that url in the operator's browser: a desktop app must never
+   * be on the path of a card. The plan only becomes real when Stripe's webhook
+   * says so, which this app then learns from its own next sync.
+   */
+  'account:checkout': (plan: string) => Promise<{ url: string }>
+  /** The Stripe customer portal, for changing or cancelling an existing plan. */
+  'account:billingPortal': () => Promise<{ url: string }>
   'account:formAvailable': () => Promise<boolean>
   'account:formSignIn': (email: string, password: string) => Promise<FormStep>
   'account:formSendCode': (factor: 'first' | 'second') => Promise<FormStep>
@@ -339,6 +349,7 @@ export const API_KEYS: ApiKey[] = [
   'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
+  'account:checkout', 'account:billingPortal',
   'account:formAvailable', 'account:formSignIn', 'account:formSendCode', 'account:formSubmitCode',
   'account:formBeginReset', 'account:formSubmitReset',
   'account:openWorkspace',

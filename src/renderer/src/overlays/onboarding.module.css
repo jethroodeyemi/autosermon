@@ -663,12 +663,24 @@
   gap: 8px;
 }
 .plan {
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
   padding: 12px 14px;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: transparent;
 }
-/* The tier in force is marked, not selected — nothing here changes it. */
+/* The tier currently in force. Picking another opens Stripe. */
+.plan:hover:not(:disabled):not(.planOn) {
+  border-color: var(--border-hover);
+}
+.plan:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .planOn {
   border-color: var(--fg);
   background: var(--surface);

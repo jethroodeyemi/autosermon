@@ -1,14 +1,16 @@
 /**
  * Plan & billing.
  *
- * Stripe is not wired yet, so this says so plainly rather than showing a
- * checkout button that goes nowhere. Everything else — the plan in force,
- * the allowances, the renewal date — is real.
+ * Choosing a paid tier opens Stripe Checkout; managing an existing one opens
+ * Stripe's customer portal. Nothing about a card passes through this app.
+ * A deployment with no Stripe key says so rather than showing buttons that
+ * cannot work.
  */
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { PLAN_IDS, PLANS, fromDbPlan, yearlyMonthly } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
+import { PlanActions } from '@/components/PlanActions'
 import w from '../workspace.module.css'
 
 export const dynamic = 'force-dynamic'
@@ -24,6 +26,7 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
   const billed = fromDbPlan(sub?.plan ?? 'FREE')
   const { plan, active } = effectivePlanId(billed, sub?.status ?? 'ACTIVE')
   const stripeReady = Boolean(process.env.STRIPE_SECRET_KEY)
+  const hasBilling = Boolean(sub?.stripeCustomerId)
 
   return (
     <>
@@ -80,7 +83,7 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
 
           {!stripeReady && (
             <p className={w.empty}>
-              Checkout is not connected on this deployment yet, so plans cannot be changed here. Everything
+              Checkout is not connected on this deployment, so plans cannot be changed here. Everything
               below is what each plan includes.
             </p>
           )}
@@ -105,6 +108,14 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
                 <span className="mono" style={{ fontSize: 13, color: 'var(--fg-muted)' }}>
                   {p.price === 0 ? '$0' : `$${p.price} · $${yearlyMonthly(p)} yearly`}
                 </span>
+                {stripeReady && (
+                  <PlanActions
+                    plan={id}
+                    current={id === plan}
+                    purchasable={p.available && p.price > 0}
+                    hasBilling={hasBilling}
+                  />
+                )}
               </div>
             )
           })}

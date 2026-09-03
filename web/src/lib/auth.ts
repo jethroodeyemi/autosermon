@@ -12,6 +12,7 @@
  */
 import { cookies } from 'next/headers'
 import { prisma } from './db'
+import { freePeriodEnd } from './plans'
 import type { User } from '@prisma/client'
 
 export const clerkConfigured = (): boolean =>
@@ -23,11 +24,6 @@ export const isProduction = (): boolean => process.env.NODE_ENV === 'production'
 const DEV_COOKIE = 'autosermon_dev_user'
 
 /** A far-future period end for the Free plan, which does not renew. */
-const freePeriodEnd = (): Date => {
-  const d = new Date()
-  d.setUTCFullYear(d.getUTCFullYear() + 10)
-  return d
-}
 
 export class AuthError extends Error {
   constructor(
@@ -68,6 +64,14 @@ async function clerkUserId(): Promise<string | null> {
     const { userId } = await auth({ treatPendingAsSignedOut: false })
     return userId ?? null
   } catch (err) {
+    /*
+     * Next signals "this route cannot be static" by throwing. Catching that
+     * would tell the caller nobody is signed in AND rob Next of the signal, so
+     * a route that reads the session could be prerendered as though it never
+     * did. Hand it straight back.
+     */
+    if (err instanceof Error && /Dynamic server usage|DYNAMIC_SERVER_USAGE/.test(err.message)) throw err
+
     /*
      * Do not swallow this silently.
      *

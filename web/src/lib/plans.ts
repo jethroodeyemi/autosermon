@@ -183,3 +183,17 @@ export const windowEnd = (period: Period, at: Date = new Date()): Date => {
   else end.setUTCDate(end.getUTCDate() + 7)
   return end
 }
+
+/**
+ * How far ahead a Free subscription's period runs.
+ *
+ * Free never renews, but the column is non-null and the usage rollups key off
+ * it, so it needs a real horizon. Shared by provisioning and by the Stripe
+ * webhook, which drops a church back to Free when a subscription ends.
+ */
+export const freePeriodEnd = (): Date => {
+  const d = new Date()
+  d.setUTCFullYear(d.getUTCFullYear() + 10)
+  return d
+}
+
