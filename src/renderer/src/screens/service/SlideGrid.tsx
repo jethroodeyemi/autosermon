@@ -163,6 +163,10 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-pressed={selection.includes(index)}
+                // Same hooks as the grid card: a slide should be addressable
+                // the same way whichever view is showing it.
+                data-slide-index={index}
+                data-slide-live={liveIndex === index || undefined}
                 title={`Slide ${index + 1} · double-click to go live · right-click for options`}
                 className={cx(
                   s.listRow,

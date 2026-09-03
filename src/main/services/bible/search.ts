@@ -590,14 +590,17 @@ export async function runSearch(
     }
   }
 
-  if (results.length === 0 && mode === 'ai') {
-    // Nothing from the semantic tier. That happens for two very different
-    // reasons — genuinely no match, or the index is still warming during the
-    // first seconds after launch — and an empty panel is the wrong answer to
-    // the second one. Lexical scores are on a different scale to semantic
-    // confidence, so the semantic threshold is not applied to them.
-    const warming = !indexReady(translation)
-    results = textSearch(deps.store, doc, text, { limit, threshold: warming ? 0 : threshold })
+  if (results.length === 0 && mode === 'ai' && !indexReady(translation)) {
+    // The semantic tier returned nothing because its index is still warming
+    // during the first seconds after launch, not because nothing matched. An
+    // empty panel is the wrong answer to that, so fall back to word search.
+    //
+    // Only while warming, though: once the index is ready, "nothing cleared
+    // the confidence bar" is the honest answer. Word scores are capped at
+    // TEXT_THRESHOLD_CAP and mean something different, so returning them here
+    // would hand the operator a 55%-scale match while they had asked for 90%
+    // confidence — and in auto mode that goes straight to the screen.
+    results = textSearch(deps.store, doc, text, { limit, threshold: 0 })
   }
 
   return results.slice(0, limit)
