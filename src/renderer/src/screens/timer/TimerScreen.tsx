@@ -555,7 +555,10 @@ export const TimerScreen: React.FC = () => {
       setImporting(true)
       const built = await api['ai:scheduleFromImage'](picked.paths[0])
       if (built.length === 0) {
-        push('warn', 'No sessions could be read from that image.')
+        // The AI service has already toasted the real reason — a file that is
+        // not an image, an unreachable provider — so this stays neutral rather
+        // than contradicting it with "could not be read from that image".
+        push('warn', 'No sessions were added.')
         return
       }
       await persist(built, 'Imported schedule')

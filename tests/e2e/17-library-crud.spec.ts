@@ -7,6 +7,8 @@
  * items would be a data-loss bug nobody notices until the next Sunday.
  */
 import { expect, test } from '@playwright/test'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type {
   DisplayLayout,
@@ -327,5 +329,48 @@ test.describe('persistence', () => {
 
     const after = await snap()
     expect(after.items.some((i) => i.id === item.id)).toBe(true)
+  })
+})
+
+test.describe('backup and restore', () => {
+  test('a backup can be restored, bringing back what was deleted since', async () => {
+    // The disaster-recovery path. If this does not work, nothing else about
+    // the library mattering matters.
+    const marker = makeItem('Present At Backup') as ServiceItem
+    await invoke(h.page, 'library:saveItem', marker)
+    await h.page.waitForTimeout(400)
+
+    const backup = await invoke<{ canceled: boolean; path?: string | null }>(h.page, 'doc:backup')
+    expect(backup.canceled).toBe(false)
+    expect(backup.path).toBeTruthy()
+
+    // Lose it the way a real accident would: deleted and purged.
+    await invoke(h.page, 'library:deleteItem', marker.id)
+    await invoke(h.page, 'library:purgeDeleted', marker.id)
+    expect((await snap()).items.some((i) => i.id === marker.id)).toBe(false)
+
+    const restored = await invoke<{ ok: boolean; error?: string }>(h.page, 'doc:restore', backup.path)
+    expect(restored.error ?? '').toBe('')
+    expect(restored.ok).toBe(true)
+
+    await expect
+      .poll(async () => (await snap()).items.some((i) => i.id === marker.id), { timeout: 8000 })
+      .toBe(true)
+  })
+
+  test('restoring from a file that is not a backup is refused', async () => {
+    const res = await invoke<{ ok: boolean; error?: string }>(
+      h.page,
+      'doc:restore',
+      join(tmpdir(), 'definitely-not-a-backup.asbak')
+    )
+    expect(res.ok).toBe(false)
+    expect(res.error, 'a refused restore must say why').toBeTruthy()
+  })
+
+  test('restore with no path and no picker is a clean cancel', async () => {
+    const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'doc:restore')
+    expect(res.ok).toBe(false)
+    expect(res.error).toBe('Cancelled')
   })
 })

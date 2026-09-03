@@ -168,7 +168,8 @@ export interface ApiSchema {
   'doc:openDialog': (filters: Array<{ name: string; extensions: string[] }>, multi?: boolean) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
   'doc:backup': () => Promise<SaveDialogResult>
-  'doc:restore': () => Promise<ImportResult>
+  /** Restores from `path`, or opens a picker when none is given. */
+  'doc:restore': (path?: string) => Promise<ImportResult>
 
   /* ----- media ----- */
   'media:list': () => Promise<MediaAsset[]>

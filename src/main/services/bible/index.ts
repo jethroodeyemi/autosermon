@@ -109,6 +109,15 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('bible:uninstall', async (id: string): Promise<void> => {
+      // Refuse to remove the last one. Without a translation every verse
+      // lookup, every detection and the whole Bible screen go empty, and the
+      // operator has no way back without a download.
+      const installed = active.installed()
+      if (installed.length <= 1 && installed.some((t) => normaliseId(t.id) === normaliseId(id))) {
+        ctx.toast('warn', 'That is your only Bible translation. Install another before removing this one.')
+        return
+      }
+
       forget(id)
       await active.uninstall(id)
       ctx.emit({ type: 'library:changed' })

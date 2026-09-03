@@ -1896,15 +1896,21 @@ const mod: ServiceModule = {
 
     /* ----------------------------------------------------------- restore */
 
-    ctx.handle('doc:restore', async () => {
+    ctx.handle('doc:restore', async (fromPath?: string) => {
       const created = emptyCreated()
-      if (isE2E()) return { ok: false, created, error: 'Cancelled' }
 
-      const [file] = await openDialogFor(ctx, {
-        title: 'Restore from a backup',
-        properties: ['openFile'],
-        filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
-      })
+      // An explicit path skips the picker. Beyond making the disaster-recovery
+      // path testable, it serves an operator dropping a .asbak onto the window.
+      let file = fromPath?.trim()
+      if (!file) {
+        if (isE2E()) return { ok: false, created, error: 'Cancelled' }
+        const [picked] = await openDialogFor(ctx, {
+          title: 'Restore from a backup',
+          properties: ['openFile'],
+          filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
+        })
+        file = picked
+      }
       if (!file) return { ok: false, created, error: 'Cancelled' }
 
       let document: ReadDocumentResult
