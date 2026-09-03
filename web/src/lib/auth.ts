@@ -50,7 +50,22 @@ async function clerkUserId(): Promise<string | null> {
   if (!clerkConfigured()) return null
   try {
     const { auth } = await import('@clerk/nextjs/server')
-    const { userId } = await auth()
+    /*
+     * `treatPendingAsSignedOut: false` because AutoSermon does not use Clerk
+     * Organizations.
+     *
+     * If the Clerk instance has organizations switched on, every session
+     * carries a "choose-organization" task until the user joins one, and
+     * Clerk reports that session as `pending`. auth() treats pending as
+     * signed out by default, so the whole app decided nobody was ever signed
+     * in: activation bounced back to the sign-in form, which then refused
+     * with "You're already signed in."
+     *
+     * Churches are our own Organization rows, created by provisionUser for
+     * every account, so a Clerk-side organization task means nothing here and
+     * a pending session is a real one.
+     */
+    const { userId } = await auth({ treatPendingAsSignedOut: false })
     return userId ?? null
   } catch (err) {
     /*
