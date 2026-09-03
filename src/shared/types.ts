@@ -345,7 +345,16 @@ export interface TranscriptSession {
   title: string
 }
 
-export type TranscriptionMode = 'cloud' | 'local' | 'browser' | 'remote'
+/**
+ * How speech is recognised.
+ *
+ * There is no 'browser' mode. Chromium exposes the Web Speech API, but the
+ * service behind it needs Google API keys that Electron does not ship, so it
+ * fails instantly with a network error on every machine. It used to be the
+ * default and the last-resort fallback, which meant a fresh install could not
+ * transcribe at all.
+ */
+export type TranscriptionMode = 'cloud' | 'local' | 'remote'
 
 export type TranscriptionState = 'idle' | 'starting' | 'listening' | 'error' | 'stopping'
 
@@ -704,6 +713,12 @@ export interface Settings {
     onboardingDone: boolean
     /** The interactive walkthrough has been completed or skipped. */
     tourDone: boolean
+    /**
+     * Theme stamped on new service items, chosen during onboarding.
+     *
+     * Null means "no theme", which is what a fresh item used to always get.
+     */
+    defaultThemeId: Id | null
   }
 }
 

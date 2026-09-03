@@ -180,7 +180,12 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 onDragOver={(e) => overDrag(index, e, 'y')}
                 onDrop={(e) => finishDrag(index, e)}
                 onDragEnd={endDrag}
-                onClick={(e) => onSelect(index, e)}
+                onClick={(e) => {
+                  onSelect(index, e)
+                  // Same gesture as the grid: a plain click goes live, and
+                  // the modifiers are reserved for multi-selection.
+                  if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
+                }}
                 onDoubleClick={() => onGoLive(index)}
                 onContextMenu={(e) => onSlideContext(index, e)}
                 onKeyDown={(e) => {

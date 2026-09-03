@@ -8,8 +8,8 @@ import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
-  { id: 'service', label: 'Service', tip: 'Playlists, service items and slides' },
   { id: 'verses', label: 'Bible', tip: 'Scripture search, detected verses, AI notes' },
+  { id: 'service', label: 'Service', tip: 'Playlists, service items and slides' },
   { id: 'timer', label: 'Timer', tip: 'Countdown and service schedule' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
   { id: 'assistant', label: 'Assistant', tip: 'AI assistant (Shift+A)' }
@@ -214,7 +214,7 @@ export const AppHeader: React.FC = () => {
             { label: 'Permissions', onSelect: () => setSettingsPage('permissions') },
             { sep: true },
             { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
-            { label: 'Setup walkthrough', onSelect: () => setOverlay({ onboardingOpen: true }) },
+            { label: 'Run setup again', onSelect: () => setOverlay({ onboardingOpen: true }) },
             { label: 'Interactive tour', onSelect: () => setOverlay({ tourOpen: true }) },
             { label: 'Report issue', onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/support') },
             { sep: true },

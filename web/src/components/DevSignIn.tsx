@@ -1,8 +1,10 @@
 'use client'
 
 import { useState, useTransition } from 'react'
-import { useRouter } from 'next/navigation'
-import a from '@/app/activate/activate.module.css'
+import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
+import { safeNext } from '@/lib/next-url'
+import a from './auth.module.css'
 
 /**
  * Development-only sign-in.
@@ -13,6 +15,7 @@ import a from '@/app/activate/activate.module.css'
  */
 export function DevSignIn({ mode }: { mode: 'sign-in' | 'sign-up' }): React.JSX.Element {
   const router = useRouter()
+  const after = safeNext(useSearchParams().get('next'))
   const [email, setEmail] = useState('')
   const [pending, start] = useTransition()
   const [error, setError] = useState<string | null>(null)
@@ -28,7 +31,7 @@ export function DevSignIn({ mode }: { mode: 'sign-in' | 'sign-up' }): React.JSX.
       })
       const body = (await res.json()) as { ok: boolean; error?: string }
       if (body.ok) {
-        router.push('/workspace')
+        router.push(after)
         router.refresh()
       } else {
         setError(body.error ?? 'Could not sign in.')
@@ -37,30 +40,38 @@ export function DevSignIn({ mode }: { mode: 'sign-in' | 'sign-up' }): React.JSX.
   }
 
   return (
-    <form className={a.form} onSubmit={submit}>
-      <label className={a.field}>
-        Email
-        <input
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="media@church.org"
-          className={a.code}
-          style={{ fontSize: 14, letterSpacing: 0, textAlign: 'left' }}
-          autoComplete="email"
-        />
-      </label>
+    <>
+      <form className={a.form} onSubmit={submit}>
+        {error && (
+          <p className={a.error} role="alert">
+            {error}
+          </p>
+        )}
 
-      {error && (
-        <p className={a.error} role="alert">
-          {error}
-        </p>
-      )}
+        <label className={a.field}>
+          Email
+          <input
+            type="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="media@church.org"
+            className={a.input}
+            autoComplete="email"
+          />
+        </label>
 
-      <button type="submit" className={a.approve} disabled={pending || !email}>
-        {pending ? 'Working…' : mode === 'sign-up' ? 'Create workspace' : 'Sign in'}
-      </button>
-    </form>
+        <button type="submit" className={a.cta} disabled={pending || !email}>
+          {pending ? 'Working…' : mode === 'sign-up' ? 'Create workspace' : 'Sign in'}
+        </button>
+      </form>
+
+      <p className={a.swap}>
+        {mode === 'sign-up' ? 'Already have an account? ' : 'New to AutoSermon? '}
+        <Link href={mode === 'sign-up' ? '/sign-in' : '/sign-up'}>
+          {mode === 'sign-up' ? 'Sign in' : 'Create an account'}
+        </Link>
+      </p>
+    </>
   )
 }

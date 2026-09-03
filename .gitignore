@@ -24,3 +24,6 @@ shot-*.png
 
 # Local-only test credentials.
 .secrets/
+
+# TypeScript incremental build state — regenerated, never reviewed.
+*.tsbuildinfo

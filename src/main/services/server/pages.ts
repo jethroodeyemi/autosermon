@@ -120,7 +120,7 @@ html,body{height:100%;background:#000;overflow:hidden;cursor:none;
   font:600 16px/1.2 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;
   -webkit-font-smoothing:antialiased}
 #stage{position:absolute;left:50%;top:50%;width:1920px;height:1080px;transform-origin:50% 50%;overflow:hidden;background:#000}
-.scene{position:absolute;inset:0;opacity:0;transition:opacity 260ms ease}
+.scene{position:absolute;inset:0;opacity:0;transform:none;transition:opacity 260ms ease,transform 260ms ease}
 .bg{position:absolute;inset:0}
 .bgv{position:absolute;inset:0;width:100%;height:100%}
 .dim{position:absolute;inset:0;background:#000}
@@ -397,12 +397,24 @@ function apply(st){
   if(key===lastKey){paintTimer();return}
   lastKey=key;
   var tr=(st&&st.transition)||{};
-  var dur=(tr.kind&&tr.kind!=='none')?Math.max(0,num(tr.duration,240)):0;
+  var kind=tr.kind||'fade';
+  var dur=(kind!=='none')?Math.max(0,num(tr.duration,240)):0;
+  var from=kind==='slide'?'translateX(6%)':(kind==='zoom'?'scale(1.06)':'none');
   var back=1-cur;
   scenes[back].style.transitionDuration=dur+'ms';
   scenes[cur].style.transitionDuration=dur+'ms';
   scenes[back].innerHTML=sceneHtml(st);
   fitAll(scenes[back]);
+  // Seed the incoming scene at its start pose with transitions off, then let
+  // the next frame animate it in. Without the reflow the browser coalesces
+  // both writes and nothing moves.
+  scenes[back].style.transition='none';
+  scenes[back].style.transform=from;
+  scenes[back].style.opacity=dur?'0':'1';
+  void scenes[back].offsetHeight;
+  scenes[back].style.transition='';
+  scenes[back].style.transitionDuration=dur+'ms';
+  scenes[back].style.transform='none';
   scenes[back].style.opacity='1';
   scenes[cur].style.opacity='0';
   var old=cur;

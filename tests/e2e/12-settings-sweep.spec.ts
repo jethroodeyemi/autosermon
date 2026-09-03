@@ -142,7 +142,7 @@ test.describe('every setting round-trips', () => {
     const cases: Array<{ path: string[]; values: readonly string[] }> = [
       { path: ['ui', 'theme'], values: ['dark', 'light'] },
       { path: ['ui', 'view'], values: ['grid', 'list'] },
-      { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote', 'browser'] },
+      { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
       {
         path: ['transcription', 'cloudProvider'],
         values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']

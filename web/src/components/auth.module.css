@@ -1,0 +1,238 @@
+/* ============================================================
+   Sign in / create account.
+
+   Taken from the AUTH screen of the site canvas: a 380px column
+   on the page rather than inside a card, brand pinned top-left,
+   centred heading, Google first, then the divider and the form.
+   ============================================================ */
+
+.wrap {
+  flex: 1;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 48px 24px;
+  position: relative;
+}
+
+.brand {
+  position: absolute;
+  top: 20px;
+  left: 24px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 14px;
+}
+.mark {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--inverted);
+  display: grid;
+  place-items: center;
+}
+.mark > span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--bg);
+}
+
+.col {
+  width: 380px;
+  max-width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  animation: fadeIn 0.2s ease;
+}
+
+.head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: center;
+}
+.h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.sub {
+  margin: 0;
+  color: var(--fg-muted);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.oauth {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.oauth:hover:not(:disabled) {
+  background: var(--surface);
+  border-color: var(--border-hover);
+}
+.oauth:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.or > span:first-child,
+.or > span:last-child {
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.fieldTop {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+/* Matches the text inside .field, which carries its own size and colour. */
+.fieldLabel {
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.link {
+  color: var(--fg-subtle);
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+.link:hover {
+  color: var(--fg);
+}
+
+.input {
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  outline: 0;
+  width: 100%;
+}
+.input:focus {
+  border-color: var(--border-hover);
+}
+.password {
+  font-family: var(--font-mono);
+}
+.otp {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  letter-spacing: 0.28em;
+  text-align: center;
+  height: 44px;
+}
+
+.cta {
+  height: 40px;
+  margin-top: 4px;
+  border: 1px solid var(--inverted);
+  border-radius: var(--r);
+  background: var(--inverted);
+  color: var(--inverted-fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.cta:hover:not(:disabled) {
+  background: var(--inverted-hover);
+  border-color: var(--inverted-hover);
+}
+.cta:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(229, 72, 77, 0.35);
+  border-radius: var(--r);
+  background: rgba(229, 72, 77, 0.08);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.notice {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.swap {
+  margin: 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--fg-subtle);
+}
+.swap a {
+  color: var(--fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.terms {
+  margin: 0;
+  text-align: center;
+  font-size: 11px;
+  color: var(--fg-faint);
+  line-height: 1.6;
+}
+.terms a {
+  color: var(--fg-subtle);
+  text-decoration: underline;
+}
+
+.warn {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--warning);
+  line-height: 1.6;
+}

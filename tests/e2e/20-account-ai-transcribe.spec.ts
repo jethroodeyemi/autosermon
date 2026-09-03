@@ -11,17 +11,23 @@ import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { invoke, launch, storeState, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import type { AccountState } from '../../src/shared/entitlements'
 import type { DeviceInfo, Session, TranscriptSession } from '../../src/shared/types'
 
 let h: Harness
+let asr: FakeAsr
 
 test.beforeAll(async () => {
   h = await launch()
+  // Remote mode against a local WebSocket ASR, so the specs drive a real
+  // driver rather than a stand-in that only accepted pushed text.
+  asr = await startFakeAsr()
+  await invoke(h.page, 'settings:patch', { transcription: { remoteUrl: asr.url } })
 })
 
 test.afterAll(async () => {
+  await asr?.close()
   await h?.close()
 })
 
@@ -146,7 +152,7 @@ test.describe('transcription devices and models', () => {
   test('a session can be deleted from history', async () => {
     await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true } })
     const made = await invoke<TranscriptSession>(h.page, 'transcribe:newSession')
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await invoke(h.page, 'transcribe:pushText', 'a line worth keeping', true)
     await invoke(h.page, 'transcribe:stop')
     await invoke(h.page, 'transcribe:newSession')

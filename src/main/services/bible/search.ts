@@ -343,6 +343,15 @@ const scoreVerse = (text: string, query: ParsedQuery): Scored | null => {
 export interface TextSearchOptions {
   limit: number
   threshold: number
+  /**
+   * Whether to cap the floor at TEXT_THRESHOLD_CAP.
+   *
+   * On by default: in word search the threshold means "how well the words
+   * match", so a 90% *confidence* bar must not empty a perfectly good word
+   * search. In 'ai' mode the bar really does mean confidence, so the caller
+   * turns this off and the number applies in full.
+   */
+  capThreshold?: boolean
 }
 
 /**
@@ -393,7 +402,8 @@ export const textSearch = (
   }
   if (candidates.length === 0) return []
 
-  const floor = Math.min(options.threshold, TEXT_THRESHOLD_CAP)
+  const floor =
+    options.capThreshold === false ? options.threshold : Math.min(options.threshold, TEXT_THRESHOLD_CAP)
   const scored: Scored[] = []
   for (const row of candidates) {
     const entry = doc.verses[row]
@@ -554,10 +564,28 @@ export async function runSearch(
   const doc = await deps.store.load(translation)
   if (!doc) return []
 
-  let results: SearchResult[] = []
-  if (mode !== 'ai') {
-    results = textSearch(deps.store, doc, text, { limit, threshold })
-  }
+  /*
+   * The word search runs in every mode, including 'ai'.
+   *
+   * It used to be skipped for 'ai', which made Cloud strictly worse than Local
+   * at the thing lexical search is best at: rare, literal terms. Searching a
+   * name like "Jethro" found nine verses on Local and nothing on Cloud,
+   * because the semantic tier blurs exactly the proper nouns a word index
+   * nails. Nobody expects the smarter setting to find less.
+   *
+   * The scale worry that motivated skipping it is handled by the threshold:
+   * a full phrase match scores 100 and anything weaker is scaled by coverage,
+   * so the operator's confidence bar still applies. Semantic hits are merged
+   * on top rather than replacing these.
+   */
+  let results: SearchResult[] = textSearch(deps.store, doc, text, {
+    limit,
+    threshold,
+    // In 'ai' the operator's number is a confidence bar and applies in full,
+    // so a weak word overlap cannot sneak past it. A literal hit on a rare
+    // term still scores 100 and clears any bar, which is the point.
+    capThreshold: mode !== 'ai'
+  })
 
   const settings = deps.ctx.settings().bible
   const semanticAllowed = settings.paraphrase.enabled !== false
@@ -591,15 +619,11 @@ export async function runSearch(
   }
 
   if (results.length === 0 && mode === 'ai' && !indexReady(translation)) {
-    // The semantic tier returned nothing because its index is still warming
-    // during the first seconds after launch, not because nothing matched. An
-    // empty panel is the wrong answer to that, so fall back to word search.
-    //
-    // Only while warming, though: once the index is ready, "nothing cleared
-    // the confidence bar" is the honest answer. Word scores are capped at
-    // TEXT_THRESHOLD_CAP and mean something different, so returning them here
-    // would hand the operator a 55%-scale match while they had asked for 90%
-    // confidence — and in auto mode that goes straight to the screen.
+    // Nothing cleared the bar and the semantic index is still warming during
+    // the first seconds after launch. Widen to a zero-threshold word search
+    // rather than show an empty panel for a reason that is about start-up
+    // timing, not about the query. Once the index is ready, "nothing matched"
+    // is the honest answer and the results above stand as they are.
     results = textSearch(deps.store, doc, text, { limit, threshold: 0 })
   }
 

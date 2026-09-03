@@ -40,32 +40,8 @@ export const cloneSlide = (slide: Slide): Slide => ({
   layers: slide.layers.map((l) => ({ ...l, id: makeId() }) as Layer)
 })
 
-/**
- * Resolves media asset ids to loadable URLs.
- *
- * `media:url` is asynchronous but `SlideView` needs a synchronous lookup, so
- * this keeps a small per-component cache and fills it in the background; the
- * slide re-renders as soon as a URL lands.
- */
-export function useAssetResolver(): (id: string) => string | undefined {
-  const [urls, setUrls] = useState<Record<string, string>>({})
-  const pending = useRef<Set<string>>(new Set())
-
-  return useCallback(
-    (id: string): string | undefined => {
-      const known = urls[id]
-      if (known) return known
-      if (!pending.current.has(id)) {
-        pending.current.add(id)
-        void window.autosermon['media:url'](id)
-          .then((url) => setUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url })))
-          .catch(() => undefined)
-      }
-      return undefined
-    },
-    [urls]
-  )
-}
+/** Re-exported so the service screens keep their existing import. */
+export { useAssetResolver } from '@/lib/assets'
 
 /* -------------------------------------------------------------- card */
 
@@ -115,7 +91,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
 }) => {
   const timerLabel = useStore((st) => st.schedule?.sessions.find((x) => x.id === slide.timerSessionId)?.name)
   const num = String(index + 1).padStart(2, '0')
-  const tip = `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · double-click to go live · right-click for options`
+  const tip = `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · click to go live · right-click for options`
 
   return (
     <div
@@ -138,7 +114,14 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       onDragOver={(e) => onDragOver(index, e)}
       onDrop={(e) => onDrop(index, e)}
       onDragEnd={onDragEnd}
-      onClick={(e) => onSelect(index, e)}
+      onClick={(e) => {
+        onSelect(index, e)
+        // There is no preview stage, so a plain click IS the go-live gesture.
+        // Ctrl/Cmd and Shift are held back for building a multi-selection —
+        // sending a slide to the congregation while the operator is only
+        // trying to select a range would be the worst possible surprise.
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
+      }}
       onDoubleClick={(e) => {
         e.stopPropagation()
         onGoLive(index)

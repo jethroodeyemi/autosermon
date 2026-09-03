@@ -44,14 +44,24 @@ async function decide(code: string, approve: boolean): Promise<{ ok: boolean; er
 export default async function ActivatePage({
   searchParams
 }: {
-  searchParams: Promise<{ code?: string }>
+  searchParams: Promise<{ code?: string; intent?: string }>
 }): Promise<React.JSX.Element> {
-  const { code = '' } = await searchParams
+  const { code = '', intent = '' } = await searchParams
   const user = await currentUser()
 
   if (!user) {
-    // Come back here after signing in, so the code is not lost on the way.
-    redirect(`/sign-in?next=${encodeURIComponent(`/activate?code=${code}`)}`)
+    /*
+     * Send them where they actually meant to go.
+     *
+     * The app opens this URL for three different buttons — sign in, create an
+     * account, and Google — and without the intent all three landed on the
+     * sign-in form, so "Create an account" asked people to sign in to an
+     * account they had not made yet.
+     */
+    const back = encodeURIComponent(`/activate?code=${code}`)
+    if (intent === 'signup') redirect(`/sign-up?next=${back}`)
+    if (intent === 'google') redirect(`/sign-in?next=${back}&sso=google`)
+    redirect(`/sign-in?next=${back}`)
   }
 
   const grant = code

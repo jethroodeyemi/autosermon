@@ -313,16 +313,24 @@ model DeviceCode {
 /// A desktop session. The refresh token is stored hashed and can be revoked
 /// from the workspace, which is what "sign out this device" actually does.
 model DeviceSession {
-  id             String    @id @default(cuid())
-  organizationId String
-  userId         String
-  deviceId       String
+  id              String    @id @default(cuid())
+  organizationId  String
+  userId          String
+  deviceId        String
   /// SHA-256 of the refresh token; the plaintext only ever reaches the device.
-  hashedToken    String    @unique
-  lastUsedAt     DateTime  @default(now())
-  revokedAt      DateTime?
-  expiresAt      DateTime
-  createdAt      DateTime  @default(now())
+  hashedToken     String    @unique
+  /// SHA-256 of the live access token, and when it lapses.
+  ///
+  /// Kept here rather than in process memory so that a restart does not sign
+  /// every device out, and so route handlers in separate module instances
+  /// (which is what Next's dev compiler produces) agree on what is valid.
+  /// Revocation stays immediate because this row is the only authority.
+  accessHash      String?   @unique
+  accessExpiresAt DateTime?
+  lastUsedAt      DateTime  @default(now())
+  revokedAt       DateTime?
+  expiresAt       DateTime
+  createdAt       DateTime  @default(now())
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)

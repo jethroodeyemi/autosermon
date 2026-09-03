@@ -12,22 +12,25 @@
  * reference case: it has no network hop at all.
  */
 import { expect, test } from '@playwright/test'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type { Detection, TranscriptionStatus } from '../../src/shared/types'
 
 let h: Harness
+let asr: FakeAsr
 
 test.beforeAll(async () => {
   h = await launch()
-  // Browser mode needs no key and no model download, so the pipeline can be
-  // driven deterministically with pushText.
+  // Remote mode against a local WebSocket ASR: a real driver, a real socket
+  // and the real protocol, with the words under the test's control.
+  asr = await startFakeAsr()
   await invoke(h.page, 'settings:patch', {
-    transcription: { mode: 'browser' },
+    transcription: { mode: 'remote', remoteUrl: asr.url },
     bible: { paraphrase: { mode: 'offline' } }
   })
 })
 
 test.afterAll(async () => {
+  await asr?.close()
   await h?.close()
 })
 
@@ -42,7 +45,7 @@ async function median(times: number, fn: () => Promise<number>): Promise<number>
 
 test.describe('session lifecycle', () => {
   test('starting and stopping transcription reports real status', async () => {
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await expect
       .poll(async () => (await storeState<TranscriptionStatus>(h.page, 'transcription')).state, { timeout: 8000 })
       .not.toBe('idle')
@@ -54,7 +57,7 @@ test.describe('session lifecycle', () => {
   })
 
   test('a line pushed into the session reaches the renderer transcript', async () => {
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await speak('Good morning church, let us open our Bibles together.')
 
     await expect
@@ -197,7 +200,7 @@ test.describe('session history', () => {
   test('the session is written and can be read back', async () => {
     // History is opt-in; these assertions are about that setting working.
     await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true } })
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await speak('this line should be written to the session history')
     await invoke(h.page, 'transcribe:stop')
     const sessions = await invoke<Array<{ id: string; lines: number }>>(h.page, 'transcribe:sessions')

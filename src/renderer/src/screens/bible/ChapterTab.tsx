@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Empty, Segmented, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
+import { useEntitlement } from '@/hooks/useEntitlement'
 import { BrowsePopover } from './BrowsePopover'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import s from './bible.module.css'
@@ -33,9 +34,16 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const chapterVerses = useStore((st) => st.chapterVerses)
   const currentVerseIndex = useStore((st) => st.currentVerseIndex)
   const setCurrentVerse = useStore((st) => st.setCurrentVerse)
-  const bibleSearchEnabled = useStore((st) => st.bibleSearchEnabled)
-  const setBibleSearchEnabled = useStore((st) => st.setBibleSearchEnabled)
   const bibleSearchLocal = useStore((st) => st.bibleSearchLocal)
+  /*
+   * Only AutoSermon's own hosted tier spends the subscription. A church using
+   * its own OpenAI or Gemini key is paying that bill directly, so gating them
+   * out of Cloud search would be charging them twice for nothing. The main
+   * process draws the same line before it spends anything.
+   */
+  const usesOurCloud = useStore((st) => (st.settings?.ai.defaultProvider ?? 'cloud') === 'cloud')
+  const entitlement = useEntitlement('smartBibleSearch', 'credits')
+  const smartSearch = usesOurCloud ? entitlement : { ...entitlement, allowed: true }
   const setBibleSearchLocal = useStore((st) => st.setBibleSearchLocal)
   const settings = useStore((st) => st.settings)
   const patchSettings = useStore((st) => st.patchSettings)
@@ -192,22 +200,30 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
         {refError && <p className={s.refError}>{refError}</p>}
 
         <div className={s.ctrlRow}>
-          <label className={s.checkLabel} title="Search Bible text as you type">
-            <input
-              type="checkbox"
-              checked={bibleSearchEnabled}
-              onChange={(e) => setBibleSearchEnabled(e.target.checked)}
-            />
-            Bible search
-          </label>
           <Segmented
             size="sm"
             className={s.segMd}
             value={bibleSearchLocal ? 'local' : 'cloud'}
-            onChange={(v) => setBibleSearchLocal(v === 'local')}
+            onChange={(v) => {
+              if (v === 'cloud' && !smartSearch.allowed) {
+                push('info', smartSearch.message)
+                return
+              }
+              setBibleSearchLocal(v === 'local')
+            }}
             options={[
-              { value: 'local', label: 'Local', title: 'Local search index' },
-              { value: 'cloud', label: 'Cloud', title: 'Cloud search index' }
+              {
+                value: 'local',
+                label: 'Local',
+                title: 'Word and reference search against the copy on this machine. Instant, works offline.'
+              },
+              {
+                value: 'cloud',
+                label: 'Cloud',
+                title: smartSearch.allowed
+                  ? 'Adds AI meaning-matching on top of the word search, so a paraphrase finds the verse. Uses your subscription credits.'
+                  : smartSearch.message
+              }
             ]}
           />
           <label className={s.threshold} title="Match threshold — edit the value">

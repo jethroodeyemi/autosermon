@@ -52,7 +52,7 @@ const STEPS: TourStep[] = [
     id: 'slides',
     target: 'slides',
     title: 'Slides',
-    body: 'Click to preview, double-click to send a slide to the audience display. Right-click for the full set of actions.',
+    body: 'Click a slide to send it straight to the audience display — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
     place: 'left'
   },
   {

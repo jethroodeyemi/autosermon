@@ -1,77 +1,73 @@
 /**
  * Auth shell.
  *
- * Renders Clerk's own component when keys are configured. Without them it
- * falls back to a clearly-labelled development sign-in, so the workspace, the
- * gateway and the test suite are all reachable on a fresh clone — and so the
- * fallback can never be mistaken for the real thing.
+ * The layout is the AUTH screen from the site canvas — a plain column on the
+ * page, not a card. Clerk drives the flow through its headless hooks, so the
+ * markup here is ours (see ClerkAuthForm).
+ *
+ * Without Clerk keys it falls back to a clearly-labelled development sign-in,
+ * so the workspace, the gateway and the test suite are all reachable on a
+ * fresh clone — and so the fallback can never be mistaken for the real thing.
  */
+import { Suspense } from 'react'
 import Link from 'next/link'
-import { clerkConfigured, isProduction } from '@/lib/auth'
+import { redirect } from 'next/navigation'
+import { clerkConfigured, currentUser, isProduction } from '@/lib/auth'
+import { safeNext } from '@/lib/next-url'
+import { ClerkAuthForm } from './ClerkAuthForm'
 import { DevSignIn } from './DevSignIn'
-import a from '@/app/activate/activate.module.css'
+import s from './auth.module.css'
 
 export async function AuthPanel({
   mode,
   title,
-  sub
+  sub,
+  next
 }: {
   mode: 'sign-in' | 'sign-up'
   title: string
   sub: string
+  /** Where to go when this page is reached with a session already live. */
+  next?: string
 }): Promise<React.JSX.Element> {
+  /*
+   * Someone who is already signed in does not need this page.
+   *
+   * Rendering the form anyway is what produced "You're already signed in." as
+   * a red error the moment they pressed Continue with Google — Clerk refuses
+   * to start a second sign-in on a live session, and correctly so. Sending
+   * them onward is the answer they were after.
+   */
+  if (await currentUser()) redirect(safeNext(next))
+
   const configured = clerkConfigured()
 
   return (
-    <main className={a.wrap}>
-      <div className={a.card} style={{ maxWidth: configured ? 460 : 420 }}>
-        <Link href="/" className={a.brand} aria-label="AutoSermon home">
-          <span className={a.mark} aria-hidden>
-            <span />
-          </span>
-          AutoSermon
-        </Link>
+    <main className={s.wrap}>
+      <Link href="/" className={s.brand} aria-label="AutoSermon home">
+        <span className={s.mark} aria-hidden>
+          <span />
+        </span>
+        AutoSermon
+      </Link>
 
-        <h1 className={a.h1}>{title}</h1>
-        <p className={a.lede}>{sub}</p>
+      <div className={s.col}>
+        <div className={s.head}>
+          <h1 className={s.h1}>{title}</h1>
+          <p className={s.sub}>{sub}</p>
+        </div>
 
-        {configured ? <ClerkForm mode={mode} /> : <DevSignIn mode={mode} />}
-
-        <p className={a.foot}>
-          {mode === 'sign-up' ? 'Already have an account? ' : 'New to AutoSermon? '}
-          <Link href={mode === 'sign-up' ? '/sign-in' : '/sign-up'} style={{ textDecoration: 'underline' }}>
-            {mode === 'sign-up' ? 'Sign in' : 'Create an account'}
-          </Link>
-        </p>
+        {/* Both forms read `next` from the query, which needs a boundary. */}
+        <Suspense fallback={<div style={{ minHeight: 260 }} />}>
+          {configured ? <ClerkAuthForm mode={mode} /> : <DevSignIn mode={mode} />}
+        </Suspense>
 
         {!configured && !isProduction() && (
-          <p className={a.foot} style={{ color: 'var(--warning)' }}>
+          <p className={s.warn}>
             Development sign-in: Clerk keys are not configured, so this creates a local identity only.
           </p>
         )}
       </div>
     </main>
-  )
-}
-
-/** Clerk's widget, imported lazily so a keyless build never loads it. */
-async function ClerkForm({ mode }: { mode: 'sign-in' | 'sign-up' }): Promise<React.JSX.Element> {
-  const { SignIn, SignUp } = await import('@clerk/nextjs')
-  const appearance = {
-    variables: {
-      colorBackground: '#0a0a0a',
-      colorText: '#ededed',
-      colorPrimary: '#ededed',
-      colorInputBackground: '#000000',
-      colorInputText: '#ededed',
-      borderRadius: '6px',
-      fontFamily: 'Geist, ui-sans-serif, system-ui, sans-serif'
-    },
-    elements: { card: { boxShadow: 'none', border: 'none', background: 'transparent' } }
-  }
-  return mode === 'sign-in' ? (
-    <SignIn appearance={appearance} routing="hash" signUpUrl="/sign-up" />
-  ) : (
-    <SignUp appearance={appearance} routing="hash" signInUrl="/sign-in" />
   )
 }

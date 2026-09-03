@@ -52,7 +52,16 @@ async function clerkUserId(): Promise<string | null> {
     const { auth } = await import('@clerk/nextjs/server')
     const { userId } = await auth()
     return userId ?? null
-  } catch {
+  } catch (err) {
+    /*
+     * Do not swallow this silently.
+     *
+     * A missing clerkMiddleware() makes auth() throw on every render, and the
+     * app then believes nobody is ever signed in — activation bounces back to
+     * the sign-in form, which Clerk refuses because a session already exists.
+     * That took far too long to find behind a bare `catch {}`.
+     */
+    console.error('auth: could not read the Clerk session.', err)
     return null
   }
 }

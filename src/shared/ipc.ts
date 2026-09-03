@@ -69,6 +69,16 @@ export interface ServerStatus {
   addresses: string[]
 }
 
+/** What the in-app sign-in form should show next. */
+export interface FormStep {
+  /** 'done' means signed in; the form just closes. */
+  step: 'done' | 'code' | 'password'
+  /** Masked address Clerk says it emailed, when it told us. */
+  sentTo?: string | null
+  /** Which factor the code answers, so the reply goes to the right place. */
+  factor?: 'first' | 'second'
+}
+
 export interface PermissionState {
   microphone: 'granted' | 'denied' | 'unknown' | 'restricted'
   camera: 'granted' | 'denied' | 'unknown' | 'restricted'
@@ -113,6 +123,20 @@ export interface ApiSchema {
   'account:state': () => Promise<import('./entitlements').AccountState>
   /** Begins the device-code sign-in and returns what to show the operator. */
   'account:signIn': () => Promise<{ url: string; code: string; expiresIn: number }>
+  /**
+   * The in-app sign-in form.
+   *
+   * `account:signIn` above is the browser device-code flow, which suits a
+   * shared media-desk machine. These drive Clerk directly so an operator on
+   * their own laptop can just type their email. Creating an account is not
+   * here on purpose: Clerk requires a browser bot-check for that.
+   */
+  'account:formAvailable': () => Promise<boolean>
+  'account:formSignIn': (email: string, password: string) => Promise<FormStep>
+  'account:formSendCode': (factor: 'first' | 'second') => Promise<FormStep>
+  'account:formSubmitCode': (code: string, factor: 'first' | 'second') => Promise<FormStep>
+  'account:formBeginReset': (email: string) => Promise<FormStep>
+  'account:formSubmitReset': (code: string, password: string) => Promise<FormStep>
   /** Abandons a sign-in that is still polling. */
   'account:cancelSignIn': () => Promise<void>
   'account:signOut': () => Promise<import('./entitlements').AccountState>
@@ -315,6 +339,8 @@ export const API_KEYS: ApiKey[] = [
   'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
+  'account:formAvailable', 'account:formSignIn', 'account:formSendCode', 'account:formSubmitCode',
+  'account:formBeginReset', 'account:formSubmitReset',
   'account:openWorkspace',
   'window:minimize', 'window:maximize', 'window:close', 'window:isMaximized',
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',

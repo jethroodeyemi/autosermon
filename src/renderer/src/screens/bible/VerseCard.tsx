@@ -48,7 +48,7 @@ export const preview = (text: string, limit = 140): string =>
 
 export interface VerseActions {
   /** Push scripture to the program output, honouring the go-live settings. */
-  goLiveVerses: (verses: Verse[], ref: string) => Promise<void>
+  goLiveVerses: (verses: Verse[], ref: string, opts?: { fromChat?: boolean }) => Promise<void>
   goLiveNote: (note: AiNote) => Promise<void>
   addSlide: (text: string, ref?: string) => Promise<void>
   copyText: (text: string) => Promise<void>
@@ -82,8 +82,19 @@ export function useVerseActions(): VerseActions {
     })
   }, [])
 
+  /**
+   * `fromChat` marks a go-live the operator started by clicking a card that is
+   * already in the chat list.
+   *
+   * Both of the "on go live" settings exist for verses that arrive on their
+   * own — detections during a sermon — where the operator wants the chapter
+   * browser to follow along and a record of what went out. Applying them to a
+   * click inside the list itself is wrong twice over: it appends a second
+   * copy of a verse already on screen, and it scrolls them to the bottom,
+   * away from the results they were working through.
+   */
   const goLiveVerses = useCallback(
-    async (verses: Verse[], ref: string) => {
+    async (verses: Verse[], ref: string, opts?: { fromChat?: boolean }) => {
       const st = useStore.getState()
       if (verses.length === 0) {
         push('warn', `${ref} has no verse text in ${st.translation}.`)
@@ -96,9 +107,11 @@ export function useVerseActions(): VerseActions {
         return
       }
       const general = st.settings?.bible.general
-      if (general?.addDetectedToChatOnGoLive) addToHistory(ref, verses)
+      if (general?.addDetectedToChatOnGoLive && !opts?.fromChat) addToHistory(ref, verses)
       if (general?.openBibleOnGoLive) {
-        st.setVerseTab('bible')
+        if (!opts?.fromChat) st.setVerseTab('bible')
+        // The chapter still loads, so switching to Bible later lands in the
+        // right place without having moved the operator now.
         void st.loadChapter(ref)
       }
     },
@@ -315,9 +328,14 @@ export const VerseCard: React.FC<VerseCardProps> = ({
       title={
         hoverPreview
           ? `${cur.ref} — ${preview(cur.text)}`
-          : `${cur.ref} · double-click to go live · right-click for options`
+          : `${cur.ref} · click to go live · right-click for options`
       }
-      onClick={() => onSelect?.(cur)}
+      onClick={(e) => {
+        onSelect?.(cur)
+        // No preview stage here either: a plain click sends the verse to the
+        // congregation. Modifiers are left alone for future range selection.
+        if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(cur)
+      }}
       onDoubleClick={() => onGoLive(cur)}
       onContextMenu={(e) => onMenu(e, cur)}
     >

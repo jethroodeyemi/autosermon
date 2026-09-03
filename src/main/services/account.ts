@@ -11,7 +11,7 @@
  * counting so a spent allowance still holds. What it will not do is fail
  * closed — if the gateway is unreachable, the operator keeps the plan they had.
  */
-import { shell, safeStorage } from 'electron'
+import { app, shell, safeStorage } from 'electron'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -28,12 +28,35 @@ import {
   type Usage
 } from '../../shared/entitlements'
 import type { ServiceContext, ServiceModule } from '../context'
+import { ClerkError, ClerkSession, type SignInStep } from './clerk'
+import type { FormStep } from '../../shared/ipc'
 import { log } from '../log'
 
 /** Where the gateway lives. Overridable so a dev build can point at localhost. */
 const GATEWAY =
   process.env.AUTOSERMON_GATEWAY?.replace(/\/+$/, '') ??
   (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://autosermon.app')
+
+/**
+ * Clerk's Frontend API, for the in-app sign-in form.
+ *
+ * Derived from the publishable key when one is set, so a self-hosted build
+ * pointing at its own Clerk instance needs no extra configuration.
+ */
+const CLERK_FRONTEND_API = ((): string | null => {
+  const explicit = process.env.AUTOSERMON_CLERK_FRONTEND_API?.trim()
+  if (explicit) return explicit.replace(/\/+$/, '')
+  const key = process.env.AUTOSERMON_CLERK_PUBLISHABLE_KEY?.trim()
+  if (!key) return null
+  // pk_test_<base64 of "host$">, which is how Clerk encodes the FAPI host.
+  const encoded = key.replace(/^pk_(test|live)_/, '')
+  try {
+    const host = Buffer.from(encoded, 'base64').toString('utf8').replace(/\$+$/, '')
+    return host ? `https://${host}` : null
+  } catch {
+    return null
+  }
+})()
 
 /** Slow the poll down if the gateway asks us to; never faster than this. */
 const MIN_POLL_MS = 3_000
@@ -325,6 +348,125 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
   return { url: start.verificationUrl, code: start.userCode, expiresIn: start.expiresIn }
 }
 
+/* ------------------------------------------------- in-app sign-in form */
+
+/**
+ * The Clerk conversation behind the form.
+ *
+ * One at a time: a second attempt replaces the first, which is what starting
+ * over in the form should mean.
+ */
+let clerk: ClerkSession | null = null
+
+const requireClerk = (): ClerkSession => {
+  if (!CLERK_FRONTEND_API) {
+    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+  }
+  if (!clerk) throw new Error('That sign-in is no longer open. Start again.')
+  return clerk
+}
+
+/**
+ * Trades a completed Clerk session for a device token, then loads the account.
+ *
+ * The gateway re-verifies the token against Clerk's keys and enforces the
+ * plan's device cap, so a refusal here is authoritative.
+ */
+const adopt = async (ctx: ServiceContext, sessionToken: string): Promise<void> => {
+  const settings = ctx.settings().account
+  const res = await call<{ refreshToken: string }>('/api/v1/device/exchange', {
+    method: 'POST',
+    body: {
+      sessionToken,
+      installId: settings.deviceId,
+      deviceName: settings.deviceName,
+      platform: process.platform === 'darwin' ? 'MACOS' : process.platform === 'linux' ? 'LINUX' : 'WINDOWS',
+      appVersion: app.getVersion()
+    }
+  })
+  await saveToken(res.refreshToken)
+  access = null
+  await syncEntitlements()
+  clerk = null
+  ctx.emit({ type: 'account:signInResult', ok: true })
+  ctx.toast('success', `Signed in as ${state.email ?? 'your account'}.`)
+}
+
+const asFormStep = async (ctx: ServiceContext, step: SignInStep): Promise<FormStep> => {
+  if (step.kind === 'complete') {
+    await adopt(ctx, step.sessionToken)
+    return { step: 'done' }
+  }
+  if (step.kind === 'code') return { step: 'code', sentTo: step.sentTo, factor: step.reason }
+  return { step: 'password' }
+}
+
+/** Clerk's own wording is better than anything generic we could substitute. */
+const asError = (err: unknown): Error => {
+  if (err instanceof ClerkError) return new Error(err.message)
+  return err instanceof Error ? err : new Error('Sign-in failed.')
+}
+
+const formSignIn = async (ctx: ServiceContext, email: string, password: string): Promise<FormStep> => {
+  if (!CLERK_FRONTEND_API) {
+    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+  }
+  stopPolling()
+  clerk = new ClerkSession(CLERK_FRONTEND_API)
+  try {
+    await clerk.open()
+    return await asFormStep(ctx, await clerk.begin(email.trim(), password))
+  } catch (err) {
+    throw asError(err)
+  }
+}
+
+const formSendCode = async (ctx: ServiceContext, factor: 'first' | 'second'): Promise<FormStep> => {
+  try {
+    return await asFormStep(ctx, await requireClerk().sendCode(factor))
+  } catch (err) {
+    throw asError(err)
+  }
+}
+
+const formSubmitCode = async (
+  ctx: ServiceContext,
+  code: string,
+  factor: 'first' | 'second'
+): Promise<FormStep> => {
+  try {
+    return await asFormStep(ctx, await requireClerk().submitCode(code.trim(), factor))
+  } catch (err) {
+    throw asError(err)
+  }
+}
+
+const formBeginReset = async (email: string): Promise<FormStep> => {
+  if (!CLERK_FRONTEND_API) {
+    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+  }
+  clerk = new ClerkSession(CLERK_FRONTEND_API)
+  try {
+    await clerk.open()
+    const step = await clerk.beginReset(email.trim())
+    return { step: 'code', sentTo: step.kind === 'code' ? step.sentTo : null, factor: 'first' }
+  } catch (err) {
+    throw asError(err)
+  }
+}
+
+const formSubmitReset = async (
+  ctx: ServiceContext,
+  code: string,
+  password: string
+): Promise<FormStep> => {
+  try {
+    return await asFormStep(ctx, await requireClerk().submitReset(code.trim(), password))
+  } catch (err) {
+    throw asError(err)
+  }
+}
+
 /** Drops every credential locally, whether or not the gateway can be reached. */
 const hardSignOut = async (notice?: string): Promise<AccountState> => {
   stopPolling()
@@ -353,6 +495,21 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('account:signIn', async () => beginSignIn(ctx))
+
+    /* The in-app form. Falls back to the browser flow above when a build has
+       no Clerk instance configured. */
+    ctx.handle('account:formSignIn', async (email: string, password: string) =>
+      formSignIn(ctx, email, password)
+    )
+    ctx.handle('account:formSendCode', async (factor: 'first' | 'second') => formSendCode(ctx, factor))
+    ctx.handle('account:formSubmitCode', async (code: string, factor: 'first' | 'second') =>
+      formSubmitCode(ctx, code, factor)
+    )
+    ctx.handle('account:formBeginReset', async (email: string) => formBeginReset(email))
+    ctx.handle('account:formSubmitReset', async (code: string, password: string) =>
+      formSubmitReset(ctx, code, password)
+    )
+    ctx.handle('account:formAvailable', async () => CLERK_FRONTEND_API !== null)
 
     ctx.handle('account:cancelSignIn', async () => {
       stopPolling()

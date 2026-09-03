@@ -13,20 +13,52 @@
  * always on.
  */
 import { expect, test } from '@playwright/test'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { createServer } from 'node:net'
+import { invoke, launch, storeState, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import type { Detection, SearchResult, ServerStatus, Settings, Verse } from '../../src/shared/types'
 
 let h: Harness
+let asr: FakeAsr
 
 test.beforeAll(async () => {
   h = await launch()
+  // Remote mode against a local WebSocket ASR, so the specs drive a real
+  // driver rather than a stand-in that only accepted pushed text.
+  asr = await startFakeAsr()
+  await invoke(h.page, 'settings:patch', { transcription: { remoteUrl: asr.url } })
 })
 
 test.afterAll(async () => {
+  await asr?.close()
   await h?.close()
 })
 
 const patch = (p: unknown): Promise<Settings> => invoke<Settings>(h.page, 'settings:patch', p)
+
+/**
+ * A port nothing is listening on.
+ *
+ * The default 9876 is a fine default and a terrible test fixture: a developer
+ * running the app by hand holds it, and the server tests then fail for a
+ * reason that has nothing to do with the code under test. (The app itself
+ * handles the clash properly — it toasts "Port N is already in use".)
+ */
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const probe = createServer()
+    probe.on('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => resolve(port))
+    })
+  })
+
+/** Points both the web output and the API at a port that is definitely free. */
+async function useFreePort(): Promise<number> {
+  const port = await freePort()
+  await patch({ network: { port }, display: { web: { port } } })
+  return port
+}
 const speak = (text: string): Promise<void> => invoke(h.page, 'transcribe:pushText', text, true)
 
 test.describe('bible: default translation', () => {
@@ -162,7 +194,7 @@ test.describe('hotkeys: enable flag', () => {
 
 test.describe('hotkeys: voice slide control', () => {
   test('off leaves the output alone; on lets speech drive it', async () => {
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     const blackout = async (): Promise<boolean> =>
       (await invoke<{ blackout: boolean }>(h.page, 'program:state')).blackout
 
@@ -191,7 +223,7 @@ test.describe('transcription: keep history', () => {
 
     await patch({ transcription: { keepHistory: false } })
     const skipped = await invoke<{ id: string }>(h.page, 'transcribe:newSession')
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await speak('this line should not be kept')
     await invoke(h.page, 'transcribe:stop')
     // The just-finished session stays listed while it is still the live one,
@@ -202,7 +234,7 @@ test.describe('transcription: keep history', () => {
 
     await patch({ transcription: { keepHistory: true } })
     const kept = await invoke<{ id: string }>(h.page, 'transcribe:newSession')
-    await invoke(h.page, 'transcribe:start', 'browser')
+    await invoke(h.page, 'transcribe:start', 'remote')
     await speak('this line should be kept')
     await invoke(h.page, 'transcribe:stop')
     await invoke(h.page, 'transcribe:newSession')
@@ -220,6 +252,7 @@ test.describe('display: web output', () => {
       })
     })
 
+    await useFreePort()
     await invoke(h.page, 'server:start')
     await expect
       .poll(async () => (await invoke<ServerStatus>(h.page, 'server:status')).running, { timeout: 10_000 })
@@ -235,11 +268,11 @@ test.describe('display: web output', () => {
   })
 
   test('the port setting is the port the server actually binds', async () => {
-    await patch({ network: { port: 9911 }, display: { web: { port: 9911 } } })
+    const port = await useFreePort()
     await invoke(h.page, 'server:start')
     await expect
       .poll(async () => (await invoke<ServerStatus>(h.page, 'server:status')).port, { timeout: 10_000 })
-      .toBe(9911)
+      .toBe(port)
 
     await invoke(h.page, 'server:stop')
     await patch({ network: { port: 9876 }, display: { web: { port: 9876 } } })
@@ -248,6 +281,7 @@ test.describe('display: web output', () => {
 
 test.describe('network: HTTP API', () => {
   test('the API answers only when enabled', async () => {
+    await useFreePort()
     await patch({ network: { api: { enabled: false } } })
     await invoke(h.page, 'server:start')
     const off = await invoke<ServerStatus>(h.page, 'server:status')

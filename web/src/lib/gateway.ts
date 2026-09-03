@@ -71,38 +71,26 @@ export async function issueAccess(sessionId: string): Promise<{ token: string; e
   const token = randomToken()
   await prisma.deviceSession.update({
     where: { id: sessionId },
-    data: { lastUsedAt: new Date() }
+    data: {
+      lastUsedAt: new Date(),
+      accessHash: sha256(token),
+      accessExpiresAt: new Date(Date.now() + ACCESS_TTL_S * 1000)
+    }
   })
-  accessCache.set(sha256(token), { sessionId, expiresAt: Date.now() + ACCESS_TTL_S * 1000 })
   return { token, expiresIn: ACCESS_TTL_S }
 }
-
-/**
- * In-process cache of live access tokens.
- *
- * Fine for a single instance and for local development. Behind more than one
- * instance this moves to Redis — the shape is deliberately a plain get/set so
- * that swap is a few lines.
- */
-const accessCache = new Map<string, { sessionId: string; expiresAt: number }>()
 
 export async function sessionFromRequest(req: Request): Promise<Session | null> {
   const header = req.headers.get('authorization') ?? ''
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
   if (!token) return null
 
-  const entry = accessCache.get(sha256(token))
-  if (!entry || entry.expiresAt < Date.now()) {
-    accessCache.delete(sha256(token))
-    return null
-  }
+  const session = await prisma.deviceSession.findUnique({ where: { accessHash: sha256(token) } })
+  if (!session) return null
 
-  const session = await prisma.deviceSession.findUnique({ where: { id: entry.sessionId } })
-  // Revoked in the workspace: the cached token must stop working at once.
-  if (!session || session.revokedAt || session.expiresAt < new Date()) {
-    accessCache.delete(sha256(token))
-    return null
-  }
+  // Revoked in the workspace, or simply old: either way it stops working now.
+  if (session.revokedAt || session.expiresAt < new Date()) return null
+  if (!session.accessExpiresAt || session.accessExpiresAt < new Date()) return null
 
   return { userId: session.userId, organizationId: session.organizationId, deviceId: session.deviceId }
 }
@@ -245,4 +233,92 @@ export async function withinAllowance(
   const used = kind === 'AI_CREDIT' ? ent.usage.credits : ent.usage.minutes
   const allowance = kind === 'AI_CREDIT' ? limits.aiCredits : limits.cloudMinutes
   return { ok: used < allowance, used, allowance }
+}
+
+/* ------------------------------------------------------ device activation */
+
+/** Maps whatever the app reports onto the schema's enum. */
+const devicePlatform = (raw: string): 'MACOS' | 'WINDOWS' | 'LINUX' => {
+  const v = raw.trim().toUpperCase()
+  if (v === 'MACOS' || v === 'MAC' || v === 'DARWIN') return 'MACOS'
+  if (v === 'LINUX') return 'LINUX'
+  return 'WINDOWS'
+}
+
+export interface ActivateInput {
+  organizationId: string
+  userId: string
+  installId: string
+  deviceName: string
+  platform: string
+  appVersion: string
+}
+
+/**
+ * Registers a device against an organization and issues its refresh token.
+ *
+ * Shared by both ways in: the browser-approved device code, and the in-app
+ * sign-in that exchanges a Clerk session. The plan's device cap has to be
+ * enforced here rather than in either caller — this is the moment an extra
+ * machine would start drawing on the account's allowance, and the desktop app
+ * cannot be trusted to count for us.
+ *
+ * Returns null when the cap is already reached, so the caller can answer in
+ * its own shape.
+ */
+export async function activateDevice(
+  input: ActivateInput
+): Promise<{ refreshToken: string; deviceId: string } | { error: string }> {
+  const { organizationId, userId, installId } = input
+
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    include: { subscription: true }
+  })
+  const plan = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+  const limit = PLANS[plan].limits.devices
+
+  const existing = await prisma.device.findUnique({
+    where: { organizationId_installId: { organizationId, installId } }
+  })
+
+  if (!existing || existing.revokedAt) {
+    const active = await prisma.device.count({ where: { organizationId, revokedAt: null } })
+    if (active >= limit) {
+      return {
+        error: `Your ${PLANS[plan].name} plan covers ${limit} device${limit === 1 ? '' : 's'}. Sign one out in the workspace, or upgrade.`
+      }
+    }
+  }
+
+  const device = await prisma.device.upsert({
+    where: { organizationId_installId: { organizationId, installId } },
+    update: {
+      name: input.deviceName,
+      appVersion: input.appVersion,
+      lastSeenAt: new Date(),
+      revokedAt: null
+    },
+    create: {
+      organizationId,
+      userId,
+      installId,
+      name: input.deviceName,
+      platform: devicePlatform(input.platform),
+      appVersion: input.appVersion
+    }
+  })
+
+  const refreshToken = randomToken()
+  await prisma.deviceSession.create({
+    data: {
+      organizationId,
+      userId,
+      deviceId: device.id,
+      hashedToken: sha256(refreshToken),
+      expiresAt: new Date(Date.now() + REFRESH_TTL_MS)
+    }
+  })
+
+  return { refreshToken, deviceId: device.id }
 }

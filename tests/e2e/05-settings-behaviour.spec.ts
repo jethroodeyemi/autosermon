@@ -204,8 +204,8 @@ test.describe('hotkey settings', () => {
 
 test.describe('transcription settings', () => {
   test('changing the mode is what a later start would use', async () => {
-    const s = await patch({ transcription: { mode: 'browser' } })
-    expect(s.transcription.mode).toBe('browser')
+    const s = await patch({ transcription: { mode: 'remote' } })
+    expect(s.transcription.mode).toBe('remote')
 
     const back = await patch({ transcription: { mode: 'local' } })
     expect(back.transcription.mode).toBe('local')

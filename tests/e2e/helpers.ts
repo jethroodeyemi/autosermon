@@ -6,7 +6,7 @@
  * layer and the real on-disk library — not a mocked renderer.
  */
 import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -34,10 +34,41 @@ function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
-  return env
+  return { ...localSecrets(), ...env }
 }
 
-export async function launch(options: { seed?: boolean } = {}): Promise<Harness> {
+/**
+ * Local-only keys from `.secrets/test.env`, gitignored.
+ *
+ * Specs that need a real service (the Clerk sign-in form, the live AI tests)
+ * read them from here and skip themselves when they are absent, so a fresh
+ * clone still runs the rest of the suite. Anything already in the environment
+ * wins, so CI can override.
+ */
+function localSecrets(): Record<string, string> {
+  try {
+    const text = readFileSync(join(ROOT, '.secrets/test.env'), 'utf8')
+    const out: Record<string, string> = {}
+    for (const line of text.split(String.fromCharCode(10))) {
+      const trimmed = line.trim()
+      if (!trimmed || trimmed.startsWith('#')) continue
+      const at = trimmed.indexOf('=')
+      if (at <= 0) continue
+      out[trimmed.slice(0, at).trim()] = trimmed.slice(at + 1).trim().replace(/^["']|["']$/g, '')
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/** Whether the in-app Clerk sign-in form can be exercised on this machine. */
+export const hasClerkKey = (): boolean =>
+  Boolean(process.env.AUTOSERMON_CLERK_PUBLISHABLE_KEY ?? localSecrets().AUTOSERMON_CLERK_PUBLISHABLE_KEY)
+
+export async function launch(
+  options: { seed?: boolean; env?: Record<string, string> } = {}
+): Promise<Harness> {
   const userData = mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
 
   const app = await electron.launch({
@@ -54,7 +85,8 @@ export async function launch(options: { seed?: boolean } = {}): Promise<Harness>
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,
       // Skip the first-run walkthrough unless a spec asks for it.
-      AUTOSERMON_SKIP_ONBOARDING: options.seed === false ? '0' : '1'
+      AUTOSERMON_SKIP_ONBOARDING: options.seed === false ? '0' : '1',
+      ...options.env
     },
     timeout: 60_000
   })
@@ -106,4 +138,62 @@ export const nav = {
 export async function goTo(page: Page, screen: keyof typeof nav): Promise<void> {
   await page.click(nav[screen])
   await page.waitForTimeout(150)
+}
+
+/* ------------------------------------------------------ fake ASR server */
+
+export interface FakeAsr {
+  /** Value for settings.transcription.remoteUrl. */
+  url: string
+  /** Sends a recognised line to the app, as a real ASR server would. */
+  say: (text: string, final?: boolean) => void
+  /** Resolves once the app's driver has connected. */
+  connected: () => Promise<void>
+  close: () => Promise<void>
+}
+
+/**
+ * A WebSocket speech server the specs can put words into.
+ *
+ * The pipeline tests used to start the old 'browser' mode, whose driver did
+ * nothing but accept pushed text — so they exercised no driver at all. That
+ * mode is gone (Electron ships no Google API keys, so it could never work),
+ * and this replaces it with the real thing: the remote driver, connected to a
+ * server that speaks the protocol it expects.
+ */
+export async function startFakeAsr(): Promise<FakeAsr> {
+  const { WebSocketServer } = await import('ws')
+  const { createServer } = await import('node:http')
+
+  const http = createServer()
+  await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
+  const { port } = http.address() as { port: number }
+
+  const wss = new WebSocketServer({ server: http, path: '/transcribe' })
+  const clients = new Set<import('ws').WebSocket>()
+  let announce: (() => void) | null = null
+
+  wss.on('connection', (socket) => {
+    clients.add(socket)
+    socket.on('close', () => clients.delete(socket))
+    announce?.()
+  })
+
+  return {
+    url: `ws://127.0.0.1:${port}/transcribe`,
+    say(text, final = true) {
+      for (const c of clients) c.send(JSON.stringify({ text, final }))
+    },
+    connected() {
+      if (clients.size > 0) return Promise.resolve()
+      return new Promise<void>((resolve) => {
+        announce = () => resolve()
+      })
+    },
+    async close() {
+      for (const c of clients) c.terminate()
+      await new Promise<void>((resolve) => wss.close(() => resolve()))
+      await new Promise<void>((resolve) => http.close(() => resolve()))
+    }
+  }
 }

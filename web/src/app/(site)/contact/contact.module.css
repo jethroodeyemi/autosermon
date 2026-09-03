@@ -31,7 +31,7 @@
   outline: 0;
 }
 .textarea { height: auto; padding: 10px 12px; line-height: 1.6; resize: vertical; }
-.input:focus, .textarea:focus { border-color: var(--border-focus); }
+.input:focus, .textarea:focus { border-color: var(--border-hover); }
 
 .submit {
   height: 38px;

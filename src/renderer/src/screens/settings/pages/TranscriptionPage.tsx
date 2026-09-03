@@ -100,21 +100,12 @@ const ModeTab: React.FC = () => {
           options={[
             { value: 'cloud' as TranscriptionMode, label: 'Cloud', title: 'Send audio to a cloud speech provider' },
             { value: 'local' as TranscriptionMode, label: 'Local', title: 'Run a Whisper model on this computer' },
-            { value: 'browser' as TranscriptionMode, label: 'Browser', title: 'Built-in speech recognition — no setup' },
             { value: 'remote' as TranscriptionMode, label: 'Remote', title: 'Use a transcription server on your network' }
           ]}
           onChange={(mode) => void patchSettings({ transcription: { mode } })}
         />
         {running === 'listening' || running === 'starting' ? (
           <NoteRow tone="warn">Transcription is running. The new mode takes effect on the next session.</NoteRow>
-        ) : null}
-
-        {t.mode === 'browser' ? (
-          <NoteRow>
-            Browser speech recognition runs on this computer with no account and no API key, which is why it is the
-            default. Accuracy is lower than Cloud or a Local model, and it needs an internet connection on some
-            platforms.
-          </NoteRow>
         ) : null}
 
         {t.mode === 'cloud' ? <CloudSection provider={t.cloudProvider} settings={settings} /> : null}

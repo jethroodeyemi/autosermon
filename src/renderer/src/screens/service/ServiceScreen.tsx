@@ -96,6 +96,7 @@ export const ServiceScreen: React.FC = () => {
   const deleteItem = useStore((st) => st.deleteItem)
   const addSlides = useStore((st) => st.addSlides)
   const updateSlide = useStore((st) => st.updateSlide)
+  const updateSlides = useStore((st) => st.updateSlides)
   const removeSlide = useStore((st) => st.removeSlide)
   const moveSlide = useStore((st) => st.moveSlide)
   const applyTheme = useStore((st) => st.applyTheme)
@@ -232,34 +233,68 @@ export const ServiceScreen: React.FC = () => {
     [addSlides, item, push]
   )
 
-  const duplicateSlide = useCallback(
-    async (index: number): Promise<void> => {
-      if (!item?.slides[index]) return
-      await addSlides(item.id, [cloneSlide(item.slides[index])], index + 1)
-      setSelection([index + 1])
-      anchor.current = index + 1
+  /**
+   * Duplicates a whole selection in one insert.
+   *
+   * The copies land together after the last selected slide rather than each
+   * one after its own original — inserting in place would shift every later
+   * index as it went, so the second copy would land in the wrong spot.
+   */
+  const duplicateSlides = useCallback(
+    async (indices: number[]): Promise<void> => {
+      if (!item) return
+      const ordered = [...new Set(indices)].sort((a, b) => a - b)
+      const copies = ordered.map((i) => item.slides[i]).filter(Boolean).map((sl) => cloneSlide(sl))
+      if (copies.length === 0) return
+
+      const at = ordered[ordered.length - 1] + 1
+      await addSlides(item.id, copies, at)
+      setSelection(copies.map((_, n) => at + n))
+      anchor.current = at
     },
     [addSlides, item]
   )
 
-  const splitSlide = useCallback(
-    async (index: number): Promise<void> => {
-      const slide = item?.slides[index]
-      if (!item || !slide) return
-      const text = slideText(slide)
-      const raw = text.includes('\n\n') ? text.split(/\n\s*\n/) : text.split(/\n/)
-      const parts = raw.map((p) => p.trim()).filter(Boolean)
-      if (parts.length < 2) {
-        push('info', 'Nothing to split — this slide holds a single block of text.')
-        return
-      }
-      const made = parts.map((p) => replaceFirstText(cloneSlide(slide), p))
+  /**
+   * Splits several slides in one write.
+   *
+   * Works from the last index backwards so that each splice cannot shift the
+   * indices of the slides still to be handled.
+   */
+  const splitSlides = useCallback(
+    async (indices: number[]): Promise<void> => {
+      if (!item) return
+      const ordered = [...new Set(indices)].sort((a, b) => b - a)
+      let split = 0
+      let produced = 0
+
       await updateItem(item.id, (it) => {
         const slides = it.slides.slice()
-        slides.splice(index, 1, ...made)
+        for (const index of ordered) {
+          const slide = slides[index]
+          if (!slide) continue
+          const text = slideText(slide)
+          const raw = text.includes('\n\n') ? text.split(/\n\s*\n/) : text.split(/\n/)
+          const parts = raw.map((p) => p.trim()).filter(Boolean)
+          if (parts.length < 2) continue
+          const made = parts.map((p) => replaceFirstText(cloneSlide(slide), p))
+          slides.splice(index, 1, ...made)
+          split += 1
+          produced += made.length
+        }
         return { ...it, slides }
       })
-      push('success', `Split into ${made.length} slides.`)
+
+      if (split === 0) {
+        push(
+          'info',
+          ordered.length === 1
+            ? 'Nothing to split — this slide holds a single block of text.'
+            : 'Nothing to split — those slides each hold a single block of text.'
+        )
+        return
+      }
+      push('success', `Split ${split} slide${split === 1 ? '' : 's'} into ${produced}.`)
     },
     [item, push, updateItem]
   )
@@ -465,25 +500,43 @@ export const ServiceScreen: React.FC = () => {
       const slide = item.slides[index]
       if (!slide) return []
       const many = selection.length > 1 && selection.includes(index)
+      /**
+       * Every action below acts on the whole selection when the right-click
+       * landed inside it. Operating on the clicked slide alone silently
+       * ignored the other selected slides, which looked like the menu had
+       * simply not worked.
+       */
+      const targets = many ? selection : [index]
+      const count = targets.length
+      const forEach = (mutate: (s: Slide) => Slide): void => {
+        void updateSlides(item.id, targets, mutate)
+      }
       return [
-        { label: 'Quick edit', right: '↵', onSelect: () => openEditor(item.id, index) },
+        {
+          label: 'Quick edit',
+          right: '↵',
+          // Text only, in place. The full editor is a separate item below so
+          // the fast path stays fast — see QuickEditModal.
+          onSelect: () => setOverlay({ quickEdit: { itemId: item.id, slideIndex: index } })
+        },
         { label: 'Edit slide', right: 'E', onSelect: () => openEditor(item.id, index) },
         { label: 'Go live', right: '⇧↵', onSelect: () => void goLiveSlide(item.id, index) },
         { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: '⌘C', onSelect: () => copySlides(many ? selection : [index]) },
         { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
         { sep: true },
         {
-          label: 'Group',
+          label: many ? `Group ${count} slides` : 'Group',
           items: [
             {
               label: 'Ungroup',
-              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, group: undefined }))
+              onSelect: () => forEach((sl) => ({ ...sl, group: undefined }))
             },
             ...groupOptions.map((g) => ({
               label: g.name,
               dot: g.color,
-              checked: slide.group === g.name,
-              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, group: g.name }))
+              // With a mixed selection the tick means "all of them", not "one".
+              checked: targets.every((i) => item.slides[i]?.group === g.name),
+              onSelect: () => forEach((sl) => ({ ...sl, group: g.name }))
             }))
           ]
         },
@@ -492,14 +545,14 @@ export const ServiceScreen: React.FC = () => {
           items: [
             {
               label: 'None',
-              checked: !slide.timerSessionId,
-              onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, timerSessionId: null }))
+              checked: targets.every((i) => !item.slides[i]?.timerSessionId),
+              onSelect: () => forEach((sl) => ({ ...sl, timerSessionId: null }))
             },
             ...(schedule?.sessions.length
               ? schedule.sessions.map((sess) => ({
                   label: `${sess.name} (${sess.start ? timeRange(sess.start, sess.duration) : minutes(sess.duration)})`,
-                  checked: slide.timerSessionId === sess.id,
-                  onSelect: () => void updateSlide(item.id, index, (sl) => ({ ...sl, timerSessionId: sess.id }))
+                  checked: targets.every((i) => item.slides[i]?.timerSessionId === sess.id),
+                  onSelect: () => forEach((sl) => ({ ...sl, timerSessionId: sess.id }))
                 }))
               : [{ label: 'No timer sessions yet', disabled: true } as MenuItemSpec])
           ]
@@ -518,8 +571,15 @@ export const ServiceScreen: React.FC = () => {
         },
         { label: 'Theme', items: themeItems(item) },
         { sep: true },
-        { label: 'Duplicate', right: '⌘D', onSelect: () => void duplicateSlide(index) },
-        { label: 'Split', onSelect: () => void splitSlide(index) },
+        {
+          label: many ? `Duplicate ${count} slides` : 'Duplicate',
+          right: '⌘D',
+          onSelect: () => void duplicateSlides(targets)
+        },
+        {
+          label: many ? `Split ${count} slides` : 'Split',
+          onSelect: () => void splitSlides(targets)
+        },
         {
           label: many ? `Delete ${selection.length} slides` : 'Delete',
           right: '⌫',
@@ -532,7 +592,7 @@ export const ServiceScreen: React.FC = () => {
       addToQuickOutputs,
       askDelete,
       copySlides,
-      duplicateSlide,
+      duplicateSlides,
       goLiveSlide,
       groupOptions,
       item,
@@ -542,7 +602,7 @@ export const ServiceScreen: React.FC = () => {
       schedule,
       selection,
       setPresentationDefault,
-      splitSlide,
+      splitSlides,
       themeItems,
       updateSlide
     ]
@@ -580,8 +640,10 @@ export const ServiceScreen: React.FC = () => {
       } else if (e.key === 'Enter' && selection.length === 1) {
         e.preventDefault()
         e.stopPropagation()
+        // Enter matches the context menu: Shift+Enter goes live, Enter is the
+        // quick text edit. E opens the full editor.
         if (e.shiftKey) void goLiveSlide(item.id, selection[0])
-        else openEditor(item.id, selection[0])
+        else setOverlay({ quickEdit: { itemId: item.id, slideIndex: selection[0] } })
       } else if (mod && key === 'a') {
         e.preventDefault()
         e.stopPropagation()
@@ -589,10 +651,10 @@ export const ServiceScreen: React.FC = () => {
       } else if (mod && key === 'c' && selection.length > 0) {
         e.stopPropagation()
         copySlides(selection)
-      } else if (mod && key === 'd' && selection.length === 1) {
+      } else if (mod && key === 'd' && selection.length > 0) {
         e.preventDefault()
         e.stopPropagation()
-        void duplicateSlide(selection[0])
+        void duplicateSlides(selection)
       } else if (mod && key === 'v') {
         e.stopPropagation()
         void pasteSlides()
@@ -602,7 +664,7 @@ export const ServiceScreen: React.FC = () => {
         openEditor(item.id, selection[0])
       }
     },
-    [copySlides, duplicateSlide, goLiveSlide, item, openEditor, pasteSlides, selection]
+    [copySlides, duplicateSlides, goLiveSlide, item, openEditor, pasteSlides, selection, setOverlay]
   )
 
   /* ---------------------------------------------------------- render */
@@ -765,7 +827,7 @@ export const ServiceScreen: React.FC = () => {
       )}
 
       <div className={s.footer}>
-        <span>Click to preview · double-click to go live · right-click for options · </span>
+        <span>Click a slide to go live · Ctrl-click to multi-select · right-click for options · </span>
         <Kbd>Space</Kbd>
         <span>next</span>
         <span className="spacer" />

@@ -164,10 +164,10 @@ export const VersionPage: React.FC = () => {
 
         <Card title="Welcome tutorial">
           <ActionRow
-            label="Setup walkthrough"
-            desc="Audience display, translation and AI provider."
+            label="Run setup again"
+            desc="Account, translation, audience display, permissions and theme."
             button="Open setup"
-            title="Reopen the setup walkthrough"
+            title="Reopen first-run setup"
             onClick={() => setOverlay({ onboardingOpen: true })}
           />
           <ActionRow

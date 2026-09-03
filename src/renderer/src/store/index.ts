@@ -118,7 +118,6 @@ export interface AppState {
   chapterVerses: Verse[]
   currentVerseIndex: number
   selectedChatVerse: string | null
-  bibleSearchEnabled: boolean
   bibleSearchLocal: boolean
   updateHistory: boolean
 
@@ -149,6 +148,8 @@ export interface AppState {
   quickImportOpen: boolean
   transcriptHistoryOpen: boolean
   compareOpen: { ref: string } | null
+  /** Quick edit target: the slide whose text is being corrected in place. */
+  quickEdit: { itemId: Id; slideIndex: number } | null
   shortcutsOpen: boolean
   onboardingOpen: boolean
   tourOpen: boolean
@@ -194,6 +195,8 @@ export interface AppActions {
   createItem: (partial?: Partial<ServiceItem>) => Promise<ServiceItem>
   addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
   updateSlide: (itemId: Id, index: number, mutate: (s: Slide) => Slide) => Promise<void>
+  /** Applies one change to several slides in a single write. */
+  updateSlides: (itemId: Id, indices: number[], mutate: (s: Slide, index: number) => Slide) => Promise<void>
   removeSlide: (itemId: Id, index: number) => Promise<void>
   moveSlide: (itemId: Id, from: number, to: number) => Promise<void>
   savePlaylist: (p: Playlist) => Promise<void>
@@ -231,7 +234,6 @@ export interface AppActions {
   loadChapter: (ref: string) => Promise<void>
   setBibleRef: (r: string) => void
   setCurrentVerse: (i: number) => void
-  setBibleSearchEnabled: (on: boolean) => void
   setBibleSearchLocal: (local: boolean) => void
   setUpdateHistory: (on: boolean) => void
   clearHistory: () => void
@@ -242,7 +244,7 @@ export interface AppActions {
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'assistantOpen' | 'mediaModal'
-    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen'
+    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'>>) => void
   closeOverlays: () => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
@@ -333,7 +335,7 @@ export const useStore = create<Store>()(
     displays: [],
     liveKey: null,
 
-    transcription: { state: 'idle', mode: 'browser', elapsed: 0, level: 0 },
+    transcription: { state: 'idle', mode: 'cloud', elapsed: 0, level: 0 },
     transcript: [],
     detections: [],
     aiNotes: [],
@@ -348,7 +350,6 @@ export const useStore = create<Store>()(
     chapterVerses: [],
     currentVerseIndex: 0,
     selectedChatVerse: null,
-    bibleSearchEnabled: true,
     bibleSearchLocal: true,
     updateHistory: true,
 
@@ -373,6 +374,7 @@ export const useStore = create<Store>()(
     quickImportOpen: false,
     transcriptHistoryOpen: false,
     compareOpen: null,
+    quickEdit: null,
     shortcutsOpen: false,
     onboardingOpen: false,
     tourOpen: false,
@@ -625,7 +627,8 @@ export const useStore = create<Store>()(
         color: '#8b9cf5',
         slides: [],
         tags: [],
-        themeId: null,
+        // The look chosen during onboarding, unless the caller names one.
+        themeId: get().settings?.ui.defaultThemeId ?? null,
         arrangement: null,
         folderId: null,
         createdAt: now,
@@ -649,11 +652,28 @@ export const useStore = create<Store>()(
     },
 
     async updateSlide(itemId, index, mutate) {
+      await get().updateSlides(itemId, [index], mutate)
+    },
+
+    /**
+     * Applies the same change to several slides in one write.
+     *
+     * Doing this as N separate updateSlide calls would mean N saves and N
+     * re-renders, and each one reads the item fresh — so a caller looping over
+     * a selection could race itself and lose changes.
+     */
+    async updateSlides(itemId, indices, mutate) {
+      const wanted = new Set(indices)
+      if (wanted.size === 0) return
       await get().updateItem(itemId, (item) => {
         const slides = item.slides.slice()
-        if (!slides[index]) return item
-        slides[index] = mutate(slides[index])
-        return { ...item, slides }
+        let changed = false
+        for (const index of wanted) {
+          if (!slides[index]) continue
+          slides[index] = mutate(slides[index], index)
+          changed = true
+        }
+        return changed ? { ...item, slides } : item
       })
     },
 
@@ -863,7 +883,7 @@ export const useStore = create<Store>()(
         const results = await api()['bible:search']({
           text: q,
           translation: get().translation,
-          mode: get().bibleSearchEnabled ? (get().bibleSearchLocal ? 'text' : 'ai') : 'text',
+          mode: get().bibleSearchLocal ? 'text' : 'ai',
           threshold: get().settings?.bible.threshold ?? 80,
           limit: 40
         })
@@ -897,7 +917,6 @@ export const useStore = create<Store>()(
 
     setBibleRef: (bibleRef) => set({ bibleRef }),
     setCurrentVerse: (currentVerseIndex) => set({ currentVerseIndex }),
-    setBibleSearchEnabled: (bibleSearchEnabled) => set({ bibleSearchEnabled }),
     setBibleSearchLocal: (bibleSearchLocal) => set({ bibleSearchLocal }),
     setUpdateHistory: (updateHistory) => set({ updateHistory }),
     clearHistory: () => set({ chatEntries: [] }),
@@ -922,6 +941,7 @@ export const useStore = create<Store>()(
         quickImportOpen: false,
         transcriptHistoryOpen: false,
         compareOpen: null,
+        quickEdit: null,
         shortcutsOpen: false,
         editorThemeId: null
       }),

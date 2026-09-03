@@ -8,8 +8,7 @@
  * replayed into a second session.
  */
 import { prisma } from '@/lib/db'
-import { PLANS, fromDbPlan } from '@/lib/plans'
-import { REFRESH_TTL_MS, fail, json, preflight, randomToken, sha256 } from '@/lib/gateway'
+import { activateDevice, fail, json, preflight } from '@/lib/gateway'
 
 export const runtime = 'nodejs'
 
@@ -50,65 +49,34 @@ export async function POST(req: Request): Promise<Response> {
     return json({ ok: false, error: 'authorization_pending' }, 428)
   }
 
-  const organizationId = grant.organizationId
-  const userId = grant.userId
-
-  // Enforce the plan's device limit at the moment of activation. The desktop
-  // app cannot be trusted to do this, and it is the point where an extra
-  // device would start consuming the account's allowance.
-  const org = await prisma.organization.findUnique({
-    where: { id: organizationId },
-    include: { subscription: true }
+  /*
+   * Claim the code BEFORE issuing anything.
+   *
+   * The update is conditional on the row still being APPROVED, so two
+   * simultaneous polls cannot both proceed — the loser sees zero rows changed
+   * and is told the code is spent. Burning it first also means a crash midway
+   * leaves a dead code rather than a reusable one, which is the safe direction
+   * to fail in: the operator starts sign-in again.
+   */
+  const claimed = await prisma.deviceCode.updateMany({
+    where: { id: grant.id, status: 'APPROVED' },
+    data: { status: 'CLAIMED' }
   })
-  const plan = fromDbPlan(org?.subscription?.plan ?? 'FREE')
-  const limit = PLANS[plan].limits.devices
+  if (claimed.count === 0) return fail('That code has already been used.', 409)
 
-  const existing = await prisma.device.findUnique({
-    where: { organizationId_installId: { organizationId, installId: grant.installId } }
+  const result = await activateDevice({
+    organizationId: grant.organizationId,
+    userId: grant.userId,
+    installId: grant.installId,
+    deviceName: grant.deviceName,
+    platform: grant.platform ?? 'WINDOWS',
+    appVersion: grant.appVersion ?? ''
   })
 
-  if (!existing || existing.revokedAt) {
-    const active = await prisma.device.count({ where: { organizationId, revokedAt: null } })
-    if (active >= limit) {
-      await prisma.deviceCode.update({ where: { id: grant.id }, data: { status: 'DENIED' } })
-      return fail(
-        `Your ${PLANS[plan].name} plan covers ${limit} device${limit === 1 ? '' : 's'}. Sign one out in the workspace, or upgrade.`,
-        409
-      )
-    }
+  if ('error' in result) {
+    await prisma.deviceCode.update({ where: { id: grant.id }, data: { status: 'DENIED' } })
+    return fail(result.error, 409)
   }
 
-  const device = await prisma.device.upsert({
-    where: { organizationId_installId: { organizationId, installId: grant.installId } },
-    update: {
-      name: grant.deviceName,
-      appVersion: grant.appVersion ?? '',
-      lastSeenAt: new Date(),
-      revokedAt: null
-    },
-    create: {
-      organizationId,
-      userId,
-      installId: grant.installId,
-      name: grant.deviceName,
-      platform: grant.platform ?? 'WINDOWS',
-      appVersion: grant.appVersion ?? ''
-    }
-  })
-
-  const refreshToken = randomToken()
-  await prisma.$transaction([
-    prisma.deviceSession.create({
-      data: {
-        organizationId,
-        userId,
-        deviceId: device.id,
-        hashedToken: sha256(refreshToken),
-        expiresAt: new Date(Date.now() + REFRESH_TTL_MS)
-      }
-    }),
-    prisma.deviceCode.update({ where: { id: grant.id }, data: { status: 'CLAIMED' } })
-  ])
-
-  return json({ ok: true, refreshToken, deviceId: device.id })
+  return json({ ok: true, refreshToken: result.refreshToken, deviceId: result.deviceId })
 }

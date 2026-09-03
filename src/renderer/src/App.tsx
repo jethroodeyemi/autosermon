@@ -20,6 +20,7 @@ import { QuickImportModal } from '@/overlays/QuickImportModal'
 import { TranscriptHistoryModal } from '@/overlays/TranscriptHistoryModal'
 import { CompareModal } from '@/overlays/CompareModal'
 import { ShortcutsModal } from '@/overlays/ShortcutsModal'
+import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { useHotkeys } from '@/hooks/useHotkeys'
@@ -165,6 +166,7 @@ const AppInner: React.FC = () => {
       <TranscriptHistoryModal />
       <CompareModal />
       <ShortcutsModal />
+      <QuickEditModal />
       <OnboardingModal />
       <ProductTour />
     </div>

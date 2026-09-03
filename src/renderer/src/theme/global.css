@@ -200,8 +200,48 @@ input[type='radio'] {
   }
 }
 
+/* ------------------------------------------- audience output transitions
+
+   These are the slide transitions the operator picks in the editor, and they
+   have to match what the editor canvas previews (editor.module.css) or the
+   design shown while building the deck is not the one the congregation sees.
+
+   `fadeIn` above carries a 4px lift that suits UI panels but reads as a
+   wobble at projector scale, so the output fade is opacity only.            */
+
+@keyframes programFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes programSlide {
+  from {
+    transform: translateX(6%);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
+@keyframes programZoom {
+  from {
+    transform: scale(1.06);
+    opacity: 0.2;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
+  *:not([data-program-content]),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

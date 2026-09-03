@@ -369,7 +369,7 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
 const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
-  { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote', 'browser'] },
+  { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
     values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']
@@ -476,7 +476,12 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
       await persistSecrets().catch((err) => log.error('settings: legacy key rescue failed', err))
       log.info(`settings: moved ${legacy.length} legacy API key(s) into secure storage`)
     }
-    current = syncHasKey(deepMerge(defaultSettings(), migrate(stored)))
+    // Sanitize what came off disk, not just what arrives through a patch.
+    // A file written by an older build, edited by hand, or restored from a
+    // backup can hold values this build no longer accepts — a transcription
+    // mode that has been removed, say — and those would otherwise start the
+    // app in a state no control can produce.
+    current = syncHasKey(sanitize(deepMerge(defaultSettings(), migrate(stored))))
   } else {
     current = syncHasKey(defaultSettings())
   }

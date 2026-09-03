@@ -18,45 +18,6 @@ import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
 
-/* ------------------------------------------------- speech recognition */
-
-interface SpeechAlternative {
-  transcript: string
-}
-interface SpeechResult {
-  isFinal: boolean
-  length: number
-  [index: number]: SpeechAlternative
-}
-interface SpeechResultList {
-  length: number
-  [index: number]: SpeechResult
-}
-interface SpeechEvent {
-  resultIndex: number
-  results: SpeechResultList
-}
-interface SpeechRecognizer {
-  continuous: boolean
-  interimResults: boolean
-  lang: string
-  onresult: ((e: SpeechEvent) => void) | null
-  onerror: ((e: { error: string }) => void) | null
-  onend: (() => void) | null
-  start: () => void
-  stop: () => void
-  abort: () => void
-}
-type SpeechRecognizerCtor = new () => SpeechRecognizer
-
-const recognizerCtor = (): SpeechRecognizerCtor | null => {
-  const w = window as unknown as {
-    webkitSpeechRecognition?: SpeechRecognizerCtor
-    SpeechRecognition?: SpeechRecognizerCtor
-  }
-  return w.webkitSpeechRecognition ?? w.SpeechRecognition ?? null
-}
-
 /* -------------------------------------------------------- capture */
 
 /** 16 kHz mono, 250 ms per push. */
@@ -92,73 +53,6 @@ const stopCapture = (): void => {
   teardownCapture?.()
   teardownCapture = null
   captureKey = ''
-}
-
-const startBrowserCapture = (language: string): void => {
-  const Ctor = recognizerCtor()
-  if (!Ctor) {
-    publish({
-      error: 'Browser speech recognition is unavailable here. Switch to Cloud or Local in Transcription settings.',
-      denied: false
-    })
-    return
-  }
-  let stopped = false
-  const rec = new Ctor()
-  rec.continuous = true
-  rec.interimResults = true
-  rec.lang = language.includes('-') ? language : `${language}-US`
-  rec.onresult = (e) => {
-    for (let i = e.resultIndex; i < e.results.length; i += 1) {
-      const result = e.results[i]
-      const text = result?.[0]?.transcript ?? ''
-      if (text.trim()) void window.autosermon['transcribe:pushText'](text.trim(), result.isFinal)
-    }
-  }
-  rec.onerror = (e) => {
-    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
-      publish({ error: 'Microphone access was denied, so nothing can be transcribed.', denied: true })
-    } else if (e.error === 'audio-capture') {
-      publish({ error: 'No microphone was found. Check the input device in Transcription settings.', denied: false })
-    } else if (e.error === 'network') {
-      publish({
-        error: 'Speech recognition needs a network connection and could not reach the service.',
-        denied: false
-      })
-    } else if (e.error !== 'no-speech' && e.error !== 'aborted') {
-      publish({ error: `Speech recognition error: ${e.error}`, denied: false })
-    }
-  }
-  // The engine gives up after long silences; restart it until we say stop.
-  rec.onend = () => {
-    if (stopped) return
-    try {
-      rec.start()
-    } catch {
-      /* already restarting */
-    }
-  }
-  try {
-    rec.start()
-    publish({ error: null, denied: false })
-  } catch (err) {
-    publish({
-      error: `Could not start speech recognition. ${err instanceof Error ? err.message : ''}`.trim(),
-      denied: false
-    })
-  }
-
-  teardownCapture = () => {
-    stopped = true
-    rec.onend = null
-    rec.onresult = null
-    rec.onerror = null
-    try {
-      rec.abort()
-    } catch {
-      /* already gone */
-    }
-  }
 }
 
 const startAudioCapture = (microphoneId: string, noiseReduction: boolean): void => {
@@ -265,7 +159,6 @@ const syncCapture = (cur: CaptureInputs, force = false): void => {
   captureKey = key
   // Remote mode is captured by the paired device; this window stays quiet.
   if (cur.mode === 'remote') return
-  if (cur.mode === 'browser') startBrowserCapture(cur.language)
   else startAudioCapture(cur.microphoneId, cur.noiseReduction)
 }
 

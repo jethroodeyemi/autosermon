@@ -305,7 +305,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     plan: 'free'
   },
   transcription: {
-    mode: 'browser',
+    mode: 'cloud',
     cloudProvider: 'autosermon',
     localModel: 'whisper-base.en',
     remoteUrl: '',
@@ -410,6 +410,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   version_channel: 'main',
   diagnostics: { crash: true, usage: true },
   panels: {},
-  ui: { theme: 'dark', thumbWidth: 260, view: 'grid', onboardingDone: false, tourDone: false },
+  ui: { theme: 'dark', thumbWidth: 260, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
   ...over
 })

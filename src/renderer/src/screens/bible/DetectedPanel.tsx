@@ -401,8 +401,13 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
 }) => (
   <div
     className={cx(s.detRow, selected && s.detRowOn)}
-    title={`${d.ref} · ${d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · double-click to go live · right-click for options`}
-    onClick={onSelect}
+    title={`${d.ref} · ${d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live · right-click for options`}
+    onClick={(e) => {
+      onSelect()
+      // A detection is a candidate the operator is choosing to show, and
+      // there is no preview stage, so the click sends it.
+      if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
+    }}
     onDoubleClick={onGoLive}
     onContextMenu={onMenu}
   >
@@ -487,8 +492,13 @@ interface NoteRowProps {
 const NoteRow: React.FC<NoteRowProps> = ({ note, selected, onSelect, onGoLive, onAddSlide, onStar, onMenu }) => (
   <div
     className={cx(s.detRow, selected && s.detRowOn)}
-    title="AI note · double-click to go live · right-click for options"
-    onClick={onSelect}
+    title="AI note · click to go live · right-click for options"
+    onClick={(e) => {
+      onSelect()
+      // A detection is a candidate the operator is choosing to show, and
+      // there is no preview stage, so the click sends it.
+      if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
+    }}
     onDoubleClick={onGoLive}
     onContextMenu={onMenu}
   >

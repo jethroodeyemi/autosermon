@@ -233,32 +233,6 @@ const parseJson = (text: string): Record<string, unknown> | null => {
   }
 }
 
-/* --------------------------------------------------------- browser driver */
-
-/** The renderer already ran the ASR; text arrives ready to use. */
-class BrowserDriver implements TranscriptionDriver {
-  readonly mode: TranscriptionMode = 'browser'
-  readonly wantsAudio = false
-
-  constructor(private readonly host: DriverHost) {}
-
-  async start(): Promise<void> {
-    this.host.setState('listening')
-  }
-
-  async stop(): Promise<void> {
-    /* nothing to tear down — the renderer owns the recogniser */
-  }
-
-  pushAudio(): void {
-    /* browser mode only pushes audio for the level meter */
-  }
-
-  pushText(text: string, final: boolean): void {
-    this.host.emitLine(text, final)
-  }
-}
-
 /* ------------------------------------------------- reconnecting socket base */
 
 abstract class SocketDriver implements TranscriptionDriver {
@@ -1184,26 +1158,29 @@ const driverFor = async (mode: TranscriptionMode, host: DriverHost): Promise<Tra
       return createLocalDriver(host)
     case 'remote':
       return createRemoteDriver(host)
-    case 'browser':
     default:
-      return new BrowserDriver(host)
+      return createCloudDriver(host)
   }
 }
 
 /**
  * Modes to try, in order, when the chosen one cannot start for a reason
- * another mode can solve. Browser is last because it always works: it needs
- * no key, no subscription and no downloaded model.
+ * another mode can solve.
+ *
+ * This used to end in 'browser', described as the one that "always works".
+ * It never worked: Electron ships no Google API keys, so the Web Speech API
+ * fails with a network error every time. Falling back to it turned a fixable
+ * problem ("add a key", "install a model") into a misleading one about the
+ * network, in the middle of a service.
  *
  * Remote is deliberately absent — it points at a specific machine the
  * operator named, so silently not using it would be a lie about where the
  * audio is going.
  */
 const FALLBACKS: Record<TranscriptionMode, TranscriptionMode[]> = {
-  cloud: ['local', 'browser'],
-  local: ['browser'],
-  remote: [],
-  browser: []
+  cloud: ['local'],
+  local: ['cloud'],
+  remote: []
 }
 
 export const createDriver = async (
@@ -1233,6 +1210,5 @@ export const createDriver = async (
 const MODE_LABEL: Record<TranscriptionMode, string> = {
   cloud: 'cloud',
   local: 'local',
-  remote: 'remote',
-  browser: 'browser'
+  remote: 'remote'
 }

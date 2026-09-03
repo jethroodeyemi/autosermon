@@ -587,7 +587,7 @@
 
 .toastStack {
   position: fixed;
-  bottom: 16px;
+  bottom: var(--toast-bottom, 16px);
   right: 16px;
   z-index: var(--z-toast);
   display: flex;

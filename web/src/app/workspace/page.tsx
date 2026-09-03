@@ -7,6 +7,7 @@
  */
 import Link from 'next/link'
 import { currentUser } from '@/lib/auth'
+import { redirect } from 'next/navigation'
 import { prisma } from '@/lib/db'
 import { PLANS, fromDbPlan, windowStart } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
@@ -20,14 +21,24 @@ const hours = (minutes: number): string =>
   minutes >= 120 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes)} min`
 
 export default async function OverviewPage(): Promise<React.JSX.Element> {
-  const user = (await currentUser())!
+  /*
+   * The layout guards this route, but a non-null assertion here turns any
+   * gap between the two into a TypeError on `user.id` rather than a redirect.
+   * That is exactly what happened when the session could not be read: the
+   * page crashed instead of sending the operator to sign in.
+   */
+  const user = await currentUser()
+  if (!user) redirect('/sign-in?next=%2Fworkspace')
 
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id },
     include: { organization: { include: { subscription: true } } }
   })
-  const orgId = membership!.organizationId
-  const sub = membership!.organization.subscription
+  // provisionUser always creates one, so a miss means the row was removed
+  // underneath us; start again rather than dereference null.
+  if (!membership) redirect('/sign-in?next=%2Fworkspace')
+  const orgId = membership.organizationId
+  const sub = membership.organization.subscription
 
   const billed = fromDbPlan(sub?.plan ?? 'FREE')
   const { plan, active } = effectivePlanId(billed, sub?.status ?? 'ACTIVE')

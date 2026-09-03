@@ -9,6 +9,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Segmented, Spinner, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
+import { useEntitlement } from '@/hooks/useEntitlement'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import s from './bible.module.css'
 
@@ -67,9 +68,16 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
   const runSearch = useStore((st) => st.runSearch)
   const clearHistory = useStore((st) => st.clearHistory)
   const selectedRef = useStore((st) => st.selectedChatVerse)
-  const bibleSearchEnabled = useStore((st) => st.bibleSearchEnabled)
-  const setBibleSearchEnabled = useStore((st) => st.setBibleSearchEnabled)
   const bibleSearchLocal = useStore((st) => st.bibleSearchLocal)
+  /*
+   * Only AutoSermon's own hosted tier spends the subscription. A church using
+   * its own OpenAI or Gemini key is paying that bill directly, so gating them
+   * out of Cloud search would be charging them twice for nothing. The main
+   * process draws the same line before it spends anything.
+   */
+  const usesOurCloud = useStore((st) => (st.settings?.ai.defaultProvider ?? 'cloud') === 'cloud')
+  const entitlement = useEntitlement('smartBibleSearch', 'credits')
+  const smartSearch = usesOurCloud ? entitlement : { ...entitlement, allowed: true }
   const setBibleSearchLocal = useStore((st) => st.setBibleSearchLocal)
   const updateHistory = useStore((st) => st.updateHistory)
   const settings = useStore((st) => st.settings)
@@ -81,16 +89,22 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
   const { push } = useToast()
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState(false)
-  const endRef = useRef<HTMLDivElement>(null)
+  const latestRef = useRef<HTMLElement>(null)
 
   const known = useMemo(() => translations.filter((t) => t.installed).map((t) => t.id), [translations])
   const noTranslations = translations.length > 0 && known.length === 0
   const hoverPreview = settings?.bible.general.hoverPreview ?? false
   const threshold = settings?.bible.threshold ?? 80
 
-  // Keep the newest exchange in view, the way a conversation should behave.
+  /*
+   * Bring the newest search to the TOP of the view, not the bottom.
+   *
+   * Results come back ranked, best first, so scrolling to the end of the list
+   * parks the operator on the weakest match and makes them scroll up past
+   * everything to reach the verse they actually asked for.
+   */
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end', behavior: entries.length > 1 ? 'smooth' : 'auto' })
+    latestRef.current?.scrollIntoView({ block: 'start', behavior: entries.length > 1 ? 'smooth' : 'auto' })
   }, [entries.length, entries[entries.length - 1]?.loading])
 
   const select = (v: Verse): void => useStore.setState({ selectedChatVerse: v.ref })
@@ -107,7 +121,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
         .find((r) => r.verse.ref === st.selectedChatVerse)?.verse
       if (!verse) return
       e.preventDefault()
-      void actions.goLiveVerses([verse], verse.ref)
+      void actions.goLiveVerses([verse], verse.ref, { fromChat: true })
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -216,8 +230,12 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           </div>
         )}
 
-        {entries.map((entry) => (
-          <section key={entry.id} className={s.entry}>
+        {entries.map((entry, i) => (
+          <section
+            key={entry.id}
+            className={s.entry}
+            ref={i === entries.length - 1 ? latestRef : undefined}
+          >
             <div className={s.queryRow}>
               <button
                 type="button"
@@ -255,12 +273,17 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             {!entry.loading && !entry.error && entry.results.length === 0 && (
               <div className={s.stateRow}>
                 <span style={{ flex: 1 }}>
-                  Nothing in {translation} matched “{entry.query}”. Lower the threshold or try the cloud index.
+                  Nothing in {translation} matched “{entry.query}”. Lower the threshold, or use Cloud to match
+                  on meaning rather than words.
                 </span>
                 <Button
                   size="xs"
-                  title="Search the cloud index instead"
-                  disabled={!bibleSearchLocal}
+                  title={
+                    smartSearch.allowed
+                      ? 'Run this again with AI meaning-matching'
+                      : smartSearch.message
+                  }
+                  disabled={!bibleSearchLocal || !smartSearch.allowed}
                   onClick={() => {
                     setBibleSearchLocal(false)
                     void search(entry.query)
@@ -283,7 +306,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
                 onSelect={select}
                 onGoLive={(v) => {
                   select(v)
-                  void actions.goLiveVerses([v], v.ref)
+                  void actions.goLiveVerses([v], v.ref, { fromChat: true })
                 }}
                 onMenu={(e, v) => {
                   select(v)
@@ -293,7 +316,6 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             ))}
           </section>
         ))}
-        <div ref={endRef} />
       </div>
 
       <div className={s.composer}>
@@ -323,22 +345,30 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             <span className={s.hintCode}>Pro 4:20 NLT/MSG</span> to compare
           </span>
           <span style={{ flex: 1 }} />
-          <label className={s.checkLabel} title="Search Bible text as you type">
-            <input
-              type="checkbox"
-              checked={bibleSearchEnabled}
-              onChange={(e) => setBibleSearchEnabled(e.target.checked)}
-            />
-            Bible search
-          </label>
           <Segmented
             size="sm"
             className={s.segMd}
             value={bibleSearchLocal ? 'local' : 'cloud'}
-            onChange={(v) => setBibleSearchLocal(v === 'local')}
+            onChange={(v) => {
+              if (v === 'cloud' && !smartSearch.allowed) {
+                push('info', smartSearch.message)
+                return
+              }
+              setBibleSearchLocal(v === 'local')
+            }}
             options={[
-              { value: 'local', label: 'Local', title: 'Local search index' },
-              { value: 'cloud', label: 'Cloud', title: 'Cloud search index' }
+              {
+                value: 'local',
+                label: 'Local',
+                title: 'Word and reference search against the copy on this machine. Instant, works offline.'
+              },
+              {
+                value: 'cloud',
+                label: 'Cloud',
+                title: smartSearch.allowed
+                  ? 'Adds AI meaning-matching on top of the word search, so a paraphrase finds the verse. Uses your subscription credits.'
+                  : smartSearch.message
+              }
             ]}
           />
           <label className={s.threshold} title="Match threshold — edit the value">

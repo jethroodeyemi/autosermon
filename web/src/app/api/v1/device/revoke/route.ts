@@ -21,7 +21,9 @@ export async function POST(req: Request): Promise<Response> {
     if (refreshToken) {
       await prisma.deviceSession.updateMany({
         where: { hashedToken: sha256(refreshToken), revokedAt: null },
-        data: { revokedAt: new Date() }
+        // Clearing the access token too leaves no usable-looking
+        // credential on the row after a sign-out.
+        data: { revokedAt: new Date(), accessHash: null, accessExpiresAt: null }
       })
     }
   } catch {
