@@ -162,7 +162,7 @@ export const DetectedPanel: React.FC = () => {
       right: '⇧↵',
       onSelect: () => {
         markLive(d.id)
-        void actions.goLiveVerses(d.verses, d.ref)
+        void actions.goLiveVerses(d.verses, d.ref, 'detection')
       }
     },
     { label: 'Add as slide', onSelect: () => void actions.addSlide(verseText(d), d.ref) },
@@ -326,7 +326,7 @@ export const DetectedPanel: React.FC = () => {
                 }}
                 onGoLive={() => {
                   markLive(row.detection.id)
-                  void actions.goLiveVerses(row.detection.verses, row.detection.ref)
+                  void actions.goLiveVerses(row.detection.verses, row.detection.ref, 'detection')
                 }}
                 onAddSlide={() => void actions.addSlide(verseText(row.detection), row.detection.ref)}
                 onOpen={() => void actions.openInBibleTab(row.detection.ref)}

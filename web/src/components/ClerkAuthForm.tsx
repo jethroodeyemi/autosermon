@@ -18,7 +18,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useAuth, useSignIn, useSignUp } from '@clerk/nextjs'
+import { useSignIn, useSignUp } from '@clerk/nextjs'
 import type { OAuthStrategy } from '@clerk/types'
 import { safeNext } from '@/lib/next-url'
 import s from './auth.module.css'
@@ -62,23 +62,19 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
   const after = safeNext(params.get('next'))
 
   /*
-   * The server guard in AuthPanel runs once, at render. This document can
-   * outlive it — another tab signs in, a token refresh lands, the page comes
-   * back from bfcache — and Clerk then refuses the attempt outright. Ask the
-   * same question on the client, continuously.
+   * There is deliberately NO client-side "am I signed in?" guard here.
    *
-   * `treatPendingAsSignedOut: false` for the reason auth.ts gives: a session
-   * carrying an unfinished Clerk task reads as `pending`, which useAuth maps
-   * to signed out by default. Clerk's own API disagrees — it rejects
-   * signIn.create on a pending session — so the default would leave this
-   * guard asleep on exactly the sessions that need it.
+   * Two reasons it cannot be the answer. Clerk's own resolveAuthState has no
+   * fallback return: with treatPendingAsSignedOut disabled, a session whose
+   * claims are momentarily null — precisely the token-refresh window — falls
+   * off the end of the function and throws. And in the two-tab case this tab
+   * reports no session at all while Clerk's API, reading the shared cookie
+   * jar, still refuses. Reading local state can never make the refusal
+   * impossible.
+   *
+   * So the refusal is caught where it actually happens instead — see
+   * alreadySignedIn, applied at every call that can raise it.
    */
-  const { isLoaded: authLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false })
-  useEffect(() => {
-    if (!authLoaded || !isSignedIn) return
-    router.replace(after)
-    router.refresh()
-  }, [authLoaded, isSignedIn, after, router])
   const { isLoaded: siLoaded, signIn, setActive: setSignInActive } = useSignIn()
   const { isLoaded: suLoaded, signUp, setActive: setSignUpActive } = useSignUp()
   const ready = mode === 'sign-in' ? siLoaded : suLoaded

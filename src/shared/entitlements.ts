@@ -162,6 +162,25 @@ export const lowestPlanWith = (feature: FeatureId): Plan | null => {
   return null
 }
 
+/** The plans an operator can actually buy today, cheapest first. */
+export const sellablePlans = (): Plan[] => PLAN_IDS.filter((id) => PLANS[id].available).map((id) => PLANS[id])
+
+/**
+ * What a tier unlocks that the tier below it does not.
+ *
+ * Derived from the feature sets rather than written out as prose, so a
+ * feature moved between tiers reaches every plan list — the workspace, the
+ * settings page, first-run setup — without anyone remembering to edit copy.
+ * The bottom tier has nothing below it, so it reports its own features.
+ */
+export const planAdds = (id: PlanId): readonly FeatureId[] => {
+  // An unsellable tier is still compared against the last one that is, so
+  // Ultra reads as "adds over Pro" rather than listing everything.
+  const ladder = PLAN_IDS.filter((p) => PLANS[p].available || p === id)
+  const below = PLANS[ladder[ladder.indexOf(id) - 1]] ?? null
+  return PLANS[id].features.filter((f) => !below || !below.features.includes(f))
+}
+
 /* ------------------------------------------------------------------ usage */
 
 export interface Usage {

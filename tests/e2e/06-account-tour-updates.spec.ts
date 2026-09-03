@@ -106,7 +106,9 @@ test.describe('interactive tour', () => {
       await page.waitForTimeout(220)
     }
 
-    expect(steps).toBeGreaterThanOrEqual(8)
+    // Exact, not a floor: a step whose target never appears is skipped in
+    // silence, and a floor is what let that pass unnoticed.
+    expect(steps).toBe(9)
     await expect(dialog).toBeHidden()
 
     // Finishing records the flag, so it does not reappear on the next launch.

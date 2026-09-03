@@ -341,8 +341,12 @@ const GeneralTab: React.FC = () => {
     <Stack>
       <Card title="General">
         {toggle('followNewDetections', 'Follow new detections', 'Scrolls the detection list to each new result.')}
-        {toggle('addDetectedToHistory', 'Add detected verses to search history')}
-        {toggle('addDetectedToChatOnGoLive', 'Add detected verse to chat on go live')}
+        {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
+        {toggle(
+          'addDetectedToChatOnGoLive',
+          'Add detections to the search history when sent live',
+          'Detected verses only. Clicking a verse in Chat or the chapter browser never adds a section.'
+        )}
         {toggle('followAlong', 'Follow along', 'Keeps the Bible reader on the verse being preached.')}
         {toggle('followLiveInBibleTab', 'Follow live verse in Bible tab')}
         {toggle('openBibleOnGoLive', 'Open Bible tab on go live')}

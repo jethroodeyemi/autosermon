@@ -11,9 +11,10 @@
  * Each step is also asserted to do real work, because a setup flow whose
  * answers are discarded is worse than no setup flow.
  */
-import { expect, test } from '@playwright/test'
-import { hasClerkKey, invoke, launch, storeState, type Harness } from './helpers'
+import { expect, test, type Page } from '@playwright/test'
+import { goTo, hasClerkKey, invoke, launch, storeState, type Harness } from './helpers'
 import type { Settings, Theme } from '../../src/shared/types'
+import { PLANS, type AccountState } from '../../src/shared/entitlements'
 
 /** The setup window; `launch({ seed: false })` lets it open. */
 const SETUP = '[role="dialog"][aria-label="Set up AutoSermon"]'
@@ -227,6 +228,142 @@ test.describe('handing off to the walkthrough', () => {
   })
 })
 
+/* ------------------------------------------------------------- the plan */
+
+/**
+ * Pushes an account snapshot into the renderer store, as main would.
+ *
+ * Real sign-in needs a reachable gateway; what is under test here is what the
+ * step does with an account, which is a renderer decision.
+ */
+async function setAccount(h: Harness, account: Partial<AccountState>): Promise<void> {
+  await h.page.evaluate((a) => {
+    const store = (
+      window as unknown as {
+        __STORE__: { setState: (p: unknown) => void; getState: () => { account: AccountState } }
+      }
+    ).__STORE__
+    store.setState({ account: { ...store.getState().account, ...(a as object) } })
+  }, account)
+  await h.page.waitForTimeout(200)
+}
+
+const dots = (h: Harness) => h.page.locator(`${SETUP} [class*="dots"] > button`)
+
+/** Captures the URL a press hands to the operating system. */
+async function openedBy(h: Harness, press: () => Promise<void>): Promise<string> {
+  await h.app.evaluate(({ shell }) => {
+    const box = globalThis as unknown as { __OPENED__?: string[] }
+    box.__OPENED__ = []
+    shell.openExternal = async (url: string): Promise<void> => {
+      box.__OPENED__!.push(url)
+    }
+  })
+  await press()
+  await h.page.waitForTimeout(800)
+  return h.app.evaluate(() => (globalThis as unknown as { __OPENED__?: string[] }).__OPENED__?.[0] ?? '')
+}
+
+test.describe('the plan step', () => {
+  let h: Harness
+
+  test.beforeAll(async () => {
+    h = await freshRun()
+  })
+  test.afterAll(async () => {
+    await h?.close()
+  })
+
+  test('is not offered without an account', async () => {
+    // There is no subscription to change when signed out, and every tier
+    // would open a billing page that bounces straight back to sign-in.
+    await expect(dots(h)).toHaveCount(7)
+    await expect(h.page.locator(`${SETUP} [aria-label$=": Plan"]`)).toHaveCount(0)
+  })
+
+  test('signing in adds it without renumbering the steps already walked', async () => {
+    await setAccount(h, { signedIn: true, active: true, plan: 'free', email: 'media@church.org' })
+    await expect(dots(h)).toHaveCount(8)
+    await expect(h.page.locator(`${SETUP} [aria-label="Step 2: Account"]`)).toHaveCount(1)
+    await expect(h.page.locator(`${SETUP} [aria-label="Step 3: Plan"]`)).toHaveCount(1)
+  })
+
+  test('every sellable tier is rendered, with the shared table prices', async () => {
+    await goToStep(h, 2)
+    await expect(h.page.locator(`${SETUP} [class*="counter"]`)).toContainText('Step 3 of 8 \u00b7 Plan')
+
+    const sellable = Object.values(PLANS).filter((p) => p.available)
+    await expect(h.page.locator(`${SETUP} [class*="plans"] > div`)).toHaveCount(sellable.length)
+    for (const p of sellable) {
+      await expect(h.page.locator(SETUP)).toContainText(p.name)
+      await expect(h.page.locator(SETUP)).toContainText(`$${p.price}`)
+      await expect(h.page.locator(SETUP)).toContainText(p.blurb)
+    }
+    // Ultra is on the pricing page but not sellable, so it has no business in
+    // a step whose only question is what to do now.
+    await expect(h.page.locator(SETUP)).not.toContainText(PLANS.ultra.name)
+  })
+
+  test('the allowances are the ones the gateway will actually enforce', async () => {
+    await goToStep(h, 2)
+    const body = h.page.locator(SETUP)
+    await expect(body).toContainText(`${PLANS.standard.limits.aiCredits.toLocaleString()} AI credits / month`)
+    await expect(body).toContainText(`${PLANS.free.limits.aiCredits} AI credits / week`)
+    // Free's transcription allowance is a lifetime one; saying "/ month"
+    // would promise two hours every month.
+    await expect(body).toContainText(`${PLANS.free.limits.cloudMinutes / 60} h cloud transcription lifetime`)
+  })
+
+  test('does not pretend to take payment - it opens the workspace billing page', async () => {
+    await goToStep(h, 2)
+    // No Stripe dependency, no checkout route in the gateway, and the
+    // workspace billing page says so itself. A Subscribe button here would
+    // be a button that does nothing.
+    await expect(h.page.locator(SETUP)).not.toContainText(/subscribe|payment|card number/i)
+    // Product names must survive into the tier list: NDI, HD and ProPresenter
+    // were lower-cased into prose once and stopped being recognisable.
+    await expect(h.page.locator(SETUP)).toContainText('NDI output')
+    await expect(h.page.locator(SETUP)).toContainText('ProPresenter output')
+
+    const url = await openedBy(h, () =>
+      h.page.getByRole('button', { name: /Open plans in your browser/i }).click()
+    )
+    expect(url).toContain('/workspace/billing')
+  })
+
+  test('continuing on Free is offered as a choice, not a silent default', async () => {
+    await setAccount(h, { signedIn: true, active: true, plan: 'free' })
+    await goToStep(h, 2)
+    await expect(cta(h)).toContainText('Continue on Free')
+  })
+
+  test('a lapsed subscription names the limits actually in force', async () => {
+    await setAccount(h, { signedIn: true, active: false, plan: 'pro' })
+    await goToStep(h, 2)
+    await expect(h.page.locator(`${SETUP} [class*="warn"]`)).toContainText(
+      /Pro subscription is inactive.*Free limits apply/i
+    )
+  })
+
+  test('the Ready summary reports the plan once there is an account', async () => {
+    await setAccount(h, { signedIn: true, active: true, plan: 'standard', email: 'media@church.org' })
+    await goToStep(h, 7)
+    await expect(h.page.locator(`${SETUP} [class*="summary"]`).first()).toContainText('Standard')
+  })
+})
+
+test('a signed-in operator walks eight steps to the end', async () => {
+  const h = await freshRun()
+  try {
+    await setAccount(h, { signedIn: true, active: true, plan: 'standard', email: 'media@church.org' })
+    for (let i = 0; i < 8; i++) await advance(h)
+    await h.page.waitForSelector(TOUR, { timeout: 10_000 })
+    expect((await storeState<Settings['ui']>(h.page, 'settings.ui')).onboardingDone).toBe(true)
+  } finally {
+    await h.close()
+  }
+})
+
 /* ------------------------------------------------------- the sign-in form */
 
 test.describe('the account step signs in without leaving the app', () => {
@@ -411,5 +548,125 @@ test.describe('the browser buttons land in three different places', () => {
       await page.getByRole('button', { name: /Use a browser instead/i }).click()
     })
     expect(url).toMatch(/[?&]code=/)
+  })
+})
+
+/* ------------------------------------------------- the walkthrough's order */
+
+/**
+ * The tour in the order it must run, with the element each step spotlights.
+ *
+ * Bible leads: detecting scripture from live speech is the headline capability
+ * and now the first tab, so the walkthrough opens there rather than on Service.
+ *
+ * A step whose target never appears is skipped by design, which makes a wrong
+ * `before()` hook invisible — the tour just quietly gets shorter. Pinning the
+ * target and the screen it must be reachable from turns that into a failure.
+ */
+const TOUR_STEPS = [
+  { title: 'Scripture, without looking it up', target: 'detected', screen: 'verses' },
+  { title: 'Where the words come in', target: 'transcript', screen: 'verses' },
+  { title: 'What the congregation sees', target: 'program', screen: 'verses' },
+  { title: 'Going live', target: 'audience', screen: null },
+  { title: 'Your order of service', target: 'playlist', screen: 'service' },
+  { title: 'Slides', target: 'slides', screen: 'service' },
+  { title: 'The rest of the app', target: 'nav', screen: null },
+  { title: 'Find anything', target: 'search', screen: null },
+  { title: 'Settings live here', target: 'account', screen: null }
+] as const
+
+/**
+ * Whether the cut-out is sitting on this step's own element.
+ *
+ * The previous step's hole stays put while a missing target times out, so "a
+ * ring is on screen" proves nothing — it has to contain this target's centre.
+ * The ring is padded and clamped at the viewport edge, which rules out
+ * comparing the two boxes directly.
+ */
+async function spotlights(page: Page, target: string): Promise<boolean> {
+  const ring = await page.locator(`${TOUR} [class*="ring"]`).boundingBox().catch(() => null)
+  const el = await page.locator(`[data-tour="${target}"]`).boundingBox().catch(() => null)
+  if (!ring || !el) return false
+  const cx = el.x + el.width / 2
+  const cy = el.y + el.height / 2
+  return cx >= ring.x && cx <= ring.x + ring.width && cy >= ring.y && cy <= ring.y + ring.height
+}
+
+const openTour = (page: Page): Promise<void> =>
+  page.evaluate(() => window.__STORE__.getState().setOverlay({ tourOpen: true }))
+
+test.describe('the walkthrough starts with Bible', () => {
+  let h: Harness
+
+  test.beforeAll(async () => {
+    h = await launch()
+  })
+  test.afterAll(async () => {
+    await h?.close()
+  })
+
+  test('step one is the Bible workspace, whatever screen it was opened from', async () => {
+    const { page } = h
+    // Timer, so the first step has to switch screens itself rather than
+    // inheriting one that happens to be right.
+    await goTo(page, 'timer')
+    await openTour(page)
+
+    const dialog = page.locator(TOUR)
+    await expect(dialog).toBeVisible()
+    await expect(dialog.locator('[class*="count"]')).toHaveText(`1 / ${TOUR_STEPS.length}`)
+    await expect(dialog).toContainText(TOUR_STEPS[0].title)
+
+    await expect.poll(() => storeState<string>(page, 'screen')).toBe('verses')
+    // `detected` exists only on the Bible screen, so this is the whole claim.
+    await expect.poll(() => spotlights(page, 'detected')).toBe(true)
+
+    await dialog.locator('[class*="skip"]').click()
+    await expect(dialog).toBeHidden()
+  })
+
+  test('every step lands on its own target and the walk reaches the last one', async () => {
+    const { page } = h
+    await goTo(page, 'service')
+    await page.evaluate(() => {
+      const st = window.__STORE__.getState()
+      // Two states a tour arriving from a real session has to repair itself:
+      // a sidebar on another tab, and no service item open.
+      st.setLeftTab('library')
+      st.setActiveItem(null)
+    })
+    await openTour(page)
+
+    const dialog = page.locator(TOUR)
+    const counter = dialog.locator('[class*="count"]')
+    await expect(dialog).toBeVisible()
+
+    for (const [i, step] of TOUR_STEPS.entries()) {
+      const last = i + 1 === TOUR_STEPS.length
+
+      // A skipped step advances the index on its own, so the walk would arrive
+      // here already showing a later number.
+      await expect(counter, `the tour skipped past step ${i + 1}`).toHaveText(
+        `${i + 1} / ${TOUR_STEPS.length}`
+      )
+      await expect(dialog).toContainText(step.title)
+      if (step.screen) await expect.poll(() => storeState<string>(page, 'screen')).toBe(step.screen)
+
+      await expect
+        .poll(() => spotlights(page, step.target), {
+          message: `step ${i + 1} (${step.title}) never highlighted [data-tour="${step.target}"]`
+        })
+        .toBe(true)
+
+      // Done appears only on the final index, so pressing it is the proof the
+      // tour ran its full length instead of ending early.
+      const cta = dialog.getByRole('button', { name: last ? 'Done' : 'Next', exact: true })
+      await expect(cta).toBeVisible()
+      await cta.click()
+      await page.waitForTimeout(250)
+    }
+
+    await expect(dialog).toBeHidden()
+    await expect.poll(() => storeState<boolean>(page, 'settings.ui.tourDone')).toBe(true)
   })
 })

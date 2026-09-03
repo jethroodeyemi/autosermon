@@ -46,9 +46,19 @@ export const preview = (text: string, limit = 140): string =>
 
 /* ------------------------------------------------------------ actions */
 
+/**
+ * Which surface asked for the go-live.
+ *
+ * `detection` is a verse the sermon surfaced on its own; `browse` is a row in
+ * the chapter browser; `chat` is a card in the search results. The "detected
+ * verse" settings key off this, so a new surface has to name itself rather
+ * than inherit behaviour meant for detections.
+ */
+export type GoLiveSource = 'detection' | 'browse' | 'chat'
+
 export interface VerseActions {
   /** Push scripture to the program output, honouring the go-live settings. */
-  goLiveVerses: (verses: Verse[], ref: string, opts?: { fromChat?: boolean }) => Promise<void>
+  goLiveVerses: (verses: Verse[], ref: string, source: GoLiveSource) => Promise<void>
   goLiveNote: (note: AiNote) => Promise<void>
   addSlide: (text: string, ref?: string) => Promise<void>
   copyText: (text: string) => Promise<void>
@@ -83,18 +93,17 @@ export function useVerseActions(): VerseActions {
   }, [])
 
   /**
-   * `fromChat` marks a go-live the operator started by clicking a card that is
-   * already in the chat list.
+   * Both "on go live" settings are named for detections and only detections
+   * earn them: the operator did not go looking for that verse, so a record of
+   * it and its chapter on screen is help.
    *
-   * Both of the "on go live" settings exist for verses that arrive on their
-   * own — detections during a sermon — where the operator wants the chapter
-   * browser to follow along and a record of what went out. Applying them to a
-   * click inside the list itself is wrong twice over: it appends a second
-   * copy of a verse already on screen, and it scrolls them to the bottom,
-   * away from the results they were working through.
+   * A click in Chat or the chapter browser is the operator already holding
+   * the verse. Appending a "Found 1 verses" section there duplicates a card
+   * that is on screen and scrolls them to the bottom of the list, away from
+   * what they were reading.
    */
   const goLiveVerses = useCallback(
-    async (verses: Verse[], ref: string, opts?: { fromChat?: boolean }) => {
+    async (verses: Verse[], ref: string, source: GoLiveSource) => {
       const st = useStore.getState()
       if (verses.length === 0) {
         push('warn', `${ref} has no verse text in ${st.translation}.`)
@@ -107,12 +116,13 @@ export function useVerseActions(): VerseActions {
         return
       }
       const general = st.settings?.bible.general
-      if (general?.addDetectedToChatOnGoLive && !opts?.fromChat) addToHistory(ref, verses)
+      if (source === 'detection' && general?.addDetectedToChatOnGoLive) addToHistory(ref, verses)
       if (general?.openBibleOnGoLive) {
-        if (!opts?.fromChat) st.setVerseTab('bible')
-        // The chapter still loads, so switching to Bible later lands in the
-        // right place without having moved the operator now.
-        void st.loadChapter(ref)
+        // Chat keeps the operator on their results; the chapter still loads so
+        // switching to Bible later lands in the right place without having
+        // moved them now. The browser is already showing this chapter.
+        if (source === 'detection') st.setVerseTab('bible')
+        if (source !== 'browse') void st.loadChapter(ref)
       }
     },
     [push, addToHistory]
@@ -215,6 +225,8 @@ export interface VerseMenuOptions {
   ref: string
   text: string
   verses: Verse[]
+  /** The surface the menu was opened on; "Go live" carries it through. */
+  source: GoLiveSource
   /** Chat results offer "Open in Bible tab"; the chapter list is already there. */
   includeOpenInBible?: boolean
 }
@@ -222,7 +234,7 @@ export interface VerseMenuOptions {
 /** The right-click list the design specifies for every verse surface. */
 export function verseMenuItems(a: VerseActions, o: VerseMenuOptions): MenuItemSpec[] {
   const items: MenuItemSpec[] = [
-    { label: 'Go live', right: '⇧↵', onSelect: () => void a.goLiveVerses(o.verses, o.ref) }
+    { label: 'Go live', right: '⇧↵', onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
   ]
   if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref) })
   items.push(

@@ -6,9 +6,9 @@
  * less than "Local", and a click in Chat throwing the operator onto the Bible
  * tab mid-search.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
-import type { ProgramState, SearchResult } from '../../src/shared/types'
+import type { Detection, ProgramState, SearchResult, Verse, VerseRef } from '../../src/shared/types'
 
 let h: Harness
 
@@ -32,13 +32,8 @@ const search = (text: string, mode: 'text' | 'ai' | 'auto', threshold = 80): Pro
 /* ------------------------------------------------------------- output */
 
 test.describe('scripture always fits the output', () => {
-  /**
-   * Renders a passage and asks the DOM whether it overflowed.
-   *
-   * FitText shrinks with a transform, so the honest check is the painted
-   * rectangle against the region that contains it — not the layout box.
-   */
-  async function overflowOf(ref: string): Promise<{ over: number; scaled: boolean }> {
+  /** Puts a reference on the program, resolved from the real Bible index. */
+  async function show(ref: string): Promise<void> {
     const refs = await invoke<Array<{ book: string; chapter: number; verse: number; endVerse?: number }>>(
       h.page,
       'bible:parseRef',
@@ -49,52 +44,119 @@ test.describe('scripture always fits the output', () => {
     const chapter = await invoke<Array<{ verse: number }>>(h.page, 'bible:chapter', 'KJV', p.book, p.chapter)
     const wanted = chapter.filter((v) => v.verse >= p.verse && v.verse <= (p.endVerse ?? p.verse))
     expect(wanted.length, `${ref} should resolve to verse text`).toBeGreaterThan(0)
-    await invoke(h.page, 'program:show', {
-      type: 'scripture',
-      verses: wanted,
-      ref,
-      translation: 'KJV'
-    })
-    await h.page.waitForTimeout(700)
+    await invoke(h.page, 'program:show', { type: 'scripture', verses: wanted, ref, translation: 'KJV' })
+    /*
+     * Wait for the fit to settle rather than guessing at it. The fit runs on a
+     * rAF and again once fonts resolve, and a fixed 700ms was enough alone but
+     * not with two other Electron apps in the same worker — which made these
+     * tests fail for load, not for clipping.
+     */
+    await h.page.waitForFunction(
+      () =>
+        Array.from(document.querySelectorAll('[data-fit]')).every(
+          (el) => (el as HTMLElement).dataset.fit === 'settled'
+        ),
+      undefined,
+      { timeout: 10_000 }
+    )
+  }
 
-    return h.page.evaluate(() => {
-      // The program preview paints through the same component as the output.
-      const fits = Array.from(document.querySelectorAll('div')).filter(
-        (d) => d.style.overflow === 'hidden' && d.style.display === 'grid' && d.style.placeItems === 'center'
-      )
-      let over = 0
-      let scaled = false
-      for (const box of fits) {
+  /**
+   * How far the painted text escapes the box that clips it, on every edge.
+   *
+   * Height alone is not the test, and that is why this file used to pass while
+   * the audience output was clipped. The old check compared the painted height
+   * against the region height: Haggai 2:16 was shrunk to 418px inside a 424px
+   * region — 6px to spare — and then painted 31px too low, so its last line was
+   * sliced in half. A transform does not reflow, the unscaled box overflowed,
+   * and CSS box alignment pins an overflowing item to the start edge instead of
+   * centring it, which put the transform's origin 31px below the box's centre.
+   * Only the edges catch that, and only the ink does: a raised verse number and
+   * a descender both paint outside the line boxes scrollHeight counts.
+   */
+  async function fitBoxes(page: Page): Promise<Array<{ text: string; fontSize: number; over: number }>> {
+    return page.evaluate(() =>
+      Array.from(document.querySelectorAll('[data-fit]')).flatMap((box) => {
         const inner = box.firstElementChild as HTMLElement | null
-        if (!inner) continue
-        if (/scale\(0\./.test(inner.style.transform)) scaled = true
-        const outerRect = box.getBoundingClientRect()
-        const innerRect = inner.getBoundingClientRect()
-        if (outerRect.height < 2 || innerRect.height < 2) continue
-        over = Math.max(over, innerRect.height - outerRect.height, innerRect.width - outerRect.width)
-      }
-      return { over, scaled }
-    })
+        const clip = box.getBoundingClientRect()
+        if (!inner || clip.height < 2) return []
+        const range = document.createRange()
+        range.selectNodeContents(inner)
+        const rects = Array.from(range.getClientRects()).filter((r) => r.width || r.height)
+        if (!rects.length) return []
+        const over = Math.max(
+          clip.top - Math.min(...rects.map((r) => r.top)),
+          Math.max(...rects.map((r) => r.bottom)) - clip.bottom,
+          clip.left - Math.min(...rects.map((r) => r.left)),
+          Math.max(...rects.map((r) => r.right)) - clip.right
+        )
+        return [
+          {
+            text: (inner.textContent ?? '').slice(0, 40),
+            fontSize: parseFloat(getComputedStyle(inner).fontSize),
+            over
+          }
+        ]
+      })
+    )
+  }
+
+  async function worstOverflow(page: Page): Promise<number> {
+    const boxes = await fitBoxes(page)
+    // An empty result would make Math.max return -Infinity and pass for ever.
+    expect(boxes.length, 'no fitted text was found on the page').toBeGreaterThan(0)
+    return Math.max(...boxes.map((b) => b.over))
   }
 
   test('a short verse is not clipped', async () => {
     await goTo(h.page, 'service')
-    const { over } = await overflowOf('John 11:35')
-    expect(over).toBeLessThanOrEqual(1)
+    await show('John 11:35')
+    expect(await worstOverflow(h.page)).toBeLessThanOrEqual(0)
   })
 
   test('a long verse shrinks instead of running off the bottom', async () => {
     await goTo(h.page, 'service')
+    await show('John 11:35')
+    const unshrunk = (await fitBoxes(h.page))[0].fontSize
+
     // Esther 8:9 is the longest verse in the Bible; if anything overflows, it does.
-    const { over, scaled } = await overflowOf('Esther 8:9')
-    expect(over, 'the painted text must stay inside its region').toBeLessThanOrEqual(1)
-    expect(scaled, 'a very long verse should have been scaled down').toBe(true)
+    await show('Esther 8:9')
+    const long = (await fitBoxes(h.page))[0]
+    expect(long.over, 'the painted text must stay inside its region').toBeLessThanOrEqual(0)
+    expect(long.fontSize, 'a very long verse should have been sized down').toBeLessThan(unshrunk)
   })
 
   test('a multi-verse passage still fits', async () => {
     await goTo(h.page, 'service')
-    const { over } = await overflowOf('Matthew 6:25-30')
-    expect(over).toBeLessThanOrEqual(1)
+    await show('Matthew 6:25-30')
+    expect(await worstOverflow(h.page)).toBeLessThanOrEqual(0)
+  })
+
+  test('the verse that was sliced through its last line fits', async () => {
+    // The reported case. It fit by height and still lost half a line of glyphs.
+    await goTo(h.page, 'service')
+    await show('Haggai 2:16')
+    expect(await worstOverflow(h.page)).toBeLessThanOrEqual(0)
+  })
+
+  test('the audience output itself is not clipped', async () => {
+    // Every other check here reads the operator's preview. The congregation
+    // sees a different window at a different size, and that is the one the
+    // report was about, so measure the pixels it actually paints.
+    await invoke(h.page, 'program:setDisplay', null)
+    await invoke(h.page, 'program:setLive', true)
+    await h.page.waitForTimeout(1200)
+    const output = h.app.windows().find((w) => w.url().includes('projection.html'))
+    expect(output, 'the audience output window should have opened').toBeTruthy()
+
+    try {
+      for (const ref of ['Haggai 2:16', 'Esther 8:9', 'Psalm 119:1-8', '1 Kings 8:22-30']) {
+        await show(ref)
+        expect(await worstOverflow(output as Page), `${ref} is clipped on the audience output`).toBeLessThanOrEqual(0)
+      }
+    } finally {
+      await invoke(h.page, 'program:setLive', false)
+    }
   })
 })
 
@@ -207,6 +269,131 @@ test.describe('chat tab', () => {
 
     const state = await invoke<ProgramState>(h.page, 'program:state')
     expect(state.content, 'stepping is navigation, not a go-live').toBeNull()
+  })
+})
+
+/* --------------------------------------- what earns a "Found N verses" */
+
+/**
+ * "Add detections to the search history" is named for verses the sermon
+ * surfaces on its own. Every other surface is the operator already holding
+ * the verse: appending a section there duplicates a card that is on screen
+ * and scrolls the list to the bottom, away from what they were reading.
+ *
+ * The regression these cover is the source discriminator going missing on a
+ * call site — the chapter browser and the right-click menu both used to omit
+ * it and got the detection behaviour by default.
+ */
+test.describe('only a search or a detection adds to the search history', () => {
+  const entryCount = (): Promise<number> =>
+    storeState<unknown[]>(h.page, 'chatEntries').then((e) => e.length)
+
+  /** Real verse text for a reference, as the detector would carry it. */
+  async function versesOf(ref: string): Promise<Verse[]> {
+    const refs = await invoke<VerseRef[]>(h.page, 'bible:parseRef', ref)
+    expect(refs[0], `${ref} should parse`).toBeTruthy()
+    return invoke<Verse[]>(h.page, 'bible:verses', 'KJV', refs[0])
+  }
+
+  test.beforeEach(async () => {
+    // On-go-live on, on-arrival off: this is about which surface sent the
+    // verse, so the arrival path must not be able to append behind our back.
+    await invoke(h.page, 'settings:patch', {
+      bible: {
+        general: { addDetectedToChatOnGoLive: true, addDetectedToHistory: false, openBibleOnGoLive: true }
+      }
+    })
+    await goTo(h.page, 'bible')
+    await h.page.evaluate(() => {
+      window.__STORE__.getState().clearHistory()
+      window.__STORE__.setState({ detections: [] })
+    })
+    await h.page.waitForTimeout(150)
+  })
+
+  test('clicking a verse in the chapter browser adds no section', async () => {
+    await h.page.evaluate(() => {
+      const st = window.__STORE__.getState()
+      st.setVerseTab('bible')
+      return st.loadChapter('John 3')
+    })
+    await expect.poll(async () => (await storeState<unknown[]>(h.page, 'chapterVerses')).length).toBeGreaterThan(0)
+
+    const before = await entryCount()
+    await h.page.locator('[class*="cardChapter"]').nth(2).click()
+    await h.page.waitForTimeout(700)
+
+    expect(await entryCount(), 'a click in the chapter browser is not a search').toBe(before)
+    const state = await invoke<ProgramState>(h.page, 'program:state')
+    expect(state.content?.type, 'the click should still go live').toBe('scripture')
+    expect(await storeState<string>(h.page, 'verseTab')).toBe('bible')
+  })
+
+  test('the right-click Go live adds no section either', async () => {
+    // The menu builds its own "Go live", so it is a second call site that has
+    // to carry the surface it was opened on.
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
+    await h.page.evaluate(() => window.__STORE__.getState().runSearch('Jethro'))
+    await expect.poll(entryCount).toBe(1)
+    await h.page.waitForTimeout(500)
+
+    const before = await entryCount()
+    await h.page.locator('[class*="card"]').filter({ hasText: /Jethro/i }).first().click({ button: 'right' })
+    await h.page.getByRole('menuitem', { name: /^Go live/ }).click()
+    await h.page.waitForTimeout(700)
+
+    expect(await entryCount(), 'the menu route must not echo the verse back').toBe(before)
+    expect(await storeState<string>(h.page, 'verseTab'), 'nor throw the operator off their results').toBe('chat')
+  })
+
+  test('sending a detected verse still adds one', async () => {
+    const verses = await versesOf('Romans 8:28')
+    expect(verses.length, 'the seed needs real verse text').toBeGreaterThan(0)
+    await h.page.evaluate((seed: Detection) => window.__STORE__.setState({ detections: [seed] }), {
+      id: 'e2e-detection',
+      kind: 'direct',
+      ref: 'Romans 8:28',
+      verses,
+      confidence: 99,
+      sourceText: 'and we know that all things work together for good',
+      at: Date.now(),
+      starred: false,
+      read: true,
+      wentLive: false
+    } as Detection)
+    await h.page.waitForTimeout(250)
+
+    const before = await entryCount()
+    await h.page.locator('[class*="detRow"]').first().click()
+    await h.page.waitForTimeout(800)
+
+    const after = await storeState<Array<{ query: string }>>(h.page, 'chatEntries')
+    expect(after.length, 'a detection going live is what the setting is for').toBe(before + 1)
+    expect(after[after.length - 1]?.query).toBe('Romans 8:28')
+  })
+
+  test('the toggle still switches the detection behaviour off', async () => {
+    await invoke(h.page, 'settings:patch', { bible: { general: { addDetectedToChatOnGoLive: false } } })
+    const verses = await versesOf('Psalm 23:1')
+    await h.page.evaluate((seed: Detection) => window.__STORE__.setState({ detections: [seed] }), {
+      id: 'e2e-detection-off',
+      kind: 'direct',
+      ref: 'Psalm 23:1',
+      verses,
+      confidence: 99,
+      sourceText: '',
+      at: Date.now(),
+      starred: false,
+      read: true,
+      wentLive: false
+    } as Detection)
+    await h.page.waitForTimeout(250)
+
+    const before = await entryCount()
+    await h.page.locator('[class*="detRow"]').first().click()
+    await h.page.waitForTimeout(800)
+
+    expect(await entryCount(), 'the setting is off, so nothing is appended').toBe(before)
   })
 })
 

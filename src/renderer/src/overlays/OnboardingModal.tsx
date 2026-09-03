@@ -1,11 +1,12 @@
 /**
  * First-run setup, from the ONBOARDING screen of the design canvas.
  *
- * A full-screen split: an animated illustration on the left, seven steps on
- * the right. Every step does real work — it signs the operator in, sets the
- * default translation and sermon language, picks the audience display, asks
- * the OS for microphone and camera access, and chooses the theme new items
- * are built with. Nothing here is decorative except the illustration.
+ * A full-screen split: an animated illustration on the left, the steps on
+ * the right. Every step does real work — it signs the operator in, shows the
+ * plan in force, sets the default translation and sermon language, picks the
+ * audience display, asks the OS for microphone and camera access, and chooses
+ * the theme new items are built with. Nothing here is decorative except the
+ * illustration.
  *
  * Two places deliberately differ from the canvas, because the canvas shows a
  * web sign-up form the desktop app does not have:
@@ -19,6 +20,9 @@
  *    the app actually asks the OS for. The canvas named screen recording and
  *    notifications, which nothing in the app requests.
  *
+ * Plan is the one step that is not always present. It needs an account to
+ * attach a subscription to, and it takes no money — see PlanStep.
+ *
  * This flow owns `ui.onboardingDone` and nothing else. It must never write
  * `ui.tourDone`: dismissing setup used to mark the walkthrough as seen, so
  * closing this window with Escape silently burned the tour forever.
@@ -27,14 +31,14 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo, Theme } from '@shared/types'
 import type { FormStep, PermissionState } from '@shared/ipc'
-import { effectivePlan } from '@shared/entitlements'
+import type { Plan } from '@shared/entitlements'
+import { FEATURE_LABELS, effectivePlan, planAdds, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
 import { Button, Spinner, cx } from '@/components/ui'
 import s from './onboarding.module.css'
 
-const STEP_NAMES = ['Welcome', 'Account', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready'] as const
-const STEP = { welcome: 0, account: 1, bible: 2, display: 3, permissions: 4, theme: 5, ready: 6 } as const
-const COUNT = STEP_NAMES.length
+const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready'] as const
+const STEP = { welcome: 0, account: 1, plan: 2, bible: 3, display: 4, permissions: 5, theme: 6, ready: 7 } as const
 
 /** Matches the Recognition language list on the Transcription settings page. */
 const LANGUAGES: Array<[string, string]> = [
@@ -568,6 +572,109 @@ const AccountStep: React.FC = () => {
   )
 }
 
+/* ----------------------------------------------------------- plan step */
+
+/** Minutes read as hours past a couple of them, matching the settings page. */
+const asHours = (n: number): string =>
+  !Number.isFinite(n) ? 'Unlimited' : n >= 120 ? `${Math.round(n / 60)} h` : `${Math.round(n)} min`
+
+const asCount = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
+
+/** The three metered facts, in the order the pricing page states them. */
+const allowances = (p: Plan): string =>
+  [
+    `${asCount(p.limits.devices)} device${p.limits.devices === 1 ? '' : 's'}`,
+    `${asCount(p.limits.aiCredits)} AI credits / ${p.limits.creditPeriod}`,
+    `${asHours(p.limits.cloudMinutes)} cloud transcription ${
+      p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'
+    }`
+  ].join(' · ')
+
+/**
+ * The tiers, on the account just created.
+ *
+ * Nothing here takes money, because nothing anywhere takes money yet: there
+ * is no Stripe dependency, no checkout route in the gateway, and the
+ * workspace billing page says so itself. So this states what each tier costs
+ * and includes and hands the operator to the workspace. A Subscribe button
+ * that silently did nothing would be worse than the trip to the browser.
+ *
+ * The desktop cannot know whether a given deployment has checkout connected —
+ * that is a server-side key — so the copy promises a page, not a purchase,
+ * and lets the workspace tell the rest of the truth.
+ *
+ * Every figure is read from the shared entitlements table and the "adds"
+ * lines are derived from the feature sets, so a change to a plan reaches this
+ * screen without anyone editing copy here.
+ */
+const PlanStep: React.FC = () => {
+  const account = useStore((st) => st.account)
+  const inForce = effectivePlan(account)
+  const billed = planOf(account.plan)
+  const lapsed = account.active === false && billed.id !== 'free'
+
+  return (
+    <>
+      {lapsed && (
+        <p className={s.warn} role="status">
+          Your {billed.name} subscription is inactive, so {inForce.name} limits apply until it is renewed.
+        </p>
+      )}
+
+      <div className={s.plans}>
+        {sellablePlans().map((p) => {
+          const adds = planAdds(p.id)
+          return (
+            <div key={p.id} className={cx(s.plan, p.id === inForce.id && s.planOn)}>
+              <div className={s.planTop}>
+                <span className={s.planName}>{p.name}</span>
+                {p.id === inForce.id && <span className={s.badge}>current</span>}
+                {/* `$0` rather than "Free", which would just repeat the name. */}
+                <span className={s.planPrice}>
+                  ${p.price}
+                  {p.price > 0 && <span className={s.planPer}> / mo</span>}
+                </span>
+              </div>
+              <div className={s.planBlurb}>{p.blurb}</div>
+              <div className={s.planFacts}>{allowances(p)}</div>
+              {/*
+                Feature labels go in verbatim. Lower-casing them to read as
+                prose turned NDI, HD and ProPresenter into ndi, hd and
+                propresenter — product names the operator has to recognise.
+              */}
+              {adds.length > 0 && (
+                <div className={s.planAdds}>
+                  {p.id === 'free' ? 'Unlocks' : 'Adds'} {adds.map((f) => FEATURE_LABELS[f]).join(', ')}
+                </div>
+              )}
+            </div>
+          )
+        })}
+      </div>
+
+      <button
+        type="button"
+        className={s.formCta}
+        onClick={() => void window.autosermon['account:openWorkspace']('billing')}
+        title="Open the workspace billing page in your browser"
+      >
+        Open plans in your browser
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
+          <path d="M14 4h6v6M20 4l-9 9" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" strokeLinecap="round" />
+        </svg>
+      </button>
+
+      <p className={s.hint}>
+        Plans are changed in your AutoSermon workspace. A change there reaches this app on its next sync, so you
+        can carry on with setup.
+      </p>
+
+      {account.offlineReason && <p className={s.hint}>Showing the last confirmed plan — {account.offlineReason}</p>}
+    </>
+  )
+}
+
 /* ---------------------------------------------------------------- flow */
 
 export const OnboardingModal: React.FC = () => {
@@ -594,12 +701,34 @@ export const OnboardingModal: React.FC = () => {
   const language = settings?.transcription.language ?? 'en'
   const themeId = settings?.ui.defaultThemeId ?? null
   const pickable = useMemo(() => themes.filter((t) => t.active), [themes])
+  const plan = effectivePlan(account)
+
+  /*
+   * Which steps the rail walks through.
+   *
+   * Plan is dropped when there is no account: every tier on it would open a
+   * billing page that bounces straight back to sign-in, and the Account step
+   * has already said what an account adds. Step ids stay fixed so every
+   * `step === STEP.x` below keeps meaning the same thing — only the path
+   * through them changes, and signing in adds the step rather than
+   * renumbering the ones already passed.
+   */
+  const visible = useMemo(
+    () => STEP_NAMES.map((_, i) => i).filter((i) => i !== STEP.plan || account.signedIn),
+    [account.signedIn]
+  )
+  const at = Math.max(0, visible.indexOf(step))
 
   useEffect(() => setDisplays(storeDisplays), [storeDisplays])
 
   useEffect(() => {
     if (open) setStep(0)
   }, [open])
+
+  /* Signing out while Plan is on screen would otherwise leave a blank pane. */
+  useEffect(() => {
+    if (open && !visible.includes(step)) setStep(STEP.account)
+  }, [open, visible, step])
 
   /* Installed translations come straight from the bible service. */
   useEffect(() => {
@@ -661,9 +790,10 @@ export const OnboardingModal: React.FC = () => {
   )
 
   const next = useCallback(() => {
-    if (step < COUNT - 1) setStep(step + 1)
+    const i = visible.indexOf(step)
+    if (i > -1 && i < visible.length - 1) setStep(visible[i + 1])
     else void finish(true)
-  }, [step, finish])
+  }, [step, visible, finish])
 
   const chooseDisplay = useCallback(
     async (id: number | null) => {
@@ -738,6 +868,11 @@ export const OnboardingModal: React.FC = () => {
 
   const summary: Array<[string, string]> = [
     ['Account', account.signedIn ? (account.email ?? 'Signed in') : 'Not signed in'],
+    // Only claimed when there is an account, because signed out the plan is
+    // not "Free" — there is no subscription at all to report.
+    ...(account.signedIn
+      ? [['Plan', account.active ? plan.name : `${planOf(account.plan).name} · inactive`] as [string, string]]
+      : []),
     ['Translation', translation],
     ['Sermon language', LANGUAGES.find(([v]) => v === language)?.[1] ?? language],
     ['Audience display', displayName],
@@ -752,15 +887,15 @@ export const OnboardingModal: React.FC = () => {
       <div className={s.panel}>
         <div className={s.panelTop}>
           <div className={s.dots}>
-            {STEP_NAMES.map((name, i) => (
+            {visible.map((id, i) => (
               <button
-                key={name}
+                key={STEP_NAMES[id]}
                 type="button"
-                title={name}
-                aria-label={`Step ${i + 1}: ${name}`}
-                aria-current={i === step}
-                className={cx(s.dot, i === step && s.dotOn, i < step && s.dotDone)}
-                onClick={() => setStep(i)}
+                title={STEP_NAMES[id]}
+                aria-label={`Step ${i + 1}: ${STEP_NAMES[id]}`}
+                aria-current={id === step}
+                className={cx(s.dot, id === step && s.dotOn, i < at && s.dotDone)}
+                onClick={() => setStep(id)}
               />
             ))}
           </div>
@@ -772,7 +907,7 @@ export const OnboardingModal: React.FC = () => {
         <div className={s.body}>
           <div key={step} className={s.stepIn}>
             <div className={s.counter}>
-              Step {step + 1} of {COUNT} · {STEP_NAMES[step]}
+              Step {at + 1} of {visible.length} · {STEP_NAMES[step]}
             </div>
 
             {step === STEP.welcome && (
@@ -805,6 +940,18 @@ export const OnboardingModal: React.FC = () => {
                   offline without one.
                 </p>
                 <AccountStep />
+              </>
+            )}
+
+            {step === STEP.plan && (
+              <>
+                <h1 className={s.h1}>Your plan</h1>
+                <p className={s.lede}>
+                  {plan.id === 'free'
+                    ? 'You are on Free. Cloud transcription past the first two hours, the AI slide builder and the assistant need a paid plan.'
+                    : `You are on ${plan.name}. Here is what each plan includes.`}
+                </p>
+                <PlanStep />
               </>
             )}
 
@@ -1044,8 +1191,8 @@ export const OnboardingModal: React.FC = () => {
           <button
             type="button"
             className={s.back}
-            style={{ visibility: step > 0 ? 'visible' : 'hidden' }}
-            onClick={() => setStep(Math.max(0, step - 1))}
+            style={{ visibility: at > 0 ? 'visible' : 'hidden' }}
+            onClick={() => setStep(visible[Math.max(0, at - 1)])}
           >
             Back
           </button>
@@ -1063,7 +1210,13 @@ export const OnboardingModal: React.FC = () => {
             ) : (
               <button type="button" className={s.cta} disabled={saving} onClick={next}>
                 {saving ? <Spinner /> : null}
-                {step === 0 ? 'Get started' : step === COUNT - 1 ? 'Open AutoSermon' : 'Continue'}
+                {step === STEP.welcome
+                  ? 'Get started'
+                  : at === visible.length - 1
+                    ? 'Open AutoSermon'
+                    : step === STEP.plan && plan.id === 'free'
+                      ? 'Continue on Free'
+                      : 'Continue'}
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
                   <path d="M5 12h14M13 6l6 6-6 6" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>

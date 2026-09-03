@@ -33,48 +33,27 @@ const TARGET_TIMEOUT_MS = 1200
 
 const STEPS: TourStep[] = [
   {
-    id: 'nav',
-    target: 'nav',
-    title: 'Five workspaces',
-    body: 'Service builds and runs your slides. Bible detects and shows scripture. Timer, Recorder and the assistant sit alongside them.',
-    place: 'bottom',
-    before: () => useStore.getState().setScreen('service')
-  },
-  {
-    id: 'playlist',
-    target: 'playlist',
-    title: 'Your order of service',
-    body: 'Playlists hold the items for a service — songs, readings, announcements. Click an item to load its slides.',
+    id: 'detected',
+    target: 'detected',
+    title: 'Scripture, without looking it up',
+    body: 'This is what AutoSermon is for. As the sermon is preached, every reference it hears lands here — parsed straight from “Romans 8:28”, or matched by AI from a paraphrase — with the confidence behind it.',
     place: 'right',
-    before: () => useStore.getState().setScreen('service')
+    before: () => useStore.getState().setScreen('verses')
   },
   {
-    id: 'slides',
-    target: 'slides',
-    title: 'Slides',
-    body: 'Click a slide to send it straight to the audience display — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
-    place: 'left'
+    id: 'transcript',
+    target: 'transcript',
+    title: 'Where the words come in',
+    body: 'Press Start and the app listens to the room. The transcript scrolls here with detected references marked inside it, so you can see what it heard as well as what it matched.',
+    place: 'left',
+    before: () => useStore.getState().setScreen('verses')
   },
   {
     id: 'program',
     target: 'program',
     title: 'What the congregation sees',
-    body: 'The program panel mirrors the audience output exactly. Clear blanks it without stopping the service.',
-    place: 'left'
-  },
-  {
-    id: 'transcript',
-    target: 'transcript',
-    title: 'Live transcription',
-    body: 'Press Start and AutoSermon listens. Spoken references like “Romans 8:28” are parsed instantly; paraphrases are matched by AI.',
-    place: 'left'
-  },
-  {
-    id: 'detected',
-    target: 'detected',
-    title: 'Detected verses',
-    body: 'Every match lands here with its confidence. In Auto mode the top match goes live on its own; otherwise you confirm each one.',
-    place: 'right',
+    body: 'Send a verse and it lands here first — the program panel mirrors the audience output exactly. In Auto mode the top match arrives on its own. Clear blanks it without stopping the service.',
+    place: 'left',
     before: () => useStore.getState().setScreen('verses')
   },
   {
@@ -82,6 +61,41 @@ const STEPS: TourStep[] = [
     target: 'audience',
     title: 'Going live',
     body: 'This turns the audience display on and off. It stays lit while anything is showing to the room.',
+    place: 'bottom'
+  },
+  {
+    id: 'playlist',
+    target: 'playlist',
+    title: 'Your order of service',
+    body: 'Playlists hold one service’s running order — songs, readings, announcements. Click an item to load its slides.',
+    place: 'right',
+    before: () => {
+      const st = useStore.getState()
+      st.setScreen('service')
+      // The sidebar only renders this pane on its own tab, so a tour that
+      // arrives with Library or Notes open would spotlight nothing.
+      st.setLeftTab('playlist')
+    }
+  },
+  {
+    id: 'slides',
+    target: 'slides',
+    title: 'Slides',
+    body: 'Click a slide to send it straight to the audience display — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
+    place: 'left',
+    before: () => {
+      const st = useStore.getState()
+      st.setScreen('service')
+      // The grid replaces itself with an empty state when no item is open,
+      // taking the target with it; open the first one rather than lose a step.
+      if (!st.activeItemId && st.items[0]) st.setActiveItem(st.items[0].id)
+    }
+  },
+  {
+    id: 'nav',
+    target: 'nav',
+    title: 'The rest of the app',
+    body: 'Timer runs the countdown and the service schedule, Recorder captures audio and video, and the Assistant answers questions about what is on screen.',
     place: 'bottom'
   },
   {

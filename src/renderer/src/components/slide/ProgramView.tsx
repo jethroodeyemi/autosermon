@@ -7,7 +7,7 @@
  * DisplayLayout so the layout editor genuinely drives the output.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { DisplayLayout, LayoutRegion, ProgramContent, ProgramState, TextStyle, Transition, Verse } from '@shared/types'
+import type { DisplayLayout, LayoutRegion, ProgramContent, ProgramState, Transition, Verse } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { SlideView } from './SlideView'
 import { timerDisplay } from '@/lib/format'
@@ -53,30 +53,70 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   overflow: 'hidden'
 })
 
-/** Shrinks a region's text until it fits, mirroring SlideView's autofit. */
 /**
- * Shrinks its content until it fits, and keeps it fitting.
+ * Floor and precision of the fit.
  *
- * A long passage must never be clipped on the audience screen — a verse with
- * its last line cut off is worse than no verse at all. Measuring once on mount
- * is not enough: web fonts land after the first measurement and make the text
- * taller, and the region resizes when the operator drags a panel or the
- * projector changes resolution. Both used to leave scripture overflowing.
+ * The floor is 1px, not a readable size: the operator's Program preview is a
+ * few hundred pixels wide, and a nine-verse passage there genuinely needs
+ * two-point text. An unreadable thumbnail is a thumbnail; a clipped one is a
+ * bug. The audience output has the whole projector and never comes near this.
+ */
+const FIT_MIN_PX = 1
+const FIT_STEPS = 12
+/** Only float noise, so an accepted size cannot hide a visible pixel of overflow. */
+const FIT_EPSILON = 0.01
+
+/**
+ * The painted bounds of an element's text, ink included.
  *
- * So this re-measures whenever the container or the content changes size, and
- * again once fonts have loaded. The fit itself is one proportional pass plus a
- * correction pass, because `transform: scale()` does not reflow text: the
- * first ratio is exact for the wrap that is already on screen, and the second
- * catches the rare case where rounding leaves a pixel over.
+ * `scrollHeight` reports line boxes, and ink escapes them: a raised `<sup>`
+ * verse number sits above its line box and descenders hang below theirs. The
+ * union of the range rectangles is what the audience actually sees.
+ */
+const inkBounds = (el: HTMLElement): { top: number; bottom: number; left: number; right: number } => {
+  const box = el.getBoundingClientRect()
+  let top = box.top
+  let bottom = box.bottom
+  let left = box.left
+  let right = box.right
+  const range = document.createRange()
+  range.selectNodeContents(el)
+  for (const r of range.getClientRects()) {
+    if (!r.width && !r.height) continue
+    top = Math.min(top, r.top)
+    bottom = Math.max(bottom, r.bottom)
+    left = Math.min(left, r.left)
+    right = Math.max(right, r.right)
+  }
+  return { top, bottom, left, right }
+}
+
+/**
+ * Sizes its content until it fits, and keeps it fitting.
+ *
+ * A verse with its last line cut off is worse than no verse at all, so this
+ * fits by font size rather than by `transform: scale()`.
+ *
+ * A transform is paint-only: the element keeps its unscaled layout box. CSS
+ * box alignment refuses to push an overflowing item off the start edge, so an
+ * unscaled box taller than its container is *not* centred by
+ * `place-items: center` — it is pinned to the top and hangs off the bottom.
+ * The scale then applies about that box's centre, which is lower than the
+ * container's, and the shrunken text lands low. Haggai 2:16 fitted to 418px
+ * inside a 424px region and still lost its last line, because it was painted
+ * 31px too far down. Changing the font size reflows for real, so the box the
+ * aligner centres is the box the congregation sees.
+ *
+ * The search only ever applies a size it has watched fit, so a bad estimate
+ * costs sharpness rather than a line of scripture.
  */
 const FitText: React.FC<{
   children: React.ReactNode
   base: number
-  style: TextStyle
   deps: unknown[]
 }> = ({ children, base, deps }) => {
   const outer = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(1)
+  const [size, setSize] = useState(base)
 
   useEffect(() => {
     const el = outer.current
@@ -84,33 +124,59 @@ const FitText: React.FC<{
     if (!el || !inner) return
 
     let raf = 0
-    const measure = (): void => {
-      // Measure unscaled: scrollWidth/Height are layout sizes, and a transform
-      // already applied would otherwise be baked into the next ratio.
-      inner.style.transform = 'scale(1)'
-      const width = inner.scrollWidth
-      const height = inner.scrollHeight
-      if (!width || !height || !el.clientWidth || !el.clientHeight) return
-      // A hair under 1 keeps a descender off the edge on fractional pixels.
-      const next = Math.min(1, (el.clientWidth / width) * 0.995, (el.clientHeight / height) * 0.995)
-      const safe = Number.isFinite(next) && next > 0 ? next : 1
-      inner.style.transform = `scale(${safe})`
-      setScale(safe)
+    const fit = (): void => {
+      if (!el.clientWidth || !el.clientHeight) return
+
+      const fitsAt = (px: number): boolean => {
+        inner.style.fontSize = `${px}px`
+        // Reading geometry below forces the reflow this measurement needs.
+        const box = el.getBoundingClientRect()
+        const ink = inkBounds(inner)
+        return (
+          ink.top >= box.top - FIT_EPSILON &&
+          ink.bottom <= box.bottom + FIT_EPSILON &&
+          ink.left >= box.left - FIT_EPSILON &&
+          ink.right <= box.right + FIT_EPSILON &&
+          inner.scrollWidth <= el.clientWidth + 1
+        )
+      }
+
+      let best = FIT_MIN_PX
+      if (fitsAt(base)) {
+        best = base
+      } else {
+        let lo = FIT_MIN_PX
+        let hi = base
+        for (let i = 0; i < FIT_STEPS && hi - lo > 0.5; i++) {
+          const mid = (lo + hi) / 2
+          if (fitsAt(mid)) {
+            best = mid
+            lo = mid
+          } else {
+            hi = mid
+          }
+        }
+      }
+      inner.style.fontSize = `${best}px`
+      setSize(best)
+      // Marks the fit as done so a test can wait for it instead of guessing at
+      // a delay — the fit runs on a rAF and again once fonts resolve.
+      el.dataset.fit = 'settled'
     }
     const schedule = (): void => {
       cancelAnimationFrame(raf)
-      raf = requestAnimationFrame(measure)
+      el.dataset.fit = 'pending'
+      raf = requestAnimationFrame(fit)
     }
 
     schedule()
 
-    // The container changes with panel drags and projector resolution; the
-    // content changes when a font finishes loading or the verse changes.
+    // Only the container is watched. The content's size is this effect's own
+    // output now, so observing it would feed the fit back into itself.
     const ro = new ResizeObserver(schedule)
     ro.observe(el)
-    ro.observe(inner)
 
-    // Fonts land after first paint and are the usual cause of a stale fit.
+    // A font landing after first paint changes the metrics the fit was built on.
     let live = true
     void document.fonts?.ready.then(() => {
       if (live) schedule()
@@ -122,11 +188,15 @@ const FitText: React.FC<{
       ro.disconnect()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
+  }, [base, ...deps])
 
   return (
-    <div ref={outer} style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', overflow: 'hidden' }}>
-      <div style={{ fontSize: base, transform: `scale(${scale})`, width: '100%' }}>{children}</div>
+    <div
+      ref={outer}
+      data-fit="pending"
+      style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', overflow: 'hidden' }}
+    >
+      <div style={{ fontSize: size, width: '100%' }}>{children}</div>
     </div>
   )
 }
@@ -134,8 +204,7 @@ const FitText: React.FC<{
 const ScriptureBody: React.FC<{
   verses: Verse[]
   layout: DisplayLayout
-  scale: number
-}> = ({ verses, layout, scale }) => (
+}> = ({ verses, layout }) => (
   <span>
     {verses.map((v, i) => (
       <React.Fragment key={`${v.ref}-${i}`}>
@@ -150,7 +219,6 @@ const ScriptureBody: React.FC<{
         {i < verses.length - 1 ? ' ' : ''}
       </React.Fragment>
     ))}
-    {scale > 0 ? null : null}
   </span>
 )
 
@@ -216,14 +284,14 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           {scripture && (
             <div style={regionStyle(scripture, scale)}>
-              <FitText base={Math.round(height * 0.075)} style={scripture.style} deps={[contentKey, width]}>
-                <ScriptureBody verses={content.verses} layout={layout} scale={scale} />
+              <FitText base={Math.round(height * 0.075)} deps={[contentKey, width]}>
+                <ScriptureBody verses={content.verses} layout={layout} />
               </FitText>
             </div>
           )}
           {reference && (
             <div style={regionStyle(reference, scale)}>
-              <FitText base={Math.round(height * 0.045)} style={reference.style} deps={[contentKey, width]}>
+              <FitText base={Math.round(height * 0.045)} deps={[contentKey, width]}>
                 <span>
                   {content.ref}
                   {layout.showTranslationName ? ` (${content.translation})` : ''}
@@ -243,7 +311,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         <>
           <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           <div style={regionStyle(region, scale)}>
-            <FitText base={Math.round(height * 0.05)} style={region.style} deps={[contentKey, width]}>
+            <FitText base={Math.round(height * 0.05)} deps={[contentKey, width]}>
               <span>
                 {layout.showNoteType && (
                   <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>
@@ -272,7 +340,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           textWrap: 'balance'
         }}
       >
-        <FitText base={Math.round(height * 0.08)} style={{} as TextStyle} deps={[contentKey, width]}>
+        <FitText base={Math.round(height * 0.08)} deps={[contentKey, width]}>
           <span>{content.text}</span>
         </FitText>
       </div>

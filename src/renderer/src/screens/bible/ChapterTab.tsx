@@ -120,7 +120,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
 
   const goLive = (v: Verse, index: number): void => {
     setCurrentVerse(index)
-    void actions.goLiveVerses([v], v.ref)
+    void actions.goLiveVerses([v], v.ref, 'browse')
   }
 
   // Shift+Enter works from anywhere in the tab, not just inside the list.
@@ -133,7 +133,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       const verse = st.chapterVerses[st.currentVerseIndex]
       if (!verse) return
       e.preventDefault()
-      void actions.goLiveVerses([verse], verse.ref)
+      void actions.goLiveVerses([verse], verse.ref, 'browse')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -315,7 +315,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               onGoLive={(verse) => goLive(verse, i)}
               onMenu={(e, verse) => {
                 setCurrentVerse(i)
-                openAt(e, verseMenuItems(actions, { ref: verse.ref, text: verse.text, verses: [verse] }))
+                openAt(e, verseMenuItems(actions, { ref: verse.ref, text: verse.text, verses: [verse], source: 'browse' }))
               }}
             />
           ))}

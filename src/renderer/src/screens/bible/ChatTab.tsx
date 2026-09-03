@@ -121,7 +121,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
         .find((r) => r.verse.ref === st.selectedChatVerse)?.verse
       if (!verse) return
       e.preventDefault()
-      void actions.goLiveVerses([verse], verse.ref, { fromChat: true })
+      void actions.goLiveVerses([verse], verse.ref, 'chat')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -306,11 +306,11 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
                 onSelect={select}
                 onGoLive={(v) => {
                   select(v)
-                  void actions.goLiveVerses([v], v.ref, { fromChat: true })
+                  void actions.goLiveVerses([v], v.ref, 'chat')
                 }}
                 onMenu={(e, v) => {
                   select(v)
-                  openAt(e, verseMenuItems(actions, { ref: v.ref, text: v.text, verses: [v], includeOpenInBible: true }))
+                  openAt(e, verseMenuItems(actions, { ref: v.ref, text: v.text, verses: [v], source: 'chat', includeOpenInBible: true }))
                 }}
               />
             ))}
