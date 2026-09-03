@@ -1,0 +1,94 @@
+/**
+ * Device activation.
+ *
+ * The browser half of the device-authorization flow: a signed-in person
+ * confirms the code the desktop app is showing. Approving stamps the grant
+ * with their user and organization; the app's next poll exchanges it.
+ *
+ * Deliberately shows what is being approved — device name, platform, version —
+ * because the whole point of confirming is knowing what you are letting in.
+ */
+import Link from 'next/link'
+import { redirect } from 'next/navigation'
+import { currentUser } from '@/lib/auth'
+import { prisma } from '@/lib/db'
+import { ActivateForm } from '@/components/ActivateForm'
+import a from './activate.module.css'
+
+export const dynamic = 'force-dynamic'
+
+async function decide(code: string, approve: boolean): Promise<{ ok: boolean; error?: string }> {
+  'use server'
+
+  const user = await currentUser()
+  if (!user) return { ok: false, error: 'Sign in first, then approve the code.' }
+
+  const membership = await prisma.membership.findFirst({ where: { userId: user.id } })
+  if (!membership) return { ok: false, error: 'This account has no workspace yet.' }
+
+  const grant = await prisma.deviceCode.findUnique({ where: { userCode: code.trim().toUpperCase() } })
+  if (!grant) return { ok: false, error: 'That code is not recognised. Check it and try again.' }
+  if (grant.expiresAt < new Date()) return { ok: false, error: 'That code has expired. Start again in the app.' }
+  if (grant.status === 'CLAIMED') return { ok: false, error: 'That code has already been used.' }
+
+  await prisma.deviceCode.update({
+    where: { id: grant.id },
+    data: approve
+      ? { status: 'APPROVED', userId: user.id, organizationId: membership.organizationId }
+      : { status: 'DENIED' }
+  })
+
+  return { ok: true }
+}
+
+export default async function ActivatePage({
+  searchParams
+}: {
+  searchParams: Promise<{ code?: string }>
+}): Promise<React.JSX.Element> {
+  const { code = '' } = await searchParams
+  const user = await currentUser()
+
+  if (!user) {
+    // Come back here after signing in, so the code is not lost on the way.
+    redirect(`/sign-in?next=${encodeURIComponent(`/activate?code=${code}`)}`)
+  }
+
+  const grant = code
+    ? await prisma.deviceCode.findUnique({ where: { userCode: code.trim().toUpperCase() } })
+    : null
+
+  return (
+    <main className={a.wrap}>
+      <div className={a.card}>
+        <Link href="/" className={a.brand} aria-label="AutoSermon home">
+          <span className={a.mark} aria-hidden>
+            <span />
+          </span>
+          AutoSermon
+        </Link>
+
+        <h1 className={a.h1}>Connect a device</h1>
+        <p className={a.lede}>
+          Signed in as <strong>{user.email}</strong>. Confirm the code showing in the app.
+        </p>
+
+        {grant && grant.expiresAt > new Date() && grant.status === 'PENDING' && (
+          <div className={a.device}>
+            <span className={a.deviceName}>{grant.deviceName}</span>
+            <span className={a.deviceMeta}>
+              {grant.platform ? grant.platform.toLowerCase() : 'unknown platform'}
+              {grant.appVersion ? ` · v${grant.appVersion}` : ''}
+            </span>
+          </div>
+        )}
+
+        <ActivateForm initialCode={code} action={decide} />
+
+        <p className={a.foot}>
+          Approving lets that computer use this account&rsquo;s plan, devices and credits.
+        </p>
+      </div>
+    </main>
+  )
+}

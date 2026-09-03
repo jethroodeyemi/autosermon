@@ -1,0 +1,40 @@
+.head { padding: 80px 24px 24px; display: flex; flex-direction: column; gap: 14px; max-width: 720px; }
+.h1 { margin: 0; font-size: 44px; font-weight: 600; letter-spacing: -0.035em; line-height: 1.1; text-wrap: balance; }
+
+.row {
+  padding: 56px 24px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 56px;
+  align-items: center;
+}
+.rowFlip .copy { order: 2; }
+.rowFlip .shot { order: 1; }
+
+.copy { display: flex; flex-direction: column; gap: 12px; }
+.h2 { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.15; text-wrap: balance; }
+.body { margin: 0; color: var(--fg-muted); font-size: 15px; line-height: 1.6; text-wrap: pretty; }
+
+.points { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.point { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; color: var(--fg-muted); }
+.tick { color: var(--success); flex: none; font-size: 12px; line-height: 1.5; }
+
+.shot {
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background:
+    linear-gradient(var(--surface), var(--sunken)),
+    repeating-linear-gradient(45deg, transparent 0 12px, rgba(255, 255, 255, 0.02) 12px 24px);
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  text-align: center;
+}
+.shotLabel { font-size: 12px; color: var(--fg-subtle); }
+
+@media (max-width: 900px) {
+  .row { grid-template-columns: 1fr; gap: 28px; }
+  .rowFlip .copy, .rowFlip .shot { order: unset; }
+  .h1 { font-size: 32px; }
+}

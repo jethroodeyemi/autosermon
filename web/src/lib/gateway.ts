@@ -1,0 +1,248 @@
+/**
+ * Gateway helpers: tokens, entitlement snapshots and usage.
+ *
+ * The desktop app's gates are advisory — they decide what its UI offers. This
+ * is where entitlement is actually enforced, because everything running on the
+ * operator's machine can be edited.
+ */
+import { createHash, randomBytes, randomInt } from 'node:crypto'
+import { prisma } from './db'
+import { PLANS, fromDbPlan, windowEnd, windowStart, type PlanId } from './plans'
+import type { Prisma } from '@prisma/client'
+
+/** How long a device-authorization code stays claimable. */
+export const DEVICE_CODE_TTL_MS = 10 * 60_000
+/** How long a refresh token lives before the device must sign in again. */
+export const REFRESH_TTL_MS = 180 * 86_400_000
+/** Access tokens are short: a leaked one should stop working quickly. */
+export const ACCESS_TTL_S = 15 * 60
+
+/** Ambiguous characters are omitted: this gets read aloud across a room. */
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+export const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex')
+
+export const randomToken = (): string => randomBytes(32).toString('base64url')
+
+export function userCode(): string {
+  let out = ''
+  for (let i = 0; i < 8; i++) {
+    if (i === 4) out += '-'
+    out += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]
+  }
+  return out
+}
+
+/* ------------------------------------------------------------- responses */
+
+export const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      'content-type': 'application/json',
+      // The desktop app calls these from a file:// origin, which sends
+      // Origin: null. Nothing here is cookie-authenticated, so a wildcard is
+      // safe and credentials stay off.
+      'access-control-allow-origin': '*',
+      'access-control-allow-headers': 'authorization, content-type',
+      'access-control-allow-methods': 'GET, POST, OPTIONS',
+      'cache-control': 'no-store'
+    }
+  })
+
+export const fail = (error: string, status = 400): Response => json({ ok: false, error }, status)
+
+export const preflight = (): Response => json({ ok: true })
+
+/* ---------------------------------------------------------------- tokens */
+
+export interface Session {
+  userId: string
+  organizationId: string
+  deviceId: string
+}
+
+/**
+ * Access tokens are opaque and stored hashed alongside their session, rather
+ * than being JWTs. That keeps revocation immediate: signing a device out from
+ * the workspace has to stop it mid-service, and a stateless token cannot.
+ */
+export async function issueAccess(sessionId: string): Promise<{ token: string; expiresIn: number }> {
+  const token = randomToken()
+  await prisma.deviceSession.update({
+    where: { id: sessionId },
+    data: { lastUsedAt: new Date() }
+  })
+  accessCache.set(sha256(token), { sessionId, expiresAt: Date.now() + ACCESS_TTL_S * 1000 })
+  return { token, expiresIn: ACCESS_TTL_S }
+}
+
+/**
+ * In-process cache of live access tokens.
+ *
+ * Fine for a single instance and for local development. Behind more than one
+ * instance this moves to Redis — the shape is deliberately a plain get/set so
+ * that swap is a few lines.
+ */
+const accessCache = new Map<string, { sessionId: string; expiresAt: number }>()
+
+export async function sessionFromRequest(req: Request): Promise<Session | null> {
+  const header = req.headers.get('authorization') ?? ''
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : ''
+  if (!token) return null
+
+  const entry = accessCache.get(sha256(token))
+  if (!entry || entry.expiresAt < Date.now()) {
+    accessCache.delete(sha256(token))
+    return null
+  }
+
+  const session = await prisma.deviceSession.findUnique({ where: { id: entry.sessionId } })
+  // Revoked in the workspace: the cached token must stop working at once.
+  if (!session || session.revokedAt || session.expiresAt < new Date()) {
+    accessCache.delete(sha256(token))
+    return null
+  }
+
+  return { userId: session.userId, organizationId: session.organizationId, deviceId: session.deviceId }
+}
+
+/* ----------------------------------------------------------- entitlements */
+
+export interface Entitlements {
+  email: string
+  plan: PlanId
+  active: boolean
+  usage: { credits: number; minutes: number; since: string; devices: number }
+}
+
+/** The plan in force, dropping to Free when a subscription is not healthy. */
+export function effectivePlanId(plan: PlanId, status: string): { plan: PlanId; active: boolean } {
+  const active = status === 'ACTIVE' || status === 'TRIALING'
+  return { plan: active ? plan : 'free', active }
+}
+
+/**
+ * Reads the entitlement snapshot the desktop app mirrors.
+ *
+ * Usage is rolled up per window rather than summed from the event log on every
+ * call: a church running weekly services accumulates a lot of events, and this
+ * is on the path of every app launch.
+ */
+export async function entitlements(session: Session): Promise<Entitlements> {
+  const org = await prisma.organization.findUnique({
+    where: { id: session.organizationId },
+    include: { subscription: true }
+  })
+  const user = await prisma.user.findUnique({ where: { id: session.userId } })
+
+  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+  const { plan, active } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
+  const limits = PLANS[plan].limits
+
+  const creditStart = windowStart(limits.creditPeriod)
+  const minuteStart = windowStart(limits.minutePeriod)
+
+  const [credits, minutes, devices] = await Promise.all([
+    prisma.usagePeriod.findFirst({
+      where: { organizationId: session.organizationId, kind: 'AI_CREDIT', periodStart: creditStart }
+    }),
+    prisma.usagePeriod.findFirst({
+      where: { organizationId: session.organizationId, kind: 'TRANSCRIPTION', periodStart: minuteStart }
+    }),
+    prisma.device.count({ where: { organizationId: session.organizationId, revokedAt: null } })
+  ])
+
+  return {
+    email: user?.email ?? '',
+    plan,
+    active,
+    usage: {
+      credits: credits?.used ?? 0,
+      // Transcription is metered in seconds and reported in minutes.
+      minutes: Math.round(((minutes?.used ?? 0) / 60) * 100) / 100,
+      since: creditStart.toISOString(),
+      devices
+    }
+  }
+}
+
+/**
+ * Adds consumption to the current window.
+ *
+ * `clientEventId` makes this idempotent: a device that retries after a dropped
+ * response must not be charged twice.
+ */
+export async function recordUsage(
+  session: Session,
+  kind: 'AI_CREDIT' | 'TRANSCRIPTION',
+  quantity: number,
+  clientEventId: string,
+  source?: string
+): Promise<void> {
+  if (!Number.isFinite(quantity) || quantity <= 0) return
+
+  const org = await prisma.organization.findUnique({
+    where: { id: session.organizationId },
+    include: { subscription: true }
+  })
+  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+  const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
+  const limits = PLANS[plan].limits
+  const period = kind === 'AI_CREDIT' ? limits.creditPeriod : limits.minutePeriod
+  const start = windowStart(period)
+  const end = windowEnd(period)
+  const allowance = kind === 'AI_CREDIT' ? limits.aiCredits : limits.cloudMinutes * 60
+
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.usageEvent.create({
+        data: {
+          organizationId: session.organizationId,
+          userId: session.userId,
+          deviceId: session.deviceId,
+          kind,
+          quantity: Math.round(quantity),
+          source: source ?? null,
+          clientEventId,
+          occurredAt: new Date()
+        }
+      })
+
+      await tx.usagePeriod.upsert({
+        where: {
+          organizationId_kind_periodStart: {
+            organizationId: session.organizationId,
+            kind,
+            periodStart: start
+          }
+        },
+        update: { used: { increment: Math.round(quantity) } },
+        create: {
+          organizationId: session.organizationId,
+          kind,
+          periodStart: start,
+          periodEnd: end,
+          used: Math.round(quantity),
+          allowance: Number.isFinite(allowance) ? allowance : 2_000_000_000
+        }
+      })
+    })
+  } catch (err) {
+    // A duplicate clientEventId is the retry case and is not an error.
+    if ((err as Prisma.PrismaClientKnownRequestError).code === 'P2002') return
+    throw err
+  }
+}
+
+/** Whether the account may spend more of a metered allowance right now. */
+export async function withinAllowance(
+  session: Session,
+  kind: 'AI_CREDIT' | 'TRANSCRIPTION'
+): Promise<{ ok: boolean; used: number; allowance: number }> {
+  const ent = await entitlements(session)
+  const limits = PLANS[ent.plan].limits
+  const used = kind === 'AI_CREDIT' ? ent.usage.credits : ent.usage.minutes
+  const allowance = kind === 'AI_CREDIT' ? limits.aiCredits : limits.cloudMinutes
+  return { ok: used < allowance, used, allowance }
+}

@@ -22,6 +22,13 @@ export const isProduction = (): boolean => process.env.NODE_ENV === 'production'
 /** Cookie the dev fallback uses to remember which local identity is active. */
 const DEV_COOKIE = 'autosermon_dev_user'
 
+/** A far-future period end for the Free plan, which does not renew. */
+const freePeriodEnd = (): Date => {
+  const d = new Date()
+  d.setUTCFullYear(d.getUTCFullYear() + 10)
+  return d
+}
+
 export class AuthError extends Error {
   constructor(
     message: string,
@@ -111,10 +118,23 @@ export async function provisionUser(input: {
     const membership = await tx.membership.findFirst({ where: { userId: user.id } })
     if (membership) return user
 
+    const handle = input.email.split('@')[0].replace(/[^a-z0-9]+/gi, '-').toLowerCase()
     const org = await tx.organization.create({
       data: {
-        name: input.name ? `${input.name}'s church` : input.email.split('@')[0],
-        subscription: { create: { plan: 'FREE', status: 'ACTIVE', period: 'MONTHLY' } }
+        name: input.name ? `${input.name}'s church` : handle,
+        // Slugs are unique; suffix with the Clerk id so two people with the
+        // same local-part cannot collide on sign-up.
+        slug: `${handle || 'church'}-${input.clerkId.slice(-8).toLowerCase()}`,
+        subscription: {
+          create: {
+            plan: 'FREE',
+            status: 'ACTIVE',
+            period: 'MONTHLY',
+            // Free never actually renews, but the column is non-null and the
+            // usage rollups key off it, so it needs a real horizon.
+            currentPeriodEnd: freePeriodEnd()
+          }
+        }
       }
     })
     await tx.membership.create({ data: { userId: user.id, organizationId: org.id, role: 'OWNER' } })

@@ -166,8 +166,17 @@ export const windowStart = (period: Period, at: Date = new Date()): Date => {
   return d
 }
 
+/**
+ * Far future, but a date the database can actually store.
+ *
+ * `new Date(8.64e15)` is JavaScript's maximum and lands in the year 275760,
+ * which Postgres refuses — recording usage on a lifetime allowance (every Free
+ * account's transcription minutes) failed with it.
+ */
+const FOREVER = new Date(Date.UTC(9999, 11, 31))
+
 export const windowEnd = (period: Period, at: Date = new Date()): Date => {
-  if (period === 'lifetime') return new Date(8.64e15)
+  if (period === 'lifetime') return FOREVER
   const start = windowStart(period, at)
   const end = new Date(start)
   if (period === 'month') end.setUTCMonth(end.getUTCMonth() + 1)
