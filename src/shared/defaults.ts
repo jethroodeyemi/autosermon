@@ -298,11 +298,8 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   version: 1,
   account: {
-    email: null,
-    signedIn: false,
     deviceName: 'This computer',
-    deviceId: makeId(),
-    plan: 'free'
+    deviceId: makeId()
   },
   transcription: {
     mode: 'cloud',

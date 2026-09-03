@@ -12,9 +12,9 @@
  * because a quota rolled over.
  */
 
-export type PlanId = 'free' | 'standard' | 'pro' | 'ultra'
+export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
 
-export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'ultra']
+export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']
 
 /** Everything a plan can unlock. Keep in step with the pricing page copy. */
 export type FeatureId =
@@ -38,7 +38,7 @@ export type FeatureId =
 export type Period = 'week' | 'month' | 'lifetime'
 
 export interface PlanLimits {
-  /** Concurrent desktop sign-ins. `Infinity` on Ultra. */
+  /** Concurrent desktop sign-ins. */
   devices: number
   aiCredits: number
   creditPeriod: Period
@@ -55,7 +55,7 @@ export interface Plan {
   blurb: string
   limits: PlanLimits
   features: readonly FeatureId[]
-  /** Ultra is on the pricing page but not sellable yet. */
+  /** Scale is quoted, not sold, so it never appears where plans are chosen. */
   available: boolean
 }
 
@@ -111,18 +111,20 @@ export const PLANS: Record<PlanId, Plan> = {
     features: PRO_FEATURES,
     available: true
   },
-  ultra: {
-    id: 'ultra',
-    name: 'Ultra',
-    price: 99,
-    blurb: 'For larger churches, high-volume teams, and frequent services.',
-    limits: {
-      devices: Number.POSITIVE_INFINITY,
-      aiCredits: 200_000,
-      creditPeriod: 'month',
-      cloudMinutes: 200 * 60,
-      minutePeriod: 'month'
-    },
+  /**
+   * Not sold, and deliberately without a price.
+   *
+   * Anything past Pro is a conversation: more devices than a media desk, or a
+   * multi-site church. `available: false` keeps it out of every place that
+   * sells, and its limits are what Pro gets until an agreement says otherwise
+   * — so a mis-set plan can never grant more than the tier above it.
+   */
+  scale: {
+    id: 'scale',
+    name: 'Scale',
+    price: 0,
+    blurb: 'For multi-site churches and anything past three devices. Talk to us.',
+    limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false
   }

@@ -301,9 +301,9 @@ test.describe('the plan step', () => {
       await expect(h.page.locator(SETUP)).toContainText(`$${p.price}`)
       await expect(h.page.locator(SETUP)).toContainText(p.blurb)
     }
-    // Ultra is on the pricing page but not sellable, so it has no business in
-    // a step whose only question is what to do now.
-    await expect(h.page.locator(SETUP)).not.toContainText(PLANS.ultra.name)
+    // Scale is a conversation, not a purchase, so it has no business in a step
+    // whose only question is what to do now.
+    await expect(h.page.locator(SETUP)).not.toContainText(PLANS.scale.name)
   })
 
   test('the allowances are the ones the gateway will actually enforce', async () => {
@@ -689,5 +689,42 @@ test.describe('the walkthrough starts with Bible', () => {
 
     await expect(dialog).toBeHidden()
     await expect.poll(() => storeState<boolean>(page, 'settings.ui.tourDone')).toBe(true)
+  })
+})
+
+/* --------------------------------------------------------------- fit */
+
+test.describe('setup fits its panel', () => {
+  let h: Harness
+
+  test.beforeAll(async () => {
+    h = await freshRun()
+    await setAccount(h, { signedIn: true, active: true, plan: 'standard', email: 'media@church.org' })
+  })
+  test.afterAll(async () => {
+    await h?.close()
+  })
+
+  test('no step scrolls sideways, at the narrowest supported width', async () => {
+    // A step that scrolls horizontally has already failed: half of what the
+    // operator is being asked to choose is off-screen. Long translation names
+    // and the plan tiers both used to push the column past the panel.
+    await h.page.setViewportSize({ width: 1280, height: 800 })
+    for (let i = 0; i < 8; i += 1) {
+      await goToStep(h, i)
+      const worst = await h.page.evaluate(() => {
+        const body = document.querySelector('[class*="_body_"]')
+        if (!body) return { scroll: 0, over: 0 }
+        const panel = body.getBoundingClientRect()
+        let over = 0
+        for (const el of body.querySelectorAll('*')) {
+          const b = el.getBoundingClientRect()
+          if (b.width) over = Math.max(over, b.right - panel.right)
+        }
+        return { scroll: body.scrollWidth - body.clientWidth, over }
+      })
+      expect(worst.scroll, `step ${i + 1} scrolls sideways`).toBeLessThanOrEqual(1)
+      expect(worst.over, `step ${i + 1} paints past the panel`).toBeLessThanOrEqual(1)
+    }
   })
 })

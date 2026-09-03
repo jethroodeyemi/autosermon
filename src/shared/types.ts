@@ -602,12 +602,17 @@ export interface AiProviderConfig {
 
 export interface Settings {
   version: number
+  /**
+   * This machine's identity, not the account's.
+   *
+   * Who is signed in, on what plan, and whether it is active all live in the
+   * account service and are read from the store. Mirroring them here produced
+   * a copy nothing ever wrote, so the Transcription page told a paying,
+   * signed-in operator that AutoSermon Cloud was Disconnected.
+   */
   account: {
-    email: string | null
-    signedIn: boolean
     deviceName: string
     deviceId: string
-    plan: 'free' | 'standard' | 'pro'
   }
   transcription: {
     mode: TranscriptionMode

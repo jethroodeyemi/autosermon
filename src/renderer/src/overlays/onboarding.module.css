@@ -356,7 +356,12 @@
 .body {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  /*
+   * Never sideways. A step that scrolls horizontally has already failed to
+   * fit — the operator cannot see half of what they are being asked to pick.
+   */
+  overflow-y: auto;
+  overflow-x: hidden;
   padding: 24px 48px;
   display: flex;
   flex-direction: column;
@@ -370,7 +375,11 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
+  width: 100%;
   max-width: 440px;
+  /* Flex items floor at min-content unless told otherwise, which is how long
+     text pushed this column wider than the panel. */
+  min-width: 0;
 }
 
 .counter {
@@ -671,6 +680,10 @@
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   background: transparent;
+  min-width: 0;
+  /* A button sizes to max-content by default, which is what let the tier
+     facts run off the panel instead of wrapping. */
+  white-space: normal;
 }
 /* The tier currently in force. Picking another opens Stripe. */
 .plan:hover:not(:disabled):not(.planOn) {
@@ -709,6 +722,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
 /* Allowances are joined into one wrapping line; three list items stack the
    card too tall for the 440px step column. */
@@ -718,6 +732,8 @@
   font-size: 11px;
   line-height: 1.6;
   color: var(--fg-subtle);
+  /* Mono runs like "15,000 AI credits / month" have few break points. */
+  overflow-wrap: anywhere;
 }
 .planAdds {
   margin-top: 8px;
@@ -741,7 +757,9 @@
 
 .trGrid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, 1fr), not 1fr: a grid track's automatic minimum is min-content,
+     so "American Standard Version (1901)" widened the column past the panel. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .tr {
@@ -756,6 +774,7 @@
   font: inherit;
   cursor: pointer;
   text-align: left;
+  min-width: 0;
 }
 .tr:hover {
   border-color: var(--border-hover);

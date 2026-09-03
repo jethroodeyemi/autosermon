@@ -16,7 +16,7 @@ import { useAllowance } from '@/hooks/useEntitlement'
 import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const ORDER: PlanId[] = ['free', 'standard', 'pro', 'ultra']
+const ORDER: PlanId[] = ['free', 'standard', 'pro', 'scale']
 
 /** "1,800 min" / "30 h" — minutes read better as hours past a couple of hours. */
 const minutes = (n: number): string => {

@@ -35,7 +35,7 @@ describe('plan tables agree with the desktop app', () => {
     expect(source).toContain('export const PLANS')
   })
 
-  it.each<PlanId>(['free', 'standard', 'pro', 'ultra'])('%s limits match', (id) => {
+  it.each<PlanId>(['free', 'standard', 'pro', 'scale'])('%s limits match', (id) => {
     const desktop = desktopLimits(id)
     const web = PLANS[id].limits
 
@@ -57,14 +57,15 @@ describe('plan tables agree with the desktop app', () => {
     expect(PLANS.free.price).toBe(0)
     expect(PLANS.standard.price).toBe(14)
     expect(PLANS.pro.price).toBe(30)
-    expect(PLANS.ultra.price).toBe(99)
+    // Scale has no price on purpose: anything past Pro is a conversation.
+    expect(PLANS.scale.price).toBe(0)
     expect(yearlyMonthly(PLANS.standard)).toBe(13)
     expect(yearlyMonthly(PLANS.pro)).toBe(27)
   })
 
-  it('keeps Ultra unsellable on both sides', () => {
-    expect(PLANS.ultra.available).toBe(false)
-    expect(source).toMatch(/ultra:[\s\S]*?available:\s*false/)
+  it('keeps Scale unsellable on both sides', () => {
+    expect(PLANS.scale.available).toBe(false)
+    expect(source).toMatch(/scale:[\s\S]*?available:\s*false/)
   })
 
   it('nests each tier inside the next', () => {

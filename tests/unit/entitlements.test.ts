@@ -31,7 +31,8 @@ describe('plan catalogue', () => {
     expect(PLANS.free.price).toBe(0)
     expect(PLANS.standard.price).toBe(14)
     expect(PLANS.pro.price).toBe(30)
-    expect(PLANS.ultra.price).toBe(99)
+    // Scale carries no price: anything past Pro is a conversation.
+    expect(PLANS.scale.price).toBe(0)
   })
 
   it('discounts yearly billing by 10%', () => {
@@ -39,8 +40,8 @@ describe('plan catalogue', () => {
     expect(yearlyMonthly(PLANS.pro)).toBe(27)
   })
 
-  it('keeps Ultra off the sellable list', () => {
-    expect(PLANS.ultra.available).toBe(false)
+  it('keeps Scale off the sellable list', () => {
+    expect(PLANS.scale.available).toBe(false)
     expect(lowestPlanWith('recapSlides')?.id).toBe('pro')
   })
 
@@ -48,7 +49,9 @@ describe('plan catalogue', () => {
     expect(PLANS.free.limits.devices).toBe(1)
     expect(PLANS.standard.limits.devices).toBe(2)
     expect(PLANS.pro.limits.devices).toBe(3)
-    expect(PLANS.ultra.limits.devices).toBe(Number.POSITIVE_INFINITY)
+    // Scale matches Pro until an agreement says otherwise, so a mis-set plan
+    // can never grant more than the tier above it.
+    expect(PLANS.scale.limits.devices).toBe(PLANS.pro.limits.devices)
   })
 
   it('gives Free a lifetime minute allowance and paid plans a monthly one', () => {
@@ -124,7 +127,7 @@ describe('metered gates', () => {
     expect(gate(spent, 'cloudTranscription', 'minutes').needs?.id).toBe('pro')
   })
 
-  it('does not offer Ultra as an upgrade while it is unavailable', () => {
+  it('does not offer Scale as an upgrade, since it is not sellable', () => {
     const spent = account({ plan: 'pro', usage: { ...emptyUsage(), minutes: 3600 } })
     expect(gate(spent, 'cloudTranscription', 'minutes').needs).toBeNull()
   })
@@ -156,10 +159,14 @@ describe('device limits', () => {
     expect(atDeviceLimit(account({ plan, usage: { ...emptyUsage(), devices } }))).toBe(expected)
   })
 
-  it('never limits Ultra', () => {
-    const many = account({ plan: 'ultra', usage: { ...emptyUsage(), devices: 500 } })
-    // Ultra is not sellable yet, so it resolves to its own limits only if active.
-    expect(atDeviceLimit(many)).toBe(false)
+  it('caps Scale at Pro rather than granting it everything', () => {
+    // Scale is quoted, not sold, so nothing self-serve can set it. Giving it
+    // Pro's limits means a plan set by mistake cannot hand out more than the
+    // tier above it; a real agreement raises the cap deliberately.
+    const many = account({ plan: 'scale', usage: { ...emptyUsage(), devices: 500 } })
+    expect(atDeviceLimit(many)).toBe(true)
+    const few = account({ plan: 'scale', usage: { ...emptyUsage(), devices: 1 } })
+    expect(atDeviceLimit(few)).toBe(false)
   })
 })
 

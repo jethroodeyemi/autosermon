@@ -205,7 +205,7 @@ export const AppHeader: React.FC = () => {
         title="Account & settings"
         onClick={(e) =>
           openUnder(e, [
-            { label: account.email ?? 'Not signed in', header: true },
+            { label: account.email ?? 'Not signed in', header: true, plain: true },
             { label: `${plan.name} plan`, header: true },
             account.signedIn
               ? { label: 'Sign out', onSelect: () => void signOut() }

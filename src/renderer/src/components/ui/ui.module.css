@@ -495,6 +495,22 @@
   color: var(--fg-subtle);
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  max-width: 100%;
+  /*
+   * An email address is arbitrarily long and has no spaces to break on, so it
+   * ran straight out of the menu. Truncating keeps the panel its own width;
+   * the full address is on the Account page.
+   */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An address is a value, not a caption: shouting it only makes it wider. */
+.menuLabelPlain {
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--fg-muted);
 }
 
 /* ---------------------------------------------------------- modal */

@@ -14,7 +14,7 @@ import Stripe from 'stripe'
 import type { PlanId } from './plans'
 
 /** Lookup keys created by scripts/stripe-setup.mjs. */
-const LOOKUP: Record<Exclude<PlanId, 'free' | 'ultra'>, string> = {
+const LOOKUP: Record<Exclude<PlanId, 'free' | 'scale'>, string> = {
   standard: 'autosermon_standard_monthly',
   pro: 'autosermon_pro_monthly'
 }

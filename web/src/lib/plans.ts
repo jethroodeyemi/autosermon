@@ -8,9 +8,9 @@
  */
 import type { Plan as DbPlan } from '@prisma/client'
 
-export type PlanId = 'free' | 'standard' | 'pro' | 'ultra'
+export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
 
-export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'ultra']
+export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']
 
 export type Period = 'week' | 'month' | 'lifetime'
 
@@ -115,29 +115,30 @@ export const PLANS: Record<PlanId, PlanDef> = {
       'Advanced summary and export'
     ]
   },
-  ultra: {
-    id: 'ultra',
-    name: 'Ultra',
-    price: 99,
-    blurb: 'For larger churches, high-volume teams, and frequent services.',
-    limits: {
-      devices: Number.POSITIVE_INFINITY,
-      aiCredits: 200_000,
-      creditPeriod: 'month',
-      cloudMinutes: 12_000,
-      minutePeriod: 'month'
-    },
+  /**
+   * Not sold, and deliberately without a price.
+   *
+   * Anything past Pro is a conversation. `available: false` keeps it out of
+   * every place that sells, and its limits match Pro until an agreement says
+   * otherwise — so a mis-set plan can never grant more than the tier above it.
+   */
+  scale: {
+    id: 'scale',
+    name: 'Scale',
+    price: 0,
+    blurb: 'For multi-site churches and anything past three devices. Talk to us.',
+    limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false,
     bullets: [
       'Everything in Pro',
-      'Unlimited devices for one church account',
-      '200,000 AI credits / month',
-      '200 cloud transcription hours / month',
-      'Highest usage limits',
+      'More than three devices',
+      'Allowances set to your usage',
+      'Multi-site and campus support',
       'Priority support'
     ]
   }
+
 }
 
 /** Yearly billing is 10% off the monthly rate. */

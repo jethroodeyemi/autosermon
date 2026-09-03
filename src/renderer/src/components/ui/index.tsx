@@ -356,6 +356,8 @@ export interface MenuItemSpec {
   dot?: string
   danger?: boolean
   header?: boolean
+  /** Header rendered as-is rather than shouted — for values, not captions. */
+  plain?: boolean
   disabled?: boolean
   checked?: boolean
   onSelect?: () => void
@@ -422,7 +424,11 @@ export const Menu: React.FC<{
           it.sep ? (
             <div key={i} className={s.menuSep} />
           ) : it.header ? (
-            <div key={i} className={s.menuLabel}>
+            <div
+              key={i}
+              className={cx(s.menuLabel, it.plain && s.menuLabelPlain)}
+              title={typeof it.label === 'string' ? it.label : undefined}
+            >
               {it.label}
             </div>
           ) : (

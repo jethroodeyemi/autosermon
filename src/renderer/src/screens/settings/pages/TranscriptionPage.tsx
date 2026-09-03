@@ -9,6 +9,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
 import { useStore } from '@/store'
+import { effectivePlan } from '@shared/entitlements'
 import { Badge, Button, Card, Empty, Row, Spinner, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import {
@@ -137,6 +138,8 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
 }) => {
   const patchSettings = useStore((s) => s.patchSettings)
   const setSettingsPage = useStore((s) => s.setSettingsPage)
+  const account = useStore((s) => s.account)
+  const plan = effectivePlan(account)
   const slot = KEY_SLOT[provider]
   const label = CLOUD_PROVIDERS.find((p) => p.value === provider)?.label ?? provider
 
@@ -150,12 +153,23 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
         onChange={(next) => void patchSettings({ transcription: { cloudProvider: next as CloudProvider } })}
       />
       {provider === 'autosermon' ? (
+        /*
+         * Read from the account service, not from settings.
+         *
+         * settings.account.signedIn is a shadow copy that nothing ever wrote,
+         * so this row said "Disconnected" to an operator who was signed in and
+         * paying. The live state is the one the gateway answers with.
+         */
         <StatusRow
           label="AutoSermon Cloud"
-          desc={settings.account.signedIn ? `Signed in as ${settings.account.email ?? 'this computer'}.` : 'Please sign in to your account.'}
-          status={settings.account.signedIn ? 'Signed in locally' : 'Disconnected'}
-          tone={settings.account.signedIn ? 'warn' : 'bad'}
-          button={settings.account.signedIn ? 'Account' : 'Sign in'}
+          desc={
+            account.signedIn
+              ? `Signed in as ${account.email ?? 'your account'} on the ${plan.name} plan.`
+              : 'Sign in to transcribe with your subscription.'
+          }
+          status={account.signedIn ? (account.active ? 'Connected' : 'Subscription inactive') : 'Signed out'}
+          tone={account.signedIn && account.active ? 'ok' : account.signedIn ? 'warn' : 'bad'}
+          button={account.signedIn ? 'Account' : 'Sign in'}
           onClick={() => setSettingsPage('account')}
           title="Open account settings"
         />
@@ -185,10 +199,10 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
           OpenAI, Anthropic, Gemini, Groq and Ollama. Pick one of those, or run a Local model.
         </NoteRow>
       )}
-      {provider === 'autosermon' && !settings.account.signedIn ? (
+      {provider === 'autosermon' && !account.signedIn ? (
         <NoteRow>
-          AutoSermon Cloud transcription is not reachable until the account backend is connected. Browser or Local mode
-          works today with no account.
+          AutoSermon Cloud transcribes against your subscription, so it needs an account. Local mode runs on
+          this computer with no account and no allowance.
         </NoteRow>
       ) : null}
     </>
