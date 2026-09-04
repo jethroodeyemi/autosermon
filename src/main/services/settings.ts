@@ -404,9 +404,38 @@ const setAt = (obj: Record<string, unknown>, path: string[], value: unknown): vo
  * attempt to start — both silently, and both on a Sunday morning. The
  * defaults are the fallback, so the app is always in a state it can run in.
  */
+/**
+ * Forces every value to the type its default has.
+ *
+ * RANGES and ENUMS below only cover numbers and known string sets, which left
+ * booleans and whole sections unchecked: `display.timer.show` could be set to
+ * the string "yes", which persisted to disk and — being truthy — turned the
+ * timer on for the congregation from a value no control can produce. An entire
+ * section could be replaced by a string and survive a restart.
+ *
+ * That matters beyond a misbehaving renderer, because settings also arrive
+ * from an imported file, the LAN API and a restored backup, none of which this
+ * app wrote.
+ *
+ * Arrays and null-valued defaults are left alone: their shapes vary by key and
+ * their own readers already cope.
+ */
+function conform(value: unknown, base: unknown): unknown {
+  if (base === null || Array.isArray(base)) return value
+  if (typeof base === 'object') {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return base
+    const out = value as Record<string, unknown>
+    for (const [key, fallback] of Object.entries(base as Record<string, unknown>)) {
+      if (key in out) out[key] = conform(out[key], fallback)
+    }
+    return out
+  }
+  return typeof value === typeof base ? value : base
+}
+
 function sanitize(next: Settings): Settings {
   const base = defaultSettings() as unknown as Record<string, unknown>
-  const out = next as unknown as Record<string, unknown>
+  const out = conform(next, base) as Record<string, unknown>
 
   for (const { path, lo, hi } of RANGES) {
     const current = at(out, path)

@@ -477,12 +477,14 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
         </Link>
       </p>
 
-      {mode === 'sign-up' && (
-        <p className={s.terms}>
-          By continuing you agree to the <Link href="/docs/terms">Terms</Link> and{' '}
-          <Link href="/docs/privacy">Privacy Policy</Link>.
-        </p>
-      )}
+      {/*
+        No terms link until there are terms.
+
+        This used to promise Terms and a Privacy Policy and link to /docs/terms
+        and /docs/privacy, neither of which exists — /docs is a single page with
+        no [slug] route. A page claiming agreement to documents nobody can read
+        says nothing, so the claim is gone until the documents are written.
+      */}
 
       {/* Clerk requires this target for its bot check; it is invisible. */}
       <div id="clerk-captcha" />

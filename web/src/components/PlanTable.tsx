@@ -53,8 +53,20 @@ export function PlanTable(): React.JSX.Element {
               <p className={s.blurb}>{plan.blurb}</p>
 
               <div className={s.price}>
-                <span className={s.amount}>${price}</span>
-                <span className={s.per}>{plan.price === 0 ? 'forever' : '/ month'}</span>
+                {/*
+                  A plan that is quoted has no number. Rendering price 0 as
+                  "$0 forever" advertised multi-site support and priority
+                  support at no charge — Free is free, Scale is simply not
+                  priced here.
+                */}
+                {plan.available ? (
+                  <>
+                    <span className={s.amount}>${price}</span>
+                    <span className={s.per}>{plan.price === 0 ? 'forever' : '/ month'}</span>
+                  </>
+                ) : (
+                  <span className={s.amount}>Let&rsquo;s talk</span>
+                )}
               </div>
               {yearly && plan.price > 0 && (
                 <span className={s.billed}>billed yearly · ${yearlyMonthly(plan) * 12} / year</span>

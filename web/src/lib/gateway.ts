@@ -17,6 +17,15 @@ export const REFRESH_TTL_MS = 180 * 86_400_000
 /** Access tokens are short: a leaked one should stop working quickly. */
 export const ACCESS_TTL_S = 15 * 60
 
+/**
+ * The most a single usage report may claim.
+ *
+ * Ten times the largest allowance any plan sells, so a real report — even a
+ * long offline stretch — is never touched, while a value that could overflow
+ * the column is. Seconds for transcription, credits for AI.
+ */
+const MAX_REPORT = 10 * 40_000 * 60
+
 /** Ambiguous characters are omitted: this gets read aloud across a room. */
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 
@@ -170,6 +179,25 @@ export async function recordUsage(
 ): Promise<void> {
   if (!Number.isFinite(quantity) || quantity <= 0) return
 
+  /*
+   * Bound it, do not reject it.
+   *
+   * The quantity is whatever a device sent. A value past what the column holds
+   * used to raise a 500, and the app reads anything that is not an auth
+   * failure as a network problem — so it keeps the usage pending and resends
+   * the same poisoned number forever, never syncing again.
+   *
+   * Clamping charges the ceiling instead of the nonsense, and the report is
+   * accepted so the device can move on. Anything at this size is not real
+   * usage, so it is logged rather than passed over in silence.
+   */
+  if (quantity > MAX_REPORT) {
+    console.warn(
+      `usage: clamped an implausible ${kind} report of ${quantity} from device ${session.deviceId}`
+    )
+    quantity = MAX_REPORT
+  }
+
   const org = await prisma.organization.findUnique({
     where: { id: session.organizationId },
     include: { subscription: true }
@@ -275,7 +303,17 @@ export async function activateDevice(
     where: { id: organizationId },
     include: { subscription: true }
   })
-  const plan = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+  /*
+   * Cap on the EFFECTIVE plan, not the billed one.
+   *
+   * A past-due Pro subscription still reads PRO in the plan column, and this
+   * was the one place that trusted it — /api/v1/me and the allowance checks
+   * both resolve through effectivePlanId. So an account whose card had failed
+   * was told it was on Free, and still kept three device seats. A seat is what
+   * draws on the allowance, so the two have to agree.
+   */
+  const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+  const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
   const limit = PLANS[plan].limits.devices
 
   const existing = await prisma.device.findUnique({

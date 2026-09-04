@@ -1,0 +1,896 @@
+/**
+ * Every page the browser can reach: the marketing site, the auth pages, device
+ * activation and the workspace.
+ *
+ * Nothing under `web/src/app` had a test before this file. The gateway suite
+ * covers `/api/v1/*` and the plan suite covers the numbers in `plans.ts`, but
+ * no test had ever asked whether a page renders, whether it renders the same
+ * figures the gateway enforces, or whether a signed-out visitor is really kept
+ * out of the workspace. Those are three different ways to ship a site that
+ * looks finished and is not:
+ *
+ *   - a page that 500s, which only a visitor would discover;
+ *   - a pricing page whose prices were typed in by hand and have since drifted
+ *     from `plans.ts`, so the site sells an allowance the gateway refuses;
+ *   - a workspace route that renders for someone who is not signed in.
+ *
+ * So the assertions here are deliberately about *effects*, not existence.
+ * Every figure on the pricing page, the plan table in the workspace, the
+ * download links and the docs sidebar is compared against the module that
+ * defines it, so adding a plan bullet or renaming a platform without touching
+ * the page fails here rather than in front of a church.
+ *
+ * Running it:
+ *
+ *   docker compose up -d && npm run dev     # in web/
+ *   npx vitest run tests/site-pages.test.ts
+ *
+ * Skipped wholesale when the dev server is not up, so `npm test` still works
+ * for the pure unit suites. The signed-in half additionally needs the Clerk
+ * dev instance; it skips itself if the sign-in does not complete.
+ */
+import { PrismaClient } from '@prisma/client'
+import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright-core'
+import { afterAll, describe, expect, it } from 'vitest'
+import {
+  ALL_DOCS,
+  APP_VERSION,
+  CONTACTS,
+  DOC_GROUPS,
+  DOWNLOADS,
+  FEATURES,
+  FEATURE_ROWS,
+  FOOTER,
+  NAV,
+  RELEASES,
+  STEPS
+} from '../src/lib/content'
+import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly } from '../src/lib/plans'
+import { effectivePlanId } from '../src/lib/gateway'
+
+const BASE = process.env.TEST_BASE_URL ?? 'http://localhost:3000'
+const prisma = new PrismaClient()
+
+/** Clerk dev instance; `+clerk_test` addresses accept the fixed code below. */
+const MEMBER_EMAIL = 'autosermon+clerk_test@example.com'
+const MEMBER_PASSWORD = 'Sermon!Test9421'
+const MEMBER_CODE = '424242'
+
+/** Prefix on everything this spec writes, so parallel suites cannot collide. */
+const TAG = `site-pages-${Date.now().toString(36)}`
+
+const LONG = 60_000
+const SLOW = 120_000
+
+/* ------------------------------------------------------------------ http */
+
+interface Res {
+  status: number
+  /** As sent, which for Next's own redirects is a relative path. */
+  location: string | null
+  body: string
+}
+
+/** A GET that does not follow redirects — the redirect *is* the assertion. */
+async function raw(path: string): Promise<Res> {
+  const res = await fetch(`${BASE}${path}`, { redirect: 'manual' })
+  return { status: res.status, location: res.headers.get('location'), body: await res.text() }
+}
+
+/** React escapes text into HTML; titles need it undone before comparing. */
+const decode = (s: string): string =>
+  s
+    .replace(/&#x27;/g, "'")
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&')
+
+const titleOf = (html: string): string => decode(/<title>([^<]*)<\/title>/.exec(html)?.[1] ?? '')
+
+/** Collapses the whitespace JSX indentation leaves in rendered text. */
+const norm = (s: string): string => s.replace(/\s+/g, ' ').trim()
+
+/* --------------------------------------------------------------- browser */
+
+/**
+ * Everything the signed-in tests need is resolved here, at module scope.
+ *
+ * `it.skipIf` is evaluated while tests are collected, which happens before any
+ * hook runs — deciding in `beforeAll` whether the Clerk session exists would
+ * skip the entire signed-in half every time.
+ */
+const up: boolean = await fetch(`${BASE}/`)
+  .then((r) => r.ok)
+  .catch(() => false)
+
+let browser: Browser | null = null
+let anon: BrowserContext | null = null
+let member: BrowserContext | null = null
+/**
+ * One page left open on the workspace for the whole run.
+ *
+ * Clerk's `__session` cookie is a short-lived JWT that the client renews from
+ * inside an open page. With every page closed between tests the token expires,
+ * the next server render correctly decides nobody is signed in, and the
+ * signed-in tests fail for a reason that has nothing to do with the product.
+ */
+let keepalive: Page | null = null
+/** False when the Clerk sign-in did not complete; the signed-in half skips. */
+let signedIn = false
+/** The account rows behind MEMBER_EMAIL, so page figures can be checked. */
+let memberUserId = ''
+let memberOrgId = ''
+
+async function signIn(page: Page): Promise<void> {
+  await page.goto(`${BASE}/sign-in`, { waitUntil: 'domcontentloaded' })
+  // The fields are React-controlled and the submit button is disabled until
+  // state says an email is present, so typing before hydration types into a
+  // node nothing is listening to and the form can never be submitted.
+  await hydrated(page.getByLabel('Email'))
+  await page.getByLabel('Email').fill(MEMBER_EMAIL)
+  await page.locator('#auth-password').fill(MEMBER_PASSWORD)
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  /*
+   * The Clerk instance decides the first factor and ClerkAuthForm follows it:
+   * a password instance lands on /workspace directly, a passwordless one asks
+   * for an emailed code. Wait for whichever arrives rather than assuming.
+   */
+  const code = page.getByLabel('Verification code')
+  await Promise.race([
+    code.waitFor({ timeout: 30_000 }),
+    page.waitForURL('**/workspace', { timeout: 30_000 })
+  ])
+  if (await code.isVisible().catch(() => false)) {
+    await code.fill(MEMBER_CODE)
+    await page.getByRole('button', { name: 'Continue' }).click()
+  }
+  await page.waitForURL('**/workspace', { timeout: 30_000 })
+}
+
+if (up) {
+  browser = await chromium.launch({ headless: true })
+  anon = await browser.newContext()
+  member = await browser.newContext()
+
+  const page = await member.newPage()
+  try {
+    await signIn(page)
+    signedIn = true
+    keepalive = page
+    const m = await prisma.membership.findFirst({ where: { user: { email: MEMBER_EMAIL } } })
+    memberUserId = m?.userId ?? ''
+    memberOrgId = m?.organizationId ?? ''
+  } catch (err) {
+    console.error('site-pages: Clerk sign-in did not complete; signed-in tests skipped.', err)
+    await page.close()
+  }
+}
+
+/** True when the signed-in half cannot run. */
+const noSession = !up || !signedIn
+
+afterAll(async () => {
+  // Only rows this spec created: other suites run against the same database.
+  await prisma.contactMessage.deleteMany({ where: { email: { startsWith: TAG } } }).catch(() => undefined)
+  await prisma.deviceCode.deleteMany({ where: { installId: { startsWith: TAG } } }).catch(() => undefined)
+  await prisma.$disconnect()
+  await keepalive?.close()
+  await browser?.close()
+})
+
+/** A fresh page in the signed-out context. */
+const anonPage = async (path: string): Promise<Page> => {
+  const page = await anon!.newPage()
+  await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' })
+  return page
+}
+
+/** A fresh page carrying the signed-in session. */
+const memberPage = async (path: string): Promise<Page> => {
+  const page = await member!.newPage()
+  await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' })
+  return page
+}
+
+/**
+ * Waits for React to hydrate a node before anything clicks it.
+ *
+ * Server-rendered markup is clickable long before its handlers are attached,
+ * and a click that lands in that window either does nothing or — on a form —
+ * fires a native submit that navigates away. React stamps its own internal
+ * props onto every host node it hydrates, which is the one honest signal that
+ * the element is really live.
+ */
+async function hydrated(locator: Locator): Promise<void> {
+  const el = locator.first()
+  await el.waitFor({ state: 'attached', timeout: 30_000 })
+  const deadline = Date.now() + 30_000
+  for (;;) {
+    const live = await el.evaluate((node) => Object.keys(node).some((k) => k.startsWith('__react')))
+    if (live) return
+    if (Date.now() > deadline) throw new Error('React never hydrated the element under test')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+}
+
+const count = async (locator: Locator): Promise<number> => locator.count()
+
+/* ================================================================== tests */
+
+describe('every public page renders', () => {
+  const PUBLIC: Array<[string, string]> = [
+    ['/', 'AutoSermon — the verse is on screen before the pastor finishes the sentence'],
+    ['/pricing', 'Pricing — AutoSermon'],
+    ['/features', 'Features — AutoSermon'],
+    ['/docs', 'Documentation — AutoSermon'],
+    ['/changelog', 'Changelog — AutoSermon'],
+    ['/contact', 'Contact — AutoSermon'],
+    ['/download', 'Download — AutoSermon'],
+    ['/sign-in', 'Sign in — AutoSermon'],
+    ['/sign-up', 'Create your workspace — AutoSermon'],
+    ['/sso-callback', 'Signing in — AutoSermon']
+  ]
+
+  // The title comes from each page's own `metadata`, so matching it proves the
+  // page itself rendered rather than an error boundary or the wrong route.
+  it.skipIf(!up).each(PUBLIC)(
+    '%s answers 200 as itself',
+    async (path, title) => {
+      const res = await raw(path)
+      expect(res.status, path).toBe(200)
+      expect(titleOf(res.body), path).toBe(title)
+    },
+    LONG
+  )
+
+  it.skipIf(!up)('an unknown path is a 404, not a soft landing on the home page', async () => {
+    const res = await raw('/definitely-not-a-page')
+    expect(res.status).toBe(404)
+  }, LONG)
+
+  it.skipIf(!up)('every link in the header and footer goes somewhere real', async () => {
+    const hrefs = [
+      ...NAV.map(([href]) => href),
+      ...FOOTER.flatMap((col) => col.links.map(([, href]) => href).filter((h): h is string => Boolean(h)))
+    ]
+    for (const href of new Set(hrefs)) {
+      const res = await raw(href)
+      // /workspace answers 307 to the sign-in page; everything else is a page.
+      expect([200, 307], `${href} answered ${res.status}`).toContain(res.status)
+    }
+  }, LONG)
+
+  it.skipIf(!up)('the marketing shell is on the site and nowhere else', async () => {
+    const blurb = 'Scripture on screen while the sermon is still happening.'
+    expect(decode((await raw('/pricing')).body)).toContain(blurb)
+    // Auth and activation sit outside (site) deliberately: a header full of
+    // marketing links is the last thing a half-finished sign-in needs.
+    expect(decode((await raw('/sign-in')).body)).not.toContain(blurb)
+  }, LONG)
+})
+
+describe('home page', () => {
+  it.skipIf(!up)('renders the three steps and every feature cell from content.ts', async () => {
+    const page = await anonPage('/')
+    const text = norm(await page.locator('main').innerText())
+    for (const step of STEPS) {
+      expect(text, step.title).toContain(step.title)
+      expect(text, step.body).toContain(norm(step.body))
+    }
+    for (const f of FEATURES) {
+      expect(text, f.title).toContain(f.title)
+      expect(text, f.body).toContain(norm(f.body))
+    }
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('the three mini plan cards quote plans.ts, not a typed-in copy', async () => {
+    const page = await anonPage('/')
+    // The nav and footer also link to /pricing, but only the teaser cards carry
+    // a plan name and a price, so matching on those isolates them.
+    const cards = (await page.locator('a[href="/pricing"]').allInnerTexts()).map(norm)
+    for (const id of ['free', 'standard', 'pro'] as const) {
+      const plan = PLANS[id]
+      const want = `$${plan.price}${plan.price === 0 ? ' forever' : ' / mo'}`
+      const card = cards.find((t) => t.startsWith(plan.name) && t.includes(want))
+      expect(card, `no mini card for ${id} showing "${want}"`).toBeTruthy()
+      // The teaser is the first three bullets verbatim — if a bullet is added
+      // to plans.ts the teaser changes with it, which catches a hardcode.
+      expect(card, id).toContain(norm(plan.bullets.slice(0, 3).join(' · ')))
+    }
+    await page.close()
+  }, LONG)
+})
+
+describe('pricing page figures come from plans.ts', () => {
+  it.skipIf(!up).each([...PLAN_IDS])(
+    'the %s card matches its plan definition exactly',
+    async (id) => {
+      const plan = PLANS[id]
+      const page = await anonPage('/pricing')
+      const card = page.locator(`[data-plan="${id}"]`)
+      expect(await count(card), id).toBe(1)
+
+      expect(norm(await card.locator('h2').innerText())).toBe(plan.name)
+      expect(norm(await card.innerText())).toContain(norm(plan.blurb))
+
+      // Monthly is the default view, so the amount must be the raw price —
+      // except for a plan that is quoted rather than sold, which must show no
+      // figure at all. Rendering Scale's price 0 as "$0 forever" advertised
+      // multi-site and priority support at no charge.
+      const price = norm(await card.locator('div').first().innerText())
+      if (plan.available) {
+        expect(price, id).toContain(`$${plan.price}`)
+        expect(price, id).toContain(plan.price === 0 ? 'forever' : '/ month')
+      } else {
+        expect(price, id).not.toContain('$')
+      }
+
+      // Exact array equality: a bullet added or reworded on either side fails.
+      const bullets = (await card.locator('li').allTextContents()).map((t) => t.replace('✓', '').trim())
+      expect(bullets).toEqual([...plan.bullets])
+
+      await page.close()
+    },
+    LONG
+  )
+
+  it.skipIf(!up)('Scale is quoted rather than sold', async () => {
+    const page = await anonPage('/pricing')
+    const scale = page.locator('[data-plan="scale"]')
+    // available: false has to keep it out of everything that sells. A /sign-up
+    // link here starts a checkout for a plan Stripe has no price for.
+    expect(await count(scale.locator('a[href="/sign-up"]'))).toBe(0)
+    const cta = scale.locator('a[href^="mailto:"]')
+    expect(await cta.getAttribute('href')).toContain(CONTACT_EMAIL)
+    expect(norm(await scale.innerText())).toContain('By arrangement')
+
+    // Every plan that IS sold offers the real call to action.
+    for (const id of PLAN_IDS.filter((p) => PLANS[p].available)) {
+      expect(await count(page.locator(`[data-plan="${id}"] a[href="/sign-up"]`)), id).toBe(1)
+    }
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('the yearly toggle applies the discount plans.ts defines', async () => {
+    const page = await anonPage('/pricing')
+    const yearly = page.getByRole('tab', { name: /Yearly/ })
+    await hydrated(yearly)
+    await yearly.click()
+    // Wait for the rerender rather than assuming the click landed.
+    await page
+      .locator('[data-plan="standard"]')
+      .getByText(`$${yearlyMonthly(PLANS.standard)}`, { exact: true })
+      .waitFor({ timeout: 15_000 })
+
+    for (const id of PLAN_IDS) {
+      const plan = PLANS[id]
+      const text = norm(await page.locator(`[data-plan="${id}"]`).innerText())
+      // Free has nothing to discount and must not sprout a yearly line; a
+      // quoted plan shows no figure in either view.
+      if (plan.price === 0) {
+        expect(text, id).toContain(plan.available ? '$0' : 'talk')
+        expect(text, id).not.toContain('billed yearly')
+        continue
+      }
+      expect(text, id).toContain(`$${yearlyMonthly(plan)}`)
+      expect(text, id).toContain(`$${yearlyMonthly(plan) * 12} / year`)
+    }
+
+    // And back: the toggle is a view, not a one-way door.
+    await page.getByRole('tab', { name: 'Monthly' }).click()
+    await page
+      .locator('[data-plan="standard"]')
+      .getByText(`$${PLANS.standard.price}`, { exact: true })
+      .waitFor({ timeout: 15_000 })
+    expect(norm(await page.locator('[data-plan="standard"]').innerText())).not.toContain('billed yearly')
+    await page.close()
+  }, LONG)
+})
+
+describe('features page', () => {
+  it.skipIf(!up)('renders every row in FEATURE_ROWS with its points', async () => {
+    const page = await anonPage('/features')
+    const text = norm(await page.locator('main').innerText())
+    for (const row of FEATURE_ROWS) {
+      expect(text, row.title).toContain(row.title)
+      expect(text, row.body).toContain(norm(row.body))
+      for (const p of row.points) expect(text, p).toContain(p)
+      // The placeholder says what would be there; it is labelled, not decorative.
+      expect(await count(page.locator(`[role="img"][aria-label="${row.shot}"]`)), row.shot).toBe(1)
+    }
+    await page.close()
+  }, LONG)
+})
+
+describe('docs', () => {
+  it.skipIf(!up)('the sidebar lists every doc, grouped', async () => {
+    const page = await anonPage('/docs')
+    const side = page.locator('aside[aria-label="Documentation"]')
+    const links = await side.getByRole('link').allInnerTexts()
+    expect(links.map(norm)).toEqual(ALL_DOCS.map((d) => d.title))
+    // Group headings are upper-cased in CSS, so compare case-insensitively
+    // rather than coupling the test to a style rule.
+    const sidebar = norm(await side.innerText()).toLowerCase()
+    for (const group of DOC_GROUPS) expect(sidebar, group.name).toContain(group.name.toLowerCase())
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('?p= selects the article and the sidebar agrees where you are', async () => {
+    for (const doc of ALL_DOCS) {
+      const res = await raw(`/docs?p=${doc.id}`)
+      expect(res.status, doc.id).toBe(200)
+
+      const page = await anonPage(`/docs?p=${doc.id}`)
+      expect(norm(await page.locator('h1').innerText()), doc.id).toBe(doc.title)
+      const body = norm(await page.locator('article').innerText())
+      expect(body, doc.id).toContain(norm(doc.lede))
+      expect(body, doc.id).toContain(doc.crumb)
+      for (const section of doc.sections) {
+        expect(body, section.h).toContain(section.h)
+        expect(body, section.h).toContain(norm(section.p))
+      }
+      const current = await page
+        .locator('aside[aria-label="Documentation"] [aria-current="page"]')
+        .allInnerTexts()
+      expect(current.map(norm), doc.id).toEqual([doc.title])
+      await page.close()
+    }
+  }, SLOW)
+
+  it.skipIf(!up)('an unknown ?p= falls back to the first doc rather than a blank page', async () => {
+    const page = await anonPage('/docs?p=does-not-exist')
+    expect(norm(await page.locator('h1').innerText())).toBe(ALL_DOCS[0].title)
+    await page.close()
+  }, LONG)
+})
+
+describe('changelog', () => {
+  it.skipIf(!up)('every release is on the page with all of its entries', async () => {
+    const page = await anonPage('/changelog')
+    const articles = (await page.locator('article').allInnerTexts()).map(norm)
+    expect(articles.length).toBe(RELEASES.length)
+    for (const release of RELEASES) {
+      const article = articles.find((t) => t.includes(release.title))
+      expect(article, `no article for ${release.v}`).toBeTruthy()
+      expect(article, release.v).toContain(release.v)
+      expect(article, release.date).toContain(release.date)
+      for (const item of release.items) {
+        expect(article, item.text).toContain(item.text)
+        expect(article, item.kind).toContain(item.kind)
+      }
+    }
+    await page.close()
+  }, LONG)
+})
+
+describe('download page', () => {
+  it.skipIf(!up)('offers each build with its requirements and the shipped version', async () => {
+    const page = await anonPage('/download')
+    const text = norm(await page.locator('main').innerText())
+    expect(text).toContain(`Version ${APP_VERSION}`)
+    for (const dl of DOWNLOADS) {
+      expect(text, dl.os).toContain(dl.os)
+      expect(text, dl.meta).toContain(dl.meta)
+      expect(text, dl.req).toContain(norm(dl.req))
+      expect(text, dl.cta).toContain(dl.cta)
+    }
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('the download buttons reach the release endpoint with a platform it knows', async () => {
+    const page = await anonPage('/download')
+    const hrefs = await page
+      .locator('a[href^="/api/v1/releases/latest"]')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''))
+    expect(hrefs.length).toBe(DOWNLOADS.length)
+    for (const dl of DOWNLOADS) {
+      const href = `/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`
+      expect(hrefs, dl.os).toContain(href)
+      // 400 is "unknown platform" — what renaming an OS label would produce.
+      // The button would then fail with a shrug instead of the honest 404 that
+      // says nothing has been published yet.
+      const res = await raw(href)
+      expect(res.status, `${dl.os} link answered ${res.status}`).not.toBe(400)
+    }
+    await page.close()
+  }, LONG)
+})
+
+describe('contact page', () => {
+  it.skipIf(!up)('lists the real contact routes', async () => {
+    const page = await anonPage('/contact')
+    const text = norm(await page.locator('body').innerText())
+    for (const row of CONTACTS) {
+      expect(text, row.k).toContain(row.k)
+      expect(text, row.v).toContain(row.v)
+    }
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('a submitted message is actually written to the database', async () => {
+    const email = `${TAG}-form@church.test`
+    const message = `Projector output flickers mid-service. ${TAG}`
+    const page = await anonPage('/contact')
+    await hydrated(page.locator('form'))
+
+    await page.getByLabel('Name').fill('Site Pages Spec')
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Church').fill('Spec Community Church')
+    await page.getByLabel('Message').fill(message)
+    await page.getByRole('button', { name: 'Send message' }).click()
+
+    // The success pane may only appear once the row exists: a contact page that
+    // pretends to send is worse than no contact page at all.
+    await page.getByRole('status').filter({ hasText: 'Message received' }).waitFor({ timeout: 20_000 })
+
+    const row = await prisma.contactMessage.findFirst({ where: { email } })
+    expect(row, 'nothing was written for a form the page said it received').toBeTruthy()
+    expect(row!.name).toBe('Site Pages Spec')
+    expect(row!.church).toBe('Spec Community Church')
+    expect(row!.message).toBe(message)
+    expect(row!.handled).toBe(false)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(!up)('an omitted church is stored as null, not an empty string', async () => {
+    const email = `${TAG}-nochurch@church.test`
+    const page = await anonPage('/contact')
+    await hydrated(page.locator('form'))
+    await page.getByLabel('Name').fill('No Church')
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Message').fill(`Solo operator question ${TAG}`)
+    await page.getByRole('button', { name: 'Send message' }).click()
+    await page.getByRole('status').filter({ hasText: 'Message received' }).waitFor({ timeout: 20_000 })
+
+    const row = await prisma.contactMessage.findFirst({ where: { email } })
+    expect(row!.church).toBeNull()
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(!up)('the 5000-character limit is enforced and nothing is stored', async () => {
+    const email = `${TAG}-long@church.test`
+    const page = await anonPage('/contact')
+    await hydrated(page.locator('form'))
+    await page.getByLabel('Name').fill('Too Long')
+    await page.getByLabel('Email').fill(email)
+    // The browser cannot reject this: length is only checked server-side, so
+    // this exercises the server action rather than HTML validation.
+    await page.getByLabel('Message').fill('x'.repeat(5001))
+    await page.getByRole('button', { name: 'Send message' }).click()
+
+    await page.getByRole('alert').filter({ hasText: 'too long' }).waitFor({ timeout: 20_000 })
+    // The form must still be a form: no success pane, and no row.
+    expect(await count(page.getByRole('status'))).toBe(0)
+    expect(await prisma.contactMessage.count({ where: { email } })).toBe(0)
+    await page.close()
+  }, SLOW)
+})
+
+describe('auth pages', () => {
+  it.skipIf(!up)('the sign-in form offers the factors the app supports', async () => {
+    const page = await anonPage('/sign-in')
+    expect(await count(page.getByRole('heading', { name: 'Sign in to AutoSermon' }))).toBe(1)
+    expect(await count(page.getByRole('button', { name: 'Continue with Google' }))).toBe(1)
+    expect(await count(page.getByLabel('Email'))).toBe(1)
+    expect(await count(page.locator('#auth-password'))).toBe(1)
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('the sign-up page asks for the church the workspace is named after', async () => {
+    const page = await anonPage('/sign-up')
+    expect(await count(page.getByRole('heading', { name: 'Create your workspace' }))).toBe(1)
+    expect(await count(page.getByLabel('Church or team name'))).toBe(1)
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('carries ?next through the sign-in / sign-up swap link', async () => {
+    // Device activation depends on this: lose `next` and the short code the
+    // operator was approving is gone.
+    const res = await raw('/sign-in?next=%2Fworkspace%2Fbilling')
+    expect(res.body).toContain('href="/sign-up?next=%2Fworkspace%2Fbilling"')
+  }, LONG)
+
+  it.skipIf(!up)('refuses to carry an off-site ?next into the swap link', async () => {
+    const res = await raw('/sign-in?next=https%3A%2F%2Fevil.com')
+    // safeNext must have replaced it with the default before it was rendered.
+    expect(res.body).toContain('href="/sign-up?next=%2Fworkspace"')
+    expect(res.body).not.toContain('href="/sign-up?next=https')
+  }, LONG)
+
+  it.skipIf(!up)('the SSO callback page says what it is doing', async () => {
+    // Clerk is configured on this deployment, so it should be signing someone
+    // in rather than reporting missing keys.
+    const page = await anonPage('/sso-callback')
+    expect(await count(page.getByRole('heading', { name: 'Signing you in' }))).toBe(1)
+    await page.close()
+  }, LONG)
+})
+
+describe('signed-out visitors cannot reach the workspace', () => {
+  it.skipIf(!up).each(['/workspace', '/workspace/billing', '/workspace/download'])(
+    '%s redirects to sign-in',
+    async (path) => {
+      const res = await raw(path)
+      expect(res.status, path).toBe(307)
+      expect(res.location, path).toBe('/sign-in?next=%2Fworkspace')
+    },
+    LONG
+  )
+
+  it.skipIf(!up)('activation bounces to the form matching the button that was pressed', async () => {
+    const code = 'AB12-CD34'
+    const back = encodeURIComponent(`/activate?code=${code}`)
+
+    // Three different buttons in the desktop app open this URL; without the
+    // intent all three landed on sign-in, so "Create an account" asked people
+    // to sign in to an account they had not made yet.
+    expect((await raw(`/activate?code=${code}`)).location).toBe(`/sign-in?next=${back}`)
+    expect((await raw(`/activate?code=${code}&intent=signup`)).location).toBe(`/sign-up?next=${back}`)
+    expect((await raw(`/activate?code=${code}&intent=google`)).location).toBe(
+      `/sign-in?next=${back}&sso=google`
+    )
+  }, LONG)
+})
+
+describe('signed in', () => {
+  it.skipIf(noSession)('the marketing header swaps Get started for Workspace', async () => {
+    const out = await anonPage('/')
+    expect(await count(out.locator('header a[href="/sign-in"]'))).toBe(1)
+    expect(await count(out.locator('header a[href="/sign-up"]'))).toBe(1)
+    expect(await count(out.locator('header a[href="/workspace"]'))).toBe(0)
+    await out.close()
+
+    const inn = await memberPage('/')
+    expect(await count(inn.locator('header a[href="/workspace"]'))).toBe(1)
+    expect(await count(inn.locator('header a[href="/sign-up"]'))).toBe(0)
+    await inn.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('the sign-in page sends a live session onward instead of showing a form', async () => {
+    const page = await memberPage('/sign-in?next=%2Fworkspace%2Fbilling')
+    expect(new URL(page.url()).pathname).toBe('/workspace/billing')
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('an off-site ?next cannot redirect a live session away from the app', async () => {
+    // The open-redirect surface that matters: a "sign in to AutoSermon" link
+    // that lands on someone else's site is a credible phish.
+    const page = await memberPage('/sign-in?next=https%3A%2F%2Fevil.com')
+    const landed = new URL(page.url())
+    expect(landed.origin).toBe(new URL(BASE).origin)
+    expect(landed.pathname).toBe('/workspace')
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('the workspace overview reports what the database actually holds', async () => {
+    const org = await prisma.organization.findUnique({
+      where: { id: memberOrgId },
+      include: { subscription: true }
+    })
+    const billed = fromDbPlan(org?.subscription?.plan ?? 'FREE')
+    const { plan } = effectivePlanId(billed, org?.subscription?.status ?? 'ACTIVE')
+    const limits = PLANS[plan].limits
+
+    const [credits, minutes, devices] = await Promise.all([
+      prisma.usagePeriod.findFirst({
+        where: {
+          organizationId: memberOrgId,
+          kind: 'AI_CREDIT',
+          periodStart: windowStart(limits.creditPeriod)
+        }
+      }),
+      prisma.usagePeriod.findFirst({
+        where: {
+          organizationId: memberOrgId,
+          kind: 'TRANSCRIPTION',
+          periodStart: windowStart(limits.minutePeriod)
+        }
+      }),
+      prisma.device.count({ where: { organizationId: memberOrgId, revokedAt: null } })
+    ])
+    const usedCredits = credits?.used ?? 0
+    const usedMinutes = Math.round((minutes?.used ?? 0) / 60)
+
+    const page = await memberPage('/workspace')
+    /*
+     * Scoped to the content column, not the whole page: the sidebar meters
+     * carry the same "AI credits" label, and reading those instead answered
+     * "0 / 15,000" where the stat card says how many are left.
+     */
+    const main = page.locator('aside + div')
+    // Each stat is a label span followed by its value; read the value out of
+    // the labelled card rather than searching the page for a number.
+    const stat = async (label: string): Promise<string[]> =>
+      (await main.getByText(label, { exact: true }).locator('..').locator('span').allTextContents()).map(
+        norm
+      )
+
+    expect((await stat('Current plan'))[1]).toBe(PLANS[plan].name)
+    expect((await stat('Minutes left'))[1]).toBe(String(Math.max(0, limits.cloudMinutes - usedMinutes)))
+    expect((await stat('AI credits'))[1]).toBe(Math.max(0, limits.aiCredits - usedCredits).toLocaleString())
+    // The device figure is the one the gateway refuses on; it has to agree.
+    expect((await stat('Active devices'))[1]).toBe(`${devices} / ${limits.devices}`)
+
+    // The empty state and the device list are mutually exclusive, and the same
+    // count decides which one shows.
+    expect(await count(page.getByText('No devices yet', { exact: false }))).toBe(devices === 0 ? 1 : 0)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('the workspace shell has no marketing chrome and names the account', async () => {
+    const page = await memberPage('/workspace')
+    expect(await count(page.locator('header a[href="/sign-up"]'))).toBe(0)
+    const text = norm(await page.locator('body').innerText())
+    expect(text).not.toContain('Scripture on screen while the sermon is still happening')
+    // A shared desk has to be able to tell whose account it is looking at.
+    expect(text).toContain(MEMBER_EMAIL)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('billing lists every plan with the figures plans.ts defines', async () => {
+    const org = await prisma.organization.findUnique({
+      where: { id: memberOrgId },
+      include: { subscription: true }
+    })
+    const { plan: current } = effectivePlanId(
+      fromDbPlan(org?.subscription?.plan ?? 'FREE'),
+      org?.subscription?.status ?? 'ACTIVE'
+    )
+
+    const page = await memberPage('/workspace/billing')
+    for (const id of PLAN_IDS) {
+      const p = PLANS[id]
+      const label = `${p.name}${id === current ? ' · current' : ''}${p.available ? '' : ' · by arrangement'}`
+      const row = page.getByText(label, { exact: true }).locator('../..')
+      expect(await count(row), label).toBe(1)
+      const text = norm(await row.innerText())
+
+      // The allowance summary and the price are both derived, never typed.
+      expect(text, id).toContain(`${p.limits.devices} device${p.limits.devices === 1 ? '' : 's'}`)
+      expect(text, id).toContain(`${p.limits.aiCredits.toLocaleString()} credits / ${p.limits.creditPeriod}`)
+      expect(text, id).toContain(`${Math.round(p.limits.cloudMinutes / 60)} h`)
+      expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} · $${yearlyMonthly(p)} yearly`)
+    }
+
+    // Exactly one plan can be the current one.
+    expect(await count(page.getByText('· current', { exact: false }))).toBe(1)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('the workspace download page offers the same builds as the public one', async () => {
+    const page = await memberPage('/workspace/download')
+    const text = norm(await page.locator('body').innerText())
+    expect(text).toContain(`Version ${APP_VERSION}`)
+    for (const dl of DOWNLOADS) {
+      expect(text, dl.os).toContain(dl.os)
+      expect(
+        await count(page.locator(`a[href="/api/v1/releases/latest?platform=${dl.os.toLowerCase()}"]`)),
+        dl.os
+      ).toBe(1)
+    }
+    // The other half of connecting a device.
+    expect(await count(page.locator('a[href="/activate"]'))).toBe(1)
+    await page.close()
+  }, SLOW)
+})
+
+describe('device activation, signed in', () => {
+  /** A grant tagged so a parallel suite neither sees nor cleans it up. */
+  const seed = async (suffix: string, expiresAt: Date): Promise<string> => {
+    const userCode = `SP81-${suffix}`
+    await prisma.deviceCode.create({
+      data: {
+        deviceCode: `${TAG}-secret-${suffix}`,
+        userCode,
+        deviceName: 'Spec Booth Mac',
+        installId: `${TAG}-${suffix}`,
+        platform: 'MACOS',
+        appVersion: '2.0.16',
+        expiresAt
+      }
+    })
+    return userCode
+  }
+
+  const inTenMinutes = (): Date => new Date(Date.now() + 10 * 60_000)
+
+  it.skipIf(noSession)('shows what is being approved before asking', async () => {
+    const code = await seed('AAAA', inTenMinutes())
+    const page = await memberPage(`/activate?code=${code}`)
+
+    // The whole point of confirming is knowing what you are letting in.
+    const text = norm(await page.locator('body').innerText())
+    expect(text).toContain('Spec Booth Mac')
+    expect(text).toContain('macos')
+    expect(text).toContain('v2.0.16')
+    expect(text).toContain(MEMBER_EMAIL)
+    expect(await page.getByLabel('Device code').inputValue()).toBe(code)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('approving stamps the grant with this account', async () => {
+    const code = await seed('ABAB', inTenMinutes())
+    const page = await memberPage(`/activate?code=${code}`)
+    const approve = page.getByRole('button', { name: 'Approve' })
+    await hydrated(approve)
+    await approve.click()
+    await page.getByRole('status').filter({ hasText: 'Device connected' }).waitFor({ timeout: 20_000 })
+
+    const grant = await prisma.deviceCode.findUnique({ where: { userCode: code } })
+    expect(grant!.status).toBe('APPROVED')
+    // Without both of these the app's next poll has nothing to exchange.
+    expect(grant!.userId).toBe(memberUserId)
+    expect(grant!.organizationId).toBe(memberOrgId)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('declining is terminal and connects nothing', async () => {
+    const code = await seed('ACAC', inTenMinutes())
+    const page = await memberPage(`/activate?code=${code}`)
+    const decline = page.getByRole('button', { name: 'Decline' })
+    await hydrated(decline)
+    await decline.click()
+    await page.getByRole('status').filter({ hasText: 'Request declined' }).waitFor({ timeout: 20_000 })
+
+    const grant = await prisma.deviceCode.findUnique({ where: { userCode: code } })
+    expect(grant!.status).toBe('DENIED')
+    expect(grant!.userId).toBeNull()
+    expect(grant!.organizationId).toBeNull()
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('an expired code is neither shown nor approvable', async () => {
+    const code = await seed('ADAD', new Date(Date.now() - 60_000))
+    const page = await memberPage(`/activate?code=${code}`)
+    // Nothing left to confirm, so the device card must not appear.
+    expect(norm(await page.locator('body').innerText())).not.toContain('Spec Booth Mac')
+
+    const approve = page.getByRole('button', { name: 'Approve' })
+    await hydrated(approve)
+    await approve.click()
+    await page.getByRole('alert').filter({ hasText: 'expired' }).waitFor({ timeout: 20_000 })
+    const grant = await prisma.deviceCode.findUnique({ where: { userCode: code } })
+    expect(grant!.status).toBe('PENDING')
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(noSession)('an unknown code is refused rather than silently accepted', async () => {
+    const page = await memberPage('/activate')
+    const field = page.getByLabel('Device code')
+    await hydrated(field)
+    await field.fill('ZZZZ-ZZZZ')
+    await page.getByRole('button', { name: 'Approve' }).click()
+    await page.getByRole('alert').filter({ hasText: 'not recognised' }).waitFor({ timeout: 20_000 })
+    await page.close()
+  }, SLOW)
+})
+
+describe('links the pages themselves promise', () => {
+  /**
+   * Whatever a page links to has to resolve.
+   *
+   * The sign-up form used to promise Terms and a Privacy Policy and link to
+   * /docs/terms and /docs/privacy, neither of which exists — /docs is a single
+   * page with no [slug] route. An agreement nobody can read is not one anybody
+   * can give, so the claim was removed rather than pointed somewhere plausible.
+   * This asserts the general rule instead: no internal link on the auth pages
+   * may 404, whether or not the terms come back.
+   */
+  for (const path of ['/sign-in', '/sign-up']) {
+    it.skipIf(!up)(`every internal link on ${path} resolves`, async () => {
+      const html = (await raw(path)).body
+      const hrefs = [...html.matchAll(/href="(\/[a-z0-9/-]*)"/g)]
+        .map((m) => m[1])
+        .filter((h) => !h.startsWith('/_next'))
+
+      for (const href of new Set(hrefs)) {
+        const res = await raw(href)
+        expect(res.status, `${path} links to ${href}, which answered ${res.status}`).not.toBe(404)
+      }
+    }, LONG)
+  }
+})

@@ -268,7 +268,17 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('app:openPath', async (target) => {
-      if (!target) throw new Error('No path was supplied.')
+      /*
+       * Check the path exists first, exactly as showItemInFolder does.
+       *
+       * shell.openPath on a missing Windows path raises a modal the app cannot
+       * dismiss, and the promise never settles — so a recording folder that has
+       * been moved leaves the control spinning and the app unable to close.
+       */
+      if (!target || !existsSync(target)) {
+        ctx.toast('warn', 'That location is no longer on disk.')
+        throw new Error(`Nothing to open at "${target}"`)
+      }
       const failure = await shell.openPath(target)
       if (failure) {
         log.error(`app: openPath failed for ${target}: ${failure}`)

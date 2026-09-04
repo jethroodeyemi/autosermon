@@ -11,6 +11,7 @@
  * counting so a spent allowance still holds. What it will not do is fail
  * closed — if the gateway is unreachable, the operator keeps the plan they had.
  */
+import { randomUUID } from 'node:crypto'
 import { app, shell, safeStorage } from 'electron'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -77,6 +78,8 @@ let refreshTimer: NodeJS.Timeout | null = null
 let signInAbort: AbortController | null = null
 /** Usage accumulated locally since the last successful report. */
 let unreported: { credits: number; minutes: number } = { credits: 0, minutes: 0 }
+/** Identifies the current unsent report, so a retry is recognised as one. */
+let reportId: string | null = null
 
 const stateFile = (): string => join(ctxRef!.paths.root, 'account.json')
 const tokenFile = (): string => join(ctxRef!.paths.root, 'account.token')
@@ -261,12 +264,23 @@ const syncEntitlements = async (): Promise<AccountState> => {
   try {
     // Hand over anything metered locally since the last sync so the gateway's
     // ledger stays in step, then take its numbers as the truth.
-    const body =
-      unreported.credits > 0 || unreported.minutes > 0
-        ? { usedCredits: unreported.credits, usedMinutes: unreported.minutes }
-        : {}
+    const reporting = unreported.credits > 0 || unreported.minutes > 0
+    /*
+     * One id per report, held until the gateway accepts it.
+     *
+     * The gateway used to derive its own idempotency key from the device and
+     * the hour, which made every report after the first in any hour look like
+     * a retry — and this app clears its counter on a 200, so that usage was
+     * lost for good. Only this side knows whether a payload is the same one it
+     * failed to send a moment ago, so this side supplies the key.
+     */
+    if (reporting && !reportId) reportId = randomUUID()
+    const body = reporting
+      ? { usedCredits: unreported.credits, usedMinutes: unreported.minutes, reportId }
+      : {}
     const me = await call<MeResponse>('/api/v1/me', { method: 'POST', body, auth: true })
     unreported = { credits: 0, minutes: 0 }
+    reportId = null
     state = {
       signedIn: true,
       email: me.email ?? state.email,
