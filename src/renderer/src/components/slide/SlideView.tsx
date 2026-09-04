@@ -186,6 +186,13 @@ const TextLayerView: React.FC<{
             `${layer.style.verticalAlign === 'top' ? 'top' : layer.style.verticalAlign === 'bottom' ? 'bottom' : 'center'}`,
           whiteSpace: 'pre-wrap',
           textWrap: 'balance',
+          /*
+           * A word with no break opportunity has to break anyway.
+           * Without this, one long word — a compound name, a URL — simply ran
+           * off the side of the audience display, because the fit shrinks text
+           * but cannot invent a place to wrap it.
+           */
+          overflowWrap: 'anywhere',
           width: '100%'
         }}
       >
