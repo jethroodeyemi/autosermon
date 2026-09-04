@@ -431,6 +431,25 @@ export const createDetector = (
     return out
   }
 
+  /**
+   * Anything that reads as a scripture reference.
+   *
+   * Two forms. Written — "Romans 8:28", "1 Cor 13:4-7". And spoken, which the
+   * transcriber gives us verbatim — "chapter eight verse twenty eight" — taken
+   * as a whole run of number words rather than one, because stripping only
+   * "twenty" leaves "eight" behind and that is the token that did the damage.
+   */
+  const CITATIONS: readonly RegExp[] = [
+    /\b(?:[1-3]\s*)?[A-Za-z]+\.?\s+\d+\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?/gi,
+    /\b(?:chapter|verse|verses)(?:\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|and))+/gi
+  ]
+
+  /** The same text with every reference taken out. */
+  const withoutCitations = (text: string): string =>
+    CITATIONS.reduce((acc, re) => acc.replace(re, ' '), text)
+      .replace(/\s+/g, ' ')
+      .trim()
+
   /** Tier 2 — paraphrase matching over a rolling window of recent lines. */
   const tier2 = async (lines: string[], sourceText: string): Promise<Detection[]> => {
     const settings = ctx.settings().bible
@@ -438,7 +457,15 @@ export const createDetector = (
     const bible = ctx.services.bible
     if (!para.enabled || !bible?.semantic) return []
 
-    const words = lines.join(' ').split(/\s+/).filter(Boolean)
+    /*
+     * Take the citations out before matching on wording.
+     *
+     * Tier 1 has already handled any reference in this text. Leaving it in
+     * hands the matcher a chapter and verse number to match on, and "Romans
+     * 8:28" duly raised Nehemiah 7:27 and Ezra 2:41 alongside the right verse
+     * — wrong scripture on the screen next to the one the preacher named.
+     */
+    const words = withoutCitations(lines.join(' ')).split(/\s+/).filter(Boolean)
     const chunks = chunkWords(words, para.minChunkWords, para.maxChunkWords)
     if (!chunks.length) return []
 

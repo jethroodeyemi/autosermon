@@ -1106,7 +1106,7 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   const key = await resolveApiKey(ctx, PROVIDER_SECRET[provider] ?? 'cloud')
   if (!key) {
     throw new DriverStartError(
-      `No API key for ${PROVIDER_LABEL[provider] ?? provider}. Add one in Settings → Transcription, or switch to Browser mode.`,
+      `No API key for ${PROVIDER_LABEL[provider] ?? provider}. Add one in Settings → Transcription, or switch to a Local model.`,
       true
     )
   }
@@ -1126,14 +1126,14 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   const file = modelPath(ctx, def)
   if (!sizeLooksComplete(await fileSize(file), def.size)) {
     throw new DriverStartError(
-      `The local speech model "${def.name}" is not installed. Open Settings → Transcription to install a model, or switch to Browser or Cloud mode.`,
+      `The local speech model "${def.name}" is not installed. Open Settings → Transcription to install a model, or switch to Cloud.`,
       true
     )
   }
   const binary = await findLocalBinary(ctx)
   if (!binary) {
     throw new DriverStartError(
-      'The local speech engine is missing from this installation. Install it from Settings → Transcription, or switch to Browser or Cloud mode.',
+      'The local speech engine is missing from this installation. Install it from Settings → Transcription, or switch to Cloud.',
       true
     )
   }

@@ -120,6 +120,15 @@ test.describe('pipeline overhead', () => {
   })
 
   test('a line with no reference produces no detection and costs nothing', async () => {
+    /*
+     * Tier 1 only. This measures the hot path — the cost of a line the
+     * reference parser rejects — and tier 2 is deliberately asynchronous, so
+     * its matches land later and against a rolling window of earlier lines.
+     * Counting them here made the test a hostage to whichever verses a loose
+     * threshold happened to like.
+     */
+    await invoke(h.page, 'settings:patch', { bible: { paraphrase: { enabled: false } } })
+    await h.page.waitForTimeout(300)
     const before = (await storeState<Detection[]>(h.page, 'detections')).length
     const t0 = Date.now()
     await speak('and that is why the early church gathered together each week')
@@ -128,6 +137,7 @@ test.describe('pipeline overhead', () => {
     await h.page.waitForTimeout(400)
     expect((await storeState<Detection[]>(h.page, 'detections')).length).toBe(before)
     expect(elapsed, `a non-matching line took ${elapsed}ms`).toBeLessThan(200)
+    await invoke(h.page, 'settings:patch', { bible: { paraphrase: { enabled: true } } })
   })
 
   test('continuous speech does not queue up behind detection', async () => {

@@ -229,7 +229,7 @@ export interface ApiSchema {
   /* ----- transcription ----- */
   'transcribe:start': (mode?: TranscriptionMode) => Promise<void>
   'transcribe:stop': () => Promise<void>
-  /** Browser mode: renderer captures audio and pushes PCM/text upstream. */
+  /** Text or PCM pushed up from the renderer, for drivers that capture there. */
   'transcribe:pushAudio': (chunk: ArrayBuffer, final: boolean) => Promise<void>
   'transcribe:pushText': (text: string, final: boolean) => Promise<void>
   'transcribe:newSession': () => Promise<TranscriptSession>
