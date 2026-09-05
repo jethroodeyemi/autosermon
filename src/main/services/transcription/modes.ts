@@ -138,7 +138,7 @@ export const isRepetitionLoop = (text: string): boolean => {
 
 /* ---------------------------------------------------------------- secrets */
 
-export type SecretProvider = 'deepgram' | 'assemblyai' | 'openai' | 'groq' | 'cloud'
+export type SecretProvider = 'deepgram' | 'assemblyai' | 'openai' | 'groq' | 'cloud' | 'gemini'
 
 interface SecretsLike {
   get?: (provider: string) => string | null | undefined | Promise<string | null | undefined>
@@ -149,7 +149,8 @@ const ENV_KEYS: Record<SecretProvider, string> = {
   assemblyai: 'ASSEMBLYAI_API_KEY',
   openai: 'OPENAI_API_KEY',
   groq: 'GROQ_API_KEY',
-  cloud: 'AUTOSERMON_API_KEY'
+  cloud: 'AUTOSERMON_API_KEY',
+  gemini: 'GEMINI_API_KEY'
 }
 
 /**
@@ -565,7 +566,15 @@ interface WhisperEndpoint {
  * `/v1/audio/transcriptions` endpoint. Windows are cut on a quiet frame so words
  * are not sliced, and requests are serialised so lines stay in spoken order.
  */
-class WhisperHttpDriver implements TranscriptionDriver {
+/**
+ * A cloud transcriber that takes whole windows of audio over HTTP.
+ *
+ * Every hosted recogniser here is request/response rather than streaming, so
+ * they all need the same thing: buffer to a natural pause, post the window,
+ * emit what came back, and drop audio rather than fall behind the room. Only
+ * the request differs, which is what subclasses supply.
+ */
+abstract class BatchHttpDriver implements TranscriptionDriver {
   readonly mode: TranscriptionMode = 'cloud'
   readonly wantsAudio = true
 
@@ -579,10 +588,10 @@ class WhisperHttpDriver implements TranscriptionDriver {
   private readonly minBytes = TARGET_RATE * 2 * 4 // ~4 s
   private readonly maxBytes = TARGET_RATE * 2 * 9 // hard cut
 
-  constructor(
-    private readonly host: DriverHost,
-    private readonly endpoint: WhisperEndpoint
-  ) {}
+  constructor(protected readonly host: DriverHost) {}
+
+  /** One window, as a WAV. Returns the words, or throws with a reason. */
+  protected abstract send(wav: Buffer): Promise<string>
 
   async start(): Promise<void> {
     this.running = true
@@ -653,7 +662,25 @@ class WhisperHttpDriver implements TranscriptionDriver {
 
   private async transcribe(pcm: Buffer): Promise<void> {
     if (pcm16Rms(pcm) < 0.008) return // silence — do not spend a request on it
-    const wav = wavFromPcm16(pcm)
+    try {
+      const text = (await this.send(wavFromPcm16(pcm))).trim()
+      if (text) this.host.emitLine(text, true)
+    } catch (err) {
+      this.host.setState('listening', err instanceof Error ? err.message : String(err))
+    }
+  }
+}
+
+/** OpenAI-shaped `/audio/transcriptions`: OpenAI, Groq and AutoSermon Cloud. */
+class WhisperHttpDriver extends BatchHttpDriver {
+  constructor(
+    host: DriverHost,
+    private readonly endpoint: WhisperEndpoint
+  ) {
+    super(host)
+  }
+
+  protected async send(wav: Buffer): Promise<string> {
     // Copy into a plain Uint8Array: a Buffer may sit on a SharedArrayBuffer,
     // which Blob does not accept.
     const bytes = new Uint8Array(wav.byteLength)
@@ -665,24 +692,142 @@ class WhisperHttpDriver implements TranscriptionDriver {
     form.append('temperature', '0')
     const lang = this.host.ctx.settings().transcription.language
     if (lang) form.append('language', lang)
-    try {
-      const res = await fetch(this.endpoint.url, {
-        method: 'POST',
-        headers: { Authorization: this.endpoint.auth },
-        body: form
-      })
-      if (!res.ok) {
-        const detail = (await res.text()).slice(0, 200)
-        this.host.setState('listening', `Transcription request failed (${res.status}): ${detail}`)
-        return
-      }
-      const body = parseJson(await res.text())
-      const text = body ? readString(body, 'text').trim() : ''
-      if (text) this.host.emitLine(text, true)
-    } catch (err) {
-      this.host.setState('listening', err instanceof Error ? err.message : String(err))
+    const res = await fetch(this.endpoint.url, {
+      method: 'POST',
+      headers: { Authorization: this.endpoint.auth },
+      body: form
+    })
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 200)
+      throw new Error(`Transcription request failed (${res.status}): ${detail}`)
     }
+    const body = parseJson(await res.text())
+    return body ? readString(body, 'text') : ''
   }
+}
+
+/* ---------------------------------------------------------- gemini driver */
+
+/** Gemini models that accept audio and are quick enough to run live. */
+const GEMINI_STT_MODEL = 'gemini-2.5-flash'
+
+/**
+ * Google Gemini, which transcribes through its ordinary generateContent call.
+ *
+ * There is no `/audio/transcriptions` here — the audio goes in as an inline
+ * part alongside a prompt, and the transcript comes back as the reply. That
+ * is the whole reason Gemini was missing from this list: the other hosted
+ * recognisers are either OpenAI-shaped multipart or a streaming socket, and
+ * this is neither.
+ *
+ * Being a general model rather than a recogniser, it will happily answer
+ * *about* the audio if it is not told firmly enough not to, so the prompt is
+ * explicit and anything that comes back looking like commentary is dropped.
+ */
+class GeminiDriver extends BatchHttpDriver {
+  constructor(
+    host: DriverHost,
+    private readonly key: string,
+    private readonly baseUrl: string,
+    private readonly model: string
+  ) {
+    super(host)
+  }
+
+  private prompt(): string {
+    const lang = this.host.ctx.settings().transcription.language
+    return [
+      'Transcribe the speech in this audio exactly as spoken.',
+      lang ? `The speaker is using ${lang}.` : '',
+      'Reply with the transcript and nothing else: no preamble, no speaker labels,',
+      'no timestamps, no quotation marks, no notes about audio quality.',
+      'If there is no intelligible speech, reply with an empty message.'
+    ]
+      .filter(Boolean)
+      .join(' ')
+  }
+
+  protected async send(wav: Buffer): Promise<string> {
+    const url = `${this.baseUrl}/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.key)}`
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: this.prompt() },
+              { inlineData: { mimeType: 'audio/wav', data: wav.toString('base64') } }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0,
+          /*
+           * 2.5 is a thinking model and reasoning tokens come out of the same
+           * budget as the reply, so a transcript can be truncated to nothing
+           * by deliberation nobody asked for. Transcribing needs none, and
+           * turning it off takes a second or more off every window.
+           */
+          thinkingConfig: { thinkingBudget: 0 }
+        }
+      })
+    })
+    if (!res.ok) {
+      const detail = (await res.text()).slice(0, 200)
+      throw new Error(`Gemini transcription failed (${res.status}): ${detail}`)
+    }
+    const body = parseJson(await res.text())
+    if (!body) return ''
+    const bag = (value: unknown): Record<string, unknown> | null =>
+      typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null
+    const candidates = Array.isArray(body.candidates) ? body.candidates : []
+    const content = bag(bag(candidates[0])?.content)
+    const parts = content && Array.isArray(content.parts) ? content.parts : []
+    const text = parts
+      .map((part) => {
+        const record = bag(part)
+        return record && typeof record.text === 'string' ? record.text : ''
+      })
+      .join(' ')
+    return geminiTranscript(text)
+  }
+}
+
+/**
+ * What the model said, reduced to what the preacher said.
+ *
+ * A recogniser returns speech or nothing; a chat model can also return an
+ * apology, a description of the recording, or the transcript wrapped in
+ * quotes. None of that belongs in a sermon transcript, and "There is no
+ * speech in this audio." reaching the verse detector is worse than silence.
+ */
+export const geminiTranscript = (raw: string): string => {
+  let text = raw.replace(/\s+/g, ' ').trim()
+  // Fenced or quoted replies.
+  text = text.replace(/^```[a-z]*\s*/i, '').replace(/```$/, '').trim()
+  if (text.length > 1 && /^["'\u201c\u2018]/.test(text) && /["'\u201d\u2019]$/.test(text)) {
+    text = text.slice(1, -1).trim()
+  }
+  if (!text) return ''
+  const lower = text.toLowerCase()
+  const commentary = [
+    'no speech',
+    'no intelligible',
+    'no audible',
+    'there is no',
+    "i can't",
+    'i cannot',
+    "i'm unable",
+    'unable to',
+    'the audio',
+    'this audio',
+    'the recording',
+    'sorry'
+  ]
+  if (commentary.some((phrase) => lower.startsWith(phrase))) return ''
+  return text
 }
 
 /* ---------------------------------------------------------- remote driver */
@@ -1660,7 +1805,8 @@ const PROVIDER_SECRET: Record<string, SecretProvider> = {
   deepgram: 'deepgram',
   openai: 'openai',
   groq: 'groq',
-  assemblyai: 'assemblyai'
+  assemblyai: 'assemblyai',
+  gemini: 'gemini'
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -1668,7 +1814,8 @@ const PROVIDER_LABEL: Record<string, string> = {
   deepgram: 'Deepgram',
   openai: 'OpenAI Whisper',
   groq: 'Groq Whisper',
-  assemblyai: 'AssemblyAI'
+  assemblyai: 'AssemblyAI',
+  gemini: 'Google Gemini'
 }
 
 const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver> => {
@@ -1700,6 +1847,15 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   }
   if (provider === 'deepgram') return new DeepgramDriver(host, key)
   if (provider === 'assemblyai') return new AssemblyAiDriver(host, key)
+  if (provider === 'gemini') {
+    const cfg = ctx.settings().ai.providers.gemini
+    return new GeminiDriver(
+      host,
+      key,
+      (cfg?.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, ''),
+      GEMINI_STT_MODEL
+    )
+  }
   const baseUrl =
     provider === 'openai' || provider === 'groq'
       ? ctx.settings().ai.providers[provider]?.baseUrl

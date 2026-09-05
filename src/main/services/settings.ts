@@ -378,7 +378,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
-    values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']
+    values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },

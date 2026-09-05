@@ -34,21 +34,28 @@ import c from '../settings.module.css'
 
 const TABS = ['Transcription', 'Microphone', 'Advanced']
 
-type CloudProvider = 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai'
+/*
+ * Taken from the setting rather than restated here: this list was a second
+ * copy of the service's own union, and a provider added to one and not the
+ * other is a provider the page cannot offer.
+ */
+type CloudProvider = Settings['transcription']['cloudProvider']
 
 const CLOUD_PROVIDERS: Array<{ value: CloudProvider; label: string }> = [
   { value: 'autosermon', label: 'AutoSermon Cloud' },
   { value: 'deepgram', label: 'Deepgram' },
   { value: 'openai', label: 'OpenAI' },
   { value: 'groq', label: 'Groq' },
-  { value: 'assemblyai', label: 'AssemblyAI' }
+  { value: 'assemblyai', label: 'AssemblyAI' },
+  { value: 'gemini', label: 'Google Gemini' }
 ]
 
 /** Which encrypted key slot a cloud transcriber shares. */
 const KEY_SLOT: Partial<Record<CloudProvider, AiProviderId>> = {
   autosermon: 'cloud',
   openai: 'openai',
-  groq: 'groq'
+  groq: 'groq',
+  gemini: 'gemini'
 }
 
 const LANGUAGES: Array<{ value: string; label: string }> = [

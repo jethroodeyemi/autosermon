@@ -766,7 +766,7 @@ export interface Settings {
   }
   transcription: {
     mode: TranscriptionMode
-    cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai'
+    cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai' | 'gemini'
     localModel: string
     /**
      * Path to a whisper.cpp executable for Local mode.
