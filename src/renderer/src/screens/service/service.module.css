@@ -1257,3 +1257,33 @@
 .dockThumb {
   position: relative;
 }
+
+/*
+ * The stock shelf is a different kind of thing from the ones beside it.
+ *
+ * Those hold the church's own files; this one searches somebody else's
+ * library over the network and owns nothing until the operator saves it. The
+ * dashed edge and the rule after it say so without a word of explanation.
+ */
+.shelfStock {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--accent);
+}
+.shelfStock:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.shelfStock.shelfOn {
+  border-style: solid;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--fg);
+}
+.shelfDivide {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  margin: 0 2px;
+  background: var(--border);
+}

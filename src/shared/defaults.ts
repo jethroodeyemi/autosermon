@@ -408,7 +408,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     api: { enabled: false, token: '' }
   },
   features: { slides: true, timer: true, bible: true, recorder: true },
-  midi: { deviceId: '', channel: 1, note: 60, velocity: 127 },
+  midi: { deviceId: '', channel: 1, note: 60, velocity: 127, inputId: '', bindings: [] },
   hotkeys: DEFAULT_HOTKEYS,
   ai: {
     defaultProvider: 'cloud',

@@ -349,9 +349,10 @@ const emptyServer: ServerStatus = {
   url: null,
   displayUrl: null,
   remoteUrl: null,
-    mediaUrl: null,
+  mediaUrl: null,
   apiUrl: null,
-  addresses: []
+  addresses: [],
+  sync: { mode: 'off', peers: [] }
 }
 
 export const useStore = create<Store>()(

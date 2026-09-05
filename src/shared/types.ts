@@ -650,6 +650,31 @@ export interface TextTemplate {
   updatedAt: number
 }
 
+/** Something a MIDI message can do. */
+export type MidiAction =
+  | 'nextSlide'
+  | 'prevSlide'
+  | 'clearOutput'
+  | 'clearSlideLayer'
+  | 'clearMediaLayer'
+  | 'blackout'
+  | 'timerStart'
+  | 'timerPause'
+  | 'timerReset'
+  | 'stageGoNext'
+  | 'toggleTranscription'
+
+export interface MidiBinding {
+  id: Id
+  /** A note-on, or a control change. */
+  kind: 'note' | 'cc'
+  /** 1-16, or 0 for "any channel". */
+  channel: number
+  /** Note number or controller number, 0-127. */
+  number: number
+  action: MidiAction
+}
+
 /* ---------------------------------------------------------------- AI */
 
 export type AiProviderId = 'cloud' | 'openai' | 'anthropic' | 'gemini' | 'groq' | 'ollama'
@@ -855,7 +880,23 @@ export interface Settings {
     api: { enabled: boolean; token: string }
   }
   features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean }
-  midi: { deviceId: string; channel: number; note: number; velocity: number }
+  midi: {
+    /** The output the test note goes to. */
+    deviceId: string
+    channel: number
+    note: number
+    velocity: number
+    /** The input listened to for bindings; empty means every input. */
+    inputId: string
+    /**
+     * What a note or controller does when it arrives.
+     *
+     * The page has always said it maps MIDI to AutoSermon's actions; this is
+     * the mapping. A lighting desk or a foot pedal sends a note, and the
+     * service acts on it exactly as if the operator had pressed the key.
+     */
+    bindings: MidiBinding[]
+  }
   hotkeys: Record<string, { key: string; enabled: boolean }>
   ai: {
     defaultProvider: AiProviderId

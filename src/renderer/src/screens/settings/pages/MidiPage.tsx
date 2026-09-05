@@ -1,13 +1,20 @@
 /**
  * MIDI.
  *
- * Web MIDI lives in the renderer, so the device list and the test note are real
- * here. When the runtime has no Web MIDI the page says so and falls back to the
- * main-process test rather than showing a device that does not exist.
+ * Two directions, and they are separate things. Out: a test note, so an
+ * operator can prove the cable and the port before a service. In: a mapping
+ * from notes and controllers to the actions AutoSermon already has, so a
+ * lighting desk, a foot pedal or a stage remote can advance a slide or clear
+ * the output without anyone touching the keyboard.
+ *
+ * Web MIDI lives in the renderer, so both are real here and nowhere else.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import type { MidiAction, MidiBinding } from '@shared/types'
 import { useStore } from '@/store'
-import { Button, Card, useToast } from '@/components/ui'
+import { Button, Card, Row, Select, useToast } from '@/components/ui'
+import { newId } from '@/lib/id'
+import { setMidiLearning } from '@/hooks/useMidi'
 import {
   ActionRow,
   NoteRow,
@@ -18,6 +25,7 @@ import {
   Stack,
   useSettings
 } from '../SettingsScreen'
+import c from '../settings.module.css'
 
 interface MidiOutputLike {
   id: string
@@ -25,8 +33,15 @@ interface MidiOutputLike {
   send: (data: number[], timestamp?: number) => void
 }
 
+interface MidiInputLike {
+  id: string
+  name: string | null
+  onmidimessage: ((event: { data: Uint8Array }) => void) | null
+}
+
 interface MidiAccessLike {
   outputs: { values: () => IterableIterator<MidiOutputLike> }
+  inputs: { values: () => IterableIterator<MidiInputLike> }
   onstatechange: ((event: unknown) => void) | null
 }
 
@@ -39,6 +54,25 @@ const midiRequest = (): MidiRequest | null => {
 
 type Support = 'checking' | 'ready' | 'denied' | 'unsupported'
 
+/** Every action a message can fire, in the order an operator would want them. */
+const ACTIONS: Array<{ value: MidiAction; label: string }> = [
+  { value: 'nextSlide', label: 'Next slide' },
+  { value: 'prevSlide', label: 'Previous slide' },
+  { value: 'clearOutput', label: 'Clear output' },
+  { value: 'clearSlideLayer', label: 'Clear slide layer' },
+  { value: 'clearMediaLayer', label: 'Clear media layer' },
+  { value: 'blackout', label: 'Blackout on / off' },
+  { value: 'timerStart', label: 'Start timer' },
+  { value: 'timerPause', label: 'Pause timer' },
+  { value: 'timerReset', label: 'Reset timer' },
+  { value: 'stageGoNext', label: 'Stage go next' },
+  { value: 'toggleTranscription', label: 'Start / stop transcription' }
+]
+
+/** "Ch 3 - Note 60", or "Ch any - CC 20". */
+const describe = (b: MidiBinding): string =>
+  `Ch ${b.channel === 0 ? 'any' : b.channel} · ${b.kind === 'note' ? 'Note' : 'CC'} ${b.number}`
+
 export const MidiPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -46,8 +80,13 @@ export const MidiPage: React.FC = () => {
 
   const [support, setSupport] = useState<Support>('checking')
   const [outputs, setOutputs] = useState<Array<{ id: string; label: string }>>([])
+  const [inputs, setInputs] = useState<Array<{ id: string; label: string }>>([])
   const [error, setError] = useState<string | null>(null)
+  /** The binding waiting for a message, if any. */
+  const [learn, setLearn] = useState<string | null>(null)
   const accessRef = useRef<MidiAccessLike | null>(null)
+
+  const bindings = settings?.midi.bindings ?? []
 
   const connect = useCallback(async () => {
     const request = midiRequest()
@@ -62,14 +101,17 @@ export const MidiPage: React.FC = () => {
        */
       setSupport('unsupported')
       setOutputs([])
+      setInputs([])
       return
     }
     setSupport('checking')
     try {
       const access = await request()
       accessRef.current = access
-      const read = (): void =>
+      const read = (): void => {
         setOutputs(Array.from(access.outputs.values()).map((o) => ({ id: o.id, label: o.name ?? o.id })))
+        setInputs(Array.from(access.inputs.values()).map((i) => ({ id: i.id, label: i.name ?? i.id })))
+      }
       read()
       access.onstatechange = read
       setSupport('ready')
@@ -87,11 +129,55 @@ export const MidiPage: React.FC = () => {
     }
   }, [connect])
 
+  /*
+   * Learning: the next note or controller becomes this binding's trigger.
+   *
+   * Typing a note number in would work, but nobody knows what number a pedal
+   * sends. Pressing the thing is the only way most operators will ever set one
+   * of these up.
+   */
+  useEffect(() => {
+    const access = accessRef.current
+    if (!learn || !access) return
+    // Existing bindings must not fire while a pad is pressed to teach it, or
+    // learning a control would also run whatever it was last bound to.
+    setMidiLearning(true)
+    const onMessage = (event: { data: Uint8Array }): void => {
+      const [status, a, b] = event.data
+      if (status === undefined || a === undefined) return
+      const type = status & 0xf0
+      const isNote = type === 0x90 && (b ?? 0) > 0
+      const isCc = type === 0xb0 && (b ?? 0) > 0
+      if (!isNote && !isCc) return
+      const next = bindings.map((binding) =>
+        binding.id === learn
+          ? {
+              ...binding,
+              kind: isNote ? ('note' as const) : ('cc' as const),
+              channel: (status & 0x0f) + 1,
+              number: a
+            }
+          : binding
+      )
+      setLearn(null)
+      void patchSettings({ midi: { bindings: next } })
+    }
+    for (const input of access.inputs.values()) input.onmidimessage = onMessage
+    return () => {
+      setMidiLearning(false)
+      const current = accessRef.current
+      if (!current) return
+      for (const input of current.inputs.values()) input.onmidimessage = null
+    }
+  }, [learn, bindings, patchSettings])
+
   if (!settings) return <PageBusy />
   const midi = settings.midi
 
   const deviceOptions = outputs.map((o) => ({ value: o.id, label: o.label }))
   const value = deviceOptions.some((o) => o.value === midi.deviceId) ? midi.deviceId : deviceOptions[0]?.value ?? ''
+
+  const write = (next: MidiBinding[]): void => void patchSettings({ midi: { bindings: next } })
 
   const sendTest = async (): Promise<void> => {
     const access = accessRef.current
@@ -135,11 +221,14 @@ export const MidiPage: React.FC = () => {
         }
       />
       <Stack>
-        <Card title="MIDI device">
+        <Card
+          title="Actions from MIDI"
+          desc="A note or controller runs the action, exactly as if its key had been pressed."
+        >
           {support === 'unsupported' ? (
             <NoteRow tone="warn">
-              Web MIDI is not available in this runtime, so AutoSermon cannot list or open a MIDI port here. Test notes
-              are handed to the main process instead.
+              Web MIDI is not available in this runtime, so AutoSermon cannot open a MIDI port here. Nothing on this
+              page will work until it is.
             </NoteRow>
           ) : null}
           {support === 'denied' ? (
@@ -147,6 +236,83 @@ export const MidiPage: React.FC = () => {
               MIDI access was refused. {error}
             </NoteRow>
           ) : null}
+          <SelectRow
+            label="Listen to"
+            desc={
+              inputs.length === 0
+                ? 'No MIDI inputs are connected.'
+                : `${inputs.length} input${inputs.length === 1 ? '' : 's'} available`
+            }
+            value={inputs.some((i) => i.id === midi.inputId) ? midi.inputId : ''}
+            options={[{ value: '', label: 'Every input' }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
+            onChange={(inputId) => void patchSettings({ midi: { inputId } })}
+          />
+
+          {bindings.length === 0 ? (
+            <NoteRow>Nothing is mapped. Add a mapping, then press the pad or pedal that should run it.</NoteRow>
+          ) : (
+            bindings.map((binding) => (
+              <Row
+                key={binding.id}
+                label={
+                  <Select
+                    value={binding.action}
+                    options={ACTIONS}
+                    title="What this message does"
+                    onChange={(e) =>
+                      write(
+                        bindings.map((b) => (b.id === binding.id ? { ...b, action: e.target.value as MidiAction } : b))
+                      )
+                    }
+                    style={{ maxWidth: 240 }}
+                  />
+                }
+              >
+                <span className={c.controls}>
+                  <Button
+                    variant={learn === binding.id ? 'primary' : 'default'}
+                    onClick={() => setLearn(learn === binding.id ? null : binding.id)}
+                    title={learn === binding.id ? 'Stop listening' : 'Press a pad, key or pedal to bind it'}
+                  >
+                    {learn === binding.id ? 'Press a control…' : describe(binding)}
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => write(bindings.filter((b) => b.id !== binding.id))}
+                    title="Remove this mapping"
+                  >
+                    Remove
+                  </Button>
+                </span>
+              </Row>
+            ))
+          )}
+
+          <ActionRow
+            label="Add a mapping"
+            desc="Pick the action, then press the control that should run it."
+            button="Add mapping"
+            title="Add a MIDI mapping"
+            onClick={() => {
+              const binding: MidiBinding = {
+                id: newId(),
+                kind: 'note',
+                /*
+                 * Any channel until a control is learned: one controller on an
+                 * unknown channel is the common case, and narrowing it is the
+                 * rare one. Learning replaces this with the channel it heard.
+                 */
+                channel: 0,
+                number: 60,
+                action: 'nextSlide'
+              }
+              write([...bindings, binding])
+              setLearn(binding.id)
+            }}
+          />
+        </Card>
+
+        <Card title="MIDI device">
           {deviceOptions.length === 0 ? (
             <NoteRow>
               No MIDI outputs are connected. Plug in an interface or start a virtual port, then refresh.
@@ -162,7 +328,7 @@ export const MidiPage: React.FC = () => {
           )}
         </Card>
 
-        {/* There are no automations. These three are the note the button below sends. */}
+        {/* Outbound. These three are the note the button below sends. */}
         <Card title="Test note" desc="The channel, note and velocity the test below sends.">
           <NumberRow
             label="Channel (1–16)"

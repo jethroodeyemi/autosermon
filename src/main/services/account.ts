@@ -32,6 +32,7 @@ import type { ServiceContext, ServiceModule } from '../context'
 import { ClerkError, ClerkSession, type SignInStep } from './clerk'
 import type { FormStep } from '../../shared/ipc'
 import { log } from '../log'
+import { appVersion } from '../version'
 
 /** Where the gateway lives. Overridable so a dev build can point at localhost. */
 const GATEWAY =
@@ -446,7 +447,7 @@ const adopt = async (ctx: ServiceContext, sessionToken: string): Promise<void> =
       installId: settings.deviceId,
       deviceName: settings.deviceName,
       platform: process.platform === 'darwin' ? 'MACOS' : process.platform === 'linux' ? 'LINUX' : 'WINDOWS',
-      appVersion: app.getVersion()
+      appVersion: appVersion()
     }
   })
   await saveToken(res.refreshToken)

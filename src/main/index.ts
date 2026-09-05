@@ -36,6 +36,7 @@ import transcriptionModule from './services/transcription'
 import recorderModule from './services/recorder'
 import serverModule from './services/server'
 import systemModule from './services/system'
+import { appVersion } from './version'
 
 const APP_USER_MODEL_ID = 'com.autosermon.app'
 /** A hung service must never keep the app on screen after a quit request. */
@@ -91,7 +92,7 @@ async function start(): Promise<void> {
   const paths = resolvePaths()
   await initLog(paths.logs)
   log.info(
-    `AutoSermon ${app.getVersion()} starting — ${process.platform}/${process.arch}, ` +
+    `AutoSermon ${appVersion()} starting — ${process.platform}/${process.arch}, ` +
       `electron ${process.versions.electron}, node ${process.versions.node}`
   )
   log.info(`data root: ${paths.root}`)

@@ -107,7 +107,7 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
    * mapping exists anywhere: MIDI input is never even requested — only
    * outputs are read — and nothing sends MIDI on a timer event.
    */
-  { id: 'midi', label: 'MIDI', sub: 'Send MIDI notes to a connected device.' },
+  { id: 'midi', label: 'MIDI', sub: 'Run AutoSermon actions from a MIDI controller, and send a test note.' },
   { id: 'hotkeys', label: 'Hotkeys', sub: 'Review and customize keyboard shortcuts.' },
   { id: 'version', label: 'Version', sub: 'Check updates, diagnostics, and developer tools.' }
 ]

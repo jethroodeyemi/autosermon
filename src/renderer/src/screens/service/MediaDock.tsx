@@ -19,6 +19,7 @@ import {
   Button,
   ConfirmDialog,
   FolderIcon,
+  GlobeIcon,
   PromptDialog,
   cx,
   useMenu,
@@ -384,6 +385,21 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           between that and a row that simply does not fit.
         */}
         <div className={s.dockShelves} data-hscroll onDragLeave={clearHover}>
+          {/*
+            Stock comes first: it is what a church has before it has anything
+            of its own, so it is the shelf they need on their first Sunday.
+          */}
+          <button
+            type="button"
+            className={cx(s.shelf, s.shelfStock, stockOpen && s.shelfOn)}
+            title="Free media to use before you have built a library of your own"
+            onClick={() => setStockOpen(true)}
+          >
+            <GlobeIcon size={10} />
+            Stock
+          </button>
+          {/* The shelves after this one hold the church's own files. */}
+          <span className={s.shelfDivide} aria-hidden />
           <button
             type="button"
             className={cx(s.shelf, !stockOpen && shelf === null && s.shelfOn)}
@@ -397,14 +413,6 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           >
             All media
             <span className={s.shelfCount}>{countIn(null)}</span>
-          </button>
-          <button
-            type="button"
-            className={cx(s.shelf, stockOpen && s.shelfOn)}
-            title="Free media to use before you have built a library of your own"
-            onClick={() => setStockOpen(true)}
-          >
-            Stock
           </button>
           {folders.map((f) => (
             <button

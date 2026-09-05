@@ -35,31 +35,59 @@ const fill = (template: string, vars: Record<string, string>): string => {
 
 const SHELL_CSS = String.raw`
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
-:root{color-scheme:dark;--bg:#08090c;--card:#12141a;--line:#242833;--fg:#e9ecf2;--mut:#8c93a4;--acc:#f0a24b;--ok:#22c55e;--dan:#ef4444}
+:root{color-scheme:dark;
+  --bg:#050505;--surface:#0a0a0a;--line:#262626;--line-soft:#1f1f1f;--line-hi:#3a3a3a;
+  --fg:#ededed;--fg2:#a1a1a1;--fg3:#666;--ok:#46a758;--dan:#e5484d;
+  --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 html,body{min-height:100%;background:var(--bg);color:var(--fg);
-  font:400 16px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  font:400 13px/1.45 Geist,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
   -webkit-font-smoothing:antialiased;-webkit-text-size-adjust:100%}
-body{padding:max(18px,env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom))}
-.wrap{max-width:680px;margin:0 auto}
-h1{font-size:22px;font-weight:650;letter-spacing:-.01em}
-h2{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);margin:26px 0 10px}
-p{color:var(--mut);font-size:14px}
-a{color:inherit;text-decoration:none}
-.brand{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.dot{width:11px;height:11px;border-radius:50%;background:var(--acc);box-shadow:0 0 14px rgba(240,162,75,.65);flex:none}
-.card{display:block;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:15px 16px;margin-bottom:10px}
-.card .t{font-weight:600;font-size:16px}
-.card .s{color:var(--mut);font-size:13px;margin-top:3px}
-.row{display:flex;gap:10px;flex-wrap:wrap}
-.pill{border:1px solid var(--line);border-radius:999px;padding:5px 11px;font-size:12.5px;color:var(--mut);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
-button,.btn{-webkit-appearance:none;appearance:none;border:1px solid var(--line);background:#191c24;color:var(--fg);
-  border-radius:12px;padding:14px 16px;font:600 15px/1 inherit;cursor:pointer;touch-action:manipulation;user-select:none}
-button:active,.btn:active{transform:translateY(1px);background:#222633}
+body{min-height:100dvh;display:flex;flex-direction:column;
+  padding:max(28px,env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom))}
+.wrap{flex:1;width:100%;max-width:460px;margin:0 auto;display:flex;flex-direction:column;gap:24px}
+a{color:var(--fg);text-decoration:none}
+a:hover{color:#fff}
+input,select,button{font-family:inherit}
+input::placeholder{color:var(--fg3)}
+.head{display:flex;flex-direction:column;gap:6px}
+.brand{display:flex;align-items:center;gap:8px}
+.mark{width:18px;height:18px;flex:none;border-radius:4px;background:var(--fg);display:grid;place-items:center}
+.mark i{display:block;width:6px;height:6px;border-radius:50%;background:#000}
+.brand b{font-weight:600;font-size:16px}
+.status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2)}
+.status .em{color:var(--fg)}
+.dot{display:block;width:6px;height:6px;border-radius:50%;background:var(--ok);flex:none}
+.dot.idle{background:var(--line-hi)}
+.list{display:flex;flex-direction:column;gap:8px}
+.card{display:flex;align-items:center;gap:14px;padding:16px;
+  border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+a.card:hover{border-color:var(--line-hi)}
+.card.off{opacity:.5}
+.tile{width:36px;height:36px;flex:none;border:1px solid var(--line);border-radius:9px;
+  display:grid;place-items:center;font-family:var(--mono);font-size:13px;color:var(--fg)}
+.card .txt{flex:1;min-width:0}
+.card .t{display:block;font-weight:500;font-size:14px}
+.card .s{display:block;font-size:12px;color:var(--fg3);margin-top:3px;line-height:1.4}
+.card .go{flex:none;color:var(--fg3);font-size:16px}
+.panel{display:flex;flex-direction:column;gap:10px;padding:14px;
+  border:1px solid var(--line-soft);border-radius:12px}
+.lbl{font-size:11px;color:var(--fg3)}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.pill{border:1px solid var(--line);border-radius:999px;padding:6px 12px;
+  font-family:var(--mono);font-size:12px;color:var(--fg2);background:var(--surface)}
+button,.btn{-webkit-appearance:none;appearance:none;border:1px solid var(--line);background:var(--surface);
+  color:var(--fg);border-radius:12px;padding:14px 16px;font:500 14px/1 inherit;
+  cursor:pointer;touch-action:manipulation;user-select:none;white-space:nowrap}
+button:hover,.btn:hover{border-color:var(--line-hi)}
+button:active,.btn:active{transform:translateY(1px)}
 button[disabled]{opacity:.45}
-input[type=text],input[type=password]{width:100%;background:#0d0f14;border:1px solid var(--line);color:var(--fg);
-  border-radius:12px;padding:14px 15px;font:500 16px/1 inherit}
-.err{color:#fda4a4;font-size:13.5px;margin-top:10px}
-.foot{margin-top:28px;color:#5c6270;font-size:12px}
+.primary{background:var(--fg);border-color:var(--fg);color:#000}
+.primary:hover{background:#ccc;border-color:#ccc}
+input[type=text],input[type=password]{width:100%;background:var(--surface);border:1px solid var(--line);
+  color:var(--fg);border-radius:10px;padding:14px 15px;font:400 16px/1 inherit}
+.err{color:#fca5a5;font-size:12px;margin-top:10px;line-height:1.4}
+.foot{margin-top:auto;padding-top:6px;font-size:11px;color:var(--fg3);line-height:1.5}
+.mono{font-family:var(--mono)}
 `
 
 /* ------------------------------------------------------------- landing */
@@ -75,17 +103,29 @@ export interface LandingVars {
 
 const LANDING = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AutoSermon</title><style>__CSS__</style></head><body><div class="wrap">
-<div class="brand"><span class="dot"></span><h1>AutoSermon</h1></div>
-<p>__DEVICE__ &middot; v__VERSION__</p>
-<h2>Open</h2>
-<a class="card" href="/display"><div class="t">Audience display</div><div class="s">Full-screen scripture, slides and timer. Put this on a laptop or TV browser.</div></a>
-<a class="card" href="/remote"><div class="t">Remote control</div><div class="s">Timer, slide advance, clear and blackout from your phone.</div></a>
+<meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__</style></head><body>
+<div class="wrap">
+<div class="head">
+<div class="brand"><span class="mark"><i></i></span><b>AutoSermon</b></div>
+<div class="status"><span class="dot"></span>Served by <span class="em">__DEVICE__</span></div>
+</div>
+<div class="list">
+<a class="card" href="/display">
+<span class="tile">&#9635;</span>
+<span class="txt"><span class="t">Audience display</span><span class="s">Full-screen scripture, slides and timer. Put this on a laptop or TV browser.</span></span>
+<span class="go">&rsaquo;</span></a>
+<a class="card" href="/remote">
+<span class="tile">&#9703;</span>
+<span class="txt"><span class="t">Remote control</span><span class="s">Timer, slide advance, clear and blackout from your phone.</span></span>
+<span class="go">&rsaquo;</span></a>
 __MEDIA__
-<h2>This machine</h2>
+</div>
+<div class="panel">
+<div class="lbl">This machine</div>
 <div class="row">__ADDRESSES__</div>
+</div>
 __API__
-<div class="foot">Local network only. Nothing here leaves your building.</div>
+<div class="foot">Local network only. Nothing here leaves your building. &middot; v__VERSION__</div>
 </div></body></html>`
 
 export const landingPage = (v: LandingVars): string =>
@@ -94,14 +134,17 @@ export const landingPage = (v: LandingVars): string =>
     VERSION: escapeHtml(v.version),
     DEVICE: escapeHtml(v.deviceName),
     MEDIA: v.remoteMedia
-      ? '<a class="card" href="/media"><div class="t">Upload media</div><div class="s">Drop images and video straight into the media library.</div></a>'
-      : '<div class="card" style="opacity:.55"><div class="t">Upload media</div><div class="s">Turn on remote media in Settings &rsaquo; Network to enable this.</div></div>',
+      ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
+        '<span class="s">Send photos and videos straight into the media library.</span></span><span class="go">&rsaquo;</span></a>'
+      : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
+        '<span class="s">Turn on remote media in Settings &rsaquo; Network to enable this.</span></span></div>',
     ADDRESSES:
       v.addresses.length === 0
         ? '<span class="pill">no network interface found</span>'
         : v.addresses.map((a) => `<span class="pill">http://${escapeHtml(a)}:${v.port}</span>`).join(''),
     API: v.apiEnabled
-      ? '<h2>Control API</h2><p>REST endpoints live under <code>/api/v1</code> and need the bearer token from Settings &rsaquo; Network.</p>'
+      ? '<div class="panel"><div class="lbl">Control API</div><div class="s" style="color:var(--fg2);line-height:1.5">' +
+        'REST endpoints live under <span class="mono">/api/v1</span> and need the bearer token from Settings &rsaquo; Network.</div></div>'
       : ''
   })
 
@@ -151,15 +194,15 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 #tbar{position:absolute;left:0;right:0;bottom:54px;text-align:center;opacity:0;transition:opacity 220ms ease;
   font:600 104px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.7)}
 #tbar.over{color:#f87171}
-#net{position:fixed;left:16px;bottom:14px;display:flex;align-items:center;gap:8px;opacity:0;transition:opacity .35s ease;
-  font:500 13px/1 ui-sans-serif,system-ui,sans-serif;color:#7c8291;pointer-events:none}
-#net i{width:8px;height:8px;border-radius:50%;background:#f0a24b;display:block;animation:bl 1.2s steps(1,end) infinite}
+#net{position:fixed;left:18px;bottom:16px;display:flex;align-items:center;gap:8px;opacity:0;transition:opacity .35s ease;
+  font:400 12px/1 Geist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#a1a1a1;pointer-events:none}
+#net i{width:6px;height:6px;border-radius:50%;background:#a1a1a1;display:block;animation:bl 1.2s steps(1,end) infinite}
 /* Says why the page is black, in the same quiet corner as the connection
    note. A congregation never sees this — the screen is black because the
    output is off — but an operator checking the URL would otherwise have no
    way to tell this apart from a broken page. */
-#offair{position:fixed;right:16px;bottom:14px;opacity:0;transition:opacity .35s ease;
-  font:500 13px/1 ui-sans-serif,system-ui,sans-serif;color:#5c6270;pointer-events:none}
+#offair{position:fixed;right:18px;bottom:16px;opacity:0;transition:opacity .35s ease;
+  font:400 12px/1 Geist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#666;pointer-events:none}
 </style></head><body>
 <div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="tbar"></div><div id="black"></div></div>
 <div id="net"><i></i><span>reconnecting</span></div>
@@ -575,44 +618,84 @@ export interface RemoteVars {
 
 const REMOTE = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#08090c"><title>AutoSermon Remote</title><style>__CSS__
-body{max-width:520px;margin:0 auto}
-.head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
-.live{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--mut)}
-.live i{width:9px;height:9px;border-radius:50%;background:#4b5160;display:block}
-.live.on i{background:var(--ok);box-shadow:0 0 10px rgba(34,197,94,.7)}
-.clock{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 16px;text-align:center;margin-bottom:12px}
-.clock .v{font:600 46px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.02em}
-.clock .v.over{color:#f87171}
-.clock .n{color:var(--mut);font-size:12.5px;margin-top:7px;min-height:1.2em}
-.grid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:12px}
-.grid.two{grid-template-columns:1fr 1fr}
-.grid button{padding:17px 8px;font-size:14.5px}
-.big{padding:24px 8px !important;font-size:17px !important}
-.on{background:#2a1b12;border-color:#8a5a2e;color:#f0a24b}
-.now{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:13px 15px;margin-bottom:12px;
-  font-size:14px;min-height:52px;display:flex;flex-direction:column;justify-content:center}
-.now .k{font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--mut)}
-.now .b{margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+<meta name="theme-color" content="#050505"><title>AutoSermon Remote</title><style>__CSS__
+body{padding:0}
+.wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
+/* Header: what the output is doing, and the wall clock beside it. */
+.rhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:calc(10px + env(safe-area-inset-top)) 20px 10px;border-bottom:1px solid var(--line-soft)}
+.live{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2)}
+.live i{display:block;width:6px;height:6px;border-radius:50%;background:var(--line-hi);flex:none}
+.live.on i{background:var(--ok)}
+.live.on.wait i{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.clk{font-family:var(--mono);font-size:12px;color:var(--fg)}
+/* Now showing: the same 16:9 the audience sees, so the operator is looking at
+   a shape they recognise rather than a line of text. */
+.now{flex:none;margin:16px 20px 0;border:1px solid var(--line);border-radius:10px;
+  overflow:hidden;background:var(--surface)}
+.now .pv{aspect-ratio:16/9;display:grid;place-items:center;padding:18px;text-align:center;background:#000}
+.now .pvt{font-size:13px;line-height:1.35;color:#fff;overflow:hidden;
+  display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical}
+.now .pvk{font-family:var(--mono);font-size:9px;color:#888;margin-top:8px;letter-spacing:.06em}
+.now.black .pv{background:#000}
+.now.black .pvt{font-family:var(--mono);font-size:11px;color:var(--fg3)}
+.now .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;
+  border-top:1px solid var(--line-soft);font-size:11px;color:var(--fg3)}
+.now .ft b{font-weight:400;font-family:var(--mono);white-space:nowrap}
+/* Timer: the value first, its transport beside it. */
+.tmr{flex:none;margin:14px 20px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
+.tmr .v{font-family:var(--mono);font-size:26px;font-weight:500;letter-spacing:-.03em;margin-top:2px}
+.tmr .v.over{color:var(--dan)}
+.tmr .k{font-size:11px;color:var(--fg3)}
+.tmr .n{font-size:11px;color:var(--fg3);margin-top:3px;min-height:1.2em}
+.tmr .keys{display:flex;gap:6px;flex:none}
+.tmr .keys button{height:44px;padding:0 12px;border-radius:8px;background:transparent;
+  font:400 12px/1 var(--mono);color:var(--fg)}
+/* Advance: the button pressed most often is the biggest and the only light one. */
+.deck{flex:1;min-height:150px;margin:14px 20px 0;display:grid;grid-template-columns:1fr 2fr;gap:10px}
+.deck button{border-radius:14px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  padding:0;font-size:13px;color:var(--fg2)}
+.deck .next{font-size:15px;color:#000}
+.cuts{flex:none;margin:10px 20px 0;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.cuts button{height:52px;padding:0;font-size:13px}
+.cuts .lit{border-color:var(--dan);background:rgba(229,72,77,.14);color:#fca5a5}
+.rfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 20px 8px;font-size:11px;color:var(--fg3)}
 #toast{position:fixed;left:50%;bottom:calc(18px + env(safe-area-inset-bottom));transform:translateX(-50%);
-  background:#2a1216;border:1px solid #7f2a30;color:#fecaca;border-radius:12px;padding:10px 14px;font-size:13.5px;
-  opacity:0;transition:opacity .25s ease;pointer-events:none;max-width:90vw}
+  background:var(--surface);border:1px solid var(--dan);color:#fca5a5;border-radius:10px;padding:10px 14px;
+  font-size:12px;opacity:0;transition:opacity .25s ease;pointer-events:none;max-width:90vw}
 #toast.show{opacity:1}
 </style></head><body>
-<div class="head"><div class="brand"><span class="dot"></span><strong>Remote</strong></div>
-<div class="live" id="live"><i></i><span id="livet">connecting</span></div></div>
-<div class="clock"><div class="v" id="tv">--:--</div><div class="n" id="tn">timer idle</div></div>
-<div class="grid"><button id="tstart">Start</button><button id="tpause">Pause</button><button id="treset">Reset</button></div>
-<div class="now"><div class="k">On screen</div><div class="b" id="now">nothing</div></div>
-<div class="grid two"><button class="big" id="prev">&#8592; Previous</button><button class="big" id="next">Next &#8594;</button></div>
-<div class="grid two"><button id="clear">Clear output</button><button id="black">Blackout</button></div>
-<div class="foot">__DEVICE__ &middot; v__VERSION__ &middot; <a href="/">all pages</a></div>
+<div class="wrap">
+<div class="rhead">
+<span class="live wait" id="live"><i></i><span id="livet">connecting</span></span>
+<span class="clk" id="clk">--:--</span>
+</div>
+<div class="now" id="nowbox">
+<div class="pv"><div><div class="pvt" id="now">nothing</div><div class="pvk" id="nowk"></div></div></div>
+<div class="ft"><span>Now showing</span><b id="nowct"></b></div>
+</div>
+<div class="tmr">
+<div><div class="k">Timer</div><div class="v" id="tv">--:--</div><div class="n" id="tn">idle</div></div>
+<div class="keys"><button id="tstart">Start</button><button id="tpause">Pause</button><button id="treset">Reset</button></div>
+</div>
+<div class="deck">
+<button id="prev"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"></path></svg>Previous</button>
+<button id="next" class="primary next"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"></path></svg>Next</button>
+</div>
+<div class="cuts"><button id="clear">Clear output</button><button id="black">Blackout</button></div>
+<div class="rfoot"><span>__DEVICE__ &middot; v__VERSION__</span><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+</div>
 <div id="toast"></div>
 <script>
 (function(){
 'use strict';
 var TOKEN=__TOKEN__;
 var tv=document.getElementById('tv'),tn=document.getElementById('tn'),now=document.getElementById('now');
+var nowk=document.getElementById('nowk'),nowct=document.getElementById('nowct'),nowbox=document.getElementById('nowbox');
+var clk=document.getElementById('clk');
 var live=document.getElementById('live'),livet=document.getElementById('livet'),toast=document.getElementById('toast');
 var blackBtn=document.getElementById('black');
 var tmr=null,prog=null,tBase=0,tAt=0,tRun=false,toastId=0;
@@ -662,18 +745,47 @@ function paint(){
     tv.textContent=fmt(rem);
     if(rem<0)tv.classList.add('over');else tv.classList.remove('over');
     tn.textContent=(tRun?'running':'paused')+' · '+(tmr.mode==='countto'?('to '+(tmr.targetTime||'--:--')):(Math.round((tmr.duration||0)/60)+' min'));
+    if(tRun)live.classList.remove('wait');
   }
   if(prog){
-    var c=prog.content,label='nothing';
-    if(c&&c.type==='slide')label='Slide '+((c.slideIndex||0)+1)+(c.slide&&c.slide.title?(' · '+c.slide.title):'');
-    else if(c&&c.type==='scripture')label=(c.ref||'Scripture')+' '+(c.translation||'');
-    else if(c&&c.type==='message')label=String(c.text||'').slice(0,80);
-    else if(c&&c.type==='note')label=String((c.note&&c.note.text)||'Note').slice(0,80);
-    if(prog.blackout)label='BLACKOUT · '+label;
-    if(!prog.live)label='output off · '+label;
-    now.textContent=label;
-    if(prog.blackout)blackBtn.classList.add('on');else blackBtn.classList.remove('on');
+    /*
+     * The preview shows the words, the line under it shows where they come
+     * from, and the corner shows the position in the deck. Cramming all three
+     * into one sentence — which is what this used to do — meant the thing the
+     * operator actually reads at a glance was buried mid-string.
+     */
+    var c=prog.content,body='',key='',count='';
+    if(c&&c.type==='slide'){
+      // A slide keeps its words in its text layers, so the preview reads them
+      // out rather than showing the operator the slide's filing label.
+      var ls=(c.slide&&c.slide.layers)||[],words=[];
+      for(var i=0;i<ls.length;i++){
+        if(ls[i]&&ls[i].kind==='text'&&ls[i].visible!==false&&ls[i].text)words.push(String(ls[i].text));
+      }
+      body=words.join(' ')||(c.slide&&(c.slide.title||c.slide.group))||'Slide';
+      key=String((c.slide&&(c.slide.group||c.slide.title))||'');
+      count='Slide '+((c.slideIndex||0)+1);
+    }else if(c&&c.type==='scripture'){
+      body=String((c.verses&&c.verses.map(function(x){return (x&&x.text)||''}).join(' ').trim())||c.ref||'Scripture');
+      key=String((c.ref||'')+' '+(c.translation||'')).trim().toUpperCase();
+    }else if(c&&c.type==='message'){
+      body=String(c.text||'');
+    }else if(c&&c.type==='note'){
+      body=String((c.note&&c.note.text)||'Note');
+      key=String((c.note&&c.note.type)||'note').toUpperCase();
+    }
+    if(prog.blackout){body='BLACKOUT';key='';}
+    else if(!prog.live){body='OUTPUT OFF';key='';}
+    else if(!body){body='Nothing on screen';key='';}
+    now.textContent=body;
+    nowk.textContent=key;
+    nowct.textContent=count;
+    if(prog.blackout||!prog.live)nowbox.classList.add('black');else nowbox.classList.remove('black');
+    if(prog.blackout)blackBtn.classList.add('lit');else blackBtn.classList.remove('lit');
   }
+  // The wall clock, because a phone held in one hand is covering its own.
+  var d=new Date();
+  clk.textContent=p2(d.getHours())+':'+p2(d.getMinutes());
 }
 window.setInterval(paint,250);
 
@@ -681,7 +793,7 @@ var ws=null,backoff=600,retryId=0;
 function connect(){
   try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')}catch(e){again();return}
   ws.onopen=function(){
-    backoff=600;live.classList.add('on');livet.textContent='connected';
+    backoff=600;live.classList.add('on');live.classList.remove('wait');livet.textContent='Following this computer';
     try{ws.send('{"sub":["program","timer"]}')}catch(e){}
   };
   ws.onmessage=function(ev){
@@ -693,7 +805,7 @@ function connect(){
     else if(m.ch==='timer'){tmr=d.state||d;tBase=(tmr&&typeof tmr.remaining==='number')?tmr.remaining:0;tAt=Date.now();tRun=!!(tmr&&tmr.running);paint()}
   };
   ws.onerror=function(){try{ws.close()}catch(e){}};
-  ws.onclose=function(){live.classList.remove('on');livet.textContent='reconnecting';again()};
+  ws.onclose=function(){live.classList.remove('on');live.classList.add('wait');livet.textContent='Reconnecting';again()};
 }
 function again(){
   window.clearTimeout(retryId);
@@ -722,37 +834,71 @@ export interface MediaVars {
   version: string
   maxBytes: number
   accept: string
+  /** Named on the page so a volunteer knows which computer they are feeding. */
+  deviceName: string
 }
 
 const MEDIA = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#08090c"><title>AutoSermon Media</title><style>__CSS__
-body{max-width:560px;margin:0 auto}
-#drop{border:1.5px dashed #333a4a;border-radius:16px;padding:30px 18px;text-align:center;background:var(--card);margin:14px 0}
-#drop.hot{border-color:var(--acc);background:#171310}
-#drop .h{font-weight:600;font-size:16px}
-#drop .s{color:var(--mut);font-size:13px;margin-top:5px}
+<meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
+body{padding:0}
+.wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
+.mhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:calc(10px + env(safe-area-inset-top)) 20px 10px;border-bottom:1px solid var(--line-soft)}
+.mhead .t{font-weight:500;font-size:14px}
+.mhead .s{font-size:11px;color:var(--fg3)}
+.mhead .s b{font-weight:400;color:var(--fg2)}
+.body{flex:1;min-height:0;overflow-y:auto;padding:16px 20px;display:flex;flex-direction:column;gap:14px}
+/* The drop zone is dashed so it reads as a target rather than a card. */
+#drop{height:150px;flex:none;border:1px dashed var(--line-hi);border-radius:14px;background:var(--surface);
+  color:var(--fg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
+  text-align:center;padding:0 18px}
+#drop:hover,#drop.hot{border-color:var(--fg3)}
+#drop.hot{background:#101010}
+#drop .ic{width:40px;height:40px;border:1px solid var(--line);border-radius:10px;display:grid;place-items:center}
+#drop .h{font-size:14px;font-weight:500}
+#drop .s{font-size:11px;color:var(--fg3);white-space:normal}
 #pick{display:none}
-.file{display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);
-  border-radius:12px;padding:11px 13px;margin-bottom:8px;font-size:13.5px}
-.file .n{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.file .p{color:var(--mut);font-variant-numeric:tabular-nums;font-size:12.5px;flex:none}
-.file.ok{border-color:#1f6b3f}
-.file.bad{border-color:#7f2a30}
-.bar{height:3px;background:#232733;border-radius:3px;overflow:hidden;margin-top:7px}
-.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .18s linear}
+.qhead{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:var(--fg3);padding-bottom:6px}
+#list{display:flex;flex-direction:column}
+.file{display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line-soft)}
+.file .kind{width:44px;height:30px;flex:none;border-radius:4px;background:var(--surface);border:1px solid var(--line);
+  display:grid;place-items:center;font-family:var(--mono);font-size:9px;color:#888}
+.file .mid{flex:1;min-width:0}
+.file .line{display:flex;justify-content:space-between;gap:8px;font-size:12px}
+.file .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--fg)}
+.file .p{font-family:var(--mono);color:var(--fg3);flex:none}
+.bar{display:block;height:3px;border-radius:2px;background:var(--line-soft);margin-top:7px;overflow:hidden}
+.bar i{display:block;height:100%;width:0;background:var(--fg2);transition:width .18s linear}
+.file.ok .kind{border-color:var(--ok);color:var(--ok)}
+.file.ok .bar i{background:var(--ok)}
+.file.ok .p{color:var(--ok)}
+.file.bad .kind{border-color:var(--dan);color:var(--dan)}
+.file.bad .p{color:#fca5a5}
 </style></head><body>
-<div class="brand"><span class="dot"></span><h1>Upload media</h1></div>
-<p>Files land straight in the AutoSermon media library on this machine. Up to __MAXTEXT__ per file.</p>
-<div id="drop"><div class="h">Tap to choose files</div><div class="s">or drag them here &middot; __ACCEPT__</div></div>
+<div class="wrap">
+<div class="mhead"><span class="t">Upload media</span><span class="s">to <b>__DEVICE__</b></span></div>
+<div class="body">
+<button id="drop">
+<span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M6 10l6-6 6 6M4 20h16"></path></svg></span>
+<span class="h">Choose photos or videos</span>
+<span class="s">__ACCEPT__ &middot; up to __MAXTEXT__ each</span>
+</button>
 <input id="pick" type="file" multiple accept="__ACCEPTATTR__">
+<div>
+<div class="qhead">Uploads<span class="mono" id="qsum">nothing yet</span></div>
 <div id="list"></div>
-<div class="foot">v__VERSION__ &middot; <a href="/">all pages</a></div>
+</div>
+</div>
+<div class="foot" style="padding:12px 20px 0">Files land in the media library on this machine. <a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+</div>
 <script>
 (function(){
 'use strict';
 var MAX=__MAX__;
+var MAX=__MAX__;
 var drop=document.getElementById('drop'),pick=document.getElementById('pick'),list=document.getElementById('list');
+var qsum=document.getElementById('qsum');
 drop.addEventListener('click',function(){pick.click()});
 pick.addEventListener('change',function(){send(pick.files);pick.value=''});
 ['dragenter','dragover'].forEach(function(t){
@@ -768,27 +914,36 @@ function human(n){
   var u=['B','KB','MB','GB'],i=Math.min(3,Math.floor(Math.log(n)/Math.log(1024)));
   return (n/Math.pow(1024,i)).toFixed(i?1:0)+' '+u[i];
 }
-function row(name){
+var queued=0,done=0;
+function summarise(){
+  qsum.textContent=queued?(done+' of '+queued+' sent'):'nothing yet';
+}
+function kindOf(file){
+  var t=String(file.type||'');
+  if(t.indexOf('video/')===0)return 'VID';
+  if(t.indexOf('audio/')===0)return 'AUD';
+  if(t.indexOf('image/')===0)return (t.split('/')[1]||'IMG').slice(0,4).toUpperCase();
+  return 'FILE';
+}
+function row(file,meta){
   var d=document.createElement('div');
   d.className='file';
-  d.innerHTML='<div class="n"></div><div class="p">0%</div>';
-  d.firstChild.textContent=name;
-  var bar=document.createElement('div');
-  bar.className='bar';
-  bar.innerHTML='<i></i>';
-  var wrap=document.createElement('div');
-  wrap.style.marginBottom='8px';
-  wrap.appendChild(d);
-  wrap.appendChild(bar);
-  list.insertBefore(wrap,list.firstChild);
-  return {box:d,pct:d.lastChild,fill:bar.firstChild};
+  d.innerHTML='<span class="kind"></span><span class="mid"><span class="line">'+
+    '<span class="n"></span><span class="p"></span></span>'+
+    '<span class="bar"><i></i></span></span>';
+  d.querySelector('.kind').textContent=kindOf(file);
+  d.querySelector('.n').textContent=file.name;
+  d.querySelector('.p').textContent=meta;
+  list.insertBefore(d,list.firstChild);
+  return {box:d,pct:d.querySelector('.p'),fill:d.querySelector('.bar > i')};
 }
 function send(files){
   var i;
   for(i=0;i<files.length;i++)one(files[i]);
 }
 function one(file){
-  var r=row(file.name+'  ·  '+human(file.size));
+  var r=row(file,human(file.size));
+  queued++;summarise();
   if(file.size>MAX){r.box.className='file bad';r.pct.textContent='too big';return}
   var fd=new FormData();
   fd.append('file',file,file.name);
@@ -806,6 +961,7 @@ function one(file){
     try{j=JSON.parse(xhr.responseText)}catch(e){}
     if(xhr.status>=200&&xhr.status<300&&j&&j.ok){
       r.box.className='file ok';r.pct.textContent='added';r.fill.style.width='100%';
+      done++;summarise();
     }else{
       r.box.className='file bad';
       r.pct.textContent=(j&&j.error)||('failed ('+xhr.status+')');
@@ -825,6 +981,7 @@ export const mediaPage = (v: MediaVars): string =>
     MAXTEXT: `${Math.round(v.maxBytes / (1024 * 1024))} MB`,
     ACCEPT: escapeHtml(v.accept),
     ACCEPTATTR: 'image/*,video/*,audio/*',
+    DEVICE: escapeHtml(v.deviceName),
     VERSION: escapeHtml(v.version)
   })
 
@@ -832,20 +989,25 @@ export const mediaPage = (v: MediaVars): string =>
 
 const PIN = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#08090c"><title>AutoSermon Media</title><style>__CSS__
-body{max-width:400px;margin:0 auto}
-form{margin-top:18px}
-button{width:100%;margin-top:12px;padding:16px}
+<meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
+.wrap{max-width:340px;justify-content:center;gap:20px}
+.pinbox{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line-soft);border-radius:12px}
+.pinbox input{text-align:center;font-family:var(--mono);font-size:20px;letter-spacing:.4em;height:52px;padding:0}
+.pinbox button{width:100%}
 </style></head><body>
-<div class="brand"><span class="dot"></span><h1>Media upload</h1></div>
-<p>Enter the upload PIN from Settings &rsaquo; Network on the AutoSermon machine.</p>
-<form method="post" action="/media/pin">
-<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="PIN" autofocus>
-<button type="submit">Unlock</button>
-</form>
+<div class="wrap">
+<div class="head">
+<div class="brand"><span class="mark"><i></i></span><b>Upload media</b></div>
+<div class="status"><span class="dot idle"></span>This device is not paired yet</div>
+</div>
+<form class="pinbox" method="post" action="/media/pin">
+<div class="lbl">Enter the 4-digit code shown in Settings &rsaquo; Network on the computer.</div>
+<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="0000" autofocus>
+<button class="primary" type="submit">Unlock</button>
 __ERROR__
-<div class="foot"><a href="/">all pages</a></div>
-</body></html>`
+</form>
+<div class="foot"><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+</div></body></html>`
 
 export const pinPage = (error?: string): string =>
   fill(PIN, { CSS: SHELL_CSS, ERROR: error ? `<div class="err">${escapeHtml(error)}</div>` : '' })
@@ -854,10 +1016,16 @@ export const pinPage = (error?: string): string =>
 
 const ERROR = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AutoSermon</title><style>__CSS__body{display:flex;align-items:center;justify-content:center;min-height:100vh}</style>
-</head><body><div class="wrap" style="text-align:center">
-<div class="brand" style="justify-content:center"><span class="dot"></span><h1>__CODE__</h1></div>
-<p>__MESSAGE__</p><p style="margin-top:16px"><a class="pill" href="/">Back to the start page</a></p>
+<meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__
+.wrap{max-width:340px;justify-content:center;gap:16px;text-align:center;align-items:center}
+.code{font-family:var(--mono);font-size:38px;font-weight:500;letter-spacing:-.03em}
+.msg{font-size:12px;color:var(--fg3);line-height:1.5}
+</style></head><body>
+<div class="wrap">
+<div class="brand"><span class="mark"><i></i></span><b>AutoSermon</b></div>
+<div class="code">__CODE__</div>
+<div class="msg">__MESSAGE__</div>
+<a class="pill" href="/">Back to the start page</a>
 </div></body></html>`
 
 export const errorPage = (code: number, message: string): string =>

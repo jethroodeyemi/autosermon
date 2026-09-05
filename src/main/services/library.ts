@@ -87,6 +87,7 @@ import {
 } from './formats'
 import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
 import { OffscreenRenderer, mediaStore } from './media'
+import { appVersion } from '../version'
 
 /* --------------------------------------------------------------- tunables */
 
@@ -1769,7 +1770,7 @@ const mod: ServiceModule = {
 
       try {
         const written = await writeDocument(target, kind, payload, [...assetIds], bundleSource(), {
-          version: app.getVersion()
+          version: appVersion()
         })
         const mb = written.bytes / 1_000_000
         ctx.toast(
@@ -2040,7 +2041,7 @@ const mod: ServiceModule = {
           `pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}.${DOC_EXTENSIONS.backup}`
         )
         await writeDocument(safety, 'backup', backupPayload(ctx, library, mediaStore()?.list() ?? []), [], undefined, {
-          version: app.getVersion()
+          version: appVersion()
         })
         log.info(`library: pre-restore snapshot written to ${safety}`)
       } catch (err) {
@@ -2276,7 +2277,7 @@ function orderedSlides(item: ServiceItem): Slide[] {
 function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaAsset[]): BackupPayload {
   return {
     savedAt: nowStamp(),
-    appVersion: app.getVersion(),
+    appVersion: appVersion(),
     settings: ctx.settings(),
     items: library.items,
     playlists: library.playlists,

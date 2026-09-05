@@ -7,6 +7,13 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     resolve: { alias: { '@shared': resolve('src/shared') } },
+    /*
+     * The renderer has always been built with the real version; the main
+     * process asked Electron for it. Unpackaged, `app.getVersion()` answers
+     * with Electron's own version, so a development run told the LAN pages,
+     * the backups and the crash reports that AutoSermon was version 33.
+     */
+    define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: { rollupOptions: { input: { index: resolve('src/main/index.ts') } } }
   },
   preload: {

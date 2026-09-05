@@ -35,6 +35,13 @@ export interface HubOptions {
   hello: () => unknown
   /** Reject upgrades from origins we do not serve. */
   allowOrigin: (origin: string | undefined) => boolean
+  /**
+   * Whether another AutoSermon may follow this desk.
+   *
+   * False when sync is Off, and when this desk is itself a Slave — a follower
+   * that also broadcasts is a peer, whatever the setting says.
+   */
+  allowSyncClients: () => boolean
   log: (message: string) => void
 }
 
@@ -46,6 +53,13 @@ interface Client {
   subs: Set<Channel>
   alive: boolean
   ip: string
+  /**
+   * Another AutoSermon following this desk, rather than a display or a phone
+   * remote. The sync mode decides whether these are served at all, and they
+   * are the only clients it may decide that about — a display is this
+   * machine's own surface and always gets what it asks for.
+   */
+  sync: boolean
 }
 
 export class SocketHub {
@@ -115,6 +129,7 @@ export class SocketHub {
     const client: Client = {
       socket,
       subs: new Set<Channel>(),
+      sync: false,
       alive: true,
       ip: req.socket.remoteAddress ?? '?'
     }
@@ -138,11 +153,36 @@ export class SocketHub {
     if (typeof parsed !== 'object' || parsed === null) return
     const msg = parsed as Record<string, unknown>
 
+    if (msg.sync === true) client.sync = true
+
+    /*
+     * A machine with sync switched off does not feed other AutoSermons.
+     *
+     * Off used to be indistinguishable from Master: the hub served whoever
+     * subscribed, so another desk pointed at this address followed it anyway.
+     *
+     * The refusal withholds the data, not the subscription. A peer that was
+     * turned away keeps its socket and its channels, so the moment this desk
+     * is switched back to Master the next change reaches it — a refusal that
+     * had to be undone by reconnecting would have stayed dead, because the
+     * peer only redials a connection that dropped.
+     */
+    const refused = client.sync && !this.opts.allowSyncClients()
+    if (refused) {
+      this.sendTo(client.socket, {
+        ch: 'hello',
+        at: Date.now(),
+        origin: this.opts.origin(),
+        data: { syncRefused: true }
+      })
+    }
+
     const subs = msg.sub
     if (Array.isArray(subs)) {
       for (const entry of subs) {
         if (!isChannel(entry) || client.subs.has(entry)) continue
         client.subs.add(entry)
+        if (refused) continue
         const cached = this.last.get(entry)
         const data = cached ? cached.data : this.opts.snapshot(entry)
         this.sendTo(client.socket, {
@@ -185,8 +225,11 @@ export class SocketHub {
     const message: HubMessage = { ch: channel, at, origin, data }
     this.last.set(channel, message)
     const frame = JSON.stringify(message)
+    const feedPeers = this.opts.allowSyncClients()
     for (const client of [...this.clients.values()]) {
       if (!client.subs.has(channel)) continue
+      // A follower must not be fed by a desk that is itself following.
+      if (client.sync && !feedPeers) continue
       if (client.socket.readyState !== WebSocket.OPEN) {
         this.drop(client.socket, true)
         continue

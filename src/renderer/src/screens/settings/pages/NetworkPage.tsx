@@ -53,8 +53,30 @@ export const NetworkPage: React.FC = () => {
     void refreshServer()
   }, [refreshServer])
 
+  /*
+   * Peer links come and go on their own — the other machine is switched on,
+   * or its cable is pulled — so a status read once on mount would be a
+   * snapshot of a moment. This is the screen an operator stands on while
+   * setting a second machine up, so it has to be live while they watch.
+   */
+  const syncing = settings ? settings.network.syncMode !== 'off' : false
+  useEffect(() => {
+    if (!syncing || !server.running) return
+    const id = window.setInterval(() => void refreshServer(), 2000)
+    return () => window.clearInterval(id)
+  }, [syncing, server.running, refreshServer])
+
   if (!settings) return <PageBusy />
   const net = settings.network
+
+  /** What this desk's outbound link to `peer` is doing, in plain words. */
+  const peerState = (peer: string): string => {
+    if (!server.running) return 'server stopped'
+    if (net.syncMode === 'master') return 'waiting to be followed'
+    const link = server.sync.peers.find((p) => p.entry === peer)
+    if (!link) return 'connecting'
+    return link.connected ? 'connected' : 'not reachable'
+  }
   const ip = server.addresses[0] ?? null
   const baseUrl = server.apiUrl ?? (ip ? `http://${ip}:${net.port}` : `http://localhost:${net.port}`)
 
@@ -252,6 +274,15 @@ export const NetworkPage: React.FC = () => {
             ]}
             onChange={(syncMode) => void patchSettings({ network: { syncMode } })}
           />
+          {/*
+            Sync lives inside the local server, so with the server stopped
+            none of this does anything at all — and the card said nothing.
+          */}
+          {net.syncMode !== 'off' && !server.running && (
+            <NoteRow tone="warn">
+              Sync runs through the local server, which is stopped. Start it above, or nothing is shared.
+            </NoteRow>
+          )}
           {net.syncMode !== 'off' ? (
             <>
               {net.syncPeers.length === 0 ? (
@@ -260,6 +291,12 @@ export const NetworkPage: React.FC = () => {
                 net.syncPeers.map((peer) => (
                   <div key={peer} className={c.listRow}>
                     <span className={c.listMain}>{peer}</span>
+                    {/*
+                      Whether the link is actually up. An address that was
+                      mistyped, or a machine that is not running yet, looked
+                      exactly like a working peer before this.
+                    */}
+                    <span className={c.listMeta}>{peerState(peer)}</span>
                     <Button
                       size="sm"
                       variant="danger"

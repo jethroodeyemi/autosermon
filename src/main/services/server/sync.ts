@@ -29,6 +29,14 @@ export interface SyncDeps {
 
 export interface PeerStatus {
   url: string
+  /**
+   * The address as the operator typed it in settings.
+   *
+   * Reported alongside the resolved URL so the settings page can put the
+   * state next to the row the operator is looking at, without having to
+   * re-implement the host parsing this file already does.
+   */
+  entry: string
   connected: boolean
 }
 
@@ -38,6 +46,7 @@ const MAX_BACKOFF_MS = 20_000
 
 interface Peer {
   url: string
+  entry: string
   socket: WebSocket | null
   timer: NodeJS.Timeout | null
   backoff: number
@@ -107,11 +116,11 @@ export class SyncManager {
   /** Re-read settings and open/close outbound connections to match. */
   refresh(): void {
     const mode = this.deps.mode()
-    const wanted = new Set<string>()
+    const wanted = new Map<string, string>()
     if (this.running && (mode === 'slave' || mode === 'peer')) {
       for (const entry of this.deps.peers()) {
         const url = peerWsUrl(entry, this.deps.port())
-        if (url) wanted.add(url)
+        if (url) wanted.set(url, entry)
       }
     }
     for (const [url, peer] of this.peers) {
@@ -120,9 +129,9 @@ export class SyncManager {
         this.peers.delete(url)
       }
     }
-    for (const url of wanted) {
+    for (const [url, entry] of wanted) {
       if (this.peers.has(url)) continue
-      const peer: Peer = { url, socket: null, timer: null, backoff: 700, connected: false, closed: false }
+      const peer: Peer = { url, entry, socket: null, timer: null, backoff: 700, connected: false, closed: false }
       this.peers.set(url, peer)
       this.connect(peer)
     }
@@ -131,17 +140,29 @@ export class SyncManager {
   status(): { mode: SyncMode; peers: PeerStatus[] } {
     return {
       mode: this.deps.mode(),
-      peers: [...this.peers.values()].map((p) => ({ url: p.url, connected: p.connected }))
+      peers: [...this.peers.values()].map((p) => ({ url: p.url, entry: p.entry, connected: p.connected }))
     }
   }
 
   /**
    * Stamp for an outgoing hub frame. Inside the echo window we reuse the remote
    * origin so a peer that already knows about the change ignores it.
+   *
+   * Used once and then disarmed. The stamp exists to keep the one rebroadcast
+   * caused by applying a remote change from travelling back as though this
+   * desk had made it; it is not a mute on the desk. Leaving it armed for the
+   * rest of the window meant an operator who touched their own desk within a
+   * second of receiving a change had that change stamped with the other
+   * machine's name — and the other machine, seeing what looked like its own
+   * frame coming back, threw it away. Two operators working a peer pair hit
+   * that constantly, and the change simply vanished.
    */
   stamp(): { origin: string; at: number } {
     const echo = this.echo
-    if (echo && Date.now() < echo.until) return { origin: echo.origin, at: echo.at }
+    if (echo && Date.now() < echo.until) {
+      this.echo = null
+      return { origin: echo.origin, at: echo.at }
+    }
     return { origin: this.deps.deviceId(), at: Date.now() }
   }
 
@@ -164,7 +185,14 @@ export class SyncManager {
       peer.backoff = 700
       this.deps.log(`sync: connected to ${peer.url}`)
       try {
-        socket.send(JSON.stringify({ sub: ['program', 'timer'] }))
+        /*
+         * `sync: true` marks this connection as another AutoSermon following
+         * this desk, as opposed to a display or a phone remote. Without it
+         * every mode looked the same from the serving side: a machine set to
+         * Off still fed anyone who asked, and a Slave could drive the desk it
+         * was supposed to be following.
+         */
+        socket.send(JSON.stringify({ sub: ['program', 'timer'], sync: true }))
       } catch {
         /* closed between open and send */
       }

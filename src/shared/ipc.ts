@@ -78,6 +78,18 @@ export interface ServerStatus {
   mediaUrl: string | null
   apiUrl: string | null
   addresses: string[]
+  /**
+   * Whether the other AutoSermons are actually following.
+   *
+   * `SyncManager` has always known this and nothing ever asked it, so the
+   * settings page listed peer addresses with no way to tell a working link
+   * from a typo — the one thing an operator needs to check before a service.
+   */
+  sync: {
+    mode: 'off' | 'master' | 'slave' | 'peer'
+    /** `entry` is the address as typed in settings; `url` is what it resolved to. */
+    peers: Array<{ url: string; entry: string; connected: boolean }>
+  }
 }
 
 /** What the in-app sign-in form should show next. */

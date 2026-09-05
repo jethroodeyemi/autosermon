@@ -25,6 +25,7 @@ import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { useHotkeys } from '@/hooks/useHotkeys'
+import { useMidi } from '@/hooks/useMidi'
 import { useMainEvents } from '@/hooks/useMainEvents'
 import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
 import { Spinner, ToastProvider } from '@/components/ui'
@@ -109,6 +110,7 @@ const AppInner: React.FC = () => {
 
   useMainEvents()
   useHotkeys()
+  useMidi()
 
   // Apply the light/dark preference to the document root.
   useEffect(() => {

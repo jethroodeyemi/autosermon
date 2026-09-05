@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
+import { appVersion } from '../version'
 
 const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
 
@@ -199,7 +200,7 @@ const mod: ServiceModule = {
     /* ----- identity ----- */
 
     ctx.handle('app:info', async () => ({
-      version: app.getVersion(),
+      version: appVersion(),
       platform: process.platform,
       arch: process.arch,
       paths: {

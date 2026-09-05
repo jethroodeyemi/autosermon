@@ -387,7 +387,16 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   /* --- security headers + LAN-only CORS --- */
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff')
-    res.setHeader('Referrer-Policy', 'no-referrer')
+    /*
+     * `same-origin`, not `no-referrer`.
+     *
+     * Under `no-referrer` Chromium sends `Origin: null` on a form navigation,
+     * so the origin check below rejected our own PIN form and a volunteer
+     * typing the upload code got a JSON error instead of the uploader. The
+     * referrer still never leaves this origin, which is all the policy was
+     * ever here to do.
+     */
+    res.setHeader('Referrer-Policy', 'same-origin')
     res.setHeader('X-Frame-Options', 'SAMEORIGIN')
     res.setHeader(
       'Content-Security-Policy',
@@ -471,7 +480,12 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       return
     }
     res.type('html').send(
-      mediaPage({ version: deps.version, maxBytes: MAX_UPLOAD_BYTES, accept: 'images, video, audio' })
+      mediaPage({
+        version: deps.version,
+        maxBytes: MAX_UPLOAD_BYTES,
+        accept: 'JPG, PNG, MP4, MOV',
+        deviceName: ctx.settings().account.deviceName
+      })
     )
   })
 

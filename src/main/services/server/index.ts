@@ -32,6 +32,7 @@ import { mediaStore } from '../media'
 import { createHttpApp, orderedSlides, type Controls } from './http'
 import { SocketHub, isChannel, type Channel } from './sockets'
 import { SyncManager } from './sync'
+import { appVersion } from '../../version'
 
 /** A scan probe has to fail fast: a whole /24 is swept in parallel batches. */
 const PROBE_TIMEOUT_MS = 700
@@ -48,6 +49,9 @@ let httpServer: HttpServer | null = null
 let hub: SocketHub | null = null
 let sync: SyncManager | null = null
 let syncTicker: NodeJS.Timeout | null = null
+let unsubscribeSettings: (() => void) | null = null
+/** The sync settings the open connections were built from. */
+let syncShape = ''
 let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
@@ -108,7 +112,13 @@ const status = (): ServerStatus => {
     remoteUrl: url ? `${url}/remote` : null,
     mediaUrl: url ? `${url}/media` : null,
     apiUrl: url && apiEnabled ? `${url}/api/v1` : null,
-    addresses: addresses()
+    addresses: addresses(),
+    sync: sync?.status() ?? {
+      mode: ctxRef?.settings().network.syncMode ?? 'off',
+      // Nothing is dialling out while the server is stopped, so no peer can
+      // be connected — say so rather than leaving the row blank.
+      peers: []
+    }
   }
 }
 
@@ -400,17 +410,30 @@ const startServer = async (): Promise<ServerStatus> => {
       snapshot: snapshotFor,
       hello: () => ({
         app: 'AutoSermon',
-        version: app.getVersion(),
+        version: appVersion(),
         device: ctx.settings().account.deviceName,
         display: displayConfig()
       }),
       allowOrigin,
+      /*
+       * Which sync modes feed other AutoSermons.
+       *
+       * Master and Peer serve followers. Off serves nobody — it used to serve
+       * everybody, so a desk with sync switched off still drove any machine
+       * pointed at it. Slave serves nobody either: a follower that also
+       * broadcasts is a peer, whatever the setting says, and two of those
+       * pointed at each other fight over every slide.
+       */
+      allowSyncClients: () => {
+        const mode = ctx.settings().network.syncMode
+        return mode === 'master' || mode === 'peer'
+      },
       log: (message) => log.debug(`server: ${message}`)
     })
 
     const expressApp = createHttpApp({
       ctx,
-      version: app.getVersion(),
+      version: appVersion(),
       hub: nextHub,
       controls,
       addresses,
@@ -465,6 +488,8 @@ const startServer = async (): Promise<ServerStatus> => {
       log: (message) => log.info(`server: ${message}`)
     })
     sync.start()
+    const net = ctx.settings().network
+    syncShape = `${net.syncMode}|${net.syncPeers.join(',')}`
     // SyncManager re-reads settings on refresh(), and refresh() is a diff of
     // wanted-vs-open connections, so a cheap tick is all it takes for a peer
     // added mid-service to come online without restarting the server.
@@ -685,6 +710,27 @@ const mod: ServiceModule = {
       }
     })
 
+    /*
+     * Sync settings take effect when they are changed, not on the next tick.
+     *
+     * The 15-second refresh below is a safety net for a peer that came online
+     * later; on its own it meant an operator who switched a machine from Slave
+     * to Peer during setup watched a dead link for up to a quarter of a minute
+     * with nothing on screen to say the change had been read.
+     */
+    unsubscribeSettings = ctx.onSettingsChanged((next) => {
+      const shape = `${next.network.syncMode}|${next.network.syncPeers.join(',')}`
+      if (shape === syncShape) return
+      syncShape = shape
+      if (!sync) return
+      try {
+        sync.refresh()
+      } catch (err) {
+        log.warn('server: sync refresh failed', err)
+      }
+      publishStatus()
+    })
+
     ctx.services.server = { status, broadcast }
   },
 
@@ -704,6 +750,8 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
+    unsubscribeSettings?.()
+    unsubscribeSettings = null
     try {
       await stopServer()
     } catch (err) {
