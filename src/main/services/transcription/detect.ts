@@ -379,6 +379,15 @@ const contentTokens = (text: string): Set<string> => {
  */
 const DECISIVE_MARGIN = 5
 
+/**
+ * How far below the bar the search still has to look.
+ *
+ * Only so the margin above has a runner-up to compare against — nothing under
+ * the operator's threshold is ever shown. Far enough below any usable setting
+ * to catch the near-ties that the margin exists to reject.
+ */
+const RECALL_FLOOR = 40
+
 /** Strict paraphrase mode: the chunk must genuinely share wording with the verse. */
 export const overlapScore = (chunk: string, verseText: string): number => {
   const a = contentTokens(chunk)
@@ -386,8 +395,47 @@ export const overlapScore = (chunk: string, verseText: string): number => {
   if (a.size === 0 || b.size === 0) return 0
   let shared = 0
   for (const token of a) if (b.has(token)) shared++
-  if (shared < 2) return 0
-  return shared / Math.min(a.size, b.size)
+  const ratio = shared / Math.min(a.size, b.size)
+  /*
+   * Two words in common is a coincidence unless they came in the same order.
+   *
+   * The ratio has no floor and is measured against the shorter side, so a long
+   * stretch of preaching sharing two words with a short verse scores a quarter
+   * and passes. Over a recorded service that put Exodus 32:29 on the screen
+   * from the words "every mountain", and John 1:10 from a closing "praise the
+   * Lord" — verses nobody had read.
+   *
+   * Counting shared words more strictly is the obvious fix and the wrong one:
+   * it also threw away Hebrews 13:8, which the preacher gave as "God is the
+   * same yesterday today and forever" — the same verse, said without its two
+   * most distinctive words, so only two of them matched.
+   *
+   * What separates the two is not how many words are shared but whether they
+   * arrived in the verse's order. "same yesterday" is a quotation; "every" and
+   * "mountain" landing in the same paragraph is not.
+   */
+  if (shared < 3 && !sharesPhrase(chunk, verseText)) return 0
+  return ratio
+}
+
+/** Content words in the order they were said, for the phrase test above. */
+const contentSequence = (text: string): string[] =>
+  text
+    .split(/\s+/)
+    .map(stem)
+    .filter((word) => word.length > 2 && !STOPWORDS.has(word))
+
+/** Whether two texts share an adjacent pair of content words, in order. */
+const sharesPhrase = (chunk: string, verseText: string): boolean => {
+  const verse = contentSequence(verseText)
+  if (verse.length < 2) return false
+  const pairs = new Set<string>()
+  for (let i = 1; i < verse.length; i += 1) pairs.add(`${verse[i - 1]} ${verse[i]}`)
+  const said = contentSequence(chunk)
+  for (let i = 1; i < said.length; i += 1) {
+    if (pairs.has(`${said[i - 1]} ${said[i]}`)) return true
+  }
+  return false
 }
 
 /* ----------------------------------------------------------- chunk window */
@@ -661,10 +709,27 @@ export const createDetector = (
     const endVerse = match[2] ? Number(match[2]) : undefined
     if (!Number.isFinite(verse) || verse < 1) return []
 
+    /*
+     * A chapter named here means the speaker has moved, so nothing is carried.
+     *
+     * What this exists for is walking a passage — "verse five", "now verse
+     * six" — where the book and chapter are already in hand and only the verse
+     * changes. "In chapter three, verse nineteen" is not that: it is a new
+     * location, and a preacher naming a chapter almost always names the book
+     * with it. Guessing the book from whatever was last detected put Mark 9:19
+     * and then Mark 3:19 in front of a congregation who had been asked for
+     * First Samuel — the book had been said, and misheard, in the line before.
+     *
+     * Carrying a chapter is cheap to get right and expensive to get wrong, so
+     * it is only done when the speaker gave nothing but a verse.
+     */
+    if (/\bchapters?\s+\d{1,3}/i.test(normalised)) return []
+    const chapter = held.chapter
+
     const ref: VerseRef = {
       book: held.book,
       bookIndex: held.bookIndex,
-      chapter: held.chapter,
+      chapter,
       verse,
       ...(endVerse && endVerse > verse ? { endVerse } : {})
     }
@@ -808,7 +873,17 @@ export const createDetector = (
     for (const chunk of chunks) {
       let hits
       try {
-        hits = await bible.semantic(chunk, t, para.threshold, 3)
+        /*
+         * Asked for below the bar on purpose.
+         *
+         * The margin test underneath needs to see the runner-up, and the
+         * threshold was being passed down as the search's own recall floor —
+         * so a close second sitting just under the bar was never returned and
+         * the best went out unopposed. Raising the bar therefore *added*
+         * detections: over one sermon, 60 to 70 took the count from 37 to 39.
+         * The bar is applied here, where it belongs.
+         */
+        hits = await bible.semantic(chunk, t, Math.min(para.threshold, RECALL_FLOOR), 3)
       } catch {
         continue
       }
@@ -828,13 +903,23 @@ export const createDetector = (
        * than a guess: with Auto live on, only one verse can be on screen, and
        * the wrong one is worse than none.
        */
+      /*
+       * Ranked before the bar is applied, not after.
+       *
+       * The margin below is what stops a phrase that fits a family of verses
+       * equally well from being offered as one of them. It was being given
+       * only the hits that already cleared the confidence bar, so a close
+       * runner-up sitting just under the bar was invisible and the match went
+       * out unopposed — which made raising the bar *add* detections. Measured
+       * over a forty-five minute sermon, moving the threshold from 60 to 70
+       * took the count from 37 to 39.
+       */
       const ranked = hits
         .map((hit) => ({ hit, percent: hit.score <= 1 ? hit.score * 100 : hit.score }))
-        .filter((h) => h.percent >= para.threshold)
         .sort((x, y) => y.percent - x.percent)
 
       const best = ranked[0]
-      if (!best) continue
+      if (!best || best.percent < para.threshold) continue
       const runnerUp = ranked[1]
       if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
       if (para.strict && overlapScore(chunk, best.hit.verse.text) < 0.25) continue

@@ -348,7 +348,18 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
       mode: 'online',
       model: 'default',
       strict: true,
-      threshold: 60,
+      /*
+       * Measured, not chosen. At 60 a forty-minute exposition of Psalm 119
+       * raised twenty-four passages, eighteen of them nowhere near the one
+       * being preached — Job 22, Ezekiel 38, two from 2 Samuel. The count
+       * falls off a cliff between 70 and 75 while the passages actually under
+       * discussion survive: at 75 the same sermon raised six, four of them in
+       * Psalm 119. Above 80 the real ones start going too.
+       *
+       * It matters more than a tidier panel: with Auto live on, a paraphrase
+       * at this confidence goes straight to the congregation.
+       */
+      threshold: 75,
       minChunkWords: 6,
       maxChunkWords: 0,
       priorChunks: 3

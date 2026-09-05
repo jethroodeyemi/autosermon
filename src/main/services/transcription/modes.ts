@@ -910,14 +910,27 @@ export const LOCAL_MODELS: LocalModelDef[] = [
   },
   {
     id: 'whisper-base.en',
-    name: 'Base (English) — recommended',
+    name: 'Base (English) — quick, misses names',
     file: 'ggml-base.en.bin',
     size: 142 * MB,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin'
   },
   {
+    /*
+     * Recommended, on the evidence of a real service rather than a preference.
+     *
+     * Measured over thirty-seven minutes of a recorded Sunday service — a full
+     * congregation, a room, an accent — against a reference transcript from a
+     * different recogniser: Base got 20.1% of words wrong and Small 7.3%. That
+     * gap is not cosmetic. The word Base lost most often was the book name:
+     * "Psalm" appears twice in Small's transcript of that service and not once
+     * in Base's, so the reference the preacher read was never findable at all.
+     *
+     * It costs about a second per three-second window on a mid-range laptop,
+     * which is comfortably inside real time.
+     */
     id: 'whisper-small.en',
-    name: 'Small (English) — more accurate',
+    name: 'Small (English) — recommended',
     file: 'ggml-small.en.bin',
     size: 466 * MB,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin'
@@ -1591,7 +1604,7 @@ const TOOL_LINE = /^\s*(whisper_|main:|system_info|ggml_|load_backend|error:|usa
  *
  * Stripped rather than dropped, because whisper appends them to real speech.
  */
-const ANNOTATION = /[[(*][^\])*\n]{0,60}[\])*]/g
+const ANNOTATION = /[[(*][^\])*\n]{0,60}[\])*]|[♪♫]+[^♪♫\n]{0,60}[♪♫]+|[♪♫]+/g
 
 /** Strip whisper.cpp's `[00:00:00.000 --> 00:00:02.000]` prefix. */
 const cleanWhisperLine = (raw: string): string =>

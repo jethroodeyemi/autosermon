@@ -108,7 +108,16 @@ const PREFIXES: Record<number, string[]> = {
  */
 export const AMBIGUOUS_ALIASES: ReadonlySet<string> = new Set([
   'is', 'am', 'ho', 'na', 'la', 're', 'pr', 'ac', 'ge', 'ex', 'so', 'song', 'songs',
-  'ti', 'th', 'ch', 'co', 'pp', 'ne', 'es', 'lu', 'mr', 'de', 'ep', 'do', 'ru', 'jam'
+  'ti', 'th', 'ch', 'co', 'pp', 'ne', 'es', 'lu', 'mr', 'de', 'ep', 'do', 'ru', 'jam',
+  /*
+   * 'ac' was guarded and 'act' was not, which is the one that gets spoken.
+   * A recording of a real service said "we have come all out to act one
+   * month" and the congregation was shown Acts 1:1 at full confidence, with
+   * Auto live on. 'tit' and 'pet' are here for the same reason — every alias
+   * in this list is a book abbreviation that is also an ordinary word, and
+   * ordinary words arrive in the middle of sentences all morning.
+   */
+  'act', 'tit', 'pet'
 ])
 
 /** Lowercase, drop punctuation, collapse whitespace away entirely. */

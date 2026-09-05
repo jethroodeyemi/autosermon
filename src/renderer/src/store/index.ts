@@ -514,7 +514,19 @@ export const useStore = create<Store>()(
           break
         case 'transcription:detection':
           set((st) => ({ detections: [e.detection, ...st.detections].slice(0, 500) }))
-          if (get().autoLive && e.detection.verses.length) {
+          /*
+           * Auto live sends a reference out; it does not send out a guess.
+           *
+           * A direct detection is a chapter and verse the preacher said, and
+           * putting it up is what the setting is for. A paraphrase is the
+           * app's opinion that some wording resembles a verse, and over a
+           * recorded service most of the ones that reached the screen were
+           * wrong — Exodus 32:29 from the words "every mountain", John 1:10
+           * from a closing "praise the Lord". They still reach the panel,
+           * where the operator can look at one before showing it; they no
+           * longer reach the congregation on their own.
+           */
+          if (get().autoLive && e.detection.kind === 'direct' && e.detection.verses.length) {
             void get().goLive({
               type: 'scripture',
               verses: e.detection.verses,
