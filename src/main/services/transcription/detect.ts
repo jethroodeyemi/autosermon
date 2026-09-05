@@ -415,26 +415,51 @@ const RECENT_LIMIT = 20
  */
 const RECENT_MS = 10_000
 
-/** A reference covering a whole chapter rather than a verse in it. */
-const isWholeChapter = (detection: Detection): boolean =>
-  detection.verses.length > 1 && /:\s*1\s*-/.test(detection.ref)
+/**
+ * A detection that is only a chapter's opening verse — "Judges 4:1".
+ *
+ * Since a chapter named without a verse now resolves to its first verse, that
+ * is what a bare "Judges four" looks like, and it is the thing that might yet
+ * be given a verse by the next window.
+ *
+ * This used to ask whether the reference spanned a whole chapter, by looking
+ * for a range beginning at verse one. That caught every range beginning at
+ * verse one — "Genesis 1:1-5" was held back as an unfinished chapter and never
+ * reached the panel at all, while "Genesis 1:2-5" was fine.
+ */
+const isChapterOpener = (detection: Detection): boolean =>
+  detection.verses.length === 1 && /:\s*1\s*$/.test(detection.ref)
 
-/** "Genesis 1:1-31" and "Genesis 1:1" are both in Genesis 1. */
+/** "Genesis 1:5" and "Genesis 1:1" are both in Genesis 1. */
 const sameChapter = (a: Detection, b: Detection): boolean =>
   a.ref.split(':')[0].trim().toLowerCase() === b.ref.split(':')[0].trim().toLowerCase()
 
 /**
- * Drops a whole chapter when a verse inside it was found in the same breath.
+ * Drops a chapter opener when a verse inside it was found in the same breath.
  *
- * "It's called Genesis one, verse one" parses twice over — once as the chapter,
- * because "Genesis one" is a reference on its own, and once as the verse. Both
- * went to the panel, so every reference an operator gave arrived with all
- * thirty-one verses of its chapter stapled to it.
+ * "Genesis one, verse five" parses twice over — once as the chapter, because
+ * "Genesis one" is a reference on its own, and once as the verse. Without this
+ * every reference arrived with the top of its chapter stapled to it.
  */
 const preferVerses = (found: Detection[]): Detection[] => {
-  const specific = found.filter((d) => !isWholeChapter(d))
-  if (!specific.length) return found
-  return found.filter((d) => !isWholeChapter(d) || !specific.some((s) => sameChapter(s, d)))
+  const specific = found.filter((d) => !isChapterOpener(d))
+  const kept = specific.length
+    ? found.filter((d) => !isChapterOpener(d) || !specific.some((s) => sameChapter(s, d)))
+    : found
+
+  /*
+   * And a lone verse that is only the front of a passage already found.
+   *
+   * "Romans 8:28-30" is read once as the passage and once, by the pass that
+   * normalises spoken numbers, as its opening verse. Both are right; only one
+   * is worth a card, and it is the one the speaker asked for.
+   */
+  const start = (d: Detection): string => d.ref.split('-')[0].trim().toLowerCase()
+  return kept.filter(
+    (d) =>
+      d.verses.length > 1 ||
+      !kept.some((other) => other !== d && other.verses.length > 1 && start(other) === start(d))
+  )
 }
 
 /**
@@ -764,7 +789,7 @@ export const createDetector = (
           const joined = preferVerses(tier1(`${held.line} ${line}`))
           const better = joined.filter(
             (candidate) =>
-              !isWholeChapter(candidate) &&
+              !isChapterOpener(candidate) &&
               held.detections.some((chapter) => candidate.ref.split(':')[0] === chapter.ref.split(':')[0])
           )
           if (better.length) {
@@ -784,7 +809,7 @@ export const createDetector = (
        */
       // Normalised, because "Genesis one" ends on a number that is a word.
       const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(normaliseNumberWords(line))
-      const provisional = trailing ? direct.filter(isWholeChapter) : []
+      const provisional = trailing ? direct.filter(isChapterOpener) : []
       emit(direct.filter((d) => !provisional.includes(d)))
 
       if (provisional.length) {

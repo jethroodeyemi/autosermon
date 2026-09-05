@@ -310,3 +310,33 @@ test('a passage recalled later in the service is detected again', async () => {
     .poll(async () => (await detections()).filter((d) => d.ref === 'Genesis 1:1').length, { timeout: 10_000 })
     .toBeGreaterThan(before)
 })
+
+test('a passage is a passage, and a chapter is its first verse', async () => {
+  /*
+   * The rule has two halves and they are easy to confuse, which is how the
+   * first attempt broke: it decided "whole chapter" by looking for a range
+   * beginning at verse one, so every range beginning at verse one was held
+   * back as an unfinished chapter and "Genesis 1:1-5" never reached the panel
+   * at all — while "Genesis 1:2-5" was fine.
+   */
+  const detect = async (text: string): Promise<string[]> =>
+    (await invoke<Array<{ ref: string }>>(h.page, 'transcribe:detect', text)).map((d) => d.ref)
+
+  // A chapter with no verse opens at its first verse.
+  expect(await detect('Judges 4')).toEqual(['Judges 4:1'])
+  expect(await detect('please turn to John 2')).toEqual(['John 2:1'])
+  expect(await detect('Psalm 23')).toEqual(['Psalms 23:1'])
+  // Including one written out as the whole chapter.
+  expect(await detect('Exodus 3:1-22')).toEqual(['Exodus 3:1'])
+  expect(await detect('Genesis 1:1-31')).toEqual(['Genesis 1:1'])
+
+  // A passage inside a chapter is left exactly as it was asked for.
+  expect(await detect('Genesis 1:1-5')).toEqual(['Genesis 1:1-5'])
+  expect(await detect('Genesis 1:2-5')).toEqual(['Genesis 1:2-5'])
+  expect(await detect('Romans 8:28-30')).toEqual(['Romans 8:28-30'])
+  expect(await detect('John 3:16-17')).toEqual(['John 3:16-17'])
+
+  // And a single verse is still a single verse.
+  expect(await detect('Romans 8:28')).toEqual(['Romans 8:28'])
+  expect(await detect('Genesis 1 verse 5')).toEqual(['Genesis 1:5'])
+})
