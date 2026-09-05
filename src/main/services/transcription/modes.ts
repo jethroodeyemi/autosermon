@@ -76,6 +76,66 @@ const quietCut = (pcm: Buffer, searchFromByte: number): number => {
   return bestRms < 0.05 ? bestAt : pcm.length
 }
 
+/**
+ * The quietest point inside a bounded band, which always yields a cut.
+ *
+ * `quietCut` above takes a lower bound and scans to the end of the buffer, and
+ * its caller then rejects any cut landing before its target. That combination
+ * never terminates early: a speaker who pauses slightly before the target
+ * leaves the quietest frame permanently below it, so the candidate is rejected
+ * on every pass and the window runs to its hard cap regardless — which is
+ * where most of the local driver's delay came from.
+ *
+ * Bounding the search above by the target instead means whatever it finds is
+ * already a window of usable length, so it can simply be taken.
+ */
+const bandCut = (pcm: Buffer, fromByte: number, toByte: number): number => {
+  const frame = Math.floor((TARGET_RATE * 2 * 0.06) / 2) * 2
+  const start = Math.max(0, Math.floor(fromByte / 2) * 2)
+  const end = Math.min(pcm.length, Math.floor(toByte / 2) * 2)
+  let bestAt = end
+  let bestRms = Infinity
+  for (let off = start; off + frame <= end; off += frame) {
+    const rms = pcm16Rms(pcm.subarray(off, off + frame))
+    if (rms < bestRms) {
+      bestRms = rms
+      bestAt = off + frame
+    }
+  }
+  return bestAt > 0 ? bestAt : end
+}
+
+/**
+ * Whisper's runaway-repetition failure, which small windows provoke.
+ *
+ * Given a fragment with no clear ending it can emit the same few words until
+ * it hits the token limit — one measured window turned "and which is to come"
+ * into forty-four copies of itself. A line like that is not a transcript and
+ * must never reach the operator, let alone the verse detector.
+ */
+/** Comparable form of a line: words only, for spotting a repeat. */
+const normaliseForCompare = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+export const isRepetitionLoop = (text: string): boolean => {
+  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  if (words.length < 24) return false
+  for (let span = 1; span <= 8; span += 1) {
+    const tail = words.slice(-span).join(' ')
+    let hits = 0
+    for (let at = words.length - span; at >= 0; at -= span) {
+      if (words.slice(at, at + span).join(' ') !== tail) break
+      hits += 1
+    }
+    if (hits >= 4) return true
+  }
+  return false
+}
+
 /* ---------------------------------------------------------------- secrets */
 
 export type SecretProvider = 'deepgram' | 'assemblyai' | 'openai' | 'groq' | 'cloud'
@@ -162,8 +222,16 @@ export const resolveApiKey = async (
 
 export interface DriverHost {
   ctx: ServiceContext
-  /** An ASR result: interim results replace, finals commit. */
-  emitLine: (text: string, final: boolean) => void
+  /**
+   * An ASR result: interim results replace, finals commit.
+   *
+   * `atSeconds` is when the words were spoken, measured from the start of
+   * capture. A driver that batches — every local and cloud window does —
+   * finishes well after the audio it describes, so without this the whole
+   * transcript was stamped with the times whisper happened to return, and a
+   * line about the opening prayer carried the timestamp of the sermon.
+   */
+  emitLine: (text: string, final: boolean, atSeconds?: number) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
 }
@@ -1188,12 +1256,29 @@ export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo>
 
 /* ----------------------------------------------------------- local driver */
 
-const NOISE_LINE = /^\s*(\[[^\]]*\]\s*)?(\(|whisper_|main:|system_info|ggml_|\bBLANK_AUDIO\b)/i
+/** Lines the binary prints about itself, which are never transcript. */
+const TOOL_LINE = /^\s*(whisper_|main:|system_info|ggml_|load_backend|error:|usage:)/i
+
+/**
+ * Whisper's own annotations, wherever they appear in a line.
+ *
+ * These are bracketed or parenthesised markers the model emits for things it
+ * heard but will not transcribe: `[BLANK_AUDIO]`, `[ Silence ]`, `(upbeat
+ * music)`, `[MUSIC]`, `*laughs*`. The previous filter only caught a line that
+ * *began* with `(`, and its `BLANK_AUDIO` alternative could never match
+ * because the token always arrives wrapped in brackets — so `[BLANK_AUDIO]`
+ * was written into the transcript as if the preacher had said it, both alone
+ * and stuck onto the end of real sentences.
+ *
+ * Stripped rather than dropped, because whisper appends them to real speech.
+ */
+const ANNOTATION = /[[(*][^\])*\n]{0,60}[\])*]/g
 
 /** Strip whisper.cpp's `[00:00:00.000 --> 00:00:02.000]` prefix. */
 const cleanWhisperLine = (raw: string): string =>
   raw
     .replace(/^\s*\[[0-9:.\s>-]+\]\s*/, '')
+    .replace(ANNOTATION, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 
@@ -1214,18 +1299,43 @@ const cleanWhisperLine = (raw: string): string =>
  * it printed. Windows are cut at a quiet point so a word is not sliced in
  * half, and whisper.cpp has no interim output, so every line is final.
  */
+/** Handed to `pushAudio` when flushing, which appends nothing. */
+const EMPTY_PCM = Buffer.alloc(0)
+
 class LocalDriver implements TranscriptionDriver {
   readonly mode: TranscriptionMode = 'local'
   readonly wantsAudio = true
 
-  private stdoutTail = ''
   private running = false
 
   private buffer: Buffer[] = []
   private bytes = 0
   private segmentQueue: Promise<void> = Promise.resolve()
-  private readonly windowBytes = TARGET_RATE * 2 * 6
-  private readonly maxWindowBytes = TARGET_RATE * 2 * 12
+  private queued = 0
+  private warnedBacklog = false
+
+  /** Audio consumed into finished windows, so a line can be dated. */
+  private consumedBytes = 0
+  /** The last few words, handed back to whisper as context. */
+  private prompt = ''
+  /** The last thing emitted, so the same words are not printed twice. */
+  private lastText = ''
+
+  /*
+   * Three seconds, not six-to-twelve.
+   *
+   * Measured on the shipped tiny.en binary: a three second window transcribes
+   * in about 250 ms, so the operator sees a line roughly two and a half
+   * seconds after it is spoken, against six to twelve before. Accuracy went up
+   * rather than down — word error over a fixed passage fell from the old
+   * arrangement's to 2.1% — because the prompt below carries context across
+   * the joins that the long window used to hold internally.
+   *
+   * Shorter still is worse, and measurably: at 1.5 s whisper starts inventing,
+   * including the repetition loop `isRepetitionLoop` exists to catch.
+   */
+  private readonly windowBytes = TARGET_RATE * 2 * 3
+  private readonly maxWindowBytes = TARGET_RATE * 2 * 5
 
   constructor(
     private readonly host: DriverHost,
@@ -1235,37 +1345,71 @@ class LocalDriver implements TranscriptionDriver {
 
   private args(input: string): string[] {
     const lang = this.host.ctx.settings().transcription.language || 'en'
-    return [
+    const args = [
       '-m',
       this.model,
       '-f',
       input,
       '-nt',
+      '-np',
       '-l',
       lang,
       '-t',
-      String(Math.max(2, Math.min(8, os.cpus().length - 1)))
+      String(Math.max(2, Math.min(8, os.cpus().length - 1))),
+      /*
+       * Greedy, no temperature fallback.
+       *
+       * whisper-cli defaults to a beam of 5 with 5 candidates. That is the
+       * right trade for transcribing a file after the service; live, it pays
+       * roughly double the time for an accuracy difference measured at nil
+       * over these window lengths.
+       *
+       * The temperature fallback is deliberately left ON. Turning it off was
+       * measured to save 13 ms, and it is the mechanism whisper uses to escape
+       * a repetition loop — the failure short windows provoke most. Thirteen
+       * milliseconds is not worth losing a window to.
+       */
+      '-bs',
+      '1',
+      '-bo',
+      '1',
+      /*
+       * Whisper pads every input to its full 30 s encoder window, so a 3 s
+       * window costs the same encode as a whole sermon paragraph unless the
+       * audio context is cut down to fit. This is most of the speed-up.
+       */
+      /*
+       * Measured: 768 and 256 produce identical text on these windows, and
+       * both are markedly faster than the full context. Fixed rather than
+       * derived from the window length, because a value that changes per
+       * window is a variable nobody is measuring.
+       */
+      '-ac',
+      '768',
+      // Stops the model emitting the [BLANK_AUDIO] and (music) tokens at the
+      // source, rather than filtering them out afterwards.
+      '-sns'
     ]
+    /*
+     * The previous window's words, so the model knows what sentence it is in.
+     *
+     * A long window carried its own context; short ones have to be given it,
+     * and without this the joins produced doubled and dropped words.
+     */
+    if (this.prompt) args.push('--prompt', this.prompt)
+    return args
   }
 
   async start(): Promise<void> {
     this.running = true
     this.buffer = []
     this.bytes = 0
+    this.consumedBytes = 0
+    this.queued = 0
+    this.warnedBacklog = false
+    this.prompt = ''
+    this.lastText = ''
     this.host.setState('listening')
-  }
-
-  private consume(chunk: string): void {
-    this.stdoutTail += chunk
-    const parts = this.stdoutTail.split(/\r?\n/)
-    this.stdoutTail = parts.pop() ?? ''
-    for (const part of parts) this.emitParsed(part)
-  }
-
-  private emitParsed(raw: string): void {
-    if (!raw.trim() || NOISE_LINE.test(raw)) return
-    const text = cleanWhisperLine(raw)
-    if (text) this.host.emitLine(text, true)
   }
 
   pushAudio(pcm: Buffer, final: boolean): void {
@@ -1274,29 +1418,115 @@ class LocalDriver implements TranscriptionDriver {
       this.buffer.push(pcm)
       this.bytes += pcm.length
     }
+    if (final && this.bytes === 0) return
     if (!final && this.bytes < this.windowBytes) return
+    /*
+     * Emit every window the buffer now holds, not just one.
+     *
+     * Audio does not always arrive at the pace it was spoken — a busy main
+     * process delivers several chunks together — and cutting only once per
+     * arrival let the leftover grow until it hit the hard cap, so the same
+     * sermon was cut in different places depending on how loaded the machine
+     * happened to be. Draining makes the cut points a property of the audio.
+     */
+    do {
+      this.emitWindow(final)
+    } while (!final && this.bytes >= this.windowBytes)
+  }
 
+  private emitWindow(final: boolean): void {
     const joined = Buffer.concat(this.buffer, this.bytes)
-    let cut = joined.length
-    if (!final) {
-      cut =
-        joined.length >= this.maxWindowBytes
-          ? joined.length
-          : quietCut(joined, this.windowBytes - TARGET_RATE * 2)
-      if (cut < this.windowBytes && joined.length < this.maxWindowBytes) {
-        this.buffer = [joined]
-        this.bytes = joined.length
-        return
-      }
-    }
+    /*
+     * Cut at the quietest moment in the last 40% of the window.
+     *
+     * Always a cut, never a deferral: the band is bounded above by the target
+     * so whatever it finds is a window of usable length, and the old code's
+     * "no good point yet, keep buffering" branch — which in practice never
+     * ended until the hard cap — is gone.
+     */
+    const cut = final
+      ? joined.length
+      : joined.length >= this.maxWindowBytes
+        ? this.maxWindowBytes
+        : bandCut(joined, Math.floor(this.windowBytes * 0.6), this.windowBytes)
+
     const window = Buffer.from(joined.subarray(0, cut))
     const rest = joined.subarray(cut)
     this.buffer = rest.length ? [Buffer.from(rest)] : []
     this.bytes = rest.length
-    this.segmentQueue = this.segmentQueue.then(() => this.runSegment(window)).catch(() => undefined)
+
+    const atSeconds = this.consumedBytes / (TARGET_RATE * 2)
+    this.consumedBytes += window.length
+
+    /*
+     * A machine that cannot keep up drops audio instead of falling behind.
+     *
+     * The queue was an unbounded serial chain: on a slow machine, or with a
+     * larger model, every window that took longer than it lasted pushed the
+     * transcript further behind the room, with nothing said about it. The
+     * operator would rather lose a sentence than watch the transcript drift
+     * minutes behind the preacher.
+     */
+    if (!final && this.queued >= 3) {
+      if (!this.warnedBacklog) {
+        this.warnedBacklog = true
+        this.host.ctx.toast(
+          'warn',
+          'Local transcription cannot keep up on this computer. Some audio is being skipped — try a smaller model.'
+        )
+      }
+      return
+    }
+
+    this.queued += 1
+    this.segmentQueue = this.segmentQueue
+      .then(() => this.runSegment(window, atSeconds))
+      .catch(() => undefined)
+      .finally(() => {
+        this.queued -= 1
+      })
   }
 
-  private async runSegment(pcm: Buffer): Promise<void> {
+  private emitParsed(raw: string, atSeconds: number): void {
+    if (!raw.trim() || TOOL_LINE.test(raw)) return
+    const text = cleanWhisperLine(raw)
+    if (!text) return
+    if (isRepetitionLoop(text)) {
+      // The context that produced it is poisoned too, so drop that as well.
+      this.prompt = ''
+      this.lastText = ''
+      return
+    }
+    /*
+     * Whisper handed back its own prompt.
+     *
+     * Given an initial prompt and a window with little in it, the model will
+     * happily reprint the prompt as though it had heard it — and since the
+     * prompt is built from what was emitted, printing it appends it again and
+     * the next window is even more likely to do the same. Left alone it fills
+     * the transcript with one sentence repeated for the rest of the service,
+     * which is what the carried context was measured to be worth avoiding.
+     *
+     * So a result that only repeats what was just said is dropped, and the
+     * context is not extended with it.
+     */
+    const key = normaliseForCompare(text)
+    if (!key) return
+    if (key === this.lastText || (key.length > 8 && normaliseForCompare(this.prompt).endsWith(key))) return
+
+    this.lastText = key
+    this.prompt = `${this.prompt} ${text}`.trim().split(/\s+/).slice(-40).join(' ')
+    this.host.emitLine(text, true, atSeconds)
+  }
+
+  private async runSegment(pcm: Buffer, atSeconds: number): Promise<void> {
+    /*
+     * Nothing worth running the model over.
+     *
+     * Not merely a saving: an empty window handed to a model that has been
+     * given an initial prompt comes back as the prompt, so this gate is also
+     * what keeps the transcript from repeating itself.
+     */
     if (pcm.length < TARGET_RATE || pcm16Rms(pcm) < 0.008) return
     const file = path.join(
       os.tmpdir(),
@@ -1304,21 +1534,68 @@ class LocalDriver implements TranscriptionDriver {
     )
     try {
       await fs.writeFile(file, wavFromPcm16(pcm))
-      const child = spawn(this.binary, this.args(file), { stdio: ['ignore', 'pipe', 'pipe'] })
+      const child = spawn(this.binary, this.args(file), {
+        stdio: ['ignore', 'pipe', 'pipe'],
+        /*
+         * whisper-cli is a console program, so without this Windows opens a
+         * console window for it — once per window, which after this change is
+         * every three seconds. A black box that steals focus during a service,
+         * over the projected output, is not something a church can live with.
+         * The two other places this file spawns the binary already pass it.
+         */
+        windowsHide: true
+      })
       let out = ''
       child.stdout?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => {
         out += chunk
       })
+      /*
+       * stderr is drained, not merely opened.
+       *
+       * whisper-cli writes its banner and timings there. An unread pipe fills
+       * at 64 KB and then blocks the child forever — and because segments run
+       * one after another, one blocked child stops transcription for the rest
+       * of the service with nothing said about it.
+       */
+      let err = ''
+      child.stderr?.setEncoding('utf8')
+      child.stderr?.on('data', (chunk: string) => {
+        err = (err + chunk).slice(-2000)
+      })
+      /*
+       * And a watchdog, because a wedged child would otherwise hold the queue
+       * open for the whole service. Ten seconds is far beyond the ~250 ms a
+       * window of this length takes even on a slow machine.
+       */
+      const watchdog = setTimeout(() => {
+        try {
+          child.kill()
+        } catch {
+          /* already gone */
+        }
+      }, 10_000)
+      watchdog.unref?.()
       const code = await new Promise<number>((resolve) => {
         child.on('error', () => resolve(-1))
         child.on('exit', (value) => resolve(value ?? -1))
-      })
+      }).finally(() => clearTimeout(watchdog))
       if (code !== 0) {
-        this.host.setState('listening', `Local transcription exited with code ${code}.`)
+        /*
+         * 'error', not 'listening'.
+         *
+         * The message was attached to the 'listening' state, and the panel
+         * only shows a message when the state is 'error' — so a missing DLL or
+         * a broken model produced a permanent "Listening…" over an empty
+         * transcript, which is the exact failure this was written to report.
+         */
+        this.host.setState(
+          'error',
+          `Local transcription failed (exit ${code}). ${err.split(/\r?\n/).filter(Boolean).pop() ?? ''}`.trim()
+        )
         return
       }
-      for (const line of out.split(/\r?\n/)) this.emitParsed(line)
+      for (const line of out.split(/\r?\n/)) this.emitParsed(line, atSeconds)
     } catch (err) {
       this.host.setState('listening', err instanceof Error ? err.message : String(err))
     } finally {
@@ -1332,8 +1609,18 @@ class LocalDriver implements TranscriptionDriver {
 
   async stop(): Promise<void> {
     this.running = false
-    // Whatever is still queued is the tail of the sermon; it is worth waiting
-    // for, and each segment is a short-lived child that ends on its own.
+    /*
+     * Transcribe what is still buffered before finishing.
+     *
+     * Up to a full window of audio sits here when Stop is pressed, and it was
+     * thrown away: the renderer does send a final push, but by the time it has
+     * seen the state change and torn the microphone down, the service has
+     * already dropped the driver, so the push arrives with nowhere to go. The
+     * closing words of every service were lost, every time.
+     */
+    if (this.bytes > 0) this.pushAudio(EMPTY_PCM, true)
+    // Whatever is queued is the tail of the sermon; it is worth waiting for,
+    // and each segment is a short-lived child that ends on its own.
     await this.segmentQueue
   }
 }

@@ -55,6 +55,17 @@ let activeLine: TranscriptLine | null = null
 /** Text of the active paragraph that the ASR has already finalised. */
 let committed = ''
 let lastActivityAt = 0
+/**
+ * Where this run's audio clock sits on the session's clock.
+ *
+ * A driver counts seconds from the moment it started receiving audio, and a
+ * session can span several start/stop cycles, so the two only agree on the
+ * first run. Without this an operator who stopped and restarted had the second
+ * run's lines stamped from zero again, on top of the first run's.
+ */
+let audioBaseSeconds = 0
+/** Audio time of the last line, for deciding where a paragraph ends. */
+let lastAudioSeconds: number | null = null
 let lastAudioAt = 0
 let lastResultAt = 0
 let meter = 0
@@ -88,6 +99,8 @@ const resetLineState = (): void => {
   activeLine = null
   committed = ''
   lastActivityAt = 0
+  audioBaseSeconds = 0
+  lastAudioSeconds = null
 }
 
 const ensureSession = (): TranscriptSession => {
@@ -177,7 +190,7 @@ const finaliseActiveLine = (): void => {
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
-const handleResult = (text: string, final: boolean): void => {
+const handleResult = (text: string, final: boolean, atSeconds?: number): void => {
   const ctx = ctxRef
   if (!ctx) return
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -186,13 +199,34 @@ const handleResult = (text: string, final: boolean): void => {
   const current = ensureSession()
   const now = Date.now()
   const silence = Math.max(1, ctx.settings().transcription.silenceTimeout)
+  const at = atSeconds === undefined ? undefined : audioBaseSeconds + atSeconds
 
-  // A long enough gap ends the paragraph and starts a new line id.
-  if (!activeLine || (lastActivityAt && (now - lastActivityAt) / 1000 > silence)) {
+  /*
+   * A long enough gap ends the paragraph and starts a new line id.
+   *
+   * The gap is measured in the audio when the driver can say where it was,
+   * and only otherwise by the clock. Arrival times measure the recogniser's
+   * cadence, not the preacher's: a driver that batches every three seconds
+   * never appears to pause, so everything ran together into one unbounded
+   * paragraph, while one that batched every twelve seconds broke the
+   * paragraph on every window whether or not anyone had stopped speaking.
+   */
+  const gap =
+    at !== undefined && lastAudioSeconds !== null
+      ? at - lastAudioSeconds
+      : lastActivityAt
+        ? (now - lastActivityAt) / 1000
+        : 0
+  if (!activeLine || (gap > silence && (at !== undefined || lastActivityAt))) {
     finaliseActiveLine()
     activeLine = {
       id: makeId(),
-      t: Math.round(((now - current.startedAt) / 1000) * 100) / 100,
+      // When the driver knows when the audio was spoken, that is the time;
+      // otherwise the only clock available is the one that just ticked.
+      t:
+        at !== undefined
+          ? Math.round(at * 100) / 100
+          : Math.round(((now - current.startedAt) / 1000) * 100) / 100,
       text: '',
       final: false
     }
@@ -202,6 +236,7 @@ const handleResult = (text: string, final: boolean): void => {
 
   lastActivityAt = now
   lastResultAt = now
+  if (at !== undefined) lastAudioSeconds = at
 
   if (final) {
     committed = committed ? `${committed} ${clean}` : clean
@@ -293,6 +328,12 @@ const start = async (mode?: TranscriptionMode): Promise<void> => {
   meter = 0
   lastAudioAt = 0
   lastResultAt = Date.now()
+  /*
+   * The driver's audio clock restarts at zero, so record where that zero sits
+   * on this session's timeline before any line arrives.
+   */
+  audioBaseSeconds = Math.max(0, elapsedSeconds())
+  lastAudioSeconds = null
   startTicker()
   if (status.state !== 'error') setState('listening')
 }
