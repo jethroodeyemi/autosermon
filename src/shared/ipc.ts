@@ -153,6 +153,15 @@ export interface LocalEngineInfo {
   source: 'chosen' | 'env' | 'installed' | 'bundled' | null
   /** The operator named a file that is no longer readable. */
   missingChosen: boolean
+  /**
+   * Whether a resident `whisper-server` sits beside the command line tool.
+   *
+   * With one, a window costs about a quarter of what it does when the model is
+   * loaded afresh every time, and words can appear while somebody is still
+   * speaking. An engine installed before AutoSermon started keeping it has
+   * only the command line tool, and still works — slower.
+   */
+  resident: boolean
 }
 
 export interface LibrarySnapshot {

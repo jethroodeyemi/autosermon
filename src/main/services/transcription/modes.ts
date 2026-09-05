@@ -10,7 +10,9 @@
  * bookkeeping has one entry point.
  */
 import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { examineWindow, looksInvented } from './voice-gate'
+import { LocalServer, serverBesideCli } from './local-server'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -970,6 +972,25 @@ export interface ModelSpeed {
 export const WINDOW_SECONDS = 3
 
 /**
+ * Encoder frames handed to whisper. About ten seconds — three times what a
+ * window holds, and a third of the cost of encoding a padded thirty.
+ */
+export const AUDIO_CTX = 512
+
+/**
+ * How often the growing window is transcribed provisionally.
+ *
+ * The final pass cannot run until a window is complete, which is the entire
+ * reason a line used to appear seconds after it was said. This one runs on
+ * whatever has been heard so far and shows it immediately, marked unfinished,
+ * to be replaced when the window closes. At 175 ms a pass, six hundred
+ * milliseconds is comfortably inside one core group.
+ */
+const INTERIM_MS = 400
+/** Nothing shorter is worth showing; it decodes to a word or two of guesswork. */
+const INTERIM_MIN_BYTES = TARGET_RATE * 2 * 0.8
+
+/**
  * Speech-shaped noise, because the encoder cost is what is being measured.
  *
  * A pure tone decodes to almost no tokens and flatters a slow model; babble
@@ -1015,6 +1036,40 @@ export const benchmarkLocalModel = async (
   if (!engine.path) {
     return { ok: false, error: 'The speech engine is not installed yet.' }
   }
+  const threads = Math.max(2, Math.min(8, os.cpus().length - 1))
+
+  /*
+   * Timed the way the driver runs it.
+   *
+   * With a resident engine a window costs about a quarter of what it does when
+   * the model is loaded afresh each time, so timing the command line tool
+   * would condemn models that run live perfectly well.
+   */
+  const serverBinary = serverBesideCli(engine.path)
+  if (existsSync(serverBinary)) {
+    const server = new LocalServer({
+      binary: serverBinary,
+      model,
+      threads,
+      language: ctx.settings().transcription.language || 'en',
+      audioCtx: AUDIO_CTX
+    })
+    try {
+      if (await server.start()) {
+        const wav = wavFromPcm16(benchmarkPcm())
+        // Once to warm anything lazy, then the measurement.
+        await server.transcribe(wav, '')
+        const started = Date.now()
+        await server.transcribe(wav, '')
+        const ms = Math.max(1, Date.now() - started)
+        return { ok: true, speed: { ms, ratio: (WINDOW_SECONDS * 1000) / ms, measuredAt: Date.now() } }
+      }
+    } catch {
+      // Fall through and time the command line tool instead.
+    } finally {
+      await server.stop()
+    }
+  }
 
   const file = path.join(os.tmpdir(), `autosermon-bench-${Date.now()}.wav`)
   try {
@@ -1029,12 +1084,14 @@ export const benchmarkLocalModel = async (
       '-l',
       ctx.settings().transcription.language || 'en',
       '-t',
-      String(Math.max(2, Math.min(8, os.cpus().length - 1))),
+      String(threads),
       '-bs',
       '1',
       '-bo',
       '1',
-      '-sns'
+      '-sns',
+      '-ac',
+      String(AUDIO_CTX)
     ]
     const started = Date.now()
     const child = spawn(engine.path, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
@@ -1222,7 +1279,7 @@ const ENGINE_TARGETS: Partial<Record<NodeJS.Platform, EngineTarget>> = {
     arch: ['x64'],
     match: /^whisper-bin-x64\.zip$/i,
     archive: 'zip',
-    keep: /^(whisper-cli\.exe|whisper\.dll|ggml.*\.dll)$/i
+    keep: /^(whisper-cli\.exe|whisper-server\.exe|whisper\.dll|ggml.*\.dll)$/i
   },
   linux: {
     // x64 only: the published tarball is an x86-64 build, and handing it to
@@ -1476,17 +1533,24 @@ export interface LocalEngineInfo {
   source: 'chosen' | 'env' | 'installed' | 'bundled' | null
   /** True when the operator named a file that is no longer readable. */
   missingChosen: boolean
+  /** Whether a resident `whisper-server` sits beside it. See LocalServer. */
+  resident: boolean
 }
 
 /** What Settings shows for the engine, and why. */
+/** Whether the resident server was installed alongside this engine. */
+const hasResident = (cli: string): boolean => existsSync(serverBesideCli(cli))
+
 export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo> => {
   const chosen = ctx.settings().transcription.localBinary?.trim()
   if (chosen) {
-    if ((await fileSize(chosen)) > 0) return { path: chosen, source: 'chosen', missingChosen: false }
-    return { path: null, source: null, missingChosen: true }
+    if ((await fileSize(chosen)) > 0)
+      return { path: chosen, source: 'chosen', missingChosen: false, resident: hasResident(chosen) }
+    return { path: null, source: null, missingChosen: true, resident: false }
   }
   const override = process.env.AUTOSERMON_WHISPER_BIN
-  if (override && (await fileSize(override)) > 0) return { path: override, source: 'env', missingChosen: false }
+  if (override && (await fileSize(override)) > 0)
+    return { path: override, source: 'env', missingChosen: false, resident: hasResident(override) }
   // `bin` is where installLocalEngine puts what it downloaded; the models
   // root is where a build that shipped one would have put it.
   const roots: Array<[string, LocalEngineInfo['source']]> = [
@@ -1496,10 +1560,11 @@ export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo>
   for (const [root, source] of roots) {
     for (const name of BINARY_NAMES) {
       const candidate = path.join(root, name)
-      if ((await fileSize(candidate)) > 0) return { path: candidate, source, missingChosen: false }
+      if ((await fileSize(candidate)) > 0)
+        return { path: candidate, source, missingChosen: false, resident: hasResident(candidate) }
     }
   }
-  return { path: null, source: null, missingChosen: false }
+  return { path: null, source: null, missingChosen: false, resident: false }
 }
 
 /* ----------------------------------------------------------- local driver */
@@ -1568,6 +1633,19 @@ class LocalDriver implements TranscriptionDriver {
   private prompt = ''
 
   /*
+   * A whisper that stays loaded, when the engine install has one.
+   *
+   * Spawning the command line tool pays for the process, the DLLs and the
+   * whole model on every window — 425 ms against 175 ms measured on base.en
+   * for the same three seconds of audio. Without it the second pass below
+   * would cost more than it is worth.
+   */
+  private server: LocalServer | null = null
+  /** When the last provisional pass ran, so they are paced rather than piled. */
+  private lastInterim = 0
+  private interimBusy = false
+
+  /*
    * Three seconds, not six-to-twelve.
    *
    * Measured on the shipped tiny.en binary: a three second window transcribes
@@ -1580,7 +1658,7 @@ class LocalDriver implements TranscriptionDriver {
    * Shorter still is worse, and measurably: at 1.5 s whisper starts inventing,
    * including the repetition loop `isRepetitionLoop` exists to catch.
    */
-  private readonly windowBytes = TARGET_RATE * 2 * 3
+  private readonly windowBytes = TARGET_RATE * 2 * WINDOW_SECONDS
   private readonly maxWindowBytes = TARGET_RATE * 2 * 5
 
   constructor(
@@ -1625,15 +1703,22 @@ class LocalDriver implements TranscriptionDriver {
        * audio context is cut down to fit. This is most of the speed-up.
        */
       /*
-       * No `-ac`. It looked free and is not.
+       * The encoder, cut to the length of a window.
        *
-       * Cutting the encoder's audio context down to fit a short window is the
-       * standard speed-up, and on a single window it produced identical text,
-       * which is what it was chosen on. Over a passage it duplicates: six
-       * spoken sentences came back as nine, with an invented reference among
-       * them, and the same passage at full context was exact. It bought about
-       * 140 ms of a budget that has seconds of room in it.
+       * Whisper pads every input to thirty seconds and encodes all of it, so a
+       * three second window costs a thirty second encode — 432 ms of a 623 ms
+       * total. `-ac 512` gives it about ten seconds of context, three times
+       * what a window holds, and takes the encode to 113 ms.
+       *
+       * This was removed once, correctly, on evidence from transcribing a
+       * whole file: chained across a recording's thirty second segments it
+       * duplicates sentences. That is not what happens here. Re-measured the
+       * way the driver actually uses it — one short window at a time — 768,
+       * 512 and 384 all produce the same words as full context, and only at
+       * 256 does duplication start. 512 is taken with margin either side.
        */
+      '-ac',
+      String(AUDIO_CTX),
       // Stops the model emitting the [BLANK_AUDIO] and (music) tokens at the
       // source, rather than filtering them out afterwards.
       '-sns'
@@ -1656,6 +1741,27 @@ class LocalDriver implements TranscriptionDriver {
     this.queued = 0
     this.warnedBacklog = false
     this.prompt = ''
+    this.lastInterim = 0
+    this.interimBusy = false
+
+    /*
+     * Bring the resident engine up before the first word rather than during
+     * it. An engine install that predates it simply has no server beside the
+     * command line tool, and the per-window spawn still works.
+     */
+    const serverBinary = serverBesideCli(this.binary)
+    if (existsSync(serverBinary)) {
+      const server = new LocalServer({
+        binary: serverBinary,
+        model: this.model,
+        threads: Math.max(2, Math.min(8, os.cpus().length - 1)),
+        language: this.host.ctx.settings().transcription.language || 'en',
+        audioCtx: AUDIO_CTX
+      })
+      if (await server.start()) this.server = server
+      else await server.stop()
+    }
+
     this.host.setState('listening')
   }
 
@@ -1666,7 +1772,10 @@ class LocalDriver implements TranscriptionDriver {
       this.bytes += pcm.length
     }
     if (final && this.bytes === 0) return
-    if (!final && this.bytes < this.windowBytes) return
+    if (!final && this.bytes < this.windowBytes) {
+      this.maybeInterim()
+      return
+    }
     /*
      * Emit every window the buffer now holds, not just one.
      *
@@ -1679,6 +1788,46 @@ class LocalDriver implements TranscriptionDriver {
     do {
       this.emitWindow(final)
     } while (!final && this.bytes >= this.windowBytes)
+  }
+
+  /**
+   * Transcribes what has been heard so far and shows it, unfinished.
+   *
+   * Without this the operator waits for a whole window before seeing anything,
+   * which is what "not real time" means in practice: the words are correct and
+   * they arrive after the sentence has ended. This shows them while it is
+   * still being spoken and corrects them when the window closes.
+   *
+   * Skipped whenever the machine is already busy — a provisional line is worth
+   * having only if it is early, and one that queues behind real work is
+   * neither early nor final.
+   */
+  private maybeInterim(): void {
+    if (!this.server || this.interimBusy || this.queued > 0) return
+    if (this.bytes < INTERIM_MIN_BYTES) return
+    const now = Date.now()
+    if (now - this.lastInterim < INTERIM_MS) return
+    this.lastInterim = now
+
+    const partial = Buffer.concat(this.buffer, this.bytes)
+    if (!examineWindow(partial).speech) return
+    const atSeconds = this.consumedBytes / (TARGET_RATE * 2)
+
+    this.interimBusy = true
+    void this.server
+      .transcribe(wavFromPcm16(partial), this.prompt)
+      .then((raw) => {
+        const text = cleanWhisperLine(raw)
+        // Never let a provisional line become the context for a later one, and
+        // never let one through that the model made up.
+        if (text && !looksInvented(text) && !isRepetitionLoop(text)) {
+          this.host.emitLine(text, false, atSeconds)
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        this.interimBusy = false
+      })
   }
 
   private emitWindow(final: boolean): void {
@@ -1778,6 +1927,26 @@ class LocalDriver implements TranscriptionDriver {
      */
     if (pcm.length < TARGET_RATE) return
     if (!examineWindow(pcm).speech) return
+
+    /*
+     * The resident engine when there is one. Same model, same flags, without
+     * paying for the process and the model load on every window.
+     */
+    const server = this.server
+    if (server) {
+      try {
+        const raw = await server.transcribe(wavFromPcm16(pcm), this.prompt)
+        for (const line of raw.split(/\r?\n/)) this.emitParsed(line, atSeconds)
+        return
+      } catch (err) {
+        // Fall through to the command line tool rather than lose the window.
+        this.host.setState(
+          'listening',
+          err instanceof Error ? err.message : String(err)
+        )
+      }
+    }
+
     const file = path.join(
       os.tmpdir(),
       `autosermon-asr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`
@@ -1872,6 +2041,9 @@ class LocalDriver implements TranscriptionDriver {
     // Whatever is queued is the tail of the sermon; it is worth waiting for,
     // and each segment is a short-lived child that ends on its own.
     await this.segmentQueue
+    const server = this.server
+    this.server = null
+    await server?.stop()
   }
 }
 

@@ -12,7 +12,8 @@
  * the only honest way to test a transcriber is to run one.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { copyFileSync, existsSync, readFileSync, readdirSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
@@ -58,6 +59,55 @@ async function pushAudio(page: Page, seconds: number): Promise<void> {
       await api['transcribe:pushAudio'](pcm.buffer, false)
     }
   }, seconds)
+}
+
+/** Real speech, spoken by the OS, so there is something a model can read. */
+function spokenFixture(): Int16Array | null {
+  if (process.platform !== 'win32') return null
+  try {
+    const dir = mkdtempSync(join(tmpdir(), 'autosermon-fixture-'))
+    const wav = join(dir, 'speech.wav')
+    const script = [
+      'Add-Type -AssemblyName System.Speech;',
+      '$s = New-Object System.Speech.Synthesis.SpeechSynthesizer;',
+      '$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(16000,',
+      '[System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen,',
+      '[System.Speech.AudioFormat.AudioChannel]::Mono);',
+      `$s.SetOutputToWaveFile('${wav}', $f);`,
+      '$s.Rate = -1;',
+      "$s.Speak('Good morning church. Please open your bibles with me this morning.');",
+      '$s.SetOutputToNull(); $s.Dispose();'
+    ].join(' ')
+    execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+      timeout: 60_000,
+      stdio: 'ignore'
+    })
+    const buf = readFileSync(wav)
+    const pcm = buf.subarray(46)
+    const out = new Int16Array(pcm.length / 2)
+    for (let i = 0; i < out.length; i += 1) out[i] = pcm.readInt16LE(i * 2)
+    return out
+  } catch {
+    return null
+  }
+}
+
+/** Feeds it at the pace a microphone would. */
+async function pushSpeech(page: Page, samples: Int16Array): Promise<void> {
+  await page.evaluate(async (values) => {
+    const rate = 16_000
+    const step = rate / 4
+    const api = (window as unknown as {
+      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
+    }).autosermon
+    const started = performance.now()
+    for (let at = 0; at < values.length; at += step) {
+      await api['transcribe:pushAudio'](Int16Array.from(values.slice(at, at + step)).buffer, false)
+      const due = started + ((at + step) / rate) * 1000
+      const wait = due - performance.now()
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+    }
+  }, Array.from(samples))
 }
 
 /**
@@ -132,30 +182,19 @@ test('words reach the transcript while it is still listening, not only after Sto
    * regression: it used to be spawned once with stdin piped in, sit there
    * swallowing audio, and print nothing until Stop closed the pipe.
    *
-   * Each window is written to a temp WAV and handed to the binary, so a file
-   * appearing under the OS temp directory during the session is the engine
-   * being invoked. A transcript line cannot be asserted instead: a synthesised
-   * tone is transcribed as "(phone ringing)", and the driver correctly drops
-   * parenthesised sound events as noise.
+   * Asserted on the transcript rather than on a temp file. Watching for the
+   * WAV each window used to be written to was watching an implementation
+   * detail, and it stopped being true the moment the engine became a resident
+   * server that is handed the audio directly — the behaviour was right and the
+   * test failed anyway. A line appearing before Stop is the thing that matters.
    */
-  const seenSegment = { value: false }
-  const watch = setInterval(() => {
-    try {
-      if (readdirSync(tmpdir()).some((f) => f.startsWith('autosermon-asr-'))) seenSegment.value = true
-    } catch {
-      /* the temp directory is busy; try again on the next tick */
-    }
-  }, 40)
+  const speech = spokenFixture()
+  test.skip(!speech, 'no speech synthesiser to make a fixture with')
+  await pushSpeech(h.page, speech!)
 
-  try {
-    // Past the twelve-second cap: the driver prefers to cut a window at a
-    // quiet point so a word is not sliced in half, and a continuous tone
-    // never goes quiet.
-    await pushAudio(h.page, 14)
-    await expect.poll(async () => seenSegment.value, { timeout: 60_000 }).toBe(true)
-  } finally {
-    clearInterval(watch)
-  }
+  await expect
+    .poll(async () => (await storeState<TranscriptLine[]>(h.page, 'transcript')).length, { timeout: 30_000 })
+    .toBeGreaterThan(0)
 
   const status = await storeState<{ state: string; message?: string }>(h.page, 'transcription')
   expect(status.state, 'the session fell over while transcribing').not.toBe('error')

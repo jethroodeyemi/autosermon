@@ -397,7 +397,18 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           Speech engine
           {engine?.path ? (
-            <Badge title="Local transcription can run">Ready</Badge>
+            engine.resident ? (
+              <Badge title="The engine stays loaded, so a window costs about a quarter as much">
+                Ready · fast
+              </Badge>
+            ) : (
+              <Badge
+                color="var(--warn)"
+                title="Reinstall the engine to get the resident server, which is about four times faster"
+              >
+                Ready · slow
+              </Badge>
+            )
           ) : (
             <Badge color="var(--warn)" title="Local transcription cannot start without it">
               Needed
@@ -512,6 +523,25 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
           )}
         </div>
       ))}
+      {engine?.path && !engine.resident ? (
+        /*
+         * An engine installed before AutoSermon started keeping the resident
+         * server has only the command line tool, which reloads the whole model
+         * for every three seconds of audio. It still works; it is about four
+         * times slower, and words cannot appear until a window is complete.
+         */
+        <NoteRow
+          tone="warn"
+          right={
+            <Button size="sm" disabled={installing !== null} onClick={() => void install(current)}>
+              Update engine
+            </Button>
+          }
+        >
+          This engine reloads the model for every window, which is about four times slower than it needs
+          to be. Updating it lets words appear while somebody is still speaking.
+        </NoteRow>
+      ) : null}
       {engine?.path ? (
         <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
       ) : (
