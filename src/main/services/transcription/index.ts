@@ -67,6 +67,10 @@ let lastActivityAt = 0
 let audioBaseSeconds = 0
 /** Audio time of the last line, for deciding where a paragraph ends. */
 let lastAudioSeconds: number | null = null
+/** Audio time the open paragraph began, so a long one can be ended. */
+let activeLineAt: number | null = null
+/** As long as a paragraph may run without a pause to break it. */
+const MAX_PARAGRAPH_SECONDS = 25
 let lastAudioAt = 0
 let lastResultAt = 0
 let meter = 0
@@ -102,6 +106,7 @@ const resetLineState = (): void => {
   lastActivityAt = 0
   audioBaseSeconds = 0
   lastAudioSeconds = null
+  activeLineAt = null
 }
 
 const ensureSession = (): TranscriptSession => {
@@ -229,7 +234,18 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
    * sentence was appended to the paragraph before it, so the break landed
    * after words that belonged on the other side of it.
    */
-  const breaking = !activeLine || (gap > silence && (at !== undefined || lastActivityAt))
+  /*
+   * And a paragraph that has run for this long is ended regardless.
+   *
+   * Somebody reading a passage aloud never leaves a gap long enough to break
+   * on, so a continuous minute arrived as one unreadable block. Twenty-five
+   * seconds is about as much as fits on screen and about as far back as an
+   * operator scrolls to find something.
+   */
+  const overlong =
+    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > MAX_PARAGRAPH_SECONDS
+  const breaking =
+    !activeLine || overlong || (gap > silence && (at !== undefined || lastActivityAt))
   if (breaking) {
     finaliseActiveLine()
     activeLine = {
@@ -244,6 +260,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
       final: false
     }
     committed = ''
+    activeLineAt = at ?? null
     current.lines.push(activeLine)
   }
 
@@ -253,17 +270,21 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
     if (at !== undefined) lastAudioSeconds = at
   }
 
+  // The block above either found a line open or opened one.
+  const line = activeLine
+  if (!line) return
+
   if (final) {
     committed = committed ? `${committed} ${clean}` : clean
-    activeLine.text = committed
-    activeLine.final = true
+    line.text = committed
+    line.final = true
   } else {
     // Interim results reuse the same id so the renderer replaces, not appends.
-    activeLine.text = committed ? `${committed} ${clean}` : clean
-    activeLine.final = false
+    line.text = committed ? `${committed} ${clean}` : clean
+    line.final = false
   }
 
-  emitLine(activeLine)
+  emitLine(line)
   store?.save(current)
 
   if (!final) return

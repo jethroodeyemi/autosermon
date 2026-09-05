@@ -35,6 +35,16 @@ const FRAME_MS = 30
 const MIN_DYNAMIC_RANGE = 1.8
 /** Under this there is no sound at all, whatever its shape. */
 const ABSOLUTE_FLOOR = 0.0015
+/**
+ * And how much of the window has to be loud.
+ *
+ * Range alone is not enough in a real room. A chair creaking, a page turning,
+ * somebody breathing on the microphone — any one of those is a couple of loud
+ * frames in an otherwise flat window, which is a wide range and no speech, and
+ * the model answers such windows with "Oh, oh, oh.", "Mmm.", "Music". Speech
+ * is not two loud frames; a quarter of a second of it is eight.
+ */
+const MIN_SPEECH_MS = 150
 
 const frameRms = (pcm: Buffer, from: number, to: number): number => {
   let sum = 0
@@ -57,6 +67,8 @@ export interface GateVerdict {
   range: number
   /** The level of its loud parts, for reporting. */
   peak: number
+  /** Milliseconds of it that stood above the room. */
+  speechMs: number
 }
 
 /**
@@ -73,15 +85,29 @@ export const examineWindow = (pcm: Buffer, rate = 16_000): GateVerdict => {
   for (let at = 0; at + frameBytes <= pcm.length; at += frameBytes) {
     frames.push(frameRms(pcm, at, at + frameBytes))
   }
-  if (frames.length < 4) return { speech: false, range: 0, peak: 0 }
+  if (frames.length < 4) return { speech: false, range: 0, peak: 0, speechMs: 0 }
 
   const sorted = [...frames].sort((a, b) => a - b)
   const median = percentile(sorted, 0.5)
   const peak = percentile(sorted, 0.9)
-  if (peak < ABSOLUTE_FLOOR) return { speech: false, range: 0, peak }
+  if (peak < ABSOLUTE_FLOOR) return { speech: false, range: 0, peak, speechMs: 0 }
 
   const range = peak / Math.max(median, 1e-6)
-  return { speech: range >= MIN_DYNAMIC_RANGE, range, peak }
+  /*
+   * Loud compared to the quiet part of the window, not to its middle.
+   *
+   * When somebody talks for the whole window the middle is already speech, so
+   * measuring against it asks the speaker to be twice as loud as themselves and
+   * throws the window away. The floor is the twentieth percentile — the gaps
+   * between words, or the room if there are no words.
+   */
+  const quiet = percentile(sorted, 0.2)
+  const threshold = Math.max(quiet * MIN_DYNAMIC_RANGE, ABSOLUTE_FLOOR)
+  let loud = 0
+  for (const frame of frames) if (frame > threshold) loud += 1
+  const speechMs = loud * FRAME_MS
+
+  return { speech: range >= MIN_DYNAMIC_RANGE && speechMs >= MIN_SPEECH_MS, range, peak, speechMs }
 }
 
 /**
@@ -107,6 +133,20 @@ const INVENTED = new Set([
   'the'
 ])
 
+/**
+ * Words that carry no content on their own.
+ *
+ * A line made only of these is not something anybody said into a microphone —
+ * it is what the model offers when it has been handed a room. Tested against
+ * the whole line, never against a word inside one, so "and God said" is safe
+ * and a line that is only "And" is not.
+ */
+const FILLER = new Set([
+  'a', 'ah', 'am', 'and', 'bye', 'eh', 'er', 'for', 'h', 'hm', 'hmm', 'huh', 'i', 'im', 'is', 'it',
+  'm', 'mm', 'mmm', 'mhm', 'music', 'no', 'oh', 'ok', 'okay', 'so', 'thank', 'thanks', 'the', 'to',
+  'uh', 'um', 'watching', 'well', 'yeah', 'yep', 'you', 'your'
+])
+
 /** Whether a line is one of the model's stock answers to silence. */
 export const looksInvented = (text: string): boolean => {
   const clean = text
@@ -122,5 +162,13 @@ export const looksInvented = (text: string): boolean => {
    * certain: nobody says the same word four times with nothing between.
    */
   const words = clean.split(' ')
-  return words.length >= 4 && new Set(words).size === 1
+  if (words.length >= 4 && new Set(words).size === 1) return true
+
+  /*
+   * Nothing but filler. Short enough to be certain: a long sentence of small
+   * words is still a sentence, and this only ever discards a handful of them.
+   */
+  if (words.length <= 6 && words.every((word) => FILLER.has(word.replace(/'/g, '')))) return true
+
+  return false
 }

@@ -398,6 +398,22 @@ export interface Detector {
 }
 
 const RECENT_LIMIT = 20
+/**
+ * How long one utterance keeps echoing through the detector.
+ *
+ * This is not a rule about repeating yourself — a passage can be recalled at
+ * any point in a service and must produce a card every time. It exists because
+ * one spoken reference is read more than once on the way through: the line it
+ * lands on, the join of that line with the one before it, and the pass that
+ * waits to see whether a chapter is about to be given a verse. Those all
+ * happen within a window or two of each other, so a few seconds covers the
+ * echo and nothing else.
+ *
+ * It used to be a ring of twenty that never forgot, which is how a preacher
+ * who opened on Genesis 1:1, worked through Exodus and came back to Genesis
+ * 1:1 got nothing the second time.
+ */
+const RECENT_MS = 10_000
 
 /** A reference covering a whole chapter rather than a verse in it. */
 const isWholeChapter = (detection: Detection): boolean =>
@@ -474,7 +490,7 @@ export const createDetector = (
   ctx: ServiceContext,
   onDetection: (detection: Detection) => void
 ): Detector => {
-  const recent: string[] = []
+  const recent = new Map<string, number>()
   let window: string[] = []
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
@@ -490,11 +506,21 @@ export const createDetector = (
   let pending: { detections: Detection[]; line: string } | null = null
   let pendingTimer: NodeJS.Timeout | null = null
 
-  const seen = (ref: string): boolean => recent.includes(dedupeKey(ref))
+  const seen = (ref: string): boolean => {
+    const key = dedupeKey(ref)
+    const at = recent.get(key)
+    return at !== undefined && Date.now() - at < RECENT_MS
+  }
 
   const remember = (ref: string): void => {
-    recent.push(dedupeKey(ref))
-    if (recent.length > RECENT_LIMIT) recent.splice(0, recent.length - RECENT_LIMIT)
+    recent.set(dedupeKey(ref), Date.now())
+    if (recent.size > RECENT_LIMIT) {
+      // Oldest first; Map keeps insertion order and every write is a re-insert.
+      for (const key of recent.keys()) {
+        recent.delete(key)
+        if (recent.size <= RECENT_LIMIT) break
+      }
+    }
   }
 
   const translation = (): string => ctx.settings().bible.defaultTranslation || 'KJV'
@@ -519,6 +545,32 @@ export const createDetector = (
   })
 
   /** Tier 1 — synchronous reference parse. Never touches the network. */
+  /**
+   * Whether a reference is a whole chapter rather than a passage inside one.
+   *
+   * "Judges four" parses to all of Judges 4, and so does an explicit "Judges
+   * 4:1-24" — both are collapsed, because neither fits on a screen. "Romans
+   * 8:28-30" is a passage somebody asked for and is left alone, so the test is
+   * that it starts at the first verse and there is nothing after its last.
+   */
+  const coversWholeChapter = (ref: VerseRef): boolean => {
+    const bible = ctx.services.bible
+    if (!bible) return false
+    if (ref.verse !== 1 || ref.endVerse === undefined || ref.endVerse <= 1) return false
+    if (ref.endChapter !== undefined && ref.endChapter !== ref.chapter) return false
+    try {
+      const past = bible.verses(translation(), {
+        ...ref,
+        verse: ref.endVerse + 1,
+        endVerse: undefined,
+        endChapter: undefined
+      })
+      return past.length === 0
+    } catch {
+      return false
+    }
+  }
+
   const tier1 = (text: string): Detection[] => {
     const bible = ctx.services.bible
     if (!bible) return []
@@ -547,7 +599,17 @@ export const createDetector = (
       } catch {
         continue
       }
-      for (const ref of refs) {
+      for (const raw of refs) {
+        /*
+         * A chapter opens at its first verse.
+         *
+         * "Turn to Judges four" parses to the whole of Judges 4, and a card
+         * holding twenty-four verses is no use to anybody: it cannot go on a
+         * screen and it cannot be read in the panel. What the operator wants
+         * from it is the place to start, and the next-verse control takes them
+         * on from there.
+         */
+        const ref: VerseRef = coversWholeChapter(raw) ? { ...raw, endVerse: undefined } : raw
         const label = formatRef(ref)
         const key = dedupeKey(label)
         if (local.has(key)) continue
@@ -798,7 +860,7 @@ export const createDetector = (
     },
 
     reset(): void {
-      recent.length = 0
+      recent.clear()
       window = []
       generation++
       if (pendingTimer) clearTimeout(pendingTimer)

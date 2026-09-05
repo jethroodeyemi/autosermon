@@ -1940,7 +1940,17 @@ class LocalDriver implements TranscriptionDriver {
     const key = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
     if (key && key === this.lastRepeat) {
       this.repeats += 1
-      if (this.repeats >= 2) return
+      /*
+       * Generous, because this is the wrong layer to be strict at.
+       *
+       * A preacher gives a reference six or seven times while the congregation
+       * finds it, and every one of those belongs in the transcript. What this
+       * catches is the model's runaway, which does not stop at seven — it ran
+       * to fifty in a reported service. The gate that decides whether anybody
+       * spoke is what keeps those windows away from the model in the first
+       * place; this is only a backstop for when one gets through.
+       */
+      if (this.repeats >= 8) return
     } else {
       this.lastRepeat = key
       this.repeats = 0

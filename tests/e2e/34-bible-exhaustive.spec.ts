@@ -627,14 +627,15 @@ test.describe('detection', () => {
     const refs = (await detect('Turn with me to Psalm one hundred and nineteen this morning.')).map(
       (d) => d.ref
     )
-    expect(refs, 'the psalm the preacher named must be found').toContain('Psalms 119:1-176')
-    expect(refs, 'nothing else may be raised alongside it').toEqual(['Psalms 119:1-176'])
+    // A chapter opens at its first verse; the whole of Psalm 119 is not a card.
+    expect(refs, 'the psalm the preacher named must be found').toContain('Psalms 119:1')
+    expect(refs, 'nothing else may be raised alongside it').toEqual(['Psalms 119:1'])
   })
 
   test('"and" between two numbers still separates them', async () => {
     const refs = (await detect('We will read Psalm one and Psalm two together.')).map((d) => d.ref)
-    expect(refs).toContain('Psalms 1:1-6')
-    expect(refs).toContain('Psalms 2:1-12')
+    expect(refs).toContain('Psalms 1:1')
+    expect(refs).toContain('Psalms 2:1')
   })
 
   test('a sentence that merely borrows biblical words is not a paraphrase', async () => {

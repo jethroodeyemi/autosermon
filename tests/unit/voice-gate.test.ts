@@ -111,3 +111,62 @@ describe("the model's stock answers to quiet audio", () => {
     }
   })
 })
+
+describe('a room with something moving in it', () => {
+  /** A flat room with one short transient: a chair, a page, a breath. */
+  const transient = (seconds: number, floorAmp: number, burstMs: number): Buffer => {
+    const n = RATE * seconds
+    const pcm = Buffer.alloc(n * 2)
+    const burstAt = Math.floor(n / 2)
+    const burstLen = Math.floor((RATE * burstMs) / 1000)
+    let slow = 0
+    for (let i = 0; i < n; i += 1) {
+      slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
+      const inBurst = i >= burstAt && i < burstAt + burstLen
+      const amp = inBurst ? floorAmp * 12 : floorAmp
+      pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(slow * amp))), i * 2)
+    }
+    return pcm
+  }
+
+  it('is not speech, however loud the one noise was', () => {
+    // A wide dynamic range and almost none of it loud. This is the window that
+    // came back as "Oh, oh, oh." and "Music".
+    const verdict = examineWindow(transient(3, 900, 60))
+    expect(verdict.speech, `range ${verdict.range.toFixed(1)}, ${verdict.speechMs}ms loud`).toBe(false)
+  })
+
+  it('is still not speech when two things move', () => {
+    expect(examineWindow(transient(3, 900, 120)).speech).toBe(false)
+  })
+
+  it('but a quarter second of talking is', () => {
+    const room = transient(3, 900, 0)
+    const said = speech(1, 9000)
+    const both = Buffer.concat([room.subarray(0, room.length - said.length), said])
+    expect(examineWindow(both).speech).toBe(true)
+  })
+})
+
+describe('filler the model offers when handed a room', () => {
+  for (const said of ["Oh, oh, oh. I'm", 'and Mmm.', 'Music', 'And', 'Mmm', 'Uh...', 'Oh.']) {
+    it(`discards ${JSON.stringify(said)}`, () => {
+      expect(looksInvented(said)).toBe(true)
+    })
+  }
+
+  it('keeps short things a preacher actually says', () => {
+    for (const said of [
+      'Amen',
+      'Hallelujah',
+      'Let us pray',
+      'Genesis 1 verse 1',
+      'And God said',
+      'And the earth was without form',
+      'Thank you Lord for this day',
+      'Music was playing in the temple'
+    ]) {
+      expect(looksInvented(said), said).toBe(false)
+    }
+  })
+})

@@ -207,17 +207,24 @@ test('a reference the windows cut between chapter and verse gives the verse', as
 
   const refs = (await detections()).map((d) => d.ref)
   expect(refs, `expected the verse, got ${JSON.stringify(refs)}`).toContain('Judges 4:1')
-  expect(refs, 'the whole chapter must not be offered as well').not.toContain('Judges 4:1-24')
+  expect(refs, 'a whole chapter is never a card').not.toContain('Judges 4:1-24')
 })
 
-test('a chapter meant as a chapter still arrives', async () => {
+test('a chapter meant as a chapter arrives at its first verse', async () => {
   await freshSession()
   await say('please turn with me to Ruth 2.')
-  // It waits to see whether a verse follows, then gives up and says the
-  // chapter — which is what was meant.
+  /*
+   * It waits to see whether a verse follows, then gives up and offers the
+   * chapter — as its opening verse. A card holding twenty-three verses cannot
+   * go on a screen and cannot be read in the panel; what the operator wants
+   * from it is the place to start.
+   */
   await expect
     .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
-    .toContain('Ruth 2:1-23')
+    .toContain('Ruth 2:1')
+  expect((await detections()).map((d) => d.ref), 'the whole chapter is not a card').not.toContain(
+    'Ruth 2:1-23'
+  )
 })
 
 test('a number that is counting something does not become a verse', async () => {
@@ -228,8 +235,8 @@ test('a number that is counting something does not become a verse', async () => 
 
   const refs = (await detections()).map((d) => d.ref)
   expect(refs, `a headcount became scripture: ${JSON.stringify(refs)}`).not.toContain('Genesis 3:16')
-  // The chapter itself is still right, and still offered.
-  expect(refs).toContain('Genesis 3:1-24')
+  // The chapter itself is still right, and still offered — at its first verse.
+  expect(refs).toContain('Genesis 3:1')
 })
 
 /*
@@ -277,3 +284,29 @@ for (const item of REAL) {
     }
   })
 }
+
+test('a passage recalled later in the service is detected again', async () => {
+  /*
+   * Not a rule about repeating yourself. One utterance is read more than once
+   * on the way through the detector — the line, the join with the line before,
+   * and the pass that waits for a verse — so a few seconds of suppression
+   * covers that echo. A preacher returning to a passage after working through
+   * another book is a new event and needs the card again, because that card is
+   * how it goes back on the screen.
+   */
+  await freshSession()
+  await say('Open the book of Genesis 1 verse 1.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 10_000 })
+    .toContain('Genesis 1:1')
+
+  await say('Now turn with me to the book of Exodus 1 verse 1.')
+
+  // Past the echo window, which is the only thing suppression is for.
+  await h.page.waitForTimeout(11_000)
+  const before = (await detections()).filter((d) => d.ref === 'Genesis 1:1').length
+  await say('And back to the book of Genesis 1 verse 1.')
+  await expect
+    .poll(async () => (await detections()).filter((d) => d.ref === 'Genesis 1:1').length, { timeout: 10_000 })
+    .toBeGreaterThan(before)
+})
