@@ -12,6 +12,7 @@ import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, Kbd, useToast } from '@/components/ui'
 import { InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
+import { chordFromEvent } from '@/lib/chord'
 
 /** Stored in the hotkey map so it persists with everything else. */
 const VOICE_KEY = 'voiceSlideControl'
@@ -21,6 +22,14 @@ const LABELS: Record<string, { label: string; desc: string }> = {
   toggleTranscription: { label: 'Start / stop transcription', desc: 'Start or stop transcription.' },
   toggleRecording: { label: 'Start / stop recording', desc: 'Start or stop video and audio recording together.' },
   clearOutput: { label: 'Clear / off live', desc: 'Clear the current live program output.' },
+  clearSlideLayer: {
+    label: 'Clear slide layer',
+    desc: 'Take the slide down and leave the media layer up.'
+  },
+  clearMediaLayer: {
+    label: 'Clear media layer',
+    desc: 'Take the background down and leave the slide up.'
+  },
   stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item.' },
   toggleStageTimer: { label: 'Start / stop stage timer', desc: 'Stop the active timer, or start the next item.' },
   quickTimer: { label: 'Quick timer', desc: 'Open the quick timer entry box.' },
@@ -45,16 +54,6 @@ export const formatChord = (chord: string): string =>
     .map((part) => (part === 'Mod' ? (isMac ? '⌘' : 'Ctrl') : part))
     .join(isMac ? ' ' : ' + ')
 
-const chordFromEvent = (e: KeyboardEvent): string | null => {
-  if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return null
-  const parts: string[] = []
-  if (e.ctrlKey || e.metaKey) parts.push('Mod')
-  if (e.altKey) parts.push('Alt')
-  if (e.shiftKey) parts.push('Shift')
-  const name = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key
-  parts.push(name)
-  return parts.join('+')
-}
 
 export const HotkeysPage: React.FC = () => {
   const settings = useSettings()

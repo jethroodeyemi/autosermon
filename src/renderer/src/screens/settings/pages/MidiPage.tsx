@@ -52,14 +52,16 @@ export const MidiPage: React.FC = () => {
   const connect = useCallback(async () => {
     const request = midiRequest()
     if (!request) {
+      /*
+       * There is no second place to look.
+       *
+       * MIDI here is Chromium's Web MIDI, which exists in this window and
+       * nowhere else — the app ships no native MIDI binding. This used to ask
+       * the main process, which answered with a hard-coded empty list, so the
+       * page implied a search it was not making.
+       */
       setSupport('unsupported')
-      // Fall back to whatever the main process can see.
-      try {
-        const devices = await window.autosermon['system:midiDevices']()
-        setOutputs(devices.map((d) => ({ id: d.id, label: d.label })))
-      } catch {
-        setOutputs([])
-      }
+      setOutputs([])
       return
     }
     setSupport('checking')
@@ -88,9 +90,23 @@ export const MidiPage: React.FC = () => {
   if (!settings) return <PageBusy />
   const midi = settings.midi
 
+  const deviceOptions = outputs.map((o) => ({ value: o.id, label: o.label }))
+  const value = deviceOptions.some((o) => o.value === midi.deviceId) ? midi.deviceId : deviceOptions[0]?.value ?? ''
+
   const sendTest = async (): Promise<void> => {
     const access = accessRef.current
-    const output = access ? Array.from(access.outputs.values()).find((o) => o.id === midi.deviceId) : undefined
+    /*
+     * The device the page is showing, not the one in settings.
+     *
+     * On a fresh install `midi.deviceId` is '' while the select displays the
+     * first port — so this looked it up, found nothing, fell through to the
+     * main process and told the operator to "open Settings → MIDI" while they
+     * were standing on Settings → MIDI.
+     */
+    const wanted = deviceOptions.some((o) => o.value === midi.deviceId)
+      ? midi.deviceId
+      : deviceOptions[0]?.value ?? ''
+    const output = access ? Array.from(access.outputs.values()).find((o) => o.id === wanted) : undefined
     if (output) {
       const status = 0x90 | Math.max(0, Math.min(15, midi.channel - 1))
       output.send([status, midi.note, midi.velocity])
@@ -98,16 +114,15 @@ export const MidiPage: React.FC = () => {
       push('success', `Sent note ${midi.note} on channel ${midi.channel}.`)
       return
     }
-    try {
-      const res = await window.autosermon['system:midiTest']()
-      push(res.ok ? 'success' : 'error', res.ok ? 'Test note sent by the main process.' : res.error ?? 'No MIDI output available.')
-    } catch (err) {
-      push('error', `Could not send a test note. ${err instanceof Error ? err.message : String(err)}`)
-    }
+    /*
+     * There is genuinely nowhere to send it.
+     *
+     * This used to call a main-process handler that could only ever answer
+     * "no" — MIDI here is Chromium's Web MIDI, which exists in the renderer
+     * and nowhere else — so the fallback dressed a certainty up as an attempt.
+     */
+    push('error', 'No MIDI output is connected. Plug in an interface or start a virtual port, then refresh.')
   }
-
-  const deviceOptions = outputs.map((o) => ({ value: o.id, label: o.label }))
-  const value = deviceOptions.some((o) => o.value === midi.deviceId) ? midi.deviceId : deviceOptions[0]?.value ?? ''
 
   return (
     <>
@@ -147,7 +162,8 @@ export const MidiPage: React.FC = () => {
           )}
         </Card>
 
-        <Card title="Default parameters" desc="Used as defaults when creating MIDI automations.">
+        {/* There are no automations. These three are the note the button below sends. */}
+        <Card title="Test note" desc="The channel, note and velocity the test below sends.">
           <NumberRow
             label="Channel (1–16)"
             value={midi.channel}

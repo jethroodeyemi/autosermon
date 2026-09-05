@@ -233,6 +233,35 @@ export const MediaModal: React.FC = () => {
 
   /* ----------------------------------------------------------- upload */
 
+  /**
+   * Files dragged in from the desktop.
+   *
+   * The same gesture the dock accepts, for the same reason: dragging a
+   * picture onto a media library is what people expect to work. Electron
+   * removed `File.path`, so the paths come from the preload bridge.
+   */
+  const [fileOver, setFileOver] = useState(false)
+
+  const importPaths = useCallback(
+    async (paths: string[]) => {
+      if (paths.length === 0) {
+        push('warn', 'That could not be read from disk. Use Upload instead.')
+        return
+      }
+      setBusy(true)
+      try {
+        const added = await window.autosermon['media:import'](paths)
+        await useStore.getState().refreshLibrary()
+        push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
+      } catch (err) {
+        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+      } finally {
+        setBusy(false)
+      }
+    },
+    [push]
+  )
+
   const upload = useCallback(async () => {
     const filters = wantsVideo
       ? [{ name: 'Videos', extensions: VIDEO_EXT }]
@@ -279,7 +308,7 @@ export const MediaModal: React.FC = () => {
     }
   }, [refreshServer])
 
-  const lanUrl = server.remoteUrl ?? (server.url ? `${server.url.replace(/\/$/, '')}/media` : null)
+  const lanUrl = server.mediaUrl ?? (server.url ? `${server.url.replace(/\/$/, '')}/media` : null)
 
   /* ---------------------------------------------------------- library */
 
@@ -288,7 +317,9 @@ export const MediaModal: React.FC = () => {
     return media
       .filter((a) => (wantsVideo ? a.kind === 'video' : wantsImage ? a.kind === 'image' : a.kind !== 'audio'))
       .filter((a) => !q || a.name.toLowerCase().includes(q))
-      .sort((a, b) => b.createdAt - a.createdAt)
+    // No sort: the store already hands these back in the order the operator
+    // set in the media dock. Re-sorting by import date here made the same
+    // library look different depending on which surface was showing it.
   }, [media, query, wantsVideo, wantsImage])
 
   const selectedAsset = browsable.find((a) => a.id === selected) ?? null
@@ -456,7 +487,29 @@ export const MediaModal: React.FC = () => {
                   : `Nothing matches “${query.trim()}”.`}
               </div>
             ) : (
-              <div className={s.mediaGrid}>
+              <div
+                className={s.mediaGrid}
+                style={fileOver ? { outline: '2px dashed var(--accent)', outlineOffset: -3 } : undefined}
+                onDragOver={(e) => {
+                  if (!Array.from(e.dataTransfer.types).includes('Files')) return
+                  e.preventDefault()
+                  e.dataTransfer.dropEffect = 'copy'
+                  setFileOver(true)
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFileOver(false)
+                }}
+                onDrop={(e) => {
+                  if (!Array.from(e.dataTransfer.types).includes('Files')) return
+                  e.preventDefault()
+                  setFileOver(false)
+                  void importPaths(
+                    Array.from(e.dataTransfer.files)
+                      .map((f) => window.autosermon.pathForFile(f))
+                      .filter(Boolean)
+                  )
+                }}
+              >
                 {browsable.map((a) => (
                   <button
                     key={a.id}

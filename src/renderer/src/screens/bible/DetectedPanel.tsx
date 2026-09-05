@@ -16,12 +16,13 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { useStore, type DetFilter } from '@/store'
+import { OfflineFallback } from './OfflineFallback'
 import { preview, useVerseActions } from './VerseCard'
 import s from './bible.module.css'
 
 const FILTERS: Array<{ value: DetFilter; label: string; title: string }> = [
-  { value: 'All', label: 'All', title: 'Everything detected' },
-  { value: 'Verses', label: 'Verses', title: 'Detected scripture' },
+  { value: 'All', label: 'All', title: 'Everything in this feed' },
+  { value: 'Verses', label: 'Verses', title: 'Scripture the transcript detected' },
   { value: 'AI Notes', label: 'Notes', title: 'AI notes' },
   { value: 'Starred', label: '★', title: 'Starred items' }
 ]
@@ -49,6 +50,18 @@ const markLive = (id: string): void =>
     detections: st.detections.map((d) => (d.id === id ? { ...d, read: true, wentLive: true } : d))
   }))
 
+/**
+ * Stars a detection, or removes a verse that only exists because it was
+ * starred — the same rule the star button in the Bible tab follows.
+ */
+const unstarOrToggle = (d: Detection): void => {
+  if (d.manual && d.starred) {
+    useStore.setState((st) => ({ detections: st.detections.filter((x) => x.id !== d.id) }))
+    return
+  }
+  useStore.getState().starDetection(d.id)
+}
+
 const markAllRead = (): void =>
   useStore.setState((st) => ({ detections: st.detections.map((d) => (d.read ? d : { ...d, read: true })) }))
 
@@ -66,6 +79,7 @@ export const DetectedPanel: React.FC = () => {
   const patchSettings = useStore((st) => st.patchSettings)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const transcription = useStore((st) => st.transcription)
+  const program = useStore((st) => st.program)
 
   const actions = useVerseActions()
   const { menu, openAt, openUnder } = useMenu()
@@ -89,7 +103,14 @@ export const DetectedPanel: React.FC = () => {
     const starredOnly = detFilter === 'Starred'
     const out: FeedRow[] = []
     for (const d of detections) {
-      if (starredOnly ? d.starred : wantVerses) out.push({ kind: 'detection', at: d.at, id: d.id, detection: d })
+      /*
+       * Verses is a record of what the speaker said, so a verse the operator
+       * starred out of a search does not belong in it — it was never
+       * detected. All still holds everything in the panel, and Starred is
+       * where a starred verse is meant to be found.
+       */
+      const wanted = starredOnly ? d.starred : d.manual ? detFilter === 'All' : wantVerses
+      if (wanted) out.push({ kind: 'detection', at: d.at, id: d.id, detection: d })
     }
     for (const n of aiNotes) {
       if (starredOnly ? n.starred : wantNotes) out.push({ kind: 'note', at: n.at, id: n.id, note: n })
@@ -98,6 +119,19 @@ export const DetectedPanel: React.FC = () => {
   }, [detections, aiNotes, detFilter])
 
   const unread = detections.filter((d) => !d.read).length
+
+  /*
+   * What is on the screen right now.
+   *
+   * The card used to light up on click, which said "you picked this", not
+   * "the congregation is reading this" — and after a detection went live by
+   * itself, nothing in the feed showed which one. Read from the program, so
+   * it is right however the verse got there: a click, Auto live, a hotkey or
+   * the Bible tab.
+   */
+  const liveContent = program.live && !program.blackout ? program.content : null
+  const liveRef = liveContent?.type === 'scripture' ? liveContent.ref : null
+  const liveNoteId = liveContent?.type === 'note' ? liveContent.note.id : null
 
   /* --- new detections: follow them, and mirror into the search history --- */
 
@@ -168,7 +202,11 @@ export const DetectedPanel: React.FC = () => {
     { label: 'Add as slide', onSelect: () => void actions.addSlide(verseText(d), d.ref) },
     { label: 'Open in Bible tab', onSelect: () => void actions.openInBibleTab(d.ref) },
     { label: 'Copy text', onSelect: () => void actions.copyText(`${verseText(d)}\n${d.ref}`) },
-    { label: 'Star', checked: d.starred, onSelect: () => useStore.getState().starDetection(d.id) },
+    {
+      label: d.manual ? 'Unstar' : 'Star',
+      checked: d.starred,
+      onSelect: () => unstarOrToggle(d)
+    },
     { sep: true },
     { label: 'Compare translations', onSelect: () => actions.compare(d.ref) },
     { label: 'Mark as read', disabled: d.read, onSelect: () => markRead(d.id) }
@@ -196,7 +234,9 @@ export const DetectedPanel: React.FC = () => {
             ? 'Nothing is starred yet. Star a verse or a note to keep it here for the rest of the service.'
             : detFilter === 'AI Notes'
               ? 'No AI notes yet. Notes appear as the sermon is transcribed.'
-              : 'No detected scripture yet in this session.'}
+              : detFilter === 'Verses'
+                ? 'No scripture has been detected yet. Verses the speaker reads or paraphrases appear here; verses you star from a search are under ★.'
+                : 'Nothing in this session yet.'}
         </p>
         <Button size="md" title="Show everything detected" onClick={() => setDetFilter('All')}>
           Show all
@@ -278,6 +318,7 @@ export const DetectedPanel: React.FC = () => {
           >
             Paraphrase
           </button>
+          <OfflineFallback when={paraphraseOn && (bible?.paraphrase.mode ?? 'online') !== 'offline'} />
           <label className={s.numField} title="Match threshold — edit the value">
             <input
               type="number"
@@ -317,8 +358,15 @@ export const DetectedPanel: React.FC = () => {
               <DetectionRow
                 key={row.id}
                 detection={row.detection}
-                color={row.detection.kind === 'paraphrase' ? paraphraseColor : directColor}
+                color={
+                  row.detection.manual
+                    ? 'var(--warn)'
+                    : row.detection.kind === 'paraphrase'
+                      ? paraphraseColor
+                      : directColor
+                }
                 selected={selected === row.id}
+                live={liveRef !== null && liveRef === row.detection.ref}
                 hoverPreview={general?.hoverPreview ?? false}
                 onSelect={() => {
                   setSelected(row.id)
@@ -330,7 +378,7 @@ export const DetectedPanel: React.FC = () => {
                 }}
                 onAddSlide={() => void actions.addSlide(verseText(row.detection), row.detection.ref)}
                 onOpen={() => void actions.openInBibleTab(row.detection.ref)}
-                onStar={() => useStore.getState().starDetection(row.detection.id)}
+                onStar={() => unstarOrToggle(row.detection)}
                 onMenu={(e) => {
                   markRead(row.detection.id)
                   openAt(e, detectionMenu(row.detection))
@@ -341,6 +389,7 @@ export const DetectedPanel: React.FC = () => {
                 key={row.id}
                 note={row.note}
                 selected={selected === row.id}
+                live={liveNoteId === row.note.id}
                 onSelect={() => setSelected(row.id)}
                 onGoLive={() => void actions.goLiveNote(row.note)}
                 onAddSlide={() => void actions.addSlide(row.note.text)}
@@ -378,6 +427,8 @@ interface DetectionRowProps {
   detection: Detection
   color: string
   selected: boolean
+  /** This reference is what the congregation is looking at. */
+  live: boolean
   hoverPreview: boolean
   onSelect: () => void
   onGoLive: () => void
@@ -391,6 +442,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
   detection: d,
   color,
   selected,
+  live,
   hoverPreview,
   onSelect,
   onGoLive,
@@ -400,8 +452,8 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
   onMenu
 }) => (
   <div
-    className={cx(s.detRow, selected && s.detRowOn)}
-    title={`${d.ref} · ${d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live · right-click for options`}
+    className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
+    title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live · right-click for options`}
     onClick={(e) => {
       onSelect()
       // A detection is a candidate the operator is choosing to show, and
@@ -415,11 +467,16 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
     <div className={s.detHead}>
       {!d.read && <span className={s.detUnread} style={{ background: color }} title="Not seen yet" />}
       <span className={s.detRef}>{d.ref}</span>
-      <span className={s.detConf} title={`${d.kind === 'paraphrase' ? 'Paraphrase' : 'Direct'} match confidence`}>
-        {Math.round(d.confidence)}%
-      </span>
+      {d.manual ? (
+        <span className={s.detConf} title="Starred from a search, not heard in the sermon">
+          starred
+        </span>
+      ) : (
+        <span className={s.detConf} title={`${d.kind === 'paraphrase' ? 'Paraphrase' : 'Direct'} match confidence`}>
+          {Math.round(d.confidence)}%
+        </span>
+      )}
       <span style={{ flex: 1 }} />
-      {d.wentLive && <span className={s.detLive} title="Already sent to the output">live</span>}
       <span className={s.detTime}>{new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       <button
         type="button"
@@ -482,6 +539,8 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
 interface NoteRowProps {
   note: AiNote
   selected: boolean
+  /** This note is what the congregation is looking at. */
+  live: boolean
   onSelect: () => void
   onGoLive: () => void
   onAddSlide: () => void
@@ -489,9 +548,9 @@ interface NoteRowProps {
   onMenu: (e: React.MouseEvent) => void
 }
 
-const NoteRow: React.FC<NoteRowProps> = ({ note, selected, onSelect, onGoLive, onAddSlide, onStar, onMenu }) => (
+const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoLive, onAddSlide, onStar, onMenu }) => (
   <div
-    className={cx(s.detRow, selected && s.detRowOn)}
+    className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
     title="AI note · click to go live · right-click for options"
     onClick={(e) => {
       onSelect()

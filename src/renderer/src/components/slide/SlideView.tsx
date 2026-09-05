@@ -8,8 +8,9 @@
  * at every size — the reason a 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Background, Layer, Slide, TextStyle } from '@shared/types'
+import type { Autofit, Background, Layer, Slide, TextStyle } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 
 export interface SlideViewProps {
@@ -34,7 +35,16 @@ export interface SlideViewProps {
   style?: React.CSSProperties
 }
 
-const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | undefined): React.CSSProperties => {
+export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | undefined): React.CSSProperties => {
+  /*
+   * Nothing at all, so the program's media layer shows through.
+   *
+   * Two spellings reach here and mean the same thing: a theme writes
+   * `type: 'none'`, and a slide has written `solid / transparent` since long
+   * before the media layer existed. Honouring only one of them would make the
+   * same intent render differently depending on where it was set.
+   */
+  if (bg.type === 'none' || bg.value === 'transparent') return {}
   if (bg.type === 'solid') return { background: bg.value }
   if (bg.type === 'gradient') return { background: bg.value }
   if (bg.type === 'image') {
@@ -92,33 +102,57 @@ function renderHighlighted(text: string, highlights: string[], color: string): R
 }
 
 /**
- * Shrink-to-fit. Text is laid out at its natural size, then scaled down until it
- * fits its box. Runs in a layout effect so there is no visible reflow.
+ * The size text is painted at, once autofit has had its say.
+ *
+ * Fits by font size, not by transform. A transform is paint-only: the layout
+ * box keeps its unscaled size, so CSS alignment goes on positioning the box it
+ * measured rather than the glyphs the congregation sees, and the text lands
+ * outside its region — which is exactly how scripture came to be clipped on
+ * the projector. Changing the size reflows, so what is measured is what is
+ * painted.
+ *
+ * The three modes are the three the inspector offers: `off` paints the
+ * authored size, `shrink` only comes down, `both` also goes up to fill the box.
  */
 function useAutofit(
-  ref: React.RefObject<HTMLDivElement>,
-  enabled: boolean,
+  outerRef: React.RefObject<HTMLDivElement>,
+  innerRef: React.RefObject<HTMLDivElement>,
+  base: number,
+  mode: Autofit,
   deps: unknown[]
 ): number {
-  const [scale, setScale] = useState(1)
+  const [size, setSize] = useState(base)
+
+  /*
+   * Re-fit whenever the box changes size, not only when the slide changes.
+   *
+   * The fitted size is only correct for the box it was measured in. A window
+   * resize, a panel drag, or simply the first layout pass arriving after the
+   * effect all leave a stale size behind — and the editor canvas, which is
+   * sized by its container rather than by any prop, had no other way to know.
+   */
+  const [resizes, setResizes] = useState(0)
   useLayoutEffect(() => {
-    if (!enabled) {
-      setScale(1)
+    const outer = outerRef.current
+    if (!outer || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setResizes((n) => n + 1))
+    ro.observe(outer)
+    return () => ro.disconnect()
+  }, [outerRef])
+
+  useLayoutEffect(() => {
+    const outer = outerRef.current
+    const inner = innerRef.current
+    if (!outer || !inner) return
+    if (mode === 'off') {
+      inner.style.fontSize = `${base}px`
+      setSize(base)
       return
     }
-    const el = ref.current
-    if (!el) return
-    const inner = el.firstElementChild as HTMLElement | null
-    if (!inner) return
-    inner.style.transform = 'scale(1)'
-    const available = { w: el.clientWidth, h: el.clientHeight }
-    const needed = { w: inner.scrollWidth, h: inner.scrollHeight }
-    if (needed.w === 0 || needed.h === 0 || available.w === 0) return
-    const next = Math.min(1, available.w / needed.w, available.h / needed.h)
-    setScale(Number.isFinite(next) && next > 0 ? next : 1)
+    setSize(fitFontSize(outer, inner, base, { grow: mode === 'both' }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
-  return scale
+  }, [...deps, resizes])
+  return size
 }
 
 const TextLayerView: React.FC<{
@@ -128,12 +162,15 @@ const TextLayerView: React.FC<{
   onEditText?: (id: string, text: string) => void
 }> = ({ layer, scale, editing, onEditText }) => {
   const boxRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
   const baseSize = layer.style.fontSize ?? Math.round(CANVAS.height * 0.075)
-  const fit = useAutofit(boxRef, layer.style.autofit !== 'off', [
+  const fitted = useAutofit(boxRef, innerRef, baseSize * scale, layer.style.autofit, [
     layer.text,
     layer.rect.w,
     layer.rect.h,
     baseSize,
+    layer.style.autofit,
+    layer.style.padding,
     layer.style.lineHeight,
     layer.style.fontFamily,
     scale
@@ -178,12 +215,9 @@ const TextLayerView: React.FC<{
       }}
     >
       <div
+        ref={innerRef}
         style={{
-          fontSize: baseSize * scale,
-          transform: `scale(${fit})`,
-          transformOrigin:
-            `${layer.style.align === 'left' ? 'left' : layer.style.align === 'right' ? 'right' : 'center'} ` +
-            `${layer.style.verticalAlign === 'top' ? 'top' : layer.style.verticalAlign === 'bottom' ? 'bottom' : 'center'}`,
+          fontSize: fitted,
           whiteSpace: 'pre-wrap',
           textWrap: 'balance',
           /*

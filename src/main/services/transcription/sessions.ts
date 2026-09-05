@@ -11,7 +11,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { SaveDialogResult } from '../../../shared/ipc'
 import type { ServiceContext } from '../../context'
-import type { Id, TranscriptSession } from '../../../shared/types'
+import type { Id, TranscriptExportFormat, TranscriptSession } from '../../../shared/types'
 import os from 'node:os'
 
 const DEBOUNCE_MS = 1500
@@ -33,7 +33,7 @@ export interface SessionStore {
   list: () => Promise<SessionSummary[]>
   get: (id: Id) => Promise<TranscriptSession | null>
   remove: (id: Id) => Promise<void>
-  exportSession: (id: Id, format: 'txt' | 'srt' | 'json') => Promise<SaveDialogResult>
+  exportSession: (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   dispose: () => void
 }
 
@@ -69,6 +69,72 @@ export const toTxt = (session: TranscriptSession): string => {
     .filter((line) => line.text.trim())
     .map((line) => `[${clock(line.t)}] ${line.text.trim()}`)
   return [...head, ...body, ''].join('\n')
+}
+
+/**
+ * The service summary — the Pro tier's "advanced export".
+ *
+ * A transcript is a wall of text. This is the document someone actually files
+ * after a Sunday: what was preached, the scripture that came up with the
+ * wording it came up in, the points the notes engine pulled out, and only then
+ * the transcript itself. Markdown so it opens anywhere and pastes into a
+ * newsletter without a converter.
+ */
+const NL = String.fromCharCode(10)
+
+export const toSummary = (session: TranscriptSession): string => {
+  const started = new Date(session.startedAt)
+  const minutes = session.endedAt
+    ? Math.max(1, Math.round((session.endedAt - session.startedAt) / 60_000))
+    : null
+
+  const out: string[] = [`# ${session.title}`, '', started.toLocaleString()]
+  if (minutes) out.push(`${minutes} minute${minutes === 1 ? '' : 's'}`)
+  out.push('')
+
+  const points = session.notes.filter((n) => n.type === 'point' || n.type === 'summary')
+  if (points.length) {
+    out.push('## Outline', '')
+    for (const note of points) out.push(`- ${note.text.trim()}`)
+    out.push('')
+  }
+
+  const quotes = session.notes.filter((n) => n.type === 'quote')
+  if (quotes.length) {
+    out.push('## Quotes', '')
+    for (const note of quotes) out.push(`> ${note.text.trim()}`, '')
+  }
+
+  const applications = session.notes.filter((n) => n.type === 'application')
+  if (applications.length) {
+    out.push('## Application', '')
+    for (const note of applications) out.push(`- ${note.text.trim()}`)
+    out.push('')
+  }
+
+  // Each reference once, in the order it was first raised.
+  const seen = new Set<string>()
+  const scripture = session.detections.filter((d) => {
+    if (!d.ref || seen.has(d.ref)) return false
+    seen.add(d.ref)
+    return true
+  })
+  if (scripture.length) {
+    out.push('## Scripture', '')
+    for (const hit of scripture) {
+      const text = hit.verses.map((v) => v.text).join(' ').replace(/\s+/g, ' ').trim()
+      out.push(`### ${hit.ref}`, '')
+      if (text) out.push(text, '')
+      if (hit.sourceText) out.push(`*Said as:* “${hit.sourceText.trim()}”`, '')
+    }
+  }
+
+  out.push('## Transcript', '')
+  for (const line of session.lines) {
+    if (line.text.trim()) out.push(`**[${clock(line.t)}]** ${line.text.trim()}`, '')
+  }
+
+  return out.join(NL)
 }
 
 export const toSrt = (session: TranscriptSession): string => {
@@ -244,17 +310,19 @@ export const createSessionStore = (
       }
     },
 
-    async exportSession(id: Id, format: 'txt' | 'srt' | 'json'): Promise<SaveDialogResult> {
+    async exportSession(id: Id, format: TranscriptExportFormat): Promise<SaveDialogResult> {
       const session = await getSession(id)
       if (!session) {
         ctx.toast('error', 'That transcript is no longer available.')
         return { canceled: true, path: null }
       }
       const win = ctx.mainWindow()
+      // The summary is Markdown; the rest are named after themselves.
+      const extension = format === 'summary' ? 'md' : format
       const options = {
-        title: 'Export transcript',
-        defaultPath: `${safeName(session.title)}.${format}`,
-        filters: [{ name: format.toUpperCase(), extensions: [format] }]
+        title: format === 'summary' ? 'Export service summary' : 'Export transcript',
+        defaultPath: `${safeName(session.title)}.${extension}`,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }]
       }
 
       // Under the E2E harness there is nobody to answer an OS dialog, so it
@@ -264,7 +332,7 @@ export const createSessionStore = (
       if (process.env.AUTOSERMON_E2E === '1') {
         const dir = path.join(os.tmpdir(), 'autosermon-e2e-out')
         await fs.mkdir(dir, { recursive: true })
-        target = path.join(dir, `${safeName(session.title)}.${format}`)
+        target = path.join(dir, `${safeName(session.title)}.${extension}`)
       } else {
         const result = win
           ? await dialog.showSaveDialog(win, options)
@@ -274,10 +342,19 @@ export const createSessionStore = (
       }
 
       const body =
-        format === 'json' ? JSON.stringify(session, null, 2) : format === 'srt' ? toSrt(session) : toTxt(session)
+        format === 'json'
+          ? JSON.stringify(session, null, 2)
+          : format === 'srt'
+            ? toSrt(session)
+            : format === 'summary'
+              ? toSummary(session)
+              : toTxt(session)
       try {
         await fs.writeFile(target, body, 'utf8')
-        ctx.toast('success', `Transcript exported to ${path.basename(target)}.`)
+        ctx.toast(
+          'success',
+          `${format === 'summary' ? 'Summary' : 'Transcript'} exported to ${path.basename(target)}.`
+        )
         return { canceled: false, path: target }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)

@@ -13,7 +13,13 @@
  */
 import type Stripe from 'stripe'
 import { prisma } from '@/lib/db'
-import { planOfSubscription, statusOfSubscription, stripe, stripeConfigured } from '@/lib/stripe'
+import {
+  periodOfSubscription,
+  planOfSubscription,
+  statusOfSubscription,
+  stripe,
+  stripeConfigured
+} from '@/lib/stripe'
 import { freePeriodEnd } from '@/lib/plans'
 
 export const runtime = 'nodejs'
@@ -51,7 +57,9 @@ export async function POST(req: Request): Promise<Response> {
         if (!orgId || !subId) break
         // Read the subscription back rather than trusting the session's copy:
         // the session is a snapshot from before payment settled.
-        await applySubscription(orgId, await stripe().subscriptions.retrieve(subId))
+        // A completed checkout is the one event allowed to introduce a new
+        // subscription id, because it is the event that created it.
+        await applySubscription(orgId, await stripe().subscriptions.retrieve(subId), { adopt: true })
         break
       }
       case 'customer.subscription.updated':
@@ -59,7 +67,7 @@ export async function POST(req: Request): Promise<Response> {
         const sub = event.data.object
         const orgId = sub.metadata?.organizationId
         if (!orgId) break
-        await applySubscription(orgId, sub)
+        await applySubscription(orgId, sub, { adopt: false })
         break
       }
       default:
@@ -81,9 +89,26 @@ export async function POST(req: Request): Promise<Response> {
  * A subscription that is not one of ours, or that has ended, lands the church
  * back on Free rather than leaving a stale paid plan in force.
  */
-async function applySubscription(organizationId: string, sub: Stripe.Subscription): Promise<void> {
+async function applySubscription(
+  organizationId: string,
+  sub: Stripe.Subscription,
+  options: { adopt: boolean }
+): Promise<void> {
   const existing = await prisma.subscription.findUnique({ where: { organizationId } })
   if (!existing) return
+
+  /*
+   * Only the subscription this church is actually on may write its row.
+   *
+   * Every event used to be mirrored regardless of which subscription it named.
+   * A church that had ended an old subscription — or had two, which checkout
+   * made possible — could be dropped to FREE mid-month by a
+   * customer.subscription.deleted for the one that no longer mattered. The
+   * completed-checkout path adopts a new id deliberately; nothing else may.
+   */
+  if (!options.adopt && existing.stripeSubscriptionId && existing.stripeSubscriptionId !== sub.id) {
+    return
+  }
 
   const plan = planOfSubscription(sub)
   const status = statusOfSubscription(sub)
@@ -99,6 +124,9 @@ async function applySubscription(organizationId: string, sub: Stripe.Subscriptio
     data: {
       plan: live ? (plan === 'pro' ? 'PRO' : 'STANDARD') : 'FREE',
       status: live ? status : 'ACTIVE',
+      // Read off the price Stripe actually billed, not off what was requested:
+      // the workspace shows this back to the church as what it is paying.
+      period: live && periodOfSubscription(sub) === 'yearly' ? 'YEARLY' : 'MONTHLY',
       stripeSubscriptionId: sub.id,
       stripePriceId: item?.price.id ?? null,
       stripeCustomerId: typeof sub.customer === 'string' ? sub.customer : sub.customer.id,

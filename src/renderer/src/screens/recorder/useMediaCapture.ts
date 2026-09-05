@@ -311,13 +311,146 @@ const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void>
 /* ------------------------------------------------------ recording */
 
 const MIMES: Record<CaptureKind, string[]> = {
-  video: ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'],
-  audio: ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus']
+  /*
+   * MP4/H.264 first, because a recording nobody can play is not a recording.
+   *
+   * This used to record VP9 in WebM, which Chromium plays and Windows does
+   * not: an operator double-clicked their sermon and got an error, on the one
+   * file they most needed to hand to someone. H.264 in MP4 plays on Windows,
+   * macOS, phones and in every editor without installing anything. WebM stays
+   * as the fallback for builds whose encoder cannot do MP4.
+   */
+  video: [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm'
+  ],
+  audio: ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']
 }
 
+/**
+ * The format the encoder will actually produce, tested rather than asked.
+ *
+ * `MediaRecorder.isTypeSupported` answers true for H.264 in MP4 on machines
+ * where recording it yields no data at all — the encoder accepts the config,
+ * starts, and never fires `ondataavailable`. Believing it would mean a whole
+ * sermon recorded to a zero-byte file with nothing on screen to say so, which
+ * is far worse than the WebM playback problem MP4 is here to solve.
+ *
+ * So each candidate is run for a fraction of a second against a throwaway
+ * stream, and the first one that hands back real bytes is the one used. The
+ * result is cached: this happens once per launch, before the first take.
+ */
+const proven: Partial<Record<CaptureKind, string>> = {}
+
+const probeStream = (kind: CaptureKind): { stream: MediaStream; close: () => void } => {
+  if (kind === 'audio') {
+    const ctx = new AudioContext()
+    const dest = ctx.createMediaStreamDestination()
+    const osc = ctx.createOscillator()
+    osc.connect(dest)
+    osc.start()
+    return {
+      stream: dest.stream,
+      close: () => {
+        try {
+          osc.stop()
+        } catch {
+          /* already stopped */
+        }
+        void ctx.close()
+      }
+    }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = 320
+  canvas.height = 180
+  const paint = canvas.getContext('2d')
+  // A still canvas can encode to nothing at all, so give it something to do.
+  const timer = window.setInterval(() => {
+    if (!paint) return
+    paint.fillStyle = paint.fillStyle === '#000000' ? '#ffffff' : '#000000'
+    paint.fillRect(0, 0, canvas.width, canvas.height)
+  }, 40)
+  const stream = canvas.captureStream(25)
+  return {
+    stream,
+    close: () => {
+      window.clearInterval(timer)
+      stream.getTracks().forEach((t) => t.stop())
+    }
+  }
+}
+
+const producesData = (kind: CaptureKind, mimeType: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    let probe: { stream: MediaStream; close: () => void } | null = null
+    let recorder: MediaRecorder | null = null
+    let settled = false
+    const done = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      window.clearTimeout(timer)
+      try {
+        recorder?.stop()
+      } catch {
+        /* already stopped */
+      }
+      probe?.close()
+      resolve(ok)
+    }
+    const timer = window.setTimeout(() => done(false), 1200)
+    try {
+      probe = probeStream(kind)
+      recorder = new MediaRecorder(probe.stream, { mimeType })
+      recorder.ondataavailable = (ev) => done(ev.data && ev.data.size > 0)
+      recorder.onerror = () => done(false)
+      recorder.start(150)
+    } catch {
+      done(false)
+    }
+  })
+
+/**
+ * The format to record in, right now.
+ *
+ * Returns the proven one once the probe has finished, and until then the
+ * safest thing that works everywhere. Pressing record has to start recording
+ * immediately — waiting a second or two for a probe is not a trade a live
+ * tool can make — so the preferred format is an upgrade the probe grants, not
+ * a promise made before it is checked.
+ */
 export const pickMimeType = (kind: CaptureKind): string => {
   if (typeof MediaRecorder === 'undefined') return ''
-  return MIMES[kind].find((m) => MediaRecorder.isTypeSupported(m)) ?? ''
+  const settled = proven[kind]
+  if (settled !== undefined) return settled
+  return MIMES[kind].find((m) => SAFE.test(m) && MediaRecorder.isTypeSupported(m)) ?? ''
+}
+
+/**
+ * Formats that have never been seen to accept a config and then produce
+ * nothing. WebM is what Chromium has always encoded natively.
+ */
+const SAFE = /webm/i
+
+/** The proven format, probing the candidates in order the first time. */
+export const provenMimeType = async (kind: CaptureKind): Promise<string> => {
+  if (typeof MediaRecorder === 'undefined') return ''
+  const cached = proven[kind]
+  if (cached !== undefined) return cached
+  for (const candidate of MIMES[kind]) {
+    if (!MediaRecorder.isTypeSupported(candidate)) continue
+    if (await producesData(kind, candidate)) {
+      proven[kind] = candidate
+      return candidate
+    }
+  }
+  // Nothing proved itself; let the browser choose and let the main process
+  // name the file from the bytes it receives.
+  proven[kind] = ''
+  return ''
 }
 
 /** "WEBM · VP9 · 6.0 Mbps" — what the encoder is actually producing. */
@@ -340,6 +473,17 @@ const runChain = (kind: CaptureKind, job: () => Promise<void>, quiet = false): v
     })
 }
 
+/*
+ * Start probing as soon as the app has a renderer.
+ *
+ * By the time anyone presses record the answer is cached, so the first take of
+ * the morning is not the one that waits.
+ */
+if (typeof MediaRecorder !== 'undefined' && typeof document !== 'undefined') {
+  void provenMimeType('video')
+  void provenMimeType('audio')
+}
+
 const startRecording = async (
   kind: CaptureKind,
   opts: { viaIpc: boolean; videoBitrate?: number }
@@ -355,16 +499,22 @@ const startRecording = async (
     return
   }
 
+  /*
+   * The container is decided here and named to the main process, because the
+   * file's extension has to match what the encoder actually produces. An MP4
+   * written as .webm is refused by every player before it reads a byte.
+   */
+  const mimeType = pickMimeType(kind)
+
   if (opts.viaIpc) {
     try {
-      await window.autosermon['recorder:start'](kind)
+      await window.autosermon['recorder:start'](kind, { [kind]: mimeType })
     } catch (err) {
       notify(kind, 'error', `Recording could not start. ${err instanceof Error ? err.message : String(err)}`)
       return
     }
   }
 
-  const mimeType = pickMimeType(kind)
   const config: MediaRecorderOptions = {}
   if (mimeType) config.mimeType = mimeType
   if (kind === 'video' && opts.videoBitrate) config.videoBitsPerSecond = opts.videoBitrate

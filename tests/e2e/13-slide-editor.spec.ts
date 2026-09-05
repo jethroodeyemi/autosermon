@@ -289,3 +289,74 @@ test.describe('closing', () => {
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { timeout: 5000 }).toBe(false)
   })
 })
+
+/*
+ * The canvas fit must never collapse to its floor.
+ *
+ * `fitFontSize` binary-searches down to a 1px floor when nothing fits, which
+ * is right for a thumbnail a few hundred pixels wide and catastrophic on the
+ * editor canvas. It shipped exactly that way: `inkBounds` seeded its union
+ * with the element's own full-width box, so the horizontal test compared an
+ * edge against itself and failed on a ~0.012px rounding difference between a
+ * device-pixel-snapped rect and unsnapped computed padding. No size fitted, the
+ * search bottomed out, and the heading painted at one pixel.
+ *
+ * It has to be measured HERE rather than on the audience output: the mismatch
+ * only appears at a fractional canvas scale, and the output paints 1:1 with
+ * whole-pixel padding, so the same slide is fine there. The whole suite was
+ * green while the editor showed a blank canvas.
+ */
+test('canvas text is painted at the size it asked for, not the fit floor', async () => {
+  /*
+   * The viewport is part of the test.
+   *
+   * The canvas scales to fit whatever room it has, and the mismatch this
+   * guards only appears at scales whose padding lands on an awkward fraction.
+   * 1600x1000 puts the canvas at ~47%, which is where it was first seen. A few
+   * sizes are swept so the check does not depend on one lucky number.
+   */
+  const original = h.page.viewportSize()
+  try {
+  for (const size of [
+    { width: 1600, height: 1000 },
+    { width: 1440, height: 900 },
+    { width: 1280, height: 860 }
+  ]) {
+    await h.page.setViewportSize(size)
+    await openEditor()
+    await h.page.waitForTimeout(1200)
+
+  const painted = await h.page.evaluate(() => {
+    // The biggest instance is the canvas; the small ones are slide thumbnails.
+    const inners = Array.from(document.querySelectorAll<HTMLElement>('div')).filter(
+      (el) => el.children.length === 0 && (el.textContent ?? '').trim().length > 0
+    )
+    let best: { font: number; boxW: number; boxH: number; text: string } | null = null
+    for (const el of inners) {
+      const outer = el.parentElement
+      if (!outer) continue
+      const box = outer.getBoundingClientRect()
+      if (box.width < 300) continue
+      const font = parseFloat(getComputedStyle(el).fontSize)
+      if (!best || box.width > best.boxW) {
+        best = { font, boxW: box.width, boxH: box.height, text: (el.textContent ?? '').slice(0, 40) }
+      }
+    }
+    return best
+  })
+
+    expect(painted, 'the editor canvas should paint a text layer').not.toBeNull()
+    // The default when a layer names no size is 7.5% of canvas height, so the
+    // painted size tracks the box. A fiftieth of it is the floor, not a fit.
+    const floor = painted!.boxH * 0.02
+    expect(
+      painted!.font,
+      `at ${size.width}x${size.height}, "${painted!.text}" painted at ${painted!.font.toFixed(2)}px in a ` +
+        `${Math.round(painted!.boxH)}px box — the fit collapsed to its floor instead of a real size`
+    ).toBeGreaterThan(floor)
+  }
+  } finally {
+    if (original) await h.page.setViewportSize(original)
+    await closeEditor()
+  }
+})

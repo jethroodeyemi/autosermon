@@ -7,16 +7,41 @@
  * DisplayLayout so the layout editor genuinely drives the output.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import type { DisplayLayout, LayoutRegion, ProgramContent, ProgramState, Transition, Verse } from '@shared/types'
+import type {
+  DisplayLayout,
+  LayoutRegion,
+  Output,
+  ProgramContent,
+  ProgramState,
+  Theme,
+  Transition,
+  Verse
+} from '@shared/types'
 import { CANVAS } from '@shared/defaults'
-import { SlideView } from './SlideView'
-import { fitFontSize } from '@/lib/fit'
+import { SlideView, bgStyle } from './SlideView'
+import { fitFontSize, regionFontBase } from '@/lib/fit'
+import { applyThemeToSlide } from '@/lib/theme'
 import { timerDisplay } from '@/lib/format'
 
 export interface ProgramViewProps {
   state: ProgramState
   width: number
   layouts: DisplayLayout[]
+  /**
+   * Which surface this is painting.
+   *
+   * Content is decided once for the whole building; how it looks belongs to
+   * the output — its own layouts, its own theme, its own blackout, its own
+   * timer. Null means
+   * the program's own settings, which is what the operator's preview uses
+   * when it is not mirroring a particular screen.
+   */
+  output?: Output | null
+  /**
+   * Themes available to this window, so an output's theme can be resolved.
+   * Omitted where no output theme is in play, which costs nothing.
+   */
+  themes?: Theme[]
   timerSeconds?: number
   timerLabel?: string
   timerActive?: boolean
@@ -174,6 +199,8 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   state,
   width,
   layouts,
+  output = null,
+  themes,
   timerSeconds = 0,
   timerLabel,
   timerActive = false,
@@ -189,13 +216,83 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   // Key the fade on the content identity so each change re-triggers the animation.
   const contentKey = contentIdentity(content)
 
+  /**
+   * The layout to paint a content family with, most specific first: this
+   * output's own choice, then the program-wide default from Settings, then
+   * whatever exists for that target. A layout id that no longer resolves falls
+   * through rather than blanking the screen.
+   */
+  const layoutFor = (target: 'scripture' | 'notes'): DisplayLayout | undefined => {
+    const scripture = target === 'scripture'
+    const wanted = [
+      scripture ? output?.scriptureLayoutId : output?.notesLayoutId,
+      scripture ? state.scriptureLayoutId : state.notesLayoutId
+    ]
+    for (const id of wanted) {
+      if (!id) continue
+      const chosen = layouts.find((l) => l.id === id)
+      if (chosen) return chosen
+    }
+    return layouts.find((l) => l.target === target) ?? layouts[0]
+  }
+
+  /**
+   * The media layer, beneath every slide.
+   *
+   * Two layers, the way ProPresenter has them. It is a sibling of the keyed
+   * content node rather than a child, because that node is re-keyed on every
+   * slide change and React would remount a playing video with it — restarting
+   * the background in front of the congregation on every advance.
+   *
+   * Its own key is the asset alone, so changing the fit or the dim restyles
+   * the video instead of reloading it.
+   */
+  const mediaLayer = (): React.ReactNode => {
+    const media = state.media
+    // The same guard body() uses: a blackout has to cut this too, or the
+    // most visible thing on the screen is the one thing blackout misses.
+    if (!media || media.type === 'none' || state.blackout || output?.blackout) return null
+
+    const url = media.assetId ? resolveAsset?.(media.assetId) : media.value || undefined
+    return (
+      <div
+        key={media.assetId ?? media.value}
+        data-program-media=""
+        style={{ position: 'absolute', inset: 0, ...bgStyle(media, resolveAsset) }}
+      >
+        {media.type === 'video' && url && (
+          <video
+            src={url}
+            autoPlay={media.autoplay !== false}
+            loop={media.loop !== false}
+            muted={media.muted !== false}
+            playsInline
+            style={{
+              position: 'absolute',
+              inset: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: media.fit ?? 'cover'
+            }}
+          />
+        )}
+        {typeof media.dim === 'number' && media.dim > 0 && (
+          <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${media.dim})` }} />
+        )}
+      </div>
+    )
+  }
+
   const body = (): React.ReactNode => {
-    if (state.blackout || !content) return null
+    // The program's blackout cuts every screen; an output can also cut itself.
+    if (state.blackout || output?.blackout || !content) return null
 
     if (content.type === 'slide') {
+      // An output's theme restyles the slide on the way to this screen only.
+      const theme = output?.themeId ? themes?.find((t) => t.id === output.themeId) : null
       return (
         <SlideView
-          slide={content.slide}
+          slide={applyThemeToSlide(content.slide, theme)}
           width={width}
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
@@ -206,7 +303,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     }
 
     if (content.type === 'scripture') {
-      const layout = layouts.find((l) => l.target === 'scripture') ?? layouts[0]
+      const layout = layoutFor('scripture')
       if (!layout) return null
       const scripture = layout.regions.find((r) => r.kind === 'scripture')
       const reference = layout.regions.find((r) => r.kind === 'reference')
@@ -215,14 +312,14 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           {scripture && (
             <div style={regionStyle(scripture, scale)}>
-              <FitText base={Math.round(height * 0.075)} deps={[contentKey, width]}>
+              <FitText base={regionFontBase(scripture, height, scale)} deps={[contentKey, width, layout]}>
                 <ScriptureBody verses={content.verses} layout={layout} />
               </FitText>
             </div>
           )}
           {reference && (
             <div style={regionStyle(reference, scale)}>
-              <FitText base={Math.round(height * 0.045)} deps={[contentKey, width]}>
+              <FitText base={regionFontBase(reference, height, scale)} deps={[contentKey, width, layout]}>
                 <span>
                   {content.ref}
                   {layout.showTranslationName ? ` (${content.translation})` : ''}
@@ -235,14 +332,14 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     }
 
     if (content.type === 'note') {
-      const layout = layouts.find((l) => l.target === 'notes') ?? layouts[0]
+      const layout = layoutFor('notes')
       const region = layout?.regions.find((r) => r.kind === 'note')
       if (!layout || !region) return null
       return (
         <>
           <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           <div style={regionStyle(region, scale)}>
-            <FitText base={Math.round(height * 0.05)} deps={[contentKey, width]}>
+            <FitText base={regionFontBase(region, height, scale)} deps={[contentKey, width, layout]}>
               <span>
                 {layout.showNoteType && (
                   <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>
@@ -290,6 +387,8 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         ...style
       }}
     >
+      {mediaLayer()}
+
       <div
         key={preview ? undefined : contentKey}
         data-program-content=""
@@ -302,7 +401,15 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         {body()}
       </div>
 
-      {state.showTimer && !state.blackout && (
+      {/*
+        The screen's own switch decides, and can say no.
+        This used to OR the two, so "Timer on this screen" could only ever add
+        a countdown — an operator turning it off for the foyer while the global
+        switch was on watched the foyer keep counting. The program-wide setting
+        is the default: it is written to every output when it changes, so both
+        controls are real and the more specific one wins.
+      */}
+      {(output ? output.showTimer : state.showTimer) && !state.blackout && !output?.blackout && (
         <div
           className="mono"
           style={{
@@ -322,11 +429,27 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   )
 }
 
+/**
+ * The media layer: a background that outlives the slides drawn on top of it.
+ *
+ * Rendered as a sibling of the keyed content node rather than inside it, so a
+ * slide advance does not remount it — remounting restarts a playing video in
+ * front of the congregation.
+ */
 function layoutBackground(
   layout: DisplayLayout,
   resolveAsset?: (id: string) => string | undefined
 ): React.CSSProperties {
   const bg = layout.background
+  /*
+   * No fill: paint nothing, so the program's media layer shows through.
+   *
+   * Every other branch here ends in an opaque colour — the `|| '#000'` below
+   * turns even an empty value into black — which is why a theme had to gain a
+   * way to say "none" before a media layer could be seen behind scripture at
+   * all.
+   */
+  if (bg.type === 'none' || bg.value === 'transparent') return {}
   if (bg.type === 'image' && bg.assetId) {
     const url = resolveAsset?.(bg.assetId)
     return url ? { backgroundImage: `url("${url}")`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: '#000' }

@@ -23,6 +23,7 @@ import type {
   AiModelInfo,
   AiProviderId,
   AiProviderInfo,
+  AiReach,
   AiToolResult,
   Id,
   Session,
@@ -50,6 +51,7 @@ import {
   missingKeyError,
   readKey
 } from './providers'
+import { recapSlides } from './recap'
 import { createSlideTools, type SlideTools } from './slides'
 
 /** How long a model list stays fresh before the next fetch goes to the wire. */
@@ -188,6 +190,40 @@ const defaults = (): { provider: AiProviderId; model: string } => {
 
 /* ----------------------------------------------------------- completion */
 
+/** A newline, named so it survives being written into this file by tooling. */
+const NEWLINE = String.fromCharCode(10)
+
+/**
+ * Whether the provider answered last time it was asked.
+ *
+ * Every caller that can degrade — online search, paraphrase re-ranking, AI
+ * notes — falls back to the local index and carries on. That is the right
+ * behaviour on a Sunday morning, but done silently it left the operator
+ * reading offline results under a switch that said Online. This is what the
+ * UI reads to say so.
+ */
+let reachState: AiReach = { ok: null, message: null, at: 0 }
+
+export const aiReach = (): AiReach => reachState
+
+const noteReach = (ok: boolean, message: string | null): void => {
+  const changed = reachState.ok !== ok || reachState.message !== message
+  reachState = { ok, message, at: Date.now() }
+  if (changed) ctxRef?.emit({ type: 'ai:reach', reach: reachState })
+}
+
+/**
+ * A failure that means "the provider could not be reached", as opposed to one
+ * that means "the provider said no".
+ *
+ * A rejected request, a bad key or an exhausted quota all carry a status: the
+ * network worked. Only a request that never got an answer clears reachability,
+ * because only that one makes the results the operator is looking at come from
+ * somewhere else.
+ */
+const isUnreachable = (err: unknown): boolean =>
+  err instanceof AiError && !err.cancelled && err.status === null
+
 const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse> => {
   const ctx = ctxOrThrow()
   const chosen = defaults()
@@ -230,12 +266,16 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
       baseUrlFor(ctx, provider),
       lease.signal
     )
+    noteReach(true, null)
     if (provider === 'cloud') {
       // The gateway's own ledger is authoritative; this keeps the local view
       // honest between syncs so an offline operator still sees credits fall.
       ctx.services.account?.meter('credits', creditsFor(res))
     }
     return res
+  } catch (err) {
+    if (isUnreachable(err)) noteReach(false, err instanceof Error ? err.message : String(err))
+    throw err
   } finally {
     lease.release()
   }
@@ -376,6 +416,8 @@ const mod: ServiceModule = {
       }
     })
 
+    ctx.handle('ai:reach', async (): Promise<AiReach> => reachState)
+
     ctx.handle('ai:cancel', async (signalId: string): Promise<void> => {
       if (!signalId) return
       cancelSignal(signalId)
@@ -411,6 +453,64 @@ const mod: ServiceModule = {
       }
     })
 
+    /*
+     * The Pro tier's sermon recap.
+     *
+     * Composed from what the service already produced — the notes engine's
+     * points and the detector's verses — so it works with or without a model.
+     * The plan is checked here as well as in the UI: this runs on the
+     * operator's own machine, so the greyed-out button is a courtesy and this
+     * is the enforcement.
+     */
+    ctx.handle('ai:recapSlides', async (sessionId?: Id): Promise<Slide[]> => {
+      const verdict = ctx.services.account?.gate('recapSlides', 'credits')
+      if (verdict && !verdict.allowed) {
+        ctx.toast('info', verdict.message)
+        return []
+      }
+
+      const session = ctx.services.transcription?.currentSession() ?? null
+      if (!session || (sessionId && session.id !== sessionId)) {
+        ctx.toast('warn', 'There is no sermon to recap yet — start a transcript first.')
+        return []
+      }
+
+      const slides = await recapSlides(session, {
+        polish: async (points, title) => {
+          if (!configured()) return null
+          const chosen = defaults()
+          const res = await complete({
+            provider: chosen.provider,
+            model: chosen.model,
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You rewrite sermon notes as slide bullets for a congregation to read on a screen. ' +
+                  'Keep the preacher’s meaning and vocabulary. One line each, under twelve words, no ' +
+                  'numbering, no commentary. Reply with one bullet per line and nothing else.'
+              },
+              { role: 'user', content: [`Sermon: ${title}`, '', ...points].join(NEWLINE) }
+            ],
+            temperature: 0.2
+          })
+          const lines = res.text
+            .split(NEWLINE)
+            .map((l) => l.replace(/^[-•*\d.)\s]+/, '').trim())
+            .filter(Boolean)
+          return lines.length ? lines : null
+        }
+      })
+
+      if (slides.length === 0) {
+        ctx.toast('info', 'Nothing to recap yet — no points or verses were picked up in this service.')
+        return []
+      }
+      // A recap costs one completion when a model is in play.
+      if (configured()) ctx.services.account?.meter('credits', 1)
+      return slides
+    })
+
     ctx.handle('ai:proofread', async (text: string): Promise<{ text: string; changes: string[] }> => {
       const source = text ?? ''
       if (!tools) return { text: source, changes: [] }
@@ -433,7 +533,29 @@ const mod: ServiceModule = {
       }
     })
 
-    ctx.services.ai = { complete, defaults, configured }
+    /*
+     * `slidesFromText` is published here on purpose.
+     *
+     * The library's importer probes for it (aiSlideBridge) to build slides
+     * that honour a template's layouts and scripture settings. It was never
+     * exposed, so that probe always failed, the branch was dead, and an AI
+     * template silently fell back to a second and much thinner prompt.
+     */
+    ctx.services.ai = {
+      complete,
+      defaults,
+      configured,
+      reach: aiReach,
+      slidesFromText: async (text, templateId, hint) => {
+        if (!tools) return []
+        try {
+          return await tools.slidesFromText(text ?? '', templateId ?? null, hint)
+        } catch (err) {
+          if (!isCancelled(err)) ctx.toast('error', `Slides: ${errorMessage(err)}`)
+          return []
+        }
+      }
+    }
   },
 
   async ready(): Promise<void> {

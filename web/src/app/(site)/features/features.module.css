@@ -20,18 +20,14 @@
 .tick { color: var(--success); flex: none; font-size: 12px; line-height: 1.5; }
 
 .shot {
-  aspect-ratio: 16 / 10;
+  /* Real screenshots of the app: let each keep its own proportions. */
+  width: 100%;
+  height: auto;
+  display: block;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
-  background:
-    linear-gradient(var(--surface), var(--sunken)),
-    repeating-linear-gradient(45deg, transparent 0 12px, rgba(255, 255, 255, 0.02) 12px 24px);
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  text-align: center;
+  background: var(--sunken);
 }
-.shotLabel { font-size: 12px; color: var(--fg-subtle); }
 
 @media (max-width: 900px) {
   .row { grid-template-columns: 1fr; gap: 28px; }

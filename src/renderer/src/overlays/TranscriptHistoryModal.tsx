@@ -4,7 +4,7 @@
  * txt / srt / json and can be deleted.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import type { Id, TranscriptSession } from '@shared/types'
+import type { Id, TranscriptSession , TranscriptExportFormat } from '@shared/types'
 import { useStore } from '@/store'
 import { Badge, Button, ConfirmDialog, Modal, Spinner, useMenu, useToast, cx } from '@/components/ui'
 import { ms, relativeDate } from '@/lib/format'
@@ -82,7 +82,7 @@ export const TranscriptHistoryModal: React.FC = () => {
   }, [open, selectedId])
 
   const exportSession = useCallback(
-    async (id: Id, format: 'txt' | 'srt' | 'json') => {
+    async (id: Id, format: TranscriptExportFormat) => {
       try {
         const res = await window.autosermon['transcribe:exportSession'](id, format)
         if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
@@ -134,6 +134,13 @@ export const TranscriptHistoryModal: React.FC = () => {
                   title="Export this transcript"
                   onClick={(e) =>
                     openUnder(e, [
+                      {
+                        label: 'Service summary (.md)',
+                        // Pro. Main refuses and says why on any other plan, so
+                        // the item is offered rather than hidden.
+                        onSelect: () => void exportSession(selected.id, 'summary')
+                      },
+                      { sep: true },
                       { label: 'Plain text (.txt)', onSelect: () => void exportSession(selected.id, 'txt') },
                       { label: 'Subtitles (.srt)', onSelect: () => void exportSession(selected.id, 'srt') },
                       { label: 'Data (.json)', onSelect: () => void exportSession(selected.id, 'json') }

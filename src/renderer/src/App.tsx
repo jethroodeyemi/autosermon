@@ -20,11 +20,13 @@ import { QuickImportModal } from '@/overlays/QuickImportModal'
 import { TranscriptHistoryModal } from '@/overlays/TranscriptHistoryModal'
 import { CompareModal } from '@/overlays/CompareModal'
 import { ShortcutsModal } from '@/overlays/ShortcutsModal'
+import { AddSlideDialog } from '@/overlays/AddSlideDialog'
 import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
 import { useHotkeys } from '@/hooks/useHotkeys'
 import { useMainEvents } from '@/hooks/useMainEvents'
+import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
 import { Spinner, ToastProvider } from '@/components/ui'
 
 const Screens: React.FC = () => {
@@ -150,7 +152,16 @@ const AppInner: React.FC = () => {
 
   return (
     <div
-      style={{ height: '100vh', minWidth: 1180, display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}
+      /*
+       * No pixel floor here. Electron's own `minWidth` is the OUTER window
+       * size, so the content area at the smallest allowed window is narrower
+       * than it by the width of the frame — a CSS floor set to the same number
+       * guarantees the shell is wider than the window it lives in, and the
+       * whole app picks up a horizontal scrollbar with the right-hand controls
+       * of every row pushed out of reach. The layout shrinks instead; the
+       * panel minimums inside it are what actually stop it collapsing.
+       */
+      style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}
     >
       <UpdateBanner />
       <AppHeader />
@@ -167,6 +178,7 @@ const AppInner: React.FC = () => {
       <CompareModal />
       <ShortcutsModal />
       <QuickEditModal />
+      <AddSlideDialog />
       <OnboardingModal />
       <ProductTour />
     </div>
@@ -175,6 +187,13 @@ const AppInner: React.FC = () => {
 
 export const App: React.FC = () => (
   <ToastProvider>
-    <AppInner />
+    {/*
+      Capture sits above the screens so a take survives leaving the Recorder
+      tab — and so Shift+R, which works from anywhere, has a MediaRecorder to
+      attach to. Started from another screen it used to write an empty file.
+    */}
+    <CaptureProvider>
+      <AppInner />
+    </CaptureProvider>
   </ToastProvider>
 )

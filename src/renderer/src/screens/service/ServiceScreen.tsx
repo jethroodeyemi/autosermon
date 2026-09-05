@@ -8,13 +8,14 @@
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Id, ServiceItem, Slide, Theme } from '@shared/types'
+import type { Id, ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
-import { useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { minutes, timeRange } from '@/lib/format'
+import { liveSlideIndex } from '@/lib/live'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
 import {
   Button,
@@ -22,7 +23,6 @@ import {
   Dot,
   Empty,
   InputGroup,
-  Kbd,
   Modal,
   PromptDialog,
   SearchIcon,
@@ -32,6 +32,9 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
+import { DestinationDialog, type Destination } from '@/overlays/DestinationDialog'
+import { slideForAsset } from '@/components/media/shared'
+import { MediaDock } from './MediaDock'
 import { LibrarySidebar } from './LibrarySidebar'
 import { ProgramPanel } from './ProgramPanel'
 import { TranscriptPanel } from './TranscriptPanel'
@@ -45,6 +48,26 @@ const PANELS: PanelSpec[] = [
   { id: 'rail', defaultSize: 360, minSize: 300, maxSize: 560 }
 ]
 const PANEL_IDS = PANELS.map((p) => p.id)
+
+/**
+ * The stage splits vertically: the deck above, the media dock below.
+ *
+ * The dock is the fixed panel and the deck is flexible, which is what makes
+ * the seam grow the dock when it is dragged upward — see Panels.tsx, where the
+ * handle targets the next non-flex panel with a negative sign. The order of
+ * these entries is load-bearing: persisted sizes are stored positionally.
+ */
+const STAGE_PANELS: PanelSpec[] = [
+  { id: 'deck', flex: true },
+  /*
+   * The ceiling is deliberately well under the smallest supported window.
+   * Panels clamp to pixels and never consult the container, so a taller
+   * maximum would let the dock swallow the deck entirely at 1180x700 and
+   * leave the operator with no slides and no obvious way back.
+   */
+  { id: 'mediaDock', defaultSize: 190, minSize: 96, maxSize: 380 }
+]
+const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
 
 /** Marks the service item a slide deck hands off to; stored on the item. */
 const DEFAULT_TAG = 'presentation-default:'
@@ -66,7 +89,7 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
 }
 
 export const ServiceScreen: React.FC = () => {
-  const slideBuilder = useEntitlement('aiSlideBuilder', 'credits')
+  const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
   /* ------------------------------------------------------------ store */
   const settings = useStore((st) => st.settings)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
@@ -84,7 +107,7 @@ export const ServiceScreen: React.FC = () => {
   const setThumbWidth = useStore((st) => st.setThumbWidth)
   const slideFilter = useStore((st) => st.slideFilter)
   const setSlideFilter = useStore((st) => st.setSlideFilter)
-  const liveKey = useStore((st) => st.liveKey)
+  const program = useStore((st) => st.program)
   const timer = useStore((st) => st.timer)
   const setOverlay = useStore((st) => st.setOverlay)
   const openEditor = useStore((st) => st.openEditor)
@@ -93,6 +116,8 @@ export const ServiceScreen: React.FC = () => {
   const setActiveItem = useStore((st) => st.setActiveItem)
   const createItem = useStore((st) => st.createItem)
   const updateItem = useStore((st) => st.updateItem)
+  const savePlaylist = useStore((st) => st.savePlaylist)
+  const media = useStore((st) => st.media)
   const deleteItem = useStore((st) => st.deleteItem)
   const addSlides = useStore((st) => st.addSlides)
   const updateSlide = useStore((st) => st.updateSlide)
@@ -108,6 +133,9 @@ export const ServiceScreen: React.FC = () => {
   const { push } = useToast()
   const resolveAsset = useAssetResolver()
   const { initialSizes, onSizes } = useLocalPanelSizes('service', settings?.panels, savePanelSizes, PANEL_IDS)
+  // Its own group id, so the dock's height is remembered apart from the
+  // sidebar and rail widths.
+  const stagePanels = useLocalPanelSizes('serviceStage', settings?.panels, savePanelSizes, STAGE_PANEL_IDS)
 
   const item = items.find((i) => i.id === activeItemId) ?? null
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
@@ -164,11 +192,17 @@ export const ServiceScreen: React.FC = () => {
     )
   }, [item, slideFilter])
 
-  const liveIndex = useMemo(() => {
-    if (!liveKey || !item) return null
-    const [id, idx] = liveKey.split(':')
-    return id === item.id ? Number(idx) : null
-  }, [liveKey, item])
+  /*
+   * Which slide of this item is on the wall.
+   *
+   * Read from the program, not from `liveKey` — that records what THIS window
+   * last sent and survives everything that takes the slide down again: Clear,
+   * the output being switched off, a blackout, or another window sending
+   * something else. The grid went on outlining a slide the congregation could
+   * not see.
+   */
+  const liveIndex = useMemo(() => liveSlideIndex(program, item?.id ?? null), [program, item?.id])
+
 
   const groupColorOf = useCallback(
     (group: string | undefined): string | undefined => {
@@ -182,6 +216,41 @@ export const ServiceScreen: React.FC = () => {
   /* --------------------------------------------------------- dialogs */
   const [renameTarget, setRenameTarget] = useState<ServiceItem | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<ServiceItem | null>(null)
+
+  /*
+   * Anything that creates library content asks first.
+   *
+   * The library is the entry point — an item lives in a folder — so "Blank
+   * presentation" and every importer have to know which folder before they
+   * run, and whether this Sunday's running order wants it. They used to file
+   * into whatever was open and leave the operator to find it later.
+   */
+  const [placing, setPlacing] = useState<{
+    title: string
+    what: string
+    kind?: ItemKind
+    run: (destination: Destination) => Promise<void>
+  } | null>(null)
+
+  /*
+   * Deleting reaches every playlist, so the dialog counts them.
+   *
+   * An operator clearing one item out of this Sunday's order should be told
+   * before they take it out of the three services that also use it — and
+   * pointed at the entry that does what they meant.
+   */
+  const deleteMessage = useMemo(() => {
+    if (!deleteTarget) return ''
+    const slides = deleteTarget.slides.length
+    const using = playlists.filter((p) => p.itemIds.includes(deleteTarget.id))
+    const also =
+      using.length > 0
+        ? ` It is in ${using.length} playlist${using.length === 1 ? '' : 's'} (${using
+            .map((p) => p.name)
+            .join(', ')}), and will be removed from ${using.length === 1 ? 'it' : 'them'}. To take it out of this one only, use “Remove from playlist”.`
+        : ''
+    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'} from the library?${also} You can restore it from Settings → Recovery.`
+  }, [deleteTarget, playlists])
   const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
 
   /* ---------------------------------------------------- slide actions */
@@ -366,8 +435,28 @@ export const ServiceScreen: React.FC = () => {
     [push]
   )
 
+  /**
+   * A media file becomes a slide on the open item.
+   *
+   * Double-clicking a tile in the dock, or its "Add as slide" entry, both land
+   * here. With nothing open there is nothing to add to, so it says so rather
+   * than inventing an item behind the operator's back — see DestinationDialog
+   * for why that guess is the wrong one.
+   */
+  const addMediaSlide = useCallback(
+    (asset: MediaAsset) => {
+      if (!item) {
+        push('warn', 'Open a service item first, then add media to it.')
+        return
+      }
+      void addSlides(item.id, [slideForAsset(asset)])
+      push('success', `“${asset.name}” added as a slide.`)
+    },
+    [addSlides, item, push]
+  )
+
   const itemMenuFor = useCallback(
-    (target: ServiceItem): MenuItemSpec[] => [
+    (target: ServiceItem, opts?: { canDelete?: boolean }): MenuItemSpec[] => [
       {
         label: 'Copy slides',
         onSelect: () => {
@@ -380,27 +469,74 @@ export const ServiceScreen: React.FC = () => {
       { label: 'Edit service item', onSelect: () => openEditor(target.id, 0) },
       { label: 'Edit name', onSelect: () => setRenameTarget(target) },
       { label: 'Theme', items: themeItems(target) },
-      { sep: true },
-      { label: 'Delete', danger: true, onSelect: () => setDeleteTarget(target) }
+      /*
+       * Named for what it does, and only offered where it makes sense.
+       *
+       * Inside a running order this sat next to nothing else and read as
+       * "take it off this service" — it deleted the song from the library and
+       * out of every other playlist that used it. The separator travels with
+       * it, or the playlist menu ends on a bare divider.
+       */
+      ...(opts?.canDelete === false
+        ? []
+        : [
+            { sep: true },
+            { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget(target) }
+          ]),
     ],
     [downloadImages, openEditor, push, themeItems]
   )
 
-  const importDocuments = useCallback(async (): Promise<void> => {
-    try {
-      const res = await window.autosermon['doc:import']()
-      if (!res.ok) {
-        if (res.error) push('error', res.error)
-        return
+  /**
+   * Imports files, then files what came back where the operator said.
+   *
+   * The importer writes the items in the main process, which cannot know
+   * which folder this church wanted them in — so everything landed by kind
+   * and the operator went looking. Now the answer is taken first and applied
+   * to whatever the import produced.
+   */
+  const importDocuments = useCallback(
+    async (destination?: Destination): Promise<void> => {
+      try {
+        const res = await window.autosermon['doc:import']()
+        if (!res.ok) {
+          if (res.error) push('error', res.error)
+          return
+        }
+        if (destination) {
+          for (const id of res.created.items) {
+            await updateItem(id, (it) => ({ ...it, folderId: destination.folderId }))
+          }
+          if (destination.playlistId) {
+            const pl = useStore.getState().playlists.find((p) => p.id === destination.playlistId)
+            if (pl) {
+              const fresh = res.created.items.filter((id) => !pl.itemIds.includes(id))
+              if (fresh.length) await savePlaylist({ ...pl, itemIds: [...pl.itemIds, ...fresh] })
+            }
+          }
+        }
+        await refreshLibrary()
+        const created = res.created.items.length
+        push('success', created ? `Imported ${created} item${created === 1 ? '' : 's'}.` : 'Import finished.')
+        if (res.created.items[0]) setActiveItem(res.created.items[0])
+      } catch (err) {
+        push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
       }
-      await refreshLibrary()
-      const created = res.created.items.length
-      push('success', created ? `Imported ${created} item${created === 1 ? '' : 's'}.` : 'Import finished.')
-      if (res.created.items[0]) setActiveItem(res.created.items[0])
-    } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
-    }
-  }, [push, refreshLibrary, setActiveItem])
+    },
+    [push, refreshLibrary, savePlaylist, setActiveItem, updateItem]
+  )
+
+  /** Asks where imported files go, then runs the import. */
+  const askThenImport = useCallback(
+    (kind: ItemKind) =>
+      setPlacing({
+        title: 'Import into',
+        what: 'Imported',
+        kind,
+        run: (destination) => importDocuments(destination)
+      }),
+    [importDocuments]
+  )
 
   const startWebDisplay = useCallback(async (): Promise<void> => {
     try {
@@ -443,17 +579,30 @@ export const ServiceScreen: React.FC = () => {
       { label: 'Quick import', right: '⇧I', onSelect: () => setOverlay({ quickImportOpen: true }) },
       {
         label: 'Blank presentation',
-        onSelect: () => {
-          void createItem({ name: 'Untitled item', kind: 'presentation', slides: [textSlide('Click to add text')] })
-        }
+        onSelect: () =>
+          setPlacing({
+            title: 'New presentation',
+            what: 'Untitled item',
+            kind: 'presentation',
+            run: async (d) => {
+              const made = await createItem({
+                name: d.newItemName,
+                kind: 'presentation',
+                folderId: d.folderId,
+                playlistId: d.playlistId,
+                slides: [textSlide('Click to add text')]
+              })
+              setActiveItem(made.id)
+            }
+          })
       },
       { label: 'Import from text', onSelect: () => setOverlay({ quickImportOpen: true }) },
       {
         label: 'Lyrics / songs',
         items: [
-          { label: 'Song lyrics', onSelect: () => void importDocuments() },
-          { label: 'Bulk import text files', onSelect: () => void importDocuments() },
-          { label: 'Import songs from other apps', onSelect: () => void importDocuments() }
+          { label: 'Song lyrics', onSelect: () => askThenImport('song') },
+          { label: 'Bulk import text files', onSelect: () => askThenImport('song') },
+          { label: 'Import songs from other apps', onSelect: () => askThenImport('song') }
         ]
       },
       { label: 'Media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
@@ -461,7 +610,7 @@ export const ServiceScreen: React.FC = () => {
       { label: 'Live slides', onSelect: () => void startWebDisplay() },
       { label: 'From network', onSelect: openNetwork }
     ],
-    [createItem, importDocuments, openNetwork, setOverlay, setScreen, startWebDisplay]
+    [askThenImport, createItem, openNetwork, setActiveItem, setOverlay, setScreen, startWebDisplay]
   )
 
   const openAddContent = useCallback(
@@ -629,6 +778,13 @@ export const ServiceScreen: React.FC = () => {
     (e: React.KeyboardEvent) => {
       const el = e.target as HTMLElement
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) return
+      /*
+       * The media dock lives inside this section, so its tiles are focusable
+       * children of the deck's key handler. Without this, Delete on a media
+       * tile opened the "delete these slides" dialog for the deck above it,
+       * and Space sent the next slide live from a panel that has no slides.
+       */
+      if (el.closest('[data-media-dock]')) return
       if (!item) return
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
@@ -714,6 +870,13 @@ export const ServiceScreen: React.FC = () => {
           Theme <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
         <Button
+          title="Open the full slide editor"
+          disabled={!item}
+          onClick={() => item && openEditor(item.id, selection[0] ?? 0)}
+        >
+          Edit slide
+        </Button>
+        <Button
           icon
           variant="subtle"
           title="More: copy, download, rename, delete"
@@ -772,8 +935,20 @@ export const ServiceScreen: React.FC = () => {
         </Button>
       </div>
 
-      {item ? (
-        <SlideGrid
+      {/*
+        The deck and the media dock share the space below the toolbar, split by
+        a handle the operator drags upward for more media. The ternary yields
+        exactly one node either way, which is what the panel group requires.
+      */}
+      <PanelGroup
+        id="serviceStage"
+        direction="vertical"
+        panels={STAGE_PANELS}
+        initialSizes={stagePanels.initialSizes}
+        onSizes={stagePanels.onSizes}
+      >
+        {item ? (
+          <SlideGrid
           item={item}
           entries={entries}
           view={view}
@@ -799,11 +974,15 @@ export const ServiceScreen: React.FC = () => {
           onBackgroundContext={(e) => openAt(e, gridMenu())}
           onNewSlide={() => void newSlide()}
           onMove={(from, to) => void moveSlide(item.id, from, to)}
-          onClearFilter={() => setSlideFilter('')}
-          onAddContent={openAddContent}
-        />
-      ) : (
-        <div className={s.stageEmpty}>
+            onClearFilter={() => setSlideFilter('')}
+            onAddContent={openAddContent}
+            onDropMedia={(assetId) => {
+              const asset = media.find((a) => a.id === assetId)
+              if (asset) addMediaSlide(asset)
+            }}
+          />
+        ) : (
+          <div className={s.stageEmpty}>
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <p style={{ margin: 0, maxWidth: 380, lineHeight: 1.6 }} className="pretty">
@@ -823,30 +1002,11 @@ export const ServiceScreen: React.FC = () => {
               </div>
             </div>
           </Empty>
-        </div>
-      )}
+          </div>
+        )}
 
-      <div className={s.footer}>
-        <span>Click a slide to go live · Ctrl-click to multi-select · right-click for options · </span>
-        <Kbd>Space</Kbd>
-        <span>next</span>
-        <span className="spacer" />
-        <Button
-          size="md"
-          title="Insert image or video from the media library"
-          onClick={() => setOverlay({ mediaModal: 'media' })}
-        >
-          Media
-        </Button>
-        <Button
-          size="md"
-          title="Open the full slide editor"
-          disabled={!item}
-          onClick={() => item && openEditor(item.id, selection[0] ?? 0)}
-        >
-          Open slide editor
-        </Button>
-      </div>
+        <MediaDock onAddSlide={addMediaSlide} />
+      </PanelGroup>
     </section>
   )
 
@@ -859,7 +1019,11 @@ export const ServiceScreen: React.FC = () => {
         onSizes={onSizes}
         className={s.screen}
       >
-        <LibrarySidebar onAddContent={openAddContent} itemMenuFor={itemMenuFor} />
+        <LibrarySidebar
+          onAddContent={openAddContent}
+          itemMenuFor={itemMenuFor}
+          addContentItems={addContentItems}
+        />
         {stage}
         <div className={s.rail}>
           <ProgramPanel />
@@ -879,12 +1043,25 @@ export const ServiceScreen: React.FC = () => {
         onClose={() => setRenameTarget(null)}
       />
 
+      <DestinationDialog
+        open={placing !== null}
+        title={placing?.title ?? ''}
+        what={placing?.what ?? ''}
+        kind={placing?.kind}
+        confirmLabel="Continue"
+        onConfirm={(destination) => {
+          const pending = placing
+          if (pending) void pending.run(destination)
+        }}
+        onClose={() => setPlacing(null)}
+      />
+
       <ConfirmDialog
         open={deleteTarget !== null}
         danger
-        title="Delete service item"
+        title="Delete from library"
         confirmLabel="Delete"
-        message={`Delete “${deleteTarget?.name ?? ''}” and its ${deleteTarget?.slides.length ?? 0} slides? You can restore it from Settings → Recovery.`}
+        message={deleteMessage}
         onConfirm={() => {
           if (deleteTarget) void deleteItem(deleteTarget.id)
         }}

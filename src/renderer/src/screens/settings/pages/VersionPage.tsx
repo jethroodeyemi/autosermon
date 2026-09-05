@@ -147,20 +147,16 @@ export const VersionPage: React.FC = () => {
           ) : null}
         </Card>
 
-        <Card title="Diagnostics">
-          <SwitchRow
-            label="Send crash and error analytics"
-            desc="Stack traces only — never slide content, transcripts or scripture."
-            checked={settings.diagnostics.crash}
-            onChange={(crash) => void patchSettings({ diagnostics: { crash } })}
-          />
-          <SwitchRow
-            label="Send anonymous usage analytics"
-            desc="Which screens are used, so the busy ones get the attention."
-            checked={settings.diagnostics.usage}
-            onChange={(usage) => void patchSettings({ diagnostics: { usage } })}
-          />
-        </Card>
+        {/*
+          There is no Diagnostics card because there is no diagnostics.
+          This offered "Send crash and error analytics" and "Send anonymous
+          usage analytics" as switches. Both wrote a setting that nothing in
+          the main process has ever read: no crash report and no usage ping is
+          sent, on or off. A switch that claims to govern what leaves a
+          church's computer, and governs nothing, is worse than no switch —
+          it tells the operator data is going out when none is. If telemetry
+          is ever added, the switches come back with it, defaulting to off.
+        */}
 
         <Card title="Welcome tutorial">
           <ActionRow

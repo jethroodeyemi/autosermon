@@ -311,6 +311,22 @@ const applyOverrunPolicy = (overrun: number): void => {
   }
   schedule.updatedAt = Date.now()
   persist()
+
+  /*
+   * Put the adjustment back where the operator reads it.
+   *
+   * `persist()` writes timer.json, which nothing else reads. The running
+   * order the operator sees is the library's copy, and the renderer pushes
+   * that copy into the timer on every edit — so an adjustment that lived only
+   * inside the timer was both invisible and certain to be overwritten by the
+   * next keystroke. That is the whole point of dynamic adjustment: the printed
+   * order has to match what is actually happening.
+   */
+  const adjusted = schedule
+  void ctx?.services.library?.saveSchedule({ ...adjusted, sessions: adjusted.sessions.map((s) => ({ ...s })) })
+    .catch((err) => {
+      ctx?.toast('warn', `Could not save the adjusted running order: ${errorText(err)}`)
+    })
 }
 
 const stopAtZero = (): void => {
@@ -523,7 +539,16 @@ const mod: ServiceModule = {
 
     context.handle('timer:sessionFromPlaylist', async (playlistId) => buildSessionsFromPlaylist(playlistId))
 
-    context.services.timer = { state: snapshotState, startSession }
+    context.services.timer = {
+      state: snapshotState,
+      startSession,
+      /*
+       * The name of the schedule item that is running, for anything that has
+       * to label what was happening — the recorder puts it in the filename.
+       */
+      currentSessionName: () =>
+        schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null
+    }
 
     await load()
     if (config.mode === 'countto') targetAt = resolveTarget(config.targetTime)

@@ -50,6 +50,13 @@ export interface ServiceContext {
   settings: () => Settings
   /** Persist a settings patch and broadcast the change. */
   patchSettings: (patch: unknown) => Promise<Settings>
+  /**
+   * Called whenever settings change, from wherever. A service that mirrors a
+   * setting into state it pushes elsewhere needs this: without it the change
+   * sits in settings until some unrelated action happens to push again.
+   * Returns an unsubscribe.
+   */
+  onSettingsChanged: (listener: (settings: Settings) => void) => () => void
   /** The operator window, once created. */
   mainWindow: () => BrowserWindow | null
   /** The audience output window, when open. */
@@ -71,6 +78,9 @@ export interface Services {
     getTemplate: (id: string) => import('../shared/types').TextTemplate | undefined
     getLayout: (id: string) => import('../shared/types').DisplayLayout | undefined
     getSchedule: (id: string) => import('../shared/types').Schedule | undefined
+    saveSchedule: (
+      schedule: import('../shared/types').Schedule
+    ) => Promise<import('../shared/types').Schedule>
   }
   bible?: {
     parse: (text: string) => import('../shared/types').VerseRef[]
@@ -92,10 +102,34 @@ export interface Services {
     /** Resolves the provider/model to use when the caller did not pick one. */
     defaults: () => { provider: import('../shared/types').AiProviderId; model: string }
     configured: () => boolean
+    /** Whether the provider answered last time it was asked. */
+    reach: () => import('../shared/types').AiReach
+    /**
+     * Builds slides from text with a template's full settings — its layouts
+     * and its scripture rules — which the plain text splitter cannot do.
+     */
+    slidesFromText: (
+      text: string,
+      templateId: import('../shared/types').Id | null,
+      hint?: string
+    ) => Promise<import('../shared/types').Slide[]>
+  }
+  media?: {
+    /** The same importer the file picker uses: hashing, dedupe and thumbnails. */
+    importPaths: (paths: string[]) => Promise<import('../shared/types').MediaAsset[]>
+    update: (
+      id: import('../shared/types').Id,
+      patch: Partial<import('../shared/types').MediaAsset>
+    ) => import('../shared/types').MediaAsset | undefined
+    flush: () => Promise<void>
   }
   program?: {
     show: (content: import('../shared/types').ProgramContent) => void
     clear: () => void
+    /** The media layer beneath the slide: set it, or clear either half. */
+    showMedia: (media: unknown) => void
+    clearMedia: () => void
+    clearSlide: () => void
     state: () => import('../shared/types').ProgramState
     /** Cut the audience display to black without losing what is loaded. */
     blackout: (on: boolean) => void
@@ -103,6 +137,8 @@ export interface Services {
   timer?: {
     state: () => import('../shared/types').TimerState
     startSession: (id: string) => void
+    /** The running schedule item's name, or null when nothing is running. */
+    currentSessionName: () => string | null
   }
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus

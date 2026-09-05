@@ -47,7 +47,6 @@ const STANDARD_FEATURES = [
   'followAlong',
   'smartRecorder',
   'proPresenter',
-  'ndi',
   'webOutput',
   'assistant',
   'scheduleImporter'
@@ -95,7 +94,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
       'Key point & quote extraction',
       'Audience follow-along',
       'Smart recorder & live forms',
-      'ProPresenter, NDI and web output',
+      'ProPresenter and web output',
       'Global AI assistant',
       'Schedule importer'
     ]
@@ -113,9 +112,9 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '3 devices',
       '40,000 AI credits / month',
       '60 cloud transcription hours / month',
-      'AI slide builder (HD images)',
+      '4K slide image export',
       'Automated sermon recap slides',
-      'Advanced summary and export'
+      'Service summary export'
     ]
   },
   /**

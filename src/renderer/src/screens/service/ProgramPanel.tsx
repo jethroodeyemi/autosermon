@@ -6,9 +6,11 @@
  * Bible screens, which is why it takes no required props.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { DisplayInfo } from '@shared/types'
+import type { DisplayInfo, Output } from '@shared/types'
 import { useStore } from '@/store'
+import { useEntitlement } from '@/hooks/useEntitlement'
 import { ProgramView } from '@/components/slide/ProgramView'
+import { MultiviewView } from '@/components/slide/MultiviewView'
 import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
@@ -42,11 +44,26 @@ export interface ProgramPanelProps {
 export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' }) => {
   const program = useStore((st) => st.program)
   const layouts = useStore((st) => st.layouts)
+  const themes = useStore((st) => st.themes)
+  const webGate = useEntitlement('webOutput')
   const displays = useStore((st) => st.displays)
   const timer = useStore((st) => st.timer)
   const settings = useStore((st) => st.settings)
   const server = useStore((st) => st.server)
+  const hotkeys = useStore((st) => st.settings?.hotkeys)
+  /** The key an entry actually answers to, so the menu cannot go stale. */
+  const hotkey = useCallback(
+    (name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer'): string | undefined => {
+      const bound = hotkeys?.[name]
+      if (!bound?.enabled || !bound.key) return undefined
+      return bound.key.replace(/Shift\+/i, '⇧').replace(/Mod\+/i, '⌘')
+    },
+    [hotkeys]
+  )
+
   const clearLive = useStore((st) => st.clearLive)
+  const clearSlide = useStore((st) => st.clearSlide)
+  const clearMedia = useStore((st) => st.clearMedia)
   const setDisplay = useStore((st) => st.setDisplay)
   const setAudience = useStore((st) => st.setAudience)
   const setOverlay = useStore((st) => st.setOverlay)
@@ -59,11 +76,39 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const resolveAsset = useAssetResolver()
   const [previewRef, previewWidth] = useMeasuredWidth()
 
-  const activeIndex = displayNumber(displays, program.displayId)
-  const activeLabel = activeIndex >= 0 ? `Display ${activeIndex + 1}` : null
+  /*
+   * Which output the preview mirrors. "all" tiles every one, which is how an
+   * operator sees that two screens disagree — the single most useful thing a
+   * multi-screen setup can show them.
+   */
+  const [watching, setWatching] = useState<string>('all')
+  const shown = program.outputs.find((o) => o.id === watching) ?? program.outputs[0] ?? null
+  // Two per row, so four screens stay legible in a panel this size.
+  const tileWidth = Math.max(0, Math.floor((previewWidth - 8) / 2))
 
+  const activeIndex = displayNumber(displays, program.displayId)
+  /** What the dropdown reads: the output being watched, or all of them. */
+  const watchingLabel =
+    watching === 'all' ? 'All outputs' : (program.outputs.find((o) => o.id === watching)?.name ?? 'All outputs')
+
+  /*
+   * The same gate the Settings page applies.
+   *
+   * These two switches also live in Settings > Display, where they are locked
+   * on a plan that does not include them. Here they were not, so Free could
+   * start the web display from the program panel and hand the audience screen
+   * to the whole network — the paid feature reachable by another door.
+   *
+   * Only starting is gated. Turning one off always works, whatever the plan:
+   * a lapsed subscription must never leave an operator unable to stop a
+   * stream that is already running.
+   */
   const toggleWebDisplay = useCallback(async (): Promise<void> => {
     const on = settings?.display.web.enabled ?? false
+    if (!on && !webGate.allowed) {
+      push('info', webGate.message)
+      return
+    }
     await patchSettings({ display: { web: { enabled: !on } } })
     if (on) {
       await window.autosermon['server:stop']()
@@ -74,31 +119,58 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     try {
       const status = await window.autosermon['server:start']()
       await refreshServer()
+      /*
+       * The main handler returns the real state rather than throwing, so a
+       * refused port arrives here as `running: false`. Announcing success on
+       * that told an operator the display was live when nothing was
+       * listening.
+       */
+      if (!status.running) {
+        push('error', 'The local server could not start. Check the port in Settings → Network.')
+        return
+      }
       push('success', status.displayUrl ? `Web display live at ${status.displayUrl}` : 'Web display enabled.')
     } catch (err) {
       push('error', `Could not start the web display. ${err instanceof Error ? err.message : ''}`.trim())
     }
-  }, [patchSettings, push, refreshServer, settings?.display.web.enabled])
+  }, [patchSettings, push, refreshServer, settings?.display.web.enabled, webGate])
 
-  const toggleNdi = useCallback(async (): Promise<void> => {
-    const on = settings?.display.ndi.enabled ?? false
-    await patchSettings({ display: { ndi: { enabled: !on } } })
-    push('info', on ? 'NDI stream stopped.' : 'NDI stream started.')
-  }, [patchSettings, push, settings?.display.ndi.enabled])
 
+  /**
+   * The outputs, by the names the operator gave them.
+   *
+   * An output is the thing: it carries a name, a theme that decides how
+   * content is laid out on it, and the monitor it is shown on. So "Audience"
+   * and "Stage" are what belongs in this list — the monitor is a detail of
+   * where an output goes, shown beside it, not the entry itself.
+   *
+   * Picking one shows it in the panel. "All outputs" tiles every one, which is
+   * the only way to see at a glance that two screens disagree.
+   */
   const displayItems = useCallback((): MenuItemSpec[] => {
-    const rows: MenuItemSpec[] = displays.length
-      ? displays.map((d, i) => ({
-          label: `Display ${i + 1} · ${d.label} ${d.bounds.width}×${d.bounds.height}`,
-          dot: d.id === program.displayId ? 'var(--success)' : undefined,
-          checked: d.id === program.displayId,
-          onSelect: () => void setDisplay(d.id)
-        }))
-      : [{ label: 'No displays detected', disabled: true }]
+    const monitorFor = (o: Output): string => {
+      if (o.windowed) return 'Placeholder'
+      const index = displays.findIndex((d) => d.id === o.displayId)
+      return index >= 0 ? `Display ${index + 1}` : 'Auto'
+    }
+
+    const entry = (o: Output): MenuItemSpec => ({
+      label: o.name,
+      right: monitorFor(o),
+      dot: o.enabled && program.live ? 'var(--success)' : undefined,
+      checked: watching === o.id,
+      onSelect: () => setWatching(o.id)
+    })
+
+    const onMonitors = program.outputs.filter((o) => !o.windowed)
+    const placeholders = program.outputs.filter((o) => o.windowed)
+
     return [
-      ...rows,
-      ...(program.displayId !== null
-        ? [{ label: 'No output display', onSelect: () => void setDisplay(null) } satisfies MenuItemSpec]
+      { label: 'All outputs', checked: watching === 'all', onSelect: () => setWatching('all') },
+      { sep: true },
+      ...(onMonitors.length ? onMonitors.map(entry) : [{ label: 'No displays detected', disabled: true }]),
+      ...(placeholders.length
+        ? [{ label: 'Placeholder', header: true } as MenuItemSpec, ...placeholders.map(entry)]
         : []),
       { sep: true },
       {
@@ -107,29 +179,66 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         right: server.running ? String(server.port) : undefined,
         onSelect: () => void toggleWebDisplay()
       },
-      { label: 'NDI stream', checked: settings?.display.ndi.enabled ?? false, onSelect: () => void toggleNdi() },
       { sep: true },
-      { label: 'Audience display settings…', onSelect: () => setSettingsPage('display') }
+      { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
   }, [
     displays,
-    program.displayId,
+    program.live,
+    program.outputs,
     server.port,
     server.running,
-    setDisplay,
     setSettingsPage,
-    settings?.display.ndi.enabled,
     settings?.display.web.enabled,
-    toggleNdi,
-    toggleWebDisplay
+    toggleWebDisplay,
+    watching
   ])
+
+  /**
+   * The two layers, cleared on their own.
+   *
+   * ProPresenter's model: media below, slide above. An operator who wants the
+   * verse gone but the background to stay had only one control, and it took
+   * both. Entries disable themselves when there is nothing on that layer, so
+   * the menu also says what is currently up.
+   */
+  const clearItems = useCallback(
+    (): MenuItemSpec[] => [
+      { label: 'Clear all', right: hotkey('clearOutput'), onSelect: () => void clearLive() },
+      { sep: true },
+      /*
+       * A dot on the layers that are actually on screen.
+       *
+       * The menu doubles as the only readout of what is up: an operator
+       * glancing at it should be able to tell that the background is live and
+       * the slide is not, without taking anything down to find out.
+       */
+      {
+        label: 'Clear slide',
+        right: hotkey('clearSlideLayer'),
+        dot: program.content ? 'var(--success)' : undefined,
+        disabled: !program.content,
+        onSelect: () => void clearSlide()
+      },
+      {
+        label: 'Clear media',
+        right: hotkey('clearMediaLayer'),
+        dot: program.media ? 'var(--success)' : undefined,
+        disabled: !program.media,
+        onSelect: () => void clearMedia()
+      }
+    ],
+    [clearLive, clearMedia, clearSlide, hotkey, program.content, program.media]
+  )
 
   const previewItems = useCallback((): MenuItemSpec[] => {
     const target = displays.find((d) => d.id === program.displayId) ?? displays.find((d) => !d.primary) ?? displays[0]
     const targetIndex = target ? displays.indexOf(target) + 1 : 0
     return [
       { label: 'Clear output', right: '⇧X', onSelect: () => void clearLive() },
-      { label: 'Edit display layout', onSelect: () => setOverlay({ layoutOpen: true }) },
+      { label: 'Clear slide only', disabled: !program.content, onSelect: () => void clearSlide() },
+      { label: 'Clear media only', disabled: !program.media, onSelect: () => void clearMedia() },
+      { label: 'Edit output theme', onSelect: () => setOverlay({ layoutOpen: true }) },
       {
         label: target ? `Open on Display ${targetIndex}` : 'No display available',
         disabled: !target,
@@ -139,15 +248,23 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         }
       },
       { sep: true },
-      { label: 'Audience display settings…', onSelect: () => setSettingsPage('display') }
+      { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
   }, [clearLive, displays, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage])
 
+  /*
+   * Only says something when there is something to say.
+   *
+   * Off air needs no sentence: the dot is grey, the header pill reads "Output
+   * off" and every tile is tagged. A line of prose repeating that was three
+   * ways of saying the same thing in one glance.
+   */
+  const liveNames = program.outputs.filter((o) => o.enabled).map((o) => o.name)
   const status = program.blackout
-    ? 'Output blacked out'
+    ? 'Blacked out'
     : program.live
-      ? `Output live on ${activeLabel ?? 'the audience window'}`
-      : 'Output hidden · click Audience to go on air'
+      ? `Live on ${liveNames.length ? liveNames.join(', ') : 'no screen'}`
+      : ''
 
   return (
     <div className={s.programWrap} data-tour="program">
@@ -157,11 +274,16 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           <button
             type="button"
             className={s.smallBtn}
-            title="Edit display layout"
+            title="Design how each screen looks — one entry per output"
             onClick={() => setOverlay({ layoutOpen: true })}
           >
-            Layout
+            Output theme
           </button>
+          {/*
+            Clear takes everything down, as it always has — that is what
+            Shift+X, the LAN API and the phone remote all mean. The caret
+            reaches the two layers on their own.
+          */}
           <button
             type="button"
             className={s.smallBtn}
@@ -169,6 +291,15 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
             onClick={() => void clearLive()}
           >
             Clear
+          </button>
+          <button
+            type="button"
+            className={s.smallBtn}
+            title="Clear one layer"
+            aria-label="Clear one layer"
+            onClick={(e) => openUnder(e, clearItems(), 190)}
+          >
+            ▾
           </button>
         </div>
       </div>
@@ -180,18 +311,40 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         onContextMenu={(e) => openAt(e, previewItems())}
         style={{ aspectRatio: previewWidth ? undefined : '16 / 9' }}
       >
-        {previewWidth > 0 && (
-          <ProgramView
-            state={program}
-            width={previewWidth}
-            layouts={layouts}
-            timerSeconds={timer.remaining}
-            timerActive={timer.running}
-            resolveAsset={resolveAsset}
-            preview
-          />
-        )}
-        {!program.content && !program.blackout && (
+        {previewWidth > 0 &&
+          (watching === 'all' && program.outputs.length > 1 ? (
+            /* The same grid a multiview output paints, so the panel and the
+               gallery screen cannot disagree about what is on the walls. */
+            <MultiviewView
+              state={program}
+              self={null}
+              width={previewWidth}
+              layouts={layouts}
+              themes={themes}
+              timerSeconds={timer.remaining}
+              timerActive={timer.running}
+              resolveAsset={resolveAsset}
+              preview
+            />
+          ) : (
+            <ProgramView
+              state={program}
+              output={shown}
+              themes={themes}
+              width={previewWidth}
+              layouts={layouts}
+              timerSeconds={timer.remaining}
+              timerActive={timer.running}
+              resolveAsset={resolveAsset}
+              preview
+            />
+          ))}
+        {/*
+          Nothing on screen means NOTHING — including the media layer. Keying
+          this off the slide alone painted the empty-state sentence over a
+          background that was up and playing.
+        */}
+        {!program.content && !program.media && !program.blackout && (
           <div className={s.previewEmpty}>
             <span className="pretty">Nothing on screen. Double-click a slide or press Go live to fill the output.</span>
           </div>
@@ -199,8 +352,12 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       </div>
 
       <div className={s.statusRow}>
-        <Dot color={program.live ? 'var(--danger)' : 'var(--fg-ghost)'} pulse={program.live} />
-        <span className={s.statusText}>{status}</span>
+        {status && (
+          <>
+            <Dot color={program.blackout ? 'var(--fg-ghost)' : 'var(--danger)'} pulse={program.live} />
+            <span className={s.statusText}>{status}</span>
+          </>
+        )}
         <span className="spacer" />
         <button
           type="button"
@@ -208,7 +365,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           title="Choose output display"
           onClick={(e) => openUnder(e, displayItems(), 290)}
         >
-          {activeLabel ?? 'No display'} ▾
+          {watchingLabel} ▾
         </button>
       </div>
 

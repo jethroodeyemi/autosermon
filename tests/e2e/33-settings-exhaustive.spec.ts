@@ -24,7 +24,7 @@
  *
  *   - two on validation (`sanitize`'s own promise that "the defaults are the
  *     fallback, so the app is always in a state it can run in"): midi.*,
- *     display.timer.fontSize, transcription.sampleRate, display.ndi.fps and
+ *     display.timer.fontSize, transcription.sampleRate and
  *     recorder.naming have no entry in its tables and are stored raw.
  *   - one on Display › Show timer, which does not reach the output until some
  *     unrelated program action republishes the state.
@@ -128,7 +128,6 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
   { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
-  { path: ['display', 'ndi', 'resolution'], values: ['720p', '1080p', '4k'] },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
   { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
 ]
@@ -257,7 +256,6 @@ test.describe('validation: fixed choices', () => {
     // resamples every audio frame with `settings.transcription.sampleRate`.
     const cases: Array<{ path: string[]; values: readonly unknown[]; bad: unknown }> = [
       { path: ['transcription', 'sampleRate'], values: [16000, 44100, 48000], bad: 1 },
-      { path: ['display', 'ndi', 'fps'], values: [24, 30, 60], bad: 999 },
       { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'], bad: 'whatever' }
     ]
 

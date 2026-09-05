@@ -13,9 +13,10 @@ import { copyFile, mkdir, open, readFile, rename, stat, unlink, writeFile } from
 import { basename, extname, join } from 'node:path'
 import { BrowserWindow, dialog, nativeImage, shell } from 'electron'
 import type { NativeImage } from 'electron'
-import type { Id, MediaAsset } from '@shared/types'
+import type { Folder, Id, MediaAsset } from '@shared/types'
 import type { ServiceContext, ServiceModule } from '../context'
-import { coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
+import { makeId } from '@shared/defaults'
+import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
 
 /* ----------------------------------------------------------------- mime */
 
@@ -273,6 +274,8 @@ const THUMB_MAX_BYTES = 12_000_000
 interface MediaIndexFile {
   version: number
   assets: MediaAsset[]
+  /** Shelves in the media dock. Absent in files written before they existed. */
+  folders?: Folder[]
 }
 
 export interface MediaBytes {
@@ -283,6 +286,11 @@ export interface MediaBytes {
 
 export interface MediaStore {
   list: () => MediaAsset[]
+  folders: () => Folder[]
+  saveFolder: (folder: Folder) => Folder
+  deleteFolder: (id: Id) => void
+  update: (id: Id, patch: Partial<MediaAsset>) => MediaAsset | undefined
+  reorder: (ids: Id[], folderId: Id | null) => void
   get: (id: Id) => MediaAsset | undefined
   has: (id: Id) => boolean
   absPath: (asset: MediaAsset) => string
@@ -307,6 +315,7 @@ const hashBytes = (bytes: Uint8Array): string => createHash('sha256').update(byt
 
 class MediaStoreImpl implements MediaStore {
   private assets = new Map<Id, MediaAsset>()
+  private folderList: Folder[] = []
   private timer: NodeJS.Timeout | null = null
   private writing: Promise<void> = Promise.resolve()
   private renderer = new OffscreenRenderer()
@@ -336,10 +345,117 @@ class MediaStoreImpl implements MediaStore {
       const asset = coerceMediaAsset(row)
       if (asset) this.assets.set(asset.id, asset)
     }
+    const folderRows = isRecord(raw) && Array.isArray(raw.folders) ? raw.folders : []
+    this.folderList = folderRows.map(coerceFolder).filter((f): f is Folder => f !== null)
   }
 
+  /**
+   * Dock order: what the operator dragged into place, then newest first.
+   *
+   * An asset that has never been moved has no `order`, so it keeps the
+   * behaviour this list has always had. persist() writes in this order, which
+   * is what makes a drag survive a restart.
+   */
   list(): MediaAsset[] {
-    return [...this.assets.values()].sort((a, b) => b.createdAt - a.createdAt)
+    return [...this.assets.values()].sort((a, b) => {
+      const ao = a.order ?? Number.MAX_SAFE_INTEGER
+      const bo = b.order ?? Number.MAX_SAFE_INTEGER
+      if (ao !== bo) return ao - bo
+      return b.createdAt - a.createdAt
+    })
+  }
+
+  folders(): Folder[] {
+    return this.folderList.map((f) => ({ ...f }))
+  }
+
+  /**
+   * Saves a shelf, refusing to make it its own ancestor.
+   *
+   * A cycle here would hang the dock's tree walk, the same way it would have
+   * hung the library sidebar — see library.ts, where this guard already earns
+   * its keep.
+   */
+  saveFolder(folder: Folder): Folder {
+    // Same reason as update(): this arrives from a renderer, so it is input.
+    const raw = (folder ?? {}) as unknown as Record<string, unknown>
+    const id = typeof raw.id === 'string' && raw.id ? raw.id : makeId()
+    const name = typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled shelf'
+    const parentId = typeof raw.parentId === 'string' && raw.parentId ? raw.parentId : null
+    const next: Folder = { id, name, parentId }
+    if (next.parentId === next.id) next.parentId = null
+    const seen = new Set<Id>([next.id])
+    let cursor = next.parentId
+    while (cursor) {
+      if (seen.has(cursor)) {
+        next.parentId = null
+        break
+      }
+      seen.add(cursor)
+      cursor = this.folderList.find((f) => f.id === cursor)?.parentId ?? null
+    }
+    const at = this.folderList.findIndex((f) => f.id === next.id)
+    if (at >= 0) this.folderList[at] = next
+    else this.folderList = [...this.folderList, next]
+    this.schedule()
+    return { ...next }
+  }
+
+  /** Removes a shelf; what was on it moves up rather than disappearing. */
+  deleteFolder(id: Id): void {
+    const folder = this.folderList.find((f) => f.id === id)
+    if (!folder) return
+    this.folderList = this.folderList.filter((f) => f.id !== id)
+    for (const child of this.folderList) {
+      if (child.parentId === id) child.parentId = folder.parentId
+    }
+    for (const asset of this.assets.values()) {
+      if (asset.folderId === id) asset.folderId = folder.parentId
+    }
+    this.schedule()
+  }
+
+  /**
+   * Applies a patch from the renderer, taking only the fields it may set.
+   *
+   * A spread of whatever arrived would let a renderer bug — or the IPC
+   * fuzzer, which calls every channel with rubbish — write a NaN order or a
+   * string size straight into the index file on disk.
+   */
+  update(id: Id, patch: Partial<MediaAsset>): MediaAsset | undefined {
+    const current = this.assets.get(id)
+    if (!current) return undefined
+    const next: MediaAsset = { ...current }
+    const raw = (patch ?? {}) as unknown as Record<string, unknown>
+    if (typeof raw.name === 'string' && raw.name.trim()) next.name = raw.name.trim()
+    if (typeof raw.folderId === 'string' || raw.folderId === null) {
+      next.folderId = (raw.folderId as string | null) || null
+    }
+    if (typeof raw.order === 'number' && Number.isFinite(raw.order)) next.order = raw.order
+    // Attribution for anything that came from somewhere else.
+    if (typeof raw.credit === 'string') next.credit = raw.credit.slice(0, 400)
+    if (Array.isArray(raw.tags)) next.tags = raw.tags.filter((t): t is string => typeof t === 'string')
+    this.assets.set(id, next)
+    this.schedule()
+    return { ...next }
+  }
+
+  /**
+   * Writes a manual order for one shelf.
+   *
+   * Only the named ids move, and only within the shelf they were dropped on,
+   * so reordering the root cannot renumber what is filed away in a folder.
+   */
+  reorder(ids: Id[], folderId: Id | null): void {
+    let n = 0
+    for (const id of Array.isArray(ids) ? ids : []) {
+      if (typeof id !== 'string') continue
+      const asset = this.assets.get(id)
+      if (!asset) continue
+      asset.order = n++
+      asset.folderId = folderId
+    }
+    this.schedule()
   }
 
   get(id: Id): MediaAsset | undefined {
@@ -379,7 +495,7 @@ class MediaStoreImpl implements MediaStore {
   }
 
   private persist(): Promise<void> {
-    const payload: MediaIndexFile = { version: 1, assets: this.list() }
+    const payload: MediaIndexFile = { version: 1, assets: this.list(), folders: this.folderList }
     this.writing = this.writing
       .then(() => writeJsonAtomic(this.indexFile, payload))
       .catch((err: unknown) => {
@@ -433,6 +549,15 @@ class MediaStoreImpl implements MediaStore {
     }
   }
 
+  /** One below everything already placed, so an import sorts to the front. */
+  private nextOrder(): number {
+    let min = 0
+    for (const asset of this.assets.values()) {
+      if (typeof asset.order === 'number') min = Math.min(min, asset.order)
+    }
+    return min - 1
+  }
+
   private async record(
     id: Id,
     fileName: string,
@@ -449,7 +574,10 @@ class MediaStoreImpl implements MediaStore {
       mime,
       size,
       tags: [],
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      // Newest lands at the top of the shelf it was imported into, which is
+      // where an operator who just added it will look for it.
+      order: this.nextOrder()
     }
     if (kind === 'image') {
       const abs = join(this.dir, fileName)
@@ -608,6 +736,48 @@ const mod: ServiceModule = {
       if (!url) throw new Error('That media file is no longer in the library.')
       return url
     })
+
+    /*
+     * Mutations. Each one follows the shape import and delete already use:
+     * change the store, flush it, and tell the renderers — which arrive as a
+     * library snapshot refresh, so the dock and the media modal cannot show
+     * different shelves.
+     */
+    const settled = async <T>(value: T): Promise<T> => {
+      await store.flush()
+      ctx.emit({ type: 'library:changed' })
+      return value
+    }
+
+    ctx.handle('media:update', async (id: Id, patch: Partial<MediaAsset>) =>
+      settled(store.update(id, patch) ?? null)
+    )
+
+    ctx.handle('media:reorder', async (ids: Id[], folderId: Id | null) => {
+      store.reorder(Array.isArray(ids) ? ids : [], folderId ?? null)
+      await settled(null)
+    })
+
+    ctx.handle('media:saveFolder', async (folder: Folder) => settled(store.saveFolder(folder)))
+
+    ctx.handle('media:deleteFolder', async (id: Id) => {
+      store.deleteFolder(id)
+      await settled(null)
+    })
+
+    /*
+     * The slice of the store other services need.
+     *
+     * The stock shelf downloads a file and then wants it treated exactly like
+     * one the operator picked off their own disk — same hash, same dedupe,
+     * same thumbnail — so it reuses the importer rather than growing a second
+     * path into the library.
+     */
+    ctx.services.media = {
+      importPaths: (paths) => store.importPaths(paths),
+      update: (id, patch) => store.update(id, patch),
+      flush: () => store.flush()
+    }
 
     ctx.handle('media:reveal', async (id: Id) => {
       const asset = store.get(id)

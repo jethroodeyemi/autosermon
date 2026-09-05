@@ -51,7 +51,7 @@ export const AppHeader: React.FC = () => {
     <header
       className="drag-region"
       style={{
-        height: 48,
+        height: 40,
         flex: 'none',
         display: 'flex',
         alignItems: 'center',
@@ -88,7 +88,7 @@ export const AppHeader: React.FC = () => {
         <span style={{ fontWeight: 600, fontSize: 13, letterSpacing: '-.01em' }}>AutoSermon</span>
       </div>
 
-      <nav className="no-drag" data-tour="nav" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 48 }}>
+      <nav className="no-drag" data-tour="nav" style={{ display: 'flex', alignItems: 'center', gap: 2, height: 40 }}>
         {nav.map((n) => {
           const active = n.id === 'assistant' ? assistantOpen : screen === n.id
           return (
@@ -99,7 +99,7 @@ export const AppHeader: React.FC = () => {
               onClick={() => (n.id === 'assistant' ? setOverlay({ assistantOpen: !assistantOpen }) : setScreen(n.id as Screen))}
               style={{
                 position: 'relative',
-                height: 48,
+                height: 40,
                 padding: '0 12px',
                 border: 0,
                 background: 'transparent',
@@ -164,7 +164,9 @@ export const AppHeader: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="audience"
-        title={live ? 'Audience display is live — click to hide output' : 'Show output on the audience display'}
+        title={live ? 'Output is live — click to clear every screen' : 'Send the program to your outputs'}
+        // One button, one job: everything on, or everything off. Choosing an
+        // individual screen belongs with the screens, in Settings › Outputs.
         onClick={() => void setAudience(!live)}
         style={{
           height: 32,
@@ -182,7 +184,7 @@ export const AppHeader: React.FC = () => {
         }}
       >
         <Dot color={live ? 'var(--danger)' : 'var(--fg-ghost)'} pulse={live} size={7} />
-        {live ? 'On air' : 'Audience off'}
+        {live ? 'On air' : 'Output off'}
       </button>
 
       {plan.id === 'free' && (

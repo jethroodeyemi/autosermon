@@ -27,6 +27,7 @@ import appModule from './services/app'
 import accountModule from './services/account'
 import libraryModule from './services/library'
 import mediaModule from './services/media'
+import stockModule from './services/stock'
 import bibleModule from './services/bible'
 import aiModule from './services/ai'
 import programModule from './services/program'
@@ -47,6 +48,7 @@ const MODULES: ServiceModule[] = [
   accountModule,
   libraryModule,
   mediaModule,
+  stockModule,
   bibleModule,
   aiModule,
   programModule,
@@ -102,6 +104,7 @@ async function start(): Promise<void> {
     paths,
     settings: () => store.get(),
     patchSettings: (patch) => store.patch(patch),
+    onSettingsChanged: (listener) => store.onChange(listener),
     mainWindow: getMainWindow,
     projectionWindow: getProjectionWindow,
     owner: 'core'

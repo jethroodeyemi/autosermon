@@ -60,7 +60,7 @@ const STEPS: TourStep[] = [
     id: 'audience',
     target: 'audience',
     title: 'Going live',
-    body: 'This turns the audience display on and off. It stays lit while anything is showing to the room.',
+    body: 'This sends the program to your outputs, and takes it back. It stays lit while anything is showing.',
     place: 'bottom'
   },
   {
@@ -81,7 +81,7 @@ const STEPS: TourStep[] = [
     id: 'slides',
     target: 'slides',
     title: 'Slides',
-    body: 'Click a slide to send it straight to the audience display — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
+    body: 'Click a slide to send it straight to your outputs — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
     place: 'left',
     before: () => {
       const st = useStore.getState()
@@ -109,7 +109,7 @@ const STEPS: TourStep[] = [
     id: 'account',
     target: 'account',
     title: 'Settings live here',
-    body: 'Audio input, audience display, translations, AI providers and hotkeys are all behind this menu.',
+    body: 'Audio input, outputs, translations, AI providers and hotkeys are all behind this menu.',
     place: 'left'
   }
 ]

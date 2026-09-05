@@ -1,5 +1,6 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
+import { prisma } from '@/lib/db'
 import { APP_VERSION, DOWNLOADS } from '@/lib/content'
 import s from '../home.module.css'
 import d from './download.module.css'
@@ -9,7 +10,36 @@ export const metadata: Metadata = {
   description: 'AutoSermon for macOS, Windows and Linux. Free on one device, no card required.'
 }
 
-export default function DownloadPage(): React.JSX.Element {
+export const dynamic = 'force-dynamic'
+
+/** Platforms the release pipeline has actually published a build for. */
+async function published(): Promise<Set<string>> {
+  try {
+    const releases = await prisma.release.findMany({
+      where: { channel: 'main' },
+      select: { platform: true }
+    })
+    return new Set(releases.map((r) => r.platform.toLowerCase()))
+  } catch {
+    // A database that is down must not take the page down with it; the
+    // buttons then behave as they do before any build exists.
+    return new Set()
+  }
+}
+
+export default async function DownloadPage(): Promise<React.JSX.Element> {
+  /*
+   * Ask before offering.
+   *
+   * Every button used to link straight at /api/v1/releases/latest, which
+   * answers 404 with a JSON body until a build is published — so clicking
+   * Download navigated the browser to a page reading
+   * {"ok":false,"error":"No main build has been published for macos yet."}.
+   * The route was being honest; the page was not asking.
+   */
+  const live = await published()
+  const anyLive = live.size > 0
+
   return (
     <>
       <section className={`page ${d.head}`}>
@@ -25,18 +55,32 @@ export default function DownloadPage(): React.JSX.Element {
             <h2 className={d.os}>{dl.os}</h2>
             <span className={`mono ${d.meta}`}>{dl.meta}</span>
             <p className={d.req}>{dl.req}</p>
-            {/* Builds are published by the release pipeline; until one exists
-                this points at the release page rather than a dead file. */}
-            <Link
-              href={`/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`}
-              className={dl.primary ? d.ctaOn : d.cta}
-              prefetch={false}
-            >
-              {dl.cta}
-            </Link>
+            {live.has(dl.os.toLowerCase()) ? (
+              <Link
+                href={`/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`}
+                className={dl.primary ? d.ctaOn : d.cta}
+                prefetch={false}
+              >
+                {dl.cta}
+              </Link>
+            ) : (
+              <span className={d.ctaPending} aria-disabled="true">
+                Not released yet
+              </span>
+            )}
           </article>
         ))}
       </section>
+
+      {!anyLive && (
+        <section className={`page ${d.pending}`}>
+          <p>
+            No build has been published yet. AutoSermon is in development — the source is here and the
+            desktop app is built from it, but there is nothing to hand you until the first release goes
+            out. <Link href="/contact">Ask to be told</Link> when it does.
+          </p>
+        </section>
+      )}
 
       <section className={`page ${d.notes}`}>
         <h2 className={d.h2}>After you install</h2>

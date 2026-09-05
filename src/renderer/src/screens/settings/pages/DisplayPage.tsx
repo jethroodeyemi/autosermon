@@ -1,5 +1,5 @@
 /**
- * Audience display.
+ * Outputs.
  *
  * Monitors are the real Electron display list, the web display really starts and
  * stops the local server, and NDI is honest about not existing yet.
@@ -10,6 +10,7 @@ import { useEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Empty, useToast } from '@/components/ui'
+import { OutputsCard } from './OutputsCard'
 import {
   ActionRow,
   InfoRow,
@@ -27,7 +28,7 @@ import {
 } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const TABS = ['Main screen', 'Web display', 'NDI stream', 'Timer', 'Layout']
+const TABS = ['Screens', 'Web display', 'Timer']
 
 export const DisplayPage: React.FC = () => {
   const [tab, setTab] = useSettingsTab(TABS)
@@ -37,14 +38,10 @@ export const DisplayPage: React.FC = () => {
       <PageTabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'Web display' ? (
         <WebTab />
-      ) : tab === 'NDI stream' ? (
-        <NdiTab />
       ) : tab === 'Timer' ? (
         <TimerTab />
-      ) : tab === 'Layout' ? (
-        <LayoutTab />
       ) : (
-        <MainScreenTab />
+        <ScreensTab />
       )}
     </>
   )
@@ -52,94 +49,21 @@ export const DisplayPage: React.FC = () => {
 
 /* ---------------------------------------------------------- main screen */
 
-const MainScreenTab: React.FC = () => {
+/**
+ * The screens tab.
+ *
+ * One card, because there is one list: the monitors this computer has and the
+ * placeholders the operator made. There used to be a "Main screen" card here
+ * with a Second display switch — from when there was a single audience output
+ * — and then a separate Monitors card beside the outputs, which said the same
+ * thing twice.
+ */
+const ScreensTab: React.FC = () => {
   const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
-  const storeDisplays = useStore((s) => s.displays)
-  const setDisplay = useStore((s) => s.setDisplay)
-  const program = useStore((s) => s.program)
-  const { push } = useToast()
-  const [detected, setDetected] = useState<DisplayInfo[] | null>(null)
-  const [busy, setBusy] = useState(false)
-
   if (!settings) return <PageBusy />
-  const monitors = detected ?? storeDisplays
-  const d = settings.display
-  const chosen = monitors.find((m) => m.id === d.displayId) ?? null
-
-  const detect = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      const list = await window.autosermon['program:displays']()
-      setDetected(list)
-      push(list.length ? 'success' : 'warn', `${list.length} monitor${list.length === 1 ? '' : 's'} detected.`)
-    } catch (err) {
-      push('error', `Could not read the monitor list. ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const choose = async (m: DisplayInfo): Promise<void> => {
-    await patchSettings({ display: { displayId: m.id } })
-    if (settings.display.secondDisplay) await setDisplay(m.id)
-  }
-
   return (
     <Stack>
-      <Card title="Main screen">
-        <SwitchRow
-          label="Second display"
-          desc={chosen ? `Audience output goes to ${chosen.label}.` : 'Choose a monitor before turning this on'}
-          checked={d.secondDisplay}
-          disabled={!chosen && !d.secondDisplay}
-          onChange={(secondDisplay) => {
-            void patchSettings({ display: { secondDisplay } })
-            void setDisplay(secondDisplay ? d.displayId : null)
-          }}
-        />
-        {monitors.length === 0 ? (
-          <div style={{ padding: '14px 20px' }}>
-            <Empty dashed>
-              No monitors were reported by the system.
-              <Button size="sm" onClick={() => void detect()} disabled={busy}>
-                Detect again
-              </Button>
-            </Empty>
-          </div>
-        ) : (
-          <div className={c.monitors}>
-            {monitors.map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                title={`Use ${m.label} for the audience output`}
-                aria-pressed={m.id === d.displayId}
-                className={c.monitor + (m.id === d.displayId ? ` ${c.monitorOn}` : '')}
-                onClick={() => void choose(m)}
-              >
-                <span className={c.monitorTop}>
-                  {m.primary ? <Badge>Primary</Badge> : <span />}
-                  {m.id === d.displayId ? <Badge title="Audience output target">Selected</Badge> : null}
-                </span>
-                <span className={c.monitorScreen}>{m.id === d.displayId && program.live ? 'LIVE' : ''}</span>
-                <span className={c.monitorName}>{m.label}</span>
-                <span className={c.monitorRes}>
-                  {m.bounds.width}×{m.bounds.height} · {Math.round(m.scaleFactor * 100)}%
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-        <ActionRow
-          label={program.displayId !== null ? 'Audience window open' : 'Audience window closed'}
-          desc="Detect monitors again if one was just plugged in."
-          button="Detect again"
-          busy={busy}
-          title="Read the monitor list again"
-          onClick={() => void detect()}
-        />
-      </Card>
+      <OutputsCard />
     </Stack>
   )
 }
@@ -155,6 +79,7 @@ const WebTab: React.FC = () => {
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
 
+  const outputs = useStore((s) => s.program.outputs)
   const webGate = useEntitlement('webOutput')
   if (!settings) return <PageBusy />
   const web = settings.display.web
@@ -168,9 +93,15 @@ const WebTab: React.FC = () => {
     setBusy(true)
     try {
       await patchSettings({ display: { web: { enabled } } })
-      if (enabled) await window.autosermon['server:start']()
-      else await window.autosermon['server:stop']()
+      const now = enabled
+        ? await window.autosermon['server:start']()
+        : await window.autosermon['server:stop']()
       await refreshServer()
+      // A refused port comes back as running:false rather than as a throw.
+      if (enabled && !now.running) {
+        push('error', 'The local server could not start. Check the port in Settings → Network.')
+        return
+      }
       push(enabled ? 'success' : 'info', enabled ? 'Web display is serving.' : 'Local server stopped.')
     } catch (err) {
       push('error', `Could not ${enabled ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
@@ -230,6 +161,16 @@ const WebTab: React.FC = () => {
         ) : (
           <NoteRow>Start the server to get a URL for this computer.</NoteRow>
         )}
+        <SelectRow
+          label="Mirrors"
+          desc="Which screen the browser shows, and whose theme it borrows."
+          value={web.outputId ?? ''}
+          options={[
+            { value: '', label: 'The first screen that is on' },
+            ...outputs.map((o) => ({ value: o.id, label: o.name }))
+          ]}
+          onChange={(outputId) => void patchSettings({ display: { web: { outputId: outputId || null } } })}
+        />
         <NumberRow
           label="Port"
           desc="Shared with the local server and the HTTP API."
@@ -244,58 +185,69 @@ const WebTab: React.FC = () => {
           }
         />
       </Card>
+
+      <WebThemeCard />
     </Stack>
   )
 }
 
-/* ------------------------------------------------------------- NDI tab */
-
-const NdiTab: React.FC = () => {
+/**
+ * The theme the browser display paints with.
+ *
+ * Every screen in the room has its own theme, chosen by right-clicking it in
+ * Screens. The browser display is not one of those screens — it has no monitor
+ * and no row there — so it needs its own, and these two ids are what it has
+ * always read. They used to sit on a "Layout" tab as "Scripture layout in
+ * use", framed as if they governed the whole program; once every output
+ * carried its own theme that framing was simply untrue, and an operator
+ * changing it saw nothing happen on any screen they were looking at.
+ */
+const WebThemeCard: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
-  if (!settings) return <PageBusy />
-  const ndi = settings.display.ndi
+  const setOverlay = useStore((s) => s.setOverlay)
+  const layouts = useStore((s) => s.layouts)
+  if (!settings) return null
+  const d = settings.display
+  const scripture = layouts.filter((l) => l.target === 'scripture')
+  const notes = layouts.filter((l) => l.target === 'notes')
 
   return (
-    <Stack>
-      <Card title="NDI stream">
-        <NoteRow tone="warn">
-          NDI output is not available in this build — no NDI runtime ships with AutoSermon yet, so the switch stays off.
-          Use the web display or a capture card for now.
-        </NoteRow>
-        <SwitchRow
-          label="NDI stream"
-          desc="Broadcast the audience output to vMix, OBS, or any NDI receiver"
-          checked={ndi.enabled}
-          disabled
-          onChange={() => undefined}
-          title="NDI output is unavailable in this build"
-        />
+    <Card title="Browser display theme">
+      {scripture.length > 0 ? (
         <SelectRow
-          label="Resolution"
-          desc="Saved now and used the moment NDI ships."
-          value={ndi.resolution}
-          options={[
-            { value: '720p', label: '720p (1280×720)' },
-            { value: '1080p', label: '1080p (1920×1080)' },
-            { value: '4k', label: '4K (3840×2160)' }
-          ]}
-          onChange={(resolution) =>
-            void patchSettings({ display: { ndi: { resolution: resolution as '720p' | '1080p' | '4k' } } })
-          }
+          label="Scripture"
+          desc="What a browser opening the URL above shows for scripture."
+          value={d.scriptureLayoutId ?? scripture[0].id}
+          options={scripture.map((l) => ({ value: l.id, label: l.name }))}
+          onChange={(scriptureLayoutId) => void patchSettings({ display: { scriptureLayoutId } })}
         />
+      ) : (
+        <NoteRow>No scripture theme is saved yet. Open the theme editor to make one.</NoteRow>
+      )}
+      {notes.length > 0 && (
         <SelectRow
-          label="Frame rate"
-          value={String(ndi.fps)}
-          options={[
-            { value: '24', label: '24 fps' },
-            { value: '30', label: '30 fps' },
-            { value: '60', label: '60 fps' }
-          ]}
-          onChange={(fps) => void patchSettings({ display: { ndi: { fps: Number(fps) as 24 | 30 | 60 } } })}
+          label="AI notes"
+          desc="What a browser shows for sermon notes."
+          value={d.notesLayoutId ?? notes[0].id}
+          options={notes.map((l) => ({ value: l.id, label: l.name }))}
+          onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
-      </Card>
-    </Stack>
+      )}
+      <SwitchRow
+        label="Fade scripture transition"
+        desc="Fades scripture between verses and when cleared, on every screen"
+        checked={d.fadeScripture}
+        onChange={(fadeScripture) => void patchSettings({ display: { fadeScripture } })}
+      />
+      <ActionRow
+        label="Themes"
+        desc="Make and edit themes, and choose which screens use each one."
+        button="Open theme editor"
+        title="Open the output theme editor"
+        onClick={() => setOverlay({ layoutOpen: true })}
+      />
+    </Card>
   )
 }
 
@@ -326,57 +278,6 @@ const TimerTab: React.FC = () => {
           max={600}
           onCommit={(fontSize) => void patchSettings({ display: { timer: { fontSize } } })}
           right={<span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>px</span>}
-        />
-      </Card>
-    </Stack>
-  )
-}
-
-/* ---------------------------------------------------------- layout tab */
-
-const LayoutTab: React.FC = () => {
-  const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
-  const setOverlay = useStore((s) => s.setOverlay)
-  const layouts = useStore((s) => s.layouts)
-  if (!settings) return <PageBusy />
-  const d = settings.display
-  const scriptureLayouts = layouts.filter((l) => l.target === 'scripture')
-  const notesLayouts = layouts.filter((l) => l.target === 'notes')
-
-  return (
-    <Stack>
-      <Card title="Layout & preview">
-        <ActionRow
-          label="Scripture layout"
-          desc="Position and style scripture and reference boxes."
-          button="Edit layout"
-          title="Open the display layout editor"
-          onClick={() => setOverlay({ layoutOpen: true })}
-        />
-        {scriptureLayouts.length > 0 ? (
-          <SelectRow
-            label="Scripture layout in use"
-            value={d.scriptureLayoutId ?? scriptureLayouts[0].id}
-            options={scriptureLayouts.map((l) => ({ value: l.id, label: l.name }))}
-            onChange={(scriptureLayoutId) => void patchSettings({ display: { scriptureLayoutId } })}
-          />
-        ) : (
-          <NoteRow>No scripture layout is saved yet. Open the layout editor to create one.</NoteRow>
-        )}
-        {notesLayouts.length > 0 ? (
-          <SelectRow
-            label="AI notes layout in use"
-            value={d.notesLayoutId ?? notesLayouts[0].id}
-            options={notesLayouts.map((l) => ({ value: l.id, label: l.name }))}
-            onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
-          />
-        ) : null}
-        <SwitchRow
-          label="Fade scripture transition"
-          desc="Smoothly fades scripture between verses and when cleared"
-          checked={d.fadeScripture}
-          onChange={(fadeScripture) => void patchSettings({ display: { fadeScripture } })}
         />
       </Card>
     </Stack>

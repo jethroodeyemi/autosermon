@@ -35,6 +35,8 @@ interface CaptureInputs {
   language: string
   microphoneId: string
   noiseReduction: boolean
+  /** Capture rate for the microphone. The wire format is always 16 kHz. */
+  sampleRate: number
 }
 
 let snapshot: CaptureSnapshot = { error: null, denied: false }
@@ -55,7 +57,7 @@ const stopCapture = (): void => {
   captureKey = ''
 }
 
-const startAudioCapture = (microphoneId: string, noiseReduction: boolean): void => {
+const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captureRate: number): void => {
   let stopped = false
   const constraint: MediaTrackConstraints = {
     channelCount: 1,
@@ -79,7 +81,22 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean): void 
       }
       publish({ error: null, denied: false })
 
-      const ctx = new AudioContext()
+      /*
+       * Capture at the configured rate; emit 16 kHz regardless.
+       *
+       * The Sample rate setting is about the microphone — "matches most USB
+       * interfaces" — not about what the recogniser is fed. Every speech model
+       * here wants 16 kHz mono, so that is what `transcribe:pushAudio` sends,
+       * whatever the interface runs at. A device that cannot honour the
+       * requested rate makes the constructor throw, and the browser's own
+       * default is used instead; the downsample below corrects either way.
+       */
+      let ctx: AudioContext
+      try {
+        ctx = new AudioContext({ sampleRate: captureRate })
+      } catch {
+        ctx = new AudioContext()
+      }
       void ctx.resume().catch(() => undefined)
       const source = ctx.createMediaStreamSource(stream)
       const processor = ctx.createScriptProcessor(4096, 1, 1)
@@ -153,13 +170,19 @@ const syncCapture = (cur: CaptureInputs, force = false): void => {
     publish({ error: null, denied: false })
     return
   }
-  const key = [cur.mode, cur.language, cur.microphoneId, String(cur.noiseReduction)].join('|')
+  const key = [
+    cur.mode,
+    cur.language,
+    cur.microphoneId,
+    String(cur.noiseReduction),
+    String(cur.sampleRate)
+  ].join('|')
   if (!force && key === captureKey && teardownCapture) return
   stopCapture()
   captureKey = key
   // Remote mode is captured by the paired device; this window stays quiet.
   if (cur.mode === 'remote') return
-  else startAudioCapture(cur.microphoneId, cur.noiseReduction)
+  else startAudioCapture(cur.microphoneId, cur.noiseReduction, cur.sampleRate)
 }
 
 const captureInputs = (st: ReturnType<typeof useStore.getState>): CaptureInputs => ({
@@ -167,7 +190,8 @@ const captureInputs = (st: ReturnType<typeof useStore.getState>): CaptureInputs 
   mode: st.transcription.mode,
   language: st.settings?.transcription.language ?? 'en',
   microphoneId: st.settings?.transcription.microphoneId ?? 'default',
-  noiseReduction: st.settings?.transcription.noiseReduction ?? false
+  noiseReduction: st.settings?.transcription.noiseReduction ?? false,
+  sampleRate: st.settings?.transcription.sampleRate ?? 48000
 })
 
 useStore.subscribe(captureInputs, (cur) => syncCapture(cur), {
@@ -176,7 +200,8 @@ useStore.subscribe(captureInputs, (cur) => syncCapture(cur), {
     a.mode === b.mode &&
     a.language === b.language &&
     a.microphoneId === b.microphoneId &&
-    a.noiseReduction === b.noiseReduction,
+    a.noiseReduction === b.noiseReduction &&
+    a.sampleRate === b.sampleRate,
   fireImmediately: true
 })
 
@@ -377,24 +402,21 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     if (el) el.scrollTop = el.scrollHeight
   }, [lines.length, autoScroll, transcript])
 
+  /*
+   * Where a transcript line becomes a slide is the operator's call.
+   *
+   * It used to go into whatever item was selected, or into an invented
+   * "Transcript notes" — see overlays/DestinationDialog for why that is the
+   * wrong default during a live service.
+   */
   const addAsSlide = useCallback(
     async (text: string): Promise<void> => {
-      try {
-        let itemId = activeItemId
-        if (!itemId) {
-          const created = await createItem({ name: 'Transcript notes', kind: 'presentation' })
-          itemId = created.id
-        }
-        const slide = textSlide(text, {
-          background: gradientBg(PRESET_BACKGROUNDS[activeItemSlides % PRESET_BACKGROUNDS.length])
-        })
-        await addSlides(itemId, [slide])
-        push('success', 'Line added as a slide.')
-      } catch (err) {
-        push('error', `Could not add the slide. ${err instanceof Error ? err.message : ''}`.trim())
-      }
+      const slide = textSlide(text, {
+        background: gradientBg(PRESET_BACKGROUNDS[activeItemSlides % PRESET_BACKGROUNDS.length])
+      })
+      setOverlay({ addSlideTo: { slides: [slide], label: 'Transcript notes' } })
     },
-    [activeItemId, activeItemSlides, addSlides, createItem, push]
+    [activeItemSlides, setOverlay]
   )
 
   const lineMenu = useCallback(

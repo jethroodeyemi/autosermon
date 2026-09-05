@@ -30,6 +30,7 @@ import type {
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
 import { newId } from '@/lib/id'
+import { liveSlideIndex } from '@/lib/live'
 import { GROUPS } from '@/theme/tokens'
 import {
   Badge,
@@ -313,7 +314,7 @@ const EditorShell: React.FC = () => {
   const settings = useStore((st) => st.settings)
   const timer = useStore((st) => st.timer)
   const schedule = useStore((st) => st.schedule)
-  const liveKey = useStore((st) => st.liveKey)
+  const program = useStore((st) => st.program)
   const editorItemId = useStore((st) => st.editorItemId)
   const editorThemeId = useStore((st) => st.editorThemeId)
   const storeSlideIndex = useStore((st) => st.selectedSlideIndex)
@@ -1007,7 +1008,8 @@ const EditorShell: React.FC = () => {
   const { initialSizes, onSizes } = useLocalPanelSizes('editor', settings?.panels, savePanelSizes, PANEL_IDS)
 
   const surface = surfaceById(prefs.surface)
-  const liveIndex = liveKey && item && liveKey.startsWith(`${item.id}:`) ? Number(liveKey.split(':')[1]) : null
+  // What is on the wall, not what this window last sent: see lib/live.ts.
+  const liveIndex = liveSlideIndex(program, item?.id ?? null)
   const sessionName = schedule?.sessions.find((x) => x.id === timer.currentSessionId)?.name
 
   const tools: Array<{ glyph: string; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [

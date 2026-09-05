@@ -291,8 +291,28 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
   i = INT.lastIndex
 
   if (book.chapters === 1 && !strict) {
-    // Jude 3 / Philemon 6 / 3 John 4 name a verse, not a chapter.
-    verseSequence(1, first)
+    /*
+     * Jude 3 / Philemon 6 / 3 John 4 name a verse, not a chapter.
+     *
+     * "Jude 1:9" is the other half of that. It is the ordinary citation form
+     * for a one-chapter book — it is how every cross-reference and most study
+     * bibles print it — and it means chapter 1, verse 9. This branch used to
+     * take the 1 as the verse and leave ":9" on the floor, so an operator
+     * asking for Jude 9 was shown Jude 1. The same applied to Obadiah 1:12,
+     * Philemon 1:6, 2 John 1:4 and 3 John 1:5.
+     */
+    let handled = false
+    const soloColon = at(COLON, s, i)
+    if (soloColon >= 0) {
+      const v = intAt(s, soloColon)
+      if (v >= 0 && first === 1) {
+        i = INT.lastIndex
+        strict = true
+        verseSequence(1, v)
+        handled = true
+      }
+    }
+    if (!handled) verseSequence(1, first)
   } else {
     const chapter = first
     let verse = -1
@@ -412,7 +432,28 @@ export function parseReferences(text: string): VerseRef[] {
 
     const body = parseBody(s, re.lastIndex, book)
     if (!body || body.refs.length === 0) continue
-    if (AMBIGUOUS_ALIASES.has(key) && !body.strict) continue
+
+    /*
+     * An alias that is also an English word needs more than a colon.
+     *
+     * "is", "am", "so" and "no" are book abbreviations and everyday words, and
+     * ordinary sentences carry the separator too: "that is chapter 3 of the
+     * story" became Isaiah 3, "the pay rise is 5:1 against" became Isaiah 5:1,
+     * and "am chapter 4 of my life" became Amos 4 — each a wrong verse in
+     * front of the congregation with Auto live on.
+     *
+     * What tells the two apart is not the separator but the surroundings. A
+     * reference someone TYPED is the whole of what they typed; one the
+     * transcriber heard sits inside a sentence. So a lower-case ambiguous
+     * alias is honoured only when the reference is the entire input, and a
+     * capitalised one — "Is 5:1", which nobody writes by accident — always is.
+     */
+    if (AMBIGUOUS_ALIASES.has(key)) {
+      const writtenAsAName = /^[A-Z]/.test(m[1].trim())
+      const isWholeInput =
+        s.slice(0, m.index).trim() === '' && s.slice(body.end).replace(/[\s.,;:!?)\]]+/g, '') === ''
+      if (!body.strict || !(writtenAsAName || isWholeInput)) continue
+    }
 
     for (const ref of body.refs) {
       const id = refKey(ref)

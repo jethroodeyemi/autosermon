@@ -205,7 +205,7 @@ export const CompareModal: React.FC = () => {
                         size="xs"
                         variant="primary"
                         disabled={!card.verses.length}
-                        title={`Send the ${card.id} text to the audience display`}
+                        title={`Send the ${card.id} text to your outputs`}
                         onClick={() =>
                           void goLive({
                             type: 'scripture',

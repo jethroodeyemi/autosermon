@@ -200,13 +200,21 @@ async function freshSession(page: Page): Promise<void> {
 
 /**
  * Pushes captured audio exactly as the renderer does: 250 ms chunks of signed
- * 16-bit PCM at the configured 48 kHz, built inside the page so the buffer
- * crosses the real preload bridge rather than Playwright's serialiser.
+ * 16-bit mono PCM at 16 kHz, built inside the page so the buffer crosses the
+ * real preload bridge rather than Playwright's serialiser.
+ *
+ * 16 kHz because that is the contract, not the Sample rate setting. This used
+ * to synthesise at 48 kHz "as the renderer does", which the renderer has never
+ * done — TranscriptPanel downsamples to a hard-coded 16 kHz before every push.
+ * The wrong premise hid a real defect: main resampled a second time, from the
+ * capture-rate setting, so a default install decimated every sermon 3:1 before
+ * the recogniser heard it. Feeding 48 kHz here made that second resample
+ * produce correct audio and the suite stayed green.
  */
 async function pushAudio(page: Page, seconds: number, opts: { silent?: boolean } = {}): Promise<void> {
   await page.evaluate(
     async ({ seconds, silent }) => {
-      const rate = 48_000
+      const rate = 16_000
       const chunkSeconds = 0.25
       const api = (window as unknown as {
         autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
@@ -680,7 +688,7 @@ test.describe('mode fallback', () => {
     })
   })
 
-  test('local with no model degrades to cloud, and says which engine is running', async () => {
+  test('local with nothing to run it degrades to cloud, and says which engine is running', async () => {
     await takeToasts(h.page)
     await invoke(h.page, 'transcribe:start', 'local')
 
@@ -692,7 +700,16 @@ test.describe('mode fallback', () => {
     expect(said.join(' | '), 'an operator must never wonder which engine is running').toMatch(
       /Using cloud transcription instead/i
     )
-    expect(said.join(' | '), 'and must be told why it changed').toMatch(/not installed/i)
+    /*
+     * AutoSermon downloads the speech models but ships no engine to read
+     * them, so the engine is what is missing on a fresh install — and the
+     * message has to name the control that can fix it, which the old
+     * "install it from Settings" did not.
+     */
+    expect(said.join(' | '), 'and must be told why it changed').toMatch(/whisper\.cpp|not installed/i)
+    expect(said.join(' | '), 'and pointed at something they can actually do').toMatch(
+      /Locate engine|Settings/i
+    )
   })
 
   test('the fallback engine is the one that actually receives the audio', async () => {
@@ -730,7 +747,7 @@ test.describe('mode fallback', () => {
   })
 
   test('when no engine on the ladder can start, the original reason is reported', async () => {
-    // Deepgram with no key, and no local model: both rungs fail, so the
+    // Deepgram with no key, and nothing to run Local: both rungs fail, so the
     // operator must be told about the mode they actually chose.
     await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'deepgram' } })
     let message = ''
@@ -738,7 +755,7 @@ test.describe('mode fallback', () => {
       message = err.message
     })
     expect(message, 'the message must be about local, the mode that was asked for').toMatch(
-      /local speech (model|engine)/i
+      /local (mode|speech)/i
     )
 
     const st = await status(h.page)
@@ -792,6 +809,18 @@ test.describe('cloud mode with the church own key', () => {
   })
 
   test('silence does not spend a request', async () => {
+    /*
+     * Flush first, then measure.
+     *
+     * The previous test left real speech part-way through a window. Silence
+     * pushed now completes that window, and the driver posts it — correctly,
+     * because it contains the speech. Taking the baseline before that flush
+     * counted a legitimate request as a violation. Six seconds of silence
+     * carries the window past the speech; the baseline is taken after.
+     */
+    await pushAudio(h.page, 6, { silent: true })
+    await h.page.waitForTimeout(2500)
+
     const before = cloud.audio().length
     await pushAudio(h.page, 6, { silent: true })
     // Long enough for two windows to have been cut and posted, had they been.

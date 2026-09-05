@@ -17,6 +17,12 @@ export default function ChangelogPage(): React.JSX.Element {
         <p className={c.lede}>Every release, and what it changed for the person running the desk.</p>
       </header>
 
+      {RELEASES.length === 0 && (
+        <p className={c.lede}>
+          Nothing has shipped yet. The first release and everything it changes will be listed here.
+        </p>
+      )}
+
       {RELEASES.map((release) => (
         <article key={release.v} className={c.release}>
           <div className={c.meta}>

@@ -478,13 +478,18 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
       </p>
 
       {/*
-        No terms link until there are terms.
-
-        This used to promise Terms and a Privacy Policy and link to /docs/terms
-        and /docs/privacy, neither of which exists — /docs is a single page with
-        no [slug] route. A page claiming agreement to documents nobody can read
-        says nothing, so the claim is gone until the documents are written.
+        The documents exist now, at /terms and /privacy, so the notice is back
+        — and only shown on sign-up, which is the moment agreement is given.
+        It was removed for a while because it linked to /docs/terms and
+        /docs/privacy, neither of which was ever a route: a page claiming
+        agreement to documents nobody can read says nothing at all.
       */}
+      {mode === 'sign-up' && (
+        <p className={s.legal}>
+          By creating an account you agree to our <Link href="/terms">Terms</Link> and{' '}
+          <Link href="/privacy">Privacy notice</Link>.
+        </p>
+      )}
 
       {/* Clerk requires this target for its bot check; it is invisible. */}
       <div id="clerk-captcha" />

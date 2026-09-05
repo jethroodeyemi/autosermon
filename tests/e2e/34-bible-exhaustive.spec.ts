@@ -13,7 +13,7 @@
  * regressed: the verse that comes back, the state that changed, the row that
  * disappeared — never "something was returned".
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,6 +29,23 @@ import type {
   Verse,
   VerseRef
 } from '../../src/shared/types'
+
+/**
+ * Answers the "where does this go?" dialog that Add as slide now opens.
+ *
+ * Filing is a decision the operator makes — see overlays/DestinationDialog —
+ * so every path to a slide goes through the picker, and these tests confirm
+ * the destination as well as the content that reached it.
+ */
+async function confirmDestination(page: Page, itemName: string): Promise<void> {
+  await page.waitForSelector('text=Library folder', { timeout: 5000 })
+  // The dialog opens on whatever item is already being worked on; these tests
+  // want a fresh one so the assertion names exactly where the slide landed.
+  await page.selectOption('select[aria-label="Item"]', ' new')
+  await page.fill('input[aria-label="New item name"]', itemName)
+  await page.click('button:has-text("Add slide")')
+  await expect(page.locator('text=Library folder')).toHaveCount(0, { timeout: 5000 })
+}
 
 let h: Harness
 
@@ -593,6 +610,31 @@ test.describe('detection', () => {
     } finally {
       await patch({ bible: { paraphrase: { threshold: 60 } } })
     }
+  })
+
+  test('a spoken hundreds number is one reference, not two', async () => {
+    /*
+     * "and" is not a numeral, so it ended the number run: "Psalm one hundred
+     * and nineteen" normalised to "Psalm 100 and 19" and raised Psalms 100
+     * alongside the right psalm. With Auto live on, the wrong one could reach
+     * the congregation.
+     *
+     * The number words also survived into the paraphrase tier, where they
+     * found a home in a genealogy — Genesis 11:25 at 72%. Naming a book is
+     * announcement enough for the citation stripper.
+     */
+    await patch({ bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } } })
+    const refs = (await detect('Turn with me to Psalm one hundred and nineteen this morning.')).map(
+      (d) => d.ref
+    )
+    expect(refs, 'the psalm the preacher named must be found').toContain('Psalms 119:1-176')
+    expect(refs, 'nothing else may be raised alongside it').toEqual(['Psalms 119:1-176'])
+  })
+
+  test('"and" between two numbers still separates them', async () => {
+    const refs = (await detect('We will read Psalm one and Psalm two together.')).map((d) => d.ref)
+    expect(refs).toContain('Psalms 1:1-6')
+    expect(refs).toContain('Psalms 2:1-12')
   })
 
   test('a sentence that merely borrows biblical words is not a paraphrase', async () => {
@@ -1163,6 +1205,7 @@ test.describe('starring and the Detected rail', () => {
       })
     )
     await h.page.locator('[class*="detRow"]').first().getByRole('button', { name: 'Add as slide' }).click()
+    await confirmDestination(h.page, 'Spec 34 kept notes')
 
     await expect
       .poll(async () => {
@@ -1239,6 +1282,7 @@ test.describe('verse actions', () => {
   test('Add as slide keeps the verse with its reference and translation', async () => {
     const { ref, text } = await openVerseMenu()
     await h.page.getByRole('menuitem', { name: 'Add as slide' }).click()
+    await confirmDestination(h.page, `Spec 34 ${ref}`)
 
     await expect
       .poll(async () => {

@@ -9,8 +9,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Segmented, Spinner, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
-import { useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
+import { OfflineFallback } from './OfflineFallback'
 import s from './bible.module.css'
 
 /** Recognised even before the installed list has loaded. */
@@ -75,9 +76,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
    * out of Cloud search would be charging them twice for nothing. The main
    * process draws the same line before it spends anything.
    */
-  const usesOurCloud = useStore((st) => (st.settings?.ai.defaultProvider ?? 'cloud') === 'cloud')
-  const entitlement = useEntitlement('smartBibleSearch', 'credits')
-  const smartSearch = usesOurCloud ? entitlement : { ...entitlement, allowed: true }
+  const smartSearch = useAiEntitlement('smartBibleSearch', 'credits')
   const setBibleSearchLocal = useStore((st) => st.setBibleSearchLocal)
   const updateHistory = useStore((st) => st.updateHistory)
   const settings = useStore((st) => st.settings)
@@ -348,29 +347,35 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           <Segmented
             size="sm"
             className={s.segMd}
-            value={bibleSearchLocal ? 'local' : 'cloud'}
+            value={bibleSearchLocal ? 'offline' : 'online'}
             onChange={(v) => {
-              if (v === 'cloud' && !smartSearch.allowed) {
+              if (v === 'online' && !smartSearch.allowed) {
                 push('info', smartSearch.message)
                 return
               }
-              setBibleSearchLocal(v === 'local')
+              setBibleSearchLocal(v === 'offline')
             }}
             options={[
+              /*
+                The same two words Settings uses. They were "Local" and
+                "Cloud" here and "Offline" and "Online" there, for one setting,
+                so the two pages read as different controls.
+              */
               {
-                value: 'local',
-                label: 'Local',
+                value: 'offline',
+                label: 'Offline',
                 title: 'Word and reference search against the copy on this machine. Instant, works offline.'
               },
               {
-                value: 'cloud',
-                label: 'Cloud',
+                value: 'online',
+                label: 'Online',
                 title: smartSearch.allowed
                   ? 'Adds AI meaning-matching on top of the word search, so a paraphrase finds the verse. Uses your subscription credits.'
                   : smartSearch.message
               }
             ]}
           />
+          <OfflineFallback when={!bibleSearchLocal} />
           <label className={s.threshold} title="Match threshold — edit the value">
             Threshold
             <input

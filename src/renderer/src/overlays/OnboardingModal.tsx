@@ -906,7 +906,7 @@ export const OnboardingModal: React.FC = () => {
     async (id: number | null) => {
       setWebChosen(false)
       await setDisplay(id)
-      await patchSettings({ display: { displayId: id, secondDisplay: id !== null } })
+      await patchSettings({ display: { displayId: id } })
     },
     [setDisplay, patchSettings]
   )
@@ -982,7 +982,7 @@ export const OnboardingModal: React.FC = () => {
       : []),
     ['Translation', translation],
     ['Sermon language', LANGUAGES.find(([v]) => v === language)?.[1] ?? language],
-    ['Audience display', displayName],
+    ['Output', displayName],
     ['Permissions', `${granted} of 3 granted`],
     ['Theme', pickable.find((t) => t.id === themeId)?.name ?? 'None']
   ]
@@ -1043,7 +1043,7 @@ export const OnboardingModal: React.FC = () => {
                 <h1 className={s.h1}>{account.signedIn ? 'You are signed in' : 'Sign in'}</h1>
                 <p className={s.lede}>
                   An account adds cloud transcription, the AI slide builder and the assistant, and syncs your plan
-                  across devices. Optional — slides, the Bible, timers, recording and the audience display all work
+                  across devices. Optional — slides, the Bible, timers, recording and the output all work
                   offline without one.
                 </p>
                 <AccountStep />
@@ -1136,7 +1136,7 @@ export const OnboardingModal: React.FC = () => {
 
             {step === STEP.display && (
               <>
-                <h1 className={s.h1}>Audience display</h1>
+                <h1 className={s.h1}>Output</h1>
                 <p className={s.lede}>
                   Choose which screen the congregation sees. This screen stays as your control room.
                 </p>

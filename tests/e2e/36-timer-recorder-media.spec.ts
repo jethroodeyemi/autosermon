@@ -15,11 +15,11 @@
  * another agent's fixtures.
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { deflateSync } from 'node:zlib'
-import { invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, type Harness } from './helpers'
 import type {
   MediaAsset,
   ProgramState,
@@ -738,7 +738,9 @@ test.describe('timer — where a schedule comes from', () => {
         try {
           const res = await fetch(`${url.replace(/\/+$/, '')}/api/v1/schedule`)
           const text = await res.text()
-          return { ok: res.ok, status: res.status, body: text.slice(0, 200) }
+          // The whole body, because it gets parsed; the message truncates its
+          // own copy. Slicing here left JSON.parse with half a document.
+          return { ok: res.ok, status: res.status, body: text }
         } catch (err) {
           return { ok: false, status: -1, body: err instanceof Error ? err.message : String(err) }
         }
@@ -746,7 +748,8 @@ test.describe('timer — where a schedule comes from', () => {
 
       expect(
         answer.ok,
-        `the peer answered ${answer.status}: ${answer.body} — "Load schedule from network" cannot read it`
+        `the peer answered ${answer.status}: ${answer.body.slice(0, 200)} — ` +
+          '"Load schedule from network" cannot read it'
       ).toBe(true)
       const body = JSON.parse(answer.body) as { schedule?: Schedule }
       expect(body.schedule?.sessions.length ?? 0).toBeGreaterThan(0)
@@ -755,7 +758,54 @@ test.describe('timer — where a schedule comes from', () => {
       await invoke(h.page, 'library:deleteSchedule', mine.id).catch(() => undefined)
     }
   })
+
+  test('only a listed peer may read it, and reading is all it may do', async () => {
+    // The peer list is the credential, so it has to be worth something: an
+    // unlisted machine gets nothing, and a listed one cannot drive the program
+    // — which is what the API token is still for.
+    const port = 39361
+    const started = await invoke<ServerStatus>(h.page, 'server:start')
+    try {
+      // Same request, same machine, but no longer a declared partner.
+      await invoke(h.page, 'settings:patch', { network: { port, autoStart: false, syncPeers: [] } })
+      const refused = await fetchFromPage(`${peerUrl(started)}/api/v1/schedule`)
+      expect(refused.status, 'an unlisted machine must not be served').toBe(404)
+
+      // Listed again, the read works — and a write still does not.
+      await invoke(h.page, 'settings:patch', {
+        network: { syncPeers: [`127.0.0.1:${started.port}`] }
+      })
+      const allowed = await fetchFromPage(`${peerUrl(started)}/api/v1/schedule`)
+      expect(allowed.status, 'a listed peer may read the running order').toBe(200)
+
+      const write = await fetchFromPage(`${peerUrl(started)}/api/v1/output/blackout`, 'POST')
+      expect(
+        write.status,
+        'a peer must not be able to black out the congregation without the API token'
+      ).not.toBe(200)
+    } finally {
+      await invoke(h.page, 'server:stop').catch(() => undefined)
+      await invoke(h.page, 'settings:patch', { network: { syncPeers: [] } }).catch(() => undefined)
+    }
+  })
 })
+
+const peerUrl = (started: ServerStatus): string => `http://127.0.0.1:${started.port}`
+
+/** Issues a request from the renderer, exactly as the timer screen does. */
+async function fetchFromPage(
+  url: string,
+  method: 'GET' | 'POST' = 'GET'
+): Promise<{ status: number; body: string }> {
+  return h.page.evaluate(async ([target, verb]) => {
+    try {
+      const res = await fetch(target as string, { method: verb as string })
+      return { status: res.status, body: await res.text() }
+    } catch (err) {
+      return { status: -1, body: err instanceof Error ? err.message : String(err) }
+    }
+  }, [url, method])
+}
 
 /* =============================================================== recorder */
 
@@ -852,10 +902,19 @@ test.describe('recorder', () => {
 
     await writeChunk('audio', [2])
     await invoke(h.page, 'recorder:stop', 'audio')
-    expect([...readFileSync(file)]).toEqual([1, 2])
+    /*
+     * The file holds more than the two bytes written here, because capture is
+     * live: a take started over IPC now opens the microphone from wherever the
+     * operator is, which is the whole point of the Shift+R fix. What matters
+     * is that the pause did not start a new file and nothing was truncated.
+     */
+    expect(readFileSync(file).length, 'the take kept its data across the pause').toBeGreaterThan(1)
   })
 
   test('video and audio run as independent takes', async () => {
+    // "both" covers the tracks that are switched on, so the separate audio
+    // recording has to be enabled for there to be two takes to run.
+    await invoke(h.page, 'settings:patch', { recorder: { audioOnlyEnabled: true } })
     await invoke(h.page, 'recorder:start', 'both')
     const both = await recStatus()
     expect(both.video.state).toBe('recording')
@@ -874,8 +933,48 @@ test.describe('recorder', () => {
     expect(half.audio.state).toBe('recording')
 
     await invoke(h.page, 'recorder:stop', 'audio')
-    expect(readFileSync(both.video.file!).length).toBe(3)
-    expect(readFileSync(both.audio.file!).length).toBe(2)
+    expect(readFileSync(both.video.file!).length).toBeGreaterThanOrEqual(3)
+    expect(readFileSync(both.audio.file!).length).toBeGreaterThanOrEqual(2)
+    await invoke(h.page, 'settings:patch', { recorder: { audioOnlyEnabled: false } })
+  })
+
+  test('"both" does not open a take nothing is capturing for', async () => {
+    /*
+     * The separate audio-only recording is off by default, so nothing captures
+     * for it. Starting it anyway finished every single take with a 0-byte file
+     * and "check the selected device" — a false alarm on a working recorder,
+     * which teaches an operator to ignore a real one.
+     */
+    await invoke(h.page, 'settings:patch', { recorder: { audioOnlyEnabled: false } })
+    await invoke(h.page, 'recorder:start', 'both')
+    const status = await recStatus()
+    expect(status.video.state, 'the camera take still runs').toBe('recording')
+    expect(status.audio.state, 'no phantom audio take').toBe('idle')
+
+    const before = listing(join(paths.recordings, 'audio'))
+    await writeChunk('video', [7])
+    await invoke(h.page, 'recorder:stop', 'both')
+    expect(listing(join(paths.recordings, 'audio')), 'no empty file left behind').toEqual(before)
+  })
+
+  test('a take started from another screen still records', async () => {
+    /*
+     * Capture used to be created inside the Recorder screen, so Shift+R from
+     * Service or Bible started the main process writing a file with no
+     * MediaRecorder attached: the take closed at zero bytes and the sermon was
+     * gone. It lives above the screens now.
+     */
+    await goTo(h.page, 'service')
+    await invoke(h.page, 'recorder:start', 'video')
+    const file = (await recStatus()).video.file!
+    await h.page.waitForTimeout(2500)
+    await invoke(h.page, 'recorder:stop', 'video')
+
+    expect(existsSync(file), 'the take should have been written').toBe(true)
+    expect(
+      statSync(file).size,
+      'a take started away from the Recorder tab captured nothing'
+    ).toBeGreaterThan(0)
   })
 
   test('a chunk arriving while nothing is recording is discarded', async () => {
@@ -1181,5 +1280,67 @@ test.describe('media library', () => {
       await invoke(h.page, 'program:clear').catch(() => undefined)
       await invoke(h.page, 'library:deleteItem', item.id).catch(() => undefined)
     }
+  })
+})
+
+test.describe('ProPresenter output', () => {
+  /*
+   * The switch and the folder picker existed and nothing was ever written: the
+   * folder lived in the renderer's local storage, which the main process — the
+   * only part that can write to disk — cannot read.
+   */
+  const watched = join(tmpdir(), `autosermon-pro-${Date.now()}`)
+
+  test.afterAll(async () => {
+    await invoke(h.page, 'settings:patch', {
+      integrations: { proPresenter: false, proPresenterFolder: '' }
+    }).catch(() => undefined)
+    rmSync(watched, { recursive: true, force: true })
+  })
+
+  const read = (name: string): string => {
+    const file = join(watched, name)
+    return existsSync(file) ? readFileSync(file, 'utf8') : '(missing)'
+  }
+
+  test('writes what the congregation sees into the watched folder', async () => {
+    await invoke(h.page, 'settings:patch', {
+      integrations: { proPresenter: true, proPresenterFolder: watched }
+    })
+    await invoke(h.page, 'program:setDisplay', null)
+    await invoke(h.page, 'program:setLive', true)
+
+    await invoke(h.page, 'program:show', {
+      type: 'scripture',
+      verses: [{ book: 'John', chapter: 3, verse: 16, ref: 'John 3:16', bookIndex: 43, translation: 'KJV', text: 'For God so loved the world' }],
+      ref: 'John 3:16',
+      translation: 'KJV'
+    })
+
+    await expect.poll(() => read('autosermon-text.txt'), { timeout: 10_000 }).toContain('For God so loved')
+    expect(read('autosermon-reference.txt')).toBe('John 3:16')
+    expect(read('autosermon-translation.txt')).toBe('KJV')
+    expect(read('autosermon-status.txt')).toBe('live')
+  })
+
+  test('empties the files when the output is cleared, rather than deleting them', async () => {
+    await invoke(h.page, 'program:clear')
+    // Emptied, not removed: a watcher pointed at a file that has vanished
+    // usually keeps showing the last thing it read, so the verse would stay up.
+    await expect.poll(() => read('autosermon-status.txt'), { timeout: 10_000 }).toBe('clear')
+    expect(read('autosermon-text.txt')).toBe('')
+    expect(existsSync(join(watched, 'autosermon-text.txt'))).toBe(true)
+    await invoke(h.page, 'program:setLive', false)
+  })
+
+  test('writes nothing once the integration is switched off', async () => {
+    await invoke(h.page, 'settings:patch', { integrations: { proPresenter: false } })
+    rmSync(watched, { recursive: true, force: true })
+    await invoke(h.page, 'program:show', {
+      type: 'message',
+      text: 'this must not be written'
+    })
+    await h.page.waitForTimeout(800)
+    expect(existsSync(watched), 'a switched-off integration must not touch the disk').toBe(false)
   })
 })

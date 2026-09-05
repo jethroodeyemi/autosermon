@@ -155,11 +155,12 @@ export interface LayoutInspectorProps {
   onLayout: (mutate: (l: DisplayLayout) => DisplayLayout) => void
   onStyle: (patch: Partial<TextStyle>) => void
   onPreset: (preset: 'lower' | 'full') => void
-  themes: Theme[]
   media: MediaAsset[]
   importing: boolean
   onImportMedia: () => void
-  onSettingsPage: (page: string) => void
+  /** Every surface this theme could be put on, and whether it is on it. */
+  attachments: Array<{ id: string; name: string; on: boolean; kind: 'display' | 'placeholder' }>
+  onAttach: (outputId: string, on: boolean) => void
   /** Raised while a popover owns the Escape key. */
   onPopoverChange: (open: boolean) => void
 }
@@ -172,11 +173,11 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
   onLayout,
   onStyle,
   onPreset,
-  themes,
   media,
   importing,
   onImportMedia,
-  onSettingsPage,
+  attachments,
+  onAttach,
   onPopoverChange
 }) => {
   const { menu, openUnder } = useMenu()
@@ -211,27 +212,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
   const setBackground = (patch: Partial<Background>): void =>
     onLayout((l) => ({ ...l, background: { ...l.background, ...patch } }))
 
-  const activeThemes = themes.filter((t) => t.active)
-  const themeItems: MenuItemSpec[] =
-    activeThemes.length === 0
-      ? [
-          { label: themes.length ? 'No themes are active' : 'No themes yet', header: true },
-          { label: 'Manage themes in Settings…', onSelect: () => onSettingsPage('themes') }
-        ]
-      : [
-          { label: 'Apply a theme background', header: true },
-          ...activeThemes.map<MenuItemSpec>((t) => ({
-            label: t.name,
-            dot: t.background.value || '#000',
-            checked: t.background.value === bg.value && t.background.type === bg.type,
-            onSelect: () => setBackground({ ...t.background })
-          })),
-          { sep: true },
-          { label: 'Manage themes…', onSelect: () => onSettingsPage('themes') }
-        ]
-
-  const matchedTheme = activeThemes.find((t) => t.background.value === bg.value && t.background.type === bg.type)
-
   const mediaKind = bg.type === 'video' ? 'video' : 'image'
   const pool = media.filter((m) => m.kind === mediaKind)
   const chosen = pool.find((m) => m.id === bg.assetId) ?? null
@@ -249,6 +229,30 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
 
   return (
     <aside className={s.inspector}>
+      {/* --------------------------------------------- attached to */}
+      <div className={s.section}>
+        <Label>Attached to</Label>
+        {/*
+          A theme is a look, not a screen's property: the same one can be on
+          the projector and the foyer at once, and swapped for another
+          whenever. Ticking a screen here puts this theme on it; unticking
+          gives that screen the shared default back.
+        */}
+        {attachments.length === 0 ? (
+          <span className={s.hint}>No outputs yet — add one in Settings › Outputs.</span>
+        ) : (
+          attachments.map((a) => (
+            <Check
+              key={a.id}
+              label={a.kind === 'placeholder' ? `${a.name} · placeholder` : a.name}
+              checked={a.on}
+              title={a.on ? `Take this theme off ${a.name}` : `Put this theme on ${a.name}`}
+              onChange={(on) => onAttach(a.id, on)}
+            />
+          ))
+        )}
+      </div>
+
       {/* ------------------------------------------------ editing */}
       <div className={s.section}>
         <Label>Editing</Label>
@@ -273,25 +277,13 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
         />
       </div>
 
-      {/* -------------------------------------------------- theme */}
-      <div className={s.section}>
-        <Label>Theme</Label>
-        <button
-          type="button"
-          className={s.themeBtn}
-          title="Choose a theme to apply its background to this layout"
-          onClick={(e) => openUnder(e, themeItems, 240)}
-        >
-          <span
-            className={s.themeSwatch}
-            style={{ background: bg.type === 'image' || bg.type === 'video' ? '#000' : bg.value || '#000' }}
-          />
-          <span className="truncate" style={{ flex: 1 }}>
-            {matchedTheme ? matchedTheme.name : 'Choose theme'}
-          </span>
-          <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
-        </button>
-      </div>
+      {/*
+        There is no "choose a theme" control here.
+        The BACKGROUND section below is where a background is made — solid,
+        gradient, image or video, with presets — so borrowing one from the
+        slide-theme library was a second way to do the same job, and it sent
+        the operator out of this screen to "manage themes" to do it.
+      */}
 
       {/* ------------------------------------------- layout preset */}
       <div className={s.section}>
@@ -666,17 +658,31 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           fill
           value={bg.type}
           options={[
+            {
+              value: 'none' as Background['type'],
+              label: 'None',
+              // Without this the media layer can never be seen behind
+              // scripture: every other option paints edge to edge.
+              title: 'No fill, so the media layer underneath shows through'
+            },
             { value: 'solid' as Background['type'], label: 'Solid', title: 'A flat colour' },
             { value: 'gradient' as Background['type'], label: 'Gradient', title: 'A two-colour gradient' },
             { value: 'image' as Background['type'], label: 'Image', title: 'A still from the media library' },
             { value: 'video' as Background['type'], label: 'Video', title: 'A looping clip from the media library' }
           ]}
           onChange={(type) => {
-            if (type === 'solid') setBackground({ type, value: grad.depth })
+            if (type === 'none') setBackground({ type, value: '' })
+            else if (type === 'solid') setBackground({ type, value: grad.depth })
             else if (type === 'gradient') setBackground({ type, value: GRADIENT(grad.accent, grad.depth) })
             else setBackground({ type, fit: bg.fit ?? 'cover', loop: true, autoplay: true, muted: true })
           }}
         />
+        {bg.type === 'none' && (
+          <p className={s.hint}>
+            This theme paints no background. Whatever is on the program&rsquo;s media layer shows behind the
+            text.
+          </p>
+        )}
 
         <div className={s.swatchGrid}>
           {SWATCHES.map((preset, i) => (

@@ -25,8 +25,15 @@ import {
 } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const DOC_PATH = 'docs/http-api.md'
-const DOC_URL = 'https://autosermon.app/docs/http-api'
+/*
+ * The docs live on the site, not in the install.
+ *
+ * This used to try a repo-relative `docs/http-api.md` first, which resolves
+ * only when the app is run from a checkout — electron-builder excludes docs
+ * from the package — and then fall back to a /docs/http-api URL the site does
+ * not serve. Both roads led nowhere in a shipped build.
+ */
+const DOC_URL = 'https://autosermon.app/docs'
 
 export const NetworkPage: React.FC = () => {
   const settings = useSettings()
@@ -102,13 +109,8 @@ export const NetworkPage: React.FC = () => {
     }
   }
 
-  const openDocs = async (): Promise<void> => {
-    try {
-      await window.autosermon['app:openPath'](DOC_PATH)
-    } catch {
-      push('info', 'Opening the online reference instead.')
-      void window.autosermon['app:openExternal'](DOC_URL)
-    }
+  const openDocs = (): void => {
+    void window.autosermon['app:openExternal'](DOC_URL)
   }
 
   return (
@@ -185,12 +187,12 @@ export const NetworkPage: React.FC = () => {
             width={140}
             onCommit={(pin) => void patchSettings({ network: { remoteMedia: { pin: pin.replace(/\D/g, '').slice(0, 8) } } })}
           />
-          {net.remoteMedia.enabled && server.remoteUrl ? (
+          {net.remoteMedia.enabled && server.mediaUrl ? (
             <InfoRow
               label="Upload page"
-              value={server.remoteUrl}
+              value={server.mediaUrl}
               right={
-                <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'URL')} title="Copy the upload URL">
+                <Button size="sm" onClick={() => void copy(server.mediaUrl as string, 'URL')} title="Copy the upload URL">
                   Copy
                 </Button>
               }

@@ -13,10 +13,22 @@
 import Stripe from 'stripe'
 import type { PlanId } from './plans'
 
+/** How often a subscription bills. The site advertises both. */
+export type BillingPeriod = 'monthly' | 'yearly'
+
+export const isBillingPeriod = (value: unknown): value is BillingPeriod =>
+  value === 'monthly' || value === 'yearly'
+
 /** Lookup keys created by scripts/stripe-setup.mjs. */
-const LOOKUP: Record<Exclude<PlanId, 'free' | 'scale'>, string> = {
-  standard: 'autosermon_standard_monthly',
-  pro: 'autosermon_pro_monthly'
+const LOOKUP: Record<Exclude<PlanId, 'free' | 'scale'>, Record<BillingPeriod, string>> = {
+  standard: {
+    monthly: 'autosermon_standard_monthly',
+    yearly: 'autosermon_standard_yearly'
+  },
+  pro: {
+    monthly: 'autosermon_pro_monthly',
+    yearly: 'autosermon_pro_yearly'
+  }
 }
 
 export const stripeConfigured = (): boolean => Boolean(process.env.STRIPE_SECRET_KEY)
@@ -43,11 +55,22 @@ export const isPaidPlan = (value: string): value is PaidPlan => value in LOOKUP
  * the Stripe dashboard must take effect without a redeploy, and this runs once
  * per checkout, not once per request.
  */
-export async function priceFor(plan: PaidPlan): Promise<Stripe.Price> {
-  const found = await stripe().prices.list({ lookup_keys: [LOOKUP[plan]], active: true, limit: 1 })
+export async function priceFor(plan: PaidPlan, period: BillingPeriod = 'monthly'): Promise<Stripe.Price> {
+  const lookup = LOOKUP[plan][period]
+  const found = await stripe().prices.list({ lookup_keys: [lookup], active: true, limit: 1 })
   const price = found.data[0]
   if (!price) {
-    throw new Error(`No active Stripe price for ${plan}. Run: node scripts/stripe-setup.mjs`)
+    /*
+     * Refuse rather than fall back to the other period.
+     *
+     * Quietly billing monthly when yearly was chosen is how a church gets
+     * charged $168 for the $156 the site quoted it. If a period is offered it
+     * must exist in Stripe, and if it does not the operator is told so.
+     */
+    throw new Error(
+      `No active Stripe price for ${plan} ${period} (lookup key ${lookup}). ` +
+        'Run: node scripts/stripe-setup.mjs'
+    )
   }
   return price
 }
@@ -66,10 +89,15 @@ export function planOfSubscription(sub: Stripe.Subscription): PaidPlan | null {
   const tagged = price.metadata?.autosermon_plan
   if (tagged && isPaidPlan(tagged)) return tagged
   const key = price.lookup_key ?? ''
-  for (const [plan, lookup] of Object.entries(LOOKUP)) {
-    if (key === lookup) return plan as PaidPlan
+  for (const [plan, periods] of Object.entries(LOOKUP)) {
+    if (Object.values(periods).includes(key)) return plan as PaidPlan
   }
   return null
+}
+
+/** Which period a subscription bills on, for the workspace to report. */
+export function periodOfSubscription(sub: Stripe.Subscription): BillingPeriod {
+  return sub.items.data[0]?.price.recurring?.interval === 'year' ? 'yearly' : 'monthly'
 }
 
 /** Maps Stripe's status onto the app's, which is a deliberately smaller set. */

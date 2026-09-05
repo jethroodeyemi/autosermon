@@ -99,7 +99,7 @@ describe('feature gates', () => {
   })
 
   it('allows a feature the plan includes', () => {
-    expect(gate(account(), 'ndi').allowed).toBe(true)
+    expect(gate(account(), 'proPresenter').allowed).toBe(true)
   })
 
   it('still gates a Pro-only feature on Standard', () => {
@@ -134,7 +134,7 @@ describe('metered gates', () => {
 
   it('ignores quota when the action is not metered', () => {
     const spent = account({ plan: 'pro', usage: { ...emptyUsage(), credits: 99_999 } })
-    expect(gate(spent, 'ndi').allowed).toBe(true)
+    expect(gate(spent, 'proPresenter').allowed).toBe(true)
   })
 
   it('never reports negative remaining', () => {

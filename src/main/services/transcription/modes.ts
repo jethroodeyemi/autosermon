@@ -9,13 +9,14 @@
  * driver funnels its results through a single `emitLine` callback so session
  * bookkeeping has one entry point.
  */
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { safeStorage } from 'electron'
+import { unzipSync } from 'fflate'
 import WebSocket, { type RawData } from 'ws'
 import type { ServiceContext } from '../../context'
 import type { TranscriptionMode, TranscriptionState } from '../../../shared/types'
@@ -35,26 +36,6 @@ export const pcm16Rms = (pcm: Buffer): number => {
   }
   // A sermon mic sits around -30 dBFS; scale so normal speech lands mid-meter.
   return Math.min(1, Math.sqrt(sum / samples) * 4)
-}
-
-/** Linear-interpolating resampler. Pure JS so nothing needs a native rebuild. */
-export const resamplePcm16 = (pcm: Buffer, from: number, to: number): Buffer => {
-  if (from === to || from <= 0 || to <= 0) return pcm
-  const inCount = Math.floor(pcm.length / 2)
-  if (inCount === 0) return Buffer.alloc(0)
-  const ratio = from / to
-  const outCount = Math.max(1, Math.floor(inCount / ratio))
-  const out = Buffer.alloc(outCount * 2)
-  for (let i = 0; i < outCount; i++) {
-    const pos = i * ratio
-    const i0 = Math.floor(pos)
-    const i1 = Math.min(inCount - 1, i0 + 1)
-    const frac = pos - i0
-    const a = pcm.readInt16LE(i0 * 2)
-    const b = pcm.readInt16LE(i1 * 2)
-    out.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(a + (b - a) * frac))), i * 2)
-  }
-  return out
 }
 
 /** 44-byte canonical WAV header wrapped around raw PCM. */
@@ -458,6 +439,15 @@ class AssemblyAiDriver extends SocketDriver {
 
   protected async open(): Promise<WebSocket> {
     const params = new URLSearchParams({ sample_rate: String(TARGET_RATE) })
+    /*
+     * Settings says "ask the provider for punctuation where it supports it".
+     * AssemblyAI does, and this was the one provider that supported it and
+     * was never asked — so the switch did nothing for a church using it.
+     */
+    if (!this.host.ctx.settings().transcription.punctuation) {
+      params.set('punctuate', 'false')
+      params.set('format_text', 'false')
+    }
     return new WebSocket(`wss://api.assemblyai.com/v2/realtime/ws?${params.toString()}`, {
       headers: { Authorization: this.key }
     })
@@ -761,31 +751,29 @@ export const listLocalModels = async (
 
 let installing: string | null = null
 
-export const installLocalModel = async (
+/**
+ * Streams a URL to a file, reporting progress, and leaves nothing behind on
+ * failure.
+ *
+ * Lifted out of installLocalModel so the engine install can use it too.
+ * Deliberately does NOT take the `installing` mutex — the engine is fetched
+ * from inside the model install, and a mutex-taking helper would refuse
+ * itself.
+ */
+const downloadToFile = async (
   ctx: ServiceContext,
-  id: string
+  what: { label: string; url: string; expectedBytes: number },
+  dest: string
 ): Promise<{ ok: boolean; error?: string }> => {
-  const def = LOCAL_MODELS.find((m) => m.id === id)
-  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
-  if (installing) {
-    return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
-  }
-
-  const target = modelPath(ctx, def)
-  if (sizeLooksComplete(await fileSize(target), def.size)) return { ok: true }
-
-  installing = def.name
-  const part = `${target}.part`
+  const part = `${dest}.part`
   try {
-    await fs.mkdir(ctx.paths.models, { recursive: true })
-    ctx.toast('info', `Downloading ${def.name}…`)
-    const res = await fetch(def.url)
+    ctx.toast('info', `Downloading ${what.label}…`)
+    const res = await fetch(what.url)
     if (!res.ok || !res.body) {
       const error = `Download failed (${res.status} ${res.statusText}).`
-      ctx.toast('error', error)
       return { ok: false, error }
     }
-    const total = Number(res.headers.get('content-length') ?? 0) || def.size
+    const total = Number(res.headers.get('content-length') ?? 0) || what.expectedBytes
     const out = createWriteStream(part)
     const reader = res.body.getReader()
     let seen = 0
@@ -800,24 +788,69 @@ export const installLocalModel = async (
       const pct = Math.floor((seen / total) * 100)
       if (pct >= lastPct + 25 && pct < 100) {
         lastPct = pct - (pct % 25)
-        ctx.toast('info', `${def.name}: ${lastPct}%`)
+        ctx.toast('info', `${what.label}: ${lastPct}%`)
       }
     }
     out.end()
     await once(out, 'finish')
 
     const actual = await fileSize(part)
-    if (!sizeLooksComplete(actual, def.size)) {
+    if (what.expectedBytes > 0 && !sizeLooksComplete(actual, what.expectedBytes)) {
       await fs.rm(part, { force: true })
-      const error = `Download was incomplete (${Math.round(actual / MB)} MB of about ${Math.round(def.size / MB)} MB). Check the connection and try again.`
-      ctx.toast('error', error)
-      return { ok: false, error }
+      return {
+        ok: false,
+        error: `Download was incomplete (${Math.round(actual / MB)} MB of about ${Math.round(what.expectedBytes / MB)} MB). Check the connection and try again.`
+      }
     }
-    await fs.rename(part, target)
-    ctx.toast('success', `${def.name} installed.`)
+    await fs.rename(part, dest)
     return { ok: true }
   } catch (err) {
     await fs.rm(part, { force: true }).catch(() => undefined)
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+export const installLocalModel = async (
+  ctx: ServiceContext,
+  id: string
+): Promise<{ ok: boolean; error?: string }> => {
+  const def = LOCAL_MODELS.find((m) => m.id === id)
+  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (installing) {
+    return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
+  }
+
+  const target = modelPath(ctx, def)
+  if (sizeLooksComplete(await fileSize(target), def.size)) return { ok: true }
+
+  installing = def.name
+  try {
+    await fs.mkdir(ctx.paths.models, { recursive: true })
+
+    /*
+     * The engine comes with the first model.
+     *
+     * A model on its own cannot transcribe, and an operator who has just
+     * waited for 142 MB should not then be told to go and find a program on
+     * the internet. This runs first, so the wait is one wait — and its
+     * failure is reported ALONGSIDE the model result, never instead of it: a
+     * platform with no published build still gets its model.
+     */
+    let engineNote: string | undefined
+    if (!(await findLocalBinary(ctx))) {
+      const engine = await installLocalEngine(ctx)
+      if (!engine.ok) engineNote = engine.error
+    }
+
+    const done = await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target)
+    if (!done.ok) {
+      ctx.toast('error', `Could not install ${def.name}: ${done.error ?? 'the download failed.'}`)
+      return done
+    }
+    ctx.toast('success', `${def.name} installed.`)
+    if (engineNote) ctx.toast('warn', engineNote)
+    return { ok: true, error: engineNote }
+  } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     ctx.toast('error', `Could not install ${def.name}: ${message}`)
     return { ok: false, error: message }
@@ -826,13 +859,289 @@ export const installLocalModel = async (
   }
 }
 
+
+/* ------------------------------------------------------- the speech engine */
+
+/**
+ * Where the engine comes from.
+ *
+ * AutoSermon downloads the whisper models but does not ship the program that
+ * reads them, so it fetches one from the whisper.cpp project's own releases
+ * the first time a model is installed. The tag is pinned: an asset list that
+ * moves under the app is an install that works one week and 404s the next.
+ */
+const ENGINE_TAG = 'v1.9.2'
+const ENGINE_RELEASE = `https://api.github.com/repos/ggml-org/whisper.cpp/releases/tags/${ENGINE_TAG}`
+
+/**
+ * How each platform's archive is recognised, and how it is unpacked.
+ *
+ * macOS is absent on purpose. whisper.cpp publishes no macOS command-line
+ * build — its only Apple asset is an xcframework, which is a library and not
+ * something that can be run — so there is nothing to install and the app must
+ * not pretend otherwise. "Locate engine" stays as the way in there.
+ */
+interface EngineTarget {
+  /** Architectures this entry covers. An arch not listed has no build. */
+  arch: NodeJS.Architecture[]
+  /** Picks the release asset out of the tag's asset list. */
+  match: RegExp
+  /** zip is unpacked in-process; tar is handed to the system tar. */
+  archive: 'zip' | 'tar'
+  /** Members worth keeping. Everything else in the archive is noise. */
+  keep: RegExp
+}
+
+const ENGINE_TARGETS: Partial<Record<NodeJS.Platform, EngineTarget>> = {
+  /*
+   * Verified end to end: whisper-cli.exe imports whisper.dll and ggml.dll,
+   * and ggml loads its CPU backend from the executable's own directory — so
+   * the DLLs have to travel with it, flattened into the same folder.
+   *
+   * main.exe is deliberately excluded. It is a stub that prints "deprecated"
+   * and exits, and BINARY_NAMES would happily accept it: an operator would be
+   * told Local was ready and get an empty transcript for a whole service.
+   */
+  win32: {
+    arch: ['x64'],
+    match: /^whisper-bin-x64\.zip$/i,
+    archive: 'zip',
+    keep: /^(whisper-cli\.exe|whisper\.dll|ggml.*\.dll)$/i
+  },
+  linux: {
+    // x64 only: the published tarball is an x86-64 build, and handing it to
+    // an ARM machine would download 9 MB to fail a smoke test.
+    arch: ['x64'],
+    match: /^whisper-.*(linux|ubuntu).*(x64|amd64)\.tar\.gz$/i,
+    archive: 'tar',
+    keep: /.*/
+  }
+}
+
+/** Where an installed engine lives: the first place findLocalBinary looks. */
+const engineDir = (ctx: ServiceContext): string => path.join(ctx.paths.models, 'bin')
+
+/** The build published for this exact machine, if there is one. */
+const engineTarget = (): EngineTarget | null => {
+  const target = ENGINE_TARGETS[process.platform]
+  // Platform alone is not enough: an ARM Linux box would be offered an x86-64
+  // tarball and told an install was available that cannot possibly run.
+  return target && target.arch.includes(process.arch) ? target : null
+}
+
+/** True when the operator's machine has a build published for it at all. */
+export const engineInstallable = (): boolean => engineTarget() !== null
+
+/**
+ * Proves an engine can actually run before anything claims it is ready.
+ *
+ * A zip extracted without its libraries, a partial download, a blocked
+ * binary: every one of those leaves a file on disk that findLocalBinary is
+ * happy to report as an engine. Running it once is the only check that
+ * distinguishes a working install from a plausible-looking one.
+ */
+const engineRuns = async (binary: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    let settled = false
+    const done = (ok: boolean): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(ok)
+    }
+    const timer = setTimeout(() => {
+      child.kill()
+      done(false)
+    }, 15_000)
+    const child = spawn(binary, ['--help'], { windowsHide: true })
+    let out = ''
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
+    child.stderr?.on('data', (d: Buffer) => (out += d.toString()))
+    child.on('error', () => done(false))
+    child.on('close', () => {
+      // The deprecation stub exits cleanly and transcribes nothing, so a
+      // clean exit is not enough on its own.
+      done(!/is deprecated/i.test(out) && /usage|whisper/i.test(out))
+    })
+  })
+
+/**
+ * Downloads and unpacks a whisper.cpp build for this platform.
+ *
+ * Reports honestly on the platforms where there is nothing to download, and
+ * verifies by running the result rather than by trusting that a file appeared.
+ */
+export const installLocalEngine = async (
+  ctx: ServiceContext
+): Promise<{ ok: boolean; error?: string }> => {
+  const existing = await findLocalBinary(ctx)
+  if (existing) return { ok: true }
+
+  const target = engineTarget()
+  if (!target) {
+    return {
+      ok: false,
+      error:
+        process.platform === 'darwin'
+          ? 'whisper.cpp publishes no macOS program to download. Install one with “brew install whisper-cpp”, then use “Locate engine” in Settings → Transcription.'
+          : 'There is no published speech engine for this platform. Build whisper.cpp and use “Locate engine” in Settings → Transcription.'
+    }
+  }
+
+  const dir = engineDir(ctx)
+  const staging = `${dir}.part`
+  try {
+    ctx.toast('info', 'Getting the speech engine…')
+    const listing = await fetch(ENGINE_RELEASE, { headers: { accept: 'application/vnd.github+json' } })
+    if (!listing.ok) {
+      return { ok: false, error: `Could not reach the whisper.cpp releases (${listing.status}).` }
+    }
+    const release = (await listing.json()) as {
+      assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>
+    }
+    const asset = (release.assets ?? []).find((a) => typeof a.name === 'string' && target.match.test(a.name))
+    if (!asset?.browser_download_url) {
+      return {
+        ok: false,
+        error: `The whisper.cpp ${ENGINE_TAG} release has no build for this platform. Use “Locate engine” in Settings → Transcription.`
+      }
+    }
+
+    await fs.rm(staging, { recursive: true, force: true })
+    await fs.mkdir(staging, { recursive: true })
+    const archive = path.join(staging, asset.name!)
+    const got = await downloadToFile(
+      ctx,
+      { label: 'Speech engine', url: asset.browser_download_url, expectedBytes: asset.size ?? 0 },
+      archive
+    )
+    if (!got.ok) return got
+
+    if (target.archive === 'zip') {
+      /*
+       * fflate, the same reader the document importer uses. Members arrive
+       * under a Release/ prefix, so they are flattened by basename.
+       */
+      const entries = unzipSync(new Uint8Array(await fs.readFile(archive)))
+      let kept = 0
+      for (const [name, data] of Object.entries(entries)) {
+        if (data.byteLength === 0) continue
+        const base = path.basename(name)
+        if (!target.keep.test(base)) continue
+        await fs.writeFile(path.join(staging, base), Buffer.from(data))
+        kept += 1
+      }
+      if (kept === 0) {
+        return { ok: false, error: 'The downloaded engine archive did not contain a program to run.' }
+      }
+    } else {
+      /*
+       * The system tar, not fflate.
+       *
+       * fflate has no tar reader, and — more importantly — it discards unix
+       * modes and symlinks. The Linux build reaches its libraries through a
+       * symlink chain and needs the executable bit, so unpacking it by hand
+       * produces a binary that cannot load. tar restores both in one step.
+       */
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn('tar', ['-xzf', archive, '-C', staging], { windowsHide: true })
+        child.on('error', reject)
+        child.on('close', (code) =>
+          code === 0 ? resolve() : reject(new Error(`tar exited with ${String(code)}`))
+        )
+      })
+    }
+    await fs.rm(archive, { force: true })
+
+    /*
+     * Flatten what tar left nested, then make it runnable.
+     *
+     * findLocalBinary only looks in `<models>/bin` and `<models>` — it does
+     * not walk — so a tarball that unpacks into `whisper-1.9.2/bin/` would
+     * install "successfully" and then be invisible to the very function that
+     * decides whether Local can start. The binary and everything beside it
+     * are lifted to the top of the staging directory.
+     */
+    const found = await liftBinary(staging)
+    if (!found) {
+      return { ok: false, error: 'The downloaded engine archive did not contain a program to run.' }
+    }
+    if (process.platform !== 'win32') await fs.chmod(found, 0o755).catch(() => undefined)
+
+    if (!(await engineRuns(found))) {
+      return {
+        ok: false,
+        error: 'The speech engine downloaded but would not run on this computer. Use “Locate engine” to point at one that does.'
+      }
+    }
+
+    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rename(staging, dir)
+    ctx.toast('success', 'Speech engine installed.')
+    return { ok: true }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+/**
+ * Moves the engine and its libraries to the top of `dir`, and returns it.
+ *
+ * An archive that unpacks into a versioned folder is the normal case for the
+ * Linux tarballs, and the engine has to end up directly inside the directory
+ * findLocalBinary scans or the install is invisible.
+ */
+const liftBinary = async (dir: string): Promise<string | null> => {
+  const found = await firstBinaryIn(dir)
+  if (!found) return null
+  const home = path.dirname(found)
+  if (home === dir) return found
+
+  for (const entry of await fs.readdir(home, { withFileTypes: true }).catch(() => [])) {
+    if (entry.isDirectory()) continue
+    await fs.rename(path.join(home, entry.name), path.join(dir, entry.name)).catch(() => undefined)
+  }
+  const lifted = path.join(dir, path.basename(found))
+  return (await fileSize(lifted)) > 0 ? lifted : null
+}
+
+/** The first runnable-looking binary in a freshly unpacked directory. */
+const firstBinaryIn = async (dir: string): Promise<string | null> => {
+  const walk = async (at: string, depth: number): Promise<string | null> => {
+    if (depth > 3) return null
+    const entries = await fs.readdir(at, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      const full = path.join(at, entry.name)
+      if (entry.isDirectory()) {
+        const deeper = await walk(full, depth + 1)
+        if (deeper) return deeper
+      } else if (BINARY_NAMES.includes(entry.name)) {
+        return full
+      }
+    }
+    return null
+  }
+  return walk(dir, 0)
+}
+
 const BINARY_NAMES =
   process.platform === 'win32'
     ? ['whisper-cli.exe', 'whisper.exe', 'main.exe']
     : ['whisper-cli', 'whisper', 'main']
 
-/** whisper.cpp-style binary shipped next to the models, or pointed at by env. */
+/**
+ * The whisper.cpp executable Local mode runs, or null when there is none.
+ *
+ * AutoSermon downloads the speech models but does not ship the engine that
+ * reads them, so this is the one part of Local mode that has to come from
+ * somewhere else. In order: the operator's own choice, an environment
+ * override for development, then a build that shipped one next to the models.
+ */
 export const findLocalBinary = async (ctx: ServiceContext): Promise<string | null> => {
+  const chosen = ctx.settings().transcription.localBinary?.trim()
+  if (chosen && (await fileSize(chosen)) > 0) return chosen
   const override = process.env.AUTOSERMON_WHISPER_BIN
   if (override && (await fileSize(override)) > 0) return override
   for (const root of [path.join(ctx.paths.models, 'bin'), ctx.paths.models]) {
@@ -842,6 +1151,39 @@ export const findLocalBinary = async (ctx: ServiceContext): Promise<string | nul
     }
   }
   return null
+}
+
+export interface LocalEngineInfo {
+  /** The executable that would run, or null when Local cannot start. */
+  path: string | null
+  /** Where it came from, so the UI can say whether it is the operator's. */
+  source: 'chosen' | 'env' | 'installed' | 'bundled' | null
+  /** True when the operator named a file that is no longer readable. */
+  missingChosen: boolean
+}
+
+/** What Settings shows for the engine, and why. */
+export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo> => {
+  const chosen = ctx.settings().transcription.localBinary?.trim()
+  if (chosen) {
+    if ((await fileSize(chosen)) > 0) return { path: chosen, source: 'chosen', missingChosen: false }
+    return { path: null, source: null, missingChosen: true }
+  }
+  const override = process.env.AUTOSERMON_WHISPER_BIN
+  if (override && (await fileSize(override)) > 0) return { path: override, source: 'env', missingChosen: false }
+  // `bin` is where installLocalEngine puts what it downloaded; the models
+  // root is where a build that shipped one would have put it.
+  const roots: Array<[string, LocalEngineInfo['source']]> = [
+    [path.join(ctx.paths.models, 'bin'), 'installed'],
+    [ctx.paths.models, 'bundled']
+  ]
+  for (const [root, source] of roots) {
+    for (const name of BINARY_NAMES) {
+      const candidate = path.join(root, name)
+      if ((await fileSize(candidate)) > 0) return { path: candidate, source, missingChosen: false }
+    }
+  }
+  return { path: null, source: null, missingChosen: false }
 }
 
 /* ----------------------------------------------------------- local driver */
@@ -856,19 +1198,27 @@ const cleanWhisperLine = (raw: string): string =>
     .trim()
 
 /**
- * Runs a bundled whisper.cpp binary. The primary path streams a WAV on stdin;
- * builds that read stdin to EOF instead of streaming exit straight away, so the
- * driver notices and falls back to transcribing fixed windows from a temp file.
- * Either way whisper.cpp has no interim output, so every line is final.
+ * Runs a whisper.cpp binary over fixed windows of audio.
+ *
+ * whisper.cpp is a batch transcriber, not a streaming one. This used to try
+ * stdin first — spawn it with `-f -`, write a WAV header and pipe PCM in —
+ * and fall back to windows only if the child exited early. It never did:
+ * whisper-cli reads stdin to EOF before it transcribes anything, so the child
+ * sat there swallowing audio and the operator watched "Listening…" for the
+ * whole sermon, with the entire transcript arriving at once when they pressed
+ * Stop. Verified against the shipped binary: `-f <file>` transcribes and
+ * exits 0; `-f -` exits 0 having printed nothing, with or without a correct
+ * length in the header.
+ *
+ * So: buffer to a natural pause, write a temp WAV, run the binary, emit what
+ * it printed. Windows are cut at a quiet point so a word is not sliced in
+ * half, and whisper.cpp has no interim output, so every line is final.
  */
 class LocalDriver implements TranscriptionDriver {
   readonly mode: TranscriptionMode = 'local'
   readonly wantsAudio = true
 
-  private child: ChildProcess | null = null
   private stdoutTail = ''
-  private streaming = true
-  private wroteHeader = false
   private running = false
 
   private buffer: Buffer[] = []
@@ -902,36 +1252,7 @@ class LocalDriver implements TranscriptionDriver {
     this.running = true
     this.buffer = []
     this.bytes = 0
-    this.wroteHeader = false
-    this.streaming = true
-    this.spawnStreaming()
     this.host.setState('listening')
-  }
-
-  private spawnStreaming(): void {
-    let child: ChildProcess
-    try {
-      child = spawn(this.binary, this.args('-'), { stdio: ['pipe', 'pipe', 'pipe'] })
-    } catch (err) {
-      this.streaming = false
-      this.host.setState('listening', err instanceof Error ? err.message : String(err))
-      return
-    }
-    this.child = child
-    child.stdout?.setEncoding('utf8')
-    child.stdout?.on('data', (chunk: string) => this.consume(chunk))
-    child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', () => undefined) // whisper.cpp logs progress to stderr
-    child.stdin?.on('error', () => undefined) // EPIPE once the child is gone
-    child.on('error', () => {
-      this.streaming = false
-      this.child = null
-    })
-    child.on('exit', () => {
-      this.child = null
-      // The binary consumed stdin to EOF rather than streaming: switch strategy.
-      if (this.running) this.streaming = false
-    })
   }
 
   private consume(chunk: string): void {
@@ -949,17 +1270,6 @@ class LocalDriver implements TranscriptionDriver {
 
   pushAudio(pcm: Buffer, final: boolean): void {
     if (!this.running && !final) return
-    if (this.streaming && this.child?.stdin?.writable) {
-      if (!this.wroteHeader) {
-        this.wroteHeader = true
-        // Length fields are unknown up front; whisper.cpp reads until EOF.
-        this.child.stdin.write(wavFromPcm16(Buffer.alloc(0)))
-      }
-      this.child.stdin.write(pcm)
-      if (final) this.child.stdin.end()
-      return
-    }
-
     if (pcm.length) {
       this.buffer.push(pcm)
       this.bytes += pcm.length
@@ -1022,18 +1332,8 @@ class LocalDriver implements TranscriptionDriver {
 
   async stop(): Promise<void> {
     this.running = false
-    const child = this.child
-    this.child = null
-    if (child) {
-      try {
-        child.stdin?.end()
-      } catch {
-        /* already closed */
-      }
-      setTimeout(() => {
-        if (child.exitCode === null && !child.killed) child.kill()
-      }, 1500)
-    }
+    // Whatever is still queued is the tail of the sermon; it is worth waiting
+    // for, and each segment is a short-lived child that ends on its own.
     await this.segmentQueue
   }
 }
@@ -1054,8 +1354,9 @@ const whisperEndpoint = (
     }
   }
   if (provider === 'autosermon') {
+    // The caller always passes the gateway; there is no separate API host.
     return {
-      url: `${trimmed || 'https://api.autosermon.app/v1'}/audio/transcriptions`,
+      url: `${trimmed}/audio/transcriptions`,
       model: 'autosermon-live',
       auth: `Bearer ${key}`
     }
@@ -1121,6 +1422,31 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
 
 const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver> => {
   const ctx = host.ctx
+
+  /*
+   * The engine first, then the model.
+   *
+   * Local mode is two halves: a whisper.cpp program, and a model for it to
+   * read. AutoSermon downloads the models and ships no engine, so the engine
+   * is the half that can actually be absent for good — and it used to be
+   * checked second. An operator with a fresh install was told to download
+   * 142MB, waited for it, pressed Start again, and only then found out there
+   * was nothing to run it with.
+   */
+  const binary = await findLocalBinary(ctx)
+  if (!binary) {
+    /*
+     * This used to say "Install it from Settings → Transcription", which was
+     * advice the operator could not act on: that page installs models and has
+     * never installed an engine. It now names the control that does something.
+     */
+    throw new DriverStartError(
+      'Local mode needs a whisper.cpp program to run the model, and this installation has none. ' +
+        'Point AutoSermon at one with “Locate engine” in Settings → Transcription, or use Cloud.',
+      true
+    )
+  }
+
   const wanted = ctx.settings().transcription.localModel
   const def = LOCAL_MODELS.find((m) => m.id === wanted) ?? LOCAL_MODELS[1]
   const file = modelPath(ctx, def)
@@ -1130,13 +1456,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
       true
     )
   }
-  const binary = await findLocalBinary(ctx)
-  if (!binary) {
-    throw new DriverStartError(
-      'The local speech engine is missing from this installation. Install it from Settings → Transcription, or switch to Cloud.',
-      true
-    )
-  }
+
   return new LocalDriver(host, binary, file)
 }
 

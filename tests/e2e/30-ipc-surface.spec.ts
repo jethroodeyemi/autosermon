@@ -74,13 +74,20 @@ test.describe('the bridge', () => {
       Object.keys((window as unknown as { autosermon: object }).autosermon).sort()
     )
 
+    /*
+     * Two members are not IPC keys and are named here so a third cannot creep
+     * in unnoticed: `on` is the event stream, and `pathForFile` is a
+     * synchronous local lookup (Electron removed `File.path`, so a dropped
+     * file's location has to come from the preload).
+     */
+    const LOCAL = ['on', 'pathForFile']
+
     const missing = API_KEYS.filter((key) => !exposed.includes(key))
-    const extra = exposed.filter((key) => key !== 'on' && !(API_KEYS as string[]).includes(key))
+    const extra = exposed.filter((key) => !LOCAL.includes(key) && !(API_KEYS as string[]).includes(key))
 
     expect(missing, 'schema keys the renderer cannot reach').toEqual([])
     expect(extra, 'bridge members the schema does not declare').toEqual([])
-    // `on` is the event stream; everything else is a key.
-    expect(exposed.length).toBe(API_KEYS.length + 1)
+    expect(exposed.length).toBe(API_KEYS.length + LOCAL.length)
   })
 
   test('leaks nothing else from Node or Electron into the renderer', async () => {
@@ -484,7 +491,11 @@ const NEVER_CALLED: Partial<Record<ApiKey, string>> = {
   'app:openPath': 'a path that is not there leaves an OS modal up and the invoke pending — see the finding',
   'account:signIn': 'starts a device-code flow against the live gateway and leaves a poll timer running',
   'account:openWorkspace': "launches the operator's browser whatever it is passed",
-  'recorder:openFolder': 'opens a file-manager window on the operator desktop'
+  'recorder:openFolder': 'opens a file-manager window on the operator desktop',
+  'transcribe:chooseLocalEngine':
+    'opens a modal file picker for the whisper.cpp program and waits for the operator to answer it',
+  'transcribe:installLocalEngine':
+    'downloads the whisper.cpp release archive from GitHub — a sweep is not a reason to pull megabytes'
 }
 
 interface Outcome {

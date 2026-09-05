@@ -1,5 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from '@/store'
+import { chordFromEvent, sameChord } from '@/lib/chord'
+import { pickMimeType } from '@/screens/recorder/useMediaCapture'
 
 /** True when the user is typing, so shortcuts must not steal the keystroke. */
 const isTypingTarget = (t: EventTarget | null): boolean => {
@@ -9,16 +11,6 @@ const isTypingTarget = (t: EventTarget | null): boolean => {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
 }
 
-/** Normalises a KeyboardEvent into the "Shift+T" / "Mod+K" form used in settings. */
-const describe = (e: KeyboardEvent): string => {
-  const parts: string[] = []
-  if (e.metaKey || e.ctrlKey) parts.push('Mod')
-  if (e.shiftKey) parts.push('Shift')
-  if (e.altKey) parts.push('Alt')
-  const key = e.key === ' ' ? 'Space' : e.key.length === 1 ? e.key.toUpperCase() : e.key
-  parts.push(key)
-  return parts.join('+')
-}
 
 /**
  * Global keyboard shortcuts. Bindings come from settings so the Hotkeys page can
@@ -29,12 +21,12 @@ export function useHotkeys(): void {
     const onKey = (e: KeyboardEvent): void => {
       const s = useStore.getState()
       const hk = s.settings?.hotkeys
-      const combo = describe(e)
+      const combo = chordFromEvent(e)
       const typing = isTypingTarget(e.target)
 
       const matches = (name: string): boolean => {
         const b = hk?.[name]
-        return !!b?.enabled && b.key.toLowerCase() === combo.toLowerCase()
+        return !!b?.enabled && sameChord(b.key, combo)
       }
 
       // Escape always closes the topmost overlay, even while typing.
@@ -76,10 +68,32 @@ export function useHotkeys(): void {
       } else if (matches('toggleRecording')) {
         e.preventDefault()
         const running = s.recorder.video.state === 'recording' || s.recorder.audio.state === 'recording'
-        void window.autosermon[running ? 'recorder:stop' : 'recorder:start']('both')
+        if (running) {
+          void window.autosermon['recorder:stop']('both')
+        } else {
+          /*
+           * Name the container the encoder will produce.
+           *
+           * The main process reserves the file the moment a take starts, and
+           * the extension has to be right the first time — the status line
+           * and the "Saved …" toast both read that path. Only the renderer
+           * knows what its encoder settled on, so a start from anywhere has
+           * to say.
+           */
+          void window.autosermon['recorder:start']('both', {
+            video: pickMimeType('video'),
+            audio: pickMimeType('audio')
+          })
+        }
       } else if (matches('clearOutput')) {
         e.preventDefault()
         void s.clearLive()
+      } else if (matches('clearSlideLayer')) {
+        e.preventDefault()
+        void s.clearSlide()
+      } else if (matches('clearMediaLayer')) {
+        e.preventDefault()
+        void s.clearMedia()
       } else if (matches('blackout')) {
         e.preventDefault()
         void window.autosermon['program:blackout'](!s.program.blackout)

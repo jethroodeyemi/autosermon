@@ -83,7 +83,7 @@ async function rightClick(index: number): Promise<void> {
   await h.page.waitForSelector('[role="menu"]', { timeout: 5000 })
 }
 
-const menuItem = (name: RegExp) => h.page.locator('[role="menuitem"]').filter({ hasText: name }).first()
+const menuItem = (name: RegExp) => h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: name }).first()
 
 /**
  * Clears anything modal before a test starts.
@@ -177,7 +177,7 @@ test.describe('context menu acts on the whole selection', () => {
     await rightClick(1)
     await menuItem(/Group \d+ slides/i).hover()
     await h.page.waitForTimeout(200)
-    await h.page.locator('[role="menuitem"]').filter({ hasText: /^Chorus$/ }).first().click()
+    await h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Chorus$/ }).first().click()
     await h.page.waitForTimeout(400)
 
     const slides = await slidesNow()

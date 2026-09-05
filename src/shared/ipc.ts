@@ -12,6 +12,8 @@ import type {
   AiCompletionResponse,
   AiProviderId,
   AiProviderInfo,
+  AiReach,
+  Background,
   AiToolResult,
   AutoSermonDocKind,
   BibleBook,
@@ -39,7 +41,7 @@ import type {
   TranscriptionMode,
   Verse,
   VerseRef
-} from './types'
+, TranscriptExportFormat } from './types'
 
 export interface OpenDialogResult {
   canceled: boolean
@@ -65,6 +67,15 @@ export interface ServerStatus {
   url: string | null
   displayUrl: string | null
   remoteUrl: string | null
+  /**
+   * The media uploader page, which is NOT the transport remote.
+   *
+   * Settings and the media modal both showed `remoteUrl` as the "upload
+   * page", so a volunteer handed the link landed on blackout and
+   * slide-advance buttons with no upload form — and on a page the media PIN
+   * does not gate.
+   */
+  mediaUrl: string | null
   apiUrl: string | null
   addresses: string[]
 }
@@ -91,6 +102,47 @@ export interface DeviceInfo {
   kind: 'audioinput' | 'audiooutput' | 'videoinput'
 }
 
+/** Still or motion, the two kinds of stock media the shelf offers. */
+export type StockKind = 'image' | 'video'
+
+/**
+ * One result from the stock shelf.
+ *
+ * `thumb` is a data URI rather than a URL: the renderer's CSP allows no
+ * outbound https at all, and loosening it so a picture grid can reach the open
+ * internet is not a trade worth making.
+ */
+export interface StockResult {
+  /** The source's own identifier, passed back to save it. */
+  id: string
+  title: string
+  kind: StockKind
+  thumb?: string
+  width?: number
+  height?: number
+  bytes?: number
+  /** Seconds, motion only. */
+  duration?: number
+  author: string
+  licence: string
+  /** The page this came from, so an operator can check it themselves. */
+  pageUrl: string
+}
+
+/** Where Local mode's speech engine is, and where it came from. */
+export interface LocalEngineInfo {
+  path: string | null
+  /**
+   * Where it came from. `installed` means AutoSermon downloaded it; `bundled`
+   * means the build shipped with one. Telling a downloaded engine that it was
+   * shipped would take away the operator's ability to reason about what is on
+   * their machine.
+   */
+  source: 'chosen' | 'env' | 'installed' | 'bundled' | null
+  /** The operator named a file that is no longer readable. */
+  missingChosen: boolean
+}
+
 export interface LibrarySnapshot {
   items: ServiceItem[]
   playlists: Playlist[]
@@ -100,6 +152,8 @@ export interface LibrarySnapshot {
   schedules: Schedule[]
   layouts: DisplayLayout[]
   media: MediaAsset[]
+  /** Shelves in the media dock. */
+  mediaFolders: Folder[]
   deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
 }
 
@@ -210,6 +264,21 @@ export interface ApiSchema {
   'media:import': (paths?: string[]) => Promise<MediaAsset[]>
   'media:delete': (id: Id) => Promise<void>
   'media:url': (id: Id) => Promise<string>
+  /** Renames an asset or moves it to another shelf. */
+  'media:update': (id: Id, patch: Partial<MediaAsset>) => Promise<MediaAsset | null>
+  /** Writes the manual order of one shelf, in the order given. */
+  'media:reorder': (ids: Id[], folderId: Id | null) => Promise<void>
+  /** Creates or renames a media shelf. */
+  'media:saveFolder': (folder: Folder) => Promise<Folder>
+  /** Removes a shelf; what was on it moves up rather than vanishing. */
+  'media:deleteFolder': (id: Id) => Promise<void>
+  /** Searches the stock library. Throws with a readable reason when offline. */
+  'stock:search': (kind: StockKind, query: string) => Promise<StockResult[]>
+  /** Downloads one result into the church's own media library. */
+  'stock:save': (
+    result: StockResult,
+    folderId: string | null
+  ) => Promise<{ ok: boolean; id?: Id; error?: string }>
   'media:reveal': (id: Id) => Promise<void>
 
   /* ----- bible ----- */
@@ -236,18 +305,57 @@ export interface ApiSchema {
   'transcribe:sessions': () => Promise<Array<{ id: Id; title: string; startedAt: number; lines: number }>>
   'transcribe:session': (id: Id) => Promise<TranscriptSession | null>
   'transcribe:deleteSession': (id: Id) => Promise<void>
-  'transcribe:exportSession': (id: Id, format: 'txt' | 'srt' | 'json') => Promise<SaveDialogResult>
+  'transcribe:exportSession': (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   'transcribe:detect': (text: string) => Promise<Detection[]>
   'transcribe:devices': () => Promise<DeviceInfo[]>
   'transcribe:localModels': () => Promise<Array<{ id: string; name: string; size: number; installed: boolean }>>
+  /**
+   * The whisper.cpp program Local mode would run, and where it came from.
+   *
+   * AutoSermon downloads the models but does not ship the engine, so this is
+   * the half of Local mode the operator has to supply.
+   */
+  'transcribe:localEngine': () => Promise<LocalEngineInfo>
+  /** Opens a file picker for a whisper.cpp program and remembers the choice. */
+  'transcribe:chooseLocalEngine': () => Promise<LocalEngineInfo & { error?: string }>
+  /** Forgets the chosen engine, falling back to whatever the build provides. */
+  'transcribe:clearLocalEngine': () => Promise<LocalEngineInfo>
+  /** Downloads a whisper.cpp build for this platform, where one is published. */
+  'transcribe:installLocalEngine': () => Promise<{ ok: boolean; error?: string }>
+  /** Whether this platform has a published build to download at all. */
+  'transcribe:engineInstallable': () => Promise<boolean>
   'transcribe:installLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
 
   /* ----- program output ----- */
   'program:show': (content: ProgramContent) => Promise<void>
   'program:clear': () => Promise<void>
+  /** Puts a background on the media layer, or clears it when given null. */
+  'program:showMedia': (media: Background | null) => Promise<void>
+  /** Takes the media layer down, leaving whatever slide is up. */
+  'program:clearMedia': () => Promise<void>
+  /** Takes the slide down, leaving the media layer up. */
+  'program:clearSlide': () => Promise<void>
   'program:setLive': (live: boolean) => Promise<void>
   'program:blackout': (on: boolean) => Promise<void>
   'program:setDisplay': (displayId: number | null) => Promise<void>
+  /**
+   * Managing the audience surfaces.
+   *
+   * A church may drive a main projector, a stage display and a foyer screen at
+   * once. Content is decided once; each output decides how to paint it, so
+   * these only ever change appearance and placement.
+   */
+  'program:outputs': () => Promise<import('./types').Output[]>
+  'program:addOutput': (
+    name: string,
+    displayId: number | null,
+    options?: { windowed?: boolean }
+  ) => Promise<import('./types').Output>
+  'program:removeOutput': (id: string) => Promise<void>
+  'program:updateOutput': (
+    id: string,
+    patch: Partial<import('./types').Output>
+  ) => Promise<import('./types').Output>
   'program:displays': () => Promise<DisplayInfo[]>
   'program:state': () => Promise<import('./types').ProgramState>
   'program:snapshot': () => Promise<string>
@@ -282,7 +390,15 @@ export interface ApiSchema {
   'timer:sessionFromPlaylist': (playlistId: Id) => Promise<Session[]>
 
   /* ----- recorder ----- */
-  'recorder:start': (what: 'video' | 'audio' | 'both') => Promise<void>
+  /**
+   * `mimeTypes` names the container the renderer's encoder settled on, so the
+   * file gets the right extension. A .webm named .mp4 — or the reverse — is a
+   * file every player refuses before it has read a byte.
+   */
+  'recorder:start': (
+    what: 'video' | 'audio' | 'both',
+    mimeTypes?: Partial<Record<'video' | 'audio', string>>
+  ) => Promise<void>
   'recorder:stop': (what: 'video' | 'audio' | 'both') => Promise<void>
   'recorder:pause': (what: 'video' | 'audio') => Promise<void>
   /** Renderer streams encoded chunks captured with MediaRecorder. */
@@ -296,6 +412,8 @@ export interface ApiSchema {
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
   'ai:complete': (req: AiCompletionRequest) => Promise<AiCompletionResponse>
   'ai:cancel': (signalId: string) => Promise<void>
+  /** Whether the AI provider answered last time it was asked. */
+  'ai:reach': () => Promise<AiReach>
   'ai:assistant': (
     prompt: string,
     context: Record<string, unknown>,
@@ -303,6 +421,8 @@ export interface ApiSchema {
   ) => Promise<{ text: string; actions: Array<{ name: string; args: Record<string, unknown> }> }>
   'ai:assistantResult': (conversationId: string, results: AiToolResult[]) => Promise<{ text: string; actions: Array<{ name: string; args: Record<string, unknown> }> }>
   'ai:slidesFromText': (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
+  /** Pro: a recap deck built from the service's own points and verses. */
+  'ai:recapSlides': (sessionId?: Id) => Promise<Slide[]>
   'ai:proofread': (text: string) => Promise<{ text: string; changes: string[] }>
   'ai:scheduleFromImage': (path: string) => Promise<Session[]>
   'ai:testProvider': (provider: AiProviderId) => Promise<{ ok: boolean; error?: string; models: number }>
@@ -317,8 +437,6 @@ export interface ApiSchema {
   'system:permissions': () => Promise<PermissionState>
   'system:requestPermission': (what: 'microphone' | 'camera') => Promise<PermissionState>
   'system:disk': () => Promise<{ free: number; total: number }>
-  'system:midiDevices': () => Promise<DeviceInfo[]>
-  'system:midiTest': () => Promise<{ ok: boolean; error?: string }>
   'system:clipboardWrite': (text: string) => Promise<void>
   'system:clipboardRead': () => Promise<string>
 }
@@ -331,6 +449,16 @@ export type AutoSermonApi = {
 } & {
   /** Subscribe to main-process events; returns an unsubscribe function. */
   on: (handler: (event: MainEvent) => void) => () => void
+  /**
+   * Where a dropped file lives on disk.
+   *
+   * Synchronous and local, not an IPC call. Electron removed `File.path`, so
+   * this is how a drag from the desktop reaches an importer that works in
+   * paths — and the media importer does, because it copies the original file
+   * rather than re-encoding whatever the renderer happened to read. Returns
+   * '' for anything with no path.
+   */
+  pathForFile: (file: File) => string
 }
 
 export type DeepPartial<T> = T extends (infer U)[]
@@ -364,20 +492,25 @@ export const API_KEYS: ApiKey[] = [
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'media:list', 'media:import', 'media:delete', 'media:url', 'media:reveal',
+  'media:update', 'media:reorder', 'media:saveFolder', 'media:deleteFolder',
+  'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
   'transcribe:sessions', 'transcribe:session', 'transcribe:deleteSession', 'transcribe:exportSession',
   'transcribe:detect', 'transcribe:devices', 'transcribe:localModels', 'transcribe:installLocalModel',
-  'program:show', 'program:clear', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'transcribe:localEngine', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
+  'transcribe:installLocalEngine', 'transcribe:engineInstallable',
+  'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput',
   'program:displays', 'program:state', 'program:snapshot',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',
-  'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:assistant', 'ai:assistantResult',
-  'ai:slidesFromText', 'ai:proofread', 'ai:scheduleFromImage', 'ai:testProvider',
+  'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
+  'ai:slidesFromText', 'ai:recapSlides', 'ai:proofread', 'ai:scheduleFromImage', 'ai:testProvider',
   'server:start', 'server:stop', 'server:status', 'server:scan',
-  'system:permissions', 'system:requestPermission', 'system:disk', 'system:midiDevices', 'system:midiTest',
+  'system:permissions', 'system:requestPermission', 'system:disk',
   'system:clipboardWrite', 'system:clipboardRead'
 ]

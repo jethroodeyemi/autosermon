@@ -67,9 +67,15 @@ export const hasClerkKey = (): boolean =>
   Boolean(process.env.AUTOSERMON_CLERK_PUBLISHABLE_KEY ?? localSecrets().AUTOSERMON_CLERK_PUBLISHABLE_KEY)
 
 export async function launch(
-  options: { seed?: boolean; env?: Record<string, string> } = {}
+  options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean } = {}
 ): Promise<Harness> {
-  const userData = mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
+  /*
+   * A caller may hand back a profile from an earlier launch, which is how a
+   * spec proves something survives a restart rather than merely reaching the
+   * settings file. `close()` still removes whatever directory is in use, so a
+   * reused profile is cleaned up by whichever harness closes last.
+   */
+  const userData = options.userData ?? mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
 
   const app = await electron.launch({
     args: [
@@ -77,8 +83,21 @@ export async function launch(
       // Keep CI runners honest: no GPU, no sandbox, deterministic window size.
       '--disable-gpu',
       '--no-sandbox',
+      `--user-data-dir=${userData}`,
+      /*
+       * A microphone that is always there and always making a sound.
+       *
+       * Chromium's fake capture device emits a steady tone, which is what
+       * lets a spec assert that the input-level meter actually moves rather
+       * than merely that a button changed its label. The permission prompt is
+       * auto-accepted for the same reason: a modal nobody can click would
+       * hang every run.
+       */
+      ...(options.fakeAudio
+        ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
+        : []),
       `--user-data-dir=${userData}`
-    ],
+    ].filter((arg, i, all) => all.indexOf(arg) === i),
     env: {
       ...cleanEnv(),
       NODE_ENV: 'test',

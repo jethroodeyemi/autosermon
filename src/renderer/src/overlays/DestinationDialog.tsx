@@ -1,0 +1,228 @@
+/**
+ * "Where does this go?"
+ *
+ * The library is the entry point: an item lives in a folder, and a playlist is
+ * a running order that points at items. So anything that creates content — Add
+ * as slide, + Add content, an import — has two questions to answer, and used
+ * to answer both by guessing. Slides landed in whatever item happened to be
+ * selected, and new items landed nowhere in particular, which is how a verse
+ * added during a sermon ended up inside last week's song.
+ *
+ * The folder is required, because nothing exists outside one. The playlist is
+ * optional, because plenty of material is filed now and used later.
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import type { Id, ItemKind } from '@shared/types'
+import { useStore } from '@/store'
+import { Button, Input, Modal } from '@/components/ui'
+
+export interface Destination {
+  folderId: Id
+  playlistId: Id | null
+  /** An existing item, or null to make a new one called `newItemName`. */
+  itemId: Id | null
+  newItemName: string
+}
+
+export interface DestinationDialogProps {
+  open: boolean
+  title: string
+  /** What is being filed, used as the default name for a new item. */
+  what: string
+  /**
+   * Whether the operator picks an item as well as a folder.
+   *
+   * Slides go INTO an item. A whole item — an import, a new song — only needs
+   * a folder and, if they want it in this Sunday's order, a playlist.
+   */
+  pickItem?: boolean
+  /** Narrows the item list. */
+  kind?: ItemKind
+  confirmLabel?: string
+  onConfirm: (destination: Destination) => void
+  onClose: () => void
+}
+
+const NEW_ITEM = ' new'
+const NO_PLAYLIST = ' none'
+
+/** Last choice, so a second verse in the same sermon is one Enter away. */
+let lastFolder: Id | null = null
+let lastPlaylist: Id | null = null
+
+const row: React.CSSProperties = { display: 'flex', flexDirection: 'column', gap: 6 }
+const label: React.CSSProperties = { fontSize: 12, color: 'var(--fg-muted)' }
+const select: React.CSSProperties = {
+  height: 32,
+  padding: '0 8px',
+  borderRadius: 6,
+  border: '1px solid var(--border-strong)',
+  background: 'var(--surface)',
+  color: 'var(--fg)',
+  fontSize: 13
+}
+
+export const DestinationDialog: React.FC<DestinationDialogProps> = ({
+  open,
+  title,
+  what,
+  pickItem = false,
+  kind,
+  confirmLabel = 'Add',
+  onConfirm,
+  onClose
+}) => {
+  const folders = useStore((st) => st.folders)
+  const playlists = useStore((st) => st.playlists)
+  const items = useStore((st) => st.items)
+  const [folderId, setFolderId] = useState<Id | ''>('')
+  const [playlistId, setPlaylistId] = useState<string>(NO_PLAYLIST)
+  const [itemId, setItemId] = useState<string>(NEW_ITEM)
+  const [newName, setNewName] = useState('')
+
+  /*
+   * Seeded once, when the dialog opens.
+   *
+   * Opening picks up where the operator left off: the folder they last filed
+   * something in, the playlist they are running, and — when slides are going
+   * into an item — the item they are already working on.
+   *
+   * Deliberately not re-run while it is open. The library is live state, so
+   * anything saved anywhere in the app changes `items`, and seeding on every
+   * change put the operator's folder and item back to the defaults under
+   * their hands, mid-sentence.
+   */
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      wasOpen.current = false
+      return
+    }
+    if (wasOpen.current) return
+    wasOpen.current = true
+
+    const st = useStore.getState()
+    const current = st.items.find((i) => i.id === st.activeItemId)
+    const remembered = lastFolder && st.folders.some((f) => f.id === lastFolder) ? lastFolder : null
+    setFolderId(remembered ?? (pickItem ? current?.folderId ?? null : null) ?? st.folders[0]?.id ?? '')
+    const playlist = lastPlaylist && st.playlists.some((p) => p.id === lastPlaylist) ? lastPlaylist : null
+    setPlaylistId(playlist ?? st.activePlaylistId ?? NO_PLAYLIST)
+    setItemId(pickItem && current ? current.id : NEW_ITEM)
+    setNewName(what)
+  }, [open, pickItem, what])
+
+  /** Items already in the chosen folder — the only ones this can land in. */
+  const inFolder = useMemo(
+    () => items.filter((i) => i.folderId === folderId && (!kind || i.kind === kind || i.kind === 'presentation')),
+    [items, folderId, kind]
+  )
+
+  const makingNew = itemId === NEW_ITEM
+  const ready = folderId !== '' && (!pickItem || !makingNew || newName.trim().length > 0)
+
+  const submit = (): void => {
+    if (!ready || folderId === '') return
+    lastFolder = folderId
+    lastPlaylist = playlistId === NO_PLAYLIST ? null : playlistId
+    onConfirm({
+      folderId,
+      playlistId: playlistId === NO_PLAYLIST ? null : playlistId,
+      itemId: pickItem && !makingNew ? itemId : null,
+      newItemName: newName.trim() || what
+    })
+    onClose()
+  }
+
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title={title}
+      width={460}
+      zIndex={96}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" disabled={!ready} onClick={submit}>
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div
+        style={{ display: 'flex', flexDirection: 'column', gap: 14 }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') submit()
+        }}
+      >
+        {folders.length === 0 ? (
+          <p style={{ margin: 0, fontSize: 13, color: 'var(--fg-muted)' }}>
+            There are no library folders yet. Make one in the Library tab first — everything lives in a folder.
+          </p>
+        ) : (
+          <>
+            <div style={row}>
+              <span style={label}>Library folder</span>
+              <select
+                style={select}
+                autoFocus
+                value={folderId}
+                aria-label="Library folder"
+                onChange={(e) => {
+                  setFolderId(e.target.value)
+                  setItemId(NEW_ITEM)
+                }}
+              >
+                {folders.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {pickItem && (
+              <div style={row}>
+                <span style={label}>Item</span>
+                <select style={select} value={itemId} aria-label="Item" onChange={(e) => setItemId(e.target.value)}>
+                  <option value={NEW_ITEM}>New item…</option>
+                  {inFolder.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name} · {i.slides.length} slides
+                    </option>
+                  ))}
+                </select>
+                {makingNew && (
+                  <Input
+                    size="md"
+                    value={newName}
+                    placeholder="Item name"
+                    aria-label="New item name"
+                    onChange={(e) => setNewName(e.target.value)}
+                  />
+                )}
+              </div>
+            )}
+
+            <div style={row}>
+              <span style={label}>Playlist (optional)</span>
+              <select
+                style={select}
+                value={playlistId}
+                aria-label="Playlist"
+                onChange={(e) => setPlaylistId(e.target.value)}
+              >
+                <option value={NO_PLAYLIST}>Not in a playlist</option>
+                {playlists.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
+        )}
+      </div>
+    </Modal>
+  )
+}

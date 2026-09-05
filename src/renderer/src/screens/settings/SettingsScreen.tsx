@@ -81,9 +81,16 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
   },
   {
     id: 'display',
-    label: 'Audience display',
-    sub: 'Choose where your audience sees scripture, slides, and timers.',
-    tabs: ['Main screen', 'Web display', 'NDI stream', 'Timer', 'Layout']
+    /*
+     * "Outputs", not "Audience display".
+     *
+     * There is never only one, and they are not all an audience: a stage
+     * screen faces the platform, a foyer television faces neither, and a
+     * windowed output faces the operator. The NDI tab went with the feature.
+     */
+    label: 'Outputs',
+    sub: 'Every screen AutoSermon sends to, and what each one shows.',
+    tabs: ['Screens', 'Web display', 'Timer']
   },
   { id: 'themes', label: 'Themes', sub: 'Build and organize the visual styles used by your slides.' },
   { id: 'songs', label: 'Songs & lyrics', sub: 'Configure song colors, labels, and keyboard shortcuts.' },
@@ -93,7 +100,14 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
   { id: 'recorder', label: 'Recorder', sub: 'Choose how services are recorded and where files are saved.' },
   { id: 'network', label: 'Network', sub: 'Local server, sync between machines, and the HTTP API.' },
   { id: 'features', label: 'Features', sub: 'Turn major AutoSermon workspaces on or off.' },
-  { id: 'midi', label: 'MIDI', sub: 'Map MIDI controls to AutoSermon timer actions.' },
+  /*
+   * Says what the page does, not what it might one day.
+   *
+   * It read "Map MIDI controls to AutoSermon timer actions", and no such
+   * mapping exists anywhere: MIDI input is never even requested — only
+   * outputs are read — and nothing sends MIDI on a timer event.
+   */
+  { id: 'midi', label: 'MIDI', sub: 'Send MIDI notes to a connected device.' },
   { id: 'hotkeys', label: 'Hotkeys', sub: 'Review and customize keyboard shortcuts.' },
   { id: 'version', label: 'Version', sub: 'Check updates, diagnostics, and developer tools.' }
 ]
@@ -255,7 +269,7 @@ export const TextRow: React.FC<{
               setDraft(value)
             }
           }}
-          style={{ width, height: 30 }}
+          style={{ width, height: 26 }}
         />
         {right}
       </span>
@@ -301,7 +315,7 @@ export const NumberRow: React.FC<{
             if (e.key === 'Enter') e.currentTarget.blur()
             if (e.key === 'Escape') setDraft(String(value))
           }}
-          style={{ width, height: 30, textAlign: 'right' }}
+          style={{ width, height: 26, textAlign: 'right' }}
         />
         {right}
       </span>
@@ -338,7 +352,7 @@ export const InfoRow: React.FC<{ label: React.ReactNode; value: React.ReactNode;
   value,
   right
 }) => (
-  <Row style={{ minHeight: 44, padding: '8px 20px' }}>
+  <Row style={{ minHeight: 34, padding: '6px 14px' }}>
     <span style={{ flex: 1, color: 'var(--fg-muted)', minWidth: 0 }}>{label}</span>
     <span className={c.controls}>
       <span className={c.value}>{value}</span>
@@ -396,7 +410,7 @@ export const StatusRow: React.FC<{
   disabled?: boolean
   title?: string
 }> = ({ label, desc, status, tone, button, onClick, busy, disabled, title }) => (
-  <Row style={{ minHeight: 52 }}>
+  <Row style={{ minHeight: 40 }}>
     <span style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
       <span style={{ fontWeight: 500 }}>{label}</span>
       {desc ? <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{desc}</span> : null}
@@ -499,7 +513,7 @@ export const SecretRow: React.FC<{
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void save()
               }}
-              style={{ width: 260, height: 30 }}
+              style={{ width: 220, height: 26 }}
             />
             <Button variant="primary" onClick={() => void save()} disabled={busy || !draft.trim()} title="Save the key">
               Save

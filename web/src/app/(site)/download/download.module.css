@@ -38,3 +38,33 @@
 .small a { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; }
 
 @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } .h1 { font-size: 32px; } }
+
+/* No build published yet: an honest state, not a disabled-looking button. */
+.ctaPending {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r);
+  color: var(--fg-subtle);
+  font-size: 14px;
+  cursor: not-allowed;
+}
+
+.pending {
+  margin-top: 8px;
+  padding: 16px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--sunken);
+  color: var(--fg-muted);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.pending a {
+  color: var(--fg);
+  text-decoration: none;
+  border-bottom: 1px solid var(--border-strong);
+}

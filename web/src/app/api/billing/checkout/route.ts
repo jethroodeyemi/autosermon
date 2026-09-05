@@ -8,7 +8,7 @@
 import { checkoutUrl } from '@/lib/billing'
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { isPaidPlan, stripeConfigured } from '@/lib/stripe'
+import { isBillingPeriod, isPaidPlan, stripeConfigured } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
 
@@ -29,6 +29,13 @@ export async function POST(req: Request): Promise<Response> {
   const plan = String(body.plan ?? '').trim()
   if (!isPaidPlan(plan)) return Response.json({ ok: false, error: 'That plan cannot be bought.' }, { status: 400 })
 
+  /*
+   * The billing period is the caller's choice, and it must be honoured.
+   * Defaulting to monthly on an unrecognised value is deliberate: it is the
+   * cheaper of the two, so a malformed request can never over-charge.
+   */
+  const period = isBillingPeriod(body.period) ? body.period : 'monthly'
+
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id },
     include: { organization: true }
@@ -41,6 +48,7 @@ export async function POST(req: Request): Promise<Response> {
       email: user.email,
       orgName: membership.organization.name,
       plan,
+      period,
       successPath: '/workspace/billing?checkout=done',
       cancelPath: '/workspace/billing?checkout=cancelled'
     })

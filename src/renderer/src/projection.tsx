@@ -7,22 +7,43 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, ProgramState, TimerState } from '@shared/types'
+import type { DisplayLayout, ProgramState, Theme, TimerState } from '@shared/types'
 import { ProgramView } from './components/slide/ProgramView'
 import { useAssetResolver } from './lib/assets'
 import { defaultLayouts } from '@shared/defaults'
 import './theme/global.css'
 
+/**
+ * Which surface this window is.
+ *
+ * Carried in the query string by the window that opened us, so the page knows
+ * before any IPC has happened and paints the right layout on its first frame
+ * rather than flashing the wrong one.
+ */
+const OUTPUT_ID = new URLSearchParams(window.location.search).get('output')
+
 const Projection: React.FC = () => {
   const [program, setProgram] = useState<ProgramState | null>(null)
   const [timer, setTimer] = useState<TimerState | null>(null)
   const [layouts, setLayouts] = useState<DisplayLayout[]>(defaultLayouts())
+  // Needed only when this output carries a theme, but it arrives in the same
+  // snapshot as the layouts, so there is nothing to defer.
+  const [themes, setThemes] = useState<Theme[]>([])
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
 
-  /** Turns the audience output off, which closes this window. */
+  /**
+   * Switches THIS screen off, which closes this window.
+   *
+   * It used to take the whole program off air, so an operator pressing Escape
+   * on the one output that had landed on their own monitor also blanked the
+   * screen the congregation was reading. Every other screen keeps painting;
+   * the switch is the same one as Settings › Screens › Enabled, so the
+   * operator can find it again and put it back.
+   */
   const exitOutput = useCallback(async (): Promise<void> => {
     try {
-      await window.autosermon['program:setLive'](false)
+      if (OUTPUT_ID) await window.autosermon['program:updateOutput'](OUTPUT_ID, { enabled: false })
+      else await window.autosermon['program:setLive'](false)
     } catch {
       // Nothing useful to say on a screen the congregation may be watching.
     }
@@ -83,6 +104,7 @@ const Projection: React.FC = () => {
       setProgram(p)
       setTimer(t)
       if (snap.layouts.length) setLayouts(snap.layouts)
+      setThemes(snap.themes)
     })()
 
     return window.autosermon.on((e) => {
@@ -91,6 +113,7 @@ const Projection: React.FC = () => {
       else if (e.type === 'library:changed') {
         void window.autosermon['library:snapshot']().then((s) => {
           if (s.layouts.length) setLayouts(s.layouts)
+          setThemes(s.themes)
         })
       }
     })
@@ -100,8 +123,8 @@ const Projection: React.FC = () => {
     <button
       type="button"
       onClick={() => void exitOutput()}
-      title="Turn the audience output off (Esc)"
-      aria-label="Turn the audience output off"
+      title="Switch this screen off (Esc). Other screens keep going."
+      aria-label="Switch this screen off"
       style={{
         position: 'fixed',
         top: 16,
@@ -135,6 +158,16 @@ const Projection: React.FC = () => {
     )
   }
 
+  /*
+   * This window's own output, if it still exists.
+   *
+   * An output removed while its window is closing leaves this null, and the
+   * view falls back to the program's own settings rather than going blank —
+   * the window is about to close anyway, and a black flash on a projector is
+   * worse than one more frame of the right thing.
+   */
+  const output = program.outputs.find((o) => o.id === OUTPUT_ID) ?? null
+
   // Letterbox the 16:9 canvas inside whatever the projector actually is.
   const width = Math.min(size.w, size.h * (16 / 9))
 
@@ -142,6 +175,8 @@ const Projection: React.FC = () => {
     <div style={{ width: '100vw', height: '100vh', background: '#000', display: 'grid', placeItems: 'center' }}>
       <ProgramView
         state={program}
+        output={output}
+        themes={themes}
         width={width}
         layouts={layouts}
         timerSeconds={timer?.remaining ?? 0}

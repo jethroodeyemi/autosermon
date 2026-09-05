@@ -13,12 +13,18 @@ import w from '@/app/workspace/workspace.module.css'
 
 export function PlanActions({
   plan,
+  period,
   current,
   purchasable,
-  hasBilling
+  hasBilling,
+  paying
 }: {
   plan: string
+  /** Monthly or yearly, as chosen above the table. */
+  period: 'monthly' | 'yearly'
   current: boolean
+  /** Already on a paid plan, so this is a change rather than a purchase. */
+  paying: boolean
   /** False for Free and for tiers not on sale, which Stripe has no price for. */
   purchasable: boolean
   /** Whether this organization has ever had a Stripe customer created. */
@@ -60,15 +66,21 @@ export function PlanActions({
 
   if (!purchasable) return null
 
+  /*
+   * A church that is already paying is changing plan, not buying one. The
+   * server sends it to the customer portal, because a second Checkout Session
+   * would add a subscription rather than replace one — so the label says
+   * "Change" and means it.
+   */
   return (
     <>
       <button
         type="button"
         className={w.btn}
         disabled={busy}
-        onClick={() => void go('/api/billing/checkout', { plan })}
+        onClick={() => void go('/api/billing/checkout', { plan, period })}
       >
-        {busy ? 'Opening…' : 'Choose'}
+        {busy ? 'Opening…' : paying ? 'Change' : 'Choose'}
       </button>
       {error && <span className={w.rowSub}>{error}</span>}
     </>

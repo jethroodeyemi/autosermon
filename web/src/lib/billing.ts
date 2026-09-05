@@ -5,7 +5,7 @@
  * there is exactly one description of how a church starts paying.
  */
 import { prisma } from './db'
-import { appUrl, isPaidPlan, priceFor, stripe, type PaidPlan } from './stripe'
+import { appUrl, isPaidPlan, priceFor, stripe, type BillingPeriod, type PaidPlan } from './stripe'
 
 /**
  * Ensures the organization has a Stripe customer, and returns its id.
@@ -35,23 +35,57 @@ export interface CheckoutInput {
   email: string
   orgName: string
   plan: string
+  /** Monthly or yearly. The site advertises both, so both must be buyable. */
+  period: BillingPeriod
   /** Where to land after paying. Same-origin path, already validated. */
   successPath: string
   cancelPath: string
 }
 
 /**
- * A Stripe Checkout url for one plan.
+ * Whether this organization already has a subscription Stripe considers live.
+ *
+ * A church in this state must change plan, not buy a second one.
+ */
+async function liveSubscription(organizationId: string): Promise<string | null> {
+  const sub = await prisma.subscription.findUnique({ where: { organizationId } })
+  if (!sub?.stripeSubscriptionId) return null
+  try {
+    const live = await stripe().subscriptions.retrieve(sub.stripeSubscriptionId)
+    const over = live.status === 'canceled' || live.status === 'incomplete_expired'
+    return over ? null : live.id
+  } catch {
+    // Gone from Stripe entirely: nothing to protect, let the checkout proceed.
+    return null
+  }
+}
+
+/**
+ * A Stripe url that moves the church onto one plan.
  *
  * `client_reference_id` carries the organization so the webhook can attribute
  * the payment without trusting anything the browser sends back.
+ *
+ * A church that is already paying is sent to the customer portal instead of a
+ * second Checkout Session. Checkout in subscription mode does not replace an
+ * existing subscription — it adds one — so pressing Choose on a different tier
+ * left a church paying for both, with only the newer one visible in its
+ * workspace. The portal switches the plan on the subscription that exists, and
+ * prorates it, which is what "change plan" has always meant here.
  */
 export async function checkoutUrl(input: CheckoutInput): Promise<string> {
   if (!isPaidPlan(input.plan)) throw new Error('That plan cannot be bought.')
   const plan: PaidPlan = input.plan
 
+  const existing = await liveSubscription(input.organizationId)
+  if (existing) {
+    const portal = await portalUrl(input.organizationId, input.cancelPath)
+    if (portal) return portal
+    throw new Error('You already have a subscription. Open Manage to change your plan.')
+  }
+
   const customer = await customerFor(input.organizationId, input.email, input.orgName)
-  const price = await priceFor(plan)
+  const price = await priceFor(plan, input.period)
 
   const session = await stripe().checkout.sessions.create({
     mode: 'subscription',
@@ -59,8 +93,18 @@ export async function checkoutUrl(input: CheckoutInput): Promise<string> {
     line_items: [{ price: price.id, quantity: 1 }],
     client_reference_id: input.organizationId,
     // Repeated on the subscription so every later webhook can attribute it too.
-    subscription_data: { metadata: { organizationId: input.organizationId, autosermon_plan: plan } },
-    metadata: { organizationId: input.organizationId, autosermon_plan: plan },
+    subscription_data: {
+      metadata: {
+        organizationId: input.organizationId,
+        autosermon_plan: plan,
+        autosermon_period: input.period
+      }
+    },
+    metadata: {
+      organizationId: input.organizationId,
+      autosermon_plan: plan,
+      autosermon_period: input.period
+    },
     success_url: appUrl(input.successPath),
     cancel_url: appUrl(input.cancelPath),
     allow_promotion_codes: true

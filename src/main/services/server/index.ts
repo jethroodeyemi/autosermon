@@ -24,7 +24,7 @@ import { basename } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
-import type { DisplayLayout, Id, ProgramState, TimerState } from '../../../shared/types'
+import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
 import { defaultLayouts } from '../../../shared/defaults'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
@@ -106,6 +106,7 @@ const status = (): ServerStatus => {
     url,
     displayUrl: url ? `${url}/display` : null,
     remoteUrl: url ? `${url}/remote` : null,
+    mediaUrl: url ? `${url}/media` : null,
     apiUrl: url && apiEnabled ? `${url}/api/v1` : null,
     addresses: addresses()
   }
@@ -198,6 +199,24 @@ const controls: Controls = {
     program.clear()
   },
 
+  showMedia: async (media) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.showMedia(media)
+  },
+
+  clearMedia: async () => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.clearMedia()
+  },
+
+  clearSlide: async () => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.clearSlide()
+  },
+
   blackout: async (on) => {
     if ((programState()?.blackout ?? false) === on) return
     // Direct now that the program service publishes blackout. This used to go
@@ -248,17 +267,45 @@ const layoutFor = (id: Id | null, target: 'scripture' | 'notes'): DisplayLayout 
   return builtIn.find((layout) => layout.id === id) ?? builtIn.find((layout) => layout.target === target)
 }
 
+/**
+ * The screen the browser display is mirroring.
+ *
+ * A browser is a screen like any other, so it takes its theme from one the
+ * operator chose. Null — or a screen that has since been removed — falls back
+ * to the first one that is switched on, and then to the program defaults.
+ */
+const mirroredOutput = (): Output | null => {
+  const settings = ctxRef?.settings()
+  const outputs = ctxRef?.services.program?.state().outputs ?? []
+  const wanted = settings?.display.web.outputId ?? null
+  return outputs.find((o) => o.id === wanted) ?? outputs.find((o) => o.enabled) ?? outputs[0] ?? null
+}
+
 /** The verse-number / translation-name flags the browser display honours. */
 const displayConfig = (): Record<string, unknown> => {
   const settings = ctxRef?.settings()
-  const scripture = layoutFor(settings?.display.scriptureLayoutId ?? null, 'scripture')
-  const notes = layoutFor(settings?.display.notesLayoutId ?? null, 'notes')
+  const mirror = mirroredOutput()
+  const scripture = layoutFor(
+    mirror?.scriptureLayoutId ?? settings?.display.scriptureLayoutId ?? null,
+    'scripture'
+  )
+  const notes = layoutFor(mirror?.notesLayoutId ?? settings?.display.notesLayoutId ?? null, 'notes')
   return {
     showTranslationName: scripture?.showTranslationName !== false,
     showVerseNumber: scripture?.showVerseNumber !== false,
     verseNumberStyle: scripture?.verseNumberStyle ?? 'superscript',
+    // Whether the scripture theme paints a fill at all. With none, the
+    // browser display lets the program's media layer show through, the same
+    // way the desktop output does.
+    scriptureFill: scripture?.background?.type === 'none' ? 'none' : 'fill',
     showNoteType: notes?.showNoteType === true,
-    fadeScripture: settings?.display.fadeScripture !== false
+    fadeScripture: settings?.display.fadeScripture !== false,
+    /*
+     * The name of the screen this page is showing, so an operator opening the
+     * URL to check it can tell which one they are looking at — and so a black
+     * page can say why it is black instead of looking broken.
+     */
+    mirroring: mirror?.name ?? ''
   }
 }
 

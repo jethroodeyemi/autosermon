@@ -329,10 +329,12 @@ test.describe('the plan step', () => {
     await expect(h.page.locator(SETUP)).not.toContainText(/card number|cvc|expiry/i)
     await expect(h.page.locator(`${SETUP} input[type="password"]`)).toHaveCount(0)
 
-    // Product names must survive into the tier list: NDI, HD and ProPresenter
-    // were lower-cased into prose once and stopped being recognisable.
-    await expect(h.page.locator(SETUP)).toContainText('NDI output')
+    // Product names must survive into the tier list: ProPresenter and 4K were
+    // lower-cased into prose once and stopped being recognisable. NDI is not
+    // here any more — nothing could send it, so it stopped being sold.
     await expect(h.page.locator(SETUP)).toContainText('ProPresenter output')
+    await expect(h.page.locator(SETUP)).toContainText('4K slide image export')
+    await expect(h.page.locator(SETUP), 'NDI was withdrawn, not renamed').not.toContainText('NDI')
 
     // Every sellable tier is a real control, not a label.
     const cards = h.page.locator(`${SETUP} [class*="plans"] > button`)
@@ -536,11 +538,27 @@ test.describe('the browser buttons land in three different places', () => {
       }
     })
     await press(h.page)
-    await h.page.waitForTimeout(3000)
-    return h.app.evaluate(() => {
-      const box = globalThis as unknown as { __OPENED__?: string[] }
-      return box.__OPENED__?.[0] ?? ''
-    })
+
+    /*
+     * Poll rather than sleep.
+     *
+     * Pressing these mints an activation code at the gateway before the
+     * browser is opened, so the url only exists after a network round trip. A
+     * fixed 3s wait was enough on a quiet machine and not during a full-suite
+     * run, where this test failed on an empty string while passing alone.
+     */
+    const read = (): Promise<string> =>
+      h.app.evaluate(() => {
+        const box = globalThis as unknown as { __OPENED__?: string[] }
+        return box.__OPENED__?.[0] ?? ''
+      })
+    const deadline = Date.now() + 20_000
+    let url = await read()
+    while (!url && Date.now() < deadline) {
+      await h.page.waitForTimeout(200)
+      url = await read()
+    }
+    return url
   }
 
   test('Create an account goes to the sign-up intent', async () => {

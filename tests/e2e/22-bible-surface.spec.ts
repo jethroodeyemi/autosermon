@@ -205,9 +205,11 @@ test.describe('chat tab', () => {
     await expect(h.page.getByRole('checkbox', { name: /bible search/i })).toHaveCount(0)
   })
 
-  test('Local and Cloud are the search choice', async () => {
-    await expect(h.page.getByRole('tab', { name: 'Local' })).toBeVisible()
-    await expect(h.page.getByRole('tab', { name: 'Cloud' })).toBeVisible()
+  test('Offline and Online are the search choice, in Settings words', async () => {
+    // The tabs said "Local" and "Cloud" for the same setting Settings calls
+    // "Offline" and "Online", so the two pages read as different controls.
+    await expect(h.page.getByRole('tab', { name: 'Offline' })).toBeVisible()
+    await expect(h.page.getByRole('tab', { name: 'Online' })).toBeVisible()
   })
 
   test('going live from chat leaves the operator on the chat tab', async () => {

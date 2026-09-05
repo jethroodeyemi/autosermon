@@ -283,6 +283,15 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
   toggleTranscription: { key: 'Shift+T', enabled: true },
   toggleRecording: { key: 'Shift+R', enabled: true },
   clearOutput: { key: 'Shift+X', enabled: true },
+  /*
+   * One key per layer, beside the one that clears both.
+   *
+   * C for the content layer and M for the media layer, so an operator can
+   * take the verse down without losing the background they set up before the
+   * service — which is the whole point of having two layers.
+   */
+  clearSlideLayer: { key: 'Shift+C', enabled: true },
+  clearMediaLayer: { key: 'Shift+M', enabled: true },
   stageGoNext: { key: 'Shift+N', enabled: true },
   toggleStageTimer: { key: 'Shift+S', enabled: true },
   quickTimer: { key: 'Shift+Space', enabled: true },
@@ -305,6 +314,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     mode: 'cloud',
     cloudProvider: 'autosermon',
     localModel: 'whisper-base.en',
+    localBinary: '',
     remoteUrl: '',
     language: 'en',
     microphoneId: 'default',
@@ -318,7 +328,15 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   bible: {
     defaultTranslation: 'KJV',
     starred: ['KJV'],
+    /*
+     * A fresh install opens at the start of the book, not at somebody's
+     * favourite verse. This used to be hard-coded to John 3 in the store and
+     * never written down, so every launch — on a machine that had been used
+     * for months — reopened on the same chapter nobody had asked for.
+     */
+    lastChapter: 'Genesis 1',
     searchMode: 'offline',
+    updateHistory: true,
     textFirst: true,
     threshold: 80,
     paraphrase: {
@@ -354,14 +372,15 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     }
   },
   display: {
-    secondDisplay: false,
     displayId: null,
-    web: { enabled: false, port: 9876 },
-    ndi: { enabled: false, resolution: '1080p', fps: 30 },
+    web: { enabled: false, port: 9876, outputId: null },
     timer: { show: false, fontSize: 150 },
     fadeScripture: true,
     scriptureLayoutId: 'layout-scripture',
-    notesLayoutId: 'layout-notes'
+    notesLayoutId: 'layout-notes',
+    // Created on first use from whatever the display settings point at, so a
+    // fresh install still goes live in one click.
+    outputs: []
   },
   songs: {
     hotkeysEnabled: true,
@@ -369,7 +388,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   },
   recovery: { retentionDays: 60 },
-  integrations: { testimonies: false, proPresenter: false, liveVerses: false },
+  integrations: { testimonies: false, proPresenter: false, liveVerses: false, proPresenterFolder: '' },
   recorder: {
     cameraId: 'default',
     videoAudioId: 'default',
@@ -405,8 +424,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     assistantEnabled: true
   },
   version_channel: 'main',
-  diagnostics: { crash: true, usage: true },
   panels: {},
-  ui: { theme: 'dark', thumbWidth: 260, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
+  ui: { theme: 'dark', thumbWidth: 200, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
   ...over
 })

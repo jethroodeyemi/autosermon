@@ -3,9 +3,11 @@
  * in the middle, and the shared program + live transcript rail on the right.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { BibleTranslation } from '@shared/types'
+import type { BibleTranslation, MediaAsset } from '@shared/types'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
-import { Button, Tabs, cx } from '@/components/ui'
+import { slideForAsset } from '@/components/media/shared'
+import { MediaDock } from '@/screens/service/MediaDock'
+import { Button, Tabs, cx, useToast } from '@/components/ui'
 import { useStore, type VerseTab } from '@/store'
 import { ProgramPanel } from '@/screens/service/ProgramPanel'
 import { TranscriptPanel } from '@/screens/service/TranscriptPanel'
@@ -22,6 +24,18 @@ const PANELS: PanelSpec[] = [
 ]
 
 const PANEL_IDS = PANELS.map((p) => p.id)
+
+/**
+ * The centre pane splits vertically, the same way the Service stage does.
+ *
+ * Order matters: persisted sizes are stored positionally, so these two must
+ * never be swapped after shipping.
+ */
+const CENTRE_PANELS: PanelSpec[] = [
+  { id: 'verses', flex: true },
+  { id: 'mediaDock', defaultSize: 170, minSize: 96, maxSize: 380 }
+]
+const CENTRE_PANEL_IDS = CENTRE_PANELS.map((p) => p.id)
 
 const TABS: Array<{ value: VerseTab; label: string; title: string }> = [
   { value: 'chat', label: 'Chat', title: 'Search history and phrase search' },
@@ -46,10 +60,39 @@ export const BibleScreen: React.FC = () => {
   const [pickerOpen, setPickerOpen] = useState(false)
 
   const { initialSizes, onSizes } = useLocalPanelSizes('bible', panels, savePanelSizes, PANEL_IDS)
+  const centrePanels = useLocalPanelSizes('bibleCentre', panels, savePanelSizes, CENTRE_PANEL_IDS)
 
-  /** Installed translations are a screen-local read, so they come from IPC. */
-  const reload = useCallback(() => {
-    setLoading(true)
+  /**
+   * A media file becomes a slide on whichever item is open.
+   *
+   * Same rule as the Service tab: nothing is invented behind the operator's
+   * back, so with no item open it says so rather than guessing.
+   */
+  const items = useStore((st) => st.items)
+  const activeItemId = useStore((st) => st.activeItemId)
+  const addSlides = useStore((st) => st.addSlides)
+  const { push } = useToast()
+  const addMediaSlide = useCallback(
+    (asset: MediaAsset) => {
+      const item = items.find((i) => i.id === activeItemId)
+      if (!item) {
+        push('warn', 'Open a service item in the Service tab first, then add media to it.')
+        return
+      }
+      void addSlides(item.id, [slideForAsset(asset)])
+      push('success', `“${asset.name}” added as a slide.`)
+    },
+    [activeItemId, addSlides, items, push]
+  )
+
+  /**
+   * Installed translations are a screen-local read, so they come from IPC.
+   *
+   * `quiet` skips the loading state: a refresh triggered by a background
+   * change should not blank a list the operator is already reading.
+   */
+  const reload = useCallback((quiet = false) => {
+    if (!quiet) setLoading(true)
     window.autosermon['bible:translations']()
       .then((list) => {
         setTranslations(list)
@@ -71,6 +114,20 @@ export const BibleScreen: React.FC = () => {
     wasOpen.current = translationsModal
   }, [translationsModal, reload])
 
+  /*
+   * An install, an import or a star can also happen from elsewhere — the
+   * onboarding walkthrough, a drag onto the window, the LAN API. The modal
+   * closing was the only trigger, so a translation added any other way stayed
+   * invisible here until the screen was remounted.
+   */
+  useEffect(
+    () =>
+      window.autosermon.on((e) => {
+        if (e.type === 'library:changed') reload(true)
+      }),
+    [reload]
+  )
+
   const quick = starred.filter((id) => id !== translation).slice(0, 5)
 
   return (
@@ -83,6 +140,18 @@ export const BibleScreen: React.FC = () => {
     >
       <DetectedPanel />
 
+      {/*
+        The same media dock as the Service tab, under the centre pane.
+        Verses are picked here and a background is chosen for them here too,
+        so the library has to be reachable without leaving the screen.
+      */}
+      <PanelGroup
+        id="bibleCentre"
+        direction="vertical"
+        panels={CENTRE_PANELS}
+        initialSizes={centrePanels.initialSizes}
+        onSizes={centrePanels.onSizes}
+      >
       <section className={s.centre}>
         <div className={s.tabRow}>
           <Tabs<VerseTab> value={verseTab} options={TABS} onChange={setVerseTab} height={52} />
@@ -130,7 +199,7 @@ export const BibleScreen: React.FC = () => {
         {error && !loading && (
           <div className={s.screenError}>
             <span style={{ flex: 1 }}>Could not read your installed translations. {error}</span>
-            <Button size="xs" title="Try again" onClick={reload}>
+            <Button size="xs" title="Try again" onClick={() => reload()}>
               Retry
             </Button>
           </div>
@@ -142,6 +211,9 @@ export const BibleScreen: React.FC = () => {
           <ChapterTab translations={translations} loading={loading} />
         )}
       </section>
+
+        <MediaDock onAddSlide={addMediaSlide} />
+      </PanelGroup>
 
       <aside className={s.rail}>
         <ProgramPanel />

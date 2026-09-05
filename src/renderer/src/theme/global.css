@@ -38,9 +38,9 @@
   --r-sm: 4px;
   --r-md: 5px;
   --r: 6px;
-  --r-lg: 8px;
-  --r-xl: 10px;
-  --r-modal: 12px;
+  --r-lg: 7px;
+  --r-xl: 8px;
+  --r-modal: 10px;
   --r-pill: 99px;
 
   --shadow-menu: 0 12px 40px rgba(0, 0, 0, 0.6);
@@ -96,7 +96,8 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
-  font-size: 13px;
+  /* The base every unstyled label inherits; the whole chrome scale hangs off it. */
+  font-size: 12px;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;

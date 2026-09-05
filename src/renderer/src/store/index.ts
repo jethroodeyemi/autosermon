@@ -11,11 +11,14 @@ import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import type {
   AiNote,
   AiProviderInfo,
+  AiReach,
+  Background,
   Detection,
   DisplayInfo,
   DisplayLayout,
   Folder,
   Id,
+  ItemKind,
   MainEvent,
   MediaAsset,
   Playlist,
@@ -80,6 +83,8 @@ export interface AppState {
   schedules: Schedule[]
   layouts: DisplayLayout[]
   media: MediaAsset[]
+  /** Shelves in the media dock; separate from the library's item folders. */
+  mediaFolders: Folder[]
   deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
 
   /* ----------------------------------------------- navigation / ui */
@@ -142,6 +147,22 @@ export interface AppState {
   editorItemId: Id | null
   editorThemeId: Id | null
   layoutOpen: boolean
+  /**
+   * The output the theme editor should open on.
+   *
+   * Editing a screen from Settings is a shortcut into the same editor with
+   * that screen's theme already in view, rather than a different editor.
+   */
+  layoutOutputId: Id | null
+  /**
+   * Slides waiting for the operator to say where they go.
+   *
+   * "Add as slide" used to drop them into whatever item happened to be
+   * selected, or invent one — so a verse added from the Bible tab during a
+   * sermon landed in last week's song and nobody found out until it was on
+   * the wall. The picker asks.
+   */
+  addSlideTo: { slides: Slide[]; label: string; kind?: ItemKind } | null
   assistantOpen: boolean
   mediaModal: null | 'media' | 'image' | 'video'
   translationsModal: boolean
@@ -162,6 +183,15 @@ export interface AppState {
   /* --------------------------------------------------------- network */
   server: ServerStatus
   aiProviders: AiProviderInfo[]
+  /**
+   * Whether the AI provider answered last time anything asked it.
+   *
+   * Online search, paraphrase detection and AI notes all fall back to the
+   * local index when it cannot be reached. That fallback used to be visible
+   * only in the log, so an operator with Online selected went on reading
+   * offline results believing they were the online ones.
+   */
+  aiReach: AiReach
 }
 
 export interface AppActions {
@@ -192,8 +222,17 @@ export interface AppActions {
   updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<void>
   deleteItem: (id: Id) => Promise<void>
   duplicateItem: (id: Id) => Promise<void>
-  createItem: (partial?: Partial<ServiceItem>) => Promise<ServiceItem>
+  createItem: (partial?: Partial<ServiceItem> & { playlistId?: Id | null }) => Promise<ServiceItem>
   addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
+  /**
+   * Puts slides where the operator said, making the item if it is new and
+   * adding it to the chosen playlist. Returns the item they landed in.
+   */
+  fileSlides: (
+    destination: { folderId: Id; playlistId: Id | null; itemId: Id | null; newItemName: string },
+    slides: Slide[],
+    kind?: ItemKind
+  ) => Promise<ServiceItem>
   updateSlide: (itemId: Id, index: number, mutate: (s: Slide) => Slide) => Promise<void>
   /** Applies one change to several slides in a single write. */
   updateSlides: (itemId: Id, indices: number[], mutate: (s: Slide, index: number) => Slide) => Promise<void>
@@ -214,7 +253,14 @@ export interface AppActions {
   goLive: (content: ProgramContent, key?: string | null) => Promise<void>
   goLiveSlide: (itemId: Id, index: number) => Promise<void>
   clearLive: () => Promise<void>
+  /** Puts a background on the media layer, under whatever slide is up. */
+  showMedia: (media: Background | null) => Promise<void>
+  /** Takes one layer down and leaves the other alone. */
+  clearMedia: () => Promise<void>
+  clearSlide: () => Promise<void>
   setAudience: (live: boolean) => Promise<void>
+  /** The slide the congregation is on, from the program rather than this window. */
+  liveSlideAt: () => { itemId: Id | null; index: number }
   nextSlide: () => Promise<void>
   prevSlide: () => Promise<void>
   setDisplay: (id: number | null) => Promise<void>
@@ -243,9 +289,10 @@ export interface AppActions {
 
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
-    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'assistantOpen' | 'mediaModal'
+    | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit'
-    | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'>>) => void
+    | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
+    | 'addSlideTo'>>) => void
   closeOverlays: () => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
@@ -263,8 +310,12 @@ export type Store = AppState & AppActions
 
 const emptyProgram: ProgramState = {
   content: null,
+  media: null,
   live: false,
+  outputs: [],
   displayId: null,
+  scriptureLayoutId: null,
+  notesLayoutId: null,
   blackout: false,
   showTimer: false,
   transition: { kind: 'fade', duration: 220 }
@@ -298,6 +349,7 @@ const emptyServer: ServerStatus = {
   url: null,
   displayUrl: null,
   remoteUrl: null,
+    mediaUrl: null,
   apiUrl: null,
   addresses: []
 }
@@ -317,9 +369,12 @@ export const useStore = create<Store>()(
     schedules: [],
     layouts: [],
     media: [],
+    mediaFolders: [],
     deleted: [],
 
-    screen: 'service',
+    // Bible, not Service: a service starts with scripture on the screen, and
+    // it is the tab an operator reaches for first.
+    screen: 'verses',
     leftTab: 'playlist',
     verseTab: 'bible',
     settingsPage: 'account',
@@ -328,7 +383,7 @@ export const useStore = create<Store>()(
     activeItemId: null,
     selectedSlideIndex: 0,
     view: 'grid',
-    thumbWidth: 260,
+    thumbWidth: 200,
     slideFilter: '',
 
     program: emptyProgram,
@@ -346,7 +401,7 @@ export const useStore = create<Store>()(
 
     translation: 'KJV',
     chatEntries: [],
-    bibleRef: 'John 3',
+    bibleRef: 'Genesis 1',
     chapterVerses: [],
     currentVerseIndex: 0,
     selectedChatVerse: null,
@@ -368,6 +423,8 @@ export const useStore = create<Store>()(
     editorItemId: null,
     editorThemeId: null,
     layoutOpen: false,
+    layoutOutputId: null,
+    addSlideTo: null,
     assistantOpen: false,
     mediaModal: null,
     translationsModal: false,
@@ -385,6 +442,7 @@ export const useStore = create<Store>()(
 
     server: emptyServer,
     aiProviders: [],
+    aiReach: { ok: null, message: null, at: 0 },
 
     /* ------------------------------------------------------ actions */
 
@@ -411,6 +469,7 @@ export const useStore = create<Store>()(
           schedules: snapshot.schedules,
           layouts: snapshot.layouts,
           media: snapshot.media,
+          mediaFolders: snapshot.mediaFolders ?? [],
           deleted: snapshot.deleted,
           displays,
           program,
@@ -424,6 +483,8 @@ export const useStore = create<Store>()(
           thumbWidth: settings.ui.thumbWidth,
           view: settings.ui.view,
           bibleSearchLocal: settings.bible.searchMode === 'offline',
+          updateHistory: settings.bible.updateHistory,
+          bibleRef: settings.bible.lastChapter || 'Genesis 1',
           transcription: { state: 'idle', mode: settings.transcription.mode, elapsed: 0, level: 0 },
           ready: true
         })
@@ -483,8 +544,12 @@ export const useStore = create<Store>()(
             settings: e.settings,
             thumbWidth: e.settings.ui.thumbWidth,
             view: e.settings.ui.view,
-            bibleSearchLocal: e.settings.bible.searchMode === 'offline'
+            bibleSearchLocal: e.settings.bible.searchMode === 'offline',
+            updateHistory: e.settings.bible.updateHistory
           })
+          break
+        case 'ai:reach':
+          set({ aiReach: e.reach })
           break
         case 'library:changed':
           void get().refreshLibrary()
@@ -568,6 +633,7 @@ export const useStore = create<Store>()(
         schedules: snapshot.schedules,
         layouts: snapshot.layouts,
         media: snapshot.media,
+        mediaFolders: snapshot.mediaFolders ?? [],
         deleted: snapshot.deleted
       })
     },
@@ -635,12 +701,44 @@ export const useStore = create<Store>()(
         updatedAt: now,
         ...partial
       }
+      delete (item as Partial<ServiceItem> & { playlistId?: Id | null }).playlistId
       const saved = await api()['library:saveItem'](item)
       set((st) => ({ items: [...st.items, saved], activeItemId: saved.id, selectedSlideIndex: 0 }))
-      const pid = get().activePlaylistId
-      const pl = get().playlists.find((p) => p.id === pid)
+      /*
+       * Into the active playlist unless the caller says otherwise.
+       *
+       * A caller that asked the operator where the item goes passes
+       * `playlistId` — including null, which means "the library only". Left
+       * undefined, the old behaviour stands: whatever running order is open
+       * gets it, which is what the quick paths in the slide grid want.
+       */
+      const pid = partial?.playlistId === undefined ? get().activePlaylistId : partial.playlistId
+      const pl = pid ? get().playlists.find((p) => p.id === pid) : null
       if (pl) await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, saved.id] })
       return saved
+    },
+
+    async fileSlides(destination, slides, kind) {
+      const { folderId, playlistId, itemId, newItemName } = destination
+      let target = itemId ? get().items.find((i) => i.id === itemId) : undefined
+      if (!target) {
+        target = await get().createItem({
+          name: newItemName,
+          kind: kind ?? 'presentation',
+          folderId,
+          playlistId,
+          color: kind === 'scripture' ? '#46a758' : '#8b9cf5'
+        })
+      } else if (playlistId) {
+        // An existing item the operator also wants in this running order.
+        const pl = get().playlists.find((p) => p.id === playlistId)
+        if (pl && !pl.itemIds.includes(target.id)) {
+          await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, target.id] })
+        }
+      }
+      await get().addSlides(target.id, slides)
+      const found = get().items.find((i) => i.id === target.id)
+      return found ?? target
     },
 
     async addSlides(itemId, slides, at) {
@@ -808,15 +906,47 @@ export const useStore = create<Store>()(
       set({ liveKey: null })
     },
 
+    async showMedia(media) {
+      await api()['program:showMedia'](media)
+    },
+
+    async clearMedia() {
+      await api()['program:clearMedia']()
+    },
+
+    async clearSlide() {
+      await api()['program:clearSlide']()
+      // Only the slide layer went down, so only the slide pointer is stale.
+      set({ liveKey: null })
+    },
+
     async setAudience(live) {
       await api()['program:setLive'](live)
     },
 
+    /*
+     * Where the congregation actually is, not where this window last put them.
+     *
+     * `liveKey` records what THIS renderer sent. The program also advances
+     * from elsewhere — auto-live detection, the LAN remote, a sync peer, a
+     * click in another window — and none of that touches it, so the next arrow
+     * press stepped on from a stale index and jumped the congregation back to
+     * a slide they had already left. The live program content is the truth.
+     */
+    liveSlideAt() {
+      const { program, liveKey, activeItemId, selectedSlideIndex } = get()
+      const content = program.content
+      if (content?.type === 'slide') return { itemId: content.itemId, index: content.slideIndex }
+      if (liveKey) {
+        const [itemId, index] = liveKey.split(':')
+        return { itemId, index: Number(index) }
+      }
+      return { itemId: activeItemId, index: selectedSlideIndex }
+    },
+
     async nextSlide() {
-      const { liveKey, activeItemId, selectedSlideIndex, items } = get()
-      const itemId = liveKey ? liveKey.split(':')[0] : activeItemId
-      const cur = liveKey ? Number(liveKey.split(':')[1]) : selectedSlideIndex
-      const item = items.find((i) => i.id === itemId)
+      const { itemId, index: cur } = get().liveSlideAt()
+      const item = get().items.find((i) => i.id === itemId)
       if (!item) return
       if (cur + 1 < item.slides.length) return get().goLiveSlide(item.id, cur + 1)
       // Roll onto the next item in the playlist.
@@ -827,10 +957,8 @@ export const useStore = create<Store>()(
     },
 
     async prevSlide() {
-      const { liveKey, activeItemId, selectedSlideIndex, items } = get()
-      const itemId = liveKey ? liveKey.split(':')[0] : activeItemId
-      const cur = liveKey ? Number(liveKey.split(':')[1]) : selectedSlideIndex
-      const item = items.find((i) => i.id === itemId)
+      const { itemId, index: cur } = get().liveSlideAt()
+      const item = get().items.find((i) => i.id === itemId)
       if (!item) return
       if (cur - 1 >= 0) return get().goLiveSlide(item.id, cur - 1)
       const pl = get().playlists.find((p) => p.id === get().activePlaylistId)
@@ -910,6 +1038,13 @@ export const useStore = create<Store>()(
           bibleRef: ref,
           currentVerseIndex: parsed.verse ? Math.max(0, parsed.verse - 1) : 0
         })
+        /*
+         * Where the operator got to is worth keeping. The browser reopens
+         * here next launch rather than on a chapter chosen at build time.
+         */
+        if (ref !== get().settings?.bible.lastChapter) {
+          void get().patchSettings({ bible: { lastChapter: ref } })
+        }
       } catch {
         /* leave the previous chapter in place on a bad reference */
       }
@@ -917,8 +1052,23 @@ export const useStore = create<Store>()(
 
     setBibleRef: (bibleRef) => set({ bibleRef }),
     setCurrentVerse: (currentVerseIndex) => set({ currentVerseIndex }),
-    setBibleSearchLocal: (bibleSearchLocal) => set({ bibleSearchLocal }),
-    setUpdateHistory: (updateHistory) => set({ updateHistory }),
+    /*
+     * Online/offline is a setting, so setting it has to write it down.
+     *
+     * This used to change the store alone. The Bible and Chat tabs flipped
+     * their own copy while Settings › Bible & AI went on saying the opposite —
+     * and the next `settings:changed` re-derived the field and put the toggle
+     * back where it had been. Settings wrote both, which is why it looked
+     * one-way rather than broken.
+     */
+    setBibleSearchLocal: (bibleSearchLocal) => {
+      set({ bibleSearchLocal })
+      void get().patchSettings({ bible: { searchMode: bibleSearchLocal ? 'offline' : 'online' } })
+    },
+    setUpdateHistory: (updateHistory) => {
+      set({ updateHistory })
+      void get().patchSettings({ bible: { updateHistory } })
+    },
     clearHistory: () => set({ chatEntries: [] }),
 
     /* -------------------------------------------------------- timer */
@@ -1008,7 +1158,8 @@ export const useStore = create<Store>()(
 
     async refreshProviders() {
       try {
-        set({ aiProviders: await api()['ai:providers']() })
+        const [providers, reach] = await Promise.all([api()['ai:providers'](), api()['ai:reach']()])
+        set({ aiProviders: providers, aiReach: reach })
       } catch {
         set({ aiProviders: [] })
       }

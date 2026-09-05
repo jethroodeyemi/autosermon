@@ -358,6 +358,39 @@ test.describe('backup and restore', () => {
       .toBe(true)
   })
 
+  test('media shelves survive a backup round trip', async () => {
+    /*
+     * The backup carried assets but not the shelves they were filed on, so a
+     * restore silently unfiled everything a church had organised — and with
+     * no folder record left, nothing could put it back.
+     */
+    const folder = await invoke<Folder>(h.page, 'media:saveFolder', {
+      id: '17-shelf',
+      name: '17 Backdrops',
+      parentId: null
+    })
+    await h.page.waitForTimeout(300)
+
+    const backup = await invoke<{ canceled: boolean; path?: string | null }>(h.page, 'doc:backup')
+    expect(backup.path).toBeTruthy()
+
+    await invoke(h.page, 'media:deleteFolder', folder.id)
+    await expect
+      .poll(async () => (await snap()).mediaFolders?.some((f) => f.id === folder.id) ?? false)
+      .toBe(false)
+
+    const restored = await invoke<{ ok: boolean; error?: string }>(h.page, 'doc:restore', backup.path)
+    expect(restored.error ?? '').toBe('')
+
+    await expect
+      .poll(async () => (await snap()).mediaFolders?.some((f) => f.id === folder.id) ?? false, {
+        timeout: 8000
+      })
+      .toBe(true)
+
+    await invoke(h.page, 'media:deleteFolder', folder.id)
+  })
+
   test('restoring from a file that is not a backup is refused', async () => {
     const res = await invoke<{ ok: boolean; error?: string }>(
       h.page,

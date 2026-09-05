@@ -53,50 +53,78 @@ const api = async (path, body, method) => {
   return json
 }
 
-/* The two paid tiers. Kept in the same shape as PLANS so a mismatch is loud. */
+/*
+ * The two paid tiers, in both billing periods.
+ *
+ * The yearly figure is the site's own arithmetic — `yearlyMonthly` in
+ * plans.ts rounds 10% off the monthly rate, and the year is twelve of those —
+ * so what Stripe charges is what the pricing page quotes. They must be created
+ * together: the site offers a yearly option, and an offer with no price behind
+ * it either fails at checkout or quietly bills monthly instead.
+ */
+const yearlyMonthly = (dollars) => Math.round(dollars * 0.9)
+
 const TIERS = [
   { id: 'standard', name: 'AutoSermon Standard', dollars: 14 },
   { id: 'pro', name: 'AutoSermon Pro', dollars: 30 }
 ]
 
+
 const ids = {}
 
+/** The product a tier's prices hang off, created once and reused. */
+async function productFor(tier) {
+  const products = await api('/products?limit=100')
+  const found = products.data.find((p) => p.metadata?.autosermon_plan === tier.id)
+  if (found) return found
+  const created = await api('/products', {
+    name: tier.name,
+    'metadata[autosermon_plan]': tier.id
+  })
+  console.log(`created product ${created.id} (${tier.name})`)
+  return created
+}
+
 for (const tier of TIERS) {
-  const lookup = `autosermon_${tier.id}_monthly`
+  for (const period of ['monthly', 'yearly']) {
+    const lookup = `autosermon_${tier.id}_${period}`
+    const dollars = period === 'yearly' ? yearlyMonthly(tier.dollars) * 12 : tier.dollars
+    const interval = period === 'yearly' ? 'year' : 'month'
+    const per = period === 'yearly' ? 'yr' : 'mo'
 
-  // A price carries its plan in metadata, which is what the webhook maps back.
-  const found = await api(`/prices?lookup_keys[]=${lookup}&limit=1&expand[]=data.product`)
-  let price = found.data[0]
+    // A price carries its plan in metadata, which is what the webhook maps back.
+    const found = await api(`/prices?lookup_keys[]=${lookup}&limit=1&expand[]=data.product`)
+    let price = found.data[0]
 
-  if (!price) {
-    const products = await api('/products?limit=100')
-    let product = products.data.find((p) => p.metadata?.autosermon_plan === tier.id)
-    if (!product) {
-      product = await api('/products', {
-        name: tier.name,
-        'metadata[autosermon_plan]': tier.id
+    if (!price) {
+      const product = await productFor(tier)
+      price = await api('/prices', {
+        product: product.id,
+        currency: 'usd',
+        unit_amount: String(dollars * 100),
+        'recurring[interval]': interval,
+        lookup_key: lookup,
+        'metadata[autosermon_plan]': tier.id,
+        'metadata[autosermon_period]': period
       })
-      console.log(`created product ${product.id} (${tier.name})`)
+      console.log(`created price ${price.id} (${tier.name} $${dollars}/${per})`)
+    } else {
+      console.log(`found price ${price.id} (${tier.name} ${period})`)
+      if (price.unit_amount !== dollars * 100) {
+        console.warn(
+          `  WARNING: Stripe charges $${price.unit_amount / 100} but the app advertises $${dollars}. ` +
+            `Archive that price in Stripe and re-run, or the two will disagree at checkout.`
+        )
+      }
+      if (price.recurring?.interval !== interval) {
+        console.warn(
+          `  WARNING: ${lookup} bills per ${price.recurring?.interval}, not per ${interval}. ` +
+            'Archive it in Stripe and re-run.'
+        )
+      }
     }
-    price = await api('/prices', {
-      product: product.id,
-      currency: 'usd',
-      unit_amount: String(tier.dollars * 100),
-      'recurring[interval]': 'month',
-      lookup_key: lookup,
-      'metadata[autosermon_plan]': tier.id
-    })
-    console.log(`created price ${price.id} (${tier.name} $${tier.dollars}/mo)`)
-  } else {
-    console.log(`found price ${price.id} (${tier.name})`)
-    if (price.unit_amount !== tier.dollars * 100) {
-      console.warn(
-        `  WARNING: Stripe charges $${price.unit_amount / 100} but the app advertises $${tier.dollars}. ` +
-          `Archive that price in Stripe and re-run, or the two will disagree at checkout.`
-      )
-    }
+    ids[`${tier.id}_${period}`] = price.id
   }
-  ids[tier.id] = price.id
 }
 
 /* ---------------------------------------------------------------- webhook */
@@ -141,6 +169,6 @@ if (process.argv.includes('--webhook')) {
 
 console.log('')
 console.log('Price ids:')
-for (const [plan, id] of Object.entries(ids)) console.log(`  ${plan.padEnd(9)} ${id}`)
+for (const [key, id] of Object.entries(ids)) console.log(`  ${key.padEnd(18)} ${id}`)
 console.log('')
 console.log('These are resolved at runtime by lookup_key, so nothing needs pasting anywhere.')

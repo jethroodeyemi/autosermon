@@ -139,7 +139,14 @@ const TRANSFORMS = ['none', 'uppercase', 'lowercase', 'capitalize'] as const
 const LISTS = ['none', 'bullet', 'number'] as const
 const AUTOFITS = ['off', 'both', 'shrink'] as const
 const FITS = ['contain', 'cover', 'fill'] as const
-const BG_TYPES = ['solid', 'gradient', 'image', 'video'] as const
+/*
+ * 'none' is a real fill kind, not a missing one.
+ *
+ * Leaving it out of this list meant a theme saved with no fill came back as
+ * an opaque solid, so the program's media layer was covered by the very theme
+ * the operator had turned the fill off on.
+ */
+const BG_TYPES = ['none', 'solid', 'gradient', 'image', 'video'] as const
 const LAYER_KINDS = ['text', 'timer', 'html', 'icon', 'shape', 'image', 'video'] as const
 const SLIDE_KINDS = ['text', 'timer', 'image', 'video', 'scripture', 'blank'] as const
 const SHAPES = ['rectangle', 'rounded', 'circle', 'ellipse', 'triangle', 'star', 'arrow'] as const
@@ -407,7 +414,14 @@ export const coerceTemplate = (v: unknown): TextTemplate | null => {
     regex: str(v.regex),
     javascript: str(v.javascript),
     aiPrompt: str(v.aiPrompt),
-    aiProvider: oneOf(v.aiProvider, PROVIDERS, 'cloud'),
+    /*
+     * '' means "use my default provider" — the value builtInTemplates ships
+     * and the first option the editor offers. It is not in PROVIDERS, so
+     * coercing against that list alone rewrote it to 'cloud' on every save
+     * and on every load: the option could not be chosen, and the shipped
+     * templates lost it on second launch.
+     */
+    aiProvider: v.aiProvider === '' ? '' : oneOf(v.aiProvider, PROVIDERS, 'cloud'),
     aiModel: str(v.aiModel),
     layouts: arr(v.layouts)
       .filter((n): n is number => typeof n === 'number')
@@ -466,6 +480,9 @@ export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
     tags: strList(v.tags),
     createdAt: num(v.createdAt, Date.now())
   }
+  if (typeof v.folderId === 'string' || v.folderId === null) asset.folderId = nullableStr(v.folderId)
+  if (typeof v.order === 'number') asset.order = v.order
+  if (typeof v.credit === 'string') asset.credit = v.credit
   if (typeof v.width === 'number') asset.width = v.width
   if (typeof v.height === 'number') asset.height = v.height
   if (typeof v.duration === 'number') asset.duration = v.duration
@@ -519,6 +536,14 @@ export interface BackupPayload {
   schedules: Schedule[]
   layouts: DisplayLayout[]
   media: MediaAsset[]
+  /**
+   * Media shelves.
+   *
+   * Optional because backups written before shelves existed do not have it —
+   * but it must be here, or a restore silently unfiles every asset a church
+   * organised and there is nothing to recover the arrangement from.
+   */
+  mediaFolders?: Folder[]
 }
 
 /** Validated document body, discriminated by the manifest kind. */
@@ -526,7 +551,15 @@ export type DocumentBody =
   | { kind: 'service'; service: ServiceDocument }
   | { kind: 'item'; item: ItemDocument }
   | { kind: 'theme'; theme: Theme }
-  | { kind: 'template'; template: TextTemplate }
+  /**
+   * One template, or several.
+   *
+   * `template` is the original single-template shape and is still read, so a
+   * file exported by an older build still imports. `templates` is what
+   * "Export all" and "Export selected" write — they offered a count and then
+   * saved only the first one.
+   */
+  | { kind: 'template'; template: TextTemplate; templates?: TextTemplate[] }
   | { kind: 'schedule'; schedule: Schedule }
   | { kind: 'layout'; layout: DisplayLayout }
   | { kind: 'bible'; bible: BibleDocument }
@@ -579,9 +612,11 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
       return { kind, theme }
     }
     case 'template': {
-      const template = coerceTemplate(raw.template ?? raw)
+      // A file may carry a list; older ones carry exactly one.
+      const many = arr(raw.templates).map(coerceTemplate).filter(notNull)
+      const template = coerceTemplate(raw.template ?? raw) ?? many[0]
       if (!template) throw new DocumentError('This template file has no template.')
-      return { kind, template }
+      return { kind, template, templates: many.length > 0 ? many : [template] }
     }
     case 'schedule': {
       const schedule = coerceSchedule(raw.schedule ?? raw)
@@ -621,7 +656,8 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         templates: arr(raw.templates).map(coerceTemplate).filter(notNull),
         schedules: arr(raw.schedules).map(coerceSchedule).filter(notNull),
         layouts: arr(raw.layouts).map(coerceLayout).filter(notNull),
-        media: arr(raw.media).map(coerceMediaAsset).filter(notNull)
+        media: arr(raw.media).map(coerceMediaAsset).filter(notNull),
+        mediaFolders: arr(raw.mediaFolders).map(coerceFolder).filter(notNull)
       }
       return { kind: 'backup', backup }
     }

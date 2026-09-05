@@ -161,7 +161,30 @@ curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/jso
 
 ### `POST /output/clear`
 
-Clear the output.
+Clear the output: both the slide and the media beneath it.
+
+### `POST /output/media`
+
+The output has two layers, the way ProPresenter does: media underneath, the
+slide on top. A background sent here stays up while slides come and go.
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"media":{"type":"image","assetId":"<media id>","fit":"cover"}}' \
+     http://10.0.0.154:9876/api/v1/output/media
+```
+
+`type` is one of `image`, `video`, `solid`, `gradient` or `none`. Use
+`assetId` for something in the media library, or `value` for a CSS colour or
+gradient. `GET /library` lists the media ids.
+
+### `POST /output/clear-media`
+
+Take the background down and leave the slide up.
+
+### `POST /output/clear-slide`
+
+Take the slide down and leave the background up.
 
 ### `POST /output/blackout`
 

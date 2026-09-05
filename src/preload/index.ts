@@ -5,7 +5,7 @@
  * through one generic invoke channel keyed by the API name declared in
  * `@shared/ipc`, plus a single event stream for main -> renderer pushes.
  */
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { API_KEYS, IPC_EVENT, IPC_INVOKE, type ApiKey, type AutoSermonApi } from '../shared/ipc'
 import type { MainEvent } from '../shared/types'
 
@@ -13,6 +13,22 @@ const api = {} as Record<string, unknown>
 
 for (const key of API_KEYS) {
   api[key] = (...args: unknown[]) => ipcRenderer.invoke(IPC_INVOKE, key as ApiKey, ...args)
+}
+
+/**
+ * The absolute path of a file the operator dropped onto the window.
+ *
+ * Electron 32 removed `File.path`, so a dropped file arrives with a name and
+ * bytes but no location — and the media importer works in paths, because it
+ * copies the original into the library rather than re-encoding what the
+ * renderer happened to read. This is the supported replacement.
+ */
+api.pathForFile = (file: File): string => {
+  try {
+    return webUtils.getPathForFile(file)
+  } catch {
+    return ''
+  }
 }
 
 api.on = (handler: (event: MainEvent) => void): (() => void) => {

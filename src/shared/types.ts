@@ -26,7 +26,14 @@ export type MediaFit = 'contain' | 'cover' | 'fill'
 
 /** A background is either a flat colour, a CSS gradient, or a media file. */
 export interface Background {
-  type: 'solid' | 'gradient' | 'image' | 'video'
+  /**
+   * `none` paints nothing at all, letting whatever is behind show through.
+   *
+   * That is what makes the program's media layer visible: a scripture theme
+   * with a solid fill covers it completely, so a theme has to be able to say
+   * "no fill" the way a slide already can.
+   */
+  type: 'none' | 'solid' | 'gradient' | 'image' | 'video'
   /** CSS colour or gradient string; used when type is solid/gradient. */
   value: string
   /** Media library asset id; used when type is image/video. */
@@ -294,6 +301,16 @@ export interface Detection {
   read: boolean
   /** Set once the detection has been pushed to the program output. */
   wentLive: boolean
+  /**
+   * The operator starred this verse from a search; the transcript never
+   * raised it.
+   *
+   * It shares the feed so a starred verse is one keystroke away during the
+   * sermon, but it is not a detection: it has no confidence, no heard text,
+   * and it must not appear under Verses, which is a record of what the
+   * speaker actually said.
+   */
+  manual?: boolean
 }
 
 export interface AiNote {
@@ -334,6 +351,14 @@ export interface TranscriptLine {
   confidence?: number
   speaker?: string
 }
+
+/**
+ * What a transcript can be exported as.
+ *
+ * `summary` is the Pro tier's advanced export: the outline, the scripture and
+ * the transcript as one filed document rather than a wall of speech.
+ */
+export type TranscriptExportFormat = 'txt' | 'srt' | 'json' | 'summary'
 
 export interface TranscriptSession {
   id: Id
@@ -433,11 +458,33 @@ export interface MediaAsset {
   thumb?: string
   tags: string[]
   createdAt: number
+  /**
+   * The media folder this asset is filed in; null or absent means the root
+   * shelf. Unlike a library item, media does not have to live in a folder —
+   * a church with forty backgrounds and no filing system still has a working
+   * media dock.
+   */
+  folderId?: Id | null
+  /**
+   * Who made it and under what licence, for media that came from elsewhere.
+   *
+   * Most open licences require attribution, and an operator who saved a
+   * picture six months ago cannot be expected to remember where it came from
+   * — so it is stored with the file rather than shown once and lost.
+   */
+  credit?: string
+  /**
+   * Manual position in the dock.
+   *
+   * Absent means "never moved", which sorts by newest-first as it always has.
+   * The index file is written in list() order, so a drag is durable.
+   */
+  order?: number
 }
 
 /* -------------------------------------------------------------- output */
 
-export type OutputTargetKind = 'display' | 'window' | 'web' | 'ndi'
+export type OutputTargetKind = 'display' | 'window' | 'web'
 
 export interface DisplayInfo {
   id: number
@@ -447,15 +494,93 @@ export interface DisplayInfo {
   scaleFactor: number
 }
 
+/**
+ * One audience-facing surface.
+ *
+ * A church rarely has just one screen: a main projector, a stage display
+ * facing the platform, a foyer television. They show the same moment of the
+ * service but rarely the same way — the stage wants a timer and large type,
+ * the foyer wants the lower third. So the content is decided once and each
+ * output decides how to paint it.
+ */
+export interface Output {
+  id: Id
+  /** Operator's name for it — "Main screen", "Stage", "Foyer". */
+  name: string
+  /**
+   * The monitor this output is bound to, or null to let the app pick one.
+   *
+   * Null means "not pinned", exactly as it does in Settings › Display — the
+   * display is resolved at go-live. It does NOT mean a floating window; that
+   * is `windowed`, which the two used to share and which made "No output
+   * display" turn the congregation's projector into a 1280x720 window.
+   */
+  displayId: number | null
+  /**
+   * A placeholder: a window the operator places, with no monitor behind it.
+   *
+   * What it shows is decided by the look given to it, exactly as a real screen
+   * is — a gallery of the other screens, a stage view, anything. There is no
+   * separate kind of output for those; a placeholder is simply one that no
+   * display backs.
+   */
+  windowed: boolean
+  /** Off keeps the output configured without lighting it up. */
+  enabled: boolean
+  /** Layout for each content family; null takes the first of that target. */
+  scriptureLayoutId: Id | null
+  notesLayoutId: Id | null
+  /** Theme applied to slide content here. null leaves the slide as authored. */
+  themeId: Id | null
+  /** Cuts this screen alone. The program's own blackout cuts all of them. */
+  blackout: boolean
+  showTimer: boolean
+}
+
 /** What the audience is currently seeing. */
 export interface ProgramState {
   /** null when output is cleared. */
   content: ProgramContent | null
+  /**
+   * The media layer, underneath everything.
+   *
+   * Two layers, the way ProPresenter has them: media below, slide above. A
+   * background sent from the media dock stays up while slides come and go on
+   * top of it, and either layer can be cleared without touching the other.
+   *
+   * Media that belongs to a slide is NOT this — it travels with the slide and
+   * counts as the slide layer, which is why `ProgramContent` is untouched.
+   */
+  media: Background | null
   /** Audience output enabled (the "On air" pill). */
   live: boolean
-  /** Display id the audience window is on, or null for none. */
+  /**
+   * Every configured surface.
+   *
+   * Content, `live` and `transition` are decided once and shared: the whole
+   * building is looking at the same moment of the service. Everything about
+   * how it looks belongs to the output.
+   */
+  outputs: Output[]
+  /**
+   * The primary output's display.
+   *
+   * Kept because the LAN pages, the remote and the sync peers all speak in
+   * terms of one screen. It mirrors outputs[0] rather than being a second
+   * source of truth.
+   */
   displayId: number | null
-  /** Black / logo / clear stage states. */
+  /**
+   * The layouts Settings > Display picks, mirrored here.
+   *
+   * They are the default every output paints with; an output that names its
+   * own overrides them. Mirrored onto the program rather than read from
+   * settings by each renderer, exactly as `showTimer` is, so the audience
+   * window needs nothing but this one state push to paint correctly.
+   */
+  scriptureLayoutId: Id | null
+  notesLayoutId: Id | null
+  /** Blackout across every output; an output can also cut itself. */
   blackout: boolean
   showTimer: boolean
   transition: Transition
@@ -618,6 +743,14 @@ export interface Settings {
     mode: TranscriptionMode
     cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai'
     localModel: string
+    /**
+     * Path to a whisper.cpp executable for Local mode.
+     *
+     * AutoSermon downloads the speech MODELS but does not ship the engine that
+     * runs them, so Local mode needs an executable from somewhere. Empty means
+     * "look next to the models", which is where a bundled build would live.
+     */
+    localBinary: string
     remoteUrl: string
     language: string
     microphoneId: string
@@ -631,7 +764,11 @@ export interface Settings {
   bible: {
     defaultTranslation: string
     starred: string[]
+    /** The chapter the browser reopens on, so it resumes where work stopped. */
+    lastChapter: string
     searchMode: 'online' | 'offline'
+    /** Keep past searches in the Chat tab rather than only the latest. */
+    updateHistory: boolean
     textFirst: boolean
     threshold: number
     paraphrase: {
@@ -660,14 +797,25 @@ export interface Settings {
     }
   }
   display: {
-    secondDisplay: boolean
     displayId: number | null
-    web: { enabled: boolean; port: number }
-    ndi: { enabled: boolean; resolution: '720p' | '1080p' | '4k'; fps: 24 | 30 | 60 }
+    web: {
+      enabled: boolean
+      port: number
+      /**
+       * The screen the browser display mirrors, for its theme.
+       *
+       * Null means the first one that is switched on. A browser is a screen
+       * like any other, so it should be able to look like a chosen one rather
+       * than fall back to a program-wide default nobody set.
+       */
+      outputId: Id | null
+    }
     timer: { show: boolean; fontSize: number }
     fadeScripture: boolean
     scriptureLayoutId: Id | null
     notesLayoutId: Id | null
+    /** The audience surfaces. Empty until the first one is created. */
+    outputs: Output[]
   }
   songs: {
     hotkeysEnabled: boolean
@@ -679,6 +827,14 @@ export interface Settings {
     testimonies: boolean
     proPresenter: boolean
     liveVerses: boolean
+    /**
+     * The folder ProPresenter watches for AutoSermon's text output.
+     *
+     * In settings rather than this computer's local storage, because the main
+     * process is what writes the files and it cannot read the renderer's
+     * storage — which is why the integration did nothing at all.
+     */
+    proPresenterFolder: string
   }
   recorder: {
     cameraId: string
@@ -708,7 +864,6 @@ export interface Settings {
     assistantEnabled: boolean
   }
   version_channel: 'main' | 'beta' | 'nightly'
-  diagnostics: { crash: boolean; usage: boolean }
   /** Persisted panel sizes, keyed by panel group id. */
   panels: Record<string, number[]>
   ui: {
@@ -725,6 +880,23 @@ export interface Settings {
      */
     defaultThemeId: Id | null
   }
+}
+
+/**
+ * Whether the AI provider actually answered last time it was asked.
+ *
+ * Online search, paraphrase detection and AI notes all fall back to the local
+ * index when the provider cannot be reached, and that fallback was silent —
+ * the operator kept the Online switch on, kept getting results, and had no
+ * way to know they were the offline ones. This is what makes it visible.
+ */
+export interface AiReach {
+  /** Null until something has actually tried. */
+  ok: boolean | null
+  /** Why it failed, in the provider's own words. */
+  message: string | null
+  /** When the last attempt finished. */
+  at: number
 }
 
 /* ----------------------------------------------------------- app events */
@@ -749,6 +921,7 @@ export type MainEvent =
   | { type: 'toast'; level: 'info' | 'success' | 'warn' | 'error'; message: string }
   | { type: 'assistant:stream'; id: string; delta: string; done: boolean }
   | { type: 'menu:action'; action: string }
+  | { type: 'ai:reach'; reach: AiReach }
 
 export interface RecorderStatus {
   video: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }

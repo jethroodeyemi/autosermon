@@ -12,7 +12,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
-import { useAllowance } from '@/hooks/useEntitlement'
+import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
 import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
@@ -60,6 +60,26 @@ const Meter: React.FC<{ label: string; used: string; cap: string; fraction: numb
   </div>
 )
 
+/**
+ * What a full device allowance means, and the only action that empties a seat.
+ *
+ * The gateway counts devices, not sessions: the Sign out button at the top of
+ * this page revokes this computer's credentials but leaves its seat taken, so
+ * an operator trying to move the account to a second machine that way would
+ * get refused twice over. The workspace is where a seat is actually released.
+ */
+const seatNote = (seats: DeviceSeats, planName: string): string => {
+  const head = seats.overLimit
+    ? `${seats.used} devices are signed in; ${planName} covers ${seats.cap}.`
+    : seats.cap === 1
+      ? `${planName} covers one device, and this computer has it.`
+      : `All ${seats.cap} ${planName} device seats are in use, this computer included.`
+  const fix =
+    'The next computer to sign in will be refused. Release a seat in the workspace — signing out here ends this session but keeps the seat.'
+  const up = seats.moreSeats ? ` ${seats.moreSeats.name} covers ${seats.moreSeats.limits.devices}.` : ''
+  return `${head} ${fix}${up}`
+}
+
 export const AccountPage: React.FC = () => {
   const settings = useSettings()
   const account = useStore((s) => s.account)
@@ -73,6 +93,7 @@ export const AccountPage: React.FC = () => {
   const plan = effectivePlan(account)
   const credits = useAllowance('credits')
   const mins = useAllowance('minutes')
+  const seats = useDeviceSeats()
 
   /* The outcome arrives from main once the browser half completes. */
   useEffect(() => {
@@ -227,10 +248,28 @@ export const AccountPage: React.FC = () => {
                 : 'Resets every month.'
             }
           />
-          <InfoRow
-            label="Devices"
-            value={`${account.usage.devices} of ${count(plan.limits.devices)} signed in`}
+          <Meter
+            label="Devices signed in"
+            used={count(seats.used)}
+            cap={count(seats.cap)}
+            fraction={seats.fraction}
           />
+          {account.signedIn && (seats.atLimit || seats.overLimit) && (
+            <NoteRow
+              tone="warn"
+              right={
+                <Button
+                  size="sm"
+                  title="Open the workspace, where a device can be signed out"
+                  onClick={() => void window.autosermon['account:openWorkspace']('overview')}
+                >
+                  Manage devices
+                </Button>
+              }
+            >
+              {seatNote(seats, plan.name)}
+            </NoteRow>
+          )}
           {account.syncedAt && (
             <InfoRow label="Last checked" value={new Date(account.syncedAt).toLocaleString()} />
           )}

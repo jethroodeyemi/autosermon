@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import Image from 'next/image'
 import Link from 'next/link'
 import { FEATURE_ROWS } from '@/lib/content'
 import s from '../home.module.css'
@@ -36,11 +37,21 @@ export default function FeaturesPage(): React.JSX.Element {
               ))}
             </ul>
           </div>
-          {/* A labelled placeholder rather than a stock screenshot: it says
-              what would be there without pretending to be the real thing. */}
-          <div className={f.shot} role="img" aria-label={row.shot}>
-            <span className={`mono ${f.shotLabel}`}>{row.shot}</span>
-          </div>
+          {/*
+            The real application, captured by scripts/shoot-site.mjs against a
+            real build. This was a labelled grey box on the reasoning that a
+            stock image would be dishonest — but a screenshot of the product
+            is neither stock nor a placeholder.
+          */}
+          <Image
+            className={f.shot}
+            src={row.image}
+            alt={row.shot}
+            width={1600}
+            height={1000}
+            sizes="(max-width: 900px) 100vw, 50vw"
+            priority={false}
+          />
         </section>
       ))}
 

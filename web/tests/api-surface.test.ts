@@ -804,3 +804,62 @@ describe.skipIf(!up)('release resolution', () => {
     expect((await send('GET', `/api/v1/releases/latest?platform=macos&channel=${channel}`)).status).toBe(404)
   })
 })
+
+describe.skipIf(!up)('cloud transcription', () => {
+  /*
+   * Sold by the hour on the pricing page, metered in the workspace, and for a
+   * long time not implemented: the app posted audio at a route that did not
+   * exist. These check the gate rather than the transcription itself, which
+   * needs a real speech provider and a real key.
+   */
+  const wav = (): Blob => {
+    // A canonical 44-byte header over a second of 16 kHz mono silence, which
+    // is what the desktop app sends.
+    const rate = 16_000
+    const samples = rate
+    const body = new Uint8Array(44 + samples * 2)
+    const view = new DataView(body.buffer)
+    const ascii = (at: number, s: string): void => {
+      for (let i = 0; i < s.length; i++) view.setUint8(at + i, s.charCodeAt(i))
+    }
+    ascii(0, 'RIFF')
+    view.setUint32(4, 36 + samples * 2, true)
+    ascii(8, 'WAVEfmt ')
+    view.setUint32(16, 16, true)
+    view.setUint16(20, 1, true)
+    view.setUint16(22, 1, true)
+    view.setUint32(24, rate, true)
+    view.setUint32(28, rate * 2, true)
+    view.setUint16(32, 2, true)
+    view.setUint16(34, 16, true)
+    ascii(36, 'data')
+    view.setUint32(40, samples * 2, true)
+    return new Blob([body], { type: 'audio/wav' })
+  }
+
+  const post = async (token: string | null): Promise<Response> => {
+    const form = new FormData()
+    form.append('file', wav(), 'audio.wav')
+    form.append('model', 'autosermon-live')
+    return fetch(`${BASE}/api/v1/audio/transcriptions`, {
+      method: 'POST',
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+      body: form
+    })
+  }
+
+  it('exists, so the app has somewhere to send audio', async () => {
+    const res = await post(null)
+    expect(res.status, 'a missing route would 404').not.toBe(404)
+  })
+
+  it('refuses audio from a caller with no device token', async () => {
+    const res = await post(null)
+    expect(res.status).toBe(401)
+  })
+
+  it('refuses a token that is not a session', async () => {
+    const res = await post('not-a-real-access-token')
+    expect(res.status).toBe(401)
+  })
+})

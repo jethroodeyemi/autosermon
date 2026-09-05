@@ -15,9 +15,7 @@ import {
   ConfirmDialog,
   Dot,
   FolderIcon,
-  InputGroup,
   PromptDialog,
-  SearchIcon,
   cx,
   useMenu,
   useToast,
@@ -51,10 +49,12 @@ export interface LibrarySidebarProps {
   /** Opens the shared "+ Add content" dropdown owned by the screen. */
   onAddContent: (e: React.MouseEvent) => void
   /** The design's service-item context menu, built once by the screen. */
-  itemMenuFor: (item: ServiceItem) => MenuItemSpec[]
+  itemMenuFor: (item: ServiceItem, opts?: { canDelete?: boolean }) => MenuItemSpec[]
+  /** The same entries the "+ Add content" button shows, for blank-space menus. */
+  addContentItems: () => MenuItemSpec[]
 }
 
-export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor }) => {
+export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, addContentItems }) => {
   const leftTab = useStore((st) => st.leftTab)
   const setLeftTab = useStore((st) => st.setLeftTab)
   const playlists = useStore((st) => st.playlists)
@@ -77,7 +77,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
-  const [query, setQuery] = useState('')
   const [folderFilter, setFolderFilter] = useState<Id | null>(null)
   const [dragItem, setDragItem] = useState<Id | null>(null)
   const [dropRow, setDropRow] = useState<{ id: Id; after: boolean } | null>(null)
@@ -107,19 +106,64 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     [playlist, savePlaylist]
   )
 
+  /**
+   * Takes an item out of the running order, leaving the library alone.
+   *
+   * A playlist holds references to library items: the same object, so editing
+   * it in the running order edits the saved song. Removing it is the one place
+   * that has to be different — the item stays in the library, ready for next
+   * week. The only menu entry here used to be "Delete", which deleted the
+   * song itself and every other playlist's reference to it along with it.
+   */
+  const removeFromPlaylist = useCallback(
+    (itemId: Id) => {
+      if (!playlist) return
+      persistOrder(playlist.itemIds.filter((x) => x !== itemId))
+    },
+    [persistOrder, playlist]
+  )
+
+  /**
+   * Files an item into a named playlist, which may not be the open one.
+   *
+   * The running order is a per-service thing, so "add this song" is a question
+   * about WHICH service. This used to answer it with "the one you happen to
+   * have open", and greyed itself out when none was — leaving no way to build
+   * next week's order while this week's is on screen.
+   */
+  const addItemTo = useCallback(
+    (target: Playlist, itemId: Id, at?: number) => {
+      const itemIds = target.itemIds.filter((x) => x !== itemId)
+      itemIds.splice(at ?? itemIds.length, 0, itemId)
+      void savePlaylist({ ...target, itemIds, updatedAt: Date.now() })
+
+      /*
+       * Filing into the running order that is open follows the item, because
+       * that is what the operator is looking at. Filing into a DIFFERENT one
+       * does not: switching the active playlist mid-service would swap the
+       * order on screen — and `setActivePlaylist` also resets the selected
+       * item to that playlist's first — so an operator building next week's
+       * order between songs would lose their place in this week's.
+       */
+      if (target.id === activePlaylistId) {
+        setActiveItem(itemId)
+        setLeftTab('playlist')
+        return
+      }
+      push('success', `Added to “${target.name}”.`)
+    },
+    [activePlaylistId, push, savePlaylist, setActiveItem, setLeftTab]
+  )
+
   const addToPlaylist = useCallback(
     (itemId: Id, at?: number) => {
       if (!playlist) {
         push('warn', 'Create or select a playlist first.')
         return
       }
-      const itemIds = playlist.itemIds.filter((x) => x !== itemId)
-      itemIds.splice(at ?? itemIds.length, 0, itemId)
-      persistOrder(itemIds)
-      setActiveItem(itemId)
-      setLeftTab('playlist')
+      addItemTo(playlist, itemId, at)
     },
-    [persistOrder, playlist, push, setActiveItem, setLeftTab]
+    [addItemTo, playlist, push]
   )
 
   const loadIntoSchedule = useCallback(
@@ -185,6 +229,30 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   )
 
   /* ----------------------------------------------------------- folders */
+
+  /**
+   * The menu for the empty space in a tab.
+   *
+   * Right-clicking a row has always offered its options; right-clicking the
+   * space around them offered nothing, so the one gesture an operator reaches
+   * for when they want to ADD something was the one gesture that did nothing.
+   */
+  const blankMenu = useCallback(
+    (tab: 'playlist' | 'library'): MenuItemSpec[] =>
+      tab === 'library'
+        ? [
+            { label: 'New folder', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
+            { sep: true },
+            { label: 'Add content', items: addContentItems() }
+          ]
+        : [
+            { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+            { sep: true },
+            { label: 'Add content', items: addContentItems() },
+            { label: 'Show the library', onSelect: () => setLeftTab('library') }
+          ],
+    [addContentItems, setLeftTab]
+  )
 
   const folderMenu = useCallback(
     (f: Folder): MenuItemSpec[] => [
@@ -270,6 +338,14 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
   const onRowDrop = (id: Id) => (e: React.DragEvent) => {
     e.preventDefault()
+    /*
+     * The row sits inside the list, and the list has its own drop handler for
+     * drops on the empty space below the rows — which appends to the end.
+     * Without this the two ran on the same drop: the row worked out where the
+     * operator aimed, and the list immediately overwrote it with "last". The
+     * indicator drew in the right place and the running order ignored it.
+     */
+    e.stopPropagation()
     const libId = e.dataTransfer.getData(LIB_DRAG)
     const target = dropRow?.id === id ? dropRow : { id, after: false }
     setDropRow(null)
@@ -329,18 +405,18 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
   /* ---------------------------------------------------------- library */
 
-  const libraryItems = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return items.filter((i) => {
-      if (folderFilter && i.folderId !== folderFilter) return false
-      if (!q) return true
-      return (
-        i.name.toLowerCase().includes(q) ||
-        (i.artist ?? '').toLowerCase().includes(q) ||
-        i.tags.some((t) => t.toLowerCase().includes(q))
-      )
-    })
-  }, [items, query, folderFilter])
+  /*
+   * No search box here.
+   *
+   * The header's search already covers folders, playlists, songs, verses and
+   * slides in one place, so a second field that could only find items by name
+   * inside this one tab was a narrower answer to a question already answered
+   * better a few pixels away.
+   */
+  const libraryItems = useMemo(
+    () => items.filter((i) => !folderFilter || i.folderId === folderFilter),
+    [items, folderFilter]
+  )
 
   /* ------------------------------------------------------------ render */
 
@@ -368,7 +444,15 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
       </div>
 
       {leftTab === 'playlist' && (
-        <div className={s.tabBody} data-tour="playlist">
+        <div
+          className={s.tabBody}
+          data-tour="playlist"
+          onContextMenu={(e) => {
+            // Only the blank space: a row's own menu wins where there is one.
+            if (e.target !== e.currentTarget) return
+            openAt(e, blankMenu('playlist'))
+          }}
+        >
           <section>
             <div className={s.sectionHead}>
               <span className="label">Playlists</span>
@@ -476,7 +560,28 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                         setDropRow(null)
                       }}
                       onClick={() => setActiveItem(it.id)}
-                      onContextMenu={(e) => openAt(e, itemMenuFor(it))}
+                      onContextMenu={(e) =>
+                        openAt(e, [
+                          ...(playlist
+                            ? [
+                                // Removes the reference; the item stays in the Library.
+                                { label: 'Remove from playlist', onSelect: () => removeFromPlaylist(it.id) },
+                                { sep: true }
+                              ]
+                            : []),
+                          /*
+                           * No "Delete from library" here. In a running order
+                           * the destructive-looking entry an operator reaches
+                           * for means "take it out of this service", and it
+                           * used to mean "delete the song and strip it from
+                           * every other service too". The Library tab keeps it.
+                           *
+                           * With no playlist selected this tab lists the whole
+                           * library, so there it stays.
+                           */
+                          ...itemMenuFor(it, { canDelete: !playlist })
+                        ])
+                      }
                     >
                       <span className={s.itemDot} style={{ background: it.color }} />
                       <span className={s.rowName}>{it.name}</span>
@@ -496,7 +601,14 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
       )}
 
       {leftTab === 'library' && (
-        <div className={s.tabBody} style={{ gap: 8 }}>
+        <div
+          className={s.tabBody}
+          style={{ gap: 8 }}
+          onContextMenu={(e) => {
+            if (e.target !== e.currentTarget) return
+            openAt(e, blankMenu('library'))
+          }}
+        >
           <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
             <span className="label">Folders</span>
             <button
@@ -536,41 +648,26 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                     </span>
                     <span className={s.rowName}>{f.name}</span>
                   </button>
+                  {/*
+                    No delete button on the row.
+                    
+                    Deleting a folder re-files everything in it, and a one-click
+                    × sitting a few pixels from the name it labels is far too
+                    easy to hit by accident. Delete lives in the right-click
+                    menu with the rest of the folder actions, behind a confirm.
+                  */}
                   <span className={s.rowCount}>{items.filter((i) => i.folderId === f.id).length}</span>
-                  <button
-                    type="button"
-                    className={s.iconX}
-                    title="Delete folder"
-                    aria-label={`Delete folder ${f.name}`}
-                    onClick={() => setConfirm({ kind: 'folder', id: f.id, name: f.name })}
-                  >
-                    ×
-                  </button>
                 </div>
               ))}
             </div>
           )}
 
           <div className={s.sectionHead} style={{ paddingTop: 12, paddingBottom: 0 }}>
-            <span className="label">{folderFilter ? 'Folder contents' : 'All items'}</span>
+            <span className="label">
+              {folders.find((f) => f.id === folderFilter)?.name ?? 'All items'}
+            </span>
             <span className={s.rowCount}>{libraryItems.length}</span>
           </div>
-
-          <InputGroup>
-            <SearchIcon size={12} color="var(--fg-subtle)" />
-            <input
-              value={query}
-              placeholder="Search library"
-              title="Filter the library by name, artist or tag"
-              aria-label="Search library"
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && (
-              <button type="button" className={s.iconX} title="Clear search" aria-label="Clear library search" onClick={() => setQuery('')}>
-                ×
-              </button>
-            )}
-          </InputGroup>
 
           {libraryItems.length === 0 ? (
             <div className={s.dashed} style={{ padding: 16, gap: 8, flex: 'none' }}>
@@ -584,14 +681,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                   + Add content
                 </Button>
               ) : (
-                <Button
-                  size="xs"
-                  onClick={() => {
-                    setQuery('')
-                    setFolderFilter(null)
-                  }}
-                >
-                  Clear filters
+                <Button size="xs" onClick={() => setFolderFilter(null)}>
+                  Show all items
                 </Button>
               )}
             </div>
@@ -617,7 +708,17 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                   onClick={() => setActiveItem(it.id)}
                   onContextMenu={(e) =>
                     openAt(e, [
-                      { label: 'Add to playlist', disabled: !playlist, onSelect: () => addToPlaylist(it.id) },
+                      {
+                        label: 'Add to playlist',
+                        items: playlists.length
+                          ? playlists.map((p) => ({
+                              label: p.name,
+                              checked: p.itemIds.includes(it.id),
+                              disabled: p.itemIds.includes(it.id),
+                              onSelect: () => addItemTo(p, it.id)
+                            }))
+                          : [{ label: 'No playlists yet', disabled: true }]
+                      },
                       { sep: true },
                       ...itemMenuFor(it)
                     ])

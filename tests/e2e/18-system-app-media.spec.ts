@@ -123,17 +123,19 @@ test.describe('system', () => {
     expect(disk.free).toBeLessThanOrEqual(disk.total)
   })
 
-  test('MIDI enumeration answers with a list, even when there is no interface', async () => {
-    const devices = await invoke<DeviceInfo[]>(h.page, 'system:midiDevices')
-    expect(Array.isArray(devices)).toBe(true)
-    for (const d of devices) expect(typeof d.id).toBe('string')
-  })
-
-  test('a MIDI test reports success or a reason, never both silent', async () => {
-    const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'system:midiTest')
-    expect(typeof res.ok).toBe('boolean')
-    // No device is the common case on a church laptop; it must say so.
-    if (!res.ok) expect(res.error, 'a failed MIDI test must explain itself').toBeTruthy()
+  test('the main process offers no MIDI, because it genuinely has none', async () => {
+    /*
+     * MIDI is Chromium's Web MIDI API, which lives in the window. Main used
+     * to expose two channels for it — one returning a hard-coded empty list
+     * and one that could only ever answer "no" — so the page implied a second
+     * place it was looking. These tests asserted the shape of those stubs and
+     * passed while the feature did nothing.
+     */
+    const keys = await h.page.evaluate(() =>
+      Object.keys((window as unknown as { autosermon: object }).autosermon)
+    )
+    expect(keys, 'a channel that can only answer "no" is not a capability').not.toContain('system:midiTest')
+    expect(keys).not.toContain('system:midiDevices')
   })
 
   test('the clipboard round-trips', async () => {

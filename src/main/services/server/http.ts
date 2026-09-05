@@ -23,6 +23,7 @@ import type {
   ProgramContent,
   ProgramState,
   ServiceItem,
+  Settings,
   Slide,
   TimerState,
   VerseRef
@@ -55,6 +56,10 @@ export interface Controls {
   timerState: () => TimerState | null
   show: (content: ProgramContent) => Promise<void>
   clear: () => Promise<void>
+  /** The media layer beneath the slide, and each layer cleared on its own. */
+  showMedia: (media: unknown) => Promise<void>
+  clearMedia: () => Promise<void>
+  clearSlide: () => Promise<void>
   blackout: (on: boolean) => Promise<void>
   step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
   timerStart: (seconds?: number) => Promise<void>
@@ -573,7 +578,39 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   /* -------------------------------------------------------------- api */
 
   const api = express.Router()
-  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|blackout|next|previous))$/
+  /**
+   * The host part of an address, without port or IPv6 mapping.
+   *
+   * Node reports a v4 caller over a dual-stack socket as ::ffff:127.0.0.1, and
+   * peers are configured as "host:port", so both sides need flattening before
+   * they can be compared at all.
+   */
+  const hostOf = (value: string): string => {
+    let host = value.trim().toLowerCase()
+    if (!host) return ''
+    const withScheme = /^[a-z]+:\/\//.test(host) ? host : `x://${host}`
+    try {
+      host = new URL(withScheme).hostname
+    } catch {
+      host = host.replace(/:\d+$/, '')
+    }
+    host = host.replace(/^\[|\]$/g, '')
+    if (host.startsWith('::ffff:')) host = host.slice(7)
+    if (host === '::1') host = '127.0.0.1'
+    return host
+  }
+
+  /** Whether this request comes from a machine the operator listed as a peer. */
+  const isSyncPeer = (req: Request, s: Settings): boolean => {
+    const caller = hostOf(req.ip ?? req.socket.remoteAddress ?? '')
+    if (!caller) return false
+    return s.network.syncPeers.some((peer) => {
+      const host = hostOf(peer)
+      return host !== '' && host === caller
+    })
+  }
+
+  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|clear-media|clear-slide|media|blackout|next|previous))$/
 
   api.use(express.json({ limit: '256kb' }))
 
@@ -595,6 +632,22 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       next()
       return
     }
+    /*
+     * A machine the operator listed as a sync peer may read the running order.
+     *
+     * "Load schedule -> From network" scans the LAN and fetches
+     * /api/v1/schedule from the chosen computer, with no credential it could
+     * possibly have — so on a default install the feature answered 404 and
+     * could never work. The peer list is the operator saying which machines in
+     * this building are partners, so it is the credential: a listed address
+     * may GET the schedule, and nothing else. Everything that can drive the
+     * program still needs the API token.
+     */
+    if (req.method === 'GET' && req.path === '/schedule' && isSyncPeer(req, s)) {
+      next()
+      return
+    }
+
     if (!s.network.api.enabled && !remote) {
       json(res, 404, { ok: false, error: 'control API is disabled' })
       return
@@ -639,7 +692,15 @@ export const createHttpApp = (deps: HttpDeps): Express => {
             blackout: program.blackout,
             showTimer: program.showTimer,
             displayId: program.displayId,
-            content: contentSummary(program)
+            content: contentSummary(program),
+            /*
+             * The media layer, so an API consumer polling during a
+             * "background up, no slide" moment is not told the output is
+             * empty. It is the most visible thing on the screen.
+             */
+            media: program?.media
+              ? { type: program.media.type, assetId: program.media.assetId ?? null }
+              : null
           }
         : null,
       timer,
@@ -718,6 +779,42 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     '/output/clear',
     guard(async (_req, res) => {
       await controls.clear()
+      json(res, 200, { ok: true })
+    })
+  )
+
+  /*
+   * The two layers, reachable on their own.
+   *
+   * The service has had showMedia/clearMedia/clearSlide since the media layer
+   * landed, but nothing outside the sync peer could call them — so a church
+   * automating its service could put a slide up and never a background.
+   */
+  api.post(
+    '/output/media',
+    guard(async (req, res) => {
+      const payload = body(req)
+      try {
+        await controls.showMedia(payload.media ?? payload)
+      } catch (err) {
+        return fail(res, 400, err instanceof Error ? err.message : 'that is not a background')
+      }
+      json(res, 200, { ok: true })
+    })
+  )
+
+  api.post(
+    '/output/clear-media',
+    guard(async (_req, res) => {
+      await controls.clearMedia()
+      json(res, 200, { ok: true })
+    })
+  )
+
+  api.post(
+    '/output/clear-slide',
+    guard(async (_req, res) => {
+      await controls.clearSlide()
       json(res, 200, { ok: true })
     })
   )

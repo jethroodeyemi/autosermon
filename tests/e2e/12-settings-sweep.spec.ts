@@ -70,10 +70,25 @@ function leaves(obj: unknown, prefix: string[] = []): Array<{ path: string[]; va
   return out
 }
 
+/**
+ * Numeric fields that hold one of a fixed set rather than a range.
+ *
+ * A nudge is the wrong move for these: 30fps and 60fps are both valid and 31
+ * is not, so `value + 1` is correctly rejected and would be read as a
+ * round-trip failure when the validation is doing its job. They still get
+ * exercised — with the next value they are actually allowed to hold.
+ */
+const CHOICES: Record<string, readonly number[]> = {
+  'transcription.sampleRate': [16000, 44100, 48000],
+  'display.ndi.fps': [24, 30, 60]
+}
+
 /** A different valid value for a leaf, or null when we cannot invent one. */
 function flip(value: unknown, path: string[]): unknown {
   if (typeof value === 'boolean') return !value
   if (typeof value === 'number') {
+    const choices = CHOICES[path.join('.')]
+    if (choices) return choices.find((c) => c !== value) ?? null
     // Nudge rather than substitute: the settings service clamps each numeric
     // field to its own valid band, so an arbitrary constant would be clamped
     // and read as a round-trip failure when the clamp is working correctly.
@@ -102,16 +117,33 @@ test.describe('every setting round-trips', () => {
       const next = flip(value, path)
       if (next === null) continue
 
-      const written = await patch(nest(path, next))
-      const got = read(written, path)
-      if (got !== next) {
-        failures.push(`${path.join('.')}: wrote ${JSON.stringify(next)}, settings:patch returned ${JSON.stringify(got)}`)
+      let target = next
+      let written = await patch(nest(path, target))
+      let got = read(written, path)
+
+      /*
+       * A field already sitting at the top of its band cannot be nudged up.
+       * Nudging down is just as good a test of the round trip, and telling the
+       * two cases apart is what keeps this from reporting a working clamp as a
+       * broken setting.
+       */
+      if (got !== target && typeof value === 'number' && typeof target === 'number' && !CHOICES[path.join('.')]) {
+        target = Number.isInteger(value) ? value - 1 : value - 0.5
+        written = await patch(nest(path, target))
+        got = read(written, path)
+      }
+
+      if (got !== target) {
+        failures.push(
+          `${path.join('.')}: wrote ${JSON.stringify(target)}, settings:patch returned ${JSON.stringify(got)}`
+        )
         continue
       }
+      const next2 = target
 
       // Read back through a fresh get, which is what the UI does on mount.
       const reread = read(await get(), path)
-      if (reread !== next) {
+      if (reread !== next2) {
         failures.push(`${path.join('.')}: did not survive a re-read (${JSON.stringify(reread)})`)
       }
 
@@ -150,7 +182,6 @@ test.describe('every setting round-trips', () => {
       { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
       { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
       { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
-      { path: ['display', 'ndi', 'resolution'], values: ['720p', '1080p', '4k'] },
       { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
       { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
     ]

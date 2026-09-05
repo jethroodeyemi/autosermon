@@ -1,0 +1,218 @@
+/**
+ * Terms and the privacy notice.
+ *
+ * Written from what the code actually does, not from a template. Every claim
+ * here is checkable against the repository: the database columns in
+ * prisma/schema.prisma, the providers in src/main/services/transcription,
+ * the Stripe calls in lib/billing.ts, and the fact that the desktop app keeps
+ * the library, transcripts and recordings on the operator's own machine.
+ *
+ * Two rules were followed while writing it. Nothing claims a legal entity that
+ * does not exist — AutoSermon is an independent product, not a registered
+ * company, and it says so. And nothing describes data collection that does not
+ * happen: there is no analytics and no crash reporting, so the notice says
+ * there is none rather than reserving the right to add some quietly.
+ *
+ * This is an honest description of the product's behaviour. It has not been
+ * reviewed by a lawyer, and it is not legal advice.
+ */
+
+export const CONTACT = 'hello@autosermon.app'
+
+/** Reviewed whenever the behaviour it describes changes. */
+export const LEGAL_UPDATED = '4 September 2026'
+
+export interface LegalSection {
+  heading: string
+  /** Paragraphs. Rendered in order. */
+  body: string[]
+  /** Optional bullets after the paragraphs. */
+  points?: string[]
+}
+
+export interface LegalDoc {
+  id: 'terms' | 'privacy'
+  title: string
+  intro: string
+  sections: LegalSection[]
+}
+
+export const PRIVACY: LegalDoc = {
+  id: 'privacy',
+  title: 'Privacy',
+  intro:
+    'What AutoSermon does with your information, in the order it actually happens: on your computer first, then in your account, then with the companies that process payments and speech.',
+  sections: [
+    {
+      heading: 'Who we are',
+      body: [
+        `AutoSermon is an independent product rather than a registered company. Everything to do with privacy — questions, requests, complaints — goes to ${CONTACT}, and that address reaches a person, not a queue. If you need the name and address of the controller for a formal request, ask there and it will be given to you.`
+      ]
+    },
+    {
+      heading: 'Most of your work never leaves your computer',
+      body: [
+        'The desktop app is local-first. Your service library, slides, themes, layouts, imported media, sermon transcripts and recordings are stored in AutoSermon’s folder on the machine you installed it on. They are not uploaded, not backed up to us, and not readable by us.',
+        'API keys you paste for your own model providers are stored on the same machine and encrypted with your operating system’s keychain. Where the OS offers no keychain, the app stores them unencrypted and warns you in its log rather than implying a protection it cannot provide.'
+      ]
+    },
+    {
+      heading: 'What your account holds',
+      body: [
+        'Signing in creates an account so plans, allowances and devices can be tracked across the computers your church uses. That account holds:'
+      ],
+      points: [
+        'Your email address, name and profile image, as given to our authentication provider.',
+        'Your church’s workspace name, and which people belong to it and in what role.',
+        'Your plan, its status, whether it bills monthly or yearly, and the identifiers Stripe uses for the subscription.',
+        'One record per signed-in computer: an installation id the app generates on first run, a device name, the platform and app version, and when it was last seen. This is what enforces the device limit on your plan.',
+        'Usage counts — seconds of cloud transcription and AI credits — with the provider they were spent on, so an allowance can be measured. The text that was transcribed is not stored with them.'
+      ]
+    },
+    {
+      heading: 'Sermon audio, and when it leaves the room',
+      body: [
+        'This is the part worth reading closely, because it is your choice and the app does not make it for you.',
+        'In local transcription mode the speech model runs on your own computer and no audio is sent anywhere. In remote mode the audio goes to another machine on your own network that you have paired. In cloud mode the audio is sent to the speech provider you selected — AutoSermon Cloud, Deepgram, OpenAI, Groq or AssemblyAI — and is processed there under that company’s terms.',
+        'The same applies to the AI features. Scripture search, sermon notes, slide generation and the assistant send the text they are working on to whichever provider you chose: AutoSermon Cloud, OpenAI, Anthropic, Google Gemini, Groq, or a model running locally through Ollama, which sends nothing outward at all.'
+      ]
+    },
+    {
+      heading: 'Payments',
+      body: [
+        'Payments are handled entirely by Stripe. Card numbers are never sent to AutoSermon, never pass through our servers, and are never stored by us. We keep only the identifiers Stripe gives us for your customer record and subscription, so we know which plan you are on.'
+      ]
+    },
+    {
+      heading: 'What we do not do',
+      body: [
+        'There is no analytics in AutoSermon. No usage pings, no crash reports, no session recording, no advertising identifiers, and no third-party trackers in the desktop app. Nothing is sold or shared for marketing, by us or by anyone.',
+        'The app once offered switches for crash and usage reporting. Nothing was ever sent, so the switches were removed rather than left implying that something was.'
+      ]
+    },
+    {
+      heading: 'Why we are allowed to hold it',
+      body: [
+        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, and answering your emails. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode and can withdraw by selecting another.'
+      ]
+    },
+    {
+      heading: 'How long it is kept',
+      body: [
+        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account.',
+        'What sits on your own computer is yours to keep or delete. Uninstalling AutoSermon does not remove your library; the app has a setting that shows you exactly where it lives so you can remove it yourself.'
+      ]
+    },
+    {
+      heading: 'Where it is processed',
+      body: [
+        'Our providers — the authentication service, Stripe, and whichever speech or model provider you choose — may process data outside the UK and the EEA, including in the United States. They do so under the transfer safeguards each of them publishes. If this matters to your church, local transcription mode and a locally-run model keep everything inside your building.'
+      ]
+    },
+    {
+      heading: 'Your rights',
+      body: [
+        `You can ask for a copy of what we hold, ask us to correct it, ask us to delete it, ask us to restrict or stop a particular use, or object to it. Write to ${CONTACT} and we will answer. You also have the right to complain to your data protection authority — in the UK that is the Information Commissioner’s Office — and you are welcome to do that without asking us first.`
+      ]
+    },
+    {
+      heading: 'Changes',
+      body: [
+        `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`
+      ]
+    }
+  ]
+}
+
+export const TERMS: LegalDoc = {
+  id: 'terms',
+  title: 'Terms',
+  intro:
+    'The agreement between you and AutoSermon. It is written to be read once, in plain language, by the person who will be running the software on a Sunday morning.',
+  sections: [
+    {
+      heading: 'What you are agreeing to',
+      body: [
+        'These terms cover the AutoSermon desktop application, this website, and the account service the app talks to. By creating an account or using the app you accept them.',
+        'AutoSermon is an independent product and not a registered company. That does not reduce what you are owed under consumer law where you live.'
+      ]
+    },
+    {
+      heading: 'Your licence to use it',
+      body: [
+        'You may install and use AutoSermon on the number of computers your plan allows, for your church or organisation, for as long as these terms are kept. The software itself is not sold to you and the rights in it stay with us.',
+        'You may not resell it, rent it out, or present it as your own product. You may of course use what you create with it — slides, services, recordings — however you like.'
+      ]
+    },
+    {
+      heading: 'Accounts and devices',
+      body: [
+        'An account identifies your church and carries your plan. Each plan covers a set number of signed-in computers, and the app tells you when you are at that limit rather than failing quietly at the point of use. You can sign a computer out from your workspace at any time to free a place.',
+        'Keep your sign-in details to yourself, and tell us if you think someone else has them.'
+      ]
+    },
+    {
+      heading: 'Plans, billing and cancelling',
+      body: [
+        'Free is free and stays free. Paid plans bill monthly or yearly, in advance, through Stripe. Yearly is charged as a single payment for twelve months at the discounted rate shown on the pricing page.',
+        'A subscription renews automatically until you cancel it. You cancel in the billing portal, reachable from your workspace; cancelling stops the next renewal and leaves the plan running until the end of the period you have already paid for.',
+        'If a payment fails, the plan is marked past due and the allowances fall back to the free tier until it is settled. Nothing you have created is deleted because of a failed payment.',
+        `If a charge is wrong, write to ${CONTACT} and it will be put right.`
+      ]
+    },
+    {
+      heading: 'Allowances',
+      body: [
+        'Paid plans include an allowance of cloud transcription minutes and AI credits. These are measured as they are used and shown in your workspace and in the app. When an allowance is spent, the features that draw on it stop until the period resets or the plan is changed.',
+        'A church using its own provider keys pays that provider directly and spends none of our allowance.'
+      ]
+    },
+    {
+      heading: 'What you put into it',
+      body: [
+        'Your slides, sermons, recordings, transcripts and everything else you create remain yours. We claim no ownership of them and no right to use them.',
+        'You are responsible for having the right to use what you display — song lyrics, images, video and Bible translations all carry their own licences, and AutoSermon does not grant them.'
+      ]
+    },
+    {
+      heading: 'Other people’s services',
+      body: [
+        'When you choose a speech or model provider, your use of that provider is governed by its own terms as well as these. We pass your content to the provider you selected and do not control what it does with it.'
+      ]
+    },
+    {
+      heading: 'Fair use',
+      body: ['Do not use AutoSermon to break the law, to infringe someone else’s rights, to attack or overload the service, or to work around the limits of your plan.']
+    },
+    {
+      heading: 'Availability, and a word about live services',
+      body: [
+        'This software is used in front of a congregation, so be plain about the risk: no software is certain, and neither is the network it depends on. Have a fallback for anything you cannot afford to lose mid-service.',
+        'We do not promise the service will be uninterrupted or error-free, and features may change as it develops. Cloud features depend on the internet and on third parties we do not control.'
+      ]
+    },
+    {
+      heading: 'If something goes wrong',
+      body: [
+        'The software is provided as it is, without warranties beyond those the law gives you and does not allow us to exclude. Nothing here limits liability for death or personal injury caused by negligence, for fraud, or for anything else that cannot lawfully be limited.',
+        'Otherwise, and to the extent the law allows, our liability to you is limited to what you have paid for AutoSermon in the twelve months before the problem arose, and we are not liable for lost income, lost data you had the ability to keep, or indirect losses.'
+      ]
+    },
+    {
+      heading: 'Ending it',
+      body: [
+        'You can stop using AutoSermon and delete your account whenever you like. We may suspend or end an account that breaks these terms, and where it is reasonable to do so we will tell you why first.',
+        'What is stored on your own computer stays there and remains yours.'
+      ]
+    },
+    {
+      heading: 'Changes and law',
+      body: [
+        'These terms change as the product does. Material changes are dated and described rather than slipped in.',
+        `Nothing here removes rights you have under the consumer or data protection law of the country you are in, and those laws apply whatever these terms say. Questions go to ${CONTACT}. Last updated ${LEGAL_UPDATED}.`
+      ]
+    }
+  ]
+}
+
+export const LEGAL_DOCS: LegalDoc[] = [TERMS, PRIVACY]

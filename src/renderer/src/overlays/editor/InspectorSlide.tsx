@@ -65,7 +65,9 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
     )
   }
 
-  const filled = !(bg?.type === 'solid' && bg.value === 'transparent')
+  // Both spellings are "no fill": 'none' is what a theme writes, and
+  // solid/transparent is what this checkbox wrote before 'none' existed.
+  const filled = !(bg?.type === 'none' || (bg?.type === 'solid' && bg.value === 'transparent'))
   const kind = bg?.type ?? 'solid'
   const assets = media.filter((m) => m.kind === (kind === 'video' ? 'video' : 'image'))
 

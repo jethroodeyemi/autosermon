@@ -34,6 +34,7 @@ import type {
   DisplayLayout,
   Folder,
   Id,
+  ItemKind,
   Layer,
   MediaAsset,
   Playlist,
@@ -92,8 +93,17 @@ import { OffscreenRenderer, mediaStore } from './media'
 /** Collapse a burst of edits into one write; the editor autosaves per keystroke. */
 const WRITE_DEBOUNCE_MS = 200
 /** Slide canvas the PNG exporter renders at. */
+/*
+ * Slide images are exported at the canvas size, and Pro doubles it.
+ *
+ * "HD slide images" was sold as a Pro difference while every plan exported the
+ * same 1920x1080 — the label described nothing. It is a real difference now:
+ * everyone gets full HD, and Pro gets 4K, which is what a church actually
+ * wants when a slide goes into a printed order of service or a video edit.
+ */
 const EXPORT_WIDTH = 1920
 const EXPORT_HEIGHT = 1080
+const EXPORT_SCALE_HD = 2
 /** Data-URL pages get unwieldy past this; bigger backgrounds fall back to black. */
 const MAX_EMBED_BYTES = 8_000_000
 /** `doc:readTextFile` is for lyrics and notes, not for opening a database. */
@@ -212,6 +222,9 @@ const HYMN_LINES: Array<[string, string]> = [
   ['Chorus', 'And like a flood His mercy reigns\nUnending love, amazing grace']
 ]
 
+/** A slide that paints nothing of its own, so the media layer shows through. */
+const NO_FILL: Background = { type: 'none', value: '' }
+
 const newItem = (over: Partial<ServiceItem> & Pick<ServiceItem, 'name' | 'kind' | 'slides'>): ServiceItem => {
   const at = nowStamp()
   return {
@@ -227,37 +240,69 @@ const newItem = (over: Partial<ServiceItem> & Pick<ServiceItem, 'name' | 'kind' 
   }
 }
 
+/**
+ * The folders a library always has.
+ *
+ * A folder is the entry point, not an optional tidy-up: every item lives in
+ * one, so "where does this go?" has an answer before anything is created and
+ * the Library tab is never a flat pile that grows for a year. These four
+ * cover what the app can make; the operator adds their own beside them.
+ */
+export const DEFAULT_FOLDERS: Array<{ name: string; kinds: ItemKind[] }> = [
+  { name: 'Songs', kinds: ['song'] },
+  { name: 'Presentations', kinds: ['presentation'] },
+  { name: 'Scripture', kinds: ['scripture'] },
+  { name: 'Service assets', kinds: ['assets', 'media'] }
+]
+
+const seedFolders = (): Folder[] =>
+  DEFAULT_FOLDERS.map((f) => ({ id: makeId(), name: f.name, parentId: null }))
+
+/** The folder a kind belongs in, by name, for seeding and for migration. */
+export const folderNameForKind = (kind: ItemKind): string =>
+  DEFAULT_FOLDERS.find((f) => f.kinds.includes(kind))?.name ?? 'Presentations'
+
 /** The three items a brand-new library opens with. */
-const seedItems = (): ServiceItem[] => {
+const seedItems = (folders: Folder[]): ServiceItem[] => {
+  const into = (kind: ItemKind): Id | null =>
+    folders.find((f) => f.name === folderNameForKind(kind))?.id ?? null
   const assets = newItem({
     kind: 'assets',
     name: 'Service Assets',
+    folderId: into('assets'),
     color: '#e5484d',
     slides: [
-      textSlide('Welcome to Church', { title: 'Welcome' }),
+      /*
+       * No fill on the seeded slides.
+       *
+       * They are what a church looks at on its first Sunday, and the output
+       * has a media layer underneath: a slide that paints its own gradient
+       * would hide whatever background the operator has just sent. Text on no
+       * fill sits on the media if there is any, and on black if there is not.
+       */
+      textSlide('Welcome to Church', { title: 'Welcome', background: NO_FILL }),
       timerSlide(),
-      textSlide('Thank you for joining us', { title: 'Thank you' })
+      textSlide('Thank you for joining us', { title: 'Thank you', background: NO_FILL })
     ]
   })
 
   const grace = newItem({
     kind: 'song',
     name: 'Amazing Grace',
+    folderId: into('song'),
     color: '#e5484d',
     artist: 'John Newton',
     slides: HYMN_LINES.map(([group, text]) =>
-      textSlide(text, {
-        group,
-        background: gradientBg(PRESET_BACKGROUNDS[group === 'Chorus' ? 1 : 0])
-      })
+      textSlide(text, { group, background: NO_FILL })
     )
   })
 
   const blank = newItem({
     kind: 'presentation',
     name: 'Untitled item',
+    folderId: into('presentation'),
     color: '#8b9cf5',
-    slides: [textSlide('')]
+    slides: [textSlide('', { background: NO_FILL })]
   })
 
   return [assets, grace, blank]
@@ -703,7 +748,11 @@ class LibraryStore {
       this.markDirty('schedules')
     }
     if (items.missing && playlists.missing && this.items.length === 0 && this.playlists.length === 0) {
-      const seeded = seedItems()
+      if (this.folders.length === 0) {
+        this.folders = seedFolders()
+        this.markDirty('folders')
+      }
+      const seeded = seedItems(this.folders)
       this.items = seeded
       this.playlists = [seedPlaylist(seeded)]
       this.markDirty('items')
@@ -711,7 +760,43 @@ class LibraryStore {
       log.info('library: first run — seeded the sample service')
     }
 
+    this.settleFolders()
+
     this.purgeExpired()
+  }
+
+  /**
+   * Gives every item a folder, making one if the library has none that fits.
+   *
+   * A folder is where an item lives, so an item without one has no address:
+   * it shows in "All items" and nowhere else, and every dialog asking where
+   * to put something has to offer a "nowhere" it should not have. Libraries
+   * from before folders were the entry point are settled here rather than
+   * asking the operator to file a year of songs by hand.
+   *
+   * Items pointing at a folder that has since been deleted are settled the
+   * same way — that was already possible, and left them equally homeless.
+   */
+  settleFolders(): void {
+    const known = new Set(this.folders.map((f) => f.id))
+    const homeless = this.items.filter((i) => !i.folderId || !known.has(i.folderId))
+    if (homeless.length === 0) return
+
+    const byName = new Map(this.folders.map((f) => [f.name.toLowerCase(), f]))
+    const folderFor = (kind: ItemKind): Id => {
+      const name = folderNameForKind(kind)
+      const existing = byName.get(name.toLowerCase())
+      if (existing) return existing.id
+      const made: Folder = { id: makeId(), name, parentId: null }
+      this.folders = [...this.folders, made]
+      byName.set(name.toLowerCase(), made)
+      this.markDirty('folders')
+      return made.id
+    }
+
+    for (const item of homeless) item.folderId = folderFor(item.kind)
+    this.markDirty('items')
+    log.info(`library: filed ${homeless.length} item(s) that had no folder`)
   }
 
   /* ------------------------------------------------------------ writing */
@@ -848,6 +933,7 @@ class LibraryStore {
    */
   snapshot(): LibrarySnapshot {
     const media: MediaAsset[] = mediaStore()?.list() ?? []
+    const mediaFolders: Folder[] = mediaStore()?.folders() ?? []
     return {
       items: [...this.items],
       playlists: [...this.playlists],
@@ -857,6 +943,7 @@ class LibraryStore {
       schedules: [...this.schedules],
       layouts: [...this.layouts],
       media,
+      mediaFolders,
       deleted: this.trash.map((entry) => ({
         id: entry.id,
         kind: entry.kind,
@@ -1241,7 +1328,8 @@ const mod: ServiceModule = {
       getTheme: (id) => library.getTheme(id),
       getTemplate: (id) => library.getTemplate(id),
       getLayout: (id) => library.getLayout(id),
-      getSchedule: (id) => library.getSchedule(id)
+      getSchedule: (id) => library.getSchedule(id),
+      saveSchedule: async (schedule) => saveSchedule(schedule)
     }
 
     /* ------------------------------------------------------------ items */
@@ -1257,7 +1345,10 @@ const mod: ServiceModule = {
       }
       upsert(library.items, saved)
       library.markDirty('items')
-      return saved
+      // Nothing lives outside a folder, whoever saved it and however old the
+      // caller is: an importer, a sync peer, a restored backup.
+      library.settleFolders()
+      return library.getItem(saved.id) ?? saved
     }
 
     ctx.handle('library:snapshot', async () => library.snapshot())
@@ -1410,6 +1501,12 @@ const mod: ServiceModule = {
       }
       library.markDirty('folders')
       if (touchedItems) library.markDirty('items')
+      /*
+       * A deleted top-level folder leaves its items pointing at null — no
+       * address at all. They are filed by kind instead, into the folder that
+       * kind belongs in, which is made if it is not there.
+       */
+      library.settleFolders()
     })
 
     /* ----------------------------------------------------------- themes */
@@ -1472,8 +1569,10 @@ const mod: ServiceModule = {
 
     /* -------------------------------------------------------- schedules */
 
-    ctx.handle('library:saveSchedule', async (schedule) => {
-      const incoming = coerceSchedule(schedule)
+    ctx.handle('library:saveSchedule', async (schedule) => saveSchedule(schedule))
+
+    function saveSchedule(raw: Schedule): Schedule {
+      const incoming = coerceSchedule(raw)
       if (!incoming) throw new Error('That schedule could not be saved.')
       const existing = library.getSchedule(incoming.id)
       const saved: Schedule = {
@@ -1484,7 +1583,7 @@ const mod: ServiceModule = {
       upsert(library.schedules, saved)
       library.markDirty('schedules')
       return saved
-    })
+    }
 
     ctx.handle('library:deleteSchedule', async (id) => {
       if (!removeById(library.schedules, id)) return
@@ -1603,15 +1702,17 @@ const mod: ServiceModule = {
           break
         }
         case 'template': {
-          const template = ids
+          const templates = ids
             .map((id) => library.getTemplate(id))
-            .find((entry): entry is TextTemplate => Boolean(entry))
-          if (!template) {
+            .filter((entry): entry is TextTemplate => Boolean(entry))
+          if (templates.length === 0) {
             ctx.toast('warn', 'Select a template to export first.')
             return { canceled: true, path: null }
           }
-          name = template.name
-          payload = { template }
+          // `template` keeps the file readable by an older build; `templates`
+          // is what makes "Export all" mean all of them.
+          name = templates.length === 1 ? templates[0].name : `${templates.length} templates`
+          payload = { template: templates[0], templates }
           break
         }
         case 'schedule': {
@@ -1757,12 +1858,15 @@ const mod: ServiceModule = {
           break
         }
         case 'template': {
-          const template = reidTemplate(body.template, importCtx)
-          if (template) {
+          // Prefer the list; fall back to the single one an older file has.
+          const incoming = body.templates?.length ? body.templates : [body.template]
+          for (const raw of incoming) {
+            const template = reidTemplate(raw, importCtx)
+            if (!template) continue
             upsert(library.templates, template)
             created.templates.push(template.id)
-            library.markDirty('templates')
           }
+          if (created.templates.length > 0) library.markDirty('templates')
           break
         }
         case 'schedule': {
@@ -1956,6 +2060,17 @@ const mod: ServiceModule = {
       library.schedules = backup.schedules
       library.layouts = backup.layouts.length > 0 ? backup.layouts : defaultLayouts()
       library.trash = []
+
+      /*
+       * Media shelves come back with everything else. A backup taken before
+       * shelves existed carries none, and the assets simply stay where the
+       * import put them rather than being unfiled.
+       */
+      const shelves = backup.mediaFolders ?? []
+      if (shelves.length > 0) {
+        const store = mediaStore()
+        if (store) for (const folder of shelves) store.saveFolder(folder)
+      }
       library.markDirty(
         'items',
         'playlists',
@@ -2017,6 +2132,12 @@ const mod: ServiceModule = {
         await mkdir(folder, { recursive: true })
       }
 
+      // Pro exports at twice the canvas; every other plan at the canvas size.
+      const hd = ctx.services.account?.gate('aiImagesHd')?.allowed ?? false
+      const scale = hd ? EXPORT_SCALE_HD : 1
+      const width = EXPORT_WIDTH * scale
+      const height = EXPORT_HEIGHT * scale
+
       const renderer = new OffscreenRenderer()
       let written = 0
       try {
@@ -2025,16 +2146,12 @@ const mod: ServiceModule = {
           const assets = await resolveSlideAssets(slide)
           let png: Buffer
           try {
-            png = await renderer.capture(slideDocument(slide, assets), EXPORT_WIDTH, EXPORT_HEIGHT)
+            png = await renderer.capture(slideDocument(slide, assets), width, height)
           } catch (err) {
             // A huge embedded background can defeat the data: URL. Losing the
             // artwork beats losing the slide, so retry with the text only.
             log.warn(`library: slide ${index + 1} render retried without media`, err)
-            png = await renderer.capture(
-              slideDocument(slide, new Map()),
-              EXPORT_WIDTH,
-              EXPORT_HEIGHT
-            )
+            png = await renderer.capture(slideDocument(slide, new Map()), width, height)
           }
           const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
           const file = join(folder, `${pad2(index + 1)} ${label}.png`)
@@ -2168,7 +2285,10 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     templates: library.templates,
     schedules: library.schedules,
     layouts: library.layouts,
-    media
+    media,
+    // Without this a restore unfiles every asset and there is nothing left to
+    // recover the arrangement from.
+    mediaFolders: mediaStore()?.folders() ?? []
   }
 }
 

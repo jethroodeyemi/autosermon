@@ -214,13 +214,45 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
       signal: controller.signal
     })
     const text = await res.text()
-    const parsed: unknown = text ? JSON.parse(text) : {}
+
+    /*
+     * Not everything that answers is the gateway.
+     *
+     * A proxy, a captive portal, a load balancer or a deployment that is
+     * simply down all reply with HTML, and `JSON.parse` on that raised
+     * `Unexpected token 'I', "Internal S"... is not valid JSON` — which told
+     * the operator nothing about what had happened or what to do. Parse
+     * defensively and report the status, which is the part that is useful.
+     */
+    let parsed: unknown = {}
+    let parseFailed = false
+    if (text) {
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        parseFailed = true
+      }
+    }
+
     if (!res.ok) {
+      const fromBody = parseFailed
+        ? null
+        : ((parsed as { error?: string; message?: string }).error ??
+          (parsed as { message?: string }).message ??
+          null)
       const message =
-        (parsed as { error?: string; message?: string }).error ??
-        (parsed as { message?: string }).message ??
-        `Request failed (${res.status})`
+        fromBody ??
+        (res.status >= 500
+          ? `AutoSermon Cloud is not answering (${res.status}). Try again in a moment.`
+          : `Request failed (${res.status}).`)
       throw Object.assign(new Error(message), { status: res.status })
+    }
+
+    if (parseFailed) {
+      throw Object.assign(
+        new Error(`Expected AutoSermon Cloud at ${GATEWAY}, but something else answered.`),
+        { status: res.status }
+      )
     }
     return parsed as T
   } finally {

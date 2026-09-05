@@ -143,15 +143,27 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 .notet{text-align:center;text-wrap:balance;line-height:1.2}
 .notek{display:block;text-align:center;font-size:26px;letter-spacing:.16em;text-transform:uppercase;color:#f0a24b;margin-bottom:14px;font-weight:600}
 #black{position:absolute;inset:0;background:#000;opacity:0;transition:opacity 200ms ease;pointer-events:none}
+/* The media layer, under both crossfade scenes. Kept outside them so a slide
+   change does not rebuild it and restart a playing video. */
+#medial{position:absolute;inset:0;background-position:center;background-repeat:no-repeat}
+#medial video{position:absolute;inset:0;width:100%;height:100%}
+#medial .dim{position:absolute;inset:0}
 #tbar{position:absolute;left:0;right:0;bottom:54px;text-align:center;opacity:0;transition:opacity 220ms ease;
   font:600 104px/1 ui-monospace,SFMono-Regular,Menlo,monospace;color:#fff;text-shadow:0 4px 30px rgba(0,0,0,.7)}
 #tbar.over{color:#f87171}
 #net{position:fixed;left:16px;bottom:14px;display:flex;align-items:center;gap:8px;opacity:0;transition:opacity .35s ease;
   font:500 13px/1 ui-sans-serif,system-ui,sans-serif;color:#7c8291;pointer-events:none}
 #net i{width:8px;height:8px;border-radius:50%;background:#f0a24b;display:block;animation:bl 1.2s steps(1,end) infinite}
+/* Says why the page is black, in the same quiet corner as the connection
+   note. A congregation never sees this — the screen is black because the
+   output is off — but an operator checking the URL would otherwise have no
+   way to tell this apart from a broken page. */
+#offair{position:fixed;right:16px;bottom:14px;opacity:0;transition:opacity .35s ease;
+  font:500 13px/1 ui-sans-serif,system-ui,sans-serif;color:#5c6270;pointer-events:none}
 </style></head><body>
-<div id="stage"><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="tbar"></div><div id="black"></div></div>
+<div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="tbar"></div><div id="black"></div></div>
 <div id="net"><i></i><span>reconnecting</span></div>
+<div id="offair"><span></span></div>
 <script>
 (function(){
 'use strict';
@@ -201,6 +213,10 @@ function box(l){
 }
 function bgCss(b){
   if(!b)return 'background:#000';
+  /* No fill, so the media layer underneath shows through. Two spellings
+     reach here: a theme writes {type:'none'}, and a slide has always written
+     {type:'solid',value:'transparent'}. Both mean the same thing. */
+  if(b.type==='none'||b.value==='transparent')return '';
   if(b.type==='image'&&b.assetId)
     return 'background-image:url('+asset(b.assetId)+');background-size:'+fitOf(b.fit)+';background-position:center;background-repeat:no-repeat;background-color:#000';
   if(b.type==='video')return 'background:#000';
@@ -344,7 +360,8 @@ function scriptureHtml(c){
   }
   if(!body)body=esc(c.ref||'');
   var tr=(disp.showTranslationName!==false&&c.translation)?'<span class="tr">'+esc(c.translation)+'</span>':'';
-  return '<div class="bg" style="background:#000"></div><div class="script"><div class="vwrap">'+
+  var sbg=(disp.scriptureFill==='none')?'':'<div class="bg" style="background:#000"></div>';
+  return sbg+'<div class="script"><div class="vwrap">'+
     '<div class="verses fitme" data-max="118">'+body+'</div></div>'+
     '<div class="ref">'+esc(c.ref||'')+tr+'</div></div>';
 }
@@ -354,8 +371,37 @@ function noteHtml(n){
   return '<div class="note">'+kind+'<div class="notet fitme" data-max="82">'+esc(n.text||'')+'</div></div>';
 }
 function messageHtml(t){
-  return '<div class="bg" style="background:#000"></div><div class="msg"><div class="msgt fitme" data-max="190">'+
+  /* No fill: the projector paints no background for a message either, and the
+     two surfaces have to agree or the same service looks different in the
+     room and in a browser. */
+  return '<div class="msg"><div class="msgt fitme" data-max="190">'+
     esc(t||'').split('\n').join('<br>')+'</div></div>';
+}
+/*
+ * Paints the media layer, and only rebuilds it when the asset changes.
+ *
+ * The key is the asset alone rather than the whole object, so adjusting the
+ * fit or the dim restyles the element instead of reloading the clip.
+ */
+var mediaKey=null;
+function applyMedia(st){
+  var m=(st&&st.live&&!st.blackout)?st.media:null;
+  var el=document.getElementById('medial');
+  if(!el)return;
+  var key=m?[m.type,m.assetId||m.value,m.fit,m.dim].join('|'):'';
+  if(key===mediaKey)return;
+  mediaKey=key;
+  if(!m||m.type==='none'){el.innerHTML='';el.style.cssText='';return;}
+  if(m.type==='video'){
+    var src=m.assetId?asset(m.assetId):css(m.value);
+    el.style.cssText='';
+    el.innerHTML='<video src="'+src+'" autoplay '+(m.loop===false?'':'loop ')+
+      (m.muted===false?'':'muted ')+'playsinline style="object-fit:'+fitOf(m.fit)+'"></video>'+
+      (m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+    return;
+  }
+  el.innerHTML=(m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+  el.style.cssText=bgCss(m);
 }
 function sceneHtml(st){
   if(!st||!st.live||st.blackout||!st.content)return '';
@@ -393,6 +439,15 @@ function apply(st){
   prog=st;
   var dark=!st||!st.live||st.blackout;
   black.style.opacity=dark?'1':'0';
+  var off=document.getElementById('offair');
+  if(off){
+    var why=!st?'':(!st.live?'Output is off':(st.blackout?'Blacked out':''));
+    off.firstChild.textContent=why+(why&&disp.mirroring?' · '+disp.mirroring:'');
+    off.style.opacity=why?'1':'0';
+  }
+  // The media layer is independent of the crossfade, so it is applied on
+  // every state — a media change with no slide change must still land.
+  applyMedia(st);
   var key=st?JSON.stringify([st.content,st.live,st.blackout]):'null';
   if(key===lastKey){paintTimer();return}
   lastKey=key;

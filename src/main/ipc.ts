@@ -25,6 +25,7 @@ export interface ContextDeps {
   paths: AppPaths
   settings: () => Settings
   patchSettings: (patch: unknown) => Promise<Settings>
+  onSettingsChanged: (listener: (settings: Settings) => void) => () => void
   mainWindow: () => BrowserWindow | null
   projectionWindow: () => BrowserWindow | null
   /** Name attributed to handlers registered through the returned context. */
@@ -62,6 +63,7 @@ export function createContext(deps: ContextDeps): ServiceContext {
     toast: (level, message) => emit({ type: 'toast', level, message }),
     settings: deps.settings,
     patchSettings: deps.patchSettings,
+    onSettingsChanged: deps.onSettingsChanged,
     mainWindow: deps.mainWindow,
     projectionWindow: deps.projectionWindow,
     services

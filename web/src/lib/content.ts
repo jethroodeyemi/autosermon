@@ -27,7 +27,7 @@ export const STEPS: Step[] = [
   {
     n: '03',
     title: 'Verse goes live',
-    body: 'Auto mode shows the top match instantly. Confirm mode waits for one key press from your volunteer. Either way it lands on the audience display, NDI, or web output.'
+    body: 'Auto mode shows the top match instantly. Confirm mode waits for one key press from your volunteer. Either way it lands on the audience display, a browser output, or ProPresenter.'
   }
 ]
 
@@ -45,8 +45,8 @@ export const FEATURES: Feature[] = [
   },
   {
     tag: 'BIBLE',
-    title: '40+ translations',
-    body: 'Switch translations per service or per verse. Chapter browser and full-text search built in.'
+    title: 'Public-domain translations',
+    body: 'Install any of the public-domain translations from the built-in catalogue, or import your own. Switch per service or per verse, with a chapter browser and full-text search.'
   },
   {
     tag: 'SLIDES',
@@ -65,8 +65,8 @@ export const FEATURES: Feature[] = [
   },
   {
     tag: 'OUTPUT',
-    title: 'NDI, web & ProPresenter',
-    body: 'Send the audience view anywhere: a second display, NDI, a browser link, or straight into ProPresenter.'
+    title: 'Web output & ProPresenter',
+    body: 'Send the audience view anywhere: as many displays as your computer has, a browser link any machine on the network can open, or text files ProPresenter watches.'
   }
 ]
 
@@ -76,6 +76,8 @@ export interface FeatureRow {
   body: string
   points: string[]
   shot: string
+  /** Real screenshot in web/public/shots, captured by scripts/shoot-site.mjs. */
+  image: string
 }
 
 export const FEATURE_ROWS: FeatureRow[] = [
@@ -88,14 +90,16 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Auto mode or confirm-before-show mode',
       'Context suggestions for the surrounding passage'
     ],
-    shot: 'Live transcript with detected verses'
+    shot: 'Live transcript with detected verses',
+    image: '/shots/detection.png'
   },
   {
     tag: 'PRESENTATION',
     title: 'A real slide editor, not a text box.',
     body: 'Layered text, timers, images, video, icons, shapes and HTML blocks. Save layouts as themes and reuse them across every service.',
     points: ['Layers panel and HTML inspector', 'Theme and template import', 'Per-item theming from the order of service'],
-    shot: 'Slide editor with layers panel'
+    shot: 'Slide editor with layers panel',
+    image: '/shots/editor.png'
   },
   {
     tag: 'SERVICE',
@@ -106,14 +110,16 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Sermon recording with AI key points',
       'Import a schedule from a spreadsheet or a photo of the run sheet'
     ],
-    shot: 'Timer and Recorder tabs'
+    shot: 'Timer and Recorder tabs',
+    image: '/shots/timer.png'
   },
   {
     tag: 'AI',
     title: 'Bring your own model, or use ours.',
     body: 'AutoSermon Cloud is included with credits on every plan. Prefer OpenAI, Anthropic or a local model? Pick the provider in Settings and the app adapts.',
     points: ['Provider and model picker', 'Local models for offline churches', 'Credits shown live in the workspace'],
-    shot: 'AI settings with provider dropdown'
+    shot: 'AI settings with provider dropdown',
+    image: '/shots/ai-providers.png'
   }
 ]
 
@@ -128,7 +134,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Can I use it with ProPresenter?',
-    'Yes, on Standard and above. AutoSermon sends verses and slides directly into ProPresenter, or you can use NDI or a browser output with any software.'
+    'Yes, on Standard and above. AutoSermon writes what is on screen into text files ProPresenter watches, so verses and slides follow the service. For anything else, the browser output works as a source in OBS, vMix and Resolume.'
   ],
   [
     'What counts as an AI credit?',
@@ -140,7 +146,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '2.0.16'
+export const APP_VERSION = '0.0.1'
 
 export interface Download {
   os: string
@@ -153,20 +159,20 @@ export interface Download {
 export const DOWNLOADS: Download[] = [
   {
     os: 'macOS',
-    meta: `v${APP_VERSION} · 184 MB · .dmg`,
+    meta: `v${APP_VERSION} · .dmg`,
     req: 'macOS 13 Ventura or later. Universal build for Apple silicon and Intel.',
     cta: 'Download for Mac',
     primary: true
   },
   {
     os: 'Windows',
-    meta: `v${APP_VERSION} · 212 MB · .exe`,
+    meta: `v${APP_VERSION} · .exe`,
     req: 'Windows 10 (64-bit) or later.',
     cta: 'Download for Windows'
   },
   {
     os: 'Linux',
-    meta: `v${APP_VERSION} · 196 MB · .AppImage`,
+    meta: `v${APP_VERSION} · .AppImage`,
     req: 'Ubuntu 22.04+ or equivalent. Community supported.',
     cta: 'Download AppImage'
   }
@@ -211,8 +217,8 @@ export const DOC_GROUPS: DocGroup[] = [
           },
           {
             h: '3. Choose an output',
-            p: 'Settings → Audience display. Pick a second display, enable NDI, or copy the web output link for a browser on any machine.',
-            code: 'Web output: http://192.168.1.24:9876/display\nNDI source:  AUTOSERMON (Audience)'
+            p: 'Settings → Audience display. Add an output for each screen you have, or copy the web output link for a browser on any machine.',
+            code: 'Web output: http://192.168.1.24:9876/display'
           },
           {
             h: '4. Go live',
@@ -237,7 +243,7 @@ export const DOC_GROUPS: DocGroup[] = [
         id: 'outputs',
         title: 'Outputs',
         crumb: 'Getting started / Outputs',
-        lede: 'Display, NDI, web, and ProPresenter.',
+        lede: 'Displays, web, and ProPresenter.',
         sections: [
           {
             h: 'Second display',
@@ -316,47 +322,16 @@ export interface Release {
   items: Array<{ kind: 'NEW' | 'FIX' | 'CHANGE'; text: string }>
 }
 
-export const RELEASES: Release[] = [
-  {
-    v: '2.0.16',
-    date: 'Aug 28, 2026',
-    title: 'Provider picker and template import',
-    items: [
-      { kind: 'NEW', text: 'Choose AutoSermon Cloud, OpenAI, Anthropic or a local model in AI settings.' },
-      { kind: 'NEW', text: 'Import slide templates and edit themes without leaving the editor.' },
-      { kind: 'FIX', text: 'Colour swatches now open the OS colour picker.' }
-    ]
-  },
-  {
-    v: '2.0.12',
-    date: 'Aug 14, 2026',
-    title: 'Bible tab moves to main navigation',
-    items: [
-      { kind: 'CHANGE', text: 'Bible is now a top-level tab with a chapter browser and translation picker.' },
-      { kind: 'NEW', text: 'Paraphrase and threshold percentages are editable inline.' },
-      { kind: 'NEW', text: 'Right-click menus on slides, service items and verses.' }
-    ]
-  },
-  {
-    v: '2.0.0',
-    date: 'Jul 20, 2026',
-    title: 'AutoSermon 2.0',
-    items: [
-      { kind: 'NEW', text: 'Redesigned interface. Service, Bible, Timer, Recorder and Settings as text tabs.' },
-      { kind: 'NEW', text: 'Slide editor with layers, HTML inspector and media picker.' },
-      { kind: 'CHANGE', text: 'SmartVerses is now AutoSermon. Existing licences carry over.' }
-    ]
-  },
-  {
-    v: '1.9.4',
-    date: 'Jun 2, 2026',
-    title: 'Stability release',
-    items: [
-      { kind: 'FIX', text: 'NDI output no longer drops frames when the transcript panel scrolls.' },
-      { kind: 'FIX', text: 'Recorder handles audio device changes mid-service.' }
-    ]
-  }
-]
+/*
+ * Nothing has shipped yet.
+ *
+ * This held four invented releases — versions 1.9.4 through 2.0.16, dated
+ * into 2026, describing features and a "SmartVerses is now AutoSermon"
+ * rename that never happened. A changelog is a public record of what a
+ * church received; filling it with fiction is the one thing it must never do.
+ * The first real entry goes here when there is a first real release.
+ */
+export const RELEASES: Release[] = []
 
 export const CONTACTS: Array<{ k: string; v: string }> = [
   { k: 'Support', v: CONTACT_EMAIL },
@@ -386,9 +361,7 @@ export const FOOTER: Array<{ name: string; links: Array<[string, string | null]>
     name: 'Resources',
     links: [
       ['Documentation', '/docs'],
-      ['Contact', '/contact'],
-      ['Status', null],
-      ['Community', null]
+      ['Contact', '/contact']
     ]
   },
   {
@@ -397,7 +370,8 @@ export const FOOTER: Array<{ name: string; links: Array<[string, string | null]>
       ['Sign in', '/sign-in'],
       ['Create account', '/sign-up'],
       ['Workspace', '/workspace'],
-      ['Privacy', null]
+      ['Terms', '/terms'],
+      ['Privacy', '/privacy']
     ]
   }
 ]

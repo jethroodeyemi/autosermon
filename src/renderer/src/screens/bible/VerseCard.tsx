@@ -139,30 +139,27 @@ export function useVerseActions(): VerseActions {
     [push]
   )
 
-  const addSlide = useCallback(
-    async (text: string, ref?: string) => {
-      const st = useStore.getState()
-      const body = ref ? `${text}\n\n${ref} (${st.translation})` : text
-      const slide = textSlide(body, {
-        kind: 'scripture',
-        title: ref,
-        background: gradientBg(PRESET_BACKGROUNDS[2]),
-        ...(ref ? { scripture: { ref, translation: st.translation } } : {})
-      })
-      try {
-        let itemId = st.activeItemId
-        if (!itemId || !st.items.some((i) => i.id === itemId)) {
-          const created = await st.createItem({ name: ref ?? 'Scripture', kind: 'scripture', color: '#46a758' })
-          itemId = created.id
-        }
-        await useStore.getState().addSlides(itemId, [slide])
-        push('success', ref ? `${ref} added as a slide.` : 'Slide added.')
-      } catch (err) {
-        push('error', `Could not add the slide. ${err instanceof Error ? err.message : ''}`.trim())
-      }
-    },
-    [push]
-  )
+  /*
+   * Asks where the slide goes rather than deciding.
+   *
+   * This used to drop it into whatever item happened to be selected — and
+   * invent one when nothing was — so a verse added mid-sermon landed inside
+   * last week's song, or in a stray "Scripture" item nobody had asked for.
+   * The dialog owns the answer; this only says what is being filed.
+   */
+  const addSlide = useCallback(async (text: string, ref?: string) => {
+    const st = useStore.getState()
+    const body = ref ? `${text}
+
+${ref} (${st.translation})` : text
+    const slide = textSlide(body, {
+      kind: 'scripture',
+      title: ref,
+      background: gradientBg(PRESET_BACKGROUNDS[2]),
+      ...(ref ? { scripture: { ref, translation: st.translation } } : {})
+    })
+    st.setOverlay({ addSlideTo: { slides: [slide], label: ref ?? 'Scripture', kind: 'scripture' } })
+  }, [])
 
   const copyText = useCallback(
     async (text: string) => {
@@ -192,6 +189,16 @@ export function useVerseActions(): VerseActions {
       const st = useStore.getState()
       const existing = st.detections.find((d) => d.ref === ref)
       if (existing) {
+        /*
+         * A verse starred from a search exists only because it was starred.
+         * Unstarring it leaves a row with no confidence and no heard text
+         * sitting in the feed forever, so it goes.
+         */
+        if (existing.manual && existing.starred) {
+          useStore.setState((prev) => ({ detections: prev.detections.filter((d) => d.id !== existing.id) }))
+          push('info', `${ref} unstarred.`)
+          return
+        }
         st.starDetection(existing.id)
         push('info', existing.starred ? `${ref} unstarred.` : `${ref} starred.`)
         return
@@ -201,12 +208,14 @@ export function useVerseActions(): VerseActions {
         kind: 'direct',
         ref,
         verses,
-        confidence: 100,
+        // Nothing was matched, so there is no confidence to report.
+        confidence: 0,
         sourceText: '',
         at: Date.now(),
         starred: true,
         read: true,
-        wentLive: false
+        wentLive: false,
+        manual: true
       }
       useStore.setState((prev) => ({ detections: [detection, ...prev.detections] }))
       push('info', `${ref} starred.`)
@@ -255,7 +264,13 @@ export interface VerseCardProps {
   variant?: 'chat' | 'chapter'
   highlights?: Array<[number, number]>
   selected?: boolean
-  /** Chapter rows paint green while the verse is the current one. */
+  /**
+   * The congregation is reading this verse right now.
+   *
+   * Not "the cursor is here": the chapter browser used to pass those as the
+   * same thing, so the green stayed after Clear and after the output went
+   * off. `selected` is the cursor, and it draws a ring.
+   */
   live?: boolean
   onSelect?: (v: Verse) => void
   onGoLive: (v: Verse) => void

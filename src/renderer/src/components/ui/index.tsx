@@ -90,7 +90,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(function Input(
 export const InputGroup: React.FC<
   React.PropsWithChildren<{ className?: string; style?: React.CSSProperties }>
 > = ({ children, className, style }) => (
-  <div className={cx(s.inputWrap, className)} style={{ height: 28, fontSize: 12, ...style }}>
+  <div className={cx(s.inputWrap, className)} style={{ height: 26, fontSize: 11, ...style }}>
     {children}
   </div>
 )
@@ -435,7 +435,13 @@ export const Menu: React.FC<{
             <div key={i} style={{ position: 'relative' }} onMouseEnter={() => setOpenSub(it.items ? i : null)}>
               <button
                 type="button"
-                role="menuitem"
+                /*
+                 * An entry with a tick is a switch, and it was announced as a
+                 * plain command with a check mark glyph nobody reading by
+                 * ear ever heard. The role and state say what the ✓ shows.
+                 */
+                role={it.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                aria-checked={it.checked === undefined ? undefined : it.checked}
                 disabled={it.disabled}
                 className={cx(s.menuItem, it.danger && s.menuItemDanger, openSub === i && s.menuItemActive)}
                 onClick={(e) => {
@@ -692,7 +698,7 @@ export const ConfirmDialog: React.FC<{
       </>
     }
   >
-    <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6, color: 'var(--fg-muted)' }} className="pretty">
+    <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--fg-muted)' }} className="pretty">
       {message}
     </p>
   </Modal>
@@ -856,7 +862,7 @@ export const ColorField: React.FC<{
       onChange={(e) => onChange(e.target.value)}
       style={{
         width: 28,
-        height: 28,
+        height: 24,
         padding: 0,
         border: '1px solid var(--border-strong)',
         borderRadius: 'var(--r)',
@@ -869,7 +875,7 @@ export const ColorField: React.FC<{
       value={value}
       title={title ?? 'Hex color'}
       onChange={(e) => onChange(e.target.value)}
-      style={{ width, height: 28 }}
+      style={{ width, height: 24 }}
     />
   </span>
 )

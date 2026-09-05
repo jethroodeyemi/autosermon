@@ -1,5 +1,5 @@
 /**
- * Display layout editor.
+ * Output theme editor.
  *
  * A full-screen overlay that edits the real DisplayLayout records in the store
  * — the "scripture" and "notes" targets — so whatever the operator arranges on
@@ -8,7 +8,9 @@
  * copy away.
  */
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import type { DisplayLayout, LayoutRegion, LayoutRegionKind, Rect, TextStyle } from '@shared/types'
+import type { DisplayLayout, LayoutRegion, LayoutRegionKind, Rect, TextStyle ,
+  Output
+} from '@shared/types'
 import { CANVAS, defaultLayouts } from '@shared/defaults'
 import { useStore } from '@/store'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
@@ -25,6 +27,7 @@ import {
 import { RegionBox, type SnapState } from './layout/RegionBox'
 import { LayoutInspector } from './layout/LayoutInspector'
 import s from './layout/layout.module.css'
+import { regionFontBase } from '@/lib/fit'
 
 type Target = 'scripture' | 'notes'
 type Drafts = Record<Target, DisplayLayout>
@@ -70,7 +73,19 @@ const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
-const layoutFor = (layouts: DisplayLayout[], target: Target): DisplayLayout => {
+/**
+ * The layout one output paints a content family with.
+ *
+ * Most outputs inherit the shared default; an output that has been given its
+ * own carries the id. Resolution is the same order ProgramView uses, so the
+ * editor and the screen cannot show different things.
+ */
+const layoutFor = (layouts: DisplayLayout[], target: Target, output: Output | null): DisplayLayout => {
+  const wanted = output ? (target === 'scripture' ? output.scriptureLayoutId : output.notesLayoutId) : null
+  if (wanted) {
+    const own = layouts.find((l) => l.id === wanted)
+    if (own) return clone(own)
+  }
   const found = layouts.find((l) => l.target === target)
   if (found) return clone(found)
   const defs = defaultLayouts()
@@ -98,14 +113,56 @@ const Editor: React.FC = () => {
   const toast = useToast()
   const { menu, openAt } = useMenu()
 
-  const [drafts, setDrafts] = useState<Drafts>(() => ({
-    scripture: layoutFor(layouts, 'scripture'),
-    notes: layoutFor(layouts, 'notes')
-  }))
-  const baseline = useRef<Drafts | null>(null)
-  if (baseline.current === null) baseline.current = clone(drafts)
+  /*
+   * A library of themes, not one look per screen.
+   *
+   * The rail used to list the screens, which meant a theme could only ever
+   * belong to the screen it was made on. A church wants the other way round:
+   * a handful of looks kept side by side — a plain one, a Christmas one, a
+   * stage one — and any of them put on any screen, changed at any time. So
+   * the rail is the themes, and a theme is attached to screens rather than
+   * owned by one.
+   */
+  const outputs = useStore((st) => st.program.outputs)
+  const displays = useStore((st) => st.displays)
 
   const [target, setTarget] = useState<Target>('scripture')
+  /** Themes for the family being edited, newest additions last. */
+  const family = layouts.filter((l) => l.target === target)
+  /*
+   * Opened from a screen, the editor lands on that screen's theme.
+   *
+   * Editing "Display 2" from Settings is a shortcut into this editor, not a
+   * different one — so the theme it is already wearing is the one in view.
+   */
+  const openedFor = useStore((st) => st.layoutOutputId)
+  const [themeId, setThemeId] = useState<string | null>(() => {
+    const from = outputs.find((o) => o.id === openedFor)
+    return from?.scriptureLayoutId ?? family[0]?.id ?? null
+  })
+
+  const themeOf = (id: string | null, t: Target): DisplayLayout => {
+    const found = layouts.find((l) => l.id === id && l.target === t)
+    if (found) return clone(found)
+    const first = layouts.find((l) => l.target === t)
+    if (first) return clone(first)
+    const defs = defaultLayouts()
+    return clone(defs.find((l) => l.target === t) ?? defs[0])
+  }
+
+  const [draft, setDraft] = useState<DisplayLayout>(() => themeOf(themeId, 'scripture'))
+  const baseline = useRef<DisplayLayout | null>(null)
+  if (baseline.current === null) baseline.current = clone(draft)
+
+  /** Load a theme into the editor, discarding nothing that was saved. */
+  const openTheme = (id: string | null, t: Target = target): void => {
+    const next = themeOf(id, t)
+    setThemeId(next.id)
+    setTarget(t)
+    setDraft(next)
+    baseline.current = clone(next)
+  }
+
   const [kinds, setKinds] = useState<Record<Target, LayoutRegionKind>>({
     scripture: 'scripture',
     notes: 'note'
@@ -119,7 +176,71 @@ const Editor: React.FC = () => {
   const [assetUrl, setAssetUrl] = useState<string | null>(null)
   const [fadeKey, setFadeKey] = useState(0)
 
-  const layout = drafts[target]
+  /** The outputs a theme is currently painting. */
+  const attachedTo = (id: string): Output[] =>
+    outputs.filter((o) => (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === id)
+
+  /** Put a theme on an output, or take it off and fall back to the default. */
+  const attach = async (id: string, outputId: string, on: boolean): Promise<void> => {
+    const field = target === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
+    await window.autosermon['program:updateOutput'](outputId, { [field]: on ? id : null })
+  }
+
+  /** A new theme starts as a copy of this one, which is how looks evolve. */
+  const addTheme = async (): Promise<void> => {
+    const copy: DisplayLayout = {
+      ...clone(draft),
+      id: `layout-${Date.now().toString(36)}`,
+      name: `${draft.name} copy`
+    }
+    await saveLayout(copy)
+    await refreshLibrary()
+    openTheme(copy.id)
+  }
+
+  const themeMenu = (l: DisplayLayout): MenuItemSpec[] => [
+    { label: 'Attach to', header: true },
+    ...outputs.map((o) => ({
+      label: o.name,
+      checked: (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === l.id,
+      onSelect: () =>
+        void attach(
+          l.id,
+          o.id,
+          (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) !== l.id
+        )
+    })),
+    { sep: true },
+    { label: 'Duplicate', onSelect: () => void addTheme() },
+    {
+      label: 'Delete',
+      danger: true,
+      // The last theme of a family cannot go: something has to paint scripture.
+      disabled: family.length <= 1,
+      onSelect: () => void removeTheme(l)
+    }
+  ]
+
+  /**
+   * Deletes a theme, and hands back whatever was wearing it.
+   *
+   * An output pointed at a theme that no longer exists would fall through to
+   * the shared default anyway, but leaving the dangling id behind means the
+   * card still shows a look that is gone. So the outputs are released first.
+   */
+  const removeTheme = async (l: DisplayLayout): Promise<void> => {
+    if (family.length <= 1) return
+    const field = target === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
+    for (const o of attachedTo(l.id)) {
+      await window.autosermon['program:updateOutput'](o.id, { [field]: null })
+    }
+    await window.autosermon['library:deleteLayout'](l.id)
+    await refreshLibrary()
+    if (themeId === l.id) openTheme(family.find((x) => x.id !== l.id)?.id ?? null)
+    toast.push('info', `“${l.name}” deleted`)
+  }
+
+  const layout = draft
   const regionKind = kinds[target]
   const region = layout.regions.find((r) => r.kind === regionKind) ?? layout.regions[0] ?? null
 
@@ -144,13 +265,9 @@ const Editor: React.FC = () => {
 
   const setLayout = useCallback(
     (mutate: (l: DisplayLayout) => DisplayLayout): void => {
-      setDrafts((d) =>
-        target === 'scripture'
-          ? { ...d, scripture: mutate(d.scripture) }
-          : { ...d, notes: mutate(d.notes) }
-      )
+      setDraft((d) => mutate(d))
     },
-    [target]
+    []
   )
 
   const setStyle = useCallback(
@@ -208,9 +325,7 @@ const Editor: React.FC = () => {
 
   /* ---------------------------------------------------- dirty state */
 
-  const isDirty = (t: Target): boolean =>
-    JSON.stringify(drafts[t]) !== JSON.stringify(baseline.current?.[t])
-  const anyDirty = isDirty('scripture') || isDirty('notes')
+  const anyDirty = JSON.stringify(draft) !== JSON.stringify(baseline.current)
 
   const close = useCallback((): void => setOverlay({ layoutOpen: false }), [setOverlay])
 
@@ -223,15 +338,14 @@ const Editor: React.FC = () => {
     setSaving(true)
     setError(null)
     try {
-      const dirty = (['scripture', 'notes'] as Target[]).filter(isDirty)
-      if (dirty.length === 0) {
-        toast.push('info', 'No layout changes to save')
+      if (!anyDirty) {
+        toast.push('info', 'No changes to save')
         close()
         return
       }
-      for (const t of dirty) await saveLayout(drafts[t])
-      baseline.current = clone(drafts)
-      toast.push('success', dirty.length > 1 ? 'Both display layouts saved' : 'Display layout saved')
+      await saveLayout(draft)
+      baseline.current = clone(draft)
+      toast.push('success', `“${draft.name}” saved`)
       close()
     } catch (err) {
       setError(
@@ -359,15 +473,22 @@ const Editor: React.FC = () => {
     { label: 'Full screen / center preset', onSelect: () => applyPreset('full') },
     { sep: true },
     { label: 'Reset to the default layout', onSelect: resetTarget },
-    { label: 'Audience display settings…', onSelect: () => setSettingsPage('display') }
+    { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
   ]
 
   const bg = layout.background
   const needsMedia = (bg.type === 'image' || bg.type === 'video') && !assetUrl
   const dim = bg.dim ?? 0
 
+  /*
+   * The stage promises to be exactly what the projector paints, so "no fill"
+   * has to preview as nothing. Rendering it as black would tell the operator
+   * their theme covers the media layer when it does not.
+   */
   const fill: React.CSSProperties =
-    bg.type === 'image' && assetUrl
+    bg.type === 'none' || bg.value === 'transparent'
+      ? {}
+      : bg.type === 'image' && assetUrl
       ? {
           backgroundImage: `url("${assetUrl}")`,
           backgroundSize: bg.fit === 'contain' ? 'contain' : bg.fit === 'fill' ? '100% 100%' : 'cover',
@@ -377,11 +498,7 @@ const Editor: React.FC = () => {
         }
       : { background: bg.type === 'video' ? '#000' : bg.value || '#000' }
 
-  const baseFor = (r: LayoutRegion): number => {
-    if (r.style.fontSize !== null) return Math.max(6, r.style.fontSize * scale)
-    const ratio = r.kind === 'scripture' ? 0.075 : r.kind === 'reference' ? 0.045 : r.kind === 'note' ? 0.05 : 0.06
-    return Math.max(8, (stageSize.h || 480) * ratio)
-  }
+  const baseFor = (r: LayoutRegion): number => regionFontBase(r, stageSize.h || 480, scale)
 
   const sampleFor = (r: LayoutRegion): React.ReactNode => {
     switch (r.kind) {
@@ -426,12 +543,12 @@ const Editor: React.FC = () => {
   const { initialSizes, onSizes } = useLocalPanelSizes('layout', panels, savePanelSizes, ['inspector'])
 
   return (
-    <div className={s.overlay} data-screen-label="Display layout editor">
+    <div className={s.overlay} data-screen-label="Output theme editor">
       <header className={s.header}>
         <Button variant="subtle" title="Back (Esc)" onClick={requestClose}>
           ← Back
         </Button>
-        <span className={s.title}>Display layout</span>
+        <span className={s.title}>Output theme</span>
         {anyDirty && <Badge title="This layout has unsaved changes">Unsaved</Badge>}
         <span className="spacer" />
         <Segmented value={target} options={TARGETS} onChange={setTarget} />
@@ -442,9 +559,9 @@ const Editor: React.FC = () => {
         <Button variant="subtle" title="Discard changes" onClick={requestClose}>
           Cancel
         </Button>
-        <Button variant="primary" title="Save layout" disabled={saving} onClick={() => void save()}>
+        <Button variant="primary" title="Save theme" disabled={saving} onClick={() => void save()}>
           {saving ? <Spinner /> : null}
-          {saving ? 'Saving…' : 'Save layout'}
+          {saving ? 'Saving…' : 'Save theme'}
         </Button>
       </header>
 
@@ -463,12 +580,61 @@ const Editor: React.FC = () => {
       <PanelGroup
         id="layout"
         panels={[
+          { id: 'screens', defaultSize: 190, minSize: 150, maxSize: 300 },
           { id: 'stage', flex: true },
           { id: 'inspector', defaultSize: 320, minSize: 260, maxSize: 560 }
         ]}
         initialSizes={initialSizes}
         onSizes={onSizes}
       >
+        {/*
+          The screens, as a rail. Each entry is one output — the same list the
+          Program panel and Settings › Outputs show — because every screen can
+          look different and this is where that is decided.
+        */}
+        {/*
+          The themes, as a rail. A church keeps a few looks side by side — a
+          plain one, a Christmas one, a stage one — and puts whichever it wants
+          on whichever screen. The rail used to list the screens, which meant a
+          look belonged to the screen it was made on and could not be reused.
+        */}
+        <aside className={s.screens} aria-label="Themes">
+          <div className={s.screensHeadRow}>
+            <span className={s.screensHead}>THEMES ({family.length})</span>
+            <button
+              type="button"
+              className={s.themeAdd}
+              title="Duplicate this theme as a new one"
+              onClick={() => void addTheme()}
+            >
+              +
+            </button>
+          </div>
+          {family.map((l) => {
+            const on = attachedTo(l.id)
+            return (
+              <button
+                key={l.id}
+                type="button"
+                className={l.id === themeId ? s.screenOn : s.screen}
+                aria-pressed={l.id === themeId}
+                title={
+                  on.length
+                    ? `${l.name} — on ${on.map((o) => o.name).join(', ')}`
+                    : `${l.name} — not attached to anything yet`
+                }
+                onClick={() => openTheme(l.id)}
+                onContextMenu={(e) => openAt(e, themeMenu(l))}
+              >
+                <span className={s.screenName}>{l.name}</span>
+                <span className={s.screenSub}>
+                  {on.length ? on.map((o) => o.name).join(', ') : 'Not in use'}
+                </span>
+              </button>
+            )
+          })}
+        </aside>
+
         <section className={s.stageWrap}>
           <div
             ref={stageRef}
@@ -535,6 +701,13 @@ const Editor: React.FC = () => {
         </section>
 
         <LayoutInspector
+          attachments={outputs.map((o) => ({
+            id: o.id,
+            name: o.name,
+            kind: o.windowed ? ('placeholder' as const) : ('display' as const),
+            on: (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === draft.id
+          }))}
+          onAttach={(outputId, on) => void attach(draft.id, outputId, on)}
           layout={layout}
           regionKind={region ? region.kind : regionKind}
           regionOptions={layout.regions.map((r) => ({
@@ -546,14 +719,9 @@ const Editor: React.FC = () => {
           onLayout={setLayout}
           onStyle={setStyle}
           onPreset={applyPreset}
-          themes={themes}
           media={media}
           importing={importing}
           onImportMedia={() => void importMedia()}
-          onSettingsPage={(page) => {
-            close()
-            setSettingsPage(page)
-          }}
           onPopoverChange={onPopoverChange}
         />
       </PanelGroup>

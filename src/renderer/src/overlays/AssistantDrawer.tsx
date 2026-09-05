@@ -8,7 +8,7 @@
  * the operator can see what the assistant actually did to their service.
  */
 import React, { useEffect, useRef, useState } from 'react'
-import { useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -35,7 +35,7 @@ export const AssistantDrawer: React.FC = () => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const sendAssistant = useStore((st) => st.sendAssistant)
-  const assistantGate = useEntitlement('assistant', 'credits')
+  const assistantGate = useAiEntitlement('assistant', 'credits')
   const clearAssistant = useStore((st) => st.clearAssistant)
   const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)

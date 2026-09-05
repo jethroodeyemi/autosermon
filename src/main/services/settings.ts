@@ -360,7 +360,13 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
   { path: ['display', 'web', 'port'], lo: 1024, hi: 65535 },
-  { path: ['display', 'timerFontSize'], lo: 8, hi: 800 },
+  // Was ['display','timerFontSize'], a path that has never existed: the bound
+  // silently applied to nothing, and a hand-edited file could put 1,000,000pt
+  // type on the congregation's screen.
+  { path: ['display', 'timer', 'fontSize'], lo: 8, hi: 800 },
+  { path: ['midi', 'channel'], lo: 1, hi: 16 },
+  { path: ['midi', 'note'], lo: 0, hi: 127 },
+  { path: ['midi', 'velocity'], lo: 0, hi: 127 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 }
 ]
@@ -377,9 +383,20 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
   { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
-  { path: ['display', 'ndi', 'resolution'], values: ['720p', '1080p', '4k'] },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
+  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },
   { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+]
+
+/**
+ * Numeric fields that may only hold one of a fixed set.
+ *
+ * Separate from RANGES because these are not intervals: 30fps and 60fps are
+ * both allowed and 45 is not, so clamping would happily keep a value no
+ * encoder will accept.
+ */
+const NUM_ENUMS: Array<{ path: string[]; values: readonly number[] }> = [
+  { path: ['transcription', 'sampleRate'], values: [16000, 44100, 48000] },
 ]
 
 const at = (obj: unknown, path: string[]): unknown =>
@@ -452,6 +469,30 @@ function sanitize(next: Settings): Settings {
     }
   }
 
+  /*
+   * A chunk window has to have room in it.
+   *
+   * With minChunkWords above maxChunkWords, chunkWords() returns nothing and
+   * paraphrase detection stops dead — while its switch still reads as on and
+   * nothing anywhere says why. The pair is ordered here rather than left to
+   * the operator to notice.
+   */
+  {
+    const min = at(out, ['bible', 'paraphrase', 'minChunkWords'])
+    const max = at(out, ['bible', 'paraphrase', 'maxChunkWords'])
+    if (typeof min === 'number' && typeof max === 'number' && max > 0 && min > max) {
+      setAt(out, ['bible', 'paraphrase', 'minChunkWords'], max)
+    }
+  }
+
+  for (const { path, values } of NUM_ENUMS) {
+    const current = at(out, path)
+    if (current === undefined) continue
+    if (typeof current !== 'number' || !values.includes(current)) {
+      setAt(out, path, at(base, path))
+    }
+  }
+
   return out as unknown as Settings
 }
 
@@ -468,7 +509,15 @@ async function replaceAll(next: unknown): Promise<Settings> {
   const deviceId = current.account.deviceId
   const merged = sanitize(deepMerge(defaultSettings(), next))
   merged.version = SETTINGS_VERSION
-  if (!merged.account.deviceId) merged.account.deviceId = deviceId
+  /*
+   * The device id names this machine, not the file.
+   *
+   * An imported settings file used to be able to carry one and take it over,
+   * which is how one computer could occupy another's seat against the device
+   * cap. This machine keeps its own; the file's is only used when there is
+   * nothing to keep, as on a first run.
+   */
+  merged.account.deviceId = deviceId || merged.account.deviceId
   current = syncHasKey(merged)
   scheduleSave()
   notify()

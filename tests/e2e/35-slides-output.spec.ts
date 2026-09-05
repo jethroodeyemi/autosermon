@@ -18,7 +18,9 @@
  * are awkward to drive: HTML5 drag reorder of slides and of layers.
  */
 import { expect, test, type Page } from '@playwright/test'
-import { existsSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { CANVAS, defaultTextStyle } from '../../src/shared/defaults'
 import type {
@@ -42,7 +44,11 @@ let out: Page
 /** Everything this spec writes to the library carries this prefix (rule 6). */
 const P = '35'
 
+/** This spec's own scratch directory, so nothing it reads is shared. */
+const SCRATCH = join(tmpdir(), 'autosermon-e2e-35')
+
 test.beforeAll(async () => {
+  mkdirSync(SCRATCH, { recursive: true })
   h = await launch()
   out = await openOutput()
 })
@@ -71,6 +77,7 @@ test.afterAll(async () => {
     }
   }
   await h?.close()
+  rmSync(SCRATCH, { recursive: true, force: true })
 })
 
 /* ------------------------------------------------------------- harness */
@@ -462,20 +469,32 @@ test.describe('nothing painted on the projector is clipped', () => {
 /* ==================================================== autofit modes */
 
 test.describe('the autofit modes the editor offers', () => {
-  /** The widest painted glyph run in the audience window. */
+  /**
+   * The width of the painted glyphs in the audience window.
+   *
+   * Measured off the leaf element that actually holds the text, not off the
+   * program container: the container is the full width of the window whatever
+   * size the text is, so measuring it would report 1920 for everything and
+   * compare nothing.
+   */
   const inkWidth = async (): Promise<number> =>
     out.evaluate(() => {
       const root = document.querySelector('[data-program-content]')
       if (!root) return 0
+      const leaf = Array.from(root.querySelectorAll<HTMLElement>('*')).find(
+        (el) => el.children.length === 0 && (el.textContent ?? '').trim().length > 0
+      )
+      if (!leaf) return 0
       const range = document.createRange()
-      const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
-      let width = 0
-      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
-        if (!n.nodeValue || !n.nodeValue.trim()) continue
-        range.selectNodeContents(n)
-        for (const r of Array.from(range.getClientRects())) width = Math.max(width, r.width)
+      range.selectNodeContents(leaf)
+      let left = Infinity
+      let right = -Infinity
+      for (const r of range.getClientRects()) {
+        if (!r.width && !r.height) continue
+        left = Math.min(left, r.left)
+        right = Math.max(right, r.right)
       }
-      return width
+      return right > left ? right - left : 0
     })
 
   test('"Scale to fit (both)" grows short text; "Shrink only" leaves it alone', async () => {
@@ -506,17 +525,28 @@ test.describe('the autofit modes the editor offers', () => {
       slide(`${P}-fx0`, [textLayer(`${P}-fx1`, long, { style: style({ autofit: 'off', fontSize: 80 }) })])
     ])
     await show(asSlide(item, 0), 'Fixed line 1')
-    // 80 canvas px, and the audience window paints the 1920-wide canvas 1:1.
-    const size = await out.evaluate(() => {
+    /*
+     * 80 canvas px, painted at whatever scale this screen needs.
+     *
+     * The canvas is 1920 wide and the window is whatever monitor it landed
+     * on, so the expected size is derived rather than assumed — this used to
+     * hard-code 80 and passed only while the output happened to open on a
+     * 1920-wide screen.
+     */
+    const { size, scale } = await out.evaluate(() => {
       // The leaf div is the one carrying the font size; its ancestors merely
       // contain the same text and inherit the app's 13px UI size.
       const divs = Array.from(document.querySelectorAll('[data-program-content] div'))
       const hit = divs.find(
         (el) => el.children.length === 0 && (el.textContent ?? '').startsWith('Fixed line 1')
       )
-      return hit ? parseFloat(getComputedStyle(hit).fontSize) : 0
+      return {
+        size: hit ? parseFloat(getComputedStyle(hit).fontSize) : 0,
+        scale: window.innerWidth / 1920
+      }
     })
-    expect(size).toBeCloseTo(80, 0)
+    expect(scale, 'the audience window has no width to scale by').toBeGreaterThan(0)
+    expect(size / scale, '"Off" changed the size the slide was authored at').toBeCloseTo(80, 0)
   })
 })
 
@@ -772,7 +802,7 @@ test.describe('the display layout drives the output', () => {
   })
 
   test('the scripture layout chosen in Settings is the one the projector uses', async () => {
-    // Settings > Display > "Scripture layout in use" picks between saved
+    // The browser display theme picks between saved
     // scripture layouts, and the LAN browser display honours it. The projector
     // has to agree, or the operator's choice only reaches half the audience.
     const alt: DisplayLayout = {
@@ -904,6 +934,17 @@ test.describe('item and theme documents round-trip', () => {
       [kind, id] as const
     )
 
+  /**
+   * The export path is a fixed name in a temp folder every spec shares, so the
+   * file can be rewritten between the export and the import. Copy it here and
+   * import the copy, so what comes back is what this test exported.
+   */
+  const privateCopy = (from: string, name: string): string => {
+    const to = join(SCRATCH, name)
+    copyFileSync(from, to)
+    return to
+  }
+
   test('an exported item comes back with every layer kind intact', async () => {
     const layers: Layer[] = [
       textLayer(`${P}-fl-text`, 'Round trip text', {
@@ -990,7 +1031,7 @@ test.describe('item and theme documents round-trip', () => {
     const result = await invoke<{ ok: boolean; created: { items: string[] }; error?: string }>(
       h.page,
       'doc:import',
-      [saved.path!]
+      [privateCopy(saved.path!, `${P}-round-trip.asitem`)]
     )
     expect(result.error ?? '').toBe('')
     expect(result.ok).toBe(true)
@@ -1060,7 +1101,7 @@ test.describe('item and theme documents round-trip', () => {
     const result = await invoke<{ ok: boolean; created: { themes: string[] }; error?: string }>(
       h.page,
       'doc:import',
-      [saved.path!]
+      [privateCopy(saved.path!, `${P}-round-trip.astheme`)]
     )
     expect(result.error ?? '').toBe('')
     expect(result.created.themes.length).toBe(1)

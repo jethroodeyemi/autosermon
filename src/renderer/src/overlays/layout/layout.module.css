@@ -17,12 +17,12 @@
 }
 
 .header {
-  height: 48px;
+  height: 40px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 16px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
 }
 .title {
@@ -186,10 +186,10 @@
   flex: 1;
   min-height: 0;
   border-left: 1px solid var(--border);
-  padding: 16px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 12px;
   overflow: auto;
 }
 
@@ -499,4 +499,94 @@
 
 .dangerText {
   color: var(--danger);
+}
+
+/* ------------------------------------------------------------- screens rail */
+
+.screens {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 10px;
+  /*
+   * Vertical only. `overflow-y: auto` alone computes the other axis to `auto`
+   * as well, so a theme attached to three screens put a horizontal scrollbar
+   * under the whole rail. The names truncate instead.
+   */
+  overflow: hidden auto;
+  background: var(--sunken);
+  border-right: 1px solid var(--border);
+}
+.screensHead {
+  padding: 0 6px 6px;
+  color: var(--fg-subtle);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+.screen,
+.screenOn {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.screen:hover {
+  background: var(--surface);
+  color: var(--fg);
+}
+.screenOn {
+  border-color: var(--border-strong);
+  background: var(--surface);
+  color: var(--fg);
+}
+.screenName,
+.screenSub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.screenName {
+  font-size: 13px;
+  font-weight: 500;
+}
+.screenSub {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.screensHeadRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 6px;
+}
+.screensHeadRow .screensHead {
+  flex: 1;
+  padding: 0;
+}
+.themeAdd {
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.themeAdd:hover {
+  color: var(--fg);
+  background: var(--surface);
 }

@@ -8,6 +8,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
+import type { LocalEngineInfo } from '@shared/ipc'
 import { useStore } from '@/store'
 import { effectivePlan } from '@shared/entitlements'
 import { Badge, Button, Card, Empty, Row, Spinner, useToast } from '@/components/ui'
@@ -215,16 +216,55 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   const [models, setModels] = useState<LocalModel[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
+  const [engine, setEngine] = useState<LocalEngineInfo | null>(null)
+  const [locating, setLocating] = useState(false)
+  const [gettingEngine, setGettingEngine] = useState(false)
+  const [canInstallEngine, setCanInstallEngine] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      setModels(await window.autosermon['transcribe:localModels']())
+      const [list, found, installable] = await Promise.all([
+        window.autosermon['transcribe:localModels'](),
+        window.autosermon['transcribe:localEngine'](),
+        window.autosermon['transcribe:engineInstallable']()
+      ])
+      setModels(list)
+      setEngine(found)
+      setCanInstallEngine(installable)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setModels([])
     }
   }, [])
+
+  /** Downloads a build for this platform, where the project publishes one. */
+  const getEngine = useCallback(async () => {
+    setGettingEngine(true)
+    try {
+      const res = await window.autosermon['transcribe:installLocalEngine']()
+      if (!res.ok) push('error', res.error ?? 'The speech engine could not be installed.')
+      setEngine(await window.autosermon['transcribe:localEngine']())
+    } catch (err) {
+      push('error', `Could not install the engine. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setGettingEngine(false)
+    }
+  }, [push])
+
+  const locate = useCallback(async () => {
+    setLocating(true)
+    try {
+      const found = await window.autosermon['transcribe:chooseLocalEngine']()
+      setEngine(found)
+      if (found.error && found.error !== 'Cancelled') push('error', found.error)
+      else if (found.path) push('success', 'Local transcription is ready.')
+    } catch (err) {
+      push('error', `Could not read that program. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setLocating(false)
+    }
+  }, [push])
 
   useEffect(() => {
     void load()
@@ -280,14 +320,89 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
     )
   }
 
+  /*
+   * The engine comes first, because without it no model can run.
+   *
+   * AutoSermon downloads the models and does not ship the whisper.cpp program
+   * that reads them. This page used to show only models, so an operator with
+   * Tiny installed saw "In use" and a green Selected — and then every attempt
+   * to start Local failed with "install it from Settings", pointing back at
+   * this page, which had no such control. Now the page says which half is
+   * missing and offers the one that can fix it.
+   */
+  const engineRow = (
+    <div className={c.listRow}>
+      <span className={c.listMain}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          Speech engine
+          {engine?.path ? (
+            <Badge title="Local transcription can run">Ready</Badge>
+          ) : (
+            <Badge color="var(--warn)" title="Local transcription cannot start without it">
+              Needed
+            </Badge>
+          )}
+        </span>
+        <span className={c.listSub}>
+          {engine?.path
+            ? engine.source === 'chosen'
+              ? engine.path
+              : engine.source === 'env'
+                ? `${engine.path} · from AUTOSERMON_WHISPER_BIN`
+                : engine.source === 'installed'
+                  ? `${engine.path} · downloaded from the whisper.cpp releases`
+                  : `${engine.path} · shipped with this build`
+            : engine?.missingChosen
+              ? 'The program you chose is no longer there. Locate it again, or clear it.'
+              : canInstallEngine
+                ? 'A whisper.cpp program runs the model. It is downloaded with your first model, or get it now.'
+                : 'A whisper.cpp program runs the model, and none is published for this computer. Install one yourself, then locate it.'}
+        </span>
+      </span>
+      <span style={{ display: 'flex', gap: 8 }}>
+        {!engine?.path && canInstallEngine && (
+          <Button
+            variant="primary"
+            disabled={gettingEngine}
+            onClick={() => void getEngine()}
+            title="Download a whisper.cpp build for this computer"
+          >
+            {gettingEngine ? <Spinner /> : null}
+            {gettingEngine ? 'Getting…' : 'Get engine'}
+          </Button>
+        )}
+        {engine?.source === 'chosen' && (
+          <Button
+            variant="ghost"
+            title="Forget this program and look next to the models again"
+            onClick={() => void window.autosermon['transcribe:clearLocalEngine']().then(setEngine)}
+          >
+            Clear
+          </Button>
+        )}
+        <Button
+          disabled={locating}
+          onClick={() => void locate()}
+          title="Choose a whisper.cpp program on this computer"
+        >
+          {locating ? <Spinner /> : null}
+          {engine?.path ? 'Change engine' : 'Locate engine'}
+        </Button>
+      </span>
+    </div>
+  )
+
   return (
     <>
+      {engineRow}
       {models.map((m) => (
         <div key={m.id} className={c.listRow}>
           <span className={c.listMain}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {m.name}
-              {m.id === current && m.installed ? <Badge title="Used for local transcription">In use</Badge> : null}
+              {m.id === current && m.installed && engine?.path ? (
+                <Badge title="Used for local transcription">In use</Badge>
+              ) : null}
             </span>
             <span className={c.listSub}>
               {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
@@ -314,7 +429,21 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
           )}
         </div>
       ))}
-      <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
+      {engine?.path ? (
+        <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
+      ) : (
+        <NoteRow tone="warn">
+          {canInstallEngine
+            ? 'A model on its own cannot transcribe. Installing a model gets the engine too — until then, starting Local falls back to Cloud.'
+            : /*
+               * Said plainly because it is true: the whisper.cpp project
+               * publishes no command-line build for macOS, only a library.
+               * Claiming otherwise would send an operator looking for a
+               * download that does not exist.
+               */
+              'A model on its own cannot transcribe, and whisper.cpp publishes no ready-made program for this computer. On a Mac, “brew install whisper-cpp” provides one; then use Locate engine. Until then, starting Local falls back to Cloud.'}
+        </NoteRow>
+      )}
     </>
   )
 }
@@ -424,16 +553,38 @@ const MicrophoneTab: React.FC = () => {
         audio: deviceId && deviceId !== 'default' ? { deviceId: { exact: deviceId } } : true
       })
       const ctx = new AudioContext()
+      /*
+       * Resume before reading anything.
+       *
+       * This context is constructed after an await, so Chromium no longer
+       * counts it as created during the click and starts it suspended. A
+       * suspended analyser hands back the neutral 128-fill forever, which is
+       * exactly what the meter was drawing: a flat bar, on a working
+       * microphone, with no error anywhere to explain it.
+       */
+      if (ctx.state === 'suspended') await ctx.resume()
       const source = ctx.createMediaStreamSource(stream)
       const analyser = ctx.createAnalyser()
       analyser.fftSize = 1024
       source.connect(analyser)
       const buffer = new Uint8Array(analyser.frequencyBinCount)
+      /*
+       * Fast attack, slow release — what every audio meter does.
+       *
+       * This used to render the instantaneous RMS of a single animation
+       * frame. Speech is mostly gaps, so the bar spent almost every frame at
+       * zero and the peaks between them lasted 16ms: an operator tapping the
+       * microphone saw a flat bar and concluded the test was broken. Holding
+       * the peak and letting it fall makes the same signal legible.
+       */
+      let peak = 0
       const tick = (): void => {
         analyser.getByteTimeDomainData(buffer)
         let sum = 0
         for (const v of buffer) sum += (v - 128) ** 2
-        setLevel(Math.min(1, Math.sqrt(sum / buffer.length) / 48))
+        const instant = Math.min(1, Math.sqrt(sum / buffer.length) / 32)
+        peak = instant > peak ? instant : peak * 0.94
+        setLevel(peak < 0.004 ? 0 : peak)
         if (testRef.current) testRef.current.raf = requestAnimationFrame(tick)
       }
       testRef.current = { stream, ctx, raf: requestAnimationFrame(tick) }

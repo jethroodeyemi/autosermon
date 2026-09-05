@@ -1,0 +1,67 @@
+/**
+ * The media pieces the dock and the media modal both need.
+ *
+ * They used to live only inside MediaModal, so the docked library would have
+ * been a second copy of the same thumbnail rules, the same slide factory and
+ * the same asset URL — and the two would have drifted the first time either
+ * changed. One definition, two surfaces.
+ */
+import { makeId } from '@shared/defaults'
+import type { Background, Id, MediaAsset, Slide } from '@shared/types'
+
+export type MediaKind = 'image' | 'video'
+
+export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
+export const VIDEO_EXT = ['mp4', 'mov', 'webm', 'mkv', 'm4v', 'avi']
+
+/** Drag payload for media inside the app. See SlideGrid for the convention. */
+export const MEDIA_DRAG = 'application/x-autosermon-media'
+
+/** Media files are served to the renderer over the asset:// protocol. */
+export const assetUrl = (a: MediaAsset): string => `asset://media/${encodeURIComponent(a.file)}`
+
+/** A whole slide whose background is this asset. */
+export const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefined, url: string | undefined): Slide => ({
+  id: makeId(),
+  kind,
+  title: name,
+  background: {
+    type: kind,
+    value: url ?? '',
+    assetId,
+    fit: 'cover',
+    loop: true,
+    autoplay: true,
+    muted: true
+  },
+  layers: [],
+  transition: { kind: 'fade', duration: 220 }
+})
+
+/** The slide an asset becomes when it is dropped onto a deck. */
+export const slideForAsset = (asset: MediaAsset): Slide =>
+  mediaSlide(asset.kind === 'video' ? 'video' : 'image', asset.name, asset.id, assetUrl(asset))
+
+const UNITS = ['B', 'KB', 'MB', 'GB']
+
+/** Human file size, matching what the media modal has always shown. */
+export const bytes = (n: number): string => {
+  let value = n
+  let unit = 0
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${UNITS[unit]}`
+}
+
+/** The program media layer this asset becomes when it is sent to the output. */
+export const backgroundForAsset = (asset: MediaAsset): Background => ({
+  type: asset.kind === 'video' ? 'video' : 'image',
+  value: assetUrl(asset),
+  assetId: asset.id,
+  fit: 'cover',
+  loop: true,
+  autoplay: true,
+  muted: true
+})

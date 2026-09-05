@@ -61,12 +61,12 @@
 /* -------------------------------------------------------- header */
 
 .header {
-  height: 48px;
+  height: 40px;
   flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 16px;
+  padding: 0 12px;
   border-bottom: 1px solid var(--border);
 }
 .title {
@@ -85,10 +85,10 @@
   flex: 1;
   overflow: auto;
   min-height: 0;
-  padding: 16px;
+  padding: 12px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 
 .intro {
@@ -135,13 +135,13 @@
 
 .bubble {
   max-width: 85%;
-  padding: 8px 12px;
+  padding: 7px 10px;
   border-radius: var(--r-xl);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--fg);
-  font-size: 13px;
-  line-height: 1.5;
+  font-size: 12px;
+  line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-wrap: pretty;
@@ -215,7 +215,7 @@
   align-items: flex-end;
   gap: 8px;
   margin: 0;
-  padding: 12px 16px;
+  padding: 10px 12px;
   border-top: 1px solid var(--border);
 }
 .input {

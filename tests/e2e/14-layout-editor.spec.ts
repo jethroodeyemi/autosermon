@@ -1,5 +1,5 @@
 /**
- * Display layout editor.
+ * Output theme editor.
  *
  * This is what the congregation actually sees, so the assertions are about
  * the saved layout document rather than the controls looking right: a font
@@ -26,7 +26,7 @@ async function openLayout(): Promise<void> {
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
   await h.page.waitForTimeout(150)
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
-  await h.page.waitForSelector('text=Display layout', { timeout: 10_000 })
+  await h.page.waitForSelector('text=Output theme', { timeout: 10_000 })
 }
 
 async function closeLayout(): Promise<void> {
@@ -48,7 +48,7 @@ test.beforeEach(async () => {
 
 test.describe('opening', () => {
   test('opens with the scripture regions and the full inspector', async () => {
-    await expect(h.page.getByText('Display layout').first()).toBeVisible()
+    await expect(h.page.getByText('Output theme').first()).toBeVisible()
     await expect(seg('Scripture').first()).toBeVisible()
     await expect(seg('AI notes').first()).toBeVisible()
 
@@ -56,16 +56,20 @@ test.describe('opening', () => {
     await expect(seg('Scripture text')).toBeVisible()
     await expect(seg('Reference')).toBeVisible()
     // Headings are upper-cased by CSS, so match case-insensitively.
-    for (const label of ['Theme', 'Layout preset', 'Font', 'Alignment', 'Appearance', 'Options', 'Effects']) {
+    // "Background", not "Theme": the theme is the whole thing being edited,
+    // and this control only borrows a background from the slide-theme library.
+    for (const label of ['Background', 'Layout preset', 'Font', 'Alignment', 'Appearance', 'Options', 'Effects']) {
       await expect(h.page.getByText(new RegExp(`^${label}$`, 'i')).first()).toBeVisible()
     }
   })
 
   test('previews real scripture rather than placeholder text', async () => {
     // A layout previewed against lorem ipsum would not show how a real verse
-    // wraps, which is the whole point of the editor.
-    await expect(h.page.getByText(/For God so loved the world/)).toBeVisible()
-    await expect(h.page.getByText(/John 3:16/)).toBeVisible()
+    // wraps, which is the whole point of the editor. Scoped to the editor:
+    // the app opens on the Bible tab, so the same verse is on the page behind.
+    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+    await expect(editor.getByText(/For God so loved the world/).first()).toBeVisible()
+    await expect(editor.getByText(/John 3:16/).first()).toBeVisible()
   })
 })
 
@@ -212,7 +216,7 @@ test.describe('saving', () => {
     // Make a change the saved document will carry.
     await seg('Lower third').click()
     await h.page.waitForTimeout(300)
-    await h.page.locator('button[title="Save layout"]').click()
+    await h.page.locator('button[title="Save theme"]').click()
 
     await expect
       .poll(async () => JSON.stringify(await layouts()) !== JSON.stringify(before), { timeout: 8000 })

@@ -13,21 +13,6 @@ import { Button, Card, Row, useToast } from '@/components/ui'
 import { NoteRow, PageBusy, PageHead, Stack, StatusRow, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-/**
- * ProPresenter's watch folder is a per-machine path and the settings contract
- * has no field for it, so it lives in this computer's local storage and the UI
- * says so.
- */
-const FOLDER_KEY = 'autosermon.integrations.proPresenterFolder'
-
-const readFolder = (): string => {
-  try {
-    return window.localStorage.getItem(FOLDER_KEY) ?? ''
-  } catch {
-    return ''
-  }
-}
-
 export const IntegrationsPage: React.FC = () => {
   const proGate = useEntitlement('proPresenter')
   const settings = useSettings()
@@ -36,25 +21,25 @@ export const IntegrationsPage: React.FC = () => {
   const refreshServer = useStore((s) => s.refreshServer)
   const setSettingsPage = useStore((s) => s.setSettingsPage)
   const { push } = useToast()
-  const [folder, setFolder] = useState('')
   const [busy, setBusy] = useState(false)
-
-  useEffect(() => setFolder(readFolder()), [])
 
   if (!settings) return <PageBusy />
   const integrations = settings.integrations
+  /*
+   * In settings, not in this computer's local storage.
+   *
+   * The main process is what writes the files ProPresenter watches, and it
+   * cannot read the renderer's storage — so the folder was chosen, shown back,
+   * and never reached the code that needed it. Nothing was ever written.
+   */
+  const folder = integrations.proPresenterFolder
 
   const chooseFolder = async (): Promise<void> => {
     setBusy(true)
     try {
       const res = await window.autosermon['doc:openDialog']([], false)
       if (!res.canceled && res.paths[0]) {
-        setFolder(res.paths[0])
-        try {
-          window.localStorage.setItem(FOLDER_KEY, res.paths[0])
-        } catch {
-          push('warn', 'The folder could not be remembered on this computer.')
-        }
+        await patchSettings({ integrations: { proPresenterFolder: res.paths[0] } })
       }
     } catch (err) {
       push('error', `Could not open the folder picker. ${err instanceof Error ? err.message : String(err)}`)
@@ -66,8 +51,14 @@ export const IntegrationsPage: React.FC = () => {
   const startServer = async (): Promise<void> => {
     setBusy(true)
     try {
-      await window.autosermon['server:start']()
+      const started = await window.autosermon['server:start']()
       await refreshServer()
+      // The main handler returns the real state rather than throwing, so a
+      // refused port arrives here as `running: false`.
+      if (!started.running) {
+        push('error', 'The local server could not start. Check the port in Settings → Network.')
+        return
+      }
       push('success', 'Local server started.')
     } catch (err) {
       push('error', `Could not start the server. ${err instanceof Error ? err.message : String(err)}`)
@@ -119,8 +110,8 @@ export const IntegrationsPage: React.FC = () => {
                 label="Output folder"
                 desc={
                   folder
-                    ? 'ProPresenter watches this folder for the text files AutoSermon writes. Saved on this computer.'
-                    : 'Choose the folder ProPresenter watches. Saved on this computer.'
+                    ? 'ProPresenter watches this folder for the text files AutoSermon writes.'
+                    : 'Choose the folder ProPresenter watches.'
                 }
               >
                 <span className={c.controls}>

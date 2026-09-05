@@ -194,7 +194,6 @@ test.describe('what Free is, feature by feature', () => {
       'followAlong',
       'smartRecorder',
       'proPresenter',
-      'ndi',
       'webOutput',
       'assistant',
       'scheduleImporter',
@@ -662,10 +661,10 @@ test.describe('the UI blocks what Free cannot start', () => {
     await page.locator('button[title="Load a saved schedule"]').first().click()
     await page.waitForTimeout(300)
     // The importer lives in the "Load schedule" submenu, which opens on hover.
-    await page.locator('[role="menuitem"]').filter({ hasText: 'Load schedule' }).first().hover()
+    await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'Load schedule' }).first().hover()
     await page.waitForTimeout(300)
 
-    const item = page.locator('[role="menuitem"]').filter({ hasText: 'From image (AI)' }).first()
+    const item = page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'From image (AI)' }).first()
     // Named in the menu rather than left to fail on click: an operator should
     // know what it costs before they pick a file.
     await expect(item).toContainText('Standard')
@@ -684,7 +683,7 @@ test.describe('the UI blocks what Free cannot start', () => {
     await page.locator('button[title="Choose output display"]').first().click()
     await page.waitForTimeout(300)
 
-    await page.locator('[role="menuitem"]').filter({ hasText: /^Web display/ }).first().click()
+    await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Web display/ }).first().click()
     await page.waitForTimeout(900)
 
     const s = await settings()

@@ -35,7 +35,6 @@ export type FeatureId =
   | 'followAlong'
   | 'smartRecorder'
   | 'proPresenter'
-  | 'ndi'
   | 'webOutput'
   | 'assistant'
   | 'scheduleImporter'
@@ -76,7 +75,6 @@ const STANDARD_FEATURES: readonly FeatureId[] = [
   'followAlong',
   'smartRecorder',
   'proPresenter',
-  'ndi',
   'webOutput',
   'assistant',
   'scheduleImporter'
@@ -144,17 +142,16 @@ export const FEATURE_LABELS: Record<FeatureId, string> = {
   smartBibleSearch: 'Smart Bible search',
   paraphraseFull: 'Full paraphrase detection',
   aiSlideBuilder: 'AI slide builder',
-  aiImagesHd: 'HD slide images',
+  aiImagesHd: '4K slide image export',
   keyPointExtraction: 'Key point & quote extraction',
   followAlong: 'Audience follow-along',
   smartRecorder: 'Smart recorder & live forms',
   proPresenter: 'ProPresenter output',
-  ndi: 'NDI output',
   webOutput: 'Web output',
   assistant: 'Global AI assistant',
   scheduleImporter: 'Schedule importer',
   recapSlides: 'Sermon recap slides',
-  advancedExport: 'Advanced summary and export'
+  advancedExport: 'Service summary export'
 }
 
 /** Yearly billing is 10% off the monthly rate, matching the pricing page. */

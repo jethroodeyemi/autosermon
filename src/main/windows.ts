@@ -47,8 +47,17 @@ const MIME: Record<string, string> = {
 type DisplaysListener = (displays: DisplayInfo[]) => void
 
 let mainWindow: BrowserWindow | null = null
-let projectionWindow: BrowserWindow | null = null
-let projectionDisplayId: number | null = null
+/**
+ * Every open output window, keyed by its Output id.
+ *
+ * A church may drive a main projector, a stage display and a foyer screen at
+ * once, so this is a map rather than the single window it used to be. The
+ * window carries its own id in the page's query string, which is how the
+ * renderer knows which output it is painting.
+ */
+const projectionWindows = new Map<string, BrowserWindow>()
+/** Which display each output was opened on; null means a movable window. */
+const outputDisplays = new Map<string, number | null>()
 let displaysWired = false
 const displayListeners = new Set<DisplaysListener>()
 
@@ -60,11 +69,14 @@ function preloadPath(): string {
   return existsSync(esm) ? esm : join(HERE, '../preload/index.js')
 }
 
-function loadPage(win: BrowserWindow, page: 'index' | 'projection'): void {
+function loadPage(win: BrowserWindow, page: 'index' | 'projection', outputId?: string): void {
   const devServer = process.env.ELECTRON_RENDERER_URL
+  // The output id rides in the query string so a projection window can tell
+  // which of several surfaces it is, before any IPC has happened.
+  const query = outputId ? `?output=${encodeURIComponent(outputId)}` : ''
   const promise = devServer
-    ? win.loadURL(page === 'index' ? devServer : `${devServer.replace(/\/$/, '')}/projection.html`)
-    : win.loadFile(join(HERE, `../renderer/${page}.html`))
+    ? win.loadURL(page === 'index' ? devServer : `${devServer.replace(/\/$/, '')}/projection.html${query}`)
+    : win.loadFile(join(HERE, `../renderer/${page}.html`), outputId ? { search: query.slice(1) } : undefined)
   promise.catch((err) => log.error(`windows: failed to load ${page}`, err))
 }
 
@@ -145,30 +157,60 @@ export function getMainWindow(): BrowserWindow | null {
 
 /* ------------------------------------------------------ projection window */
 
-export function createProjectionWindow(displayId: number): BrowserWindow {
-  const display = screen.getAllDisplays().find((d) => d.id === displayId) ?? screen.getPrimaryDisplay()
-  if (display.id !== displayId) {
+export function createProjectionWindow(
+  outputId: string,
+  displayId: number | null,
+  windowed = false
+): BrowserWindow {
+  /*
+   * `windowed` opens a framed window the operator can drag — a rehearsal on
+   * one screen, or a second monitor they have not set up yet. Otherwise the
+   * output takes a whole display: the one it names, or the primary when it
+   * names none.
+   */
+  const display =
+    displayId === null
+      ? screen.getPrimaryDisplay()
+      : (screen.getAllDisplays().find((d) => d.id === displayId) ?? screen.getPrimaryDisplay())
+  if (displayId !== null && display.id !== displayId) {
     log.warn(`windows: display ${displayId} is gone; using the primary display instead`)
   }
 
-  closeProjectionWindow()
+  closeProjectionWindow(outputId)
 
   const isMac = process.platform === 'darwin'
   const { x, y, width, height } = display.bounds
+  // A windowed output is inset and small enough to move; a display-bound one
+  // takes the whole screen.
+  /*
+   * Cascade windowed outputs so each is visibly its own.
+   *
+   * Every one used to open at the same inset from the primary display, so a
+   * second and third landed exactly on top of the first: the operator saw one
+   * window and concluded the others had failed to open. The step wraps before
+   * it can walk a window off the screen.
+   */
+  const step = 36
+  const offset = (projectionWindows.size % 6) * step
+  const bounds = windowed
+    ? {
+        x: x + 80 + offset,
+        y: y + 80 + offset,
+        width: Math.min(1280, width - 160 - offset),
+        height: Math.min(720, height - 160 - offset)
+      }
+    : { x, y, width, height }
   const win = new BrowserWindow({
-    x,
-    y,
-    width,
-    height,
-    frame: false,
+    ...bounds,
+    frame: windowed,
     show: false,
     title: 'AutoSermon Output',
     backgroundColor: '#000000',
-    skipTaskbar: true,
-    resizable: false,
-    movable: false,
-    minimizable: false,
-    maximizable: false,
+    skipTaskbar: !windowed,
+    resizable: windowed,
+    movable: windowed,
+    minimizable: windowed,
+    maximizable: windowed,
     fullscreenable: true,
     hasShadow: false,
     roundedCorners: false,
@@ -183,50 +225,74 @@ export function createProjectionWindow(displayId: number): BrowserWindow {
     }
   })
 
-  // 'screen-saver' keeps the output above full-screen apps and other overlays.
-  win.setAlwaysOnTop(true, 'screen-saver')
-  win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  // 'screen-saver' keeps a projector above full-screen apps and other
+  // overlays. A windowed output is the operator's to arrange, so it is left
+  // alone — pinning it above everything would make their own machine unusable.
+  if (!windowed) {
+    win.setAlwaysOnTop(true, 'screen-saver')
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+  }
   win.setMenuBarVisibility(false)
 
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
-    win.setBounds(display.bounds)
-    // Native full screen on macOS moves the window into its own Space, which
-    // breaks always-on-top; the simple variant stays put.
-    if (isMac) win.setSimpleFullScreen(true)
-    else win.setFullScreen(true)
+    if (!windowed) {
+      win.setBounds(display.bounds)
+      // Native full screen on macOS moves the window into its own Space, which
+      // breaks always-on-top; the simple variant stays put.
+      if (isMac) win.setSimpleFullScreen(true)
+      else win.setFullScreen(true)
+    }
     win.showInactive()
   })
   win.on('closed', () => {
-    if (projectionWindow === win) {
-      projectionWindow = null
-      projectionDisplayId = null
+    if (projectionWindows.get(outputId) === win) {
+      projectionWindows.delete(outputId)
+      outputDisplays.delete(outputId)
     }
   })
 
   hardenNavigation(win)
-  loadPage(win, 'projection')
+  loadPage(win, 'projection', outputId)
 
-  projectionWindow = win
-  projectionDisplayId = display.id
+  projectionWindows.set(outputId, win)
+  outputDisplays.set(outputId, displayId)
   return win
 }
 
-export function getProjectionWindow(): BrowserWindow | null {
-  return projectionWindow && !projectionWindow.isDestroyed() ? projectionWindow : null
+export function getProjectionWindow(outputId?: string): BrowserWindow | null {
+  // Without an id, answer with any live output — the LAN pages and the
+  // snapshot capture only need "a screen the audience is looking at".
+  const win = outputId ? projectionWindows.get(outputId) : [...projectionWindows.values()][0]
+  return win && !win.isDestroyed() ? win : null
 }
 
-export function closeProjectionWindow(): void {
-  const win = projectionWindow
-  projectionWindow = null
-  projectionDisplayId = null
-  if (!win || win.isDestroyed()) return
-  try {
-    win.setAlwaysOnTop(false)
-    if (process.platform === 'darwin' && win.isSimpleFullScreen()) win.setSimpleFullScreen(false)
-    win.destroy()
-  } catch (err) {
-    log.warn('windows: projection window did not close cleanly', err)
+/** Every live output window, for broadcasting state to all of them. */
+export function projectionWindowList(): BrowserWindow[] {
+  return [...projectionWindows.values()].filter((w) => !w.isDestroyed())
+}
+
+export function projectionOutputIds(): string[] {
+  return [...projectionWindows.keys()]
+}
+
+/** Closes one output, or every one of them when given no id. */
+export function closeProjectionWindow(outputId?: string): void {
+  const entries = outputId
+    ? ([[outputId, projectionWindows.get(outputId)]] as Array<[string, BrowserWindow | undefined]>)
+    : [...projectionWindows.entries()]
+
+  for (const [id, win] of entries) {
+    projectionWindows.delete(id)
+    outputDisplays.delete(id)
+    if (!win || win.isDestroyed()) continue
+    try {
+      win.setAlwaysOnTop(false)
+      if (process.platform === 'darwin' && win.isSimpleFullScreen()) win.setSimpleFullScreen(false)
+      win.destroy()
+    } catch (err) {
+      log.warn(`windows: output ${id} did not close cleanly`, err)
+    }
   }
 }
 
@@ -423,15 +489,31 @@ export function initWindows(deps: WindowsDeps): void {
   const notify = (): void => {
     const displays = listDisplays()
 
-    // Keep the audience window honest when monitors come and go.
-    if (projectionDisplayId !== null) {
-      const target = displays.find((d) => d.id === projectionDisplayId)
+    /*
+     * Keep every output honest when monitors come and go.
+     *
+     * A window whose display has been unplugged is closed rather than left
+     * stranded on a screen nobody can see; the rest follow their own display's
+     * new bounds. Windowed outputs have no display of their own and are the
+     * operator's to place, so they are left alone.
+     */
+    for (const [outputId, win] of projectionWindows) {
+      if (win.isDestroyed()) {
+        projectionWindows.delete(outputId)
+        continue
+      }
+      const bounds = win.getBounds()
+      const onDisplay = displays.find(
+        (d) => bounds.x >= d.bounds.x && bounds.x < d.bounds.x + d.bounds.width
+      )
+      const owned = outputDisplays.get(outputId)
+      if (owned === undefined || owned === null) continue
+      const target = displays.find((d) => d.id === owned)
       if (!target) {
-        log.warn('windows: output display disappeared; closing the projection window')
-        closeProjectionWindow()
-      } else {
-        const win = getProjectionWindow()
-        if (win) win.setBounds(target.bounds)
+        log.warn(`windows: display for output ${outputId} disappeared; closing it`)
+        closeProjectionWindow(outputId)
+      } else if (!onDisplay || onDisplay.id !== target.id) {
+        win.setBounds(target.bounds)
       }
     }
 

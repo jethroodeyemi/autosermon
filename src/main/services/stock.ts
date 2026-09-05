@@ -1,0 +1,313 @@
+/**
+ * Stock media, so a church has something to use on its first Sunday.
+ *
+ * The source is Wikimedia Commons, and it is the only one that fits: it needs
+ * no API key, which matters because AutoSermon is a distributed desktop binary
+ * and any key shipped inside it is public the moment it ships. Openverse was
+ * the obvious alternative and is unusable — it has no video at all (its
+ * /v1/video/ endpoint is a 404), its anonymous ceiling is 200 requests a day,
+ * and its search backend was returning 504s for forty minutes straight while
+ * this was being written. Pexels, Pixabay and Unsplash are all key-gated.
+ *
+ * Everything runs here rather than in the renderer for two reasons: the
+ * renderer's CSP allows no outbound https at all, and thumbnails have to reach
+ * it as data URIs for the same reason.
+ *
+ * Honest about what this is: Commons is an encyclopedia's media library. Its
+ * stills are excellent and its motion catalogue is documentary and amateur
+ * footage rather than worship loops — see the note the dock shows.
+ */
+import { Buffer } from 'node:buffer'
+import { rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ServiceContext, ServiceModule } from '../context'
+import type { StockKind, StockResult } from '../../shared/ipc'
+import { log } from '../log'
+
+const API = 'https://commons.wikimedia.org/w/api.php'
+
+/**
+ * Wikimedia asks every client to identify itself, and answers anonymous
+ * traffic more generously when it does.
+ */
+const AGENT = 'AutoSermon/1.0 (church presentation software; https://autosermon.app)'
+
+/** Nothing here should ever hold up a Sunday morning. */
+const TIMEOUT_MS = 12_000
+
+/** Thumbnails are shown in a small grid; this is plenty and keeps them light. */
+const THUMB_WIDTH = 320
+
+/** A clip longer than this is a documentary, not a background. */
+const MAX_VIDEO_SECONDS = 300
+
+interface ImageInfo {
+  url?: string
+  thumburl?: string
+  descriptionurl?: string
+  size?: number
+  width?: number
+  height?: number
+  mime?: string
+  duration?: number
+  user?: string
+  extmetadata?: Record<string, { value?: unknown } | undefined>
+}
+
+/** extmetadata values arrive as HTML fragments written by other people. */
+const plain = (raw: unknown): string =>
+  typeof raw === 'string'
+    ? raw
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&quot;/g, '"')
+        .replace(/&#0?39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+    : ''
+
+const meta = (info: ImageInfo, key: string): string => plain(info.extmetadata?.[key]?.value)
+
+async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
+  const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
+  if (!res.ok) throw new Error(`Wikimedia Commons answered ${res.status}.`)
+  return res.json()
+}
+
+/**
+ * Fetches a thumbnail as a data URI.
+ *
+ * The renderer's CSP has no `https:` in img-src, so a remote URL would paint
+ * nothing — and loosening the CSP to let the renderer reach the open internet
+ * is not a trade worth making for a picture grid.
+ */
+async function thumbnail(url: string | undefined, signal: AbortSignal): Promise<string | undefined> {
+  if (!url) return undefined
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': AGENT }, signal })
+    if (!res.ok) return undefined
+    const type = res.headers.get('content-type') ?? 'image/jpeg'
+    const bytes = Buffer.from(await res.arrayBuffer())
+    // A thumbnail bigger than this is not a thumbnail.
+    if (bytes.length > 600_000) return undefined
+    return `data:${type};base64,${bytes.toString('base64')}`
+  } catch {
+    return undefined
+  }
+}
+
+const titleOf = (page: { title?: string }, info: ImageInfo): string => {
+  const name = meta(info, 'ObjectName')
+  if (name) return name
+  return (page.title ?? '').replace(/^File:/, '').replace(/\.[a-z0-9]+$/i, '').replace(/_/g, ' ')
+}
+
+/**
+ * One search against Commons.
+ *
+ * `filetype:` is what separates stills from motion, and the File namespace
+ * keeps articles out of the results.
+ */
+async function search(kind: StockKind, query: string, signal: AbortSignal): Promise<StockResult[]> {
+  const terms = query.trim()
+  if (!terms) return []
+  const params = new URLSearchParams({
+    action: 'query',
+    format: 'json',
+    origin: '*',
+    generator: 'search',
+    gsrsearch: `filetype:${kind === 'video' ? 'video' : 'bitmap'} ${terms}`,
+    gsrnamespace: '6',
+    gsrlimit: '40',
+    prop: 'imageinfo',
+    iiprop: 'url|size|mime|extmetadata|user',
+    iiurlwidth: String(THUMB_WIDTH)
+  })
+
+  const body = (await getJson(`${API}?${params.toString()}`, signal)) as {
+    query?: { pages?: Record<string, { title?: string; imageinfo?: ImageInfo[] }> }
+  }
+  const pages = Object.values(body.query?.pages ?? {})
+
+  const out: StockResult[] = []
+  for (const page of pages) {
+    const info = page.imageinfo?.[0]
+    if (!info?.url || !page.title) continue
+    if (kind === 'video') {
+      // A five-minute documentary is not a background.
+      if (typeof info.duration === 'number' && info.duration > MAX_VIDEO_SECONDS) continue
+    }
+    out.push({
+      id: page.title,
+      title: titleOf(page, info),
+      kind,
+      width: info.width,
+      height: info.height,
+      bytes: info.size,
+      duration: typeof info.duration === 'number' ? info.duration : undefined,
+      author: meta(info, 'Artist') || info.user || '',
+      licence: meta(info, 'LicenseShortName') || meta(info, 'UsageTerms'),
+      pageUrl: info.descriptionurl ?? '',
+      thumb: undefined
+    })
+  }
+
+  /*
+   * Thumbnails after the list, and in parallel: the grid is useless without
+   * them, but one slow image must not hold up the other thirty-nine.
+   */
+  const thumbs = await Promise.all(
+    pages.map((p) => thumbnail(p.imageinfo?.[0]?.thumburl, signal).catch(() => undefined))
+  )
+  pages.forEach((page, i) => {
+    const hit = out.find((r) => r.id === page.title)
+    if (hit) hit.thumb = thumbs[i]
+  })
+
+  return out.filter((r) => r.thumb)
+}
+
+/**
+ * The URL to actually download for one result.
+ *
+ * Video originals on Commons run to a gigabyte, so a transcode is used
+ * instead — a 308MB original has a 41MB 1080p derivative of the same clip.
+ * Stills are small enough to take as they are.
+ */
+async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ url: string; name: string }> {
+  const base = result.id.replace(/^File:/, '')
+  if (result.kind !== 'video') {
+    const params = new URLSearchParams({
+      action: 'query',
+      format: 'json',
+      origin: '*',
+      titles: result.id,
+      prop: 'imageinfo',
+      iiprop: 'url|mime'
+    })
+    const body = (await getJson(`${API}?${params.toString()}`, signal)) as {
+      query?: { pages?: Record<string, { imageinfo?: ImageInfo[] }> }
+    }
+    const info = Object.values(body.query?.pages ?? {})[0]?.imageinfo?.[0]
+    if (!info?.url) throw new Error('That file is no longer on Commons.')
+    return { url: info.url, name: base }
+  }
+
+  const params = new URLSearchParams({
+    action: 'query',
+    format: 'json',
+    origin: '*',
+    titles: result.id,
+    prop: 'videoinfo',
+    viprop: 'derivatives|url'
+  })
+  const body = (await getJson(`${API}?${params.toString()}`, signal)) as {
+    query?: {
+      pages?: Record<
+        string,
+        { videoinfo?: Array<{ url?: string; derivatives?: Array<{ src?: string; width?: number; type?: string }> }> }
+      >
+    }
+  }
+  const video = Object.values(body.query?.pages ?? {})[0]?.videoinfo?.[0]
+  const derivatives = (video?.derivatives ?? []).filter((d) => d.src)
+  // The largest derivative at or under 1080p: big enough to project, small
+  // enough to keep. Falling back to the original is a last resort.
+  const best = derivatives
+    .filter((d) => (d.width ?? 0) <= 1920)
+    .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
+  const url = best?.src ?? video?.url
+  if (!url) throw new Error('That clip has no downloadable version.')
+  const ext = url.split('.').pop()?.split('?')[0] ?? 'webm'
+  return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${ext}` }
+}
+
+const mod: ServiceModule = {
+  name: 'stock',
+
+  async register(context: ServiceContext) {
+    context.handle('stock:search', async (kind: StockKind, query: string): Promise<StockResult[]> => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+      try {
+        return await search(kind, query, controller.signal)
+      } catch (err) {
+        // Offline on a Sunday is normal, not exceptional: an empty shelf and a
+        // clear message beat a stack trace.
+        log.info(`stock: search failed — ${err instanceof Error ? err.message : String(err)}`)
+        throw new Error(
+          err instanceof Error && err.name === 'AbortError'
+            ? 'Wikimedia Commons did not answer in time.'
+            : 'Could not reach Wikimedia Commons. Check the connection.'
+        )
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+
+    /**
+     * Saves one result into the church's own media library.
+     *
+     * The bytes are downloaded here and handed to the media service, which
+     * copies, hashes and dedupes them exactly as it does for a local file, so
+     * a stock image behaves like anything else the moment it lands.
+     */
+    context.handle('stock:save', async (result: StockResult, folderId: string | null) => {
+      const controller = new AbortController()
+      const timer = setTimeout(() => controller.abort(), 120_000)
+      try {
+        const { url, name } = await downloadUrl(result, controller.signal)
+        const res = await fetch(url, { headers: { 'user-agent': AGENT }, signal: controller.signal })
+        if (!res.ok) throw new Error(`Commons answered ${res.status} for that file.`)
+        const bytes = Buffer.from(await res.arrayBuffer())
+
+        const media = context.services.media
+        if (!media) throw new Error('The media library is not ready.')
+
+        /*
+         * Through a temp file and the ordinary importer, so a stock download
+         * is hashed, deduped and thumbnailed exactly like a file the operator
+         * picked themselves — and behaves like one from the moment it lands.
+         */
+        const staging = join(tmpdir(), `autosermon-stock-${Date.now()}-${name}`)
+        let asset
+        try {
+          await writeFile(staging, bytes)
+          const [imported] = await media.importPaths([staging])
+          if (!imported) throw new Error('That file is not one the media library accepts.')
+          asset = imported
+        } finally {
+          await rm(staging, { force: true }).catch(() => undefined)
+        }
+
+        /*
+         * The credit travels with the file.
+         *
+         * Most Commons licences require attribution, and an operator who
+         * saved a picture six months ago cannot be expected to remember where
+         * it came from — so it is stored on the asset rather than shown once
+         * and lost.
+         */
+        const credit = [result.author, result.licence, 'via Wikimedia Commons']
+          .map((p) => p.trim())
+          .filter(Boolean)
+          .join(' · ')
+        media.update(asset.id, { name: result.title || asset.name, credit, folderId })
+        await media.flush()
+        context.emit({ type: 'library:changed' })
+        return { ok: true as const, id: asset.id }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        return { ok: false as const, error: message }
+      } finally {
+        clearTimeout(timer)
+      }
+    })
+  }
+}
+
+export default mod

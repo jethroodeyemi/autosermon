@@ -19,6 +19,7 @@ import {
   type CaptureNotice,
   type MediaDeviceOption
 } from './useMediaCapture'
+import { useCaptures } from './CaptureProvider'
 import css from './recorder.module.css'
 
 const METER_BARS = 18
@@ -172,9 +173,7 @@ export const RecorderScreen: React.FC = () => {
   const audioId = rec?.audioId ?? 'default'
   const audioEnabled = rec?.audioOnlyEnabled ?? false
   const videoBitrate = rec?.videoBitrate ?? 6_000_000
-  const ndiOn = settings?.display.ndi.enabled ?? false
 
-  const [cameraOn, setCameraOn] = useState(true)
   const [helpFor, setHelpFor] = useState<null | { kind: 'camera' | 'microphone'; error: CaptureError | null }>(null)
   const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
 
@@ -182,23 +181,11 @@ export const RecorderScreen: React.FC = () => {
 
   const notice = useCallback<CaptureNotice>((level, message) => push(level, message), [push])
 
-  const video = useMediaCapture({
-    kind: 'video',
-    active: cameraOn,
-    videoDeviceId: cameraId,
-    audioDeviceId: videoAudioId,
-    videoBitrate,
-    desired: recorder.video.state,
-    onNotice: notice
-  })
-
-  const audio = useMediaCapture({
-    kind: 'audio',
-    active: audioEnabled,
-    audioDeviceId: audioId,
-    desired: recorder.audio.state,
-    onNotice: notice
-  })
+  /*
+   * Consumed, not created. Capture lives in CaptureProvider above the screens,
+   * so Shift+R records from anywhere instead of writing an empty file.
+   */
+  const { video, audio, cameraOn, setCameraOn } = useCaptures()
 
   const videoRef = useRef<HTMLVideoElement>(null)
   useEffect(() => {
@@ -245,15 +232,6 @@ export const RecorderScreen: React.FC = () => {
       await patchSettings({ recorder: patch })
     } catch (err) {
       push('error', `That preference could not be saved. ${errText(err)}`)
-    }
-  }
-
-  const toggleNdi = async (): Promise<void> => {
-    try {
-      await patchSettings({ display: { ndi: { enabled: !ndiOn } } })
-      push('success', ndiOn ? 'NDI output stopped.' : 'NDI output started.')
-    } catch (err) {
-      push('error', `NDI could not be switched. ${errText(err)}`)
     }
   }
 
@@ -498,19 +476,9 @@ export const RecorderScreen: React.FC = () => {
               aria-label="Toggle camera"
               aria-pressed={cameraOn}
               disabled={video.recording}
-              onClick={() => setCameraOn((v) => !v)}
+              onClick={() => setCameraOn(!cameraOn)}
             >
               CAM
-            </button>
-            <button
-              type="button"
-              className={cx(css.round, ndiOn && css.roundOn)}
-              title={ndiOn ? 'Stop the NDI stream' : 'Stream to NDI'}
-              aria-label="Stream to NDI"
-              aria-pressed={ndiOn}
-              onClick={() => void toggleNdi()}
-            >
-              ((·))
             </button>
           </div>
         </section>

@@ -12,7 +12,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 12px;
+  padding: 10px 8px;
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -64,7 +64,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 40px 48px;
+  padding: 24px 28px;
   max-width: 920px;
   width: 100%;
 }
@@ -81,14 +81,14 @@
 }
 .title {
   margin: 0;
-  font-size: 24px;
+  font-size: 20px;
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 .sub {
   margin: 6px 0 0;
   color: var(--fg-muted);
-  font-size: 14px;
+  font-size: 12px;
   text-wrap: pretty;
 }
 .headActions {
@@ -103,8 +103,8 @@
 .stack {
   display: flex;
   flex-direction: column;
-  gap: 20px;
-  padding-bottom: 48px;
+  gap: 14px;
+  padding-bottom: 28px;
 }
 
 /* -------------------------------------------------------- row kit */
@@ -232,7 +232,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px 20px;
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .monitor {
@@ -290,8 +290,8 @@
 .themeGrid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 12px;
-  padding: 16px 20px;
+  gap: 8px;
+  padding: 12px 14px;
 }
 .themeCard {
   border: 1px solid var(--border-strong);
@@ -360,7 +360,7 @@
   color: var(--inverted-fg);
 }
 .themeMeta {
-  padding: 10px 12px;
+  padding: 8px 10px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -422,8 +422,8 @@
   grid-template-columns: 1fr 28px 110px 80px auto auto;
   gap: 12px;
   align-items: center;
-  min-height: 48px;
-  padding: 8px 20px;
+  min-height: 36px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 13px;
 }
@@ -478,8 +478,8 @@
   display: flex;
   align-items: center;
   gap: 14px;
-  min-height: 52px;
-  padding: 10px 20px;
+  min-height: 40px;
+  padding: 7px 14px;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 13px;
 }
@@ -700,8 +700,8 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 48px;
-  padding: 10px 20px;
+  min-height: 36px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border-subtle);
   font-size: 13px;
 }
@@ -734,7 +734,54 @@
   flex: none;
 }
 .meterFill {
+  /*
+   * Block, because this is a <span>.
+   *
+   * Width and height do not apply to a non-replaced inline box, so the fill
+   * had a width in its style attribute and painted nothing at all — the
+   * input-level meter could never move, on any microphone, however loud. The
+   * track above escapes the same fate only because it is a flex item, which
+   * blockifies it.
+   */
+  display: block;
   height: 100%;
   background: var(--fg);
   transition: width 0.08s linear;
+}
+
+/* ------------------------------------------------------------- outputs */
+
+/* Each surface is a block rather than a run of rows, so it is obvious which
+   settings belong to which screen when there are three of them. */
+.outputBlock {
+  border-top: 1px solid var(--border);
+}
+.outputBlock:first-of-type {
+  border-top: 0;
+}
+.outputHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  background: var(--sunken);
+}
+.outputName {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  outline: 0;
+}
+.outputName:hover,
+.outputName:focus {
+  border-color: var(--border-strong);
+  background: var(--bg);
 }

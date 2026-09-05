@@ -1,0 +1,271 @@
+/**
+ * The media library, docked under the deck.
+ *
+ * Media used to live behind a modal, which covered the very thing an operator
+ * is choosing a background for. These drive the dock as an operator would:
+ * file media onto a shelf, reorder it, and turn a file into a slide — and
+ * check the parts that have to survive a restart actually do.
+ */
+import { expect, test } from '@playwright/test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import type { LibrarySnapshot } from '../../src/shared/ipc'
+import type { Folder, MediaAsset, ServiceItem } from '../../src/shared/types'
+
+let h: Harness
+let assets: MediaAsset[] = []
+
+const snapshot = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
+
+/** A one-pixel PNG, so the import is real without carrying a fixture around. */
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64'
+)
+
+test.beforeAll(async () => {
+  h = await launch()
+
+  /*
+   * Distinct bytes per file. The importer hashes content and hands back the
+   * asset it already has for a duplicate, so three copies of one PNG would
+   * import as one file and every count below would be wrong.
+   */
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
+  const paths = ['50-alpha.png', '50-beta.png', '50-gamma.png'].map((name, i) => {
+    const file = join(dir, name)
+    writeFileSync(file, Buffer.concat([PNG, Buffer.alloc(i + 1, i + 1)]))
+    return file
+  })
+  assets = await invoke<MediaAsset[]>(h.page, 'media:import', paths)
+  expect(new Set(assets.map((a) => a.id)).size, 'the fixture media did not import as three files').toBe(3)
+
+  await goTo(h.page, 'service')
+  await h.page.waitForTimeout(400)
+})
+
+test.afterAll(async () => {
+  await h?.close()
+})
+
+const dock = () => h.page.locator('[data-media-dock]')
+const cells = () => dock().locator('button[title*="drag onto the deck"]')
+
+/** The dock's shelf order, read from the store rather than the DOM. */
+const shelfOrder = async (): Promise<string[]> => {
+  const media = await storeState<MediaAsset[]>(h.page, 'media')
+  return media.filter((a) => (a.folderId ?? null) === null).map((a) => a.name)
+}
+
+test('the dock is on screen under the deck, with the media already in it', async () => {
+  await expect(dock(), 'the media dock is not on the Service screen').toBeVisible()
+  await expect(cells(), 'the dock is not showing the imported media').toHaveCount(3)
+  await expect(dock().locator('text=All media')).toBeVisible()
+})
+
+test('the old footer hints are gone and Edit slide is in the top bar', async () => {
+  await expect(
+    h.page.locator('text=Click a slide to go live'),
+    'the footer hint text is still taking the space the dock now uses'
+  ).toHaveCount(0)
+  await expect(h.page.locator('button:has-text("Open slide editor")')).toHaveCount(0)
+
+  const edit = h.page.locator('button:has-text("Edit slide")')
+  await expect(edit, 'Edit slide is not in the top bar').toBeVisible()
+
+  await edit.click()
+  await expect
+    .poll(async () => storeState<boolean>(h.page, 'editorOpen'), { timeout: 6000 })
+    .toBe(true)
+  await h.page.keyboard.press('Escape')
+  await expect.poll(async () => storeState<boolean>(h.page, 'editorOpen'), { timeout: 6000 }).toBe(false)
+})
+
+test('the dock can be dragged upward for more room, and the height is remembered', async () => {
+  const before = (await dock().boundingBox())!.height
+  const handle = h.page.locator('[data-panel-group="serviceStage"] [role="separator"]').first()
+  await expect(handle, 'the stage has no drag handle between the deck and the dock').toBeVisible()
+
+  const box = (await handle.boundingBox())!
+  await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await h.page.mouse.down()
+  await h.page.mouse.move(box.x + box.width / 2, box.y - 120, { steps: 12 })
+  await h.page.mouse.up()
+  await h.page.waitForTimeout(400)
+
+  const after = (await dock().boundingBox())!.height
+  expect(after, 'dragging the handle upward did not grow the dock').toBeGreaterThan(before + 60)
+
+  // Remembered across a reload, or the operator sets it every Sunday.
+  await h.page.reload()
+  await h.page.waitForSelector('header', { timeout: 20_000 })
+  await goTo(h.page, 'service')
+  await h.page.waitForTimeout(600)
+  const restored = (await dock().boundingBox())!.height
+  expect(Math.abs(restored - after), 'the dock height was not remembered').toBeLessThan(24)
+})
+
+test('a shelf can be made, and media filed onto it leaves the root', async () => {
+  const folder = await invoke<Folder>(h.page, 'media:saveFolder', {
+    id: '50-shelf',
+    name: '50 Backgrounds',
+    parentId: null
+  })
+  await invoke(h.page, 'media:update', assets[0].id, { folderId: folder.id })
+  await h.page.waitForTimeout(500)
+
+  await expect(dock().locator('text=50 Backgrounds'), 'the new shelf is not in the dock').toBeVisible()
+  await expect(cells(), 'the filed asset is still showing on All media').toHaveCount(2)
+
+  await dock().locator('button:has-text("50 Backgrounds")').click()
+  await h.page.waitForTimeout(300)
+  await expect(cells(), 'the shelf does not show what was filed onto it').toHaveCount(1)
+
+  await dock().locator('button:has-text("All media")').click()
+  await h.page.waitForTimeout(300)
+})
+
+test('deleting a shelf moves its media back rather than deleting files', async () => {
+  const before = (await snapshot()).media.length
+  await invoke(h.page, 'media:deleteFolder', '50-shelf')
+  await h.page.waitForTimeout(500)
+
+  const after = await snapshot()
+  expect(after.media.length, 'deleting a shelf deleted the files on it').toBe(before)
+  expect(
+    after.media.find((a) => a.id === assets[0].id)?.folderId ?? null,
+    'the asset was left pointing at a shelf that no longer exists'
+  ).toBeNull()
+  expect(after.mediaFolders.some((f) => f.id === '50-shelf')).toBe(false)
+})
+
+test('media can be reordered, and the order survives a restart', async () => {
+  const before = await shelfOrder()
+  expect(before.length).toBe(3)
+
+  const reversed = [...before].reverse()
+  const byName = new Map((await storeState<MediaAsset[]>(h.page, 'media')).map((a) => [a.name, a.id]))
+  await invoke(h.page, 'media:reorder', reversed.map((n) => byName.get(n)!), null)
+  await h.page.waitForTimeout(500)
+
+  expect(await shelfOrder(), 'the order the operator set was not applied').toEqual(reversed)
+
+  const profile = h.userData
+  await h.app.close()
+  h = await launch({ userData: profile })
+  await goTo(h.page, 'service')
+  await h.page.waitForTimeout(600)
+
+  expect(
+    await shelfOrder(),
+    'the media index re-sorted itself by import date and threw the operator order away'
+  ).toEqual(reversed)
+})
+
+test('double-clicking a media tile adds it to the open item as a slide', async () => {
+  const items = await storeState<ServiceItem[]>(h.page, 'items')
+  const target = items[0]
+  await h.page.evaluate((id) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setActiveItem: (i: string) => void } }
+    }).__STORE__
+    store.getState().setActiveItem(id)
+  }, target.id)
+  await h.page.waitForTimeout(400)
+
+  const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  await cells().first().dblclick()
+  await expect
+    .poll(
+      async () =>
+        (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
+      { timeout: 8000 }
+    )
+    .toBe(before.slides.length + 1)
+
+  const after = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  const added = after.slides[after.slides.length - 1]
+  expect(added.background?.type, 'the slide did not take the media as its background').toBe('image')
+  expect(added.background?.assetId, 'the slide is not pointing at the asset that made it').toBeTruthy()
+})
+
+test('dragging a media tile onto the deck makes a slide from it', async () => {
+  const items = await storeState<ServiceItem[]>(h.page, 'items')
+  const target = items.find((i) => i.slides.length > 0)!
+  await h.page.evaluate((id) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setActiveItem: (i: string) => void } }
+    }).__STORE__
+    store.getState().setActiveItem(id)
+  }, target.id)
+  await h.page.waitForTimeout(400)
+
+  const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  await cells().nth(1).dragTo(h.page.locator('[data-tour="slides"]').first())
+
+  await expect
+    .poll(
+      async () =>
+        (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
+      { timeout: 8000 }
+    )
+    .toBe(before.slides.length + 1)
+})
+
+test('deck hotkeys do not fire from inside the dock', async () => {
+  /*
+   * The dock lives inside the section that owns the deck's key handler, so
+   * its tiles are focusable children of it. Delete on a media tile used to
+   * open "delete these slides" for the deck above — destructive, and aimed
+   * at something the operator was not even looking at.
+   */
+  const items = await storeState<ServiceItem[]>(h.page, 'items')
+  const target = items.find((i) => i.slides.length > 0)!
+  await h.page.evaluate((id) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setActiveItem: (i: string) => void } }
+    }).__STORE__
+    store.getState().setActiveItem(id)
+  }, target.id)
+  await h.page.waitForTimeout(400)
+
+  const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  await cells().first().click()
+  await h.page.keyboard.press('Delete')
+  await h.page.waitForTimeout(500)
+
+  await expect(
+    h.page.locator('text=Delete slides'),
+    'Delete on a media tile opened the deck’s delete-slides dialog'
+  ).toHaveCount(0)
+  expect(
+    (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
+    'a keystroke aimed at the dock removed slides from the deck'
+  ).toBe(before.slides.length)
+})
+
+test('the dock cannot be dragged tall enough to swallow the deck', async () => {
+  /*
+   * Panels clamp to pixels and never consult the container, so a ceiling set
+   * near the window height would let the dock take the whole stage at the
+   * smallest supported window and leave no slides and no obvious way back.
+   */
+  await h.app.evaluate(async ({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1180, 700)
+  })
+  await h.page.waitForTimeout(400)
+
+  const handle = h.page.locator('[data-panel-group="serviceStage"] [role="separator"]').first()
+  const box = (await handle.boundingBox())!
+  await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  await h.page.mouse.down()
+  await h.page.mouse.move(box.x + box.width / 2, 0, { steps: 14 })
+  await h.page.mouse.up()
+  await h.page.waitForTimeout(400)
+
+  const deck = await h.page.locator('[data-tour="slides"]').first().boundingBox()
+  expect(deck, 'the deck vanished entirely').not.toBeNull()
+  expect(deck!.height, 'the dock was allowed to collapse the deck to nothing').toBeGreaterThan(80)
+})

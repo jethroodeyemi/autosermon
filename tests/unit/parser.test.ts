@@ -104,3 +104,84 @@ describe('formatRef', () => {
     expect(formatRef({ book: 'Romans', bookIndex: 45, chapter: 8, verse: 1, endVerse: 4 })).toBe('Romans 8:1-4')
   })
 })
+
+describe('citation forms that put the wrong verse on screen', () => {
+  /*
+   * A one-chapter book has two citation forms and both are ordinary. "Jude 3"
+   * names a verse, and so does "Jude 1:9" — the second is how cross-references
+   * and most study bibles print it. The parser handled the first and read the
+   * second as chapter 1, dropping the verse: an operator asking for Jude 9 was
+   * shown Jude 1.
+   */
+  it('reads N:M in a single-chapter book as chapter 1, verse M', () => {
+    for (const [text, book, verse] of [
+      ['Jude 1:9', 'Jude', 9],
+      ['Obadiah 1:12', 'Obadiah', 12],
+      ['Philemon 1:6', 'Philemon', 6],
+      ['2 John 1:4', '2 John', 4],
+      ['3 John 1:5', '3 John', 5]
+    ] as const) {
+      const [ref] = parseReferences(text)
+      expect(ref, text).toBeTruthy()
+      expect(ref!.book, text).toBe(book)
+      expect(ref!.chapter, text).toBe(1)
+      expect(ref!.verse, text).toBe(verse)
+    }
+  })
+
+  it('still reads a bare number in a single-chapter book as the verse', () => {
+    for (const [text, verse] of [
+      ['Jude 3', 3],
+      ['Philemon 6', 6],
+      ['3 John 4', 4]
+    ] as const) {
+      const [ref] = parseReferences(text)
+      expect(ref, text).toBeTruthy()
+      expect(ref!.chapter, text).toBe(1)
+      expect(ref!.verse, text).toBe(verse)
+    }
+  })
+})
+
+describe('book names that are also ordinary English words', () => {
+  /*
+   * "is", "am", "so" and "no" are book abbreviations and everyday words.
+   * Requiring an explicit chapter:verse was not enough, because ordinary
+   * sentences contain those too — each of these put a wrong verse in front of
+   * the congregation when Auto live was on.
+   */
+  it('does not mint a reference out of plain speech', () => {
+    for (const line of [
+      'that is chapter 3 of the story',
+      'the pay rise is 5:1 against',
+      'am chapter 4 of my life',
+      'so chapter 2 was harder',
+      'we met at 5:30 and left at 6:15',
+      'the score was 3:2',
+      'I am 40 years old and I still remember it.',
+      'So 3 things happened that morning.',
+      'It is 5 past ten already.'
+    ]) {
+      expect(parseReferences(line).map(formatRef), line).toEqual([])
+    }
+  })
+
+  it('still reads them when they are written as a name', () => {
+    expect(parseReferences('Is 5:1').map(formatRef)).toEqual(['Isaiah 5:1'])
+    expect(parseReferences('Am 4:1').map(formatRef)).toEqual(['Amos 4:1'])
+    expect(parseReferences('Song 3:1').map(formatRef)).toEqual(['Song of Solomon 3:1'])
+  })
+
+  it('never blocks a book whose name is not an English word', () => {
+    for (const [text, expected] of [
+      ['John 3:16', 'John 3:16'],
+      ['Isaiah 5:1', 'Isaiah 5:1'],
+      ['Amos 4:1', 'Amos 4:1'],
+      ['Ge 1:1', 'Genesis 1:1'],
+      ['Ru 1:16', 'Ruth 1:16'],
+      ['Ac 2:38', 'Acts 2:38']
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual([expected])
+    }
+  })
+})

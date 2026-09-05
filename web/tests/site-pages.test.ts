@@ -47,6 +47,7 @@ import {
 } from '../src/lib/content'
 import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly } from '../src/lib/plans'
 import { effectivePlanId } from '../src/lib/gateway'
+import { LEGAL_DOCS } from '../src/lib/legal'
 
 const BASE = process.env.TEST_BASE_URL ?? 'http://localhost:3000'
 const prisma = new PrismaClient()
@@ -399,8 +400,67 @@ describe('features page', () => {
       expect(text, row.title).toContain(row.title)
       expect(text, row.body).toContain(norm(row.body))
       for (const p of row.points) expect(text, p).toContain(p)
-      // The placeholder says what would be there; it is labelled, not decorative.
-      expect(await count(page.locator(`[role="img"][aria-label="${row.shot}"]`)), row.shot).toBe(1)
+      /*
+       * A real screenshot of the app, described for anyone who cannot see it.
+       * This used to be a labelled grey box; the alt text kept its wording, so
+       * the page still says what the picture shows.
+       */
+      const shot = page.locator(`img[alt="${row.shot}"]`)
+      expect(await count(shot), row.shot).toBe(1)
+      const src = await shot.getAttribute('src')
+      expect(src, `${row.shot} must point at a real file`).toBeTruthy()
+      // Next rewrites the src through its optimiser; the file must still 200.
+      const res = await fetch(new URL(src!, BASE).toString())
+      expect(res.status, `${row.shot} image ${src}`).toBe(200)
+    }
+    await page.close()
+  }, LONG)
+})
+
+describe('legal', () => {
+  /*
+   * These exist because sign-up asks people to agree to them.
+   *
+   * The links were removed once already for pointing at /docs/terms and
+   * /docs/privacy, which were never routes — a form claiming agreement to
+   * documents nobody can open says nothing. So the pages are checked for
+   * reachability and for the sections that carry the claims, not just for a
+   * 200.
+   */
+  for (const doc of LEGAL_DOCS) {
+    it.skipIf(!up)(`/${doc.id} renders every section`, async () => {
+      const page = await anonPage(`/${doc.id}`)
+      const text = norm(await page.locator('article').innerText())
+      expect(text).toContain(doc.title)
+      for (const section of doc.sections) {
+        expect(text, section.heading).toContain(section.heading)
+        for (const p of section.body) expect(text, section.heading).toContain(norm(p))
+        for (const point of section.points ?? []) expect(text, point).toContain(norm(point))
+      }
+      await page.close()
+    }, LONG)
+  }
+
+  it.skipIf(!up)('the footer links to both, and neither 404s', async () => {
+    const page = await anonPage('/')
+    for (const doc of LEGAL_DOCS) {
+      const link = page.locator(`footer a[href="/${doc.id}"]`)
+      expect(await count(link), `footer link to /${doc.id}`).toBe(1)
+    }
+    await page.close()
+
+    for (const doc of LEGAL_DOCS) {
+      const res = await fetch(`${BASE}/${doc.id}`)
+      expect(res.status, `/${doc.id}`).toBe(200)
+    }
+  }, LONG)
+
+  it.skipIf(!up)('sign-up asks for agreement and links to the real pages', async () => {
+    const page = await anonPage('/sign-up')
+    const text = norm(await page.locator('body').innerText())
+    expect(text, 'sign-up must say what is being agreed to').toContain('Terms')
+    for (const doc of LEGAL_DOCS) {
+      expect(await count(page.locator(`a[href="/${doc.id}"]`)), `/${doc.id} link`).toBeGreaterThan(0)
     }
     await page.close()
   }, LONG)
@@ -453,6 +513,16 @@ describe('changelog', () => {
     const page = await anonPage('/changelog')
     const articles = (await page.locator('article').allInnerTexts()).map(norm)
     expect(articles.length).toBe(RELEASES.length)
+
+    /*
+     * Nothing has shipped, so the page must say that rather than render an
+     * empty list under a heading — a changelog with no entries and no
+     * explanation reads as a page that failed to load.
+     */
+    if (RELEASES.length === 0) {
+      expect(norm(await page.locator('body').innerText())).toContain('Nothing has shipped yet')
+    }
+
     for (const release of RELEASES) {
       const article = articles.find((t) => t.includes(release.title))
       expect(article, `no article for ${release.v}`).toBeTruthy()
@@ -468,7 +538,14 @@ describe('changelog', () => {
 })
 
 describe('download page', () => {
-  it.skipIf(!up)('offers each build with its requirements and the shipped version', async () => {
+  /** Platforms the release pipeline has actually published, as the page asks. */
+  const publishedPlatforms = async (): Promise<Set<string>> => {
+    const rows = await prisma.release.findMany({ where: { channel: 'main' }, select: { platform: true } })
+    return new Set(rows.map((r) => r.platform.toLowerCase()))
+  }
+
+  it.skipIf(!up)('lists each build with its requirements and the shipped version', async () => {
+    const live = await publishedPlatforms()
     const page = await anonPage('/download')
     const text = norm(await page.locator('main').innerText())
     expect(text).toContain(`Version ${APP_VERSION}`)
@@ -476,29 +553,55 @@ describe('download page', () => {
       expect(text, dl.os).toContain(dl.os)
       expect(text, dl.meta).toContain(dl.meta)
       expect(text, dl.req).toContain(norm(dl.req))
-      expect(text, dl.cta).toContain(dl.cta)
+      // The call to action only appears for a platform that has a build. A
+      // platform that has none says so instead.
+      expect(text, dl.os).toContain(live.has(dl.os.toLowerCase()) ? dl.cta : 'Not released yet')
     }
     await page.close()
   }, LONG)
 
-  it.skipIf(!up)('the download buttons reach the release endpoint with a platform it knows', async () => {
+  it.skipIf(!up)('never sends anyone to a JSON error page', async () => {
+    /*
+     * Every button used to link straight at /api/v1/releases/latest, which
+     * answers 404 with a JSON body until a build exists — so clicking Download
+     * navigated the browser to
+     * {"ok":false,"error":"No main build has been published for macos yet."}.
+     * The route was being honest; the page was not asking it anything.
+     */
+    const live = await publishedPlatforms()
     const page = await anonPage('/download')
     const hrefs = await page
       .locator('a[href^="/api/v1/releases/latest"]')
       .evaluateAll((els) => els.map((e) => e.getAttribute('href') ?? ''))
-    expect(hrefs.length).toBe(DOWNLOADS.length)
-    for (const dl of DOWNLOADS) {
-      const href = `/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`
-      expect(hrefs, dl.os).toContain(href)
-      // 400 is "unknown platform" — what renaming an OS label would produce.
-      // The button would then fail with a shrug instead of the honest 404 that
-      // says nothing has been published yet.
+
+    expect(hrefs.length, 'only published platforms may be linked').toBe(
+      DOWNLOADS.filter((d) => live.has(d.os.toLowerCase())).length
+    )
+
+    for (const href of hrefs) {
       const res = await raw(href)
-      expect(res.status, `${dl.os} link answered ${res.status}`).not.toBe(400)
+      expect(res.status, `${href} is offered, so it must resolve`).toBeLessThan(400)
+    }
+
+    if (live.size === 0) {
+      const text = norm(await page.locator('main').innerText())
+      expect(text, 'the page must say why there is nothing to download').toContain(
+        'No build has been published yet'
+      )
     }
     await page.close()
   }, LONG)
+
+  it.skipIf(!up)('the release endpoint still knows every platform label the page uses', async () => {
+    // A renamed OS label would produce 400 "unknown platform" rather than the
+    // honest 404, so the label set is checked directly whatever is published.
+    for (const dl of DOWNLOADS) {
+      const res = await raw(`/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`)
+      expect(res.status, `${dl.os} must be a platform the endpoint knows`).not.toBe(400)
+    }
+  }, LONG)
 })
+
 
 describe('contact page', () => {
   it.skipIf(!up)('lists the real contact routes', async () => {
@@ -753,11 +856,32 @@ describe('signed in', () => {
       expect(text, id).toContain(`${p.limits.devices} device${p.limits.devices === 1 ? '' : 's'}`)
       expect(text, id).toContain(`${p.limits.aiCredits.toLocaleString()} credits / ${p.limits.creditPeriod}`)
       expect(text, id).toContain(`${Math.round(p.limits.cloudMinutes / 60)} h`)
-      expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} · $${yearlyMonthly(p)} yearly`)
+      // Monthly is the default period, so that is the figure on first render.
+      expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} / mo`)
     }
 
     // Exactly one plan can be the current one.
     expect(await count(page.getByText('· current', { exact: false }))).toBe(1)
+
+    /*
+     * The yearly option has to be a control, not a sentence.
+     *
+     * The page used to say "Yearly billing is 10% less per month" and print
+     * "$14 · $13 yearly" beside every plan while every Choose button bought a
+     * monthly subscription — a church quoted $156 a year was charged $168.
+     */
+    const yearly = page.getByRole('tab', { name: /yearly/i })
+    expect(await count(yearly), 'the workspace must offer a yearly period, not just mention it').toBe(1)
+    await hydrated(yearly)
+    await yearly.click()
+    // Wait for the re-render rather than reading straight after the click.
+    await page.getByText('billed yearly', { exact: false }).first().waitFor({ timeout: 15_000 })
+    const afterToggle = norm(await page.innerText('body'))
+    for (const id of PLAN_IDS) {
+      const p = PLANS[id]
+      if (p.price === 0 || !p.available) continue
+      expect(afterToggle, id).toContain(`$${yearlyMonthly(p)} / mo · $${yearlyMonthly(p) * 12} billed yearly`)
+    }
     await page.close()
   }, SLOW)
 

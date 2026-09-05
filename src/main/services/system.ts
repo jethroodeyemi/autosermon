@@ -11,7 +11,6 @@ import { shell, systemPreferences } from 'electron'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { DeviceInfo, PermissionState } from '../../shared/ipc'
 
-const MIDI_HINT = 'MIDI is handled in the app window — open Settings → MIDI while the window is focused'
 
 /** Where the OS privacy panel for a given capability lives. */
 const PRIVACY_URLS: Record<'darwin' | 'win32', Record<'microphone' | 'camera', string>> = {
@@ -111,9 +110,7 @@ const mod: ServiceModule = {
     context.handle('system:disk', async () => diskSpace(context.paths.recordings))
 
     // The renderer enumerates MIDI ports with the Web MIDI API; main has none.
-    context.handle('system:midiDevices', async (): Promise<DeviceInfo[]> => [])
 
-    context.handle('system:midiTest', async () => ({ ok: false, error: MIDI_HINT }))
   }
 }
 

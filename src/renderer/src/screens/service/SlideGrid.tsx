@@ -10,6 +10,7 @@ import React, { useState } from 'react'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
+import { MEDIA_DRAG } from '@/components/media/shared'
 import s from './service.module.css'
 
 const DRAG_TYPE = 'application/x-autosermon-slide'
@@ -41,6 +42,8 @@ export interface SlideGridProps {
   onNewSlide: () => void
   onMove: (from: number, to: number) => void
   onClearFilter: () => void
+  /** A media asset was dropped onto the deck; it becomes a slide at the end. */
+  onDropMedia?: (assetId: string) => void
   onAddContent: (e: React.MouseEvent) => void
 }
 
@@ -64,10 +67,41 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   onNewSlide,
   onMove,
   onClearFilter,
-  onAddContent
+  onAddContent,
+  onDropMedia
 }) => {
   const [dragFrom, setDragFrom] = useState<number | null>(null)
   const [dropAt, setDropAt] = useState<{ index: number; after: boolean } | null>(null)
+  const [mediaOver, setMediaOver] = useState(false)
+
+  /*
+   * A media tile dragged in from the dock.
+   *
+   * Every other drag in this app starts and ends inside one component, so it
+   * can mirror the payload into state. This one crosses components, and
+   * Chromium refuses to read dataTransfer.getData() during dragover — only
+   * the type list is readable — so the type list is what this tests.
+   */
+  const carriesMedia = (e: React.DragEvent): boolean =>
+    Array.from(e.dataTransfer.types).includes(MEDIA_DRAG)
+
+  const overMedia = (e: React.DragEvent): void => {
+    if (!onDropMedia || !carriesMedia(e)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    setMediaOver(true)
+  }
+
+  const dropMedia = (e: React.DragEvent): boolean => {
+    if (!onDropMedia) return false
+    const id = e.dataTransfer.getData(MEDIA_DRAG)
+    setMediaOver(false)
+    if (!id) return false
+    e.preventDefault()
+    e.stopPropagation()
+    onDropMedia(id)
+    return true
+  }
 
   const startDrag = (index: number, e: React.DragEvent): void => {
     if (filtering) {
@@ -80,7 +114,12 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   }
 
   const overDrag = (index: number, e: React.DragEvent, axis: 'x' | 'y'): void => {
-    if (dragFrom === null) return
+    if (dragFrom === null) {
+      // A tile from the media dock is a valid drop even though this grid did
+      // not start the drag; without this branch it was refused outright.
+      overMedia(e)
+      return
+    }
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -89,6 +128,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   }
 
   const finishDrag = (index: number, e: React.DragEvent): void => {
+    if (dropMedia(e)) return
     e.preventDefault()
     const from = dragFrom ?? Number(e.dataTransfer.getData(DRAG_TYPE))
     setDragFrom(null)
@@ -114,7 +154,14 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   if (item.slides.length === 0) {
     return (
-      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
+      <div
+        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
+        data-tour="slides"
+        onContextMenu={onBackgroundContext}
+        onDragOver={overMedia}
+        onDragLeave={() => setMediaOver(false)}
+        onDrop={dropMedia}
+      >
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
             <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
@@ -136,7 +183,14 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   if (entries.length === 0) {
     return (
-      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
+      <div
+        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
+        data-tour="slides"
+        onContextMenu={onBackgroundContext}
+        onDragOver={overMedia}
+        onDragLeave={() => setMediaOver(false)}
+        onDrop={dropMedia}
+      >
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
             <p style={{ margin: 0 }}>No slides in this item match your filter.</p>
@@ -153,7 +207,14 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   if (view === 'list') {
     return (
-      <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
+      <div
+        className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
+        data-tour="slides"
+        onContextMenu={onBackgroundContext}
+        onDragOver={overMedia}
+        onDragLeave={() => setMediaOver(false)}
+        onDrop={dropMedia}
+      >
         <div className={s.list}>
           {entries.map(({ slide, index }) => {
             const drop = dragFrom !== null && dropAt?.index === index
@@ -242,7 +303,14 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   /* ------------------------------------------------------------- grid */
 
   return (
-    <div className={s.gridWrap} data-tour="slides" onContextMenu={onBackgroundContext}>
+    <div
+      className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
+      data-tour="slides"
+      onContextMenu={onBackgroundContext}
+      onDragOver={overMedia}
+      onDragLeave={() => setMediaOver(false)}
+      onDrop={dropMedia}
+    >
       <div className={s.grid}>
         {entries.map(({ slide, index }) => (
           <SlideCard

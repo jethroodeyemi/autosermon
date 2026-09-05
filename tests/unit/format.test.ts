@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bytes, hms, minutes, ms, pad, timeRange, timerDisplay } from '../../src/renderer/src/lib/format'
+import { chordFromEvent, sameChord } from '../../src/renderer/src/lib/chord'
 
 describe('pad', () => {
   it('pads to two digits', () => {
@@ -76,5 +77,36 @@ describe('minutes', () => {
   it('rounds to whole minutes', () => {
     expect(minutes(300)).toBe('5 min')
     expect(minutes(90)).toBe('2 min')
+  })
+})
+
+describe('keyboard chords', () => {
+  /*
+   * The Hotkeys page recorded a chord in one modifier order and the dispatcher
+   * compared against another — Alt before Shift on one side, Shift before Alt
+   * on the other. A shortcut using both was saved, listed as if it worked, and
+   * never fired. One normaliser now serves both, so the order cannot drift.
+   */
+  const press = (key: string, mods: Partial<KeyboardEvent> = {}): KeyboardEvent =>
+    ({ key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false, ...mods }) as KeyboardEvent
+
+  it('describes a chord the same way whatever the modifier order', () => {
+    expect(chordFromEvent(press('r', { altKey: true, shiftKey: true }))).toBe('Shift+Alt+R')
+    expect(chordFromEvent(press('k', { ctrlKey: true }))).toBe('Mod+K')
+    expect(chordFromEvent(press('k', { metaKey: true }))).toBe('Mod+K')
+    expect(chordFromEvent(press(' '))).toBe('Space')
+    expect(chordFromEvent(press('ArrowRight'))).toBe('ArrowRight')
+  })
+
+  it('is not a chord while only a modifier is held', () => {
+    for (const key of ['Shift', 'Control', 'Alt', 'Meta', 'CapsLock']) {
+      expect(chordFromEvent(press(key, { shiftKey: true })), key).toBeNull()
+    }
+  })
+
+  it('matches a stored binding regardless of case', () => {
+    expect(sameChord('shift+alt+r', chordFromEvent(press('R', { altKey: true, shiftKey: true })))).toBe(true)
+    expect(sameChord('Shift+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(true)
+    expect(sameChord('Alt+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(false)
   })
 })

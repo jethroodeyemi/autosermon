@@ -11,13 +11,17 @@ import { createDetector, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
+import { dialog } from 'electron'
+import { stat } from 'node:fs/promises'
 import {
   TARGET_RATE,
   createDriver,
   installLocalModel,
   listLocalModels,
+  engineInstallable,
+  installLocalEngine,
+  localEngine,
   pcm16Rms,
-  resamplePcm16,
   type DriverHost,
   type TranscriptionDriver
 } from './modes'
@@ -30,7 +34,8 @@ import type {
   TranscriptSession,
   TranscriptionMode,
   TranscriptionState,
-  TranscriptionStatus
+  TranscriptionStatus,
+  TranscriptExportFormat
 } from '../../../shared/types'
 
 /* ------------------------------------------------------------------ state */
@@ -339,9 +344,20 @@ const mod: ServiceModule = {
       meter = Math.max(pcm16Rms(pcm), meter)
       lastAudioAt = Date.now()
       if (!driver?.wantsAudio) return
-      const rate = ctx.settings().transcription.sampleRate || TARGET_RATE
+      /*
+       * What arrives here is already 16 kHz mono PCM: that is the contract of
+       * `transcribe:pushAudio`, and the renderer downsamples to it before
+       * every push.
+       *
+       * This used to resample again, from `settings.transcription.sampleRate`
+       * — a capture-side setting describing the microphone, not the wire. On a
+       * default install that read 48000, so already-16 kHz audio was decimated
+       * 3:1 and every driver heard the sermon at three times speed. Nothing
+       * reported it: the level meter is computed above this line, so the
+       * operator watched a healthy signal produce an empty transcript.
+       */
       try {
-        driver.pushAudio(resamplePcm16(pcm, rate, TARGET_RATE), final)
+        driver.pushAudio(pcm, final)
       } catch (err) {
         setState('listening', err instanceof Error ? err.message : String(err))
       }
@@ -385,7 +401,20 @@ const mod: ServiceModule = {
       await store?.remove(id)
     })
 
-    ctx.handle('transcribe:exportSession', async (id: Id, format: 'txt' | 'srt' | 'json') => {
+    ctx.handle('transcribe:exportSession', async (id: Id, format: TranscriptExportFormat) => {
+      /*
+       * The service summary is the Pro tier's advanced export.
+       *
+       * Gated here rather than only in the UI: the plan is what was paid for,
+       * and everything in this process runs on the operator's machine.
+       */
+      if (format === 'summary') {
+        const verdict = ctx.services.account?.gate('advancedExport')
+        if (verdict && !verdict.allowed) {
+          ctx.toast('info', verdict.message)
+          return { canceled: true, path: null }
+        }
+      }
       await store?.flush()
       return store ? store.exportSession(id, format) : { canceled: true, path: null }
     })
@@ -413,6 +442,53 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
+
+    /*
+     * The engine, which is the half of Local mode AutoSermon does not ship.
+     *
+     * The models download from here; the whisper.cpp program that reads them
+     * does not, so Settings has to be able to say whether there is one and
+     * let the operator point at the copy they already have. Without this the
+     * page showed an installed model marked "In use" while starting Local
+     * failed every time with advice that page could not act on.
+     */
+    ctx.handle('transcribe:localEngine', async () => localEngine(ctx))
+
+    ctx.handle('transcribe:chooseLocalEngine', async () => {
+      const win = ctx.mainWindow()
+      const options = {
+        title: 'Locate the whisper.cpp program',
+        properties: ['openFile' as const],
+        filters:
+          process.platform === 'win32'
+            ? [{ name: 'Programs', extensions: ['exe'] }]
+            : [{ name: 'All files', extensions: ['*'] }]
+      }
+      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      const file = result.filePaths[0]
+      if (result.canceled || !file) return { ...(await localEngine(ctx)), error: 'Cancelled' }
+
+      try {
+        const info = await stat(file)
+        if (!info.isFile() || info.size === 0) {
+          return { ...(await localEngine(ctx)), error: 'That is not a program AutoSermon can run.' }
+        }
+      } catch {
+        return { ...(await localEngine(ctx)), error: 'That file could not be read.' }
+      }
+
+      await ctx.patchSettings({ transcription: { localBinary: file } })
+      return localEngine(ctx)
+    })
+
+    ctx.handle('transcribe:installLocalEngine', async () => installLocalEngine(ctx))
+
+    ctx.handle('transcribe:engineInstallable', async () => engineInstallable())
+
+    ctx.handle('transcribe:clearLocalEngine', async () => {
+      await ctx.patchSettings({ transcription: { localBinary: '' } })
+      return localEngine(ctx)
+    })
 
     ctx.services.transcription = {
       status: () => status,

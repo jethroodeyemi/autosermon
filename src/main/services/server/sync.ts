@@ -79,6 +79,17 @@ export class SyncManager {
   private echo: { origin: string; at: number; until: number } | null = null
   private applied = { program: 0, timer: 0 }
 
+  /**
+   * The master's timer duration as last adopted.
+   *
+   * Comparing against the LOCAL duration cannot work: adopting a timer resets
+   * it to the remaining figure, so the local duration is then the remaining
+   * one and differs from the master's for ever. The slave reset on every
+   * frame, and its countdown restarted several times a second — a stage
+   * display showing a clock that never moved.
+   */
+  private syncedDuration: number | null = null
+
   constructor(private readonly deps: SyncDeps) {}
 
   start(): void {
@@ -239,11 +250,26 @@ export class SyncManager {
   private async applyProgram(state: ProgramState): Promise<void> {
     const local = this.deps.controls.programState()
     const controls = this.deps.controls
+    /*
+     * Two layers, reconciled separately.
+     *
+     * A campus that only compared `content` would take its own background
+     * down whenever the other site cleared a slide, and would never receive
+     * one at all — so each layer is compared and applied on its own, and
+     * clear() is reserved for the case where both are empty.
+     */
     if (!state.content) {
-      if (local?.content) await controls.clear()
+      if (local?.content) await controls.clearSlide()
     } else if (JSON.stringify(local?.content ?? null) !== JSON.stringify(state.content)) {
       await controls.show(state.content)
     }
+
+    const incomingMedia = state.media ?? null
+    if (JSON.stringify(local?.media ?? null) !== JSON.stringify(incomingMedia)) {
+      if (incomingMedia) await controls.showMedia(incomingMedia)
+      else await controls.clearMedia()
+    }
+
     if (local && local.blackout !== state.blackout) await controls.blackout(state.blackout)
   }
 
@@ -251,8 +277,10 @@ export class SyncManager {
     const controls = this.deps.controls
     const local = controls.timerState()
     const drift = local ? Math.abs(local.remaining - state.remaining) : Infinity
-    if (!local || drift > 2 || local.duration !== state.duration) {
+    const durationChanged = this.syncedDuration !== state.duration
+    if (!local || drift > 2 || durationChanged) {
       await controls.timerReset(Math.max(0, Math.round(state.remaining)))
+      this.syncedDuration = state.duration
       if (state.running) await controls.timerStart()
       return
     }

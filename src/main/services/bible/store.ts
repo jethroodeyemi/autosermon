@@ -972,9 +972,24 @@ export class BibleStore {
       Math.min(book.chapters, Math.trunc(ref.endChapter ?? firstChapter) || firstChapter)
     )
     const firstVerse = Math.max(1, Math.trunc(ref.verse) || 1)
+
+    /*
+     * The end verse belongs to the LAST chapter, which may not be the first.
+     *
+     * `Math.max(firstVerse, end)` is a sanity guard for a backwards range
+     * inside one chapter — "John 3:16-2" should not read as nothing. It was
+     * applied to every range, including ones that cross a chapter boundary,
+     * where the end verse is normally the smaller number: "John 3:35-4:2"
+     * became max(35, 2) = 35, so the congregation got John 4:1-35 instead of
+     * 4:1-2. Psalm 22:31-23:1 put the whole of Psalm 23 on the screen.
+     *
+     * Across chapters the only floor that means anything is verse 1.
+     */
     const lastVerse =
       ref.endVerse !== undefined && Number.isFinite(ref.endVerse)
-        ? Math.max(firstVerse, Math.trunc(ref.endVerse))
+        ? lastChapter > firstChapter
+          ? Math.max(1, Math.trunc(ref.endVerse))
+          : Math.max(firstVerse, Math.trunc(ref.endVerse))
         : lastChapter > firstChapter
           ? verseCount(book.index, lastChapter) || Number.MAX_SAFE_INTEGER
           : firstVerse

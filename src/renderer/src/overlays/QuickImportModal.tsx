@@ -9,7 +9,7 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { Slide } from '@shared/types'
-import { useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
@@ -29,9 +29,11 @@ export const QuickImportModal: React.FC = () => {
   const open = useStore((st) => st.quickImportOpen)
   const setOverlay = useStore((st) => st.setOverlay)
   const templates = useStore((st) => st.templates)
-  const slideBuilder = useEntitlement('aiSlideBuilder', 'credits')
+  const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
   const items = useStore((st) => st.items)
   const activeItemId = useStore((st) => st.activeItemId)
+  const folders = useStore((st) => st.folders)
+  const playlists = useStore((st) => st.playlists)
   const { push } = useToast()
 
   const activeItem = items.find((i) => i.id === activeItemId) ?? null
@@ -39,6 +41,12 @@ export const QuickImportModal: React.FC = () => {
   const [text, setText] = useState('')
   const [templateId, setTemplateId] = useState('')
   const [dest, setDest] = useState<Destination>('active')
+  /*
+   * A new item needs a home. The library is the entry point — nothing exists
+   * outside a folder — and a running order is a separate, optional question.
+   */
+  const [folderId, setFolderId] = useState('')
+  const [playlistId, setPlaylistId] = useState('')
   const [name, setName] = useState('')
   const [slides, setSlides] = useState<Slide[]>([])
   const [previewBusy, setPreviewBusy] = useState(false)
@@ -61,6 +69,9 @@ export const QuickImportModal: React.FC = () => {
     setDragOver(false)
     setName('')
     setDest(activeItemId ? 'active' : 'new')
+    const st = useStore.getState()
+    setFolderId(st.items.find((i) => i.id === activeItemId)?.folderId ?? st.folders[0]?.id ?? '')
+    setPlaylistId(st.activePlaylistId ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -151,7 +162,14 @@ export const QuickImportModal: React.FC = () => {
       const targetId =
         dest === 'active' && st.activeItemId
           ? st.activeItemId
-          : (await st.createItem({ name: itemName, kind: 'presentation' })).id
+          : (
+              await st.createItem({
+                name: itemName,
+                kind: 'presentation',
+                folderId: folderId || st.folders[0]?.id || null,
+                playlistId: playlistId || null
+              })
+            ).id
       await st.addSlides(targetId, made)
       st.setActiveItem(targetId)
       st.setScreen('service')
@@ -162,7 +180,7 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       setImporting(false)
     }
-  }, [text, slides, isAi, templateId, name, dest, push, close])
+  }, [text, slides, isAi, templateId, name, dest, folderId, playlistId, push, close])
 
   return (
     <Modal
@@ -252,16 +270,49 @@ export const QuickImportModal: React.FC = () => {
           </label>
 
           {dest === 'new' && (
-            <label className={s.fieldLabel}>
-              Item name
-              <Input
-                size="md"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder={firstLine(text) || 'Imported text'}
-                aria-label="New item name"
-              />
-            </label>
+            <>
+              <label className={s.fieldLabel}>
+                Item name
+                <Input
+                  size="md"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder={firstLine(text) || 'Imported text'}
+                  aria-label="New item name"
+                />
+              </label>
+              <label className={s.fieldLabel}>
+                Library folder
+                <Select
+                  size="md"
+                  value={folderId}
+                  aria-label="Library folder"
+                  onChange={(e) => setFolderId(e.target.value)}
+                >
+                  {folders.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className={s.fieldLabel}>
+                Playlist (optional)
+                <Select
+                  size="md"
+                  value={playlistId}
+                  aria-label="Playlist"
+                  onChange={(e) => setPlaylistId(e.target.value)}
+                >
+                  <option value="">Not in a playlist</option>
+                  {playlists.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              </label>
+            </>
           )}
         </div>
 

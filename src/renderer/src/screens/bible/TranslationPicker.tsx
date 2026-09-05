@@ -53,7 +53,7 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
   }
 
   return (
-    <Popover open={open} onClose={onClose} className={s.transPop} style={{ right: 20, top: 48, width: 320 }}>
+    <Popover open={open} onClose={onClose} className={s.transPop} style={{ right: 20, top: 38, width: 320 }}>
       <input
         className={s.popInput}
         placeholder="Search translations"

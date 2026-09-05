@@ -3,7 +3,7 @@
  *
  * Free is covered elsewhere. What is easy to get wrong — and expensive when it
  * is — lives above it: a church that pays $30 a month must get every one of
- * the fifteen features it was sold, a church on $14 must get exactly twelve,
+ * the fourteen features it was sold, a church on $14 must get exactly eleven,
  * and a subscription that lapses must fall back to Free's allowances without
  * pretending the account never existed.
  *
@@ -24,7 +24,7 @@
  * purchase and must never grant more than Pro, which is what stops a plan set
  * by mistake from handing out an unbounded account.
  */
-import { _electron as electron, expect, test, type Page } from '@playwright/test'
+import { _electron as electron, expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,7 +63,6 @@ const STANDARD_UNLOCKS: FeatureId[] = [
   'followAlong',
   'smartRecorder',
   'proPresenter',
-  'ndi',
   'webOutput',
   'assistant',
   'scheduleImporter'
@@ -102,14 +101,14 @@ const used = (plan: PlanId, over: Partial<AccountState['usage']>, active = true)
 /* ================================================================== gates */
 
 test.describe('gate(): every feature, every paid tier', () => {
-  test('the catalogue is exactly the fifteen features this file knows about', () => {
+  test('the catalogue is exactly the fourteen features this file knows about', () => {
     // FEATURE_LABELS is a Record<FeatureId, string>, so its keys are the whole
     // type. A sixteenth feature must be assigned to a tier here deliberately,
     // not inherited by whichever list someone edited last.
     expect(Object.keys(FEATURE_LABELS).sort()).toEqual([...EVERY_FEATURE].sort())
   })
 
-  test('Standard unlocks its twelve and refuses the three Pro adds', () => {
+  test('Standard unlocks its eleven and refuses the three Pro adds', () => {
     const standard = account({ plan: 'standard' })
 
     for (const feature of STANDARD_UNLOCKS) {
@@ -132,7 +131,7 @@ test.describe('gate(): every feature, every paid tier', () => {
     }
   })
 
-  test('Pro unlocks all fifteen', () => {
+  test('Pro unlocks all fourteen', () => {
     const pro = account({ plan: 'pro' })
     for (const feature of EVERY_FEATURE) {
       expect(gate(pro, feature).allowed, `Pro should include ${feature}`).toBe(true)
@@ -354,10 +353,14 @@ test.describe('the account page reports each paid tier honestly', () => {
 
   /** Every number the operator is shown, per tier, read off the real page. */
   const EXPECTED: Record<'standard' | 'pro' | 'scale', { name: string; credits: string; minutes: string; devices: string }> = {
-    standard: { name: 'Standard', credits: '0 / 15,000', minutes: '0 min / 30 h', devices: '0 of 2 signed in' },
-    pro: { name: 'Pro', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 of 3 signed in' },
-    scale: { name: 'Scale', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 of 3 signed in' }
+    standard: { name: 'Standard', credits: '0 / 15,000', minutes: '0 min / 30 h', devices: '0 / 2' },
+    pro: { name: 'Pro', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 / 3' },
+    scale: { name: 'Scale', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 / 3' }
   }
+
+  /** Devices are a meter beside the other two allowances; 38 covers the cap itself. */
+  const seatMeter = (): Locator =>
+    h.page.locator('[class*="listRow"]').filter({ hasText: 'Devices signed in' })
 
   for (const plan of PAID) {
     test(`${plan} shows its own allowances, not another tier's`, async () => {
@@ -370,7 +373,7 @@ test.describe('the account page reports each paid tier honestly', () => {
       // from the wrong tier is the whole bug this catches.
       await expect(h.page.getByText(want.credits, { exact: false }).first()).toBeVisible()
       await expect(h.page.getByText(want.minutes, { exact: false }).first()).toBeVisible()
-      await expect(h.page.getByText(want.devices)).toBeVisible()
+      await expect(seatMeter()).toContainText(want.devices)
       await expect(h.page.getByText('Resets every month.').first()).toBeVisible()
       // A live subscription says nothing about being inactive.
       await expect(h.page.getByText('subscription inactive')).toBeHidden()
@@ -384,7 +387,7 @@ test.describe('the account page reports each paid tier honestly', () => {
     // Free's numbers, not Pro's: 200 credits a week and the two-hour trial.
     await expect(h.page.getByText('0 / 200', { exact: false }).first()).toBeVisible()
     await expect(h.page.getByText('0 min / 2 h', { exact: false }).first()).toBeVisible()
-    await expect(h.page.getByText('0 of 1 signed in')).toBeVisible()
+    await expect(seatMeter()).toContainText('0 / 1')
     await expect(h.page.getByText('Lifetime allowance on Free.')).toBeVisible()
     await expect(h.page.getByText('subscription inactive')).toBeVisible()
 
@@ -557,19 +560,19 @@ test.describe('what the paid tiers actually unlock in the app', () => {
     expect(await storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(false)
   })
 
-  test('Cloud Bible search switches on a paid tier and is refused when the plan lapses', async () => {
+  test('Online Bible search switches on a paid tier and is refused when the plan lapses', async () => {
     await asPlan('standard')
     await goTo(h.page, 'bible')
-    await h.page.getByRole('tab', { name: 'Cloud' }).first().click()
+    await h.page.getByRole('tab', { name: 'Online' }).first().click()
     // Smart search is meaning-matching against the subscription: on Standard
     // the mode really changes.
     await expect.poll(() => storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(false)
 
-    await h.page.getByRole('tab', { name: 'Local' }).first().click()
+    await h.page.getByRole('tab', { name: 'Offline' }).first().click()
     await expect.poll(() => storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(true)
 
     await asPlan('pro', { active: false })
-    await h.page.getByRole('tab', { name: 'Cloud' }).first().click()
+    await h.page.getByRole('tab', { name: 'Online' }).first().click()
     await h.page.waitForTimeout(200)
     // Refused, and left where it was rather than half-switched.
     expect(await storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(true)

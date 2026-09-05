@@ -163,6 +163,14 @@ const BOOK_WORDS = new Set([
 ])
 
 const CUE_WORDS = new Set(['chapter', 'chapters', 'verse', 'verses'])
+
+/** Number words a spoken reference can be built from, for citation stripping. */
+const SPOKEN_NUMBER_WORDS: readonly string[] = [
+  'one','two','three','four','five','six','seven','eight','nine','ten',
+  'eleven','twelve','thirteen','fourteen','fifteen','sixteen','seventeen','eighteen','nineteen',
+  'twenty','thirty','forty','fifty','sixty','seventy','eighty','ninety','hundred',
+  'first','second','third','and'
+]
 const JOIN_WORDS = new Set(['and', 'through', 'thru', 'to', 'until'])
 
 interface Token {
@@ -244,6 +252,26 @@ export const normaliseNumberWords = (text: string): string => {
       continue
     }
 
+    /*
+     * "one hundred AND nineteen" is one number, not two.
+     *
+     * "and" is not a numeral, so it ended the run: [1, 100] was emitted as
+     * "100" and "nineteen" began a fresh one. "Turn to Psalm one hundred and
+     * nineteen" became "Psalm 100 and 19" and raised Psalm 100 as a second
+     * detection alongside the correct Psalm 119 — which, with Auto live on,
+     * could put the wrong psalm in front of the congregation.
+     *
+     * Only the hundreds form joins. After a bare number "and" still separates,
+     * so "Psalm 1 and 2" is still two references.
+     */
+    if (armed && lower === 'and' && run[run.length - 1] === 100) {
+      if (BREAKS_CONTEXT.test(token.tail)) {
+        flushRun()
+        armed = false
+      }
+      continue
+    }
+
     flushRun()
     parts.push(token.word + token.tail)
 
@@ -318,6 +346,15 @@ const contentTokens = (text: string): Set<string> => {
   }
   return out
 }
+
+/**
+ * How far the best paraphrase match must stand above the runner-up.
+ *
+ * Measured, not guessed: borrowed vocabulary ties within a point (75/75/74),
+ * real paraphrases lead by nine or more (77/68, 82/65). Five sits between the
+ * two populations with room on either side.
+ */
+const DECISIVE_MARGIN = 5
 
 /** Strict paraphrase mode: the chunk must genuinely share wording with the verse. */
 export const overlapScore = (chunk: string, verseText: string): number => {
@@ -441,7 +478,23 @@ export const createDetector = (
    */
   const CITATIONS: readonly RegExp[] = [
     /\b(?:[1-3]\s*)?[A-Za-z]+\.?\s+\d+\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?/gi,
-    /\b(?:chapter|verse|verses)(?:\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|and))+/gi
+    /\b(?:chapter|verse|verses)(?:\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|and))+/gi,
+    /*
+     * A book name and a number, with no "chapter" to announce it.
+     *
+     * "Turn with me to Psalm one hundred and nineteen" left the number words
+     * behind for the paraphrase matcher, which found them a home in a
+     * genealogy: Genesis 11:25 arrived at 72% beside the psalm the preacher
+     * had actually named. Naming a book is announcement enough.
+     */
+    new RegExp(
+      String.raw`\b(?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:` +
+        [...BOOK_WORDS].join('|') +
+        String.raw`)\b(?:\s+(?:\d+|` +
+        SPOKEN_NUMBER_WORDS.join('|') +
+        String.raw`))+(?:\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?)?`,
+      'gi'
+    )
   ]
 
   /** The same text with every reference taken out. */
@@ -480,16 +533,39 @@ export const createDetector = (
       } catch {
         continue
       }
-      for (const hit of hits) {
-        const percent = hit.score <= 1 ? hit.score * 100 : hit.score
-        if (percent < para.threshold) continue
-        if (para.strict && overlapScore(chunk, hit.verse.text) < 0.25) continue
-        const label = hit.verse.ref || `${hit.verse.book} ${hit.verse.chapter}:${hit.verse.verse}`
-        const key = dedupeKey(label)
-        if (local.has(key)) continue
-        local.add(key)
-        out.push(build('paraphrase', label, [hit.verse], percent, sourceText))
-      }
+      /*
+       * One verse, and only when the wording actually points at it.
+       *
+       * A paraphrase restates one verse. Speech that merely borrows biblical
+       * vocabulary fits a whole family of verses equally well, and that shows
+       * up as a dead heat: "please stand as we sing the next song of praise to
+       * the lord together" scored Psalms 96:1 at 75, 137:4 at 75 and 149:1 at
+       * 74, and all three went to the congregation. A real paraphrase stands
+       * clear of its runner-up — John 3:16 at 77 over 68, Psalm 23:1 at 82
+       * over 65 — because the wording names one verse and not its neighbours.
+       *
+       * So the best hit has to win by a margin, and it is the only one shown.
+       * A genuine near-tie (a synoptic parallel) now yields nothing rather
+       * than a guess: with Auto live on, only one verse can be on screen, and
+       * the wrong one is worse than none.
+       */
+      const ranked = hits
+        .map((hit) => ({ hit, percent: hit.score <= 1 ? hit.score * 100 : hit.score }))
+        .filter((h) => h.percent >= para.threshold)
+        .sort((x, y) => y.percent - x.percent)
+
+      const best = ranked[0]
+      if (!best) continue
+      const runnerUp = ranked[1]
+      if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
+      if (para.strict && overlapScore(chunk, best.hit.verse.text) < 0.25) continue
+
+      const label =
+        best.hit.verse.ref || `${best.hit.verse.book} ${best.hit.verse.chapter}:${best.hit.verse.verse}`
+      const key = dedupeKey(label)
+      if (local.has(key)) continue
+      local.add(key)
+      out.push(build('paraphrase', label, [best.hit.verse], best.percent, sourceText))
     }
     return out
   }

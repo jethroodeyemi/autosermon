@@ -131,11 +131,34 @@ const buildCanon = (): BuiltCanon => {
   /** Alias text with single spaces, used to build the scanner regex. */
   const spaced = new Set<string>()
 
-  const add = (alias: string, index: number): void => {
+  /*
+   * Registration is two-pass, and the reason is a real defect.
+   *
+   * Keys drop whitespace, so 1 Samuel's generated "i sa" (roman-numeral
+   * prefix + the alias "sa") normalises to "isa" — and because the canon is
+   * built in order, book 9 claimed it before Isaiah, book 23, ever offered its
+   * own abbreviation. Every operator typing "Isa 1:1" got 1 Samuel.
+   *
+   * So a book's own name and abbreviation are registered first, for all 66
+   * books, and only then the generated shorthand. Invented aliases can still
+   * collide with each other — first in canonical order wins, as before — but
+   * none of them can take a key that is some other book's actual name.
+   */
+  const deferred: Array<[string, number]> = []
+
+  const record = (alias: string, index: number): void => {
     const key = normaliseBookKey(alias)
     if (!key) return
     if (!aliases.has(key)) aliases.set(key, index)
     spaced.add(alias.toLowerCase().replace(/\s+/g, ' ').trim())
+  }
+
+  /** A name or abbreviation: registered immediately, and outranks shorthand. */
+  const addPrimary = (alias: string, index: number): void => record(alias, index)
+
+  /** Invented shorthand: registered only once every real name is claimed. */
+  const add = (alias: string, index: number): void => {
+    deferred.push([alias, index])
   }
 
   SEEDS.forEach((seed, i) => {
@@ -149,6 +172,9 @@ const buildCanon = (): BuiltCanon => {
       verseCounts: seed.v
     })
 
+    addPrimary(seed.n, index)
+    addPrimary(seed.a, index)
+
     const numbered = /^([123])\s+(.+)$/.exec(seed.n)
     if (numbered) {
       const n = Number(numbered[1])
@@ -156,13 +182,12 @@ const buildCanon = (): BuiltCanon => {
       for (const prefix of PREFIXES[n]) {
         for (const base of bases) add(`${prefix} ${base}`, index)
       }
-      add(seed.a, index)
     } else {
-      add(seed.n, index)
-      add(seed.a, index)
       for (const extra of seed.x) add(extra, index)
     }
   })
+
+  for (const [alias, index] of deferred) record(alias, index)
 
   // Longest first so "1 John" beats "John" and "Song of Solomon" beats "Song".
   const patterns = [...spaced].sort((a, b) => b.length - a.length)

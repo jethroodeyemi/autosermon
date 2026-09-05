@@ -8,9 +8,9 @@
  */
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { PLAN_IDS, PLANS, fromDbPlan, yearlyMonthly } from '@/lib/plans'
+import { PLANS, fromDbPlan } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
-import { PlanActions } from '@/components/PlanActions'
+import { PlanChooser } from '@/components/PlanChooser'
 import w from '../workspace.module.css'
 
 export const dynamic = 'force-dynamic'
@@ -88,37 +88,7 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
             </p>
           )}
 
-          {PLAN_IDS.map((id) => {
-            const p = PLANS[id]
-            return (
-              <div key={id} className={w.row}>
-                <span className={w.rowMain}>
-                  <span>
-                    {p.name}
-                    {id === plan ? ' · current' : ''}
-                    {!p.available ? ' · by arrangement' : ''}
-                  </span>
-                  <span className={w.rowSub}>
-                    {Number.isFinite(p.limits.devices) ? p.limits.devices : 'Unlimited'} device
-                    {p.limits.devices === 1 ? '' : 's'} · {p.limits.aiCredits.toLocaleString()} credits /{' '}
-                    {p.limits.creditPeriod} · {Math.round(p.limits.cloudMinutes / 60)} h{' '}
-                    {p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'}
-                  </span>
-                </span>
-                <span className="mono" style={{ fontSize: 13, color: 'var(--fg-muted)' }}>
-                  {p.price === 0 ? '$0' : `$${p.price} · $${yearlyMonthly(p)} yearly`}
-                </span>
-                {stripeReady && (
-                  <PlanActions
-                    plan={id}
-                    current={id === plan}
-                    purchasable={p.available && p.price > 0}
-                    hasBilling={hasBilling}
-                  />
-                )}
-              </div>
-            )
-          })}
+          <PlanChooser plan={plan} stripeReady={stripeReady} hasBilling={hasBilling} />
         </section>
       </div>
     </>
