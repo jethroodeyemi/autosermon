@@ -33,7 +33,11 @@ const TABS = ['AI detection', 'AI notes', 'General', 'Translations']
 /** The shipped guidance, so "Reset to recommended" restores the real default. */
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
 
-type GeneralBoolKey = Exclude<keyof Settings['bible']['general'], 'directColor' | 'paraphraseColor'>
+/** The switches in `bible.general`; the colours and the threshold are not. */
+type GeneralBoolKey = Exclude<
+  keyof Settings['bible']['general'],
+  'directColor' | 'paraphraseColor' | 'autoLiveThreshold'
+>
 
 export const BibleAiPage: React.FC = () => {
   const [tab, setTab] = useSettingsTab(TABS)

@@ -526,7 +526,20 @@ export const useStore = create<Store>()(
            * where the operator can look at one before showing it; they no
            * longer reach the congregation on their own.
            */
-          if (get().autoLive && e.detection.kind === 'direct' && e.detection.verses.length) {
+          /*
+           * A reference the preacher read goes out; a guess has to be sure.
+           *
+           * Over a recorded service most of the paraphrases that reached the
+           * screen were wrong — Exodus 32:29 from the words "every mountain",
+           * John 1:10 from a closing "praise the Lord" — and they scored in
+           * the middle seventies while the one that belonged there scored 94.
+           * The bar is deliberately high rather than tuned to catch as many as
+           * possible: what it protects is the congregation, and a paraphrase
+           * under it is still in the panel to be chosen by hand.
+           */
+          const bar = get().settings?.bible.general.autoLiveThreshold ?? 85
+          const sure = e.detection.kind === 'direct' || e.detection.confidence >= bar
+          if (get().autoLive && sure && e.detection.verses.length) {
             void get().goLive({
               type: 'scripture',
               verses: e.detection.verses,

@@ -827,6 +827,21 @@ export interface Settings {
       hoverPreview: boolean
       directColor: string
       paraphraseColor: string
+      /**
+       * How sure a paraphrase must be before Auto live sends it out.
+       *
+       * A reference the preacher read aloud is a fact and goes up regardless;
+       * this governs the other kind, where the app is judging that some
+       * wording resembles a verse. Confidence does not separate the good
+       * guesses from the bad across the whole range — over a recorded service
+       * the genuine ones scored 94, 79, 76 and 75 and the wrong ones 78, 77
+       * and 75 — so this is not a dial for catching more of them. It is a dial
+       * for being sure about the few that do go out: set high, most genuine
+       * matches stay in the panel and the ones that reach the congregation are
+       * right. At 85 over that service, exactly one paraphrase went live and
+       * it belonged there.
+       */
+      autoLiveThreshold: number
     }
   }
   display: {

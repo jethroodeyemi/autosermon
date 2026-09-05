@@ -71,6 +71,9 @@ async function startListening(): Promise<boolean> {
   return true
 }
 
+const program = (): Promise<{ content: { ref?: string } | null }> =>
+  invoke(h.page, 'program:state')
+
 const detections = (): Promise<Detection[]> => storeState<Detection[]>(h.page, 'detections')
 
 /** A clean panel, so each case reads only its own detections. */
@@ -423,4 +426,122 @@ test('a verse spoken as its own sentence still joins its chapter', async () => {
   await expect
     .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
     .toContain('Zechariah 4:6')
+})
+
+test('Auto live carries what was read out, and only a sure paraphrase', async () => {
+  /*
+   * Confidence does not sort good paraphrases from bad across the range —
+   * measured over a recorded service the genuine ones scored 94, 79, 76 and 75
+   * while the wrong ones scored 78, 77 and 75. So the bar is not set to catch
+   * as many as possible; it is set high enough that the few which do go out on
+   * their own are right. At 85 over that service every paraphrase reaching the
+   * screen belonged there, and the rest stayed in the panel to be chosen.
+   */
+  await freshSession()
+  await invoke(h.page, 'settings:patch', {
+    bible: {
+      general: { autoLiveThreshold: 85 },
+      paraphrase: { enabled: true, strict: true, threshold: 60 }
+    }
+  })
+  await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setAutoLive: (on: boolean) => void } }
+    }).__STORE__
+    store.getState().setAutoLive(true)
+  })
+  await invoke(h.page, 'program:clear')
+
+  // A reference read aloud is a fact: it goes up whatever the bar says.
+  await say('Please turn with me to John 3 verse 16.')
+  await expect
+    .poll(async () => (await program()).content?.ref ?? '', { timeout: 10_000 })
+    .toBe('John 3:16')
+
+  /*
+   * Now a paraphrase under the bar. It must reach the panel and stop there —
+   * the operator can still choose it, but the congregation is not shown a
+   * guess.
+   */
+  await invoke(h.page, 'program:clear')
+  await expect.poll(async () => (await program()).content, { timeout: 5000 }).toBeNull()
+
+  const before = (await detections()).length
+  await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: {
+        getState: () => { handleEvent: (e: unknown) => void }
+      }
+    }).__STORE__
+    store.getState().handleEvent({
+      type: 'transcription:detection',
+      detection: {
+        id: 'spec-low',
+        kind: 'paraphrase',
+        ref: 'Exodus 32:29',
+        translation: 'KJV',
+        confidence: 78,
+        sourceText: 'every mountain',
+        verses: [
+          {
+            ref: 'Exodus 32:29',
+            bookIndex: 2,
+            book: 'Exodus',
+            chapter: 32,
+            verse: 29,
+            text: 'placeholder',
+            translation: 'KJV'
+          }
+        ],
+        at: Date.now()
+      }
+    })
+  })
+
+  await expect.poll(async () => (await detections()).length, { timeout: 5000 }).toBe(before + 1)
+  expect(
+    (await program()).content,
+    'a paraphrase under the bar must not reach the congregation on its own'
+  ).toBeNull()
+
+  // And one over the bar does go.
+  await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { handleEvent: (e: unknown) => void } }
+    }).__STORE__
+    store.getState().handleEvent({
+      type: 'transcription:detection',
+      detection: {
+        id: 'spec-high',
+        kind: 'paraphrase',
+        ref: 'Psalms 114:3',
+        translation: 'KJV',
+        confidence: 94,
+        sourceText: 'the sea saw it and fled',
+        verses: [
+          {
+            ref: 'Psalms 114:3',
+            bookIndex: 19,
+            book: 'Psalms',
+            chapter: 114,
+            verse: 3,
+            text: 'placeholder',
+            translation: 'KJV'
+          }
+        ],
+        at: Date.now()
+      }
+    })
+  })
+  await expect
+    .poll(async () => (await program()).content?.ref ?? '', { timeout: 10_000 })
+    .toBe('Psalms 114:3')
+
+  await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setAutoLive: (on: boolean) => void } }
+    }).__STORE__
+    store.getState().setAutoLive(false)
+  })
+  await invoke(h.page, 'program:clear')
 })

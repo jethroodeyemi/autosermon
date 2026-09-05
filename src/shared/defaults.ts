@@ -380,7 +380,13 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
       versePredictions: true,
       hoverPreview: true,
       directColor: '#22c55e',
-      paraphraseColor: '#f97316'
+      paraphraseColor: '#f97316',
+      /*
+       * High on purpose. Below this a paraphrase still reaches the panel for
+       * the operator to look at; above it, the app is sure enough to put it in
+       * front of the congregation on its own.
+       */
+      autoLiveThreshold: 85
     }
   },
   display: {

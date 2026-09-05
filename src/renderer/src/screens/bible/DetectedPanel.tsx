@@ -93,6 +93,7 @@ export const DetectedPanel: React.FC = () => {
   const directColor = general?.directColor ?? '#22c55e'
   const paraphraseColor = general?.paraphraseColor ?? '#f97316'
   const paraPct = bible?.paraphrase.threshold ?? 60
+  const autoLivePct = general?.autoLiveThreshold ?? 85
   const paraphraseOn = bible?.paraphrase.enabled ?? false
 
   /* -------------------------------------------------------- the feed */
@@ -302,6 +303,27 @@ export const DetectedPanel: React.FC = () => {
           >
             Auto live
           </button>
+          {/*
+            How sure a paraphrase must be before it goes out on its own.
+            A reference the preacher read is sent whatever this says; this is
+            for wording the app judges to resemble a verse, which is where the
+            wrong ones came from. High keeps the congregation safe rather than
+            catching more matches — the rest wait in the panel.
+          */}
+          <label className={s.numField} title="Paraphrases below this stay in the panel">
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={autoLivePct}
+              aria-label="Auto live confidence for paraphrases, percent"
+              disabled={!autoLive}
+              onChange={(e) =>
+                void patchSettings({ bible: { general: { autoLiveThreshold: clampPct(e.target.value) } } })
+              }
+            />
+            <span>%</span>
+          </label>
         </div>
 
         <div className={s.togRow}>
