@@ -304,8 +304,29 @@ export const canonicaliseRefs = (text: string): string =>
     )
     .replace(/(\d+:\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1-$2')
 
+/**
+ * A verse given as its own sentence still belongs to the chapter before it.
+ *
+ * "So they use Zechariah chapter four. Verse six, God is telling us here." is
+ * how a reference is actually spoken, and the recogniser puts a full stop
+ * where the speaker drew breath. The parser stops at that full stop, so the
+ * chapter was found and the verse thrown away — the operator got Zechariah 4:1
+ * for a sentence that named 4:6.
+ *
+ * Only ever joins a number to a number: the words between them must be a
+ * "verse" and nothing else, so a chapter followed by a real sentence that
+ * happens to start with a number is untouched.
+ */
+const joinSpokenVerse = (text: string): string =>
+  text.replace(/(\d{1,3})\s*[.,;:]\s*(?:and\s+)?vv?ss?\.?|(\d{1,3})\s*[.,;:]\s*(?:and\s+)?verses?\b\.?\s*(\d{1,3})/gi, (
+    whole,
+    _a,
+    chapter,
+    verse
+  ) => (chapter && verse ? `${chapter}:${verse}` : whole))
+
 export const normaliseForDetection = (text: string): string =>
-  canonicaliseRefs(normaliseNumberWords(text))
+  canonicaliseRefs(joinSpokenVerse(normaliseNumberWords(text)))
 
 /* ------------------------------------------------------------ ref helpers */
 
@@ -414,6 +435,14 @@ const RECENT_LIMIT = 20
  * 1:1 got nothing the second time.
  */
 const RECENT_MS = 10_000
+/**
+ * How long a chapter stays the one a bare verse belongs to.
+ *
+ * Long enough to walk through a passage, short enough that a verse number
+ * mentioned much later is not dragged back to a chapter nobody is reading any
+ * more.
+ */
+const ANCHOR_MS = 180_000
 
 /**
  * A detection that is only a chapter's opening verse — "Judges 4:1".
@@ -530,6 +559,14 @@ export const createDetector = (
    */
   let pending: { detections: Detection[]; line: string } | null = null
   let pendingTimer: NodeJS.Timeout | null = null
+  /**
+   * The chapter last named out loud, so a bare verse can be placed in it.
+   *
+   * Preaching walks through a passage: the book and chapter are given once and
+   * everything after that is "verse five", "verse six", "and the next verse".
+   * Every one of those was thrown away, because on its own it names nothing.
+   */
+  let anchor: { book: string; bookIndex: number; chapter: number; at: number } | null = null
 
   const seen = (ref: string): boolean => {
     const key = dedupeKey(ref)
@@ -596,6 +633,51 @@ export const createDetector = (
     }
   }
 
+  /**
+   * A verse given with no book, placed in the chapter last named.
+   *
+   * "And if we go to verse five of that same chapter" is a reference, and the
+   * only thing missing from it is what the speaker had already said. Guarded
+   * three ways: the line must name no book of its own, the chapter must have
+   * been given recently, and the verse must exist in it.
+   */
+  const carriedVerse = (text: string): Detection[] => {
+    const bible = ctx.services.bible
+    const held = anchor
+    if (!bible || !held) return []
+    if (Date.now() - held.at > ANCHOR_MS) return []
+
+    const normalised = normaliseNumberWords(text)
+    // A book of its own means this is not a continuation.
+    for (const word of normalised.toLowerCase().split(/[^a-z]+/)) {
+      if (BOOK_WORDS.has(word)) return []
+    }
+    const match = /\bverses?\s+(\d{1,3})(?:\s*(?:[-–]|\s+(?:to|through|and)\s+)\s*(\d{1,3}))?/i.exec(
+      normalised
+    )
+    if (!match) return []
+
+    const verse = Number(match[1])
+    const endVerse = match[2] ? Number(match[2]) : undefined
+    if (!Number.isFinite(verse) || verse < 1) return []
+
+    const ref: VerseRef = {
+      book: held.book,
+      bookIndex: held.bookIndex,
+      chapter: held.chapter,
+      verse,
+      ...(endVerse && endVerse > verse ? { endVerse } : {})
+    }
+    let verses: Verse[] = []
+    try {
+      verses = bible.verses(translation(), ref)
+    } catch {
+      return []
+    }
+    if (!verses.length) return []
+    return [build('direct', formatRef(ref), verses, 100, text)]
+  }
+
   const tier1 = (text: string): Detection[] => {
     const bible = ctx.services.bible
     if (!bible) return []
@@ -660,7 +742,20 @@ export const createDetector = (
    * as a whole run of number words rather than one, because stripping only
    * "twenty" leaves "eight" behind and that is the token that did the damage.
    */
+  /*
+   * The names of the translations themselves.
+   *
+   * "Let's see that in the New Living Translation" came back as Hebrews 11:5 at
+   * eighty-one per cent, because that verse says "translated" three times and
+   * "translation" once, and the word is rare enough to carry the match on its
+   * own. With Auto live on, naming a translation put a verse about Enoch on the
+   * screen. Naming the book you are reading from is not a paraphrase of it.
+   */
+  const TRANSLATION_NAMES =
+    /\b(?:the\s+)?(?:new\s+)?(?:king\s+james(?:\s+version)?|american\s+standard(?:\s+version)?|revised\s+standard(?:\s+version)?|standard\s+version|living\s+translation|international\s+version|english\s+standard(?:\s+version)?|christian\s+standard(?:\s+bible)?|amplified(?:\s+bible)?|good\s+news(?:\s+translation|\s+bible)?|the\s+message|douay[\s-]rheims|young'?s\s+literal(?:\s+translation)?|webster'?s(?:\s+bible)?|kjv|nkjv|niv|nlt|esv|nasb|nrsv|rsv|asv|csb|hcsb|msg|amp|gnt|ylt|wbs|web|bbe|dbt?|erv)\b/gi
+
   const CITATIONS: readonly RegExp[] = [
+    TRANSLATION_NAMES,
     /\b(?:[1-3]\s*)?[A-Za-z]+\.?\s+\d+\s*[:.]\s*\d+(?:\s*[-–]\s*\d+)?/gi,
     /\b(?:chapter|verse|verses)(?:\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|first|second|third|and))+/gi,
     /*
@@ -764,6 +859,15 @@ export const createDetector = (
         for (const detection of found) {
           if (seen(detection.ref)) continue
           remember(detection.ref)
+          const first = detection.verses[0]
+          if (detection.kind === 'direct' && first) {
+            anchor = {
+              book: first.book,
+              bookIndex: first.bookIndex,
+              chapter: first.chapter,
+              at: Date.now()
+            }
+          }
           onDetection(detection)
         }
       }
@@ -801,7 +905,12 @@ export const createDetector = (
         if (!completed) emit(held.detections)
       }
 
-      const direct = preferVerses(tier1(line))
+      const parsed = preferVerses(tier1(line))
+      /*
+       * Nothing named here, but a verse number given on its own belongs to
+       * whatever chapter was last named out loud.
+       */
+      const direct = parsed.length ? parsed : carriedVerse(line)
       /*
        * A chapter-only reference at the very end of a line is provisional; one
        * in the middle is not, because the speaker moved on without giving a
@@ -891,6 +1000,7 @@ export const createDetector = (
       if (pendingTimer) clearTimeout(pendingTimer)
       pendingTimer = null
       pending = null
+      anchor = null
     }
   }
 }

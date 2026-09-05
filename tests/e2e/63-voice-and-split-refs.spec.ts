@@ -340,3 +340,87 @@ test('a passage is a passage, and a chapter is its first verse', async () => {
   expect(await detect('Romans 8:28')).toEqual(['Romans 8:28'])
   expect(await detect('Genesis 1 verse 5')).toEqual(['Genesis 1:5'])
 })
+
+test('a verse given on its own belongs to the chapter last named', async () => {
+  /*
+   * Preaching walks through a passage. The book and chapter are given once and
+   * everything after is "verse five", "verse six" — references with the only
+   * missing part being what the speaker already said. Every one was discarded.
+   */
+  await freshSession()
+  await say('The Bible tells us in Romans chapter 8.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Romans 8:1')
+
+  await say('And if we go to verse five of that same chapter it says those who live according to the flesh.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Romans 8:5')
+
+  await say('Now look at verse six with me.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Romans 8:6')
+})
+
+test('a bare verse is not dragged into a chapter nobody named', async () => {
+  await freshSession()
+  // No chapter has been given in this session, so there is nothing to carry.
+  await say('there were twelve of them, and verse five of the report said so.')
+  await h.page.waitForTimeout(2000)
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `a verse with no chapter behind it became scripture: ${JSON.stringify(refs)}`).toEqual([])
+})
+
+test('a line that names its own book is not treated as a continuation', async () => {
+  await freshSession()
+  await say('Turn with me to Romans chapter 8.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Romans 8:1')
+
+  // Naming a different book means this is a new reference, not verse 2 of Romans.
+  await say('Now turn to John chapter 3 verse 2.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('John 3:2')
+  expect((await detections()).map((d) => d.ref)).not.toContain('Romans 8:2')
+})
+
+test('a translation named out loud is not mistaken for scripture', async () => {
+  /*
+   * "Let's see that in the New Living Translation" came back as Hebrews 11:5 at
+   * eighty-one per cent — that verse says "translated" three times, and the
+   * word is rare enough to carry a match on its own. With Auto live on, naming
+   * a translation put a verse about Enoch in front of the congregation.
+   */
+  await freshSession()
+  await invoke(h.page, 'settings:patch', {
+    bible: { paraphrase: { enabled: true, strict: true, threshold: 60 } }
+  })
+  for (const line of [
+    "Let's see that in the New Living Translation.",
+    'Let us read that in the King James.',
+    'I am reading from the ESV this morning.'
+  ]) {
+    await say(line)
+  }
+  await h.page.waitForTimeout(2500)
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `naming a translation raised scripture: ${JSON.stringify(refs)}`).toEqual([])
+})
+
+test('a verse spoken as its own sentence still joins its chapter', async () => {
+  /*
+   * "So they use Zechariah chapter four. Verse six, God is telling us here." is
+   * how a reference is actually given, and the recogniser puts a full stop
+   * where the speaker drew breath. The chapter was found and the verse thrown
+   * away, so the operator got Zechariah 4:1 for a sentence naming 4:6.
+   */
+  await freshSession()
+  await say('So they use Zechariah chapter 4. Verse 6, God is telling us here.')
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Zechariah 4:6')
+})
