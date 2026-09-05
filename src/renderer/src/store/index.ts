@@ -545,6 +545,10 @@ export const useStore = create<Store>()(
             settings: e.settings,
             thumbWidth: e.settings.ui.thumbWidth,
             view: e.settings.ui.view,
+            // The chosen translation is mirrored here too, so a change made
+            // anywhere but this screen's own selector — the Settings page, an
+            // import, a spoken "put that in KJV" — moves the selector with it.
+            translation: e.settings.bible.defaultTranslation,
             bibleSearchLocal: e.settings.bible.searchMode === 'offline',
             updateHistory: e.settings.bible.updateHistory
           })

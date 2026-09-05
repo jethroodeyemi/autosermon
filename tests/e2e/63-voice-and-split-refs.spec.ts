@@ -1,0 +1,182 @@
+/**
+ * Two things a preacher does that the app used to miss.
+ *
+ * Saying a reference that the recogniser happens to cut in half — "Revelation
+ * ten" landing in one window and "verse two" in the next — left neither half
+ * parseable, so a reference said perfectly clearly was never detected.
+ *
+ * And asking for a different translation out loud did nothing at all: the
+ * voice commands covered verse and chapter navigation, slides and blackout,
+ * and had nothing for the translation.
+ */
+import { expect, test } from '@playwright/test'
+import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join } from 'node:path'
+import { invoke, launch, storeState, type Harness } from './helpers'
+import type { BibleTranslation, Detection, Settings } from '../../src/shared/types'
+
+let h: Harness
+
+test.beforeAll(async () => {
+  h = await launch()
+})
+test.afterAll(async () => {
+  await invoke(h?.page, 'transcribe:stop').catch(() => undefined)
+  await h?.close()
+})
+
+/** The engine and model this machine already has, from the real profile. */
+function borrowedEngine(): { binary: string; model: string } | null {
+  const root =
+    process.platform === 'win32'
+      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon', 'models')
+      : join(homedir(), '.config', 'autosermon', 'models')
+  if (!existsSync(root)) return null
+  const names = process.platform === 'win32' ? ['whisper-cli.exe', 'whisper.exe'] : ['whisper-cli', 'whisper']
+  const binary = [join(root, 'bin'), root]
+    .flatMap((dir) => names.map((n) => join(dir, n)))
+    .find((p) => existsSync(p))
+  const model = readdirSync(root).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+  return binary && model ? { binary, model: join(root, model) } : null
+}
+
+/**
+ * Starts a real driver so pushed text travels the path a recognised line does.
+ *
+ * `transcribe:pushText` is refused when nothing is listening, and the point is
+ * to exercise the live route through detection and the voice commands rather
+ * than a one-shot helper.
+ */
+async function startListening(): Promise<boolean> {
+  const borrowed = borrowedEngine()
+  if (!borrowed) return false
+  const models = join(h.userData, 'models')
+  mkdirSync(models, { recursive: true })
+  const local = join(models, basename(borrowed.model))
+  if (!existsSync(local)) copyFileSync(borrowed.model, local)
+  await invoke(h.page, 'settings:patch', {
+    transcription: {
+      mode: 'local',
+      localBinary: borrowed.binary,
+      // No microphone: every line in these tests is pushed deliberately.
+      microphoneId: 'no-such-microphone'
+    }
+  })
+  const offered = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
+  const usable = offered.find((m) => m.installed)
+  if (!usable) return false
+  await invoke(h.page, 'settings:patch', { transcription: { localModel: usable.id } })
+  await invoke(h.page, 'transcribe:start', 'local')
+  return true
+}
+
+const detections = (): Promise<Detection[]> => storeState<Detection[]>(h.page, 'detections')
+const settings = (): Promise<Settings> => invoke<Settings>(h.page, 'settings:get')
+
+/** Feeds one recogniser window, as the driver does when whisper returns. */
+async function say(line: string): Promise<void> {
+  await invoke(h.page, 'transcribe:pushText', line, true)
+  await h.page.waitForTimeout(350)
+}
+
+test('a reference split across two recogniser windows is still detected', async () => {
+  test.skip(!(await startListening()), 'no whisper.cpp engine and model on this machine')
+
+  // Exactly how it came out of the recogniser: the cut fell between the
+  // chapter and the verse.
+  await say('and then he said something else entirely')
+  await say('so we turn to Revelation 10')
+  await say('verse 2 Can you open Revelation 10 verse 2? No.')
+  await h.page.waitForTimeout(800)
+
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `nothing was detected across the split — got ${JSON.stringify(refs)}`).toContain('Revelation 10:2')
+})
+
+test('a full stop between the windows is not joined across', async () => {
+  await invoke(h.page, 'transcribe:newSession')
+  await h.page.evaluate(async () => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }
+    }).__STORE__
+    await store.getState().newTranscriptSession()
+  })
+
+  /*
+   * "…in chapter 3." followed by "16 people were there" must not become
+   * 3:16. Whisper punctuates a full stop, and that is the signal.
+   */
+  await say('he spoke about this in Genesis chapter 3.')
+  await say('16 people were there that evening.')
+  await h.page.waitForTimeout(800)
+
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `a phantom reference was invented across a sentence end: ${JSON.stringify(refs)}`).not.toContain(
+    'Genesis 3:16'
+  )
+})
+
+test('asking out loud for another translation changes the one in use', async () => {
+  const installed = await invoke<BibleTranslation[]>(h.page, 'bible:translations')
+  const usable = installed.filter((t) => t.installed).map((t) => t.id)
+  expect(usable.length, 'no translation is installed to switch to').toBeGreaterThan(0)
+  const target = usable[0]
+
+  // Somewhere else to start from, so the change is visible.
+  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'ZZZ' } })
+  expect((await settings()).bible.defaultTranslation).toBe('ZZZ')
+
+  await say(`I want it in ${target}`)
+  await expect
+    .poll(async () => (await settings()).bible.defaultTranslation, { timeout: 5000 })
+    .toBe(target)
+
+  // And the Bible screen's own selector follows, rather than showing the
+  // translation it was opened with.
+  await expect.poll(async () => storeState<string>(h.page, 'translation'), { timeout: 5000 }).toBe(target)
+})
+
+test('the same request in the other phrasings a preacher uses', async () => {
+  const target = (await invoke<BibleTranslation[]>(h.page, 'bible:translations')).find((t) => t.installed)!
+  for (const phrase of [
+    `switch to ${target.id}`,
+    `read that in the ${target.name}`,
+    `let us read that in ${target.id}`,
+    `put that in ${target.id}`
+  ]) {
+    await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'ZZZ' } })
+    await say(phrase)
+    await expect
+      .poll(async () => (await settings()).bible.defaultTranslation, { timeout: 5000 })
+      .toBe(target.id)
+  }
+})
+
+test('a sentence that merely mentions a translation is left alone', async () => {
+  const target = (await invoke<BibleTranslation[]>(h.page, 'bible:translations')).find((t) => t.installed)!
+  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'ZZZ' } })
+
+  /*
+   * Preaching about a translation is not an instruction to change to it. The
+   * rule is length: a request is a handful of words.
+   */
+  await say(`and that is exactly how the verse reads when you look at it in the ${target.name}`)
+  await h.page.waitForTimeout(600)
+  expect(
+    (await settings()).bible.defaultTranslation,
+    'a sentence about a translation was treated as a command'
+  ).toBe('ZZZ')
+
+  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: target.id } })
+})
+
+test('asking for a translation that is not installed does nothing', async () => {
+  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'KJV' } })
+  await say('I want it in the New International Version')
+  await h.page.waitForTimeout(600)
+  expect(
+    (await settings()).bible.defaultTranslation,
+    'a translation this machine does not have must not be selected'
+  ).toBe('KJV')
+})

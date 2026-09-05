@@ -560,6 +560,7 @@ export const createDetector = (
       if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
       if (para.strict && overlapScore(chunk, best.hit.verse.text) < 0.25) continue
 
+
       const label =
         best.hit.verse.ref || `${best.hit.verse.book} ${best.hit.verse.chapter}:${best.hit.verse.verse}`
       const key = dedupeKey(label)
@@ -575,11 +576,32 @@ export const createDetector = (
       const line = text.trim()
       if (!line) return
 
-      for (const detection of tier1(line)) {
-        if (seen(detection.ref)) continue
-        remember(detection.ref)
-        onDetection(detection)
+      const emit = (found: Detection[]): void => {
+        for (const detection of found) {
+          if (seen(detection.ref)) continue
+          remember(detection.ref)
+          onDetection(detection)
+        }
       }
+
+      emit(tier1(line))
+
+      /*
+       * A reference the recogniser split in half.
+       *
+       * Lines arrive one recogniser window at a time, and a window is cut on a
+       * pause — which can land in the middle of "Revelation ten verse two",
+       * leaving "Revelation ten" in one line and "verse two" in the next.
+       * Neither half parses, so a reference the preacher said perfectly
+       * clearly was never detected. Joined with the line before it, it is.
+       *
+       * Only across a boundary that was not the end of a sentence: whisper
+       * punctuates what it believes to be a full stop, and joining across one
+       * of those is how "…in chapter 3." and "16 people were there" would
+       * become a phantom 3:16.
+       */
+      const previous = window.length ? window[window.length - 1] : ''
+      if (previous && !/[.!?]["')\]]*\s*$/.test(previous)) emit(tier1(`${previous} ${line}`))
 
       const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
       window.push(line)

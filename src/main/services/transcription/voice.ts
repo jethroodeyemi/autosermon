@@ -8,7 +8,7 @@
  */
 import { normaliseNumberWords, formatRef } from './detect'
 import type { ServiceContext } from '../../context'
-import type { ProgramContent, Slide, Verse, VerseRef } from '../../../shared/types'
+import type { BibleTranslation, ProgramContent, Slide, Verse, VerseRef } from '../../../shared/types'
 
 /** Longest chapter in the canon (Psalm 119) — the upper bound when probing. */
 const MAX_VERSE = 176
@@ -48,6 +48,51 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
   const slideControlEnabled = (): boolean =>
     ctx.settings().hotkeys.voiceSlideControl?.enabled === true
   const slidesEnabled = (): boolean => ctx.settings().songs.hotkeysEnabled
+
+  /**
+   * The spoken forms of one translation.
+   *
+   * A preacher says "in KJV", "in the King James", or spells it out; the
+   * recogniser writes any of "KJV", "K.J.V." or "kay jay vee". All of them
+   * have to land on the same translation, and only on one that is actually
+   * installed — asking for a translation this machine does not have should do
+   * nothing rather than blank the screen.
+   */
+  const spokenForms = (t: BibleTranslation): string[] => {
+    const id = t.id.toLowerCase()
+    const name = t.name.toLowerCase()
+    const forms = new Set<string>([id, name])
+    // "k j v", which is what a spelled-out abbreviation normalises to.
+    forms.add(id.split('').join(' '))
+    // Letter names, for a recogniser that writes the sound rather than the
+    // letter. Only the ambiguous ones are worth listing.
+    const said: Record<string, string> = { k: 'kay', j: 'jay', v: 'vee', w: 'double u' }
+    forms.add(id.split('').map((c) => said[c] ?? c).join(' '))
+    // "King James Version" is also "King James"; "Webster's Bible" is
+    // "Webster's". The trailing noun is the part nobody says.
+    const trimmed = name.replace(/\s+(version|bible|translation)$/i, '').trim()
+    if (trimmed) forms.add(trimmed)
+    forms.add(trimmed.replace(/'s\b/g, ''))
+    return [...forms].filter(Boolean)
+  }
+
+  /** The installed translation a spoken phrase names, if any. */
+  const translationNamed = (phrase: string): BibleTranslation | null => {
+    const bible = ctx.services.bible
+    if (!bible) return null
+    const wanted = phrase.trim().toLowerCase().replace(/\s+/g, ' ')
+    if (!wanted) return null
+    let installed: BibleTranslation[] = []
+    try {
+      installed = bible.installed().filter((t) => t.installed)
+    } catch {
+      return null
+    }
+    for (const t of installed) {
+      if (spokenForms(t).includes(wanted)) return t
+    }
+    return null
+  }
 
   const scriptureContent = (): { verses: Verse[]; translation: string } | null => {
     const content = ctx.services.program?.state().content
@@ -181,6 +226,42 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     return true
   }
 
+  /**
+   * Put the passage that is up now into another translation, and keep it there.
+   *
+   * Both halves matter. Re-reading the live verse is what was asked for; making
+   * it the working translation is what "I want it in KJV" means for the rest of
+   * the sermon, and without it the next detected verse would come back in the
+   * old one.
+   */
+  const useTranslation = (t: BibleTranslation): boolean => {
+    const current = scriptureContent()
+    void ctx.patchSettings({ bible: { defaultTranslation: t.id } }).catch(() => undefined)
+
+    if (!current) {
+      // Nothing on screen to re-read; the switch still stands for what comes
+      // next, and saying so is the only way the operator knows it took.
+      ctx.toast('info', `Scripture will be shown in ${t.id}.`)
+      return true
+    }
+
+    const first = current.verses[0]
+    const last = current.verses[current.verses.length - 1]
+    const ref: VerseRef = {
+      book: first.book,
+      bookIndex: first.bookIndex,
+      chapter: first.chapter,
+      verse: first.verse,
+      ...(last.verse !== first.verse ? { endVerse: last.verse } : {}),
+      ...(last.chapter !== first.chapter ? { endChapter: last.chapter } : {})
+    }
+    if (!showRef(t.id, ref)) {
+      ctx.toast('warn', `${t.id} does not have that passage.`)
+      return true
+    }
+    return true
+  }
+
   const clearScreen = (): boolean => {
     const program = ctx.services.program
     if (!program) return false
@@ -200,7 +281,8 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
   const rules: Array<{
     label: string
     re: RegExp
-    run: (match: RegExpMatchArray) => boolean
+    /** `phrase` is the normalised utterance the pattern matched against. */
+    run: (match: RegExpMatchArray, phrase: string) => boolean
     /** Acts on the live output, so it obeys the opt-in setting. */
     slideControl?: boolean
   }> = [
@@ -220,6 +302,34 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       label: 'go to verse',
       re: /^(?:go to|jump to|show|show me) verse (\d{1,3})$/,
       run: (m) => goToVerse(Number(m[1]))
+    },
+    /*
+     * "I want it in KJV", "let us read that in the King James", "switch to
+     * Webster", "use the New King James".
+     *
+     * Two things keep an ordinary sentence from firing this. The tail has to
+     * name a translation that is actually installed, and the whole utterance
+     * has to be short — a request is a handful of words, where "and that is
+     * exactly how it reads in the King James Version" is a sentence about
+     * scripture rather than an instruction about it.
+     */
+    {
+      label: 'change translation',
+      re: /^(?:.{0,40}?\b)?(?:in|into|to|using)\s+(?:the\s+)?([\w' ]{2,40})$/,
+      run: (m, phrase) => {
+        if (phrase.split(' ').length > 8) return false
+        const named = translationNamed(m[1])
+        return named ? useTranslation(named) : false
+      }
+    },
+    {
+      label: 'change translation',
+      re: /^(?:switch|change|set|use)\s+(?:the\s+)?(?:translation\s+)?(?:to\s+)?(?:the\s+)?([\w' ]{2,40})$/,
+      run: (m, phrase) => {
+        if (phrase.split(' ').length > 8) return false
+        const named = translationNamed(m[1])
+        return named ? useTranslation(named) : false
+      }
     },
     { slideControl: true, label: 'clear screen', re: /^clear (?:the )?(?:screen|output|display)$/, run: () => clearScreen() },
     { slideControl: true, label: 'next slide', re: /^(?:go to the |go to |show )?next slide$/, run: () => moveSlide(1) },
@@ -242,7 +352,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
           if (!match) continue
           let fired = false
           try {
-            fired = rule.run(match)
+            fired = rule.run(match, phrase)
           } catch (err) {
             ctx.toast('error', `Voice command failed: ${err instanceof Error ? err.message : String(err)}`)
             return true
