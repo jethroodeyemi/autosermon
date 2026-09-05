@@ -11,18 +11,23 @@
  * search covers what the church already has; this searches somebody else's
  * library, over the network, and the two are not the same question.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { Id } from '@shared/types'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { StockKind, StockResult } from '@shared/ipc'
 import { useStore } from '@/store'
-import { Button, InputGroup, SearchIcon, Segmented, Spinner, cx, useToast } from '@/components/ui'
+import {
+  Button,
+  CheckIcon,
+  DownloadIcon,
+  InputGroup,
+  SearchIcon,
+  Segmented,
+  Spinner,
+  cx,
+  useToast
+} from '@/components/ui'
 import { bytes } from '@/components/media/shared'
 import s from './service.module.css'
 
-export interface StockShelfProps {
-  /** The shelf a saved file is filed onto, or null for the root. */
-  shelf: Id | null
-}
 
 /** Something to look at before a word has been typed. */
 const SUGGESTIONS = ['light', 'clouds', 'mountains', 'stained glass', 'candles', 'sunrise']
@@ -34,8 +39,19 @@ const runtime = (seconds: number | undefined): string => {
   return `${m}:${String(sec).padStart(2, '0')}`
 }
 
-export const StockShelf: React.FC<StockShelfProps> = ({ shelf }) => {
+/**
+ * A download always lands in the library at large, never on the shelf that
+ * happened to be open behind this one.
+ *
+ * Stock is not a folder — it is a search — so "the current shelf" while it is
+ * open is whichever one the operator looked at last, which is not a choice
+ * they made about this file. Downloads were being filed there and going
+ * missing. Unfiled means it appears in All media, which is where someone who
+ * has just downloaded something goes to look for it.
+ */
+export const StockShelf: React.FC = () => {
   const refreshLibrary = useStore((st) => st.refreshLibrary)
+  const media = useStore((st) => st.media)
   const { push } = useToast()
 
   const [kind, setKind] = useState<StockKind>('image')
@@ -44,6 +60,23 @@ export const StockShelf: React.FC<StockShelfProps> = ({ shelf }) => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [saving, setSaving] = useState<string | null>(null)
+  /**
+   * Titles already in the library that came from here.
+   *
+   * The importer dedupes by content, so downloading the same picture twice is
+   * harmless — but offering it as though it were new is not, because the
+   * operator cannot tell what they already have.
+   */
+  const held = useMemo(
+    () =>
+      new Set(
+        media
+          .filter((a) => (a.credit ?? '').includes('Wikimedia Commons'))
+          .map((a) => a.name.trim().toLowerCase())
+      ),
+    [media]
+  )
+
   /** Only the newest search may write results; an earlier one is stale. */
   const run = useRef(0)
 
@@ -84,20 +117,20 @@ export const StockShelf: React.FC<StockShelfProps> = ({ shelf }) => {
     async (result: StockResult) => {
       setSaving(result.id)
       try {
-        const res = await window.autosermon['stock:save'](result, shelf)
+        const res = await window.autosermon['stock:save'](result, null)
         if (!res.ok) {
           push('error', res.error ?? 'That file could not be saved.')
           return
         }
         await refreshLibrary()
-        push('success', `“${result.title}” saved to your media.`)
+        push('success', `“${result.title}” downloaded to All media.`)
       } catch (err) {
         push('error', `Could not save that file. ${err instanceof Error ? err.message : ''}`.trim())
       } finally {
         setSaving(null)
       }
     },
-    [push, refreshLibrary, shelf]
+    [push, refreshLibrary]
   )
 
   return (
@@ -175,27 +208,45 @@ export const StockShelf: React.FC<StockShelfProps> = ({ shelf }) => {
           <p className={s.dockEmptyText}>Nothing found for “{query.trim()}”.</p>
         </div>
       ) : (
-        results.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            className={cx(s.dockCell, saving === r.id && s.dockCellDragging)}
-            title={`${r.title}\n${r.author || 'Unknown author'}${r.licence ? ` · ${r.licence}` : ''}\nClick to save it to your media`}
-            disabled={saving !== null}
-            onClick={() => void save(r)}
-          >
-            <span className={s.dockThumb}>
-              {r.thumb && <img src={r.thumb} alt="" draggable={false} />}
-              {r.kind === 'video' && r.duration ? (
-                <span className={s.stockDuration}>{runtime(r.duration)}</span>
-              ) : null}
-            </span>
-            <span className={s.dockName}>{r.title}</span>
-            <span className={s.stockMeta}>
-              {saving === r.id ? 'Saving…' : r.licence || (r.bytes ? bytes(r.bytes) : '')}
-            </span>
-          </button>
-        ))
+        results.map((r) => {
+          const downloaded = held.has(r.title.trim().toLowerCase())
+          const busyHere = saving === r.id
+          return (
+            <button
+              key={r.id}
+              type="button"
+              className={cx(s.dockCell, s.stockCell, busyHere && s.dockCellDragging)}
+              title={`${r.title}\n${r.author || 'Unknown author'}${r.licence ? ` · ${r.licence}` : ''}\n${
+                downloaded ? 'Already in your media — downloads again' : 'Download into your media library'
+              }`}
+              disabled={saving !== null}
+              onClick={() => void save(r)}
+            >
+              <span className={s.dockThumb}>
+                {r.thumb && <img src={r.thumb} alt="" draggable={false} />}
+                {r.kind === 'video' && r.duration ? (
+                  <span className={s.stockDuration}>{runtime(r.duration)}</span>
+                ) : null}
+                {/*
+                  Every other tile in this dock puts what you click on the
+                  screen. These do not — they fetch a file — and nothing said
+                  so, so the badge does.
+                */}
+                <span className={cx(s.stockGet, downloaded && s.stockGetHave)} aria-hidden>
+                  {busyHere ? <Spinner /> : downloaded ? <CheckIcon size={12} /> : <DownloadIcon size={12} />}
+                </span>
+              </span>
+              <span className={s.dockName}>{r.title}</span>
+              <span className={s.stockMeta}>
+                {busyHere
+                  ? 'Downloading…'
+                  : downloaded
+                    ? 'In your media'
+                    : r.licence || (r.bytes ? bytes(r.bytes) : '')}
+              </span>
+            </button>
+          )
+        })
       )}
     </div>
   )

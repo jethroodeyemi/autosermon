@@ -107,7 +107,7 @@ test('the dock can be dragged upward for more room, and the height is remembered
   expect(Math.abs(restored - after), 'the dock height was not remembered').toBeLessThan(24)
 })
 
-test('a shelf can be made, and media filed onto it leaves the root', async () => {
+test('a shelf can be made, and filing media onto it does not hide it from All media', async () => {
   const folder = await invoke<Folder>(h.page, 'media:saveFolder', {
     id: '50-shelf',
     name: '50 Backgrounds',
@@ -117,7 +117,13 @@ test('a shelf can be made, and media filed onto it leaves the root', async () =>
   await h.page.waitForTimeout(500)
 
   await expect(dock().locator('text=50 Backgrounds'), 'the new shelf is not in the dock').toBeVisible()
-  await expect(cells(), 'the filed asset is still showing on All media').toHaveCount(2)
+  /*
+   * All media is the whole library, not the files nobody has filed. It used to
+   * be the null-folder bucket, so putting a picture on a shelf took it out of
+   * the one place that claimed to hold everything — including out of the count
+   * on its own chip.
+   */
+  await expect(cells(), 'filing an asset removed it from All media').toHaveCount(3)
 
   await dock().locator('button:has-text("50 Backgrounds")').click()
   await h.page.waitForTimeout(300)

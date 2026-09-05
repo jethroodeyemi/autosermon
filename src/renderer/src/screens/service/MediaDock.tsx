@@ -82,7 +82,16 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
    * through the media modal.
    */
   const shown = useMemo(
-    () => media.filter((a) => a.kind !== 'audio' && (a.folderId ?? null) === shelf),
+    /*
+     * "All media" is every file, not the ones nobody has filed.
+     *
+     * It used to be the null-folder bucket — an ordinary shelf wearing the
+     * name of the whole library — so filing a picture onto a shelf took it
+     * *out* of All media, and the one place an operator could rely on to hold
+     * everything held only the leftovers. Its own tooltip said "Everything,
+     * filed or not" while the filter said otherwise.
+     */
+    () => media.filter((a) => a.kind !== 'audio' && (shelf === null || (a.folderId ?? null) === shelf)),
     [media, shelf]
   )
 
@@ -91,7 +100,8 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
     program.live && !program.blackout && program.media ? program.media.assetId ?? null : null
 
   const countIn = useCallback(
-    (id: Id | null) => media.filter((a) => a.kind !== 'audio' && (a.folderId ?? null) === id).length,
+    (id: Id | null) =>
+      media.filter((a) => a.kind !== 'audio' && (id === null || (a.folderId ?? null) === id)).length,
     [media]
   )
 
@@ -333,7 +343,11 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
     {
       label: 'Move to',
       items: [
-        { label: 'All media', checked: (a.folderId ?? null) === null, onSelect: () => void moveTo(a.id, null) },
+        {
+          label: 'Unfiled',
+          checked: (a.folderId ?? null) === null,
+          onSelect: () => void moveTo(a.id, null)
+        },
         ...folders.map((f) => ({
           label: f.name,
           checked: a.folderId === f.id,
@@ -403,7 +417,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           <button
             type="button"
             className={cx(s.shelf, !stockOpen && shelf === null && s.shelfOn)}
-            title="Everything, filed or not"
+            title="Every file in the library, on a shelf or not"
             onClick={() => {
               setStockOpen(false)
               setShelf(null)
@@ -450,7 +464,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
       </div>
 
       {stockOpen ? (
-        <StockShelf shelf={shelf} />
+        <StockShelf />
       ) : shown.length === 0 ? (
         <div className={s.dockEmpty} onContextMenu={(e) => openAt(e, blankMenu())}>
           <p className={s.dockEmptyText}>
@@ -535,7 +549,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
         title="Delete shelf"
         confirmLabel="Delete"
         danger
-        message={`Remove the shelf “${confirm?.name ?? ''}”? The media on it moves back to All media — no files are deleted.`}
+        message={`Remove the shelf “${confirm?.name ?? ''}”? The media on it becomes unfiled and stays in All media — no files are deleted.`}
         onConfirm={() => {
           if (!confirm) return
           void (async () => {

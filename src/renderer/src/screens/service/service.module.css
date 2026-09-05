@@ -1287,3 +1287,38 @@
   margin: 0 2px;
   background: var(--border);
 }
+
+/*
+ * A stock tile fetches a file; every other tile in this dock puts what you
+ * click straight on the screen. The badge is the only thing that says which,
+ * so it sits on the thumbnail rather than in the caption.
+ */
+.stockCell .dockThumb {
+  position: relative;
+}
+.stockGet {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid var(--border);
+  color: #fff;
+  pointer-events: none;
+}
+.stockCell:hover .stockGet {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #000;
+}
+/* Already downloaded: no longer an invitation, just a fact. */
+.stockGetHave,
+.stockCell:hover .stockGetHave {
+  background: rgba(0, 0, 0, 0.62);
+  border-color: var(--success);
+  color: var(--success);
+}

@@ -839,6 +839,26 @@ export const GlobeIcon: React.FC<{ size?: number; color?: string }> = ({
   </svg>
 )
 
+/** Pulling something onto this machine, rather than sending it out. */
+export const DownloadIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 14,
+  color = 'currentColor'
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5M4 20h16" />
+  </svg>
+)
+
+/** Already here. */
+export const CheckIcon: React.FC<{ size?: number; color?: string }> = ({
+  size = 14,
+  color = 'currentColor'
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M20 6L9 17l-5-5" />
+  </svg>
+)
+
 export const ChevronIcon: React.FC<{ size?: number; color?: string; dir?: 'right' | 'down' }> = ({
   size = 12,
   color = 'var(--fg-subtle)',
