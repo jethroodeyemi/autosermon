@@ -989,6 +989,12 @@ export const AUDIO_CTX = 512
 const INTERIM_MS = 400
 /** Nothing shorter is worth showing; it decodes to a word or two of guesswork. */
 const INTERIM_MIN_BYTES = TARGET_RATE * 2 * 0.8
+/**
+ * How much of the tail has to still contain speech for a provisional pass to
+ * be worth running. Long enough to ride over the gap between two words, short
+ * enough to notice the end of a sentence.
+ */
+const INTERIM_FRESH_BYTES = TARGET_RATE * 2 * 0.7
 
 /**
  * Speech-shaped noise, because the encoder cost is what is being measured.
@@ -1629,8 +1635,19 @@ class LocalDriver implements TranscriptionDriver {
 
   /** Audio consumed into finished windows, so a line can be dated. */
   private consumedBytes = 0
-  /** The last few words, handed back to whisper as context. */
-  private prompt = ''
+  /*
+   * No carried prompt.
+   *
+   * Handing the previous window's words back as context helps a model that is
+   * hearing half a sentence, and it was measured as worth about nothing on
+   * connected prose — while its failure is catastrophic. Given a prompt and a
+   * window with little in it, the model reprints the prompt as though it had
+   * heard it; that goes into the transcript, becomes the next prompt, and the
+   * service fills with one sentence repeated. An exported transcript came back
+   * with "Open the book." forty-six times and "I'm so sorry." fifty.
+   *
+   * It is not worth a fifty-line apology.
+   */
 
   /*
    * A whisper that stays loaded, when the engine install has one.
@@ -1644,6 +1661,11 @@ class LocalDriver implements TranscriptionDriver {
   /** When the last provisional pass ran, so they are paced rather than piled. */
   private lastInterim = 0
   private interimBusy = false
+  /** The last provisional text, so an unchanged one is not sent again. */
+  private lastInterimText = ''
+  /** The last finished line, and how many windows in a row have matched it. */
+  private lastRepeat = ''
+  private repeats = 0
 
   /*
    * Three seconds, not six-to-twelve.
@@ -1723,13 +1745,6 @@ class LocalDriver implements TranscriptionDriver {
       // source, rather than filtering them out afterwards.
       '-sns'
     ]
-    /*
-     * The previous window's words, so the model knows what sentence it is in.
-     *
-     * A long window carried its own context; short ones have to be given it,
-     * and without this the joins produced doubled and dropped words.
-     */
-    if (this.prompt) args.push('--prompt', this.prompt)
     return args
   }
 
@@ -1740,9 +1755,11 @@ class LocalDriver implements TranscriptionDriver {
     this.consumedBytes = 0
     this.queued = 0
     this.warnedBacklog = false
-    this.prompt = ''
+    this.lastRepeat = ''
+    this.repeats = 0
     this.lastInterim = 0
     this.interimBusy = false
+    this.lastInterimText = ''
 
     /*
      * Bring the resident engine up before the first word rather than during
@@ -1810,19 +1827,34 @@ class LocalDriver implements TranscriptionDriver {
     this.lastInterim = now
 
     const partial = Buffer.concat(this.buffer, this.bytes)
-    if (!examineWindow(partial).speech) return
+
+    /*
+     * Only while somebody is still talking.
+     *
+     * The buffer holds everything since the last window closed, so once a
+     * sentence ends it keeps its shape — loud speech, then growing silence —
+     * and reads as speech for as long as it sits there. Every pass then
+     * re-transcribed the same words, so the transcript kept writing itself
+     * with nobody in the room. What decides it is the audio arriving now, not
+     * the audio still waiting.
+     */
+    const freshBytes = Math.min(partial.length, INTERIM_FRESH_BYTES)
+    const fresh = partial.subarray(partial.length - freshBytes)
+    if (!examineWindow(fresh).speech) return
+
     const atSeconds = this.consumedBytes / (TARGET_RATE * 2)
 
     this.interimBusy = true
     void this.server
-      .transcribe(wavFromPcm16(partial), this.prompt)
+      .transcribe(wavFromPcm16(partial), '')
       .then((raw) => {
         const text = cleanWhisperLine(raw)
         // Never let a provisional line become the context for a later one, and
         // never let one through that the model made up.
-        if (text && !looksInvented(text) && !isRepetitionLoop(text)) {
-          this.host.emitLine(text, false, atSeconds)
-        }
+        if (!text || looksInvented(text) || isRepetitionLoop(text)) return
+        if (text === this.lastInterimText) return
+        this.lastInterimText = text
+        this.host.emitLine(text, false, atSeconds)
       })
       .catch(() => undefined)
       .finally(() => {
@@ -1853,6 +1885,8 @@ class LocalDriver implements TranscriptionDriver {
 
     const atSeconds = this.consumedBytes / (TARGET_RATE * 2)
     this.consumedBytes += window.length
+    // The window that was being guessed at is settled now.
+    this.lastInterimText = ''
 
     /*
      * A machine that cannot keep up drops audio instead of falling behind.
@@ -1892,10 +1926,24 @@ class LocalDriver implements TranscriptionDriver {
      * the gate — a cough or a chair scrape has the shape of speech.
      */
     if (looksInvented(text)) return
-    if (isRepetitionLoop(text)) {
-      // The context that produced it is poisoned too, so drop that as well.
-      this.prompt = ''
-      return
+    if (isRepetitionLoop(text)) return
+
+    /*
+     * The same line over and over, window after window.
+     *
+     * A preacher repeats a reference for emphasis, twice or occasionally
+     * three times, so a plain "drop anything matching the last line" guard
+     * throws away real speech — it did, and a reference given six times
+     * reached the transcript once. Beyond a third identical window in a row
+     * nobody is repeating themselves; the model is.
+     */
+    const key = text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+    if (key && key === this.lastRepeat) {
+      this.repeats += 1
+      if (this.repeats >= 2) return
+    } else {
+      this.lastRepeat = key
+      this.repeats = 0
     }
     /*
      * Repetition is not an error. Preachers repeat themselves.
@@ -1911,7 +1959,6 @@ class LocalDriver implements TranscriptionDriver {
      * fallback is back on and the audio context is whole: twelve seconds of
      * room tone after a passage produces nothing at all.
      */
-    this.prompt = `${this.prompt} ${text}`.trim().split(/\s+/).slice(-40).join(' ')
     this.host.emitLine(text, true, atSeconds)
   }
 
@@ -1935,7 +1982,7 @@ class LocalDriver implements TranscriptionDriver {
     const server = this.server
     if (server) {
       try {
-        const raw = await server.transcribe(wavFromPcm16(pcm), this.prompt)
+        const raw = await server.transcribe(wavFromPcm16(pcm), '')
         for (const line of raw.split(/\r?\n/)) this.emitParsed(line, atSeconds)
         return
       } catch (err) {

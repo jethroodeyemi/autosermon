@@ -218,7 +218,19 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
       : lastActivityAt
         ? (now - lastActivityAt) / 1000
         : 0
-  if (!activeLine || (gap > silence && (at !== undefined || lastActivityAt))) {
+  /*
+   * A provisional result may open a paragraph, but never moves the clock the
+   * gap is measured against unless it does.
+   *
+   * They arrive several times a second by design. Letting one advance that
+   * clock meant the gap was never longer than the interval between them, and
+   * the whole service ran into one unbroken paragraph. Forbidding them from
+   * breaking at all was worse in a different way: the first guess at a new
+   * sentence was appended to the paragraph before it, so the break landed
+   * after words that belonged on the other side of it.
+   */
+  const breaking = !activeLine || (gap > silence && (at !== undefined || lastActivityAt))
+  if (breaking) {
     finaliseActiveLine()
     activeLine = {
       id: makeId(),
@@ -235,9 +247,11 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
     current.lines.push(activeLine)
   }
 
-  lastActivityAt = now
   lastResultAt = now
-  if (at !== undefined) lastAudioSeconds = at
+  if (final || breaking) {
+    lastActivityAt = now
+    if (at !== undefined) lastAudioSeconds = at
+  }
 
   if (final) {
     committed = committed ? `${committed} ${clean}` : clean

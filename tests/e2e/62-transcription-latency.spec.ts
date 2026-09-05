@@ -328,3 +328,78 @@ test('an empty room produces an empty transcript', async () => {
   const said = (await lines()).map((l) => l.text)
   expect(said, `the app talked to itself in an empty room: ${JSON.stringify(said)}`).toEqual([])
 })
+
+test('a pause ends the paragraph, and nothing is written during it', async () => {
+  const borrowed = borrowedEngine()
+  test.skip(!borrowed, 'no whisper.cpp engine and model on this machine')
+  const speech = speechFixture()
+  test.skip(!speech, 'no speech synthesiser to make a fixture with')
+  test.skip(!(await useBorrowedEngine(borrowed!)), 'the borrowed model is not one the app offers')
+
+  await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+  await invoke(h.page, 'settings:patch', { transcription: { silenceTimeout: 3 } })
+  await h.page.evaluate(async () => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }
+    }).__STORE__
+    await store.getState().newTranscriptSession()
+  })
+  await expect.poll(async () => (await lines()).length, { timeout: 10_000 }).toBe(0)
+  await invoke(h.page, 'transcribe:start', 'local')
+
+  await speakInRealTime(h.page, speech!)
+  const afterSpeaking = (await lines()).map((l) => l.text).join(' ')
+
+  /*
+   * Ten seconds of an empty room in the middle of a service.
+   *
+   * Two things used to happen here and both reached the operator. The buffer
+   * still held the tail of the last sentence, so every provisional pass
+   * re-read it and the transcript kept writing itself with nobody speaking;
+   * and because those passes arrived several times a second they kept the
+   * paragraph clock alive, so the pause never ended a line.
+   */
+  await h.page.evaluate(async () => {
+    const rate = 16_000
+    const api = (window as unknown as {
+      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
+    }).autosermon
+    let slow = 0
+    let fast = 0
+    let n = 0
+    for (let chunk = 0; chunk < 40; chunk += 1) {
+      const pcm = new Int16Array(rate / 4)
+      for (let i = 0; i < pcm.length; i += 1, n += 1) {
+        slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
+        fast = 0.9 * fast + 0.1 * (Math.random() * 2 - 1)
+        const hum = Math.sin((2 * Math.PI * 50 * n) / rate) * 0.25
+        pcm[i] = Math.max(-32768, Math.min(32767, Math.round((slow * 1.6 + fast * 0.4 + hum) * 2200)))
+      }
+      await api['transcribe:pushAudio'](pcm.buffer, false)
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  })
+
+  const afterSilence = (await lines()).map((l) => l.text).join(' ')
+  expect(afterSilence, 'the transcript wrote itself while nobody was speaking').toBe(afterSpeaking)
+
+  // And the pause is a paragraph break: the next thing said starts a new line.
+  await speakInRealTime(h.page, speech!)
+  await invoke(h.page, 'transcribe:stop')
+
+  const got = await lines()
+  expect(got.length, `a ten second pause did not end the paragraph: ${JSON.stringify(got.map((l) => l.text))}`)
+    .toBeGreaterThan(1)
+
+  const everything = got.map((l) => l.text).join(' ').toLowerCase()
+  const worst = everything
+    .split(/[.?!]/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .reduce<Record<string, number>>((acc, part) => {
+      acc[part] = (acc[part] ?? 0) + 1
+      return acc
+    }, {})
+  const most = Math.max(0, ...Object.values(worst))
+  expect(most, `one sentence was repeated ${most} times: ${JSON.stringify(everything.slice(0, 160))}`).toBeLessThan(4)
+})
