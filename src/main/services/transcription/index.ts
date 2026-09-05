@@ -15,6 +15,7 @@ import { dialog } from 'electron'
 import { stat } from 'node:fs/promises'
 import {
   TARGET_RATE,
+  benchmarkLocalModel,
   createDriver,
   installLocalModel,
   listLocalModels,
@@ -483,6 +484,20 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
+
+    /*
+     * Measured once and remembered, because it costs a few seconds of CPU and
+     * the answer does not change until the hardware does.
+     */
+    ctx.handle('transcribe:benchmarkModel', async (id: string) => {
+      const result = await benchmarkLocalModel(ctx, id)
+      if (!result.ok) return { ok: false, error: result.error }
+      const current = ctx.settings().transcription.modelSpeed ?? {}
+      await ctx.patchSettings({
+        transcription: { modelSpeed: { ...current, [id]: result.speed } }
+      })
+      return { ok: true, ms: result.speed.ms, ratio: result.speed.ratio }
+    })
 
     /*
      * The engine, which is the half of Local mode AutoSermon does not ship.

@@ -178,6 +178,31 @@ async function search(kind: StockKind, query: string, signal: AbortSignal): Prom
  * instead — a 308MB original has a 41MB 1080p derivative of the same clip.
  * Stills are small enough to take as they are.
  */
+/**
+ * The file extension a URL actually names.
+ *
+ * Taken from the path, not from the whole string. Splitting the URL on "." and
+ * keeping the tail picks up anything after the last dot anywhere — and a
+ * Commons derivative arrives with tracking parameters, so a clip came back
+ * named ".org&utm_campaign=api&utm_content=original" and the importer refused
+ * it as "not an image, video or audio file".
+ */
+/** Video containers the media library stores and Chromium plays. */
+const PLAYABLE = new Set(['webm', 'mp4', 'm4v', 'mov', 'ogv'])
+
+const extensionOf = (url: string, fallback: string): string => {
+  let pathname = url
+  try {
+    pathname = new URL(url).pathname
+  } catch {
+    pathname = url.split('?')[0].split('#')[0]
+  }
+  const last = pathname.split('/').pop() ?? ''
+  const dot = last.lastIndexOf('.')
+  const ext = dot > 0 ? last.slice(dot + 1).toLowerCase() : ''
+  return /^[a-z0-9]{2,5}$/.test(ext) ? ext : fallback
+}
+
 async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ url: string; name: string }> {
   const base = result.id.replace(/^File:/, '')
   if (result.kind !== 'video') {
@@ -194,7 +219,12 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
     }
     const info = Object.values(body.query?.pages ?? {})[0]?.imageinfo?.[0]
     if (!info?.url) throw new Error('That file is no longer on Commons.')
-    return { url: info.url, name: base }
+    // The Commons title usually carries the suffix, but not always; the URL
+    // it resolved to always does.
+    return {
+      url: info.url,
+      name: /\.[a-z0-9]{2,5}$/i.test(base) ? base : `${base}.${extensionOf(info.url, 'jpg')}`
+    }
   }
 
   const params = new URLSearchParams({
@@ -215,15 +245,21 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
   }
   const video = Object.values(body.query?.pages ?? {})[0]?.videoinfo?.[0]
   const derivatives = (video?.derivatives ?? []).filter((d) => d.src)
-  // The largest derivative at or under 1080p: big enough to project, small
-  // enough to keep. Falling back to the original is a last resort.
-  const best = derivatives
+  /*
+   * The largest transcode at or under 1080p that the library will take.
+   *
+   * Big enough to project, small enough to keep — and in a container this app
+   * can store: Commons serves most of its video as Ogg Theora with WebM
+   * transcodes beside it, and sorting on size alone happily picked something
+   * the media importer then refused, after downloading all of it.
+   */
+  const usable = derivatives.filter((d) => PLAYABLE.has(extensionOf(d.src ?? '', '')))
+  const best = (usable.length ? usable : derivatives)
     .filter((d) => (d.width ?? 0) <= 1920)
     .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
   const url = best?.src ?? video?.url
   if (!url) throw new Error('That clip has no downloadable version.')
-  const ext = url.split('.').pop()?.split('?')[0] ?? 'webm'
-  return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${ext}` }
+  return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${extensionOf(url, 'webm')}` }
 }
 
 const mod: ServiceModule = {

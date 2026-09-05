@@ -9,6 +9,7 @@
  * a newer line arrives, so it can never delay a direct hit.
  */
 import { makeId } from '../../../shared/defaults'
+import { repairHeardBooks } from './books-heard'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -440,7 +441,20 @@ export const createDetector = (
     if (!bible) return []
     const out: Detection[] = []
     const local = new Set<string>()
+    /*
+     * Also what it probably meant.
+     *
+     * The recogniser turns "Chronicles" into "Kronikus" and "Revelation" into
+     * "Revolution" while getting the numbers around them exactly right, so the
+     * operator watches a reference they clearly said fail to appear. The
+     * repair only rewrites a word standing directly in front of a chapter
+     * number, and only when it is phonetically all but identical to a book.
+     */
     const candidates = new Set([text, normaliseForDetection(text)])
+    for (const seed of [...candidates]) {
+      const repaired = repairHeardBooks(seed)
+      if (repaired !== seed) candidates.add(repaired)
+    }
     const t = translation()
 
     for (const candidate of candidates) {

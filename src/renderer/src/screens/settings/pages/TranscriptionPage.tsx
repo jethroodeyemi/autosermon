@@ -217,9 +217,60 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
   )
 }
 
+/**
+ * What a measured speed means for a live service.
+ *
+ * `ratio` is audio seconds handled per second of wall clock. The driver works
+ * in three second windows, so anything under 1 falls behind and starts
+ * dropping audio; near 1 keeps up until the machine is busy with anything
+ * else, which during a service it will be.
+ */
+const toneColour = (tone: 'ok' | 'warn' | 'bad'): string =>
+  tone === 'ok' ? 'var(--success)' : tone === 'warn' ? 'var(--warning)' : 'var(--danger)'
+
+const speedVerdict = (
+  ratio: number
+): { text: string; tone: 'ok' | 'warn' | 'bad' } => {
+  if (ratio >= 2) return { text: 'Runs comfortably here', tone: 'ok' }
+  if (ratio >= 1.2) return { text: 'Keeps up here', tone: 'ok' }
+  // Around parity it survives a quiet room and falls behind the moment the
+  // machine is doing anything else — which during a service it is.
+  if (ratio >= 0.9) return { text: 'Only just keeps up here', tone: 'warn' }
+  return { text: `Too slow here — ${(1 / ratio).toFixed(1)}× slower than real time`, tone: 'bad' }
+}
+
 const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   const patchSettings = useStore((s) => s.patchSettings)
+  const settings = useStore((s) => s.settings)
+  const speeds = settings?.transcription.modelSpeed ?? {}
+  const [timing, setTiming] = useState<string | null>(null)
   const { push } = useToast()
+
+  /*
+   * Measured, not guessed. A model that cannot keep up loses most of the
+   * audio, and the transcript that results is indistinguishable from a bad
+   * model unless the page says which it is.
+   */
+  const measure = useCallback(
+    async (id: string, quiet = false) => {
+      setTiming(id)
+      try {
+        const res = await window.autosermon['transcribe:benchmarkModel'](id)
+        if (!res.ok) {
+          if (!quiet) push('error', res.error ?? 'That model could not be timed.')
+          return
+        }
+        if (!quiet && typeof res.ratio === 'number') {
+          push('info', `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for three seconds of audio.`)
+        }
+      } catch (err) {
+        if (!quiet) push('error', `Could not time that model. ${err instanceof Error ? err.message : ''}`.trim())
+      } finally {
+        setTiming(null)
+      }
+    },
+    [push]
+  )
   const [models, setModels] = useState<LocalModel[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [installing, setInstalling] = useState<string | null>(null)
@@ -281,6 +332,9 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
     setInstalling(id)
     try {
       const res = await window.autosermon['transcribe:installLocalModel'](id)
+      // Timed as soon as it lands, so the picker can say whether it will run
+      // here before the operator finds out mid-service.
+      if (res.ok) void measure(id, true)
       if (res.ok) {
         push('success', 'Model installed.')
         await patchSettings({ transcription: { localModel: id } })
@@ -413,8 +467,30 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
             </span>
             <span className={c.listSub}>
               {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
+              {m.installed && speeds[m.id] ? (
+                <>
+                  {' · '}
+                  <span style={{ color: toneColour(speedVerdict(speeds[m.id].ratio).tone) }}>
+                    {speedVerdict(speeds[m.id].ratio).text}
+                  </span>
+                </>
+              ) : null}
             </span>
           </span>
+          {m.installed && !speeds[m.id] ? (
+            <Button
+              disabled={timing !== null || !engine?.path}
+              onClick={() => void measure(m.id)}
+              title={
+                engine?.path
+                  ? 'Time this model on this computer'
+                  : 'The speech engine has to be installed first'
+              }
+            >
+              {timing === m.id ? <Spinner /> : null}
+              {timing === m.id ? 'Timing…' : 'Check speed'}
+            </Button>
+          ) : null}
           {m.installed ? (
             <Button
               variant={m.id === current ? 'ghost' : 'default'}

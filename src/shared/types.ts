@@ -769,6 +769,14 @@ export interface Settings {
     cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai' | 'gemini'
     localModel: string
     /**
+     * How fast each local model measured on this computer, keyed by model id.
+     *
+     * Per machine rather than per model, because that is the question — a
+     * model that runs live on the desk in the office may not on the one in the
+     * booth. Empty until something is measured.
+     */
+    modelSpeed: Record<string, { ms: number; ratio: number; measuredAt: number }>
+    /**
      * Path to a whisper.cpp executable for Local mode.
      *
      * AutoSermon downloads the speech MODELS but does not ship the engine that

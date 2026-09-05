@@ -954,6 +954,114 @@ export const listLocalModels = async (
     }))
   )
 
+/** How long one window of audio takes this model, on this computer. */
+export interface ModelSpeed {
+  /** Milliseconds to transcribe `WINDOW_SECONDS` of audio. */
+  ms: number
+  /** Audio seconds processed per second of wall clock. Above 1 keeps up. */
+  ratio: number
+  measuredAt: number
+}
+
+/** The window the live driver actually uses, which is what must be beaten. */
+export const WINDOW_SECONDS = 3
+
+/**
+ * Speech-shaped noise, because the encoder cost is what is being measured.
+ *
+ * A pure tone decodes to almost no tokens and flatters a slow model; babble
+ * across the vocal range gives the decoder something to do, so the number
+ * resembles a real window rather than the best case.
+ */
+const benchmarkPcm = (): Buffer => {
+  const samples = TARGET_RATE * WINDOW_SECONDS
+  const pcm = Buffer.alloc(samples * 2)
+  let carry = 0
+  for (let i = 0; i < samples; i += 1) {
+    const t = i / TARGET_RATE
+    const f0 = 120 + 40 * Math.sin(2 * Math.PI * 2.7 * t)
+    let v = 0
+    for (let h = 1; h <= 14; h += 1) v += Math.sin(2 * Math.PI * f0 * h * t) / h
+    carry = 0.97 * carry + 0.03 * (Math.random() * 2 - 1)
+    v = v * 0.22 * (0.55 + 0.45 * Math.sin(2 * Math.PI * 3.1 * t)) + carry * 0.05
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(v * 20000))), i * 2)
+  }
+  return pcm
+}
+
+/**
+ * How fast a model runs here, measured rather than guessed.
+ *
+ * The picker offers Medium as "most accurate" with nothing to say that it
+ * cannot run live: measured on a sixteen-core desktop it takes nine seconds to
+ * transcribe three, so the driver drops two windows in every three and the
+ * transcript arrives in pieces. That is indistinguishable from a bad model
+ * unless somebody says so.
+ */
+export const benchmarkLocalModel = async (
+  ctx: ServiceContext,
+  id: string
+): Promise<{ ok: true; speed: ModelSpeed } | { ok: false; error: string }> => {
+  const def = LOCAL_MODELS.find((m) => m.id === id)
+  if (!def) return { ok: false, error: 'That model is not one AutoSermon offers.' }
+  const model = modelPath(ctx, def)
+  if (!sizeLooksComplete(await fileSize(model), def.size)) {
+    return { ok: false, error: 'Install the model before checking its speed.' }
+  }
+  const engine = await localEngine(ctx)
+  if (!engine.path) {
+    return { ok: false, error: 'The speech engine is not installed yet.' }
+  }
+
+  const file = path.join(os.tmpdir(), `autosermon-bench-${Date.now()}.wav`)
+  try {
+    await fs.writeFile(file, wavFromPcm16(benchmarkPcm()))
+    const args = [
+      '-m',
+      model,
+      '-f',
+      file,
+      '-nt',
+      '-np',
+      '-l',
+      ctx.settings().transcription.language || 'en',
+      '-t',
+      String(Math.max(2, Math.min(8, os.cpus().length - 1))),
+      '-bs',
+      '1',
+      '-bo',
+      '1',
+      '-sns'
+    ]
+    const started = Date.now()
+    const child = spawn(engine.path, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+    child.stderr?.resume()
+    const watchdog = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        /* already gone */
+      }
+    }, 120_000)
+    watchdog.unref?.()
+    const code = await new Promise<number>((resolve) => {
+      child.on('error', () => resolve(-1))
+      child.on('exit', (value) => resolve(value ?? -1))
+    }).finally(() => clearTimeout(watchdog))
+    if (code !== 0) return { ok: false, error: `The engine exited with code ${code}.` }
+
+    const ms = Math.max(1, Date.now() - started)
+    return {
+      ok: true,
+      speed: { ms, ratio: (WINDOW_SECONDS * 1000) / ms, measuredAt: Date.now() }
+    }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  } finally {
+    await fs.rm(file, { force: true }).catch(() => undefined)
+  }
+}
+
 let installing: string | null = null
 
 /**

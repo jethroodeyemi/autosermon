@@ -337,6 +337,16 @@ export interface ApiSchema {
   /** Whether this platform has a published build to download at all. */
   'transcribe:engineInstallable': () => Promise<boolean>
   'transcribe:installLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
+  /**
+   * Times a model over one window of audio on this computer.
+   *
+   * The picker offers Medium as "most accurate" with nothing to say whether
+   * this machine can run it live, and one that cannot drops most of the audio
+   * — which reads as a bad model rather than a slow one.
+   */
+  'transcribe:benchmarkModel': (
+    id: string
+  ) => Promise<{ ok: boolean; ms?: number; ratio?: number; error?: string }>
 
   /* ----- program output ----- */
   'program:show': (content: ProgramContent) => Promise<void>
@@ -511,6 +521,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
   'transcribe:sessions', 'transcribe:session', 'transcribe:deleteSession', 'transcribe:exportSession',
   'transcribe:detect', 'transcribe:devices', 'transcribe:localModels', 'transcribe:installLocalModel',
+  'transcribe:benchmarkModel',
   'transcribe:localEngine', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
