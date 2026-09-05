@@ -63,7 +63,7 @@ function speechFixture(): Int16Array | null {
 function synth(say: string): Int16Array | null {
   if (process.platform !== 'win32') return null
   try {
-    const dir = mkdtempSync(join(tmpdir(), 'autosermon-asr-'))
+    const dir = mkdtempSync(join(tmpdir(), 'autosermon-fixture-'))
     const wav = join(dir, 'speech.wav')
     const script = [
       'Add-Type -AssemblyName System.Speech;',
@@ -280,4 +280,51 @@ test('a phrase said several times appears several times', async () => {
     .toLowerCase()
   const mentions = text.split(/genesis/).length - 1
   expect(mentions, `"Genesis" was said six times and transcribed ${mentions} times: ${text}`).toBeGreaterThan(3)
+})
+
+test('an empty room produces an empty transcript', async () => {
+  const borrowed = borrowedEngine()
+  test.skip(!borrowed, 'no whisper.cpp engine and model on this machine')
+  test.skip(!(await useBorrowedEngine(borrowed!)), 'the borrowed model is not one the app offers')
+
+  await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+  await h.page.evaluate(async () => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }
+    }).__STORE__
+    await store.getState().newTranscriptSession()
+  })
+  await expect.poll(async () => (await lines()).length, { timeout: 10_000 }).toBe(0)
+  await invoke(h.page, 'transcribe:start', 'local')
+
+  /*
+   * Twenty seconds of a hall with nobody in it, at a level that comfortably
+   * cleared the old gate — hum, air movement, the room itself. Whisper answers
+   * a window like this with "you", "Thank you." or one number repeated, and
+   * every one of those reached the transcript and then the verse detector.
+   */
+  await h.page.evaluate(async () => {
+    const rate = 16_000
+    const api = (window as unknown as {
+      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
+    }).autosermon
+    let slow = 0
+    let fast = 0
+    let i = 0
+    for (let chunk = 0; chunk < 80; chunk += 1) {
+      const count = rate / 4
+      const pcm = new Int16Array(count)
+      for (let k = 0; k < count; k += 1, i += 1) {
+        slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
+        fast = 0.9 * fast + 0.1 * (Math.random() * 2 - 1)
+        const hum = Math.sin((2 * Math.PI * 50 * i) / rate) * 0.25
+        pcm[k] = Math.max(-32768, Math.min(32767, Math.round((slow * 1.6 + fast * 0.4 + hum) * 2600)))
+      }
+      await api['transcribe:pushAudio'](pcm.buffer, false)
+    }
+  })
+  await h.page.waitForTimeout(6000)
+
+  const said = (await lines()).map((l) => l.text)
+  expect(said, `the app talked to itself in an empty room: ${JSON.stringify(said)}`).toEqual([])
 })

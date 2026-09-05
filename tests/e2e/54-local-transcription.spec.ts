@@ -29,7 +29,14 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-/** Feeds the pipeline a tone, the way the renderer feeds it microphone PCM. */
+/**
+ * Feeds the pipeline something shaped like speech, as the renderer feeds it
+ * microphone PCM.
+ *
+ * Syllables rather than a tone. The driver decides whether a window is worth
+ * the engine by its dynamic range, and a continuous tone is — correctly — not
+ * speech, so a tone here would prove only that the gate works.
+ */
 async function pushAudio(page: Page, seconds: number): Promise<void> {
   await page.evaluate(async (total) => {
     const rate = 16_000
@@ -42,7 +49,11 @@ async function pushAudio(page: Page, seconds: number): Promise<void> {
       const pcm = new Int16Array(count)
       for (let i = 0; i < count; i += 1) {
         const t = (elapsed * rate + i) / rate
-        pcm[i] = Math.round(9000 * Math.sin(2 * Math.PI * 440 * t))
+        const syllable = Math.max(0, Math.sin(2 * Math.PI * 3.6 * t)) ** 2
+        const f0 = 130 + 30 * Math.sin(2 * Math.PI * 1.7 * t)
+        let v = 0
+        for (let h = 1; h <= 12; h += 1) v += Math.sin(2 * Math.PI * f0 * h * t) / h
+        pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v * 0.25 * syllable * 12_000)))
       }
       await api['transcribe:pushAudio'](pcm.buffer, false)
     }
@@ -87,7 +98,18 @@ test('words reach the transcript while it is still listening, not only after Sto
     mkdirSync(profileModels, { recursive: true })
     copyFileSync(borrowed!.model, localModel)
   }
-  await invoke(h.page, 'settings:patch', { transcription: { localBinary: borrowed!.binary } })
+  await invoke(h.page, 'settings:patch', {
+    transcription: {
+      localBinary: borrowed!.binary,
+      /*
+       * The fixture below is the only audio this test may hear. Without this
+       * the operator's real microphone is opened alongside it, and the room
+       * — a fan, a keyboard — is what reaches the engine, so the test passed
+       * on any machine with a microphone whatever the fixture contained.
+       */
+      microphoneId: 'no-such-microphone'
+    }
+  })
 
   const engine = await invoke<LocalEngineInfo>(h.page, 'transcribe:localEngine')
   expect(engine.path, 'the borrowed engine was not picked up').toBeTruthy()

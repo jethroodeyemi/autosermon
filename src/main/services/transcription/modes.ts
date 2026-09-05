@@ -10,6 +10,7 @@
  * bookkeeping has one entry point.
  */
 import { spawn } from 'node:child_process'
+import { examineWindow, looksInvented } from './voice-gate'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -653,7 +654,9 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
   }
 
   private async transcribe(pcm: Buffer): Promise<void> {
-    if (pcm16Rms(pcm) < 0.008) return // silence — do not spend a request on it
+    // Silence — do not spend a request on it, and do not invite the invented
+    // sentence a hosted model returns for one either.
+    if (!examineWindow(pcm).speech) return
     try {
       const text = (await this.send(wavFromPcm16(pcm))).trim()
       if (text) this.host.emitLine(text, true)
@@ -1735,6 +1738,11 @@ class LocalDriver implements TranscriptionDriver {
     if (!raw.trim() || TOOL_LINE.test(raw)) return
     const text = cleanWhisperLine(raw)
     if (!text) return
+    /*
+     * The model's stock answers to quiet audio, for the windows that get past
+     * the gate — a cough or a chair scrape has the shape of speech.
+     */
+    if (looksInvented(text)) return
     if (isRepetitionLoop(text)) {
       // The context that produced it is poisoned too, so drop that as well.
       this.prompt = ''
@@ -1762,11 +1770,14 @@ class LocalDriver implements TranscriptionDriver {
     /*
      * Nothing worth running the model over.
      *
-     * Not merely a saving: an empty window handed to a model that has been
-     * given an initial prompt comes back as the prompt, so this gate is also
-     * what keeps the transcript from repeating itself.
+     * Not merely a saving. A window of room tone does not come back empty, it
+     * comes back invented — "you", "Thank you.", "1. 1. 1. 1." — and those
+     * reach the transcript and the verse detector as though somebody had said
+     * them. The level test this replaced could not tell a quiet hall from a
+     * loud one; `examineWindow` looks at the shape instead.
      */
-    if (pcm.length < TARGET_RATE || pcm16Rms(pcm) < 0.008) return
+    if (pcm.length < TARGET_RATE) return
+    if (!examineWindow(pcm).speech) return
     const file = path.join(
       os.tmpdir(),
       `autosermon-asr-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.wav`

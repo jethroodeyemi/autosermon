@@ -231,3 +231,49 @@ test('a number that is counting something does not become a verse', async () => 
   // The chapter itself is still right, and still offered.
   expect(refs).toContain('Genesis 3:1-24')
 })
+
+/*
+ * Every one of these is a line the recogniser actually produced during a
+ * service, with the cut where it actually fell.
+ */
+const REAL: Array<{ what: string; windows: string[]; want: string[]; never?: string[] }> = [
+  {
+    what: 'a book left dangling at the end of a window',
+    windows: ['Revelations.', 'One verse one. In NKJV.'],
+    want: ['Revelation 1:1']
+  },
+  {
+    what: 'a chapter and its verse in one breath',
+    windows: ["Can you open to the book? It's called Genesis One, verse one."],
+    want: ['Genesis 1:1'],
+    never: ['Genesis 1:1-31']
+  },
+  {
+    what: 'a verse arriving as words in the next window',
+    windows: ["It's called Genesis One", 'verse one.'],
+    want: ['Genesis 1:1'],
+    never: ['Genesis 1:1-31']
+  },
+  {
+    what: 'a reference buried in the recogniser noise',
+    windows: ['1. 1. 1. Judges 4.', '1. 1. 1.'],
+    want: ['Judges 4:1'],
+    never: ['Judges 4:1-24']
+  }
+]
+
+for (const item of REAL) {
+  test(`recovers ${item.what}`, async () => {
+    await freshSession()
+    for (const line of item.windows) await say(line)
+    await h.page.waitForTimeout(3400)
+
+    const refs = (await detections()).map((d) => d.ref)
+    for (const want of item.want) {
+      expect(refs, `expected ${want}, got ${JSON.stringify(refs)}`).toContain(want)
+    }
+    for (const never of item.never ?? []) {
+      expect(refs, `${never} should have given way to the verse`).not.toContain(never)
+    }
+  })
+}

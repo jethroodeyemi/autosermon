@@ -98,7 +98,13 @@ test.afterAll(async () => {
   await new Promise<void>((resolve) => server?.close(() => resolve()))
 })
 
-/** Feeds a tone loud enough to clear the silence gate, as a microphone would. */
+/**
+ * Feeds something shaped like speech, as a microphone would.
+ *
+ * Syllables rather than a tone: the driver decides whether a window is worth
+ * sending by its dynamic range, and a continuous tone is — correctly — not
+ * speech. A tone here would test the gate rather than the provider.
+ */
 async function pushAudio(page: Page, seconds: number): Promise<void> {
   await page.evaluate(async (total) => {
     const rate = 16_000
@@ -111,7 +117,12 @@ async function pushAudio(page: Page, seconds: number): Promise<void> {
       const pcm = new Int16Array(count)
       for (let i = 0; i < count; i += 1) {
         const t = (elapsed * rate + i) / rate
-        pcm[i] = Math.round(9000 * Math.sin(2 * Math.PI * 300 * t))
+        // Roughly four syllables a second, with real gaps between them.
+        const syllable = Math.max(0, Math.sin(2 * Math.PI * 3.6 * t)) ** 2
+        const f0 = 130 + 30 * Math.sin(2 * Math.PI * 1.7 * t)
+        let v = 0
+        for (let h = 1; h <= 12; h += 1) v += Math.sin(2 * Math.PI * f0 * h * t) / h
+        pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v * 0.25 * syllable * 12_000)))
       }
       await api['transcribe:pushAudio'](pcm.buffer, false)
     }

@@ -19,6 +19,7 @@ let h: Harness
 let asr: FakeAsr
 
 test.beforeAll(async () => {
+  // Same reason as 37: the pushed audio must be the only audio in the room.
   h = await launch()
   // Remote mode against a local WebSocket ASR, so the specs drive a real
   // driver rather than a stand-in that only accepted pushed text.

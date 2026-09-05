@@ -223,9 +223,27 @@ async function pushAudio(page: Page, seconds: number, opts: { silent?: boolean }
         const count = Math.round(rate * chunkSeconds)
         const pcm = new Int16Array(count)
         if (!silent) {
+          /*
+           * Syllables, not a tone. The driver decides whether a window is
+           * worth a paid request by its dynamic range, and a continuous tone
+           * is — correctly — not speech: only windows straddling the moment
+           * the tone started or stopped would have been sent, which made what
+           * reached the provider depend on where the cut happened to fall.
+           */
           for (let i = 0; i < count; i++) {
             const t = elapsed + i / rate
-            pcm[i] = Math.round(Math.sin(2 * Math.PI * 220 * t) * 0.3 * 32767)
+            const syllable = Math.max(0, Math.sin(2 * Math.PI * 3.6 * t)) ** 2
+            const f0 = 130 + 30 * Math.sin(2 * Math.PI * 1.7 * t)
+            let v = 0
+            for (let h = 1; h <= 12; h++) v += Math.sin(2 * Math.PI * f0 * h * t) / h
+            /*
+             * Over a room floor, not over digital silence. A real microphone
+             * never returns nothing between syllables, and the driver cuts its
+             * windows at the quietest moment it can find — given true silence
+             * it keeps waiting for a better one and the window never closes.
+             */
+            const room = (Math.random() * 2 - 1) * 1200
+            pcm[i] = Math.max(-32768, Math.min(32767, Math.round(v * 0.25 * syllable * 12000 + room)))
           }
         }
         await api['transcribe:pushAudio'](pcm.buffer, false)
@@ -252,7 +270,20 @@ test.beforeAll(async () => {
   h = await launch()
   await watchToasts(h.page)
   await invoke(h.page, 'settings:patch', {
-    transcription: { mode: 'remote', remoteUrl: asr.url, keepHistory: true, silenceTimeout: 30 },
+    transcription: {
+      mode: 'remote',
+      remoteUrl: asr.url,
+      keepHistory: true,
+      silenceTimeout: 30,
+      /*
+       * The audio these tests push is the only audio they may hear.
+       *
+       * Starting transcription opens the operator's real microphone, and the
+       * room reaches the same driver — so a suite asserting that an empty room
+       * is never billed to the provider was measuring this machine's fan.
+       */
+      microphoneId: 'no-such-microphone'
+    },
     // Detection must stay on the offline tier: an online paraphrase pass would
     // measure a model provider, not this app.
     bible: { paraphrase: { mode: 'offline' } }
@@ -815,11 +846,16 @@ test.describe('cloud mode with the church own key', () => {
      * The previous test left real speech part-way through a window. Silence
      * pushed now completes that window, and the driver posts it — correctly,
      * because it contains the speech. Taking the baseline before that flush
-     * counted a legitimate request as a violation. Six seconds of silence
-     * carries the window past the speech; the baseline is taken after.
+     * counted a legitimate request as a violation.
+     *
+     * Twelve seconds, because the driver decides a window is worth sending by
+     * its dynamic range rather than its level: a window holding the tail of a
+     * sentence and then silence has a very large range and is rightly posted,
+     * where a flat level test used to drop it. The speech has to be carried
+     * fully out of the buffer before the baseline means anything.
      */
-    await pushAudio(h.page, 6, { silent: true })
-    await h.page.waitForTimeout(2500)
+    await pushAudio(h.page, 12, { silent: true })
+    await h.page.waitForTimeout(4000)
 
     const before = cloud.audio().length
     await pushAudio(h.page, 6, { silent: true })

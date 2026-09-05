@@ -10,6 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { repairHeardBooks } from './books-heard'
+import { findBook } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -402,6 +403,24 @@ const RECENT_LIMIT = 20
 const isWholeChapter = (detection: Detection): boolean =>
   detection.verses.length > 1 && /:\s*1\s*-/.test(detection.ref)
 
+/** "Genesis 1:1-31" and "Genesis 1:1" are both in Genesis 1. */
+const sameChapter = (a: Detection, b: Detection): boolean =>
+  a.ref.split(':')[0].trim().toLowerCase() === b.ref.split(':')[0].trim().toLowerCase()
+
+/**
+ * Drops a whole chapter when a verse inside it was found in the same breath.
+ *
+ * "It's called Genesis one, verse one" parses twice over — once as the chapter,
+ * because "Genesis one" is a reference on its own, and once as the verse. Both
+ * went to the panel, so every reference an operator gave arrived with all
+ * thirty-one verses of its chapter stapled to it.
+ */
+const preferVerses = (found: Detection[]): Detection[] => {
+  const specific = found.filter((d) => !isWholeChapter(d))
+  if (!specific.length) return found
+  return found.filter((d) => !isWholeChapter(d) || !specific.some((s) => sameChapter(s, d)))
+}
+
 /**
  * Whether a line opens with a bare number, as the tail of a spoken reference
  * does.
@@ -412,12 +431,40 @@ const isWholeChapter = (detection: Detection): boolean =>
  * sentence, a number followed by punctuation or another number is a verse.
  */
 const opensWithBareNumber = (line: string): boolean => {
-  const match = /^[^\w]*(\d{1,3})\b(.*)$/.exec(line.trim())
+  // Numbers are spoken, so "verse one" reaches here as words. The same
+  // normalisation the parser uses turns them back into digits.
+  const text = normaliseNumberWords(line).trim()
+  /*
+   * A leading "verse" or "chapter" is the strongest possible evidence that
+   * this line is the rest of a reference, so it is allowed to introduce the
+   * number rather than disqualify it.
+   */
+  const match = /^[^\w]*(?:(verse|verses|vs|v|chapter|ch)\b\.?\s*)?(\d{1,3})\b(.*)$/i.exec(text)
   if (!match) return false
-  const rest = match[2].trim()
+  if (match[1]) return true
+  const rest = match[3].trim()
   if (!rest) return true
   // A word straight after the number means it was counting something.
   return !/^[a-z]{2,}/i.test(rest)
+}
+
+/**
+ * Whether a line trails off on a book name with no chapter after it.
+ *
+ * That is an unfinished reference by definition, so the next line is allowed
+ * to complete it however the recogniser punctuated the gap.
+ */
+const endsOnBookName = (line: string): boolean => {
+  const words = normaliseNumberWords(line)
+    .replace(/[^\w\s]/g, ' ')
+    .trim()
+    .split(/\s+/)
+  if (!words.length) return false
+  const tail = words.slice(-3).join(' ')
+  const last = words[words.length - 1]
+  if (/^\d+$/.test(last)) return false
+  // Two words, so "song of solomon" and "1 john" are seen whole.
+  return Boolean(findBook(last) || findBook(words.slice(-2).join(' ')) || findBook(tail))
 }
 
 /** How long a chapter-only reference waits to see if a verse follows it. */
@@ -652,7 +699,7 @@ export const createDetector = (
         clearPending()
         let completed = false
         if (opensWithBareNumber(line)) {
-          const joined = tier1(`${held.line} ${line}`)
+          const joined = preferVerses(tier1(`${held.line} ${line}`))
           const better = joined.filter(
             (candidate) =>
               !isWholeChapter(candidate) &&
@@ -667,13 +714,14 @@ export const createDetector = (
         if (!completed) emit(held.detections)
       }
 
-      const direct = tier1(line)
+      const direct = preferVerses(tier1(line))
       /*
        * A chapter-only reference at the very end of a line is provisional; one
        * in the middle is not, because the speaker moved on without giving a
        * verse.
        */
-      const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(line)
+      // Normalised, because "Genesis one" ends on a number that is a word.
+      const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(normaliseNumberWords(line))
       const provisional = trailing ? direct.filter(isWholeChapter) : []
       emit(direct.filter((d) => !provisional.includes(d)))
 
@@ -703,7 +751,20 @@ export const createDetector = (
        * become a phantom 3:16.
        */
       const previous = window.length ? window[window.length - 1] : ''
-      if (previous && !/[.!?]["')\]]*\s*$/.test(previous)) emit(tier1(`${previous} ${line}`))
+      /*
+       * Joining across the cut.
+       *
+       * Normally not across a sentence end — that is how "…in chapter 3." and
+       * "16 people were there" would become a phantom 3:16. But a line that
+       * ends on a book name with no number after it is an unfinished
+       * reference whatever punctuation the recogniser put on it: "Revelations."
+       * followed by "One verse one." is one sentence that was cut in half, and
+       * whisper ends almost every window with a full stop.
+       */
+      const unfinished = previous ? endsOnBookName(previous) : false
+      if (previous && (unfinished || !/[.!?]["')\]]*\s*$/.test(previous))) {
+        emit(preferVerses(tier1(`${previous} ${line}`)))
+      }
 
 
       const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
@@ -730,7 +791,7 @@ export const createDetector = (
     async detectNow(text: string): Promise<Detection[]> {
       const line = text.trim()
       if (!line) return []
-      const direct = tier1(line)
+      const direct = preferVerses(tier1(line))
       const taken = new Set(direct.map((d) => dedupeKey(d.ref)))
       const paraphrase = await tier2([line], line)
       return [...direct, ...paraphrase.filter((d) => !taken.has(dedupeKey(d.ref)))]
