@@ -398,6 +398,31 @@ export interface Detector {
 
 const RECENT_LIMIT = 20
 
+/** A reference covering a whole chapter rather than a verse in it. */
+const isWholeChapter = (detection: Detection): boolean =>
+  detection.verses.length > 1 && /:\s*1\s*-/.test(detection.ref)
+
+/**
+ * Whether a line opens with a bare number, as the tail of a spoken reference
+ * does.
+ *
+ * "Judges four." lands in one window and "one." in the next, so the second
+ * window has to be recognised as the rest of the first. "16 people were there"
+ * also opens with a number and is not: a number followed by a word is a
+ * sentence, a number followed by punctuation or another number is a verse.
+ */
+const opensWithBareNumber = (line: string): boolean => {
+  const match = /^[^\w]*(\d{1,3})\b(.*)$/.exec(line.trim())
+  if (!match) return false
+  const rest = match[2].trim()
+  if (!rest) return true
+  // A word straight after the number means it was counting something.
+  return !/^[a-z]{2,}/i.test(rest)
+}
+
+/** How long a chapter-only reference waits to see if a verse follows it. */
+const PENDING_MS = 2_500
+
 export const createDetector = (
   ctx: ServiceContext,
   onDetection: (detection: Detection) => void
@@ -406,6 +431,17 @@ export const createDetector = (
   let window: string[] = []
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
+  /*
+   * A chapter-only reference that arrived at the end of a window.
+   *
+   * "Turn to Judges four, verse one" is cut by the recogniser into "Judges 4."
+   * and "1.", and the first half on its own is a valid reference — to the
+   * whole chapter. Emitting it immediately puts twenty-four verses on the
+   * screen and the verse that was actually asked for nowhere, so it waits to
+   * see whether the next window finishes the sentence.
+   */
+  let pending: { detections: Detection[]; line: string } | null = null
+  let pendingTimer: NodeJS.Timeout | null = null
 
   const seen = (ref: string): boolean => recent.includes(dedupeKey(ref))
 
@@ -598,7 +634,59 @@ export const createDetector = (
         }
       }
 
-      emit(tier1(line))
+      const clearPending = (): void => {
+        if (pendingTimer) clearTimeout(pendingTimer)
+        pendingTimer = null
+        pending = null
+      }
+
+      /*
+       * Finish the reference the last window started, if this one does.
+       *
+       * Only when this line opens with a bare number: the whole point is that
+       * the recogniser split "Judges four verse one" across the cut, not that
+       * any two lines may be glued together.
+       */
+      if (pending) {
+        const held = pending
+        clearPending()
+        let completed = false
+        if (opensWithBareNumber(line)) {
+          const joined = tier1(`${held.line} ${line}`)
+          const better = joined.filter(
+            (candidate) =>
+              !isWholeChapter(candidate) &&
+              held.detections.some((chapter) => candidate.ref.split(':')[0] === chapter.ref.split(':')[0])
+          )
+          if (better.length) {
+            emit(better)
+            completed = true
+          }
+        }
+        // Nothing finished it, so the chapter was what was meant after all.
+        if (!completed) emit(held.detections)
+      }
+
+      const direct = tier1(line)
+      /*
+       * A chapter-only reference at the very end of a line is provisional; one
+       * in the middle is not, because the speaker moved on without giving a
+       * verse.
+       */
+      const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(line)
+      const provisional = trailing ? direct.filter(isWholeChapter) : []
+      emit(direct.filter((d) => !provisional.includes(d)))
+
+      if (provisional.length) {
+        pending = { detections: provisional, line }
+        pendingTimer = setTimeout(() => {
+          const held = pending
+          pending = null
+          pendingTimer = null
+          if (held) emit(held.detections)
+        }, PENDING_MS)
+        pendingTimer.unref?.()
+      }
 
       /*
        * A reference the recogniser split in half.
@@ -616,6 +704,7 @@ export const createDetector = (
        */
       const previous = window.length ? window[window.length - 1] : ''
       if (previous && !/[.!?]["')\]]*\s*$/.test(previous)) emit(tier1(`${previous} ${line}`))
+
 
       const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
       window.push(line)
@@ -651,6 +740,9 @@ export const createDetector = (
       recent.length = 0
       window = []
       generation++
+      if (pendingTimer) clearTimeout(pendingTimer)
+      pendingTimer = null
+      pending = null
     }
   }
 }

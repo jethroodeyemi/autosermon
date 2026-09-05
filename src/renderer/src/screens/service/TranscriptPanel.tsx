@@ -11,7 +11,7 @@
  * required props.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import type { BibleBook, TranscriptLine } from '@shared/types'
+import type { TranscriptLine } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ms } from '@/lib/format'
@@ -332,26 +332,7 @@ function useStickyFlag(key: string, fallback: boolean): [boolean, (next: boolean
 
 /* ------------------------------------------------------- highlighting */
 
-const FALLBACK_BOOKS = [
-  'Genesis', 'Exodus', 'Leviticus', 'Numbers', 'Deuteronomy', 'Joshua', 'Judges', 'Ruth', '1 Samuel', '2 Samuel',
-  '1 Kings', '2 Kings', '1 Chronicles', '2 Chronicles', 'Ezra', 'Nehemiah', 'Esther', 'Job', 'Psalm', 'Psalms',
-  'Proverbs', 'Ecclesiastes', 'Song of Solomon', 'Isaiah', 'Jeremiah', 'Lamentations', 'Ezekiel', 'Daniel', 'Hosea',
-  'Joel', 'Amos', 'Obadiah', 'Jonah', 'Micah', 'Nahum', 'Habakkuk', 'Zephaniah', 'Haggai', 'Zechariah', 'Malachi',
-  'Matthew', 'Mark', 'Luke', 'John', 'Acts', 'Romans', '1 Corinthians', '2 Corinthians', 'Galatians', 'Ephesians',
-  'Philippians', 'Colossians', '1 Thessalonians', '2 Thessalonians', '1 Timothy', '2 Timothy', 'Titus', 'Philemon',
-  'Hebrews', 'James', '1 Peter', '2 Peter', '1 John', '2 John', '3 John', 'Jude', 'Revelation'
-]
-
 const escapeRe = (v: string): string => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-
-const buildReferenceSource = (names: string[]): string => {
-  const alt = names
-    .filter((n) => n.length > 1)
-    .sort((a, b) => b.length - a.length)
-    .map(escapeRe)
-    .join('|')
-  return `\\b(?:${alt})\\.?\\s+\\d{1,3}(?::\\d{1,3}(?:\\s*[-–]\\s*\\d{1,3})?)?`
-}
 
 interface Mark {
   start: number
@@ -432,23 +413,6 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const [highlightVerses, setHighlightVerses] = useStickyFlag('as.tr.highlightVerses', true)
   const [highlightNotes, setHighlightNotes] = useStickyFlag('as.tr.highlightNotes', false)
 
-  const [books, setBooks] = useState<BibleBook[]>([])
-  useEffect(() => {
-    let alive = true
-    void window.autosermon['bible:books'](translation)
-      .then((list) => {
-        if (alive) setBooks(list)
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [translation])
-
-  const referenceSource = useMemo(() => {
-    const names = books.length ? books.flatMap((b) => [b.name, b.abbr]).filter(Boolean) : FALLBACK_BOOKS
-    return buildReferenceSource(names)
-  }, [books])
 
   const listening = transcription.state === 'listening'
   const busy = transcription.state === 'starting' || transcription.state === 'stopping'
@@ -546,20 +510,41 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     [aiNotes]
   )
   const detectionSources = useMemo(() => detections.map((d) => d.ref).filter(Boolean).slice(0, 40), [detections])
+  /*
+   * The words that produced a detection, which is what the transcript actually
+   * contains — "Judges 4." rather than the "Judges 4:1" it resolved to.
+   */
+  const sourceTexts = useMemo(
+    () =>
+      detections
+        .map((d) => (d.sourceText ?? '').trim())
+        .filter((t) => t.length > 3 && t.length < 120)
+        .slice(0, 40),
+    [detections]
+  )
 
   const marksFor = useCallback(
     (text: string): Mark[] => {
       const marks: Mark[] = []
       if (highlightVerses) {
-        collect(text, referenceSource, s.markVerse, marks)
+        /*
+         * Green means detected, and only that.
+         *
+         * This used to mark anything shaped like a reference as well, so a
+         * line could be highlighted as scripture while the Detected panel
+         * beside it held nothing — the app disagreeing with itself about
+         * whether it had found a verse. What was actually found is the only
+         * thing worth colouring.
+         */
         detectionSources.forEach((ref) => collect(text, escapeRe(ref), s.markVerse, marks))
+        sourceTexts.forEach((source) => collect(text, escapeRe(source), s.markVerse, marks))
       }
       if (highlightNotes) noteSources.forEach((note) => collect(text, escapeRe(note), s.markNote, marks))
       const q = query.trim()
       if (q.length > 1) collect(text, escapeRe(q), s.markQuery, marks)
       return marks
     },
-    [detectionSources, highlightNotes, highlightVerses, noteSources, query, referenceSource]
+    [detectionSources, highlightNotes, highlightVerses, noteSources, query, sourceTexts]
   )
 
   const startStopLabel = busy

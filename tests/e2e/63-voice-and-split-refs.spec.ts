@@ -72,6 +72,17 @@ async function startListening(): Promise<boolean> {
 }
 
 const detections = (): Promise<Detection[]> => storeState<Detection[]>(h.page, 'detections')
+
+/** A clean panel, so each case reads only its own detections. */
+async function freshSession(): Promise<void> {
+  await h.page.evaluate(async () => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }
+    }).__STORE__
+    await store.getState().newTranscriptSession()
+  })
+  await expect.poll(async () => (await detections()).length, { timeout: 10_000 }).toBe(0)
+}
 const settings = (): Promise<Settings> => invoke<Settings>(h.page, 'settings:get')
 
 /** Feeds one recogniser window, as the driver does when whisper returns. */
@@ -179,4 +190,44 @@ test('asking for a translation that is not installed does nothing', async () => 
     (await settings()).bible.defaultTranslation,
     'a translation this machine does not have must not be selected'
   ).toBe('KJV')
+})
+
+test('a reference the windows cut between chapter and verse gives the verse', async () => {
+  await freshSession()
+
+  /*
+   * Exactly how the recogniser cut it: "Judges four, verse one" arrived as a
+   * window ending "Judges 4." and another of bare numbers. The first half is a
+   * valid reference on its own — to all twenty-four verses — so the chapter
+   * went to the panel and the verse that was asked for went nowhere.
+   */
+  await say('1. 1. 1. 1. 1. 1. Judges 4.')
+  await say('1. 1. 1. 1.')
+  await h.page.waitForTimeout(3500)
+
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `expected the verse, got ${JSON.stringify(refs)}`).toContain('Judges 4:1')
+  expect(refs, 'the whole chapter must not be offered as well').not.toContain('Judges 4:1-24')
+})
+
+test('a chapter meant as a chapter still arrives', async () => {
+  await freshSession()
+  await say('please turn with me to Ruth 2.')
+  // It waits to see whether a verse follows, then gives up and says the
+  // chapter — which is what was meant.
+  await expect
+    .poll(async () => (await detections()).map((d) => d.ref), { timeout: 8000 })
+    .toContain('Ruth 2:1-23')
+})
+
+test('a number that is counting something does not become a verse', async () => {
+  await freshSession()
+  await say('he preached on that in Genesis chapter 3.')
+  await say('16 people came forward that evening.')
+  await h.page.waitForTimeout(3500)
+
+  const refs = (await detections()).map((d) => d.ref)
+  expect(refs, `a headcount became scripture: ${JSON.stringify(refs)}`).not.toContain('Genesis 3:16')
+  // The chapter itself is still right, and still offered.
+  expect(refs).toContain('Genesis 3:1-24')
 })
