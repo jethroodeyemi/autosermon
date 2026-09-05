@@ -50,8 +50,17 @@ function borrowedEngine(): { binary: string; model: string } | null {
   return binary && model ? { binary, model: join(root, model) } : null
 }
 
+/** The same short phrase several times over, as a preacher gives a reference. */
+function repeatedFixture(): Int16Array | null {
+  return synth(Array(6).fill('Genesis one one.').join(' '))
+}
+
 /** 16 kHz mono speech, spoken by the OS, so there is something real to hear. */
 function speechFixture(): Int16Array | null {
+  return synth(SCRIPT)
+}
+
+function synth(say: string): Int16Array | null {
   if (process.platform !== 'win32') return null
   try {
     const dir = mkdtempSync(join(tmpdir(), 'autosermon-asr-'))
@@ -64,7 +73,7 @@ function speechFixture(): Int16Array | null {
       '[System.Speech.AudioFormat.AudioChannel]::Mono);',
       `$s.SetOutputToWaveFile('${wav}', $f);`,
       '$s.Rate = -1;',
-      `$s.Speak('${SCRIPT.replace(/'/g, "''")}');`,
+      `$s.Speak('${say.replace(/'/g, "''")}');`,
       '$s.SetOutputToNull(); $s.Dispose();'
     ].join(' ')
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
@@ -237,4 +246,38 @@ test('the words spoken last are not lost when the operator presses Stop', async 
     .join(' ')
     .toLowerCase()
   expect(text, 'the closing words were dropped at Stop').toContain('ending')
+})
+
+test('a phrase said several times appears several times', async () => {
+  const borrowed = borrowedEngine()
+  test.skip(!borrowed, 'no whisper.cpp engine and model on this machine')
+  const speech = repeatedFixture()
+  test.skip(!speech, 'no speech synthesiser to make a fixture with')
+
+  test.skip(!(await useBorrowedEngine(borrowed!)), 'the borrowed model is not one the app offers')
+  await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+  await h.page.evaluate(async () => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { newTranscriptSession: () => Promise<void> } }
+    }).__STORE__
+    await store.getState().newTranscriptSession()
+  })
+  await expect.poll(async () => (await lines()).length, { timeout: 10_000 }).toBe(0)
+  await invoke(h.page, 'transcribe:start', 'local')
+
+  await speakInRealTime(h.page, speech!)
+  await invoke(h.page, 'transcribe:stop')
+
+  /*
+   * Six utterances, six mentions. A guard against the model reprinting its own
+   * prompt used to drop any line matching the one before it, so a reference
+   * repeated for emphasis — which is how a preacher gives one — reached the
+   * transcript once, and the copies that survived were the misheard ones.
+   */
+  const text = (await lines())
+    .map((l) => l.text)
+    .join(' ')
+    .toLowerCase()
+  const mentions = text.split(/genesis/).length - 1
+  expect(mentions, `"Genesis" was said six times and transcribed ${mentions} times: ${text}`).toBeGreaterThan(3)
 })

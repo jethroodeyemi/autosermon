@@ -113,14 +113,6 @@ const bandCut = (pcm: Buffer, fromByte: number, toByte: number): number => {
  * into forty-four copies of itself. A line like that is not a transcript and
  * must never reach the operator, let alone the verse detector.
  */
-/** Comparable form of a line: words only, for spotting a repeat. */
-const normaliseForCompare = (text: string): string =>
-  text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-
 export const isRepetitionLoop = (text: string): boolean => {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean)
   if (words.length < 24) return false
@@ -1463,8 +1455,6 @@ class LocalDriver implements TranscriptionDriver {
   private consumedBytes = 0
   /** The last few words, handed back to whisper as context. */
   private prompt = ''
-  /** The last thing emitted, so the same words are not printed twice. */
-  private lastText = ''
 
   /*
    * Three seconds, not six-to-twelve.
@@ -1524,13 +1514,15 @@ class LocalDriver implements TranscriptionDriver {
        * audio context is cut down to fit. This is most of the speed-up.
        */
       /*
-       * Measured: 768 and 256 produce identical text on these windows, and
-       * both are markedly faster than the full context. Fixed rather than
-       * derived from the window length, because a value that changes per
-       * window is a variable nobody is measuring.
+       * No `-ac`. It looked free and is not.
+       *
+       * Cutting the encoder's audio context down to fit a short window is the
+       * standard speed-up, and on a single window it produced identical text,
+       * which is what it was chosen on. Over a passage it duplicates: six
+       * spoken sentences came back as nine, with an invented reference among
+       * them, and the same passage at full context was exact. It bought about
+       * 140 ms of a budget that has seconds of room in it.
        */
-      '-ac',
-      '768',
       // Stops the model emitting the [BLANK_AUDIO] and (music) tokens at the
       // source, rather than filtering them out afterwards.
       '-sns'
@@ -1553,7 +1545,6 @@ class LocalDriver implements TranscriptionDriver {
     this.queued = 0
     this.warnedBacklog = false
     this.prompt = ''
-    this.lastText = ''
     this.host.setState('listening')
   }
 
@@ -1639,27 +1630,22 @@ class LocalDriver implements TranscriptionDriver {
     if (isRepetitionLoop(text)) {
       // The context that produced it is poisoned too, so drop that as well.
       this.prompt = ''
-      this.lastText = ''
       return
     }
     /*
-     * Whisper handed back its own prompt.
+     * Repetition is not an error. Preachers repeat themselves.
      *
-     * Given an initial prompt and a window with little in it, the model will
-     * happily reprint the prompt as though it had heard it — and since the
-     * prompt is built from what was emitted, printing it appends it again and
-     * the next window is even more likely to do the same. Left alone it fills
-     * the transcript with one sentence repeated for the rest of the service,
-     * which is what the carried context was measured to be worth avoiding.
+     * There used to be a guard here that dropped any line matching the one
+     * before it, added when a window of near-silence made the model reprint
+     * its own prompt. It cost far more than it saved: saying "Genesis one one"
+     * six times put one line in the transcript and silently discarded five,
+     * and the lines that survived were the misheard ones — because those were
+     * the only ones that differed from what came before.
      *
-     * So a result that only repeats what was just said is dropped, and the
-     * context is not extended with it.
+     * The echo it was guarding does not happen now that the temperature
+     * fallback is back on and the audio context is whole: twelve seconds of
+     * room tone after a passage produces nothing at all.
      */
-    const key = normaliseForCompare(text)
-    if (!key) return
-    if (key === this.lastText || (key.length > 8 && normaliseForCompare(this.prompt).endsWith(key))) return
-
-    this.lastText = key
     this.prompt = `${this.prompt} ${text}`.trim().split(/\s+/).slice(-40).join(' ')
     this.host.emitLine(text, true, atSeconds)
   }
