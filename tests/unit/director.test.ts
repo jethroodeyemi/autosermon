@@ -76,10 +76,11 @@ describe('SegmentTracker', () => {
     const now = 1_000_000
     tracker.moveTo(1, now, 'start')
 
-    // Praise stops and prayer starts: several cues, nothing for praise.
+    // Praise stops and prayer starts: several cues over a stretch of time,
+    // nothing for praise. One cue is never enough, however emphatic.
     tracker.observe('prayer', 0.9, now + 1000)
-    tracker.observe('prayer', 0.85, now + 4000)
-    const move = tracker.advance(now + 5000, at('08:21'))
+    tracker.observe('prayer', 0.85, now + 20_000)
+    const move = tracker.advance(now + 21_000, at('08:21'))
 
     expect(move?.reason).toBe('cue')
     expect(tracker.state.kind).toBe('prayer')
@@ -144,7 +145,8 @@ describe('SegmentTracker', () => {
     let clock = 1_000_000
     tracker.moveTo(1, clock, 'start')
 
-    // Scripture, twice, which is what a sermon sounds like.
+    // Scripture, twice over a minute, which is what a sermon sounds like. One
+    // reference is a quotation; two, a minute apart, is an exposition.
     tracker.observe('word', 1, (clock += 30_000))
     tracker.observe('word', 1, (clock += 30_000))
     const move = tracker.advance(clock, at('09:00'))
@@ -187,8 +189,8 @@ describe('SegmentTracker', () => {
       // Two independent cues for the next thing, which is what a handover
       // sounds like.
       tracker.observe(kind, 0.9, clock)
-      tracker.observe(kind, 0.9, clock + 500)
-      const move = tracker.advance(clock + 1000, at('08:00'))
+      tracker.observe(kind, 0.9, clock + 20_000)
+      const move = tracker.advance(clock + 21_000, at('08:00'))
       if (move) visited.push(all[move.to].name)
       clock += 60_000
     }
@@ -303,7 +305,62 @@ describe('a phrase counted once', () => {
     expect(cues.map((c) => c.kind), 'the real handover was not recognised').toContain('thanksgiving')
     for (const cue of cues) tracker.observe(cue.kind, cue.weight, (clock += 1000))
 
+    /*
+     * And then the choir sings, which is what follows a handover.
+     *
+     * Sung audio is evidence for the singing item the service is heading for,
+     * not the one it happens to be in — voting for praise here would argue for
+     * an item three quarters of an hour in the past.
+     */
+    expect(tracker.singingKind(), 'singing argued for the wrong item').toBe('thanksgiving')
+    tracker.observe(tracker.singingKind(), 0.7, (clock += 20_000))
+
     expect(tracker.advance(clock, at('09:25'))?.reason).toBe('cue')
     expect(tracker.state.kind).toBe('thanksgiving')
+  })
+})
+
+/*
+ * One utterance never moves a service, however emphatic.
+ *
+ * Both false moves over a real ninety-minute recording were single sentences:
+ * one scripture reference eleven minutes in took it to the sermon, and "live a
+ * life of thanksgiving" took it to the thanksgiving. No weighting of a single
+ * utterance is safe — what separates a handover from a passing remark is that
+ * the room goes on sounding like the new thing.
+ */
+describe('evidence that has to last', () => {
+  it('does not move on one reference, however strong', () => {
+    const tracker = new SegmentTracker(sessions())
+    const clock = 1_000_000
+    tracker.moveTo(1, clock, 'start')
+
+    // A single verse read aloud during praise. This took a real service to the
+    // sermon at eleven minutes.
+    tracker.observe('word', 1, clock + 1000)
+    expect(tracker.advance(clock + 2000, at('08:10')), 'one reference moved the service').toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+  })
+
+  it('does not move on two of the same breath', () => {
+    const tracker = new SegmentTracker(sessions())
+    const clock = 1_000_000
+    tracker.moveTo(1, clock, 'start')
+
+    // Two observations a second apart are one utterance counted twice.
+    tracker.observe('word', 1, clock + 1000)
+    tracker.observe('word', 1, clock + 2000)
+    expect(tracker.advance(clock + 3000, at('08:10'))).toBeNull()
+  })
+
+  it('moves when the room keeps sounding like it', () => {
+    const tracker = new SegmentTracker(sessions())
+    const clock = 1_000_000
+    tracker.moveTo(1, clock, 'start')
+
+    tracker.observe('word', 1, clock + 1000)
+    tracker.observe('word', 1, clock + 40_000)
+    expect(tracker.advance(clock + 41_000, at('08:50'))?.reason).toBe('cue')
+    expect(tracker.state.kind).toBe('word')
   })
 })

@@ -313,10 +313,18 @@ test('follows the handover into the prayer session', async () => {
     'God we ask you to protect our children through this week',
     'Father we declare that this year shall not be wasted'
   ]
-  const deadline = Date.now() + 10_000
+  /*
+   * Given time to be sustained.
+   *
+   * A handover needs evidence spread over a stretch, not a burst — both false
+   * moves over a real service were single utterances, so one sentence no
+   * longer moves anything however emphatic. A test that says four sentences in
+   * a second is asking for the behaviour that had to be removed.
+   */
+  const deadline = Date.now() + 40_000
   let state = await director()
   for (let i = 0; Date.now() < deadline && state.segmentKind !== 'prayer'; i += 1) {
-    await say(praying[i % praying.length], 300)
+    await say(praying[i % praying.length], 2500)
     state = await director()
   }
 

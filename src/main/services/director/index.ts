@@ -54,6 +54,9 @@ const SONG_IDLE_MS = 45_000
  */
 const SINGING_MEMORY_MS = 20_000
 
+/** How often sung audio is allowed to vote for the part of the service it is. */
+const SUNG_VOTE_EVERY_MS = 30_000
+
 let ctxRef: ServiceContext | null = null
 
 const ctx = (): ServiceContext => {
@@ -80,6 +83,7 @@ let pointClearAt = 0
 let phrasing = false
 /** When the room last sounded sung, and whether the gate reports at all. */
 let singingAt = 0
+let lastSungVoteAt = 0
 let soundSeen = false
 /** The text of each transcript line that has already been voted on. */
 let votedText = new Map<Id, string>()
@@ -401,7 +405,7 @@ const onLine = (line: TranscriptLine): void => {
   const saidSomethingElse =
     petitions.length > 0 || cues.some((c) => c.kind !== 'praise' && c.kind !== 'thanksgiving')
   if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId)) {
-    tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 0.6, at)
+    tracker.observe(tracker.singingKind(), 0.6, at)
   }
 
   const move = tracker.advance(at, new Date())
@@ -489,11 +493,22 @@ const onDetection = (detection: Detection): void => {
 const onSound = (sound: { voiced: boolean; speech: boolean }): void => {
   if (!enabled) return
   soundSeen = true
-  trace('sound', sound)
   if (!sound.voiced) return
   const at = now()
   singingAt = at
-  tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 0.5, at)
+
+  /*
+   * Sung audio votes, but not on every window.
+   *
+   * A window arrives every few seconds, so unthrottled this was five hundred
+   * and forty-five of the run's five hundred and eighty-four observations —
+   * one kind of evidence drowning every other, including the handovers that
+   * were trying to move the service on. Once every half minute says the same
+   * thing without shouting it.
+   */
+  if (at - lastSungVoteAt < SUNG_VOTE_EVERY_MS) return
+  lastSungVoteAt = at
+  tracker.observe(tracker.singingKind(), 0.7, at)
 }
 
 /**
@@ -529,6 +544,7 @@ const start = async (): Promise<void> => {
   position = null
   recentPoints = []
   singingAt = 0
+  lastSungVoteAt = 0
   soundSeen = false
   votedText = new Map()
   publish()

@@ -19,12 +19,18 @@ import type { SegmentKind, Session } from '@shared/types'
 const EVIDENCE_MS = 90_000
 
 /**
- * How many of the most recent observations decide a handover.
+ * What it takes to move the service on.
  *
- * Small on purpose. It is the difference between "what has this segment been"
- * and "what is the room now", and only the second can move a service on.
+ * A handover has to be heard more than once and over more than a moment. One
+ * scripture reference read out eleven minutes into a service moved it to the
+ * sermon; one sentence in a sermon moved it to the thanksgiving. Both were
+ * single utterances, and no weighting of a single utterance is safe — what
+ * separates a handover from a passing remark is that the room goes on sounding
+ * like the new thing.
  */
-const RECENT_MARKS = 5
+const MOVE_WEIGHT = 1.4
+const MOVE_OBSERVATIONS = 2
+const MOVE_SPREAD_MS = 12_000
 
 /**
  * How far past a segment's scheduled start the clock alone may move things on.
@@ -156,6 +162,27 @@ export class SegmentTracker {
   }
 
   /**
+   * Which singing item the room is in, or heading for.
+   *
+   * A congregation singing is evidence about *a* singing item, and which one
+   * depends on where the service has got to: during praise it is praise, and
+   * during the sermon it is the thanksgiving still to come. Voting for the
+   * segment the app happens to be in instead meant that after the handover into
+   * the thanksgiving was announced, the singing that immediately followed it
+   * argued for praise — an item three quarters of an hour in the past — so the
+   * thanksgiving was never reached.
+   */
+  singingKind(): SegmentKind {
+    const here = this.kindAt(this.index)
+    if (here === 'praise' || here === 'thanksgiving') return here
+    for (let i = Math.max(0, this.index + 1); i < this.sessions.length; i += 1) {
+      const kind = this.kindAt(i)
+      if (kind === 'praise' || kind === 'thanksgiving') return kind
+    }
+    return 'praise'
+  }
+
+  /**
    * The furthest segment ahead that the room currently sounds like.
    *
    * Only the very next one used to be considered, which cannot recover from
@@ -172,45 +199,47 @@ export class SegmentTracker {
   private aheadIndex(now: number): { index: number; weight: number } | null {
     let best: { index: number; weight: number } | null = null
     for (let i = this.index + 1; i < this.sessions.length; i += 1) {
-      const weight = this.recent(this.kindAt(i), now)
-      if (weight >= 0.8 && (!best || weight > best.weight)) best = { index: i, weight }
+      const support = this.support(this.kindAt(i), now)
+      // Heard enough, heard more than once, and heard over a stretch of time.
+      if (support.weight < MOVE_WEIGHT) continue
+      if (support.count < MOVE_OBSERVATIONS) continue
+      if (support.spread < MOVE_SPREAD_MS) continue
+      if (!best || support.weight > best.weight) best = { index: i, weight: support.weight }
     }
     return best
   }
 
-  /** Total evidence for a kind, with older marks counting for less. */
-  private evidence(kind: SegmentKind, now: number): number {
-    let sum = 0
+
+  /**
+   * Evidence for a kind over the last minute or so, and how spread out it is.
+   *
+   * Deciding a handover on totals cannot work: twenty minutes of praise piles
+   * up twenty minutes of praise evidence, and a service that has been in a
+   * segment for a while could never leave it however plainly the room had moved
+   * on. Deciding it on the last few marks does not work either, and failed
+   * worse — a single scripture reference read eleven minutes into a service
+   * moved it to the sermon, because one fresh mark of weight one beat two older
+   * ones that had decayed.
+   *
+   * So both are measured: how much was heard, and over how long. A service
+   * changes for a while before it has changed, and one sentence is never a
+   * handover however emphatic.
+   */
+  private support(kind: SegmentKind, now: number): { weight: number; spread: number; count: number } {
+    let weight = 0
+    let count = 0
+    let first = Infinity
+    let last = -Infinity
     for (const mark of this.marks) {
       if (mark.kind !== kind) continue
       const age = now - mark.at
       if (age > EVIDENCE_MS) continue
-      sum += mark.weight * (1 - age / EVIDENCE_MS)
+      weight += mark.weight * (1 - age / EVIDENCE_MS)
+      count += 1
+      first = Math.min(first, mark.at)
+      last = Math.max(last, mark.at)
     }
-    return sum
-  }
-
-  /**
-   * Evidence among the last few things heard, rather than all of them.
-   *
-   * Deciding a handover on totals cannot work: twenty minutes of praise piles
-   * up twenty minutes of praise evidence, and a service that has been in a
-   * segment for a while can never leave it however plainly the room has moved
-   * on. What says the service has moved is not how much was heard but what was
-   * heard *last* — so only the most recent marks vote, and a couple of clear
-   * cues for the next thing outweigh a morning of the previous one.
-   */
-  private recent(kind: SegmentKind, now: number, count = RECENT_MARKS): number {
-    let sum = 0
-    const from = Math.max(0, this.marks.length - count)
-    for (let i = from; i < this.marks.length; i += 1) {
-      const mark = this.marks[i]
-      if (mark.kind !== kind) continue
-      const age = now - mark.at
-      if (age > EVIDENCE_MS) continue
-      sum += mark.weight * (1 - age / EVIDENCE_MS)
-    }
-    return sum
+    return { weight, count, spread: count > 1 ? last - first : 0 }
   }
 
   /**
@@ -245,8 +274,8 @@ export class SegmentTracker {
     return this.sessions.map((session, index) => ({
       index,
       kind: session.kind ?? 'other',
-      recent: Number(this.recent(session.kind ?? 'other', now).toFixed(2)),
-      total: Number(this.evidence(session.kind ?? 'other', now).toFixed(2))
+      recent: Number(this.support(session.kind ?? 'other', now).weight.toFixed(2)),
+      total: this.support(session.kind ?? 'other', now).count
     }))
   }
 
@@ -277,7 +306,7 @@ export class SegmentTracker {
     // Nothing has started yet: the first thing that sounds like the service
     // beginning starts it.
     if (this.index === -1) {
-      const first = this.sessions.findIndex((s) => this.evidence(s.kind ?? 'other', now) >= 0.6)
+      const first = this.sessions.findIndex((s) => this.support(s.kind ?? 'other', now).weight >= 0.6)
       if (first >= 0) return this.moveTo(first, now, 'start')
       if (this.dueIndex(wallClock) === 0) return this.moveTo(0, now, 'clock')
       return null
@@ -285,7 +314,7 @@ export class SegmentTracker {
 
     if (next === -1) return null
 
-    const here = this.recent(this.kindAt(this.index), now)
+    const here = this.support(this.kindAt(this.index), now).weight
 
     /*
      * Whatever is ahead and winning, not merely whatever is next.
@@ -307,7 +336,7 @@ export class SegmentTracker {
     if (now - this.since < MIN_SEGMENT_MS) return null
 
     const due = this.dueIndex(wallClock)
-    if (due > this.index && this.evidence(this.kindAt(this.index), now) < 0.3) {
+    if (due > this.index && this.support(this.kindAt(this.index), now).weight < 0.3) {
       const start = this.sessions[this.index + 1]?.start
       const late = start ? this.msPastStart(wallClock, start) : 0
       if (late >= CLOCK_GRACE_MS) return this.moveTo(this.index + 1, now, 'clock')
@@ -358,6 +387,6 @@ export class SegmentTracker {
   /** Exposed so the director can report how sure it is. */
   confidence(now: number): number {
     if (this.index < 0) return 0
-    return Math.round(Math.min(1, this.evidence(this.kindAt(this.index), now)) * 100)
+    return Math.round(Math.min(1, this.support(this.kindAt(this.index), now).weight) * 100)
   }
 }
