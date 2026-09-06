@@ -270,3 +270,40 @@ describe('samePoint', () => {
     expect(samePoint('Pray for healing over the sick', 'Pray for the nation and its leaders')).toBe(false)
   })
 })
+
+/*
+ * Cues counted once, from the words that are new.
+ *
+ * A transcript line grows: the recogniser hands back the whole paragraph again
+ * each time it extends it. Counting it whole votes for everything in it once
+ * per growth, and two votes clear any bar this system has.
+ */
+describe('a phrase counted once', () => {
+  it('does not move the service because a sermon mentioned it', () => {
+    const tracker = new SegmentTracker(sessions())
+    let clock = 1_000_000
+    tracker.moveTo(5, clock, 'cue') // The WORD
+
+    // Exactly what a preacher said thirty-five minutes into a real sermon.
+    const said = 'Always be thankful to God for all past victories. Live a life of Thanksgiving.'
+    for (const cue of cueKinds(said)) tracker.observe(cue.kind, cue.weight, (clock += 1000))
+
+    expect(tracker.advance(clock, at('09:00')), 'a sermon aside moved the service on').toBeNull()
+    expect(tracker.state.kind).toBe('word')
+  })
+
+  it('moves when the choir is actually called up', () => {
+    const tracker = new SegmentTracker(sessions())
+    let clock = 1_000_000
+    tracker.moveTo(5, clock, 'cue')
+
+    // What this church actually says at the handover.
+    const handover = 'Amen. As I call on the choir to come, it is our thanksgiving.'
+    const cues = cueKinds(handover)
+    expect(cues.map((c) => c.kind), 'the real handover was not recognised').toContain('thanksgiving')
+    for (const cue of cues) tracker.observe(cue.kind, cue.weight, (clock += 1000))
+
+    expect(tracker.advance(clock, at('09:25'))?.reason).toBe('cue')
+    expect(tracker.state.kind).toBe('thanksgiving')
+  })
+})

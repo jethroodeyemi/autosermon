@@ -69,7 +69,21 @@ const CUES: Array<[RegExp, SegmentKind, number]> = [
   [/\bopen your bibles?\b|\btake your bibles?\b|\bturn (?:with me )?to\b.*\bchapter\b|\bour text (?:today|this morning)\b/i, 'word', 0.9],
   [/\bthe title of (?:my|the) (?:message|sermon)\b|\bpreach\w*\b|\bexpound\b/i, 'word', 0.8],
   [/\bgive (?:the Lord|him|God) a (?:big )?hand\b|\bpraise the Lord (?:everybody|somebody)\b|\bworship him\b/i, 'praise', 0.5],
-  [/\bthanksgiving\b|\bcome (?:and )?(?:give|bring) your (?:thanks|offering)\b|\bdance (?:to the )?(?:front|altar)\b/i, 'thanksgiving', 0.7],
+  /*
+   * A handover into the thanksgiving, not the word "thanksgiving".
+   *
+   * On its own it is an ordinary word in a sermon: "live a life of
+   * thanksgiving", preached thirty-five minutes in, moved a real service to
+   * its Thanksgiving Celebration nine minutes early. What actually marks the
+   * handover is somebody calling the choir up or the room forward — which is
+   * what this church says, word for word: "as I call on the choir to come, it
+   * is our thanksgiving".
+   */
+  [
+    /\b(?:call(?:ing)?|invite|welcome)\b[^.]{0,40}\b(?:choir|praise team)\b|\bit is (?:our|the) thanksgiving\b|\btime (?:for|of) (?:our )?thanksgiving\b|\bthanksgiving (?:celebration|offering|time)\b|\bcome (?:and )?(?:give|bring) your (?:thanks|offering)\b|\bdance (?:to the )?(?:front|altar)\b/i,
+    'thanksgiving',
+    0.9
+  ],
   [/\bwelcome to\b.*\b(?:church|service|house)\b|\bfirst[- ]time\s+(?:visitors?|guests?)\b|\bannouncements?\b/i, 'welcome', 0.8],
   [/\btestimon\w+\b/i, 'welcome', 0.6],
   [/\boffering\b|\btithes?\b|\bgiv\w+ (?:time|is a)\b/i, 'offering', 0.7],
@@ -207,8 +221,33 @@ export class SegmentTracker {
    */
   observe(kind: SegmentKind, weight: number, now: number): void {
     this.marks.push({ kind, at: now, weight })
+    this.watcher?.({ kind, weight, at: now })
     // Keep the window bounded; anything older cannot count anyway.
     if (this.marks.length > 400) this.marks = this.marks.filter((m) => now - m.at <= EVIDENCE_MS)
+  }
+
+  /**
+   * Somebody watching every observation and every move.
+   *
+   * A service is ninety minutes and a decision in the middle of it cannot be
+   * reasoned about afterwards from the transcript alone — twice now a segment
+   * change had no visible cause and there was nothing to inspect. Off unless a
+   * caller asks.
+   */
+  private watcher: ((mark: { kind: SegmentKind; weight: number; at: number }) => void) | null = null
+
+  watch(listener: ((mark: { kind: SegmentKind; weight: number; at: number }) => void) | null): void {
+    this.watcher = listener
+  }
+
+  /** What the tracker currently believes, for a caller explaining a decision. */
+  weights(now: number): Array<{ index: number; kind: SegmentKind; recent: number; total: number }> {
+    return this.sessions.map((session, index) => ({
+      index,
+      kind: session.kind ?? 'other',
+      recent: Number(this.recent(session.kind ?? 'other', now).toFixed(2)),
+      total: Number(this.evidence(session.kind ?? 'other', now).toFixed(2))
+    }))
   }
 
   /** Moves to a segment by index, as the operator or a cue demands. */

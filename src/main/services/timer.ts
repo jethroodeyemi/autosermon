@@ -255,6 +255,19 @@ const nextSession = (): Session | null => {
 /** Push the item bound to a session onto the program output. */
 const fireTrigger = (session: Session): void => {
   if (!ctx || !session.triggerItemId) return
+  /*
+   * Not while the app is running the service by ear.
+   *
+   * A trigger puts a segment's first slide up the moment the segment starts,
+   * which is right when a person is driving: they moved the service, so they
+   * meant it. The director moves the service on evidence, and it decides what
+   * goes on the screens from what it hears — so a trigger firing behind it puts
+   * up a slide it does not know about and therefore never takes down. Over a
+   * recorded service the thanksgiving's first song appeared ten minutes early
+   * and sat through the end of the sermon, because the director's own
+   * idle-clear only knows about slides the director chose.
+   */
+  if (ctx.services.director?.enabled()) return
   const item = ctx.services.library?.getItem(session.triggerItemId)
   if (!item) {
     ctx.toast('warn', `“${session.name}” is linked to an item that no longer exists.`)

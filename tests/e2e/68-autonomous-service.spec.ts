@@ -299,10 +299,24 @@ test('follows the handover into the prayer session', async () => {
   await say('Let us all be upstanding as we go into a time of prayer this morning', 400)
   await say('Shall we pray. Father we come before you this morning', 400)
 
-  const deadline = Date.now() + 8000
+  /*
+   * Praying, which is what a prayer session is made of.
+   *
+   * Varied on purpose: a cue is counted once, on the words that are new, so
+   * saying one sentence over and over is one vote — and a leader repeating
+   * themselves verbatim for ten minutes is not what a prayer session sounds
+   * like anyway.
+   */
+  const praying = [
+    'Father we ask that you would visit every home represented here',
+    'Lord we pray that you would provide for every family in this church',
+    'God we ask you to protect our children through this week',
+    'Father we declare that this year shall not be wasted'
+  ]
+  const deadline = Date.now() + 10_000
   let state = await director()
-  while (Date.now() < deadline && state.segmentKind !== 'prayer') {
-    await say('Father we ask that you would visit every home represented here', 300)
+  for (let i = 0; Date.now() < deadline && state.segmentKind !== 'prayer'; i += 1) {
+    await say(praying[i % praying.length], 300)
     state = await director()
   }
 

@@ -29,6 +29,7 @@ import type {
   TranscriptLine
 } from '@shared/types'
 import type { ServiceContext, ServiceModule } from '../../context'
+import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { SegmentTracker, cueKinds } from './segments'
 import { SongIndex, shouldFollow, type SongPosition } from './songs'
@@ -80,9 +81,33 @@ let phrasing = false
 /** When the room last sounded sung, and whether the gate reports at all. */
 let singingAt = 0
 let soundSeen = false
+/** The text of each transcript line that has already been voted on. */
+let votedText = new Map<Id, string>()
 let unsubscribe: (() => void) | null = null
 
 const now = (): number => Date.now()
+
+/*
+ * A record of why the app did what it did, when somebody is asking.
+ *
+ * A service is ninety minutes long, and a decision in the middle of one cannot
+ * be reconstructed afterwards from the transcript: twice a segment changed with
+ * no visible cause and there was nothing to look at. Off unless
+ * AUTOSERMON_DIRECTOR_LOG names a file, so it costs a live service nothing.
+ */
+const TRACE = process.env.AUTOSERMON_DIRECTOR_LOG ?? ''
+let traceStartedAt = 0
+
+const trace = (what: string, detail: unknown): void => {
+  if (!TRACE) return
+  try {
+    if (!traceStartedAt) traceStartedAt = now()
+    const line = JSON.stringify({ t: Math.round((now() - traceStartedAt) / 1000), what, detail })
+    appendFileSync(TRACE, `${line}\n`)
+  } catch {
+    // Diagnostics must never be able to stop a service.
+  }
+}
 
 const state = (): DirectorState => {
   const segment = tracker.state
@@ -205,6 +230,7 @@ const showPoint = (text: string): void => {
 const enterSegment = (index: number): void => {
   const session = sessions[index]
   if (!session) return
+  trace('enter', { index, name: session.name, kind: session.kind, weights: tracker.weights(now()) })
   ctx().services.timer?.startSession(session.id)
 
   position = null
@@ -312,8 +338,40 @@ const onLine = (line: TranscriptLine): void => {
   if (!enabled || !line.final || !line.text.trim()) return
   const at = now()
 
-  // What the words say about which part of the service this is.
-  for (const cue of cueKinds(line.text)) tracker.observe(cue.kind, cue.weight, at)
+  /*
+   * Cues are counted once, on the words that are new.
+   *
+   * A transcript line grows: the recogniser hands back the whole paragraph
+   * again each time it extends it, so running the cues over `line.text` votes
+   * for everything in the paragraph once per growth. One sentence became two
+   * votes and sometimes three, which is enough to clear any bar — over a real
+   * service a preacher saying "live a life of thanksgiving" in the middle of
+   * his sermon moved the whole service to the Thanksgiving Celebration nine
+   * minutes early, on the strength of one phrase counted twice.
+   */
+  const previous = votedText.get(line.id) ?? ''
+  const fresh = line.text.startsWith(previous) ? line.text.slice(previous.length) : line.text
+  votedText.set(line.id, line.text)
+  if (votedText.size > 200) {
+    for (const key of [...votedText.keys()].slice(0, 100)) votedText.delete(key)
+  }
+  const cues = cueKinds(fresh)
+  for (const cue of cues) tracker.observe(cue.kind, cue.weight, at)
+
+  /*
+   * Praying is evidence of a prayer session, and almost the only evidence there
+   * is.
+   *
+   * A handover is announced once — "let us pray" — and then nothing said for
+   * the next ten minutes matches any phrase, so the segment had no evidence for
+   * its own existence and the app could be argued out of it by anything. What
+   * it does have is petitions: sentences addressed upward asking for something,
+   * which a sermon almost never contains for long.
+   *
+   * Read from the new words only, like the cues, so one petition is one vote.
+   */
+  const petitions = prayerPoints(fresh)
+  if (petitions.length) tracker.observe('prayer', 0.5, at)
 
   /*
    * Songs are only looked for while the room is actually singing.
@@ -328,12 +386,22 @@ const onLine = (line: TranscriptLine): void => {
   /*
    * With no gate to say so, a matched song is what says the room is singing.
    *
-   * Only where there is no sound report: where there is, the sound votes and
+   * Only where there is no sound report: where there is, the sound votes, and
    * this would be the circular vote that locked the tracker into praise for a
    * whole service.
+   *
+   * And never when the same words already said something else. Lyrics match a
+   * little of anything, so "Father we ask that you would provide for every
+   * family" matched a song and voted praise at full weight — against the
+   * petition in the very same sentence, which was worth half as much. Every
+   * prayer the leader prayed argued that the choir was singing. One utterance
+   * votes for one part of the service, and the weight sits under a spoken cue
+   * so a real handover always wins.
    */
-  if (!soundSeen && match && shouldFollow(match, match.itemId === position?.itemId)) {
-    tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 1, at)
+  const saidSomethingElse =
+    petitions.length > 0 || cues.some((c) => c.kind !== 'praise' && c.kind !== 'thanksgiving')
+  if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId)) {
+    tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 0.6, at)
   }
 
   const move = tracker.advance(at, new Date())
@@ -359,8 +427,7 @@ const onLine = (line: TranscriptLine): void => {
        * actually heard keeps the requests to the moments that have a point in
        * them.
        */
-      const heard = prayerPoints(line.text)
-      if (heard.length) void phrasePoints(line.text, heard, at)
+      if (petitions.length) void phrasePoints(fresh, petitions, at)
       break
     }
     default:
@@ -422,6 +489,7 @@ const onDetection = (detection: Detection): void => {
 const onSound = (sound: { voiced: boolean; speech: boolean }): void => {
   if (!enabled) return
   soundSeen = true
+  trace('sound', sound)
   if (!sound.voiced) return
   const at = now()
   singingAt = at
@@ -455,11 +523,14 @@ const start = async (): Promise<void> => {
     throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
   }
   enabled = true
+  traceStartedAt = 0
+  tracker.watch(TRACE ? (mark) => trace('observe', mark) : null)
   tracker.reset()
   position = null
   recentPoints = []
   singingAt = 0
   soundSeen = false
+  votedText = new Map()
   publish()
 }
 
