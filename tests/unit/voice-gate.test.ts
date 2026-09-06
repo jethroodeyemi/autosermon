@@ -9,6 +9,8 @@ import { describe, expect, it } from 'vitest'
 import { examineWindow, looksInvented } from '../../src/main/services/transcription/voice-gate'
 
 const RATE = 16_000
+/** The gate's speech threshold, so the singing tests can say they are under it. */
+const MIN_RANGE_FOR_SPEECH = 1.8
 
 /** Steady room tone: a fan, a hum, air conditioning. Nobody is speaking. */
 const roomTone = (seconds: number, amplitude: number): Buffer => {
@@ -169,4 +171,81 @@ describe('filler the model offers when handed a room', () => {
       expect(looksInvented(said), said).toBe(false)
     }
   })
+})
+
+/**
+ * Singing, which is a voice with the gaps taken out.
+ *
+ * A congregation over a band holds its vowels and the instruments never stop,
+ * so the window has none of the peaks-over-gaps that make speech recognisable
+ * by shape. Measured on a recorded service the dynamic range of praise sits at
+ * 1.20 — exactly where room tone sits — and the gate threw all of it away: one
+ * window in a hundred passed, and none of the thanksgiving.
+ */
+const singing = (seconds: number, amplitude: number): Buffer => {
+  const n = RATE * seconds
+  const pcm = Buffer.alloc(n * 2)
+  let band = 0
+  let air = 0
+  for (let i = 0; i < n; i += 1) {
+    const t = i / RATE
+    // A held note that moves slowly between pitches, as a sung line does.
+    const f0 = 196 * (1 + 0.06 * Math.sin(2 * Math.PI * 0.35 * t))
+    let voice = 0
+    for (let h = 1; h <= 14; h += 1) voice += Math.sin(2 * Math.PI * f0 * h * t) / h
+    // A band underneath, which is what removes the gaps.
+    const bass = Math.sin(2 * Math.PI * 98 * t) * 0.5
+    band = 0.97 * band + 0.03 * (Math.random() * 2 - 1)
+    /*
+     * Breath, sibilants and cymbals.
+     *
+     * A bare harmonic series is far duller than anything a room full of people
+     * makes: it measures 0.22 on the gate's high-frequency test where a real
+     * congregation measures 0.46. Calibrated against the recording rather than
+     * against the threshold — at this level the fixture reads 0.42, which is
+     * what praise and worship actually reads.
+     */
+    air = 0.5 * air + 0.5 * (Math.random() * 2 - 1)
+    const sample = (voice * 0.22 + bass * 0.2 + band * 0.1 + air * 0.25) * amplitude
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round(sample))), i * 2)
+  }
+  return pcm
+}
+
+/** Broadband hiss: flat, loud and voiceless. Nothing about it is a voice. */
+const hiss = (seconds: number, amplitude: number): Buffer => {
+  const n = RATE * seconds
+  const pcm = Buffer.alloc(n * 2)
+  for (let i = 0; i < n; i += 1) {
+    pcm.writeInt16LE(Math.max(-32768, Math.min(32767, Math.round((Math.random() * 2 - 1) * amplitude))), i * 2)
+  }
+  return pcm
+}
+
+describe('a congregation singing', () => {
+  for (const [name, amplitude] of [
+    ['quietly', 4000],
+    ['at full voice', 20000]
+  ] as Array<[string, number]>) {
+    it(`is heard even though it is not shaped like speech: ${name}`, () => {
+      const verdict = examineWindow(singing(3, amplitude))
+      expect(verdict.speech, `singing ${name} was thrown away: ${JSON.stringify(verdict)}`).toBe(true)
+      // It passes as a voice, not as speech — its shape really is flat.
+      expect(verdict.reason).toBe('voiced')
+      expect(verdict.range).toBeLessThan(MIN_RANGE_FOR_SPEECH)
+    })
+  }
+})
+
+describe('loud noise that is not a voice', () => {
+  for (const [name, amplitude] of [
+    ['tape hiss', 3000],
+    ['a blast of white noise', 12000]
+  ] as Array<[string, number]>) {
+    it(`is still not heard as speech: ${name}`, () => {
+      // Louder than the singing above, so nothing here is decided by level.
+      const verdict = examineWindow(hiss(3, amplitude))
+      expect(verdict.speech, `${name} was heard as speech: ${JSON.stringify(verdict)}`).toBe(false)
+    })
+  }
 })
