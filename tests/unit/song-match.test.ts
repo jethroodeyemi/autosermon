@@ -1,0 +1,212 @@
+/**
+ * Following a choir through a playlist.
+ *
+ * Built on the four real sheets for September 6th, because the thing that makes
+ * this hard is a property of those songs: many are not in English, several are
+ * about the same subject in the same words, and the sheets repeat a chorus
+ * verbatim. A matcher that works on invented lyrics proves nothing.
+ *
+ * What is simulated is the mishearing, since there is no recording of this
+ * choir singing these songs. The corruptions are the ones a speech model
+ * actually makes — vowels rewritten, a word split in two, a rare word replaced
+ * by a common one that sounds like it.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import type { ServiceItem } from '../../src/shared/types'
+import { docxText } from '../../src/main/services/docs/docx-text'
+import { pdfText } from '../../src/main/services/docs/pdf-text'
+import { songbookFromText } from '../../src/main/services/docs/songbook'
+import { SongIndex, lyricKeys, shouldFollow } from '../../src/main/services/director/songs'
+
+const FIXTURES = join(__dirname, 'fixtures')
+const bytes = (name: string): Uint8Array => new Uint8Array(readFileSync(join(FIXTURES, name)))
+
+const sheet = (name: string): string =>
+  name.endsWith('.pdf') ? pdfText(bytes(name)).text : docxText(bytes(name)).text
+
+const library = (...names: string[]): ServiceItem[] =>
+  names.flatMap((name) => songbookFromText(sheet(name), name, 2, []).items)
+
+/** The text of a slide, as the operator would see it. */
+const textOf = (item: ServiceItem, index: number): string =>
+  item.slides[index].layers.map((l) => (l.kind === 'text' ? l.text : '')).join('\n')
+
+/**
+ * What a speech model does to a lyric it has never been trained on.
+ *
+ * Deterministic so a failure can be reproduced: every third word loses its
+ * vowels' identity, every fifth is split, and the rest come through.
+ */
+const mishear = (line: string): string =>
+  line
+    .split(/\s+/)
+    .map((word, i) => {
+      if (i % 3 === 0) return word.replace(/[aeiou]/gi, (v) => (/[aeiou]/.test(v) ? 'e' : v))
+      if (i % 5 === 4 && word.length > 4) return `${word.slice(0, 2)} ${word.slice(2)}`
+      return word
+    })
+    .join(' ')
+
+describe('lyricKeys', () => {
+  it('reduces a lyric to what survives a microphone', () => {
+    // The two spellings a choir sheet and a transcript use for the same word.
+    expect(lyricKeys('Halleluyah')).toEqual(lyricKeys('Hallelujah'))
+    expect(lyricKeys('Jehovah Jireh')).toEqual(lyricKeys('Jehofa Jira'))
+  })
+
+  it('drops the words that identify nothing', () => {
+    // A line of filler must not match every song equally well.
+    expect(lyricKeys('and the of you we it')).toEqual([])
+  })
+
+  it('drops a sheet note but keeps the lyric', () => {
+    expect(lyricKeys('Come and see what the Lord has done (4x)')).toEqual(
+      lyricKeys('Come see what Lord has done')
+    )
+  })
+
+  it('ignores the tone marks a transcript will never have', () => {
+    expect(lyricKeys('Kò sóba bíre')).toEqual(lyricKeys('Ko soba bire'))
+  })
+})
+
+describe('SongIndex', () => {
+  const items = library('thanksgiving-first-service.pdf')
+  const index = new SongIndex(items)
+
+  it('indexes every song of the sheet', () => {
+    expect(index.songs()).toHaveLength(items.length)
+    expect(index.size).toBeGreaterThan(15)
+  })
+
+  it('finds the song from a line sung exactly', () => {
+    for (const item of items) {
+      const heard = textOf(item, 0)
+      if (lyricKeys(heard).length < 3) continue
+      const match = index.match(heard)
+      expect(match, `nothing matched "${heard.slice(0, 40)}"`).toBeTruthy()
+      expect(match!.itemId, `wrong song for "${heard.slice(0, 40)}"`).toBe(item.id)
+    }
+  })
+
+  it('finds the song through a mishearing', () => {
+    let found = 0
+    let tried = 0
+    for (const item of items) {
+      for (let slide = 0; slide < item.slides.length; slide += 1) {
+        const heard = mishear(textOf(item, slide))
+        if (lyricKeys(heard).length < 3) continue
+        tried += 1
+        if (index.match(heard)?.itemId === item.id) found += 1
+      }
+    }
+    expect(tried).toBeGreaterThan(10)
+    // Not every mangled line is recoverable, and it does not need to be: a
+    // song is sung for a minute and the follower gets many chances at it.
+    expect(found / tried).toBeGreaterThan(0.75)
+  })
+
+  it('says nothing when nobody is singing anything on the list', () => {
+    const preaching = 'Turn with me to the book of Romans chapter eight verse twenty eight'
+    const match = index.match(preaching)
+    expect(shouldFollow(match, false)).toBe(false)
+  })
+
+})
+
+describe('the whole morning in one index', () => {
+  /*
+   * Every song of every sheet at once — which is what a service playlist
+   * actually is, and a much harder problem than one sheet. Four sheets of
+   * praise choruses share their vocabulary almost completely: "hallelujah",
+   * "Jehovah", "the Lord has done", "reigns". What has to separate them is
+   * word order and rarity, not subject matter.
+   */
+  const items = library(
+    'thanksgiving-first-service.pdf',
+    'praise-worship.docx',
+    'songs-first-service.pdf',
+    'thanksgiving-second-service.docx'
+  )
+  const index = new SongIndex(items)
+
+  it('holds every song of the morning', () => {
+    expect(items.length).toBeGreaterThan(25)
+    expect(index.size).toBeGreaterThan(60)
+  })
+
+  it('sends each sung line to its own song', () => {
+    let right = 0
+    let tried = 0
+    const wrong: string[] = []
+
+    for (const item of items) {
+      for (let slide = 0; slide < item.slides.length; slide += 1) {
+        const heard = textOf(item, slide)
+        if (lyricKeys(heard).length < 4) continue
+        tried += 1
+        const match = index.match(heard)
+        if (match?.itemId === item.id) right += 1
+        else wrong.push(`${item.name.slice(0, 28)} | ${heard.replace(/\n/g, ' / ').slice(0, 48)}`)
+      }
+    }
+
+    expect(tried).toBeGreaterThan(50)
+    // Some lines genuinely belong to two songs — sheets repeat a chorus across
+    // songs, and no reading of those words can tell which one is being sung.
+    expect(right / tried, `missed:\n${wrong.slice(0, 10).join('\n')}`).toBeGreaterThan(0.85)
+  })
+
+  it('stays silent through a sermon', () => {
+    const preaching = [
+      'Turn with me to the book of Romans chapter eight verse twenty eight',
+      'And we know that all things work together for good to them that love God',
+      'Father we thank you this morning for what you have done in our lives',
+      'Please be seated and open your bibles with me this morning',
+      'The offering baskets are coming round now so please have your envelopes ready'
+    ]
+    for (const line of preaching) {
+      expect(shouldFollow(index.match(line), false), `acted on "${line.slice(0, 40)}"`).toBe(false)
+    }
+  })
+})
+
+describe('following through a song', () => {
+  const items = library('thanksgiving-first-service.pdf')
+  const index = new SongIndex(items)
+  const song = items.find((i) => i.slides.length >= 4)!
+
+  it('moves forward as the lines are sung', () => {
+    let at = { itemId: song.id, slideIndex: 0 }
+    const reached: number[] = []
+    for (let slide = 1; slide < song.slides.length; slide += 1) {
+      const match = index.match(textOf(song, slide), at)
+      if (match && shouldFollow(match, match.itemId === at.itemId)) {
+        at = { itemId: match.itemId, slideIndex: match.slideIndex }
+        reached.push(match.slideIndex)
+      }
+    }
+    // It ends up at the end, having gone forwards.
+    expect(at.itemId).toBe(song.id)
+    expect(reached.length).toBeGreaterThan(0)
+    expect(at.slideIndex).toBeGreaterThan(0)
+  })
+
+  it('prefers where it already is when a line fits two places equally', () => {
+    // A repeated line: the same words appear on more than one slide.
+    const repeated = items
+      .flatMap((item) =>
+        item.slides.map((_, slideIndex) => ({ item, slideIndex, text: textOf(item, slideIndex) }))
+      )
+      .filter((a, _, all) => all.filter((b) => b.text === a.text).length > 1)
+
+    if (!repeated.length) return
+    const { item, text } = repeated[0]
+    const last = item.slides.length - 1
+    const match = index.match(text, { itemId: item.id, slideIndex: last })
+    // Staying in the song beats jumping to another one that shares the words.
+    expect(match?.itemId).toBe(item.id)
+  })
+})

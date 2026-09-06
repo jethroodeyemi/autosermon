@@ -613,6 +613,32 @@ export interface ProgramState {
   transition: Transition
 }
 
+/* ------------------------------------------------- autonomous direction */
+
+/**
+ * What the app believes is happening in the service, and what it is doing.
+ *
+ * Everything here is observation rather than instruction: the operator screen
+ * shows it so a person can see at a glance whether the app has the service
+ * right, and step in when it does not.
+ */
+export interface DirectorState {
+  enabled: boolean
+  scheduleId: Id | null
+  playlistId: Id | null
+  /** Index into the schedule's sessions; -1 before the service starts. */
+  segmentIndex: number
+  segmentName: string | null
+  segmentKind: SegmentKind
+  /** How sure it is of the segment, 0..100. */
+  confidence: number
+  /** The song being followed, when one is. */
+  songId: Id | null
+  slideIndex: number | null
+  /** Songs on the playlist it can recognise. */
+  songCount: number
+}
+
 export type ProgramContent =
   | { type: 'slide'; itemId: Id; slideIndex: number; slide: Slide }
   | { type: 'scripture'; verses: Verse[]; ref: string; translation: string }
@@ -999,6 +1025,7 @@ export type MainEvent =
   | { type: 'transcription:detection'; detection: Detection }
   | { type: 'transcription:note'; note: AiNote }
   | { type: 'program:state'; state: ProgramState }
+  | { type: 'director:state'; state: DirectorState }
   | { type: 'timer:state'; state: TimerState }
   | { type: 'displays:changed'; displays: DisplayInfo[] }
   | { type: 'library:changed' }

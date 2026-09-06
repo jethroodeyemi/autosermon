@@ -26,6 +26,7 @@ import {
   type DriverHost,
   type TranscriptionDriver
 } from './modes'
+import { log } from '../../log'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   AiNote,
@@ -184,8 +185,26 @@ const stopTicker = (): void => {
 
 /* ------------------------------------------------------------------ lines */
 
+/**
+ * Services in this process that act on what is heard.
+ *
+ * Separate from the renderer event, and ahead of it: the director changes
+ * slides off these lines, and going out through IPC and back would put a round
+ * trip between the choir reaching a line and the line appearing.
+ */
+const lineListeners = new Set<(line: TranscriptLine) => void>()
+
 const emitLine = (line: TranscriptLine): void => {
-  ctxRef?.emit({ type: 'transcription:line', line: { ...line } })
+  const copy: TranscriptLine = { ...line }
+  for (const listener of lineListeners) {
+    try {
+      listener(copy)
+    } catch (err) {
+      // A listener that throws must not stop the transcript being written.
+      log.warn('transcription: a line listener failed', err)
+    }
+  }
+  ctxRef?.emit({ type: 'transcription:line', line: copy })
 }
 
 const finaliseActiveLine = (): void => {
@@ -301,6 +320,9 @@ const onDetection = (detection: Detection): void => {
     session.detections.push(detection)
     store?.save(session)
   }
+  // A reference read aloud says the service is in the sermon; the director
+  // uses that to place itself, and never to put anything on a screen.
+  ctx.services.director?.onDetection(detection)
   ctx.emit({ type: 'transcription:detection', detection })
 }
 
@@ -583,7 +605,11 @@ const mod: ServiceModule = {
 
     ctx.services.transcription = {
       status: () => status,
-      currentSession: () => session
+      currentSession: () => session,
+      onLine: (listener) => {
+        lineListeners.add(listener)
+        return () => lineListeners.delete(listener)
+      }
     }
   },
 

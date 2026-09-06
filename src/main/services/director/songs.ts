@@ -1,0 +1,320 @@
+/**
+ * Recognising which song is being sung, and where in it.
+ *
+ * The input is not clean. A choir with a band behind it, heard through one
+ * microphone and transcribed by a model trained on spoken English, produces
+ * something only loosely related to the words on the page — and these songs are
+ * often not in English at all. "Ko soba bire, kosi Baba bire" comes back as
+ * whatever those sounds resemble in English. Matching on spelling finds
+ * nothing.
+ *
+ * So matching is done on sound and on order:
+ *
+ *   - Every word is reduced to its consonant skeleton, the part that survives a
+ *     PA system. "Halleluyah" and "Hallelujah" and "Alleluia" all become the
+ *     same key.
+ *   - Pairs of consecutive skeletons carry most of the weight. Any two songs
+ *     share the word "Lord"; almost none share "Lord Jehovah" in that order.
+ *   - Rare keys count for more than common ones, so a line is identified by
+ *     what is distinctive about it rather than by how much of it is filler.
+ *
+ * The result is scored against every slide of every song on the playlist at
+ * once. Deciding the song and the slide together is the point: a chorus repeats
+ * within a song, and the only thing that separates its fourth appearance from
+ * its first is where the choir already was.
+ */
+import type { Id, ServiceItem, Slide } from '@shared/types'
+
+/**
+ * What a sung word sounds like, as far as a microphone is concerned.
+ *
+ * The consonants in order, with the ones that carry the same sound merged and
+ * the vowels dropped. Vowels are the first thing a PA system and a speech model
+ * disagree about; consonants are what is left.
+ *
+ * This is close to the key the scripture reader uses on book names but not the
+ * same, and the differences are the ones these songs need. "y" is a consonant
+ * here and equal to "j", because "Halleluyah" and "Hallelujah" are the same
+ * word written two ways and both spellings appear on the same sheet. Yoruba and
+ * Igbo spellings bring their own pairs: "gb" and "kp" are single sounds, and
+ * the doubled vowels of "Oshimiri" carry nothing.
+ */
+export const soundKey = (raw: string): string => {
+  let s = raw
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z]/g, '')
+  if (!s) return ''
+  s = s
+    .replace(/ph/g, 'f')
+    .replace(/ck/g, 'k')
+    .replace(/ch/g, 'k')
+    .replace(/sh/g, 's')
+    .replace(/th/g, 't')
+    .replace(/gh/g, 'g')
+    .replace(/wr/g, 'r')
+    .replace(/kp/g, 'p')
+    .replace(/gb/g, 'b')
+    .replace(/ny/g, 'n')
+    // Before the vowels go: "y" is a consonant in these lyrics, and the same
+    // one as "j".
+    .replace(/y/g, 'j')
+    .replace(/[cq]/g, 'k')
+    .replace(/x/g, 'ks')
+    .replace(/[zs]/g, 's')
+    .replace(/[vwf]/g, 'f')
+    .replace(/[gj]/g, 'j')
+    .replace(/[dt]/g, 't')
+    .replace(/[bp]/g, 'p')
+    .replace(/[mn]/g, 'n')
+  return (s[0] + s.slice(1).replace(/[aeiouh]/g, '')).replace(/(.)\1+/g, '$1')
+}
+
+/** One slide of one song, as the matcher sees it. */
+interface Indexed {
+  itemId: Id
+  slideIndex: number
+  /** Phonetic keys of the words, in order. */
+  keys: string[]
+  /** Distinct unigram and bigram keys, for scoring. */
+  grams: Set<string>
+  words: number
+}
+
+export interface SongMatch {
+  itemId: Id
+  slideIndex: number
+  /** 0..100. */
+  confidence: number
+  /** How far clear of the next-best candidate, 0..100. */
+  margin: number
+  /**
+   * Consecutive word pairs shared with the slide.
+   *
+   * The decisive evidence, and the reason the score alone is not enough. A
+   * short slide sharing one distinctive word scores high on any similarity
+   * measure — "Romans" and "runs dry" reduce to the same consonants, so a
+   * preacher opening his Bible landed on a song about a river. Nobody sings a
+   * line without singing its words in order, so an isolated collision has none
+   * of these and a real one has several.
+   */
+  pairs: number
+}
+
+/** Where the follower currently believes the choir is. */
+export interface SongPosition {
+  itemId: Id
+  slideIndex: number
+}
+
+/*
+ * Words too common to identify anything.
+ *
+ * These are not dropped to save time — they are dropped because a line made
+ * only of them matches every song equally, and the follower would rather know
+ * nothing than pick one at random.
+ */
+const FILLER = new Set([
+  'the', 'a', 'an', 'and', 'or', 'but', 'is', 'are', 'was', 'were', 'be', 'to', 'of', 'in',
+  'on', 'for', 'with', 'that', 'this', 'it', 'as', 'at', 'by', 'we', 'i', 'you', 'he', 'she',
+  'they', 'me', 'my', 'your', 'our', 'his', 'her', 'their', 'oh', 'o', 'eh', 'ah', 'yeah',
+  'na', 'la', 'do', 'so', 'no', 'not', 'will', 'have', 'has', 'had'
+])
+
+/** Lyric text reduced to the phonetic keys worth matching on. */
+export const lyricKeys = (text: string): string[] => {
+  const words = text
+    .toLowerCase()
+    // A parenthesis on a lyric sheet is a note to the singers — a translation,
+    // "(2x)", a cue — and never a word anybody sings.
+    .replace(/\([^)]*\)/g, ' ')
+    // Yoruba and Igbo lyrics are written with tone marks that the recogniser
+    // will never produce; stripping them from both sides is what lets the two
+    // meet.
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^\p{L}\p{N}\s']/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+
+  const keys: string[] = []
+  for (const word of words) {
+    // A repeat mark is an instruction, not a lyric.
+    if (/^\d+x?$/.test(word)) continue
+    if (FILLER.has(word)) continue
+    const key = soundKey(word)
+    if (key.length >= 2) keys.push(key)
+  }
+  return keys
+}
+
+/**
+ * Marks a bigram.
+ *
+ * Joining two keys with nothing between them makes a pair indistinguishable
+ * from a single word that happens to spell the same thing, and scoring then
+ * cannot give word order the extra weight it has earned.
+ */
+const PAIR = '>'
+
+/** Unigrams and ordered bigrams of a key sequence. */
+const gramsOf = (keys: string[]): Set<string> => {
+  const out = new Set<string>()
+  for (let i = 0; i < keys.length; i += 1) {
+    out.add(keys[i])
+    if (i + 1 < keys.length) out.add(`${keys[i]}${PAIR}${keys[i + 1]}`)
+  }
+  return out
+}
+
+const slideText = (slide: Slide): string =>
+  slide.layers
+    .map((layer) => (layer.kind === 'text' ? layer.text : ''))
+    .filter(Boolean)
+    .join('\n')
+
+/**
+ * The songs of a playlist, ready to be matched against.
+ *
+ * Built once when the playlist is loaded rather than per line: rebuilding it on
+ * every heard phrase would put a full pass over the morning's lyrics inside the
+ * hot path, and the hot path is what keeps slides on the beat.
+ */
+export class SongIndex {
+  private readonly slides: Indexed[] = []
+  /** Inverse document frequency per gram, so rare phrases decide matches. */
+  private readonly idf = new Map<string, number>()
+  private readonly order = new Map<Id, number>()
+
+  constructor(items: ServiceItem[]) {
+    items.forEach((item, position) => {
+      if (item.kind !== 'song') return
+      this.order.set(item.id, position)
+      item.slides.forEach((slide, slideIndex) => {
+        const keys = lyricKeys(slideText(slide))
+        if (!keys.length) return
+        this.slides.push({ itemId: item.id, slideIndex, keys, grams: gramsOf(keys), words: keys.length })
+      })
+    })
+
+    const total = this.slides.length || 1
+    const seen = new Map<string, number>()
+    for (const slide of this.slides) for (const gram of slide.grams) seen.set(gram, (seen.get(gram) ?? 0) + 1)
+    for (const [gram, count] of seen) this.idf.set(gram, Math.log(1 + total / count))
+  }
+
+  get size(): number {
+    return this.slides.length
+  }
+
+  /** Every song the index holds, in playlist order. */
+  songs(): Id[] {
+    return [...this.order.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id)
+  }
+
+  /** How many slides a song has in the index. */
+  slideCount(itemId: Id): number {
+    return this.slides.filter((s) => s.itemId === itemId).length
+  }
+
+  private weight(grams: Set<string>): number {
+    let sum = 0
+    for (const gram of grams) sum += (this.idf.get(gram) ?? Math.log(2)) ** 2
+    return Math.sqrt(sum) || 1
+  }
+
+  /**
+   * The best match for a heard phrase.
+   *
+   * `from` is where the choir was last seen, and it matters because songs
+   * repeat themselves. Without it the fourth "hallelujah, hallelujah" of a
+   * chorus is indistinguishable from the first and the slide jumps backwards
+   * mid-verse; with it, staying put or moving on is preferred over going back.
+   */
+  match(heard: string, from: SongPosition | null = null): SongMatch | null {
+    const keys = lyricKeys(heard)
+    // Two keys is a coincidence waiting to happen; a sung line gives more.
+    if (keys.length < 3 || !this.slides.length) return null
+    const grams = gramsOf(keys)
+    const norm = this.weight(grams)
+
+    let best: { slide: Indexed; score: number; pairs: number } | null = null
+    let runnerUp = 0
+
+    for (const slide of this.slides) {
+      let shared = 0
+      let pairs = 0
+      for (const gram of grams) {
+        if (!slide.grams.has(gram)) continue
+        const idf = this.idf.get(gram) ?? Math.log(2)
+        // A bigram is worth more than the two words it is made of: word order
+        // is what tells two songs about the same thing apart.
+        if (gram.includes(PAIR)) {
+          pairs += 1
+          shared += idf * idf * 2
+        } else shared += idf * idf
+      }
+      if (shared <= 0) continue
+
+      let score = shared / (norm * this.weight(slide.grams))
+
+      if (from) {
+        if (slide.itemId === from.itemId) {
+          // Still in the same song is much likelier than a new one mid-verse.
+          score *= 1.35
+          const step = slide.slideIndex - from.slideIndex
+          if (step === 1) score *= 1.3
+          else if (step === 0) score *= 1.15
+          else if (step > 1 && step <= 3) score *= 1.05
+          // Going back happens — a chorus comes round again — but it has to
+          // win on the words rather than on where the follower already was.
+          else if (step < 0) score *= 0.8
+        }
+      }
+
+      if (!best || score > best.score) {
+        runnerUp = best?.score ?? runnerUp
+        best = { slide, score, pairs }
+      } else if (score > runnerUp) runnerUp = score
+    }
+
+    if (!best) return null
+    const confidence = Math.round(Math.min(1, best.score) * 100)
+    const margin = Math.round(Math.min(1, best.score - runnerUp) * 100)
+    return {
+      itemId: best.slide.itemId,
+      slideIndex: best.slide.slideIndex,
+      confidence,
+      margin,
+      pairs: best.pairs
+    }
+  }
+}
+
+/**
+ * Whether a match is worth acting on.
+ *
+ * Three tests, because there are three ways to be wrong.
+ *
+ * Word order is the first and the one that does the work. A line nobody sang
+ * can still collide with a song on a word or two — over the September sheets a
+ * preacher saying "Romans" landed on "the river that never runs dry", because
+ * the two sound alike once the vowels are gone. What it could not do was share
+ * consecutive pairs, because it was not that line. Singing is.
+ *
+ * The other two are about the screen. A weak score means nobody is singing
+ * anything on the list, and the right answer is to leave what is up alone. A
+ * strong score with no margin means several slides fit equally — which is what
+ * a repeated chorus looks like — and picking an arbitrary one of them is worse
+ * than staying put.
+ */
+export const shouldFollow = (match: SongMatch | null, sameSong: boolean): boolean => {
+  if (!match) return false
+  // Landing on a different song is a bigger claim than moving within one, so
+  // it needs more of everything.
+  if (match.pairs < (sameSong ? 1 : 2)) return false
+  const floor = sameSong ? 20 : 30
+  const clear = sameSong ? 2 : 5
+  return match.confidence >= floor && match.margin >= clear
+}

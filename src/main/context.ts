@@ -143,6 +143,21 @@ export interface Services {
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus
     currentSession: () => import('../shared/types').TranscriptSession | null
+    /**
+     * Every line as it is heard, for anything that has to react in the room.
+     *
+     * The renderer gets the same lines as events, but a service that acts on
+     * them cannot go through the renderer to do it: that adds a round trip to
+     * every slide change and stops working the moment the operator window is
+     * minimised. Returns an unsubscribe.
+     */
+    onLine: (listener: (line: import('../shared/types').TranscriptLine) => void) => () => void
+  }
+  director?: {
+    state: () => import('../shared/types').DirectorState
+    enabled: () => boolean
+    onLine: (line: import('../shared/types').TranscriptLine) => void
+    onDetection: (detection: import('../shared/types').Detection) => void
   }
   account?: {
     state: () => import('../shared/entitlements').AccountState

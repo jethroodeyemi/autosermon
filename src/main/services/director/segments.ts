@@ -1,0 +1,237 @@
+/**
+ * Knowing where in the service the congregation actually is.
+ *
+ * The run sheet says praise runs 08:00 to 08:20. It never does. The choir runs
+ * long, a testimony arrives from nowhere, the preacher starts early. A director
+ * that trusts the clock puts the sermon's scripture on the wall while the choir
+ * is still singing; one that trusts only what it hears never starts at all,
+ * because the first thing it hears is a sound check.
+ *
+ * So both are used, and neither alone decides. The clock proposes — it says
+ * which segment is due — and what is being said disposes: a segment is entered
+ * when the room starts sounding like it, and left when it stops and the next
+ * one starts. Evidence decays, so a segment that went quiet ten minutes ago is
+ * not still holding the service open.
+ */
+import type { SegmentKind, Session } from '@shared/types'
+
+/** How long a piece of evidence keeps counting for. */
+const EVIDENCE_MS = 90_000
+
+/**
+ * How far past a segment's scheduled start the clock alone may move things on.
+ *
+ * Long, because the clock is the weaker signal. A service that is four minutes
+ * behind is an ordinary service; the clock should only take over when what is
+ * being heard has stopped saying anything either way.
+ */
+const CLOCK_GRACE_MS = 4 * 60_000
+
+/** A piece of evidence that the service is in some part of itself. */
+interface Mark {
+  kind: SegmentKind
+  at: number
+  /** 0..1. How much this one heard thing is worth. */
+  weight: number
+}
+
+/**
+ * What a heard line says about which part of the service this is.
+ *
+ * Deliberately narrow. These are the phrases that only occur in one part of a
+ * service, not everything that might. A wrong reading here moves the whole
+ * service on, so silence is much better than a guess: most lines say nothing
+ * and return nothing.
+ */
+const CUES: Array<[RegExp, SegmentKind, number]> = [
+  // Handing over is the clearest signal in a service: somebody says what is
+  // happening next, out loud, into a microphone.
+  [/\b(?:let us|let's|please)\s+(?:all\s+)?(?:be upstanding|stand|rise)\b.*\b(?:pray|prayer)\b/i, 'prayer', 0.9],
+  [/\b(?:shall we|let us|let's)\s+pray\b|\bin the name of Jesus we pray\b|\bbow (?:our|your) heads?\b/i, 'prayer', 0.85],
+  [/\bopen your bibles?\b|\btake your bibles?\b|\bturn (?:with me )?to\b.*\bchapter\b|\bour text (?:today|this morning)\b/i, 'word', 0.9],
+  [/\bthe title of (?:my|the) (?:message|sermon)\b|\bpreach\w*\b|\bexpound\b/i, 'word', 0.8],
+  [/\bgive (?:the Lord|him|God) a (?:big )?hand\b|\bpraise the Lord (?:everybody|somebody)\b|\bworship him\b/i, 'praise', 0.5],
+  [/\bthanksgiving\b|\bcome (?:and )?(?:give|bring) your (?:thanks|offering)\b|\bdance (?:to the )?(?:front|altar)\b/i, 'thanksgiving', 0.7],
+  [/\bwelcome to\b.*\b(?:church|service|house)\b|\bfirst[- ]time\s+(?:visitors?|guests?)\b|\bannouncements?\b/i, 'welcome', 0.8],
+  [/\btestimon\w+\b/i, 'welcome', 0.6],
+  [/\boffering\b|\btithes?\b|\bgiv\w+ (?:time|is a)\b/i, 'offering', 0.7],
+  [/\bbenediction\b|\bthe grace of our Lord\b|\bgo in peace\b|\bsee you next (?:week|sunday)\b/i, 'closing', 0.9],
+  [/\bbaby dedication\b|\bhappy birthday\b|\bwedding anniversar\w+\b/i, 'specials', 0.8]
+]
+
+/** Which parts of the service a line sounds like, if any. */
+export const cueKinds = (text: string): Array<{ kind: SegmentKind; weight: number }> => {
+  const out: Array<{ kind: SegmentKind; weight: number }> = []
+  for (const [pattern, kind, weight] of CUES) {
+    if (pattern.test(text)) out.push({ kind, weight })
+  }
+  return out
+}
+
+export interface SegmentState {
+  /** Index into the schedule's sessions, or -1 before the service starts. */
+  index: number
+  kind: SegmentKind
+  /** When this segment was entered. */
+  since: number
+}
+
+/** What the tracker decided to do with a heard line. */
+export interface SegmentMove {
+  from: number
+  to: number
+  reason: 'cue' | 'clock' | 'start' | 'end'
+}
+
+const minutesOfDay = (clock: string): number => {
+  const [h, m] = clock.split(':').map(Number)
+  return h * 60 + m
+}
+
+/**
+ * Follows a schedule through a live service.
+ *
+ * Holds no opinion about what to *do* in each segment — that is the director's
+ * job. This only answers "where are we", which is the part that has to be right
+ * before anything else can be.
+ */
+export class SegmentTracker {
+  private marks: Mark[] = []
+  private index = -1
+  private since = 0
+  /** Wall-clock ms at which the current segment was scheduled to start. */
+  private started = 0
+
+  constructor(private sessions: Session[]) {}
+
+  /** Swaps the schedule without losing where the service already is. */
+  setSessions(sessions: Session[]): void {
+    this.sessions = sessions
+    if (this.index >= sessions.length) this.index = sessions.length - 1
+  }
+
+  get state(): SegmentState {
+    return { index: this.index, kind: this.kindAt(this.index), since: this.since }
+  }
+
+  private kindAt(index: number): SegmentKind {
+    return this.sessions[index]?.kind ?? 'other'
+  }
+
+  /** The next segment the app knows how to run, skipping ones it does not. */
+  private nextIndex(): number {
+    return this.index + 1 < this.sessions.length ? this.index + 1 : -1
+  }
+
+  /** Total evidence for a kind, with older marks counting for less. */
+  private evidence(kind: SegmentKind, now: number): number {
+    let sum = 0
+    for (const mark of this.marks) {
+      if (mark.kind !== kind) continue
+      const age = now - mark.at
+      if (age > EVIDENCE_MS) continue
+      sum += mark.weight * (1 - age / EVIDENCE_MS)
+    }
+    return sum
+  }
+
+  /**
+   * Records that the room sounded like a part of the service.
+   *
+   * `weight` lets a caller say how sure it is: a matched song is near-proof of
+   * praise, while the words "praise the Lord" are said all morning.
+   */
+  observe(kind: SegmentKind, weight: number, now: number): void {
+    this.marks.push({ kind, at: now, weight })
+    // Keep the window bounded; anything older cannot count anyway.
+    if (this.marks.length > 400) this.marks = this.marks.filter((m) => now - m.at <= EVIDENCE_MS)
+  }
+
+  /** Moves to a segment by index, as the operator or a cue demands. */
+  moveTo(index: number, now: number, reason: SegmentMove['reason']): SegmentMove | null {
+    if (index === this.index || index < -1 || index >= this.sessions.length) return null
+    const move: SegmentMove = { from: this.index, to: index, reason }
+    this.index = index
+    this.since = now
+    this.started = now
+    // Evidence belongs to the segment that produced it.
+    this.marks = []
+    return move
+  }
+
+  /**
+   * Considers moving on, given the time and everything heard lately.
+   *
+   * Called after every heard line rather than on a timer, because the decision
+   * only ever changes when something new has been heard — and being driven by
+   * the transcript keeps the service and the screen on the same clock.
+   */
+  advance(now: number, wallClock: Date): SegmentMove | null {
+    if (!this.sessions.length) return null
+
+    const next = this.nextIndex()
+
+    // Nothing has started yet: the first thing that sounds like the service
+    // beginning starts it.
+    if (this.index === -1) {
+      const first = this.sessions.findIndex((s) => this.evidence(s.kind ?? 'other', now) >= 0.6)
+      if (first >= 0) return this.moveTo(first, now, 'start')
+      if (this.dueIndex(wallClock) === 0) return this.moveTo(0, now, 'clock')
+      return null
+    }
+
+    if (next === -1) return null
+
+    const here = this.evidence(this.kindAt(this.index), now)
+    const there = this.evidence(this.kindAt(next), now)
+
+    /*
+     * The next segment has to be winning, not merely present.
+     *
+     * A preacher reads scripture during praise and the choir sings during
+     * communion; one stray cue is not the service moving on. Requiring the next
+     * segment to be clearly louder than this one — and this one to have gone
+     * quiet — is what stops the screen jumping back and forth across a
+     * handover.
+     */
+    if (there >= 0.8 && there > here * 2) return this.moveTo(next, now, 'cue')
+
+    // The clock only gets to decide once nothing is being heard either way.
+    const due = this.dueIndex(wallClock)
+    if (due > this.index && here < 0.3) {
+      const start = this.sessions[this.index + 1]?.start
+      const late = start ? this.msPastStart(wallClock, start) : 0
+      if (late >= CLOCK_GRACE_MS) return this.moveTo(this.index + 1, now, 'clock')
+    }
+    return null
+  }
+
+  /** Which segment the printed times say should be running now. */
+  private dueIndex(wallClock: Date): number {
+    const nowMinutes = wallClock.getHours() * 60 + wallClock.getMinutes()
+    let due = -1
+    this.sessions.forEach((session, index) => {
+      if (session.start && minutesOfDay(session.start) <= nowMinutes) due = index
+    })
+    return due
+  }
+
+  private msPastStart(wallClock: Date, start: string): number {
+    const nowMinutes = wallClock.getHours() * 60 + wallClock.getMinutes()
+    return (nowMinutes - minutesOfDay(start)) * 60_000
+  }
+
+  /** Wipes the service back to before it began. */
+  reset(): void {
+    this.marks = []
+    this.index = -1
+    this.since = 0
+    this.started = 0
+  }
+
+  /** Exposed so the director can report how sure it is. */
+  confidence(now: number): number {
+    if (this.index < 0) return 0
+    return Math.round(Math.min(1, this.evidence(this.kindAt(this.index), now)) * 100)
+  }
+}

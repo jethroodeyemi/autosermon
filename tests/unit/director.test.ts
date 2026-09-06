@@ -1,0 +1,205 @@
+/**
+ * Knowing where the service is, and what to put on the screen there.
+ *
+ * The schedule under test is the real September 6th run sheet, read out of the
+ * real PDF, because the ambiguities are its own: two prayer items twenty
+ * minutes apart, a closing item that mentions both prayers and songs, and a
+ * praise item and a thanksgiving item that are the same choir doing the same
+ * thing at either end of the morning.
+ */
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pdfText } from '../../src/main/services/docs/pdf-text'
+import { planToSessions, readServicePlans } from '../../src/main/services/docs/service-plan'
+import { SegmentTracker, cueKinds } from '../../src/main/services/director/segments'
+import { prayerPoints, readPoints, samePoint } from '../../src/main/services/director/prayer'
+
+const sessions = (): ReturnType<typeof planToSessions> => {
+  const rows = pdfText(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'order-of-service.pdf')))).rows.flat()
+  return planToSessions(readServicePlans(rows)[0])
+}
+
+/** 8:05 on the morning of the service, as a wall clock. */
+const at = (clock: string): Date => {
+  const [h, m] = clock.split(':').map(Number)
+  const d = new Date(2026, 8, 6, h, m, 0)
+  return d
+}
+
+describe('cueKinds', () => {
+  it('hears a handover', () => {
+    expect(cueKinds('Let us all be upstanding as we go into a time of prayer').map((c) => c.kind)).toContain('prayer')
+    expect(cueKinds('Open your bibles with me to Romans chapter eight').map((c) => c.kind)).toContain('word')
+    expect(cueKinds('The grace of our Lord Jesus Christ be with you all').map((c) => c.kind)).toContain('closing')
+    expect(cueKinds('A very warm welcome to church this morning').map((c) => c.kind)).toContain('welcome')
+  })
+
+  it('says nothing about an ordinary sentence', () => {
+    expect(cueKinds('and so he went down to the city of Joppa')).toEqual([])
+    expect(cueKinds('that is what the Lord has done for us')).toEqual([])
+  })
+})
+
+describe('SegmentTracker', () => {
+  it('starts nowhere', () => {
+    const tracker = new SegmentTracker(sessions())
+    expect(tracker.state.index).toBe(-1)
+    expect(tracker.state.kind).toBe('other')
+  })
+
+  it('starts the service when the room starts sounding like it', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+
+    // The choir is singing: that is praise, which is the second item.
+    tracker.observe('praise', 1, now)
+    const move = tracker.advance(now, at('08:02'))
+
+    expect(move?.reason).toBe('start')
+    expect(tracker.state.kind).toBe('praise')
+  })
+
+  it('does not move on for one stray cue', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+
+    // The worship leader reads a verse mid-set. That is not the sermon.
+    tracker.observe('word', 0.7, now)
+    expect(tracker.advance(now + 1000, at('08:10'))).toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+  })
+
+  it('moves on when the next segment is clearly what is happening', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+
+    // Praise stops and prayer starts: several cues, nothing for praise.
+    tracker.observe('prayer', 0.9, now + 1000)
+    tracker.observe('prayer', 0.85, now + 4000)
+    const move = tracker.advance(now + 5000, at('08:21'))
+
+    expect(move?.reason).toBe('cue')
+    expect(tracker.state.kind).toBe('prayer')
+  })
+
+  it('lets the clock move things on only once the room has gone quiet', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+
+    // Still plainly singing at 08:25, five minutes past the printed end:
+    // the clock must not override what is actually happening.
+    tracker.observe('praise', 1, now)
+    expect(tracker.advance(now + 1000, at('08:25'))).toBeNull()
+
+    // Nothing heard for a while, and well past the next item's start.
+    const later = now + 120_000
+    expect(tracker.advance(later, at('08:26'))?.reason).toBe('clock')
+  })
+
+  it('forgets evidence when it moves', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.observe('praise', 1, now)
+    tracker.moveTo(1, now, 'start')
+    // The praise evidence belonged to getting here, not to staying.
+    expect(tracker.confidence(now)).toBe(0)
+  })
+
+  it('runs the whole morning in order', () => {
+    const all = sessions()
+    const tracker = new SegmentTracker(all)
+    let clock = 1_000_000
+    const visited: string[] = []
+
+    for (let i = 0; i < all.length; i += 1) {
+      const kind = all[i].kind ?? 'other'
+      // Two independent cues for the next thing, which is what a handover
+      // sounds like.
+      tracker.observe(kind, 0.9, clock)
+      tracker.observe(kind, 0.9, clock + 500)
+      const move = tracker.advance(clock + 1000, at('08:00'))
+      if (move) visited.push(all[move.to].name)
+      clock += 60_000
+    }
+
+    expect(visited[0]).toBe("Worker's Prayer Meeting")
+    expect(visited).toContain('The WORD')
+    expect(visited).toContain('Thanksgiving Celebration')
+    // It never went backwards.
+    const order = visited.map((name) => all.findIndex((s) => s.name === name))
+    expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+})
+
+describe('prayerPoints', () => {
+  it('finds a petition', () => {
+    expect(prayerPoints('Father we ask that you would heal every sick body in this place')).toEqual([
+      'Father we ask that you would heal every sick body in this place'
+    ])
+    expect(prayerPoints('Lord let your fire fall on this congregation this morning')).toHaveLength(1)
+  })
+
+  it('ignores instruction to the room', () => {
+    expect(prayerPoints('Let us all stand to our feet')).toEqual([])
+    expect(prayerPoints('Please open your bibles and turn with me')).toEqual([])
+    expect(prayerPoints('Everybody lift your hands and say after me')).toEqual([])
+  })
+
+  it('ignores the room answering', () => {
+    expect(prayerPoints('Amen')).toEqual([])
+    expect(prayerPoints('Hallelujah!')).toEqual([])
+    expect(prayerPoints('Thank you Jesus')).toEqual([])
+  })
+
+  it('cuts a run-on prayer into its petitions', () => {
+    const heard =
+      'Father we thank you for this morning. Lord we ask that you would provide for every family here. ' +
+      'God we pray that you would protect our children this week.'
+    expect(prayerPoints(heard).length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('drops anything too long to read off a wall', () => {
+    const rambling = `Father we ask ${'and again '.repeat(20)} that you would help us`
+    expect(prayerPoints(rambling)).toEqual([])
+  })
+})
+
+describe('readPoints', () => {
+  it('takes the model at its word when the word is usable', () => {
+    expect(readPoints({ points: ['Pray for healing over every sick body', 'Thank God for His faithfulness'] })).toEqual([
+      'Pray for healing over every sick body',
+      'Thank God for His faithfulness'
+    ])
+  })
+
+  it('drops what will not fit on a screen', () => {
+    expect(readPoints({ points: ['Pray', `Pray ${'for everything '.repeat(12)}`] })).toEqual([])
+  })
+
+  it('survives a model that answers with nonsense', () => {
+    expect(readPoints(null)).toEqual([])
+    expect(readPoints({ points: 'not a list' })).toEqual([])
+    expect(readPoints({})).toEqual([])
+  })
+
+  it('does not repeat itself', () => {
+    expect(
+      readPoints({ points: ['Pray for healing over the sick', 'Pray for healing over the sick people'] })
+    ).toHaveLength(1)
+  })
+})
+
+describe('samePoint', () => {
+  it('sees through a rewording of one petition', () => {
+    expect(samePoint('Pray for healing over the sick', 'Ask God for healing over the sick')).toBe(true)
+    expect(samePoint('Thank God for His faithfulness', 'Thank God for His faithfulness this year')).toBe(true)
+  })
+
+  it('keeps two different petitions apart', () => {
+    expect(samePoint('Pray for healing over the sick', 'Pray for the nation and its leaders')).toBe(false)
+  })
+})

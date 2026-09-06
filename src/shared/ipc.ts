@@ -391,6 +391,20 @@ export interface ApiSchema {
   'program:state': () => Promise<import('./types').ProgramState>
   'program:snapshot': () => Promise<string>
 
+  /* ------------------------------------------------- autonomous direction */
+
+  'director:state': () => Promise<import('./types').DirectorState>
+  /** Hands the service over to the app; throws when no order of service is loaded. */
+  'director:start': () => Promise<import('./types').DirectorState>
+  'director:stop': () => Promise<import('./types').DirectorState>
+  /** Chooses the order of service and the playlist to run. */
+  'director:use': (
+    scheduleId: string | null,
+    playlistId: string | null
+  ) => Promise<import('./types').DirectorState>
+  /** The operator overriding where in the service the app thinks it is. */
+  'director:goToSegment': (index: number) => Promise<import('./types').DirectorState>
+
   /* ----- timer ----- */
   /**
    * Applies a timer patch and returns the resulting state, so the caller can
@@ -536,6 +550,7 @@ export const API_KEYS: ApiKey[] = [
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput',
   'program:displays', 'program:state', 'program:snapshot',
+  'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',

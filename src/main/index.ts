@@ -33,6 +33,7 @@ import aiModule from './services/ai'
 import programModule from './services/program'
 import timerModule from './services/timer'
 import transcriptionModule from './services/transcription'
+import directorModule from './services/director'
 import recorderModule from './services/recorder'
 import serverModule from './services/server'
 import systemModule from './services/system'
@@ -55,6 +56,7 @@ const MODULES: ServiceModule[] = [
   programModule,
   timerModule,
   transcriptionModule,
+  directorModule,
   recorderModule,
   serverModule,
   systemModule
