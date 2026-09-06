@@ -7,7 +7,7 @@
  * drops it into the running order.
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react'
-import type { Folder, Id, Playlist, ServiceItem } from '@shared/types'
+import type { Folder, Id, Playlist, Schedule, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import {
@@ -69,6 +69,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   const deletePlaylist = useStore((st) => st.deletePlaylist)
   const saveSchedule = useStore((st) => st.saveSchedule)
   const schedule = useStore((st) => st.schedule)
+  const schedules = useStore((st) => st.schedules)
   const setScreen = useStore((st) => st.setScreen)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
 
@@ -93,6 +94,44 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         : items,
     [playlist, items]
   )
+
+  /**
+   * Where each part of the service starts, by the item that starts it.
+   *
+   * A Sunday's playlist is one flat list of thirty-five songs, and nothing in
+   * it said that number twenty-five is where the Thanksgiving Celebration
+   * begins — so an operator looking for the thanksgiving songs concluded they
+   * had not been imported. The schedule already knows: each session names the
+   * item it triggers. This is that, turned round.
+   */
+  const segmentStarts = useMemo(() => {
+    const marks = new Map<Id, string>()
+    if (!playlist) return marks
+    const inPlaylist = new Set(playlist.itemIds)
+
+    /*
+     * The schedule that belongs to this playlist, whichever it is.
+     *
+     * Not the one the timer happens to have loaded: an operator opening the
+     * ten o'clock's running order has usually not loaded its schedule yet, and
+     * the headings should be there when they look. A schedule belongs to a
+     * playlist when it triggers items in it, and a schedule for another
+     * service triggers none — so this cannot label a playlist with the wrong
+     * service's parts.
+     */
+    const owning = [schedule, ...schedules]
+      .filter((s): s is Schedule => Boolean(s))
+      .map((s) => ({ s, hits: s.sessions.filter((x) => x.triggerItemId && inPlaylist.has(x.triggerItemId)).length }))
+      .sort((a, b) => b.hits - a.hits)[0]
+    if (!owning || owning.hits === 0) return marks
+
+    for (const session of owning.s.sessions) {
+      if (session.triggerItemId && inPlaylist.has(session.triggerItemId) && !marks.has(session.triggerItemId)) {
+        marks.set(session.triggerItemId, session.name)
+      }
+    }
+    return marks
+  }, [playlist, schedule, schedules])
 
   const itemCount = (id: Id): number => items.find((i) => i.id === id)?.slides.length ?? 0
 
@@ -540,9 +579,20 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
               >
                 {playlistItems.map((it) => {
                   const dropping = dropRow?.id === it.id
+                  const startsSegment = segmentStarts.get(it.id)
                   return (
+                    <React.Fragment key={it.id}>
+                      {/*
+                        The heading is not a row: it cannot be clicked, dragged
+                        or removed, because it is not in the playlist. It is the
+                        order of service showing through.
+                      */}
+                      {startsSegment && (
+                        <div className={s.segmentMark} title={`${startsSegment} starts here`}>
+                          {startsSegment}
+                        </div>
+                      )}
                     <button
-                      key={it.id}
                       type="button"
                       className={cx(
                         s.navRow,
@@ -587,6 +637,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                       <span className={s.rowName}>{it.name}</span>
                       <span className={s.rowCount}>{it.slides.length}</span>
                     </button>
+                    </React.Fragment>
                   )
                 })}
               </div>

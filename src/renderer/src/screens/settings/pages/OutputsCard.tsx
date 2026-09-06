@@ -150,26 +150,50 @@ export const OutputsCard: React.FC = () => {
       title="Display"
       desc="Every screen this computer has, and every placeholder you have made."
       actions={
-        // There is no "add screen": a screen is a monitor, and you add one of
-        // those by plugging it in. A placeholder is the only output an
-        // operator creates — a window with nothing behind it, driven by
-        // whatever theme is attached to it.
-        <Button
-          size="sm"
-          disabled={busy}
-          title="A window with no monitor behind it — design it however you like"
-          onClick={() =>
-            void run('Could not add a placeholder.', () =>
-              window.autosermon['program:addOutput'](
-                `Placeholder ${program.outputs.filter((o) => o.windowed).length + 1}`,
-                null,
-                { windowed: true }
+        <>
+          {/*
+            The rig almost every church has, in one press.
+            Stage, back screen, livestream and audience is where operators end
+            up anyway, and getting there by hand is four placeholders, four
+            themes and eight layouts chosen from menus. Existing screens are
+            matched by name, so pressing it twice is not eight screens.
+          */}
+          <Button
+            size="sm"
+            variant="subtle"
+            disabled={busy}
+            title="Stage, back screen, livestream and audience — each with a theme and layouts designed for it"
+            onClick={() =>
+              void run('Could not set up the four screens.', () =>
+                window.autosermon['program:setupScreens']()
               )
-            )
-          }
-        >
-          Add placeholder
-        </Button>
+            }
+          >
+            Set up four screens
+          </Button>
+          {/*
+            There is no "add screen": a screen is a monitor, and you add one of
+            those by plugging it in. A placeholder is the only output an
+            operator creates — a window with nothing behind it, driven by
+            whatever theme is attached to it.
+          */}
+          <Button
+            size="sm"
+            disabled={busy}
+            title="A window with no monitor behind it — design it however you like"
+            onClick={() =>
+              void run('Could not add a placeholder.', () =>
+                window.autosermon['program:addOutput'](
+                  `Placeholder ${program.outputs.filter((o) => o.windowed).length + 1}`,
+                  null,
+                  { windowed: true }
+                )
+              )
+            }
+          >
+            Add placeholder
+          </Button>
+        </>
       }
     >
       {/*

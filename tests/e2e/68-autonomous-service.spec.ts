@@ -20,7 +20,7 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { invoke, launch, startFakeAsr, type FakeAsr, type Harness } from './helpers'
+import { goTo, invoke, launch, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import { docxText } from '../../src/main/services/docs/docx-text'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import type {
@@ -146,6 +146,35 @@ test('imports the whole Sunday from the documents the church sent', async () => 
   expect(firstService.sessions).toHaveLength(8)
   expect(firstService.sessions.map((s) => s.kind)).toContain('praise')
   expect(firstService.sessions.map((s) => s.kind)).toContain('word')
+})
+
+test('the running order says where each part of the service begins', async () => {
+  /*
+   * Thirty-five songs in one flat list is not a running order.
+   *
+   * Every song of the morning goes in one playlist, in the order it will be
+   * needed, which is right — but with nothing marking where the Thanksgiving
+   * Celebration starts, the operator who imported it concluded the
+   * thanksgiving songs had not come in at all. They were at number
+   * twenty-five.
+   */
+  await goTo(h.page, 'service')
+  await h.page.evaluate((id) => {
+    ;(window as unknown as { __STORE__: { getState: () => { setActivePlaylist: (v: string) => void } } })
+      .__STORE__.getState()
+      .setActivePlaylist(id)
+  }, firstPlaylist.id)
+  await h.page.waitForTimeout(400)
+
+  const headings = await h.page.evaluate(() =>
+    [...document.querySelectorAll('div')]
+      .filter((d) => d.children.length === 0 && (d.textContent ?? '').trim())
+      .map((d) => (d.textContent ?? '').trim())
+      .filter((t) => /^(Praise & Worship|Thanksgiving Celebration)$/.test(t))
+  )
+
+  expect(headings).toContain('Praise & Worship')
+  expect(headings).toContain('Thanksgiving Celebration')
 })
 
 test('sets up the four screens', async () => {

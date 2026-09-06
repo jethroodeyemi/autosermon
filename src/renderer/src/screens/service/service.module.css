@@ -1387,3 +1387,27 @@
   font-family: var(--font-mono);
   font-size: 11px;
 }
+
+/*
+ * Where a part of the service begins, inside the running order.
+ *
+ * Not a row: it cannot be clicked, dragged or removed, because it is not in
+ * the playlist. It is the order of service showing through a flat list that
+ * otherwise gave an operator no way to find the thanksgiving songs among
+ * thirty-five of them.
+ */
+.segmentMark {
+  margin: 10px 0 2px;
+  padding: 0 8px;
+  color: var(--fg-subtle);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.segmentMark:first-child {
+  margin-top: 0;
+}
