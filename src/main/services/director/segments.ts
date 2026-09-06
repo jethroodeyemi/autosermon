@@ -33,6 +33,34 @@ const MOVE_OBSERVATIONS = 2
 const MOVE_SPREAD_MS = 12_000
 
 /**
+ * The numbers a handover is judged by, so a real service can be replayed
+ * against different ones without a thirty-minute run.
+ *
+ * They interact, which is the reason for making them one thing: with evidence
+ * kept for ninety seconds and sung audio voting every thirty, a singing
+ * segment can offer at most three votes, and a bar of 1.4 sits exactly on what
+ * three decayed votes come to. Tuning one in isolation moves a threshold past
+ * a ceiling set by another.
+ */
+export interface TrackerTuning {
+  /** How long a piece of evidence keeps counting for. */
+  evidenceMs: number
+  /** Total decayed weight a candidate needs. */
+  moveWeight: number
+  /** How many separate observations it needs. */
+  moveObservations: number
+  /** And over how long a stretch, so one utterance is never enough. */
+  moveSpreadMs: number
+}
+
+export const DEFAULT_TUNING: TrackerTuning = {
+  evidenceMs: EVIDENCE_MS,
+  moveWeight: MOVE_WEIGHT,
+  moveObservations: MOVE_OBSERVATIONS,
+  moveSpreadMs: MOVE_SPREAD_MS
+}
+
+/**
  * How far past a segment's scheduled start the clock alone may move things on.
  *
  * Long, because the clock is the weaker signal. A service that is four minutes
@@ -50,6 +78,18 @@ const CLOCK_GRACE_MS = 4 * 60_000
  * order of service in five lines. No part of a service is over in a minute.
  */
 const MIN_SEGMENT_MS = 60_000
+
+/**
+ * How long the room must keep singing before that alone moves the service.
+ *
+ * A verse quoted in song during a testimony is not the thanksgiving; a
+ * congregation two minutes into a set is. Long enough to tell those apart, and
+ * short enough that the first song of a set is not over before the app arrives.
+ */
+const SINGING_ENTERS_MS = 75_000
+
+/** A pause longer than this ends a stretch of singing rather than interrupting it. */
+const SINGING_GAP_MS = 40_000
 
 /** A piece of evidence that the service is in some part of itself. */
 interface Mark {
@@ -140,7 +180,10 @@ export class SegmentTracker {
   /** Wall-clock ms at which the current segment was scheduled to start. */
   private started = 0
 
-  constructor(private sessions: Session[]) {}
+  constructor(
+    private sessions: Session[],
+    private readonly tuning: TrackerTuning = DEFAULT_TUNING
+  ) {}
 
   /** Swaps the schedule without losing where the service already is. */
   setSessions(sessions: Session[]): void {
@@ -201,9 +244,9 @@ export class SegmentTracker {
     for (let i = this.index + 1; i < this.sessions.length; i += 1) {
       const support = this.support(this.kindAt(i), now)
       // Heard enough, heard more than once, and heard over a stretch of time.
-      if (support.weight < MOVE_WEIGHT) continue
-      if (support.count < MOVE_OBSERVATIONS) continue
-      if (support.spread < MOVE_SPREAD_MS) continue
+      if (support.weight < this.tuning.moveWeight) continue
+      if (support.count < this.tuning.moveObservations) continue
+      if (support.spread < this.tuning.moveSpreadMs) continue
       if (!best || support.weight > best.weight) best = { index: i, weight: support.weight }
     }
     return best
@@ -233,14 +276,37 @@ export class SegmentTracker {
     for (const mark of this.marks) {
       if (mark.kind !== kind) continue
       const age = now - mark.at
-      if (age > EVIDENCE_MS) continue
-      weight += mark.weight * (1 - age / EVIDENCE_MS)
+      if (age > this.tuning.evidenceMs) continue
+      weight += mark.weight * (1 - age / this.tuning.evidenceMs)
       count += 1
       first = Math.min(first, mark.at)
       last = Math.max(last, mark.at)
     }
     return { weight, count, spread: count > 1 ? last - first : 0 }
   }
+
+  /**
+   * The room is singing, right now.
+   *
+   * Kept apart from the ordinary evidence because it is not ordinary evidence.
+   * Everything else here is inferred from words a recogniser guessed at; this
+   * is measured off the waveform before any word exists, and it is right about
+   * 98% of the time. It is also the only signal that maps onto something the
+   * congregation sees: a singing segment is where songs go on the screens.
+   *
+   * So sustained singing may move the service by itself. Over a recorded
+   * service the thanksgiving set was sung for nine minutes while the app sat in
+   * the sermon, because singing had to argue its case through the same
+   * thresholds as a half-heard phrase.
+   */
+  observeSinging(now: number): void {
+    if (!this.singingSince || now - this.lastSinging > SINGING_GAP_MS) this.singingSince = now
+    this.lastSinging = now
+    this.observe(this.singingKind(), 0.7, now)
+  }
+
+  private singingSince = 0
+  private lastSinging = 0
 
   /**
    * Records that the room sounded like a part of the service.
@@ -252,7 +318,7 @@ export class SegmentTracker {
     this.marks.push({ kind, at: now, weight })
     this.watcher?.({ kind, weight, at: now })
     // Keep the window bounded; anything older cannot count anyway.
-    if (this.marks.length > 400) this.marks = this.marks.filter((m) => now - m.at <= EVIDENCE_MS)
+    if (this.marks.length > 400) this.marks = this.marks.filter((m) => now - m.at <= this.tuning.evidenceMs)
   }
 
   /**
@@ -313,6 +379,26 @@ export class SegmentTracker {
     }
 
     if (next === -1) return null
+
+    /*
+     * Singing, sustained, moves the service by itself.
+     *
+     * Checked before the general rules because it is better evidence than any
+     * of them: measured off the waveform rather than inferred from words, and
+     * pointing at the one thing a segment change visibly does. A service is
+     * either singing or it is not, and when it is, the item it is in is the
+     * singing one.
+     */
+    if (this.singingSince && now - this.lastSinging < SINGING_GAP_MS) {
+      const sustained = now - this.singingSince >= SINGING_ENTERS_MS
+      const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
+      if (sustained && !hereSings) {
+        for (let i = this.index + 1; i < this.sessions.length; i += 1) {
+          const kind = this.kindAt(i)
+          if (kind === 'praise' || kind === 'thanksgiving') return this.moveTo(i, now, 'cue')
+        }
+      }
+    }
 
     const here = this.support(this.kindAt(this.index), now).weight
 
@@ -382,6 +468,8 @@ export class SegmentTracker {
     this.index = -1
     this.since = 0
     this.started = 0
+    this.singingSince = 0
+    this.lastSinging = 0
   }
 
   /** Exposed so the director can report how sure it is. */

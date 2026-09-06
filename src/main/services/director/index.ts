@@ -76,20 +76,65 @@ let songIndex = new SongIndex([])
 let tracker = new SegmentTracker([])
 
 let position: SongPosition | null = null
-let lastSongAt = 0
+/*
+ * "Never happened" has to read as long ago, not as a moment ago.
+ *
+ * These are compared against the clock, and the clock now counts from the
+ * start of the service rather than from 1970 — so a zero here stopped meaning
+ * "the distant past" and started meaning "the first seconds of the service".
+ * The first sung window was thrown away as a repeat of a vote never cast, and
+ * the app believed it had heard singing before anybody had sung.
+ */
+let lastSongAt = -Infinity
 let recentPoints: Array<{ text: string; at: number }> = []
 let pointClearAt = 0
 /** A request to phrase a point is in flight. */
 let phrasing = false
 /** When the room last sounded sung, and whether the gate reports at all. */
-let singingAt = 0
-let lastSungVoteAt = 0
+let singingAt = -Infinity
+let lastSungVoteAt = -Infinity
 let soundSeen = false
 /** The text of each transcript line that has already been voted on. */
 let votedText = new Map<Id, string>()
 let unsubscribe: (() => void) | null = null
 
-const now = (): number => Date.now()
+/**
+ * The service's own clock, in milliseconds since it started.
+ *
+ * Every rule here is about how a service unfolds — how long a set has been
+ * sung, how far apart two cues were — and those are facts about the service,
+ * not about the machine. They differ whenever the two clocks do: a recording
+ * replayed at three times put sung windows thirty seconds apart on the wall and
+ * ninety seconds apart in the service, so every threshold measured that way was
+ * measured through a three-fold distortion.
+ *
+ * Only the driver that actually hears the audio may set it. A transcript line
+ * carries a time too, but a recogniser that was handed text rather than sound
+ * stamps them all at a fraction of a second — adopted as the clock, that
+ * freezes the service at seventy milliseconds and every span becomes zero.
+ * Where nothing reports a position this falls back to the wall, which for a
+ * live service is the same thing.
+ */
+let serviceMs = 0
+let serviceKnown = false
+
+const now = (): number => (serviceKnown ? serviceMs : Date.now())
+
+/**
+ * Moves the service clock forward; it never runs backwards.
+ *
+ * Only adopted once it has actually advanced. A driver that hears no audio —
+ * a remote recogniser handed only text — stamps every line at zero, and taking
+ * that as the service's clock freezes it: nothing is ever more than a moment
+ * old, no evidence ever decays, and no handover can ever be far enough apart to
+ * count. The wall clock is right for those, and for a live service the two are
+ * the same thing anyway.
+ */
+const markServiceTime = (seconds: number | undefined): void => {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return
+  serviceKnown = true
+  serviceMs = Math.max(serviceMs, Math.round(seconds * 1000))
+}
 
 /*
  * A record of why the app did what it did, when somebody is asking.
@@ -341,6 +386,7 @@ const phrasePoints = async (heardText: string, fallback: string[], at: number): 
 const onLine = (line: TranscriptLine): void => {
   if (!enabled || !line.final || !line.text.trim()) return
   const at = now()
+  trace('line', { id: line.id, audio: line.t, text: line.text })
 
   /*
    * Cues are counted once, on the words that are new.
@@ -471,6 +517,7 @@ const onLine = (line: TranscriptLine): void => {
  */
 const onDetection = (detection: Detection): void => {
   if (!enabled) return
+  trace('detection', { kind: detection.kind, ref: detection.ref })
   if (detection.kind !== 'direct') return
   tracker.observe('word', 1, now())
 }
@@ -490,9 +537,11 @@ const onDetection = (detection: Detection): void => {
  * reached; spoken audio says nothing about which segment it is, only that it
  * is not singing, which is enough to let the others win.
  */
-const onSound = (sound: { voiced: boolean; speech: boolean }): void => {
+const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }): void => {
   if (!enabled) return
   soundSeen = true
+  markServiceTime(sound.atSeconds)
+  trace('sound', { voiced: sound.voiced, at: sound.atSeconds })
   if (!sound.voiced) return
   const at = now()
   singingAt = at
@@ -508,7 +557,7 @@ const onSound = (sound: { voiced: boolean; speech: boolean }): void => {
    */
   if (at - lastSungVoteAt < SUNG_VOTE_EVERY_MS) return
   lastSungVoteAt = at
-  tracker.observe(tracker.singingKind(), 0.7, at)
+  tracker.observeSinging(at)
 }
 
 /**
@@ -543,9 +592,12 @@ const start = async (): Promise<void> => {
   tracker.reset()
   position = null
   recentPoints = []
-  singingAt = 0
-  lastSungVoteAt = 0
+  singingAt = -Infinity
+  lastSungVoteAt = -Infinity
+  lastSongAt = -Infinity
   soundSeen = false
+  serviceMs = 0
+  serviceKnown = false
   votedText = new Map()
   publish()
 }

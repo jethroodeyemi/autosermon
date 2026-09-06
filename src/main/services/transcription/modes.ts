@@ -241,7 +241,7 @@ export interface DriverHost {
    * so kept voting for the segment it was already in. Reported, a service that
    * has stopped singing says so within seconds.
    */
-  onSound?: (sound: { voiced: boolean; speech: boolean }) => void
+  onSound?: (sound: { voiced: boolean; speech: boolean; atSeconds?: number }) => void
 }
 
 export interface TranscriptionDriver {
@@ -2012,7 +2012,7 @@ class LocalDriver implements TranscriptionDriver {
     if (pcm.length < TARGET_RATE) return
     const verdict = examineWindow(pcm)
     // What the room sounded like, whether or not it becomes words.
-    this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech' })
+    this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds })
     if (!verdict.speech) return
 
     /*
