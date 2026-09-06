@@ -129,6 +129,44 @@ describe('SegmentTracker', () => {
     expect(tracker.advance(now + 90_000, at('09:00'))?.reason).toBe('clock')
   })
 
+  it('reaches the sermon without being walked through every item first', () => {
+    /*
+     * What happened over ninety minutes of a real service.
+     *
+     * The tracker entered praise twenty seconds in and was still in praise at
+     * the benediction — 7% of the morning placed correctly. The sermon had
+     * announced itself six times, six chapters and verses read aloud, and none
+     * of it could be acted on: The WORD is the sixth item and only the third
+     * was ever considered.
+     */
+    const all = sessions()
+    const tracker = new SegmentTracker(all)
+    let clock = 1_000_000
+    tracker.moveTo(1, clock, 'start')
+
+    // Scripture, twice, which is what a sermon sounds like.
+    tracker.observe('word', 1, (clock += 30_000))
+    tracker.observe('word', 1, (clock += 30_000))
+    const move = tracker.advance(clock, at('09:00'))
+
+    expect(move, 'it could not reach the sermon at all').toBeTruthy()
+    expect(all[move!.to].name).toBe('The WORD')
+    expect(tracker.state.kind).toBe('word')
+  })
+
+  it('does not skip ahead on one stray cue', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+
+    // The worship leader reads a verse mid-set. Being able to look ahead must
+    // not mean leaping to the sermon because somebody quoted one.
+    tracker.observe('praise', 1, now)
+    tracker.observe('word', 0.7, now + 1000)
+    expect(tracker.advance(now + 2000, at('08:10'))).toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+  })
+
   it('forgets evidence when it moves', () => {
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000

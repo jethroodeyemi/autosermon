@@ -141,6 +141,29 @@ export class SegmentTracker {
     return this.index + 1 < this.sessions.length ? this.index + 1 : -1
   }
 
+  /**
+   * The furthest segment ahead that the room currently sounds like.
+   *
+   * Only the very next one used to be considered, which cannot recover from
+   * anything. Over a recorded service the sermon announced itself six times —
+   * six chapters and verses read out, the least ambiguous evidence there is —
+   * and the tracker was still sitting in Praise & Worship at the benediction,
+   * because The WORD is the sixth item and only the third was ever looked at.
+   *
+   * Real services skip items, run them out of order and merge two into one, so
+   * a tracker that can only step forward one at a time is wrong for the rest of
+   * the morning the first time it misses a handover. Looking ahead costs
+   * nothing and the evidence bar is the same.
+   */
+  private aheadIndex(now: number): { index: number; weight: number } | null {
+    let best: { index: number; weight: number } | null = null
+    for (let i = this.index + 1; i < this.sessions.length; i += 1) {
+      const weight = this.recent(this.kindAt(i), now)
+      if (weight >= 0.8 && (!best || weight > best.weight)) best = { index: i, weight }
+    }
+    return best
+  }
+
   /** Total evidence for a kind, with older marks counting for less. */
   private evidence(kind: SegmentKind, now: number): number {
     let sum = 0
@@ -224,18 +247,20 @@ export class SegmentTracker {
     if (next === -1) return null
 
     const here = this.recent(this.kindAt(this.index), now)
-    const there = this.recent(this.kindAt(next), now)
 
     /*
-     * The next segment has to be winning, not merely present.
+     * Whatever is ahead and winning, not merely whatever is next.
      *
      * A preacher reads scripture during praise and the choir sings during
-     * communion; one stray cue is not the service moving on. Requiring real
-     * cues for the next thing *and* for it to be what the room has been
-     * sounding like lately is what stops the screen jumping back and forth
-     * across a handover.
+     * communion; one stray cue is not the service moving on. Requiring the
+     * candidate to be what the room has been sounding like *lately*, and to be
+     * beating what this segment sounds like, is what stops the screen jumping
+     * back and forth across a handover — while still letting the service skip
+     * an item nobody did.
      */
-    if (there >= 0.8 && there > here) return this.moveTo(next, now, 'cue')
+    const ahead = this.aheadIndex(now)
+    if (ahead && ahead.weight > here) return this.moveTo(ahead.index, now, 'cue')
+    void next
 
     // The clock only gets to decide once nothing is being heard either way.
     if (!this.clockApplies(wallClock)) return null

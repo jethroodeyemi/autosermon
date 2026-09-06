@@ -166,6 +166,8 @@ export interface Services {
     enabled: () => boolean
     onLine: (line: import('../shared/types').TranscriptLine) => void
     onDetection: (detection: import('../shared/types').Detection) => void
+    /** Whether the last window of audio was sung or spoken, from the voice gate. */
+    onSound: (sound: { voiced: boolean; speech: boolean }) => void
   }
   account?: {
     state: () => import('../shared/entitlements').AccountState

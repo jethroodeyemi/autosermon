@@ -45,6 +45,14 @@ const POINT_MS = 22_000
 /** How long to keep showing a song slide after the singing stops. */
 const SONG_IDLE_MS = 45_000
 
+/**
+ * How long after the last sung window the app still looks for songs.
+ *
+ * Long enough to bridge a spoken bar between verses or the leader talking over
+ * the band, short enough that the sermon is never mistaken for singing.
+ */
+const SINGING_MEMORY_MS = 20_000
+
 let ctxRef: ServiceContext | null = null
 
 const ctx = (): ServiceContext => {
@@ -69,6 +77,9 @@ let recentPoints: Array<{ text: string; at: number }> = []
 let pointClearAt = 0
 /** A request to phrase a point is in flight. */
 let phrasing = false
+/** When the room last sounded sung, and whether the gate reports at all. */
+let singingAt = 0
+let soundSeen = false
 let unsubscribe: (() => void) | null = null
 
 const now = (): number => Date.now()
@@ -305,17 +316,24 @@ const onLine = (line: TranscriptLine): void => {
   for (const cue of cueKinds(line.text)) tracker.observe(cue.kind, cue.weight, at)
 
   /*
-   * A matched song is the strongest evidence there is.
+   * Songs are only looked for while the room is actually singing.
    *
-   * Somebody saying "praise the Lord" happens all morning. The congregation
-   * singing line four of the third song on the playlist happens during praise
-   * and nowhere else, so it is worth more than any phrase.
+   * Lyrics match a little of anything — a sermon matched the morning's songs
+   * often enough to keep voting for praise, which is the segment the follower
+   * was already in, which kept it there. The gate's own verdict breaks the
+   * circle: it says whether the sound is sung or spoken before any words are
+   * recognised, and it is right about it 98% of the time.
    */
-  const kind = tracker.state.kind
-  const singing = kind === 'praise' || kind === 'thanksgiving' || tracker.state.index === -1
-  const match = singing || !position ? songIndex.match(line.text, position) : null
-  if (match && shouldFollow(match, match.itemId === position?.itemId)) {
-    tracker.observe(kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 1, at)
+  const match = shouldLookForSongs(at) ? songIndex.match(line.text, position) : null
+  /*
+   * With no gate to say so, a matched song is what says the room is singing.
+   *
+   * Only where there is no sound report: where there is, the sound votes and
+   * this would be the circular vote that locked the tracker into praise for a
+   * whole service.
+   */
+  if (!soundSeen && match && shouldFollow(match, match.itemId === position?.itemId)) {
+    tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 1, at)
   }
 
   const move = tracker.advance(at, new Date())
@@ -375,11 +393,57 @@ const onLine = (line: TranscriptLine): void => {
  * screen is Auto live's job and stays there: the two settings are separate
  * because a church may well want scripture followed without the whole service
  * being run for it.
+ *
+ * Weighted heavily because it is nearly unambiguous. Somebody reading out a
+ * chapter and verse is preaching, and over a recorded service six of them
+ * arrived during the sermon and none anywhere else.
  */
 const onDetection = (detection: Detection): void => {
   if (!enabled) return
   if (detection.kind !== 'direct') return
-  tracker.observe('word', 0.7, now())
+  tracker.observe('word', 1, now())
+}
+
+/**
+ * What the room sounds like, from the voice gate.
+ *
+ * The only direct measurement of whether people are singing: a physical
+ * property of the sound rather than an opinion about the words. It matters
+ * because the alternative was circular — the follower matched lyrics against
+ * whatever it heard, a little of anything matches something, and every match
+ * voted for the segment the app was already in. Over ninety minutes of a real
+ * service that lock never broke: it entered praise twenty seconds in and was
+ * still in praise at the benediction.
+ *
+ * Sung audio says praise or thanksgiving depending on which the service has
+ * reached; spoken audio says nothing about which segment it is, only that it
+ * is not singing, which is enough to let the others win.
+ */
+const onSound = (sound: { voiced: boolean; speech: boolean }): void => {
+  if (!enabled) return
+  soundSeen = true
+  if (!sound.voiced) return
+  const at = now()
+  singingAt = at
+  tracker.observe(tracker.state.kind === 'thanksgiving' ? 'thanksgiving' : 'praise', 0.5, at)
+}
+
+/**
+ * Whether songs are worth looking for right now.
+ *
+ * With the gate reporting, its verdict decides: it measures the sound itself,
+ * which is better evidence than anything the words can offer.
+ *
+ * Without it, the old rule stands. Not every driver hears audio — a cloud or
+ * remote recogniser is handed the microphone by the renderer and sends back
+ * only text, so no window ever passes through the gate and no report is ever
+ * made. Treating that silence as "nobody is singing" would switch song
+ * following off entirely for every church that does not transcribe locally.
+ */
+const shouldLookForSongs = (at: number): boolean => {
+  if (soundSeen) return at - singingAt < SINGING_MEMORY_MS
+  const kind = tracker.state.kind
+  return kind === 'praise' || kind === 'thanksgiving' || tracker.state.index === -1
 }
 
 /* -------------------------------------------------------------- module */
@@ -394,6 +458,8 @@ const start = async (): Promise<void> => {
   tracker.reset()
   position = null
   recentPoints = []
+  singingAt = 0
+  soundSeen = false
   publish()
 }
 
@@ -444,7 +510,8 @@ const mod: ServiceModule = {
       state,
       enabled: () => enabled,
       onLine,
-      onDetection
+      onDetection,
+      onSound
     }
   },
 

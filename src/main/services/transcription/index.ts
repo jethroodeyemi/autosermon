@@ -337,7 +337,15 @@ const onNote = (note: AiNote): void => {
 const driverHost = (): DriverHost => ({
   ctx: ctxOrThrow(),
   emitLine: handleResult,
-  setState: (state, message) => setState(state, message)
+  setState: (state, message) => setState(state, message),
+  /*
+   * Straight to the director, not through the renderer.
+   *
+   * This arrives every few seconds and is worth nothing to the operator's
+   * screen; it exists so the service director can tell a room that is singing
+   * from a room that is talking without having to guess it from the words.
+   */
+  onSound: (sound) => ctxRef?.services.director?.onSound(sound)
 })
 
 const stopDriver = async (): Promise<void> => {

@@ -230,6 +230,18 @@ export interface DriverHost {
   emitLine: (text: string, final: boolean, atSeconds?: number) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
+  /**
+   * What the last window of audio sounded like, whether or not it became words.
+   *
+   * The gate already has to decide this to know whether to transcribe at all,
+   * and it is the only direct measurement anybody has of whether the room is
+   * singing or talking — a physical property of the sound, not a guess from
+   * what the recogniser made of it. Thrown away, the service director had to
+   * infer singing from lyrics matching, which matches a little of anything and
+   * so kept voting for the segment it was already in. Reported, a service that
+   * has stopped singing says so within seconds.
+   */
+  onSound?: (sound: { voiced: boolean; speech: boolean }) => void
 }
 
 export interface TranscriptionDriver {
@@ -658,7 +670,9 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
   private async transcribe(pcm: Buffer): Promise<void> {
     // Silence — do not spend a request on it, and do not invite the invented
     // sentence a hosted model returns for one either.
-    if (!examineWindow(pcm).speech) return
+    const verdict = examineWindow(pcm)
+    this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech' })
+    if (!verdict.speech) return
     try {
       const text = (await this.send(wavFromPcm16(pcm))).trim()
       if (text) this.host.emitLine(text, true)
@@ -1996,7 +2010,10 @@ class LocalDriver implements TranscriptionDriver {
      * loud one; `examineWindow` looks at the shape instead.
      */
     if (pcm.length < TARGET_RATE) return
-    if (!examineWindow(pcm).speech) return
+    const verdict = examineWindow(pcm)
+    // What the room sounded like, whether or not it becomes words.
+    this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech' })
+    if (!verdict.speech) return
 
     /*
      * The resident engine when there is one. Same model, same flags, without
