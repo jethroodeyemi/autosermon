@@ -340,6 +340,21 @@ export const coercePlaylist = (v: unknown): Playlist | null => {
   }
   if (typeof v.date === 'string') pl.date = v.date
   if (typeof v.notes === 'string') pl.notes = v.notes
+  /*
+   * Headings, and only the ones still standing in the order.
+   *
+   * Removing a heading is removing its id from `itemIds`, the same as removing
+   * a song, so the record it leaves behind is dropped here rather than being
+   * kept forever against a position that no longer exists.
+   */
+  if (Array.isArray(v.separators)) {
+    const inOrder = new Set(pl.itemIds)
+    const seps = v.separators
+      .filter(isRecord)
+      .map((raw) => ({ id: str(raw.id), name: str(raw.name, 'Section') }))
+      .filter((sep) => sep.id !== '' && inOrder.has(sep.id))
+    if (seps.length) pl.separators = seps
+  }
   return pl
 }
 
@@ -1028,6 +1043,10 @@ export const reidThemes = (themes: Theme[], ctx: ImportContext): Theme[] => {
 export const reidPlaylist = (playlist: Playlist, ctx: ImportContext): Playlist => {
   const next = structuredClone(playlist)
   next.id = ctx.remap.assign(next.id)
+  // A heading rides in the running order under its own id, so it needs an id
+  // in the new library before the order is rewritten — or the filter below,
+  // which drops ids nothing was imported for, would drop every heading.
+  for (const sep of next.separators ?? []) sep.id = ctx.remap.assign(sep.id)
   next.itemIds = next.itemIds.map((id) => ctx.remap.lookup(id)).filter((id): id is Id => id !== null)
   return next
 }

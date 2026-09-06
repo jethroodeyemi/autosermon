@@ -1412,6 +1412,27 @@
   margin-top: 0;
 }
 
+/*
+ * A heading the operator placed, as opposed to one the order of service casts.
+ *
+ * It reads the same, because it means the same thing to whoever is looking for
+ * the thanksgiving songs. What differs is that this one answers the mouse: it
+ * can be picked up, dropped somewhere else, renamed and taken away, so it says
+ * so by taking a cursor and lighting up like the rows around it.
+ */
+.segmentMarkOwn {
+  cursor: grab;
+  border-radius: 4px;
+  padding-block: 3px;
+}
+.segmentMarkOwn:hover {
+  color: var(--fg-muted);
+  background: var(--row-hover, rgba(255, 255, 255, 0.04));
+}
+.segmentMarkOwn:active {
+  cursor: grabbing;
+}
+
 /* A service the app cannot run: the name is the problem, so it reads as one. */
 .directorWarn {
   color: var(--warn, #d97706);

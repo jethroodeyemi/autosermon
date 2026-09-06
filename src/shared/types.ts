@@ -201,11 +201,32 @@ export interface ServiceItem {
   updatedAt: number
 }
 
+/**
+ * A heading an operator put into a running order.
+ *
+ * Named whatever the church calls that part of its morning. It is not derived
+ * from anything: a playlist that belongs to an imported order of service also
+ * shows that order's session names, which suits a church that imports one and
+ * is no use at all to a church that does not.
+ */
+export interface PlaylistSeparator {
+  id: Id
+  name: string
+}
+
 export interface Playlist {
   id: Id
   name: string
-  /** Ids of ServiceItems, in service order. */
+  /**
+   * The running order: ids of ServiceItems, and of this playlist's own
+   * separators, in the order they appear.
+   *
+   * One list rather than two, so a heading reorders, drags and gets removed
+   * by exactly the machinery that already moves songs about.
+   */
   itemIds: Id[]
+  /** The headings referred to above, by id. */
+  separators?: PlaylistSeparator[]
   date?: string
   notes?: string
   createdAt: number

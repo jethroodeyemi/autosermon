@@ -7,7 +7,7 @@
  * drops it into the running order.
  */
 import React, { useCallback, useMemo, useRef, useState } from 'react'
-import type { Folder, Id, Playlist, Schedule, ServiceItem } from '@shared/types'
+import type { Folder, Id, Playlist, PlaylistSeparator, Schedule, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
@@ -34,12 +34,36 @@ const TABS: Array<{ id: LeftTab; label: string; tip: string }> = [
   { id: 'notes', label: 'AI notes', tip: 'Live sermon notes' }
 ]
 
-type PromptKind = 'newPlaylist' | 'renamePlaylist' | 'newFolder' | 'renameFolder'
+type PromptKind =
+  | 'newPlaylist'
+  | 'renamePlaylist'
+  | 'newFolder'
+  | 'renameFolder'
+  | 'newSeparator'
+  | 'renameSeparator'
 interface PromptState {
   kind: PromptKind
   id?: Id
   value: string
 }
+const PROMPT_TITLES: Record<PromptKind, string> = {
+  newPlaylist: 'New playlist',
+  renamePlaylist: 'Rename playlist',
+  newFolder: 'New folder',
+  renameFolder: 'Rename folder',
+  newSeparator: 'New section heading',
+  renameSeparator: 'Rename section heading'
+}
+
+const PROMPT_LABELS: Record<PromptKind, string> = {
+  newPlaylist: 'Playlist name',
+  renamePlaylist: 'Playlist name',
+  newFolder: 'Folder name',
+  renameFolder: 'Folder name',
+  newSeparator: 'Heading',
+  renameSeparator: 'Heading'
+}
+
 interface ConfirmState {
   kind: 'playlist' | 'folder'
   id: Id
@@ -95,6 +119,28 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         : items,
     [playlist, items]
   )
+
+  /**
+   * The running order as it is shown: songs and the operator's own headings.
+   *
+   * One walk over `itemIds`, because that list is the order — a heading is an
+   * entry in it like anything else, which is what lets it be dragged about and
+   * removed without a second set of rules for doing so.
+   */
+  const rows = useMemo(() => {
+    const seps = new Map((playlist?.separators ?? []).map((sep) => [sep.id, sep]))
+    if (!playlist) return items.map((item) => ({ kind: 'item' as const, item }))
+    return playlist.itemIds
+      .map((id) => {
+        const sep = seps.get(id)
+        if (sep) return { kind: 'separator' as const, separator: sep }
+        const item = items.find((i) => i.id === id)
+        return item ? { kind: 'item' as const, item } : null
+      })
+      .filter((row): row is { kind: 'item'; item: ServiceItem } | { kind: 'separator'; separator: PlaylistSeparator } =>
+        row !== null
+      )
+  }, [playlist, items])
 
   /**
    * Where each part of the service starts, by the item that starts it.
@@ -303,6 +349,29 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     [setLeftTab]
   )
 
+  /**
+   * How many things a playlist actually holds.
+   *
+   * Headings ride in the same list, so counting the list counts them — and a
+   * playlist that read "6" beside a panel saying "4 service items" is a
+   * playlist an operator would go looking for two missing songs in.
+   */
+  const contentCount = (p: Playlist): number => p.itemIds.length - (p.separators?.length ?? 0)
+
+  /** Takes a heading out of the running order, record and all. */
+  const removeSeparator = useCallback(
+    async (id: Id): Promise<void> => {
+      if (!playlist) return
+      await savePlaylist({
+        ...playlist,
+        itemIds: playlist.itemIds.filter((x) => x !== id),
+        separators: (playlist.separators ?? []).filter((sep) => sep.id !== id),
+        updatedAt: Date.now()
+      })
+    },
+    [playlist, savePlaylist]
+  )
+
   const submitPrompt = useCallback(
     async (value: string): Promise<void> => {
       if (!prompt) return
@@ -316,6 +385,27 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         } else if (prompt.kind === 'newFolder') {
           await window.autosermon['library:saveFolder']({ id: newId(), name: value, parentId: prompt.id ?? null })
           await refreshLibrary()
+        } else if (prompt.kind === 'newSeparator') {
+          if (playlist) {
+            const sep = { id: newId(), name: value }
+            await savePlaylist({
+              ...playlist,
+              // Appended, then dragged where it belongs — the same as a song.
+              itemIds: [...playlist.itemIds, sep.id],
+              separators: [...(playlist.separators ?? []), sep],
+              updatedAt: Date.now()
+            })
+          }
+        } else if (prompt.kind === 'renameSeparator') {
+          if (playlist) {
+            await savePlaylist({
+              ...playlist,
+              separators: (playlist.separators ?? []).map((sep) =>
+                sep.id === prompt.id ? { ...sep, name: value } : sep
+              ),
+              updatedAt: Date.now()
+            })
+          }
         } else {
           const target = folders.find((f) => f.id === prompt.id)
           if (target) {
@@ -327,7 +417,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         push('error', `That did not work. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [createPlaylist, folders, playlists, prompt, push, refreshLibrary, savePlaylist]
+    [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist]
   )
 
   const runConfirm = useCallback(async (): Promise<void> => {
@@ -514,13 +604,13 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                     key={p.id}
                     type="button"
                     className={cx(s.navRow, p.id === activePlaylistId && s.navRowOn)}
-                    title={`${p.name} · ${p.itemIds.length} items · right-click for options`}
+                    title={`${p.name} · ${contentCount(p)} items · right-click for options`}
                     onClick={() => setActivePlaylist(p.id)}
                     onContextMenu={(e) => openAt(e, playlistMenu(p))}
                   >
                     <FolderIcon size={14} />
                     <span className={s.rowName}>{p.name}</span>
-                    <span className={s.rowCount}>{p.itemIds.length}</span>
+                    <span className={s.rowCount}>{contentCount(p)}</span>
                   </button>
                 ))}
               </div>
@@ -540,7 +630,24 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 className={s.plusBtn}
                 title="Add service item"
                 aria-label="Add service item"
-                onClick={onAddContent}
+                onClick={(e) => {
+                  /*
+                   * A heading is only offered where one can go. Outside a
+                   * playlist there is no running order to put it in.
+                   */
+                  if (!playlist) {
+                    onAddContent(e)
+                    return
+                  }
+                  openAt(e, [
+                    ...addContentItems(),
+                    { sep: true },
+                    {
+                      label: 'Section heading…',
+                      onSelect: () => setPrompt({ kind: 'newSeparator', value: '' })
+                    }
+                  ])
+                }}
               >
                 +
               </button>
@@ -570,7 +677,50 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 }}
                 onDrop={onListDrop}
               >
-                {playlistItems.map((it) => {
+                {rows.map((row) => {
+                  /*
+                   * A heading the operator put there: an entry in the running
+                   * order like any other, so it drags, reorders and is removed
+                   * the same way. The one below it, from the order of service,
+                   * is not — it is the schedule showing through.
+                   */
+                  if (row.kind === 'separator') {
+                    const sep = row.separator
+                    const droppingHere = dropRow?.id === sep.id
+                    return (
+                      <div
+                        key={sep.id}
+                        className={cx(
+                          s.segmentMark,
+                          s.segmentMarkOwn,
+                          dragItem === sep.id && s.dragging,
+                          droppingHere && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
+                        )}
+                        title={`${sep.name} · drag to move · right-click to rename or remove`}
+                        draggable
+                        onDragStart={onItemDragStart(sep.id)}
+                        onDragOver={onRowDragOver(sep.id)}
+                        onDrop={onRowDrop(sep.id)}
+                        onDragEnd={() => {
+                          setDragItem(null)
+                          setDropRow(null)
+                        }}
+                        onContextMenu={(e) => {
+                          e.preventDefault()
+                          openAt(e, [
+                            {
+                              label: 'Rename heading…',
+                              onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name })
+                            },
+                            { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
+                          ])
+                        }}
+                      >
+                        {sep.name}
+                      </div>
+                    )
+                  }
+                  const it = row.item
                   const dropping = dropRow?.id === it.id
                   const startsSegment = segmentStarts.get(it.id)
                   return (
@@ -782,18 +932,16 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
       <PromptDialog
         open={prompt !== null}
-        title={
-          prompt?.kind === 'newPlaylist'
-            ? 'New playlist'
-            : prompt?.kind === 'renamePlaylist'
-              ? 'Rename playlist'
-              : prompt?.kind === 'newFolder'
-                ? 'New folder'
-                : 'Rename folder'
-        }
-        label={prompt?.kind === 'newFolder' || prompt?.kind === 'renameFolder' ? 'Folder name' : 'Playlist name'}
+        title={PROMPT_TITLES[prompt?.kind ?? 'newPlaylist']}
+        label={PROMPT_LABELS[prompt?.kind ?? 'newPlaylist']}
         defaultValue={prompt?.value ?? ''}
-        placeholder={prompt?.kind === 'newPlaylist' ? 'Sunday morning' : undefined}
+        placeholder={
+          prompt?.kind === 'newPlaylist'
+            ? 'Sunday morning'
+            : prompt?.kind === 'newSeparator'
+              ? 'Praise & Worship'
+              : undefined
+        }
         confirmLabel={prompt?.kind.startsWith('new') ? 'Create' : 'Rename'}
         onSubmit={(v) => void submitPrompt(v)}
         onClose={() => setPrompt(null)}
