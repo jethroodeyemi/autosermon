@@ -271,6 +271,18 @@ export interface ApiSchema {
 
   /* ----- documents / file formats ----- */
   'doc:export': (kind: AutoSermonDocKind, ids: Id[]) => Promise<SaveDialogResult>
+  /**
+   * A whole service from the documents a church sends before it.
+   *
+   * Reads the run sheet and the choir's song sheets together, so each service
+   * comes out as a schedule and a playlist whose items are in the order they
+   * will be needed. Importing the same files one at a time gives a schedule
+   * pointing at nothing and a pile of unfiled songs.
+   */
+  'service:import': (
+    paths?: string[],
+    options?: { linesPerSlide?: number }
+  ) => Promise<{ ok: boolean; created: ImportResult['created']; warnings: string[] }>
   'doc:import': (paths?: string[]) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   'doc:importText': (text: string, templateId: Id | null) => Promise<{ slides: Slide[] }>
@@ -531,6 +543,7 @@ export const API_KEYS: ApiKey[] = [
   'window:minimize', 'window:maximize', 'window:close', 'window:isMaximized',
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',
   'settings:export', 'settings:import',
+  'service:import',
   'library:snapshot', 'library:saveItem', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
   'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
   'library:deleteFolder', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',

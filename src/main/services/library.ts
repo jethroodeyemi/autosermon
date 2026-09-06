@@ -86,6 +86,9 @@ import {
   writeJsonAtomic
 } from './formats'
 import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
+import { docxText } from './docs/docx-text'
+import { pdfText } from './docs/pdf-text'
+import { buildService, type SourceDocument } from './docs/service-build'
 import { OffscreenRenderer, mediaStore } from './media'
 import { appVersion } from '../version'
 
@@ -1149,10 +1152,36 @@ const DOC_FILTERS = [
   { name: 'Text and lyrics', extensions: ['txt', 'md'] },
   { name: 'ProPresenter', extensions: ['pro', 'pro6', 'pro5'] },
   { name: 'Data', extensions: ['xml', 'json', 'csv'] },
+  { name: 'Run sheets and song sheets', extensions: ['pdf', 'docx'] },
+  { name: 'All files', extensions: ['*'] }
+]
+
+/** What a whole service is sent as: the run sheet and the choir's lists. */
+const SERVICE_FILTERS = [
+  { name: 'Service documents', extensions: ['pdf', 'docx', 'txt', 'md', 'csv'] },
   { name: 'All files', extensions: ['*'] }
 ]
 
 /* ------------------------------------------------------------ doc helpers */
+
+/**
+ * One service document, read into text and — where it has them — table cells.
+ *
+ * Cells only survive in a PDF, whose geometry says which numbers belonged to
+ * which row. A Word table arrives as separate paragraphs with nothing joining
+ * them, so a run sheet sent as .docx is read as prose.
+ */
+const readServiceDocument = async (file: string): Promise<SourceDocument> => {
+  const name = basename(file)
+  const buf = await readFile(file)
+  const ext = extOf(file)
+  if (ext === 'pdf') {
+    const read = pdfText(new Uint8Array(buf))
+    return { name, text: read.text, rows: read.rows.flat() }
+  }
+  if (ext === 'docx') return { name, text: docxText(new Uint8Array(buf)).text }
+  return { name, text: buf.toString('utf8') }
+}
 
 const emptyCreated = (): ImportResult['created'] => ({
   items: [],
@@ -2004,6 +2033,77 @@ const mod: ServiceModule = {
       if (total === 0) result.error = problems[0] ?? 'Nothing could be imported from that file.'
       return result
     }
+
+    /**
+     * A whole service, from the documents a church sends before it.
+     *
+     * The difference from importing the same files one at a time is that they
+     * are read together, and the relationships between them survive: the run
+     * sheet gives the order and the clock, each song sheet is matched to the
+     * service and the part of the service it names, and each service comes out
+     * as a playlist whose items sit in the order they will be needed with the
+     * schedule pointing at them. Imported one by one they arrive as a schedule
+     * pointing at nothing and a pile of unfiled songs.
+     */
+    ctx.handle('service:import', async (paths, options) => {
+      let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
+      if (chosen.length === 0) {
+        if (isE2E()) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
+        chosen = await openDialogFor(ctx, {
+          title: 'Import a service',
+          properties: ['openFile', 'multiSelections'],
+          filters: SERVICE_FILTERS
+        })
+      }
+      if (chosen.length === 0) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
+
+      const documents: SourceDocument[] = []
+      const problems: string[] = []
+      for (const file of chosen) {
+        try {
+          documents.push(await readServiceDocument(file))
+        } catch (err) {
+          problems.push(`${basename(file)}: ${errorText(err)}`)
+        }
+      }
+
+      const built = buildService(documents, options?.linesPerSlide ?? undefined)
+      const created = emptyCreated()
+
+      for (const item of built.items) {
+        upsert(library.items, item)
+        created.items.push(item.id)
+      }
+      // Songs arrive with no folder; this files them where songs live, and is
+      // the same pass that settles a library imported from anywhere else.
+      library.settleFolders()
+      for (const playlist of built.playlists) {
+        upsert(library.playlists, playlist)
+        created.playlists.push(playlist.id)
+      }
+      for (const schedule of built.schedules) {
+        upsert(library.schedules, schedule)
+        created.schedules.push(schedule.id)
+      }
+      if (built.items.length) library.markDirty('items')
+      if (built.playlists.length) library.markDirty('playlists')
+      if (built.schedules.length) library.markDirty('schedules')
+      await library.flush()
+      ctx.emit({ type: 'library:changed' })
+
+      const warnings = [...problems, ...built.warnings]
+      const ok = created.items.length + created.playlists.length + created.schedules.length > 0
+      if (ok) {
+        ctx.toast(
+          'success',
+          `${created.schedules.length} service${created.schedules.length === 1 ? '' : 's'}, ` +
+            `${created.playlists.length} playlist${created.playlists.length === 1 ? '' : 's'} and ` +
+            `${created.items.length} song${created.items.length === 1 ? '' : 's'}.`
+        )
+      }
+      for (const problem of warnings.slice(0, 3)) ctx.toast('warn', problem)
+      return { ok, created, warnings }
+    })
 
     ctx.handle('doc:import', async (paths) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
