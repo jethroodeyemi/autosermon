@@ -113,6 +113,14 @@ export interface Services {
       templateId: import('../shared/types').Id | null,
       hint?: string
     ) => Promise<import('../shared/types').Slide[]>
+    /**
+     * Reads an order of service that no parser could.
+     *
+     * Returns an empty list rather than throwing when there is no provider or
+     * the provider fails: it sits behind an exact parser, and a failure here
+     * is not the caller's failure.
+     */
+    scheduleFromText: (text: string) => Promise<import('../shared/types').Session[]>
   }
   media?: {
     /** The same importer the file picker uses: hashing, dedupe and thumbnails. */

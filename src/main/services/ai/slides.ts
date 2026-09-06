@@ -22,6 +22,7 @@ import type {
 } from '@shared/types'
 import { CANVAS, builtInTemplates, makeId, textSlide } from '@shared/defaults'
 import type { ServiceContext } from '../../context'
+import { segmentKind } from '../docs/service-plan'
 import {
   AiError,
   PROVIDER_LABELS,
@@ -55,6 +56,14 @@ export interface SlideTools {
   slidesFromText: (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
   proofread: (text: string) => Promise<{ text: string; changes: string[] }>
   scheduleFromImage: (path: string) => Promise<Session[]>
+  /**
+   * Reads a run sheet that is prose rather than a table.
+   *
+   * The table parser is exact and is tried first; this is for the sheets it
+   * cannot read — a Word file whose cells arrive as separate paragraphs, an
+   * order of service written as a list, a PDF whose columns do not survive.
+   */
+  scheduleFromText: (text: string) => Promise<Session[]>
   buildSlides: (drafts: SlideDraft[], template?: TextTemplate) => Slide[]
 }
 
@@ -663,7 +672,40 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     return sessions
   }
 
-  return { slidesFromText, proofread, scheduleFromImage, buildSlides }
+  const scheduleFromText = async (text: string): Promise<Session[]> => {
+    const chosen = deps.defaults()
+    const body = text.trim().slice(0, 12_000)
+    if (!body) return []
+
+    const system = [
+      'You are reading a church order of service.',
+      'List every item of the programme in order, top to bottom.',
+      'Use the times exactly as written; convert to a 24-hour "HH:MM" clock.',
+      'durationMinutes is the length of the item in minutes when it is shown, or can be',
+      'worked out from the next start time.',
+      'minister is the person or team named against the item, if any.',
+      'Ignore headings, page furniture and anything that is not an item of the programme.',
+      'If the document is not an order of service, return an empty list.',
+      jsonInstruction(SCHEDULE_SCHEMA)
+    ].join('\n')
+
+    const res = await deps.complete({
+      provider: chosen.provider,
+      model: chosen.model,
+      temperature: 0,
+      maxTokens: 2000,
+      json: SCHEDULE_SCHEMA,
+      messages: [
+        { role: 'system', content: system },
+        { role: 'user', content: body }
+      ]
+    })
+
+    const parsed = asRecord(parseJsonLoose(res.text))
+    return toSessions(asArray(parsed?.sessions))
+  }
+
+  return { slidesFromText, proofread, scheduleFromImage, scheduleFromText, buildSlides }
 }
 
 /* ------------------------------------------------------------ helpers */
@@ -728,6 +770,15 @@ export const toSessions = (entries: unknown[]): Session[] => {
       id: makeId(),
       name: row.name,
       duration: Math.max(60, (minutes ?? 5) * 60),
+      /*
+       * Classified here rather than asked of the model.
+       *
+       * The name is what says whether an item is praise or the sermon, and the
+       * same reading of it has to serve a photographed run sheet and a parsed
+       * one — otherwise a church that imported its order of service as an
+       * image would get a service the director could time and not run.
+       */
+      kind: segmentKind(row.name),
       triggerItemId: null,
       triggerSlideIndex: null,
       triggered: false

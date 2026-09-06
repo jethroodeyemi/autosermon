@@ -1364,17 +1364,21 @@
   color: var(--fg-subtle);
 }
 
+/*
+ * The name takes what it needs and the hint takes what is left.
+ *
+ * The rail is narrow, and with the hint held at its full width the segment
+ * name — the one thing an operator is reading this bar for — was the first
+ * thing cut: "Praise & Worship" showed as "Praise & ...". What the app is
+ * doing is the sentence that can afford to go.
+ */
 .directorName {
+  flex: 1 1 auto;
+  min-width: 4em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
-}
-
-.directorDoing {
-  flex: none;
-  color: var(--fg-subtle);
-  font-size: 11px;
 }
 
 .directorCount {

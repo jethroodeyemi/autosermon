@@ -554,6 +554,22 @@ const mod: ServiceModule = {
           if (!isCancelled(err)) ctx.toast('error', `Slides: ${errorMessage(err)}`)
           return []
         }
+      },
+      /*
+       * Silent on failure, because the caller has already succeeded.
+       *
+       * This is the last resort behind an exact parser: a service import that
+       * has read every song and only failed on the run sheet should say so
+       * once, in its own words, rather than raise a provider error over the
+       * top of a mostly-successful import.
+       */
+      scheduleFromText: async (text) => {
+        if (!tools || !configured()) return []
+        try {
+          return await tools.scheduleFromText(text ?? '')
+        } catch {
+          return []
+        }
       }
     }
   },

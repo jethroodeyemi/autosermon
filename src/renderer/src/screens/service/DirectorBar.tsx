@@ -17,17 +17,24 @@ import { useStore } from '@/store'
 import { cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
 
-/** What the app is doing during each part of the service, in plain words. */
+/**
+ * What the app does during each part of the service.
+ *
+ * In the button's tooltip rather than in the bar. It is a thing an operator
+ * learns once — praise means it follows the songs — and printed next to the
+ * segment name in a narrow rail it only stole the room the name needed, so
+ * both arrived cut in half: "Praise & Wors… following so…".
+ */
 const DOING: Record<SegmentKind, string> = {
-  praise: 'following the choir',
-  thanksgiving: 'following the choir',
-  prayer: 'catching prayer points',
+  praise: 'following the songs on the playlist',
+  thanksgiving: 'following the songs on the playlist',
+  prayer: 'catching the prayer points',
   word: 'watching for scripture',
-  welcome: 'timing only',
-  offering: 'timing only',
-  specials: 'timing only',
-  closing: 'timing only',
-  other: 'timing only'
+  welcome: 'keeping time only',
+  offering: 'keeping time only',
+  specials: 'keeping time only',
+  closing: 'keeping time only',
+  other: 'keeping time only'
 }
 
 export const DirectorBar: React.FC = () => {
@@ -111,13 +118,16 @@ export const DirectorBar: React.FC = () => {
         type="button"
         className={s.directorSegment}
         disabled={!segments.length}
-        title={segments.length ? 'Jump to another part of the service' : 'Import an order of service first'}
+        title={
+          !segments.length
+            ? 'Import an order of service first'
+            : running && state.segmentIndex >= 0
+              ? `${name} — ${DOING[state.segmentKind]}. Click to jump to another part of the service.`
+              : 'Jump to another part of the service'
+        }
         onClick={(e) => openUnder(e, jumpItems(), 240)}
       >
         <span className={s.directorName}>{name}</span>
-        {running && state.segmentIndex >= 0 && (
-          <span className={s.directorDoing}>{DOING[state.segmentKind]}</span>
-        )}
       </button>
 
       {/*

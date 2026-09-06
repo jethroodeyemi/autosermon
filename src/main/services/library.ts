@@ -14,7 +14,7 @@
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
+import { basename, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
 import {
   PRESET_BACKGROUNDS,
@@ -2067,7 +2067,43 @@ const mod: ServiceModule = {
         }
       }
 
-      const built = buildService(documents, options?.linesPerSlide ?? undefined)
+      let built = buildService(documents, options?.linesPerSlide ?? undefined)
+
+      /*
+       * The AI reads the run sheets no parser could.
+       *
+       * The table parser is exact and is tried first — a hallucinated row is a
+       * service running to the wrong clock — but it needs columns, and plenty
+       * of churches send an order of service as a Word list or a PDF whose
+       * table does not survive. Those arrive here as documents that were
+       * neither a run sheet nor a song sheet, and asking a model to read one is
+       * the difference between importing a service and importing some songs.
+       */
+      if (!built.schedules.length) {
+        const unplaced = documents.filter(
+          (doc) => doc.text.trim() && built.warnings.some((w) => w.startsWith(`${doc.name}:`))
+        )
+        for (const doc of unplaced) {
+          const sessions = (await ctx.services.ai?.scheduleFromText(doc.text)) ?? []
+          if (sessions.length < 3) continue
+          built = {
+            ...built,
+            schedules: [
+              ...built.schedules,
+              {
+                id: makeId(),
+                name: basename(doc.name, extname(doc.name)),
+                sessions,
+                createdAt: Date.now(),
+                updatedAt: Date.now()
+              }
+            ],
+            warnings: built.warnings.filter((w) => !w.startsWith(`${doc.name}:`))
+          }
+          break
+        }
+      }
+
       const created = emptyCreated()
 
       for (const item of built.items) {
