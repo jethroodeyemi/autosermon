@@ -558,17 +558,47 @@ const onDisplaysChanged = (): void => {
  */
 let holdTimer: ReturnType<typeof setTimeout> | null = null
 
-const holdFor = (ms: number | undefined): void => {
+/**
+ * What the screen is currently holding on behalf of the app, if anything.
+ *
+ * Nothing means an operator's choice, or an empty screen, and either way the
+ * next thing shown simply replaces it.
+ */
+let holding: ShowRank | null = null
+
+const holdFor = (ms: number | undefined, rank: ShowRank | undefined): void => {
   if (holdTimer) clearTimeout(holdTimer)
   holdTimer = null
+  holding = ms && ms > 0 ? (rank ?? null) : null
   if (!ms || !Number.isFinite(ms) || ms <= 0) return
   holdTimer = setTimeout(() => {
     holdTimer = null
+    holding = null
     clearSlide()
   }, ms)
 }
 
-const show = (content: ProgramContent, holdMs?: number): void => {
+/**
+ * How much of a claim on the screen something has.
+ *
+ * An operator outranks everything, and says so by asking for no hold at all.
+ * Below that, scripture: a congregation reading a verse is the one case where
+ * replacing what is up is worse than showing nothing new, so a verse goes only
+ * when another verse comes, when somebody chooses something, or when its own
+ * time runs out. Then the words a choir is singing, which a note about the
+ * sermon has no business covering. Notes last.
+ */
+export type ShowRank = 'verse' | 'slide' | 'note'
+const RANK: Record<ShowRank, number> = { verse: 3, slide: 2, note: 1 }
+
+/** Drops the app's claim without touching what is on the screen. */
+const releaseHold = (): void => {
+  if (holdTimer) clearTimeout(holdTimer)
+  holdTimer = null
+  holding = null
+}
+
+const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank }): void => {
   /*
    * Refuse before touching what is on screen.
    *
@@ -582,11 +612,21 @@ const show = (content: ProgramContent, holdMs?: number): void => {
     throw new Error('That is not something the audience display can show.')
   }
 
+  /*
+   * A lower-ranked automatic show waits rather than interrupts.
+   *
+   * Refused outright, not queued: by the time the verse comes down, a point
+   * written about what was being said thirty seconds ago is no longer what is
+   * being said, and putting it up then would be worse than never.
+   */
+  const rank = opts?.rank
+  if (rank && holding && RANK[holding] > RANK[rank]) return
+
   state.content = content
   if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
   }
-  holdFor(holdMs)
+  holdFor(opts?.holdMs, rank)
   publish()
 }
 
@@ -598,7 +638,7 @@ const show = (content: ProgramContent, holdMs?: number): void => {
  * reachable separately below.
  */
 const clear = (): void => {
-  holdFor(undefined)
+  releaseHold()
   state.content = null
   state.media = null
   state.transition = { ...DEFAULT_TRANSITION }
@@ -629,7 +669,7 @@ const clearMedia = (): void => {
  * of the one that was just removed.
  */
 const clearSlide = (): void => {
-  if (holdTimer) holdFor(undefined)
+  if (holdTimer) releaseHold()
   state.content = null
   state.transition = { ...DEFAULT_TRANSITION }
   publish()
@@ -738,8 +778,8 @@ const mod: ServiceModule = {
      */
     ensureOutputs()
 
-    context.handle('program:show', async (content, holdMs) => {
-      show(content, holdMs)
+    context.handle('program:show', async (content, opts) => {
+      show(content, opts)
     })
 
     context.handle('program:clear', async () => {
@@ -937,6 +977,7 @@ const mod: ServiceModule = {
       showMedia,
       clearMedia,
       clearSlide,
+      releaseHold,
       state: cloneState,
       blackout: (on: boolean) => {
         state.blackout = on

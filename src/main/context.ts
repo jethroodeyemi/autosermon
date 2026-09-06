@@ -133,12 +133,24 @@ export interface Services {
   }
   program?: {
     /** `holdMs` takes it down again on its own; see `program:show`. */
-    show: (content: import('../shared/types').ProgramContent, holdMs?: number) => void
+    show: (
+      content: import('../shared/types').ProgramContent,
+      opts?: { holdMs?: number; rank?: import('./services/program').ShowRank }
+    ) => void
     clear: () => void
     /** The media layer beneath the slide: set it, or clear either half. */
     showMedia: (media: unknown) => void
     clearMedia: () => void
     clearSlide: () => void
+    /**
+     * Gives up the app's claim on the screen without clearing it.
+     *
+     * Used when the service moves to a new part of itself: whatever the last
+     * part put up has no standing in this one, so the next thing shown — the
+     * choir's first slide, say — must not be refused by a verse from the
+     * sermon that has not timed out yet.
+     */
+    releaseHold: () => void
     state: () => import('../shared/types').ProgramState
     /** Cut the audience display to black without losing what is loaded. */
     blackout: (on: boolean) => void

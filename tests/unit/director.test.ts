@@ -15,6 +15,10 @@ import { planToSessions, readServicePlans } from '../../src/main/services/docs/s
 import { MIN_SEGMENT_MS, SegmentTracker, cueKinds } from '../../src/main/services/director/segments'
 import { prayerPoints, readPoints, samePoint } from '../../src/main/services/director/prayer'
 
+/** The same order of service with its times taken off, for going by ear. */
+const untimed = (): ReturnType<typeof planToSessions> =>
+  sessions().map((s) => ({ ...s, start: undefined }))
+
 const sessions = (): ReturnType<typeof planToSessions> => {
   const rows = pdfText(new Uint8Array(readFileSync(join(__dirname, 'fixtures', 'order-of-service.pdf')))).rows.flat()
   return planToSessions(readServicePlans(rows)[0])
@@ -147,34 +151,47 @@ describe('SegmentTracker', () => {
     expect(tracker.state.kind).toBe('praise')
   })
 
-  it('moves on when the next segment is clearly what is happening', () => {
+  it('moves on at the printed time', () => {
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000
     tracker.moveTo(1, now, 'start')
 
-    // Praise stops and prayer starts: several cues over a stretch of time,
-    // nothing for praise. One cue is never enough, however emphatic.
-    tracker.observe('prayer', 0.9, now + 1000)
-    tracker.observe('prayer', 0.85, now + 20_000)
-    const move = tracker.advance(now + 21_000, at('08:21'))
+    // Praise runs to 08:20 and the Prayer Session begins there.
+    expect(tracker.advance(now + 1000, at('08:19'))).toBeNull()
+    const move = tracker.advance(now + 2000, at('08:20'))
 
-    expect(move?.reason).toBe('cue')
+    expect(move?.reason).toBe('clock')
     expect(tracker.state.kind).toBe('prayer')
   })
 
-  it('lets the clock move things on only once the room has gone quiet', () => {
+  it('does not move on for what it hears, however clearly', () => {
+    /*
+     * The rule the operator asked for, and the one a real service needed. A
+     * choir ministration during the family specials moved the app into the
+     * Thanksgiving Celebration half an hour early, skipping the sermon. What a
+     * room sounds like cannot tell four singing items apart; the sheet can.
+     */
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000
     tracker.moveTo(1, now, 'start')
 
-    // Still plainly singing at 08:25, five minutes past the printed end:
-    // the clock must not override what is actually happening.
-    tracker.observe('praise', 1, now)
-    expect(tracker.advance(now + 1000, at('08:25'))).toBeNull()
+    tracker.observe('prayer', 0.9, now + 1000)
+    tracker.observe('prayer', 0.9, now + 20_000)
+    tracker.observe('prayer', 0.9, now + 40_000)
+    // 08:10, and Praise & Worship runs to 08:20.
+    expect(tracker.advance(now + 41_000, at('08:10'))).toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+  })
 
-    // Nothing heard for a while, and well past the next item's start.
-    const later = now + 120_000
-    expect(tracker.advance(later, at('08:26'))?.reason).toBe('clock')
+  it('moves on at the printed time even while the room is still going', () => {
+    // The choir running long does not extend the item: the sheet ends it.
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+    tracker.observeSinging(now)
+
+    expect(tracker.advance(now + 1000, at('08:25'))?.reason).toBe('clock')
+    expect(tracker.state.kind).toBe('prayer')
   })
 
   it('ignores the clock outside the morning the sheet describes', () => {
@@ -196,14 +213,53 @@ describe('SegmentTracker', () => {
     expect(tracker.state.kind, 'the clock raced through the service').toBe('praise')
   })
 
-  it('will not end a segment that has only just started', () => {
+  it('stays in the family specials while a choir ministers in them', () => {
+    /*
+     * Exactly what went wrong on a Sunday. During Our Family Specials the
+     * choir sang, and the app took that as the Thanksgiving Celebration — half
+     * an hour early, over the top of the sermon that had not happened yet.
+     */
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(4, now, 'clock') // Our Family Specials, 08:40 to 08:50
+
+    for (let i = 0; i < 8; i += 1) {
+      tracker.observeSinging((now += 20_000))
+      expect(tracker.advance(now, at('08:45')), 'singing moved the service on').toBeNull()
+    }
+    expect(tracker.state.kind).toBe('specials')
+  })
+
+  it('is not still in the announcements three minutes after they ended', () => {
+    /*
+     * The other half of the same Sunday: at 10:58 the app was still showing
+     * the welcome that the sheet had ended at 10:55, because leaving an item
+     * needed four minutes of grace on top of its printed end and silence with
+     * it.
+     */
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(3, now, 'clock') // Welcoming, 08:30 to 08:40
+
+    const move = tracker.advance(now + 1000, at('08:41'))
+    expect(move?.reason).toBe('clock')
+    expect(tracker.state.kind).toBe('specials')
+  })
+
+  it('goes straight to the item the sheet says, without walking there', () => {
+    /*
+     * An operator who starts the app at nine gets the sermon, not praise and
+     * then a minute of prayer and then the announcements. There is no minimum
+     * time in a segment any more, because there is nothing to protect against:
+     * the clock moves once per printed time and never twice for one.
+     */
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000
     tracker.moveTo(1, now, 'start')
-    // Inside the service's own window, and long past the next item's start —
-    // but praise began four seconds ago. No part of a service is over in one.
-    expect(tracker.advance(now + 4000, at('09:00'))).toBeNull()
-    expect(tracker.advance(now + 90_000, at('09:00'))?.reason).toBe('clock')
+
+    const move = tracker.advance(now + 4000, at('09:00'))
+    expect(move?.reason).toBe('clock')
+    expect(tracker.state.kind, 'it did not go straight to the sermon').toBe('word')
   })
 
   it('reaches the sermon without being walked through every item first', () => {
@@ -252,81 +308,6 @@ describe('SegmentTracker', () => {
     tracker.moveTo(1, now, 'start')
     // The praise evidence belonged to getting here, not to staying.
     expect(tracker.confidence(now)).toBe(0)
-  })
-
-  /*
-   * The sheet's times are evidence too.
-   *
-   * A real service was moved into its Thanksgiving Celebration with five
-   * minutes of the sermon still to run, off a phrase in the preaching that
-   * read as a handover. Two cues are enough to move a service on time; they
-   * are not enough to cut a sermon short.
-   */
-  describe('the printed times argue against moving on early', () => {
-    /** Two clear cues for the thanksgiving, twenty seconds apart. */
-    const heardHandover = (tracker: SegmentTracker, now: number): void => {
-      tracker.observe('thanksgiving', 0.9, now)
-      tracker.observe('thanksgiving', 0.9, now + 20_000)
-    }
-
-    it('will not leave a sermon that still has five minutes to run', () => {
-      const tracker = new SegmentTracker(sessions())
-      const now = 1_000_000
-      tracker.moveTo(5, now, 'start')
-
-      heardHandover(tracker, now + MIN_SEGMENT_MS)
-      // 09:15: The WORD runs to 09:20 and the thanksgiving is not due.
-      expect(tracker.advance(now + MIN_SEGMENT_MS + 21_000, at('09:15'))).toBeNull()
-      expect(tracker.state.kind).toBe('word')
-    })
-
-    it('and does leave it once the thanksgiving is due', () => {
-      const tracker = new SegmentTracker(sessions())
-      const now = 1_000_000
-      tracker.moveTo(5, now, 'start')
-
-      heardHandover(tracker, now + MIN_SEGMENT_MS)
-      const move = tracker.advance(now + MIN_SEGMENT_MS + 21_000, at('09:21'))
-
-      expect(move?.to).toBe(6)
-      expect(tracker.state.kind).toBe('thanksgiving')
-    })
-
-    it('still hears a handover the room keeps insisting on', () => {
-      /*
-       * The surcharge shrinks as the printed time comes up, so a service
-       * genuinely running a little ahead is not held back to the minute: two
-       * minutes out, a room that goes on sounding like the thanksgiving moves
-       * it. What it will not do is take a sentence's word for it.
-       */
-      const tracker = new SegmentTracker(sessions())
-      const now = 1_000_000
-      tracker.moveTo(5, now, 'start')
-
-      let t = now + MIN_SEGMENT_MS
-      for (let i = 0; i < 4; i += 1) {
-        tracker.observe('thanksgiving', 0.9, t)
-        t += 15_000
-      }
-      const move = tracker.advance(t, at('09:18'))
-
-      expect(move?.to, 'a sustained handover was ignored').toBe(6)
-    })
-
-    it('and the same insistence five minutes out is still not enough', () => {
-      // The case the operator hit: a sermon with five minutes to run is a
-      // sermon, and no amount of a phrase repeating changes that.
-      const tracker = new SegmentTracker(sessions())
-      const now = 1_000_000
-      tracker.moveTo(5, now, 'start')
-
-      let t = now + MIN_SEGMENT_MS
-      for (let i = 0; i < 4; i += 1) {
-        tracker.observe('thanksgiving', 0.9, t)
-        t += 15_000
-      }
-      expect(tracker.advance(t, at('09:15'))).toBeNull()
-    })
   })
 
   it('runs the whole morning in order', () => {
@@ -447,8 +428,8 @@ describe('a phrase counted once', () => {
     expect(tracker.state.kind).toBe('word')
   })
 
-  it('moves when the choir is actually called up', () => {
-    const tracker = new SegmentTracker(sessions())
+  it('moves when the choir is actually called up, on a sheet with no times', () => {
+    const tracker = new SegmentTracker(untimed())
     let clock = 1_000_000
     tracker.moveTo(5, clock, 'cue')
 
@@ -506,8 +487,8 @@ describe('evidence that has to last', () => {
     expect(tracker.advance(clock + 3000, at('08:10'))).toBeNull()
   })
 
-  it('moves when the room keeps sounding like it', () => {
-    const tracker = new SegmentTracker(sessions())
+  it('moves when the room keeps sounding like it, on a sheet with no times', () => {
+    const tracker = new SegmentTracker(untimed())
     const clock = 1_000_000
     tracker.moveTo(1, clock, 'start')
 
@@ -547,8 +528,8 @@ describe('singing, and how far it can carry the service', () => {
     expect(tracker.singingKind()).toBe('thanksgiving')
   })
 
-  it('leaves a singing item when the room stops singing', () => {
-    const all = sessions()
+  it('leaves a singing item when the room stops singing, on a sheet with no times', () => {
+    const all = untimed()
     const tracker = new SegmentTracker(all)
     let clock = 1_000_000
     tracker.moveTo(1, clock, 'start') // Praise & Worship

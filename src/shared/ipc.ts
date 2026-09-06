@@ -377,8 +377,15 @@ export interface ApiSchema {
    * prayer point it wrote, a song slide it followed — which comes down again
    * after that long unless something replaces it first. Anything an operator
    * put up passes nothing and stays until they say otherwise.
+   *
+   * `rank` says what it is, so that scripture cannot be pushed off the screen
+   * by a point written half a sentence later. Only another verse, an
+   * operator, or the hold running out takes a verse down.
    */
-  'program:show': (content: ProgramContent, holdMs?: number) => Promise<void>
+  'program:show': (
+    content: ProgramContent,
+    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note' }
+  ) => Promise<void>
   'program:clear': () => Promise<void>
   /** Puts a background on the media layer, or clears it when given null. */
   'program:showMedia': (media: Background | null) => Promise<void>

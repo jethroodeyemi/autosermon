@@ -588,7 +588,13 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
        * the operator to look at; above it, the app is sure enough to put it in
        * front of the congregation on its own.
        */
-      autoLiveThreshold: 85
+      autoLiveThreshold: 85,
+      /*
+       * Everything short enough to read off a screen at a glance. "summary" is
+       * a recap of several minutes and belongs in the panel, not in front of a
+       * congregation, so it is offered but not on.
+       */
+      autoLiveKinds: ['verse', 'point', 'application', 'quote']
     }
   },
   display: {

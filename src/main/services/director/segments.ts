@@ -61,28 +61,6 @@ export const DEFAULT_TUNING: TrackerTuning = {
 }
 
 /**
- * How far ahead of its printed start a segment has to be before the sheet
- * starts arguing against moving into it, and where that argument is strongest.
- *
- * The room decides, but not on its own and not at any hour. A service was
- * moved into its Thanksgiving Celebration with five minutes of the sermon
- * still to run, on a phrase in a sermon that sounded like a handover — and a
- * run sheet that says the sermon has five minutes left is real evidence
- * against that, which was being thrown away. So an early move costs more: at
- * the printed time it costs nothing, and five minutes early it costs seven
- * tenths again.
- *
- * The surcharge is set by what separates the two cases rather than by taste.
- * A phrase gives two observations, worth about 1.75 once decayed; a real early
- * handover — a choir actually called up — goes on arriving, and four over
- * three quarters of a minute come to about 2.7. A bar of 2.38 sits between
- * them. Doubling it, which was the first guess, sat at 2.8 and threw away the
- * real handover along with the phrase.
- */
-const EARLY_FULL_MS = 5 * 60_000
-const EARLY_COST = 0.7
-
-/**
  * How far past a segment's scheduled start the clock alone may move things on.
  *
  * Long, because the clock is the weaker signal. A service that is four minutes
@@ -290,36 +268,19 @@ export class SegmentTracker {
    * the morning the first time it misses a handover. Looking ahead costs
    * nothing and the evidence bar is the same.
    */
-  private aheadIndex(now: number, wallClock: Date): { index: number; weight: number } | null {
+  private aheadIndex(now: number): { index: number; weight: number } | null {
     let best: { index: number; weight: number } | null = null
     for (let i = this.index + 1; i < this.sessions.length; i += 1) {
       const support = this.support(this.kindAt(i), now)
-      /*
-       * What it costs to move on before the sheet says to.
-       *
-       * Nothing at the printed time, rising to seven tenths again five minutes
-       * ahead of it — so the same handover phrase that moves a service on time
-       * cannot move it out of a sermon with five minutes still to run.
-       */
-      const early = this.earlyBy(i, wallClock)
-      const scale = 1 + (EARLY_COST * Math.min(early, EARLY_FULL_MS)) / EARLY_FULL_MS
       // Heard enough, heard more than once, and heard over a stretch of time.
-      if (support.weight < this.tuning.moveWeight * scale) continue
-      if (support.count < this.tuning.moveObservations + (early > 0 ? 1 : 0)) continue
-      if (support.spread < this.tuning.moveSpreadMs * scale) continue
+      if (support.weight < this.tuning.moveWeight) continue
+      if (support.count < this.tuning.moveObservations) continue
+      if (support.spread < this.tuning.moveSpreadMs) continue
       if (!best || support.weight > best.weight) best = { index: i, weight: support.weight }
     }
     return best
   }
 
-  /** How long until a segment is printed to begin, or nought once it is due. */
-  private earlyBy(index: number, wallClock: Date): number {
-    if (!this.clockApplies(wallClock)) return 0
-    const start = this.sessions[index]?.start
-    if (!start) return 0
-    const minutes = minutesOfDay(start) - (wallClock.getHours() * 60 + wallClock.getMinutes())
-    return minutes > 0 ? minutes * 60_000 : 0
-  }
 
 
   /**
@@ -443,6 +404,31 @@ export class SegmentTracker {
     // beginning starts it.
     if (this.index === -1) return this.placeAtStart(now, wallClock)
 
+    /*
+     * When the sheet has times, the times decide. Nothing else does.
+     *
+     * This used to be the other way round — the room decided and the clock
+     * only argued — and over a real service that was wrong in both directions
+     * at once. At five to eleven the app was still in the announcements the
+     * sheet had ended three minutes earlier, because leaving a segment needed
+     * four minutes' grace on top of the printed time and no evidence pulling
+     * the other way. Twenty minutes later a choir ministration during the
+     * family specials moved it into the Thanksgiving Celebration, half an hour
+     * early, skipping the sermon entirely.
+     *
+     * The two failures have one cause: a service is a plan, and what a room
+     * sounds like at any moment is not enough to reconstruct which item of a
+     * plan it is in. Singing happens in four of the eight; prayer in three.
+     * The times are the only thing that actually distinguishes them, and a
+     * church that printed them meant them. So what is heard now decides only
+     * what is *shown* — which song, which verse, which point — and never which
+     * part of the service is running.
+     */
+    if (this.timed(wallClock)) {
+      const due = this.dueIndex(wallClock)
+      return due > this.index ? this.moveTo(due, now, 'clock') : null
+    }
+
     if (next === -1) return null
 
     /*
@@ -501,7 +487,7 @@ export class SegmentTracker {
      * back and forth across a handover — while still letting the service skip
      * an item nobody did.
      */
-    const ahead = this.aheadIndex(now, wallClock)
+    const ahead = this.aheadIndex(now)
     if (ahead && ahead.weight > here) return this.moveTo(ahead.index, now, 'cue')
     void next
 
@@ -528,6 +514,20 @@ export class SegmentTracker {
    * item before anybody has sung a note. Outside the window the sheet
    * describes, only what is heard counts.
    */
+  /**
+   * Whether this schedule can be run off its own times.
+   *
+   * Two printed times at least, so a single stray one on an otherwise untimed
+   * list does not switch the whole service over to a clock it cannot follow;
+   * and the times have to describe roughly now, or a sheet opened on a Tuesday
+   * would drive the service to its benediction before anyone had sung a note.
+   * Everything else — a rehearsal, a schedule somebody typed without times —
+   * falls back to going by ear.
+   */
+  private timed(wallClock: Date): boolean {
+    return this.sessions.filter((s) => s.start).length >= 2 && this.clockApplies(wallClock)
+  }
+
   private clockApplies(wallClock: Date): boolean {
     const first = this.sessions.find((s) => s.start)?.start
     const last = [...this.sessions].reverse().find((s) => s.start)?.start

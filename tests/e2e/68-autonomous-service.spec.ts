@@ -20,6 +20,8 @@
 import { expect, test } from '@playwright/test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { goTo, invoke, launch, startFakeAsr, type FakeAsr, type Harness } from './helpers'
 import { docxText } from '../../src/main/services/docs/docx-text'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
@@ -372,80 +374,44 @@ test('moves the slide on as the next lines are sung', async () => {
   expect(`${after.songId}:${after.slideIndex}`).not.toBe(`${before.songId}:${before.slideIndex}`)
 })
 
-test('follows the handover into the prayer session', async () => {
-  // What somebody actually says to move a service on.
-  await say('Let us all be upstanding as we go into a time of prayer this morning', 400)
-  await say('Shall we pray. Father we come before you this morning', 400)
-
+test('moves into the prayer session when the sheet says so, not when it hears one', async () => {
   /*
-   * Praying, which is what a prayer session is made of.
-   *
-   * Varied on purpose: a cue is counted once, on the words that are new, so
-   * saying one sentence over and over is one vote — and a leader repeating
-   * themselves verbatim for ten minutes is not what a prayer session sounds
-   * like anyway.
+   * The rule a real Sunday forced. Going by ear, the app sat in the
+   * announcements three minutes after the sheet had ended them, and then took
+   * a choir ministration during the family specials for the Thanksgiving
+   * Celebration — half an hour early, over a sermon that had not happened. A
+   * room cannot tell four singing items apart. The printed times can.
    */
   const praying = [
+    'Let us all be upstanding as we go into a time of prayer this morning',
+    'Shall we pray. Father we come before you this morning',
     'Father we ask that you would visit every home represented here',
-    'Lord we pray that you would provide for every family in this church',
-    'God we ask you to protect our children through this week',
-    'Father we declare that this year shall not be wasted'
+    'Lord we pray that you would provide for every family in this church'
   ]
+  for (const line of praying) await say(line, 400)
+
+  expect((await director()).segmentKind, 'what it heard moved the service').toBe('praise')
+
   /*
-   * Given time to be sustained.
+   * Now the sheet says prayer, and nothing is said at all.
    *
-   * A handover needs evidence spread over a stretch, not a burst — both false
-   * moves over a real service were single utterances, so one sentence no
-   * longer moves anything however emphatic. A test that says four sentences in
-   * a second is asking for the behaviour that had to be removed.
+   * Not a word is spoken after this point: the service has to move on the
+   * time of day alone, which is also what proves the director reads the clock
+   * on its own rather than only when a line arrives. Through an instrumental,
+   * or a spell where transcription has stalled, no line arrives.
    */
-  const deadline = Date.now() + 40_000
+  await loadSchedule(shifted(firstService, 36))
+  await invoke(h.page, 'director:use', null, null)
+
+  const deadline = Date.now() + 15_000
   let state = await director()
-  for (let i = 0; Date.now() < deadline && state.segmentKind !== 'prayer'; i += 1) {
-    await say(praying[i % praying.length], 2500)
+  while (Date.now() < deadline && state.segmentKind !== 'prayer') {
+    await h.page.waitForTimeout(500)
     state = await director()
   }
 
-  expect(state.segmentKind, 'the app stayed in praise through the handover').toBe('prayer')
+  expect(state.segmentKind, 'the printed time did not move the service').toBe('prayer')
   expect(state.segmentName).toContain('Prayer')
-})
-
-test('puts a prayer point on the screens', async () => {
-  /*
-   * Offline, so the point is the leader's own sentence rather than a phrased
-   * one — which is what the paraphrase mode says to do when there is no model
-   * to ask, and is the behaviour a church with no internet gets.
-   */
-  await say('Father we ask that you would heal every sick body in this place', 500)
-
-  /*
-   * This point, not merely a point.
-   *
-   * The handover already put one on the screen, so waiting for "a note" is
-   * answered by the note that is already there and proves nothing about the
-   * petition just prayed.
-   */
-  const state = await until(
-    'this prayer point to reach the screens',
-    (p) => p.content?.type === 'note' && /heal/i.test(p.content.note.text),
-    8000
-  )
-  if (state.content?.type === 'note') {
-    expect(state.content.note.type).toBe('point')
-    expect(state.content.note.text.toLowerCase()).toContain('sick')
-  }
-})
-
-test('does not put the same point up twice', async () => {
-  // A leader repeats a petition to give the room time to pray it.
-  const before = await program()
-  await say('Father we ask that you would heal every sick body in this place', 400)
-  await say('Lord we ask you to heal every sick body here', 400)
-
-  const after = await program()
-  if (before.content?.type === 'note' && after.content?.type === 'note') {
-    expect(after.content.note.text).toBe(before.content.note.text)
-  }
 })
 
 test('puts up the scripture the preacher reads', async () => {
@@ -607,7 +573,7 @@ test.describe('content the app put up comes down again', () => {
   })
 
   test('clears itself after the hold it was given', async () => {
-    await invoke(h.page, 'program:show', verse, 1200)
+    await invoke(h.page, 'program:show', verse, { holdMs: 1200 })
     expect((await program()).content?.type).toBe('scripture')
 
     await h.page.waitForTimeout(1800)
@@ -615,10 +581,10 @@ test.describe('content the app put up comes down again', () => {
   })
 
   test('starts the clock again for every new thing shown', async () => {
-    await invoke(h.page, 'program:show', verse, 1400)
+    await invoke(h.page, 'program:show', verse, { holdMs: 1400 })
     await h.page.waitForTimeout(1000)
     // A second verse most of the way through the first one's hold.
-    await invoke(h.page, 'program:show', { ...verse, ref: 'John 3:16' }, 1400)
+    await invoke(h.page, 'program:show', { ...verse, ref: 'John 3:16' }, { holdMs: 1400 })
 
     await h.page.waitForTimeout(900)
     const held = await program()
@@ -675,7 +641,7 @@ test.describe('content the app put up comes down again', () => {
   })
 
   test('a pending clear does not fire over what somebody chose next', async () => {
-    await invoke(h.page, 'program:show', verse, 1200)
+    await invoke(h.page, 'program:show', verse, { holdMs: 1200 })
     await h.page.waitForTimeout(600)
     // The operator overrides it by hand, which cancels the hold with it.
     await invoke(h.page, 'program:show', { ...verse, ref: 'Psalm 23:1' })
@@ -685,5 +651,194 @@ test.describe('content the app put up comes down again', () => {
     expect(state.content, 'the app cleared a slide the operator had chosen').not.toBeNull()
     if (state.content?.type === 'scripture') expect(state.content.ref).toBe('Psalm 23:1')
     await invoke(h.page, 'program:clear')
+  })
+})
+
+/*
+ * What outranks what on the screens.
+ *
+ * A congregation reading a verse is the one case where replacing what is up is
+ * worse than showing something new, so scripture is not just another thing the
+ * app may send: nothing below it may take its place.
+ */
+test.describe('scripture holds the screen', () => {
+  const verse = {
+    type: 'scripture' as const,
+    verses: [{ ref: 'Romans 8:28', text: 'And we know that all things work together for good' }],
+    ref: 'Romans 8:28',
+    translation: 'KJV'
+  }
+  const note = {
+    type: 'note' as const,
+    note: { id: 'n1', text: 'Ask big from God this morning.', type: 'point' as const, at: 0, starred: false, shared: true }
+  }
+
+  test.beforeEach(async () => {
+    await invoke(h.page, 'director:stop')
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('a point does not push a verse off the screen', async () => {
+    await invoke(h.page, 'program:show', verse, { holdMs: 20_000, rank: 'verse' })
+    await invoke(h.page, 'program:show', note, { holdMs: 20_000, rank: 'note' })
+
+    const state = await program()
+    expect(state.content?.type, 'a point took the verse down').toBe('scripture')
+  })
+
+  test('another verse does', async () => {
+    await invoke(h.page, 'program:show', verse, { holdMs: 20_000, rank: 'verse' })
+    await invoke(h.page, 'program:show', { ...verse, ref: 'John 3:16' }, { holdMs: 20_000, rank: 'verse' })
+
+    const state = await program()
+    if (state.content?.type === 'scripture') expect(state.content.ref).toBe('John 3:16')
+    else throw new Error('the second verse did not go up')
+  })
+
+  test('and so does the operator', async () => {
+    await invoke(h.page, 'program:show', verse, { holdMs: 20_000, rank: 'verse' })
+    await invoke(h.page, 'program:show', note)
+
+    expect((await program()).content?.type, 'the operator was refused').toBe('note')
+  })
+
+  test('and so does its own time running out', async () => {
+    await invoke(h.page, 'program:show', verse, { holdMs: 1000, rank: 'verse' })
+    await h.page.waitForTimeout(1500)
+    await invoke(h.page, 'program:show', note, { holdMs: 20_000, rank: 'note' })
+
+    expect((await program()).content?.type, 'the point was still refused after the verse expired').toBe('note')
+  })
+
+  test('a note does not cover the words a choir is singing', async () => {
+    const song = items.find((i) => i.slides.length > 0)!
+    await invoke(h.page, 'program:show', {
+      type: 'slide',
+      itemId: song.id,
+      slideIndex: 0,
+      slide: song.slides[0]
+    }, { holdMs: 20_000, rank: 'slide' })
+    await invoke(h.page, 'program:show', note, { holdMs: 20_000, rank: 'note' })
+
+    expect((await program()).content?.type, 'a note covered the lyrics').toBe('slide')
+  })
+})
+
+/*
+ * A church chooses what goes up by itself.
+ *
+ * Driven through the real summariser rather than by pushing an event at the
+ * store, because the thing worth proving is the whole path: heard words, a
+ * model asked to write a note, the note reaching four screens — and the
+ * setting deciding whether it may. A stub stands in for the model, answering
+ * the way Ollama does, so no key and no network are needed.
+ */
+test.describe('what Auto live is allowed to send', () => {
+  let model: Server
+  let modelUrl = ''
+  let asked = 0
+
+  test.beforeAll(async () => {
+    model = createServer((req, res) => {
+      if ((req.url ?? '').startsWith('/api/tags')) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify({ models: [{ name: 'llama3.1', model: 'llama3.1' }] }))
+        return
+      }
+      let body = ''
+      req.on('data', (chunk) => (body += chunk))
+      req.on('end', () => {
+        asked += 1
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            model: 'llama3.1',
+            message: {
+              role: 'assistant',
+              content: JSON.stringify({
+                notes: [{ text: 'Ask big from God this morning; ask and He will give you.', type: 'point' }]
+              })
+            }
+          })
+        )
+      })
+    })
+    await new Promise<void>((resolve) => model.listen(0, '127.0.0.1', resolve))
+    const port = (model.address() as AddressInfo).port
+    modelUrl = `http://127.0.0.1:${port}`
+
+    await invoke(h.page, 'director:stop')
+    await invoke(h.page, 'settings:patch', {
+      ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
+      bible: { aiNotes: { enabled: true } }
+    })
+    // Forces the reachability probe, which is what makes Ollama count as usable.
+    await invoke(h.page, 'ai:providers').catch(() => undefined)
+    await h.page.evaluate(() => {
+      ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } })
+        .__STORE__.getState()
+        .setAutoLive(true)
+    })
+  })
+
+  test.afterAll(async () => {
+    await invoke(h.page, 'settings:patch', {
+      bible: { general: { autoLiveKinds: ['verse', 'point', 'application', 'quote'] }, aiNotes: { enabled: false } }
+    })
+    await new Promise<void>((resolve) => model.close(() => resolve()))
+  })
+
+  /**
+   * Enough said for the summariser to run without waiting out its window.
+   *
+   * It summarises on a hundred and twenty words or three quarters of a minute,
+   * whichever lands first, so a test that says sixty words is a test that
+   * spends forty-five seconds waiting — and one that gave up at twenty-five
+   * concluded the summariser had not been asked.
+   */
+  const preach = async (): Promise<void> => {
+    const lines = [
+      'Beloved this morning I want us to look at what it means to ask God for something big',
+      'The scripture tells us that we have not because we ask not and that is the whole of it',
+      'So this morning I am asking you to bring the thing you have been afraid to say out loud',
+      'Ask him for it plainly and expect that he has heard you and will answer you this month',
+      'There is a difference between wishing for a thing quietly and asking your father for it',
+      'The man who asked received and the one who knocked found the door opened to him that day',
+      'So do not come here this morning carrying a request you are not willing to say aloud',
+      'Say it, and then stand on it, and watch what the Lord does with it before the year ends'
+    ]
+    for (const line of lines) await say(line, 500)
+  }
+
+  test('sends a point when points are switched on', async () => {
+    await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse', 'point'] } } })
+    await invoke(h.page, 'program:clear')
+    await preach()
+
+    const state = await until(
+      'a written point to reach the screens',
+      (p) => p.content?.type === 'note',
+      25_000
+    )
+    expect(asked, 'the summariser was never asked').toBeGreaterThan(0)
+    if (state.content?.type === 'note') {
+      expect(state.content.note.type).toBe('point')
+      // The written note, not the sentence it was written from.
+      expect(state.content.note.text).toContain('Ask big from God')
+    }
+  })
+
+  test('and holds one back when they are switched off', async () => {
+    await invoke(h.page, 'settings:patch', { bible: { general: { autoLiveKinds: ['verse'] } } })
+    await invoke(h.page, 'program:clear')
+    const before = asked
+    await preach()
+
+    const deadline = Date.now() + 25_000
+    while (Date.now() < deadline && asked === before) await h.page.waitForTimeout(500)
+    expect(asked, 'the summariser was never asked, so nothing was proved').toBeGreaterThan(before)
+    await h.page.waitForTimeout(1500)
+
+    expect((await program()).content, 'a point went out that was switched off').toBeNull()
   })
 })

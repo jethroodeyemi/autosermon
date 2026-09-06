@@ -832,6 +832,9 @@ export interface AiProviderConfig {
   defaultModel?: string
 }
 
+/** Something the app may put on the screens without being asked. */
+export type AutoLiveKind = 'verse' | 'point' | 'application' | 'quote' | 'summary'
+
 export interface Settings {
   version: number
   /**
@@ -924,6 +927,20 @@ export interface Settings {
        * it belonged there.
        */
       autoLiveThreshold: number
+      /**
+       * What the app is allowed to put on the screens by itself.
+       *
+       * A church decides what a congregation should be reading. Some want the
+       * verse and nothing else; some want the preacher's points as well. The
+       * kinds are the ones the notes come in as, plus "verse" for scripture.
+       *
+       * Scripture outranks every one of them and cannot be pushed off the
+       * screen by a point — only by another verse, or by its own time running
+       * out. A verse is the one thing on a screen that a congregation may be
+       * reading along with, and replacing it with an aside two seconds later
+       * is the single most disruptive thing an automatic system can do.
+       */
+      autoLiveKinds: AutoLiveKind[]
     }
   }
   display: {

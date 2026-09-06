@@ -31,6 +31,7 @@ import type {
   SearchResult,
   ServiceItem,
   Settings,
+  AutoLiveKind,
   Slide,
   TextTemplate,
   Theme,
@@ -50,6 +51,10 @@ const api = (): Window['autosermon'] => window.autosermon
  * The same setting the director uses, and for the same reason: what the app
  * chose it should also take back, because nobody is watching to.
  */
+/** Whether a church has asked for this kind of thing to go up by itself. */
+const autoLives = (settings: Settings | null, kind: AutoLiveKind): boolean =>
+  (settings?.bible.general.autoLiveKinds ?? ['verse']).includes(kind)
+
 const autoHoldMs = (settings: Settings | null): number | undefined => {
   const seconds = settings?.display.autoClearSeconds
   return seconds && seconds > 0 ? seconds * 1000 : undefined
@@ -270,7 +275,11 @@ export interface AppActions {
   saveSchedule: (s: Schedule) => Promise<void>
 
   /* output */
-  goLive: (content: ProgramContent, key?: string | null, holdMs?: number) => Promise<void>
+  goLive: (
+    content: ProgramContent,
+    key?: string | null,
+    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note' }
+  ) => Promise<void>
   goLiveSlide: (itemId: Id, index: number) => Promise<void>
   clearLive: () => Promise<void>
   /** Puts a background on the media layer, under whatever slide is up. */
@@ -561,7 +570,7 @@ export const useStore = create<Store>()(
            */
           const bar = get().settings?.bible.general.autoLiveThreshold ?? 85
           const sure = e.detection.kind === 'direct' || e.detection.confidence >= bar
-          if (get().autoLive && sure && e.detection.verses.length) {
+          if (get().autoLive && sure && e.detection.verses.length && autoLives(get().settings, 'verse')) {
             /*
              * Auto live is the app deciding, so the verse comes down again on
              * its own. Left up it stayed through everything that followed —
@@ -576,12 +585,29 @@ export const useStore = create<Store>()(
                 translation: get().translation
               },
               null,
-              autoHoldMs(get().settings)
+              { holdMs: autoHoldMs(get().settings), rank: 'verse' }
             )
           }
           break
         case 'transcription:note':
           set((st) => ({ aiNotes: [e.note, ...st.aiNotes].slice(0, 300) }))
+          /*
+           * The written note is what goes on the screens, not the sentence it
+           * was written from.
+           *
+           * The director used to pick a petition out of the heard line and, with
+           * no model to phrase it, show it word for word — so a congregation
+           * read "If we ask for nation this money" off four screens while this
+           * very note, from the same words, read "Ask big from God this
+           * morning; ask and He will give you". A church chooses which kinds it
+           * wants; scripture still outranks all of them.
+           */
+          if (get().autoLive && autoLives(get().settings, e.note.type)) {
+            void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
+              holdMs: autoHoldMs(get().settings),
+              rank: 'note'
+            })
+          }
           break
         case 'program:state':
           set({ program: e.state })
@@ -953,8 +979,8 @@ export const useStore = create<Store>()(
 
     /* ------------------------------------------------------- output */
 
-    async goLive(content, key, holdMs) {
-      await api()['program:show'](content, holdMs)
+    async goLive(content, key, opts) {
+      await api()['program:show'](content, opts)
       set({ liveKey: key ?? null })
     },
 

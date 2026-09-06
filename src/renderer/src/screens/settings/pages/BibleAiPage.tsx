@@ -5,7 +5,7 @@
  * operators live in, and the installed translation list.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import type { BibleTranslation, Settings } from '@shared/types'
+import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
 import { defaultSettings } from '@shared/defaults'
 import { useStore } from '@/store'
 import { Badge, Button, Card, ConfirmDialog, Empty, Modal, Row, Spinner, Textarea, useToast } from '@/components/ui'
@@ -33,10 +33,25 @@ const TABS = ['AI detection', 'AI notes', 'General', 'Translations']
 /** The shipped guidance, so "Reset to recommended" restores the real default. */
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
 
+/**
+ * What Auto live may send, in the order a service meets them.
+ *
+ * "Verse" is listed with the rest because a church may not want even that
+ * going out by itself, but it does not behave like the rest: nothing below it
+ * can take its place on the screen.
+ */
+const AUTO_LIVE_KINDS: Array<{ kind: AutoLiveKind; label: string; hint: string }> = [
+  { kind: 'verse', label: 'Verses', hint: 'Scripture the preacher read, or a paraphrase above the confidence bar' },
+  { kind: 'point', label: 'Points', hint: 'The point being made, in a line' },
+  { kind: 'application', label: 'Applications', hint: 'What the congregation is being asked to do' },
+  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, as it was said' },
+  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes — usually too long for a screen' }
+]
+
 /** The switches in `bible.general`; the colours and the threshold are not. */
 type GeneralBoolKey = Exclude<
   keyof Settings['bible']['general'],
-  'directColor' | 'paraphraseColor' | 'autoLiveThreshold'
+  'directColor' | 'paraphraseColor' | 'autoLiveThreshold' | 'autoLiveKinds'
 >
 
 export const BibleAiPage: React.FC = () => {
@@ -344,6 +359,55 @@ const GeneralTab: React.FC = () => {
   return (
     <Stack>
       <Card title="General">
+        {/*
+          What the app may put on the screens without being asked.
+
+          A church decides what its congregation reads. Scripture is not one
+          choice among these: whatever else is on, a verse cannot be pushed off
+          the screen by a point written a sentence later — only by another
+          verse, by the operator, or by the clear time in Outputs › Screens.
+        */}
+        <Row
+          label="Send live by itself"
+          desc="What Auto live is allowed to put on the screens. Scripture always outranks the rest and is never replaced by them."
+        >
+          <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
+            {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
+              const on = g.autoLiveKinds.includes(kind)
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  title={hint}
+                  aria-pressed={on}
+                  onClick={() =>
+                    void patchSettings({
+                      bible: {
+                        general: {
+                          autoLiveKinds: on
+                            ? g.autoLiveKinds.filter((k) => k !== kind)
+                            : [...g.autoLiveKinds, kind]
+                        }
+                      }
+                    })
+                  }
+                  style={{
+                    height: 28,
+                    padding: '0 12px',
+                    borderRadius: 999,
+                    border: `1px solid ${on ? 'var(--accent)' : 'var(--border-strong)'}`,
+                    background: on ? 'color-mix(in srgb, var(--accent) 18%, transparent)' : 'transparent',
+                    color: on ? 'var(--fg)' : 'var(--fg-muted)',
+                    fontSize: 12,
+                    cursor: 'pointer'
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </span>
+        </Row>
         {toggle('followNewDetections', 'Follow new detections', 'Scrolls the detection list to each new result.')}
         {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
         {toggle(

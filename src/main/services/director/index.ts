@@ -33,7 +33,7 @@ import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { SegmentTracker, cueKinds } from './segments'
 import { SongIndex, shouldFollow, type SongPosition } from './songs'
-import { POINTS_SCHEMA, POINTS_SYSTEM, prayerPoints, readPoints, samePoint } from './prayer'
+import { prayerPoints } from './prayer'
 
 /**
  * How long a prayer point stays up before the screen goes back to the theme.
@@ -55,8 +55,6 @@ const holdMs = (): number | undefined => {
   const seconds = ctxRef?.settings().display.autoClearSeconds
   return seconds && seconds > 0 ? seconds * 1000 : undefined
 }
-
-const POINT_MS = 22_000
 
 /** How long to keep showing a song slide after the singing stops. */
 const SONG_IDLE_MS = 45_000
@@ -102,8 +100,10 @@ let position: SongPosition | null = null
  * the app believed it had heard singing before anybody had sung.
  */
 let lastSongAt = -Infinity
-let recentPoints: Array<{ text: string; at: number }> = []
-let pointClearAt = 0
+
+/** How often the printed times are read while the service runs. */
+const TICK_MS = 5000
+let ticker: ReturnType<typeof setInterval> | null = null
 /** A request to phrase a point is in flight. */
 let phrasing = false
 /** When the room last sounded sung, and whether the gate reports at all. */
@@ -275,23 +275,12 @@ const showSlide = (itemId: Id, slideIndex: number): void => {
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
-  ctx().services.program?.show({ type: 'slide', itemId, slideIndex, slide }, holdMs())
+  ctx().services.program?.show(
+    { type: 'slide', itemId, slideIndex, slide },
+    { holdMs: holdMs(), rank: 'slide' }
+  )
   position = { itemId, slideIndex }
   lastSongAt = now()
-  pointClearAt = 0
-  publish()
-}
-
-/** Puts a prayer point on the screens as a note. */
-const showPoint = (text: string): void => {
-  ctx().services.program?.show(
-    {
-      type: 'note',
-      note: { id: makeId(), text, type: 'point', at: now(), starred: false, shared: true }
-    },
-    holdMs()
-  )
-  pointClearAt = now() + POINT_MS
   publish()
 }
 
@@ -323,104 +312,21 @@ const enterSegment = (index: number, elapsedSeconds = 0): void => {
   const session = sessions[index]
   if (!session) return
   trace('enter', { index, name: session.name, kind: session.kind, weights: tracker.weights(now()) })
+  /*
+   * Before the timer, because starting a session fires the item's slide
+   * trigger, and a verse still held from the sermon would otherwise outrank
+   * the choir's first slide and keep it off the screens.
+   */
+  ctx().services.program?.releaseHold()
   ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
   position = null
-  recentPoints = []
-  pointClearAt = 0
 
   // Nothing carries over between segments; the previous one's last slide is
   // not what the congregation should be looking at during this one.
   const kind = session.kind ?? 'other'
   if (kind !== 'praise' && kind !== 'thanksgiving') ctx().services.program?.clearSlide()
   publish()
-}
-
-/** Takes a point, wherever it came from, and puts it up if it is new. */
-const offerPoint = (text: string, at: number): boolean => {
-  if (recentPoints.some((seen) => samePoint(seen.text, text))) return false
-  recentPoints = [...recentPoints.filter((p) => at - p.at < 5 * 60_000), { text, at }]
-  showPoint(text)
-  return true
-}
-
-/**
- * Turns what the leader prayed into the point the congregation reads.
- *
- * Runs alongside rather than in the way: the heard sentence is not put up
- * first and then replaced, because a screen that rewrites itself a second
- * later is worse than one that waits. Only when there is no model to ask does
- * the leader's own sentence go up, which is a quotation rather than a point
- * and is the best that can be done offline.
- */
-const phrasePoints = async (heardText: string, fallback: string[], at: number): Promise<void> => {
-  const ai = ctxRef?.services.ai
-  /*
-   * The same switch that decides how a sermon's points are made.
-   *
-   * Settings › Bible & AI already asks online or offline once, for turning
-   * heard speech into something worth showing, and a prayer point is that same
-   * job on a different part of the service. A second toggle would let a church
-   * end up online for one and offline for the other, which is not a
-   * distinction anybody wants to make.
-   */
-  const online = ctxRef?.settings().bible.paraphrase.mode === 'online'
-  if (!online || !ai?.configured()) {
-    /*
-     * The first petition that has not been up yet, not the first petition.
-     *
-     * A transcript line grows: the paragraph the recogniser is building holds
-     * everything said since it started, so the earliest petition in it is the
-     * one already on the screen and every later one is what has just been
-     * prayed. Taking `fallback[0]` meant the screen showed the leader's opening
-     * sentence for the whole prayer session and nothing after it.
-     */
-    for (const point of fallback) if (offerPoint(point, at)) break
-    return
-  }
-  // One request at a time: the leader keeps talking, and three overlapping
-  // answers would fight over the screen.
-  if (phrasing) return
-  phrasing = true
-
-  try {
-    const already = recentPoints.length
-      ? `\n\nAlready on the screen (do not repeat these):\n- ${recentPoints.slice(-6).map((p) => p.text).join('\n- ')}`
-      : ''
-    const defaults = ai.defaults()
-    const res = await ai.complete({
-      provider: defaults.provider,
-      model: defaults.model,
-      temperature: 0.2,
-      maxTokens: 220,
-      json: POINTS_SCHEMA,
-      messages: [
-        { role: 'system', content: POINTS_SYSTEM + already },
-        { role: 'user', content: heardText }
-      ]
-    })
-
-    let parsed: unknown = null
-    try {
-      parsed = JSON.parse(res.text.replace(/^\s*```(?:json)?/i, '').replace(/```\s*$/, '').trim())
-    } catch {
-      parsed = null
-    }
-    const points = readPoints(parsed)
-    // Still praying? The segment may have moved on while the model was thinking.
-    if (tracker.state.kind !== 'prayer' || !enabled) return
-    for (const point of points) if (offerPoint(point, now())) break
-  } catch {
-    /*
-     * The provider is unreachable, out of quota, or slow.
-     *
-     * Nothing is shown and nothing is said about it. A prayer session is the
-     * wrong moment to learn that a key expired, and the leader's own sentence
-     * is not worth putting up when the reason it would be there is a failure.
-     */
-  } finally {
-    phrasing = false
-  }
 }
 
 /* -------------------------------------------------------------- hearing */
@@ -526,18 +432,6 @@ const onLine = (line: TranscriptLine): void => {
       showSlide(match.itemId, match.slideIndex)
       break
     }
-    case 'prayer': {
-      /*
-       * The patterns decide whether to ask; the model decides what to say.
-       *
-       * Calling on every line would spend a request on "amen" and on the
-       * leader telling the room to stand. Calling only when a petition was
-       * actually heard keeps the requests to the moments that have a point in
-       * them.
-       */
-      if (petitions.length) void phrasePoints(fresh, petitions, at)
-      break
-    }
     default:
       break
   }
@@ -552,11 +446,6 @@ const onLine = (line: TranscriptLine): void => {
   if (position && at - lastSongAt > SONG_IDLE_MS) {
     ctx().services.program?.clearSlide()
     position = null
-    publish()
-  }
-  if (pointClearAt && at > pointClearAt) {
-    ctx().services.program?.clearSlide()
-    pointClearAt = 0
     publish()
   }
 }
@@ -645,11 +534,12 @@ const start = async (): Promise<void> => {
     throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
   }
   enabled = true
+  if (ticker) clearInterval(ticker)
+  ticker = null
   startedWallAt = Date.now()
   tracker.watch(TRACE ? (mark) => trace('observe', mark) : null)
   tracker.reset()
   position = null
-  recentPoints = []
   singingAt = -Infinity
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
@@ -671,15 +561,29 @@ const start = async (): Promise<void> => {
    */
   const move = tracker.advance(now(), new Date())
   if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start))
+
+  /*
+   * A clock the service is run by has to be read even when nobody is talking.
+   *
+   * Segment changes used to happen only on a heard line, which was fine while
+   * the room decided them. Now the sheet does, and a sheet does not wait for
+   * somebody to say something: through a quiet minute, an instrumental, or a
+   * spell where transcription has stalled, the printed time still arrives.
+   */
+  ticker = setInterval(() => {
+    if (!enabled) return
+    const tick = tracker.advance(now(), new Date())
+    if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start))
+  }, TICK_MS)
   publish()
 }
 
 const stop = (): void => {
   if (!enabled) return
+  if (ticker) clearInterval(ticker)
+  ticker = null
   enabled = false
   position = null
-  recentPoints = []
-  pointClearAt = 0
   publish()
 }
 
@@ -735,6 +639,8 @@ const mod: ServiceModule = {
   dispose() {
     unsubscribe?.()
     unsubscribe = null
+    if (ticker) clearInterval(ticker)
+    ticker = null
     enabled = false
     ctxRef = null
   }
