@@ -64,7 +64,13 @@ const ScreensTab: React.FC = () => {
   const seconds = settings.display.autoClearSeconds
   return (
     <Stack>
-      <OutputsCard />
+      {/*
+        Above the screens, not below them.
+        Every output on this page carries four or five rows of its own, so with
+        the four screens a church actually runs, anything after the list is a
+        long scroll past things that look like the end of the page — which is
+        where this was, and it may as well not have existed.
+      */}
       <Card title="Automatic slides">
         <NumberRow
           label="Clear after"
@@ -80,6 +86,7 @@ const ScreensTab: React.FC = () => {
           onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
         />
       </Card>
+      <OutputsCard />
     </Stack>
   )
 }
