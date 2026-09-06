@@ -448,7 +448,8 @@ const onLine = (line: TranscriptLine): void => {
   const saidSomethingElse =
     petitions.length > 0 || cues.some((c) => c.kind !== 'praise' && c.kind !== 'thanksgiving')
   if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId)) {
-    tracker.observe(tracker.singingKind(), 0.6, at)
+    const kind = tracker.singingKind()
+    if (kind) tracker.observe(kind, 0.6, at)
   }
 
   const move = tracker.advance(at, new Date())

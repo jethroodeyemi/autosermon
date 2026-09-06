@@ -91,6 +91,15 @@ const SINGING_ENTERS_MS = 75_000
 /** A pause longer than this ends a stretch of singing rather than interrupting it. */
 const SINGING_GAP_MS = 40_000
 
+/**
+ * How long a singing item may go unsung before the service has moved on.
+ *
+ * The other half of the rule below, and the half that was missing: a service
+ * that could be moved into a singing item by singing but never out of it by
+ * silence spent fifty-five minutes of a sermon believing the choir was up.
+ */
+const SINGING_ENDS_MS = 150_000
+
 /** A piece of evidence that the service is in some part of itself. */
 interface Mark {
   kind: SegmentKind
@@ -215,14 +224,25 @@ export class SegmentTracker {
    * argued for praise — an item three quarters of an hour in the past — so the
    * thanksgiving was never reached.
    */
-  singingKind(): SegmentKind {
+  singingKind(): SegmentKind | null {
     const here = this.kindAt(this.index)
     if (here === 'praise' || here === 'thanksgiving') return here
-    for (let i = Math.max(0, this.index + 1); i < this.sessions.length; i += 1) {
+    /*
+     * Only a singing item the service could plausibly be reaching.
+     *
+     * A song during the announcements is singing, and the next singing item on
+     * the sheet may be the thanksgiving three items and forty minutes away —
+     * so taking it as evidence for that let a welcome song at fifteen minutes
+     * argue the service had reached its thanksgiving celebration. Singing says
+     * what kind of thing is happening; it cannot say the service has jumped
+     * half an hour ahead. Beyond reach it is still singing, and still stops
+     * the app doing anything else, but it votes for nothing.
+     */
+    for (let i = this.index + 1; i <= this.index + 2 && i < this.sessions.length; i += 1) {
       const kind = this.kindAt(i)
       if (kind === 'praise' || kind === 'thanksgiving') return kind
     }
-    return 'praise'
+    return null
   }
 
   /**
@@ -302,7 +322,8 @@ export class SegmentTracker {
   observeSinging(now: number): void {
     if (!this.singingSince || now - this.lastSinging > SINGING_GAP_MS) this.singingSince = now
     this.lastSinging = now
-    this.observe(this.singingKind(), 0.7, now)
+    const kind = this.singingKind()
+    if (kind) this.observe(kind, 0.7, now)
   }
 
   private singingSince = 0
@@ -389,15 +410,39 @@ export class SegmentTracker {
      * either singing or it is not, and when it is, the item it is in is the
      * singing one.
      */
-    if (this.singingSince && now - this.lastSinging < SINGING_GAP_MS) {
-      const sustained = now - this.singingSince >= SINGING_ENTERS_MS
-      const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
-      if (sustained && !hereSings) {
-        for (let i = this.index + 1; i < this.sessions.length; i += 1) {
-          const kind = this.kindAt(i)
-          if (kind === 'praise' || kind === 'thanksgiving') return this.moveTo(i, now, 'cue')
-        }
+    const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
+    const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
+
+    if (singingNow && !hereSings && now - this.singingSince >= SINGING_ENTERS_MS) {
+      /*
+       * Into the singing item the service has reached, not the next one there
+       * is.
+       *
+       * A choir ministration during the family specials is singing, and taking
+       * it as the thanksgiving skipped the entire sermon — thirty-four minutes
+       * into a service, with three items and forty minutes of the plan
+       * unaccounted for. Singing says which *kind* of thing is happening; it
+       * cannot say the service has jumped half an hour ahead. So it may only
+       * step into the singing item that comes next, and only once the service
+       * has reached the item before it.
+       */
+      for (let i = this.index + 1; i < this.sessions.length; i += 1) {
+        const kind = this.kindAt(i)
+        if (kind !== 'praise' && kind !== 'thanksgiving') continue
+        if (i <= this.index + 2) return this.moveTo(i, now, 'cue')
+        break
       }
+    }
+
+    /*
+     * And out of it when the singing stops.
+     *
+     * A singing item is over when the room stops singing, which is a fact
+     * about the room and needs no phrase to confirm it.
+     */
+    if (hereSings && this.lastSinging > 0 && now - this.lastSinging >= SINGING_ENDS_MS) {
+      const after = this.nextIndex()
+      if (after !== -1 && now - this.since >= MIN_SEGMENT_MS) return this.moveTo(after, now, 'end')
     }
 
     const here = this.support(this.kindAt(this.index), now).weight

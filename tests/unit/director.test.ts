@@ -364,3 +364,48 @@ describe('evidence that has to last', () => {
     expect(tracker.state.kind).toBe('word')
   })
 })
+
+/*
+ * Singing says what kind of thing is happening, not that the service has
+ * jumped ahead.
+ *
+ * Both faults here were measured on a recorded service. A song during the
+ * announcements argued that the thanksgiving — three items and forty minutes
+ * away — had arrived. And a choir ministration during the family specials
+ * moved the service past the entire sermon, after which nothing moved it back.
+ */
+describe('singing, and how far it can carry the service', () => {
+  it('does not let a song during the announcements reach the thanksgiving', () => {
+    const all = sessions()
+    const tracker = new SegmentTracker(all)
+    const clock = 1_000_000
+    // Welcoming, Announcement & Offerings — three items before the thanksgiving.
+    tracker.moveTo(3, clock, 'cue')
+
+    expect(tracker.singingKind(), 'a welcome song voted for the thanksgiving').toBeNull()
+  })
+
+  it('lets singing reach the thanksgiving once the sermon has been reached', () => {
+    const all = sessions()
+    const tracker = new SegmentTracker(all)
+    const clock = 1_000_000
+    tracker.moveTo(5, clock, 'cue') // The WORD
+
+    expect(tracker.singingKind()).toBe('thanksgiving')
+  })
+
+  it('leaves a singing item when the room stops singing', () => {
+    const all = sessions()
+    const tracker = new SegmentTracker(all)
+    let clock = 1_000_000
+    tracker.moveTo(1, clock, 'start') // Praise & Worship
+
+    tracker.observeSinging((clock += 1000))
+    tracker.observeSinging((clock += 30_000))
+    // And then the singing stops, which is a fact about the room and needs no
+    // phrase to confirm it.
+    const move = tracker.advance((clock += 200_000), at('08:25'))
+    expect(move?.reason, 'it stayed in praise through the silence').toBe('end')
+    expect(tracker.state.kind).not.toBe('praise')
+  })
+})

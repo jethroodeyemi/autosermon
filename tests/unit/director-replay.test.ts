@@ -89,11 +89,17 @@ const sessions = (): Session[] =>
 const replay = (
   rows: Row[],
   tuning: TrackerTuning = DEFAULT_TUNING
-): { correct: number; total: number; timeline: Array<[number, SegmentKind]> } => {
+): {
+  correct: number
+  total: number
+  timeline: Array<[number, SegmentKind]>
+  moves: Array<{ at: number; to: string; kind?: SegmentKind; reason: string }>
+} => {
   const all = sessions()
   const tracker = new SegmentTracker(all, tuning)
   const voted = new Map<string, string>()
   const timeline: Array<[number, SegmentKind]> = []
+  const moves: Array<{ at: number; to: string; kind?: SegmentKind; reason: string }> = []
 
   let lastSungVote = 0
   /**
@@ -144,7 +150,8 @@ const replay = (
       if (prayerPoints(fresh).length) tracker.observe('prayer', 0.5, at)
     } else continue
 
-    tracker.advance(at, new Date(2026, 7, 2, 23, 0, 0))
+    const move = tracker.advance(at, new Date(2026, 7, 2, 23, 0, 0))
+    if (move) moves.push({ at: audioOf(row.t), to: all[move.to].name, kind: all[move.to].kind, reason: move.reason })
     timeline.push([audioOf(row.t), tracker.state.kind])
   }
 
@@ -159,7 +166,7 @@ const replay = (
     total += 1
     if (believed === truthAt(audio)) correct += 1
   }
-  return { correct, total, timeline }
+  return { correct, total, timeline, moves }
 }
 
 describe('the tracker against a recorded service', () => {
@@ -195,7 +202,11 @@ describe('the tracker against a recorded service', () => {
       rows.sort((a, b) => a.t - b.t)
     }
 
-    const { correct, total, timeline } = replay(rows)
+    const { correct, total, timeline, moves } = replay(rows)
+    console.log('')
+    for (const m of moves) {
+      console.log(`   ${String(Math.floor(m.at / 60)).padStart(3)}:${String(Math.round(m.at) % 60).padStart(2, '0')}  ${m.reason.padEnd(6)} -> ${m.to.slice(0, 34)}`)
+    }
 
     /*
      * What other numbers would have done with the same morning.
