@@ -7,6 +7,7 @@
 import type {
   Background,
   DisplayLayout,
+  Rect,
   Schedule,
   Session,
   Settings,
@@ -149,12 +150,108 @@ export const builtInThemes = (): Theme[] => {
     createdAt: now,
     updatedAt: now
   })
+  const screen = (
+    name: string,
+    bg: Background,
+    rect: Rect,
+    sample: string,
+    style: Partial<TextStyle> = {}
+  ): Theme => ({ ...mk(name, bg, sample, style), textRect: rect })
+
   return [
     mk('Gradient Colors', gradientBg(PRESET_BACKGROUNDS[1]), 'This is a line of text'),
     mk('Colors', solidBg('#f59e0b'), 'Jesus Is Risen', { color: '#1a1a1a' }),
     mk('Starter pack', solidBg('#111111'), 'This is line one'),
     mk('Midnight', gradientBg(PRESET_BACKGROUNDS[0]), 'Peace be with you'),
-    mk('Forest', gradientBg(PRESET_BACKGROUNDS[2]), 'Be still and know')
+    mk('Forest', gradientBg(PRESET_BACKGROUNDS[2]), 'Be still and know'),
+
+    /*
+     * The four screens a church actually has.
+     *
+     * One moment of the service reaches all four and belongs in a different
+     * place on each, which is why these differ mostly in where the words go.
+     */
+
+    /*
+     * Stage: read by whoever is leading, from the platform, at an angle.
+     * Full frame and the largest type of the four, because it is the screen
+     * furthest from the person who most needs to read it.
+     */
+    screen(
+      'Stage',
+      solidBg('#000000'),
+      { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
+      'Sing hallelujah oh my soul will sing',
+      { fontWeight: 700, lineHeight: 1.15 }
+    ),
+
+    /*
+     * Back screen: the same look, facing the other way.
+     *
+     * Its own theme rather than a shared one, because these are two screens in
+     * two places and a church will eventually want the back one dimmer or
+     * larger. Until it does, they match.
+     */
+    screen(
+      'Back screen',
+      solidBg('#000000'),
+      { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
+      'Sing hallelujah oh my soul will sing',
+      { fontWeight: 700, lineHeight: 1.15 }
+    ),
+
+    /*
+     * Livestream: a green field with a lower third on it.
+     *
+     * The background is the broadcast chroma green rather than pure #00FF00,
+     * which cameras oversaturate and keyers then tear holes in. Nothing but
+     * the lower third may be drawn, because everything else on this screen is
+     * about to be replaced by the camera feed — and the bar behind the words
+     * is the text box's own background rather than a layer, since a theme's
+     * layers are stamped above the slide and a bar there would cover the words
+     * it exists to sit behind.
+     */
+    screen(
+      'Livestream',
+      solidBg('#00b140'),
+      { x: 120, y: 726, w: CANVAS.width - 240, h: 250 },
+      'Sing hallelujah oh my soul will sing',
+      {
+        align: 'left',
+        verticalAlign: 'middle',
+        fontSize: 60,
+        autofit: 'shrink',
+        padding: 36,
+        boxBackground: 'rgba(8,12,20,.82)',
+        /*
+         * The bar is translucent; the words are not.
+         *
+         * Box opacity fades the whole box, glyphs included, so at 72% the
+         * green field shows straight through the lyrics and the lower third
+         * comes out mint. The transparency belongs in the bar's own colour,
+         * where it softens the background without touching what is written on
+         * it — which on a keyed stream is the only part that survives.
+         */
+        boxOpacity: 100,
+        shadow: { x: 0, y: 2, blur: 18, color: 'rgba(0,0,0,.9)' }
+      }
+    ),
+
+    /*
+     * Audience: the upper half.
+     *
+     * A congregation stands, and the bottom of a screen at the front of a room
+     * is behind the heads in front of you. Keeping the words above the
+     * midline is the difference between a screen everybody can read and one
+     * only the front row can.
+     */
+    screen(
+      'Audience',
+      gradientBg(PRESET_BACKGROUNDS[0]),
+      { x: 100, y: 70, w: CANVAS.width - 200, h: Math.round(CANVAS.height / 2) - 90 },
+      'Sing hallelujah oh my soul will sing',
+      { fontWeight: 700, verticalAlign: 'middle' }
+    )
   ]
 }
 
@@ -240,7 +337,112 @@ export const defaultLayouts = (): DisplayLayout[] => {
       verseNumberStyle: 'hidden',
       fadeOnChange: true,
       showNoteType: false
+    },
+
+    /*
+     * One layout per screen per content family.
+     *
+     * Scripture and notes do not go through a theme — they are laid out by
+     * regions rather than drawn as a slide — so each of the four screens needs
+     * its own pair, placed to match the theme of the same name. Without them
+     * a verse would land in the middle of the livestream's green field and be
+     * keyed away with it.
+     */
+    ...screenLayouts()
+  ]
+}
+
+/** The scripture and notes layouts belonging to the four built-in screens. */
+const screenLayouts = (): DisplayLayout[] => {
+  const body = (over: Partial<TextStyle> = {}): TextStyle =>
+    defaultTextStyle({ fontSize: null, autofit: 'shrink', ...over })
+  const ref = (over: Partial<TextStyle> = {}): TextStyle =>
+    defaultTextStyle({ color: '#f0a24b', fontSize: null, autofit: 'shrink', ...over })
+
+  const pair = (
+    key: string,
+    name: string,
+    background: Background,
+    scripture: Rect,
+    reference: Rect,
+    note: Rect,
+    style: Partial<TextStyle> = {}
+  ): DisplayLayout[] => [
+    {
+      id: `layout-${key}-scripture`,
+      name: `${name} scripture`,
+      target: 'scripture',
+      preset: 'custom',
+      background,
+      regions: [
+        { kind: 'scripture', rect: scripture, style: body(style), visible: true },
+        { kind: 'reference', rect: reference, style: ref(style), visible: true }
+      ],
+      showTranslationName: true,
+      showVerseNumber: true,
+      verseNumberStyle: 'superscript',
+      fadeOnChange: true,
+      showNoteType: false
+    },
+    {
+      id: `layout-${key}-notes`,
+      name: `${name} notes`,
+      target: 'notes',
+      preset: 'custom',
+      background,
+      regions: [{ kind: 'note', rect: note, style: body(style), visible: true }],
+      showTranslationName: false,
+      showVerseNumber: false,
+      verseNumberStyle: 'hidden',
+      fadeOnChange: true,
+      showNoteType: false
     }
+  ]
+
+  return [
+    // Stage and back screen: the whole frame, as their themes do.
+    ...pair(
+      'stage',
+      'Stage',
+      solidBg('#000000'),
+      { x: 6, y: 16, w: 88, h: 56 },
+      { x: 6, y: 76, w: 88, h: 10 },
+      { x: 6, y: 30, w: 88, h: 40 }
+    ),
+    ...pair(
+      'back',
+      'Back screen',
+      solidBg('#000000'),
+      { x: 6, y: 16, w: 88, h: 56 },
+      { x: 6, y: 76, w: 88, h: 10 },
+      { x: 6, y: 30, w: 88, h: 40 }
+    ),
+    /*
+     * Livestream: the lower third, and nothing above it.
+     *
+     * The background stays the same chroma green the theme uses. A verse
+     * painted over the whole frame would key out along with it, so the words
+     * sit in a bar of their own and the rest of the picture is left for the
+     * camera.
+     */
+    ...pair(
+      'livestream',
+      'Livestream',
+      solidBg('#00b140'),
+      { x: 6, y: 67, w: 88, h: 20 },
+      { x: 6, y: 87, w: 88, h: 7 },
+      { x: 6, y: 72, w: 88, h: 16 },
+      { align: 'left', padding: 24, boxBackground: 'rgba(8,12,20,.82)' }
+    ),
+    // Audience: above the midline, where the back of the room can see it.
+    ...pair(
+      'audience',
+      'Audience',
+      gradientBg(PRESET_BACKGROUNDS[4]),
+      { x: 6, y: 8, w: 88, h: 30 },
+      { x: 6, y: 39, w: 88, h: 8 },
+      { x: 6, y: 10, w: 88, h: 30 }
+    )
   ]
 }
 

@@ -770,6 +770,52 @@ const mod: ServiceModule = {
       }
     )
 
+    /**
+     * The four screens most churches run, set up in one go.
+     *
+     * Stage, back screen, livestream and audience is the standard rig, and
+     * wiring it by hand is four outputs, four themes and eight layouts chosen
+     * from menus — an hour of clicking to arrive at the arrangement everybody
+     * arrives at. Each is created as a placeholder window rather than pinned to
+     * a monitor, because the machine that sets this up is usually not the
+     * machine with four screens plugged into it; the operator drags each one
+     * onto its display when the rig is there.
+     *
+     * Existing screens are matched by name and updated rather than duplicated,
+     * so running this twice is not eight screens.
+     */
+    context.handle('program:setupScreens', async () => {
+      const wanted: Array<{ name: string; theme: string; layout: string; timer: boolean }> = [
+        // The timer belongs where somebody is being timed and where the room
+        // behind them can see it. It has no business on the livestream or in
+        // front of the congregation.
+        { name: 'Stage', theme: 'theme-stage', layout: 'stage', timer: true },
+        { name: 'Back screen', theme: 'theme-back-screen', layout: 'back', timer: true },
+        { name: 'Livestream', theme: 'theme-livestream', layout: 'livestream', timer: false },
+        { name: 'Audience', theme: 'theme-audience', layout: 'audience', timer: false }
+      ]
+
+      const outputs = ensureOutputs()
+      const made: Output[] = []
+      for (const spec of wanted) {
+        const existing = outputs.find((o) => o.name.toLowerCase() === spec.name.toLowerCase())
+        const output: Output = existing ?? newOutput(spec.name, null, true)
+        output.windowed = true
+        output.enabled = true
+        output.themeId = spec.theme
+        output.scriptureLayoutId = `layout-${spec.layout}-scripture`
+        output.notesLayoutId = `layout-${spec.layout}-notes`
+        output.showTimer = spec.timer
+        if (!existing) made.push(output)
+      }
+
+      state.outputs = [...outputs.filter((o) => !made.includes(o)), ...made]
+      if (state.live) syncOutputs()
+      persistOutputs()
+      publish()
+      return state.outputs.map((o) => ({ ...o }))
+    })
+
     context.handle('program:removeOutput', async (id: string) => {
       const outputs = ensureOutputs()
       // Existence first: an id that is not here at all deserves the accurate

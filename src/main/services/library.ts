@@ -744,6 +744,26 @@ class LibraryStore {
       this.layouts = defaultLayouts()
       this.markDirty('layouts')
     }
+
+    /*
+     * Built-ins that did not exist when this library was first written.
+     *
+     * Seeding only covers an empty collection, so a church that has been using
+     * the app since before a shipped theme existed would never see it — the
+     * four screen themes and their layouts would be missing on every install
+     * but a brand-new one. Adding by id is idempotent and leaves anything the
+     * operator has edited exactly as they left it.
+     */
+    for (const theme of builtInThemes()) {
+      if (this.themes.some((existing) => existing.id === theme.id)) continue
+      this.themes.push(theme)
+      this.markDirty('themes')
+    }
+    for (const layout of defaultLayouts()) {
+      if (this.layouts.some((existing) => existing.id === layout.id)) continue
+      this.layouts.push(layout)
+      this.markDirty('layouts')
+    }
     if (schedules.missing && this.schedules.length === 0) {
       this.schedules = [sampleSchedule()]
       this.markDirty('schedules')

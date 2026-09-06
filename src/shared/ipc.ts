@@ -387,6 +387,8 @@ export interface ApiSchema {
     id: string,
     patch: Partial<import('./types').Output>
   ) => Promise<import('./types').Output>
+  /** Creates or repairs the stage / back / livestream / audience rig in one go. */
+  'program:setupScreens': () => Promise<import('./types').Output[]>
   'program:displays': () => Promise<DisplayInfo[]>
   'program:state': () => Promise<import('./types').ProgramState>
   'program:snapshot': () => Promise<string>
@@ -548,7 +550,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:localEngine', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
-  'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput',
+  'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
   'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',

@@ -229,6 +229,17 @@ export interface Theme {
   background: Background
   /** Applied to the primary text box of any slide the theme is applied to. */
   textStyle: TextStyle
+  /**
+   * Where the text sits, in canvas units, or null to leave it where authored.
+   *
+   * The same slide belongs in a different part of every screen it reaches. A
+   * livestream keys out its background and needs the words in a lower third; an
+   * audience screen with people standing in front of it needs them in the upper
+   * half; a stage screen wants the whole frame. That is one slide shown three
+   * ways, not three slides, so placement belongs to the screen's theme
+   * alongside everything else about how it looks.
+   */
+  textRect?: Rect | null
   /** Optional extra layers stamped onto each slide (logos, lower thirds). */
   layers: Layer[]
   sampleText: string
@@ -461,6 +472,15 @@ export interface TimerState {
   targetTime: string
   hidden: boolean
   currentSessionId: Id | null
+  /**
+   * The name of the item being timed.
+   *
+   * Carried with the state rather than looked up from the schedule, because
+   * the screens that most need it — the projection windows — do not hold the
+   * schedule, and a countdown with nothing above it makes the platform work
+   * out for itself what is running out.
+   */
+  currentSessionName: string | null
   autoPlay: boolean
   allowOverrun: boolean
   useDurations: boolean

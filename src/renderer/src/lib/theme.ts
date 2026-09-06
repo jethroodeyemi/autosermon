@@ -15,9 +15,29 @@ import type { Layer, Slide, Theme } from '@shared/types'
 export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined): Slide {
   if (!theme) return slide
   const layers: Layer[] = [
-    ...slide.layers.map((l) => (l.kind === 'text' ? { ...l, style: { ...theme.textStyle } } : l)),
+    ...slide.layers.map((l) =>
+      l.kind === 'text'
+        ? {
+            ...l,
+            style: { ...theme.textStyle },
+            /*
+             * Only the first text box moves.
+             *
+             * A theme that says "lower third" means the words of the slide, not
+             * every text layer on it — a slide carrying its own caption or a
+             * reference in the corner would have them all stacked in the same
+             * band, on top of each other.
+             */
+            rect: theme.textRect && l.id === primaryTextId(slide) ? { ...theme.textRect } : l.rect
+          }
+        : l
+    ),
     // Logos and lower thirds the theme carries sit above the slide's own.
     ...theme.layers
   ]
   return { ...slide, background: { ...theme.background }, layers }
 }
+
+/** The slide's main body of text: the first text layer, as the editor treats it. */
+const primaryTextId = (slide: Slide): string | null =>
+  slide.layers.find((l) => l.kind === 'text')?.id ?? null

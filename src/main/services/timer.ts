@@ -119,6 +119,7 @@ const snapshotState = (): TimerState => ({
   targetTime: config.targetTime,
   hidden: config.hidden,
   currentSessionId: config.currentSessionId,
+  currentSessionName: schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
   autoPlay: config.autoPlay,
   allowOverrun: config.allowOverrun,
   useDurations: config.useDurations,

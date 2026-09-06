@@ -181,6 +181,7 @@ const Projection: React.FC = () => {
         layouts={layouts}
         timerSeconds={timer?.remaining ?? 0}
         timerActive={timer?.running ?? false}
+        timerLabel={timer?.currentSessionName ?? undefined}
         resolveAsset={resolveAsset}
       />
       {exitButton}

@@ -329,6 +329,7 @@ const emptyTimer: TimerState = {
   targetTime: '11:00',
   hidden: false,
   currentSessionId: null,
+  currentSessionName: null,
   autoPlay: false,
   allowOverrun: false,
   useDurations: false,

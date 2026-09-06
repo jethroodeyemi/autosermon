@@ -411,18 +411,50 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
       */}
       {(output ? output.showTimer : state.showTimer) && !state.blackout && !output?.blackout && (
         <div
-          className="mono"
           style={{
             position: 'absolute',
             right: '4%',
             bottom: '4%',
-            fontSize: Math.round(height * 0.14),
-            color: timerSeconds < 0 ? '#e5484d' : '#fff',
-            fontVariantNumeric: 'tabular-nums',
+            display: 'grid',
+            justifyItems: 'end',
+            gap: Math.round(height * 0.008),
             textShadow: '0 2px 24px rgba(0,0,0,.8)'
           }}
         >
-          {timerDisplay(timerSeconds)}
+          {/*
+            What is being timed, above the time left.
+            A countdown alone tells the platform how long is left of something
+            it has to work out for itself. The app is running the order of
+            service, so it already knows — and on a stage screen the name of
+            the item is the more useful half of the two.
+          */}
+          {timerLabel && (
+            <div
+              style={{
+                fontSize: Math.round(height * 0.04),
+                fontWeight: 600,
+                color: 'rgba(255,255,255,.72)',
+                letterSpacing: '.02em',
+                maxWidth: width * 0.6,
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap'
+              }}
+            >
+              {timerLabel}
+            </div>
+          )}
+          <div
+            className="mono"
+            style={{
+              fontSize: Math.round(height * 0.14),
+              lineHeight: 1,
+              color: timerSeconds < 0 ? '#e5484d' : '#fff',
+              fontVariantNumeric: 'tabular-nums'
+            }}
+          >
+            {timerDisplay(timerSeconds)}
+          </div>
         </div>
       )}
     </div>

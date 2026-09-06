@@ -113,12 +113,27 @@ export const fitFontSize = (
     inner.style.fontSize = `${px}px`
     // Reading geometry forces the reflow this measurement depends on.
     const box = contentBox(outer)
+    /*
+     * The sides come from the inner element, not from the padding arithmetic.
+     *
+     * `inner` is width:100% of the outer's content box, so its own rect *is*
+     * the horizontal room — measured by the same layout pass that placed the
+     * glyphs, rather than reconstructed by subtracting a computed padding from
+     * a border box. The two disagree in the last fraction of a pixel, and for
+     * centred text that never mattered because the ink sits nowhere near the
+     * edge. Flush text sits exactly on it: with `align: left` every candidate
+     * size failed by ~0.005px, the search walked all the way down, and a lower
+     * third rendered its lyrics at one pixel. Overflow is still caught — text
+     * too wide to wrap paints outside this rect, which is the case that
+     * matters.
+     */
+    const sides = inner.getBoundingClientRect()
     const ink = inkBounds(inner)
     return (
       ink.top >= box.top - FIT_EPSILON &&
       ink.bottom <= box.bottom + FIT_EPSILON &&
-      ink.left >= box.left - FIT_EPSILON &&
-      ink.right <= box.right + FIT_EPSILON
+      ink.left >= sides.left - FIT_EPSILON &&
+      ink.right <= sides.right + FIT_EPSILON
     )
   }
 
