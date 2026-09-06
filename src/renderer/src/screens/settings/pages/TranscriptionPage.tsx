@@ -11,7 +11,7 @@ import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
 import type { LocalEngineInfo } from '@shared/ipc'
 import { useStore } from '@/store'
 import { effectivePlan } from '@shared/entitlements'
-import { Badge, Button, Card, Empty, Row, Spinner, useToast } from '@/components/ui'
+import { Badge, Button, Card, Empty, Row, Spinner, useToast, Textarea } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import {
   ActionRow,
@@ -77,6 +77,8 @@ interface LocalModel {
   name: string
   size: number
   installed: boolean
+  /** The one this computer can hold and keep up with, as main measured it. */
+  recommended: boolean
 }
 
 export const TranscriptionPage: React.FC = () => {
@@ -261,7 +263,10 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
           return
         }
         if (!quiet && typeof res.ratio === 'number') {
-          push('info', `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for three seconds of audio.`)
+          push(
+            'info',
+            `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for ${res.seconds ?? 3} seconds of audio.`
+          )
         }
       } catch (err) {
         if (!quiet) push('error', `Could not time that model. ${err instanceof Error ? err.message : ''}`.trim())
@@ -467,6 +472,24 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   return (
     <>
       {engineRow}
+      <Row
+        label="Words to expect"
+        desc="Names, places and the words a general English model spells wrong here. The songs on the running order and the ministers on the order of service are added by themselves."
+      >
+        <Textarea
+          rows={3}
+          style={{ width: 280, resize: 'vertical' }}
+          placeholder={'Jehovah Jireh\nPastor Wumi Oyetuga\nIkorodu'}
+          defaultValue={settings?.transcription.vocabulary ?? ''}
+          aria-label="Words the transcriber should expect"
+          onBlur={(e) => {
+            const vocabulary = e.currentTarget.value
+            if (vocabulary !== (settings?.transcription.vocabulary ?? '')) {
+              void patchSettings({ transcription: { vocabulary } })
+            }
+          }}
+        />
+      </Row>
       {models.map((m) => (
         <div key={m.id} className={c.listRow}>
           <span className={c.listMain}>
@@ -474,6 +497,14 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
               {m.name}
               {m.id === current && m.installed && engine?.path ? (
                 <Badge title="Used for local transcription">In use</Badge>
+              ) : null}
+              {m.recommended ? (
+                <Badge
+                  color="var(--accent)"
+                  title="Judged from this computer's memory and cores: it holds this model and keeps up with speech"
+                >
+                  Recommended here
+                </Badge>
               ) : null}
             </span>
             <span className={c.listSub}>

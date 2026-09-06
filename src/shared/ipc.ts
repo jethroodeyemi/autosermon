@@ -341,7 +341,7 @@ export interface ApiSchema {
   'transcribe:exportSession': (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   'transcribe:detect': (text: string) => Promise<Detection[]>
   'transcribe:devices': () => Promise<DeviceInfo[]>
-  'transcribe:localModels': () => Promise<Array<{ id: string; name: string; size: number; installed: boolean }>>
+  'transcribe:localModels': () => Promise<Array<{ id: string; name: string; size: number; installed: boolean; recommended: boolean }>>
   /**
    * The whisper.cpp program Local mode would run, and where it came from.
    *
@@ -367,7 +367,7 @@ export interface ApiSchema {
    */
   'transcribe:benchmarkModel': (
     id: string
-  ) => Promise<{ ok: boolean; ms?: number; ratio?: number; error?: string }>
+  ) => Promise<{ ok: boolean; ms?: number; seconds?: number; ratio?: number; error?: string }>
 
   /* ----- program output ----- */
   /**

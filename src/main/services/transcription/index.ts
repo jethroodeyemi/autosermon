@@ -13,19 +13,7 @@ import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { dialog } from 'electron'
 import { stat } from 'node:fs/promises'
-import {
-  TARGET_RATE,
-  benchmarkLocalModel,
-  createDriver,
-  installLocalModel,
-  listLocalModels,
-  engineInstallable,
-  installLocalEngine,
-  localEngine,
-  pcm16Rms,
-  type DriverHost,
-  type TranscriptionDriver
-} from './modes'
+import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel } from './modes'
 import { log } from '../../log'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
@@ -624,6 +612,25 @@ const mod: ServiceModule = {
   async ready(): Promise<void> {
     // Retention runs once settings are guaranteed to be loaded.
     await store?.init()
+    /*
+     * A machine that has never chosen a model starts on the one it can hold.
+     *
+     * The shipped default is Base, chosen when every window was three seconds
+     * and had to be quick. It misses names. On a laptop with the memory and
+     * cores for Medium there is no reason to start there — but a church that
+     * has already picked a model, or installed one, has made its choice and
+     * is left alone.
+     */
+    const ctx = ctxRef
+    if (ctx) {
+      const current = ctx.settings().transcription.localModel
+      const installed = await listLocalModels(ctx).catch(() => [])
+      const nothingInstalled = installed.every((m) => !m.installed)
+      if (current === 'whisper-base.en' && nothingInstalled) {
+        const wanted = recommendedLocalModel()
+        if (wanted !== current) await ctx.patchSettings({ transcription: { localModel: wanted } })
+      }
+    }
   },
 
   async dispose(): Promise<void> {

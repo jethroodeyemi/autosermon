@@ -268,7 +268,8 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'toast',
   'assistant:stream',
   'menu:action',
-  'ai:reach'
+  'ai:reach',
+  'director:state'
 ])
 
 /** Variants no test can cause, with the reason. Empty is the goal. */
@@ -313,6 +314,16 @@ test.describe('settings:changed', () => {
 })
 
 /* =================================================================== timer */
+
+test.describe('director:state', () => {
+  test('resolving the service to run announces what it resolved', async () => {
+    // Nothing needs to be loaded: an empty library resolves to "no schedule",
+    // and that answer is itself an event the header button listens for.
+    await invoke(h.page, 'director:use', null, null)
+    const state = await waitFor(h.page, 'director:state', (e) => typeof e.state.enabled === 'boolean')
+    expect(state.state.enabled).toBe(false)
+  })
+})
 
 test.describe('timer:state', () => {
   test('setting, running and pausing the timer each push the new state', async () => {

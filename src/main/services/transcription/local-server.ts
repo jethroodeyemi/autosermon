@@ -2,26 +2,20 @@
  * A whisper.cpp process that stays running.
  *
  * Spawning `whisper-cli` per window pays for the whole engine every time: the
- * process, the DLLs, and a 142 MB model read off disk. Measured on base.en with
- * a three second window, that fixed cost is most of the wall clock —
+ * process, the DLLs, and a model read off disk — 141 ms for base.en, several
+ * seconds for medium. The same release ships `whisper-server`, which loads the
+ * model once and answers over HTTP, and answers with more than the command
+ * line tool prints: every word with the time it was said, which is what lets
+ * a growing buffer be transcribed again and again and only the settled words
+ * shown as final.
  *
- *   spawn + DLLs      ~70 ms
- *   model load        141 ms
- *   encoder           432 ms   (see below)
- *   decode             25 ms
- *
- * — and it is paid again for every three seconds of a sermon. The same release
- * ships `whisper-server`, which loads the model once and answers over HTTP.
- * Same audio, same flags, measured end to end including the request: 175 ms
- * against 425 ms.
- *
- * The encoder is the other half. Whisper pads every input to its full thirty
- * second window, so a three second window costs a thirty second encode unless
- * the audio context is cut to fit — which is what `-ac` does, and which halves
- * it again with no change to the words at these lengths.
- *
- * Together they are what makes a second pass over the audio affordable, and a
- * second pass is what lets words appear while somebody is still speaking.
+ * Nothing that shapes the decoding is fixed at start-up any more. The old
+ * server was started with the audio context cut to a third and the beam
+ * search turned off, because every window was three seconds long and had to
+ * finish quickly. Those are per-request choices now, made from how much audio
+ * is actually in the buffer, so a short buffer decodes fast and a long one
+ * decodes well. Measured on the same thirty seconds of preaching, "for his
+ * mess and your forever" became "for His mercy endureth forever".
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -53,9 +47,69 @@ export interface LocalServerOptions {
   model: string
   threads: number
   language: string
-  /** Encoder frames. Sized to the window, not to whisper's 30-second default. */
-  audioCtx: number
 }
+
+/*
+ * No voice-activity model, deliberately.
+ *
+ * whisper.cpp ships a Silero VAD the server can run per request, and it was
+ * tried: on the choir it returned nothing at all, which looked like exactly
+ * the hallucination cure the band needed. It cost two things. The decode took
+ * twice as long — measured at 12.3 s against 5.6 s for the same thirty seconds
+ * on small.en — and the word times came back on the VAD's own clock, with the
+ * silences removed, so the boundary that keeps settled words settled stopped
+ * lining up with the audio and the opening sentence of a sermon was settled
+ * four times over. The app's own gate and pause detection do the same job for
+ * nothing, on the real clock.
+ */
+
+/** A word the model heard, and roughly when, in seconds from the start of the audio it was given. */
+export interface HeardWord {
+  text: string
+  start: number
+  end: number
+}
+
+/** One pass of the model over one buffer. */
+export interface Hypothesis {
+  text: string
+  words: HeardWord[]
+  /** Sentence-ish spans, for choosing where a buffer may be cut. */
+  segments: Array<{ text: string; start: number; end: number }>
+}
+
+/** How one request should be decoded. */
+export interface DecodeOptions {
+  /** Text the model should treat as what came just before this audio. */
+  prompt?: string
+  /**
+   * Encoder frames to use, out of 1500 for thirty seconds.
+   *
+   * Sized to the audio: fifty a second plus a margin. Measured on this
+   * laptop, an eight second buffer decodes in 3.1 s on medium.en sized this
+   * way and 8.6 s padded to the full thirty, with the same words.
+   */
+  audioCtx?: number
+  beamSize?: number
+  /** Give up after this long; a wedged request must not hold the queue. */
+  timeoutMs?: number
+}
+
+/** Encoder frames for this much audio: fifty a second, with room either side. */
+export const audioContextFor = (seconds: number): number =>
+  Math.max(256, Math.min(1500, Math.ceil(seconds * 50) + 64))
+
+interface WireWord {
+  word?: unknown
+}
+interface WireSegment {
+  text?: unknown
+  start?: unknown
+  end?: unknown
+  words?: unknown
+}
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
 export class LocalServer {
   private child: ChildProcess | null = null
@@ -96,17 +150,8 @@ export class LocalServer {
       '-t',
       String(this.opts.threads),
       '-l',
-      this.opts.language,
-      '-nt',
-      '-bs',
-      '1',
-      '-bo',
-      '1',
-      '-sns',
-      '-ac',
-      String(this.opts.audioCtx)
+      this.opts.language
     ]
-
     const child = spawn(this.opts.binary, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
@@ -154,23 +199,35 @@ export class LocalServer {
     return false
   }
 
-  /** One window. Returns the words, or throws with a reason. */
-  async transcribe(wav: Buffer, prompt: string): Promise<string> {
+  /** One pass over one buffer. Returns what was heard, or throws with a reason. */
+  async transcribe(wav: Buffer, opts: DecodeOptions = {}): Promise<Hypothesis> {
     if (!this.url) throw new Error('The local speech server is not running.')
     const bytes = new Uint8Array(wav.byteLength)
     bytes.set(wav)
     const form = new FormData()
     form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'window.wav')
-    form.append('response_format', 'json')
+    form.append('response_format', 'verbose_json')
     form.append('temperature', '0')
-    if (prompt) form.append('prompt', prompt)
+    if (opts.prompt) form.append('prompt', opts.prompt)
+    if (opts.audioCtx) form.append('audio_ctx', String(opts.audioCtx))
+    if (opts.beamSize) form.append('beam_size', String(opts.beamSize))
 
-    const res = await fetch(`${this.url}/inference`, { method: 'POST', body: form })
+    const abort = new AbortController()
+    const timer = setTimeout(() => abort.abort(), opts.timeoutMs ?? 45_000)
+    let res: Response
+    try {
+      res = await fetch(`${this.url}/inference`, { method: 'POST', body: form, signal: abort.signal })
+    } finally {
+      clearTimeout(timer)
+    }
     if (!res.ok) {
       throw new Error(`The local speech server answered ${res.status}.`)
     }
-    const body = (await res.json().catch(() => null)) as { text?: unknown } | null
-    return body && typeof body.text === 'string' ? body.text : ''
+    const body = (await res.json().catch(() => null)) as {
+      text?: unknown
+      segments?: unknown
+    } | null
+    return parseHypothesis(body)
   }
 
   async stop(): Promise<void> {
@@ -184,4 +241,72 @@ export class LocalServer {
       /* already gone */
     }
   }
+}
+
+/**
+ * What the server said, as words with times.
+ *
+ * `verbose_json` carries the tokens of each segment and the segment's own
+ * start and end; the words are spread evenly across the segment. An older
+ * server without token lists has the segment text alone, which is spread
+ * the same way.
+ */
+export const parseHypothesis = (body: { text?: unknown; segments?: unknown } | null): Hypothesis => {
+  const text = body && typeof body.text === 'string' ? body.text : ''
+  const segments: Hypothesis['segments'] = []
+  const words: HeardWord[] = []
+  const raw = body && Array.isArray(body.segments) ? (body.segments as WireSegment[]) : []
+  for (const seg of raw) {
+    const segText = typeof seg.text === 'string' ? seg.text : ''
+    const start = num(seg.start) ?? 0
+    const end = num(seg.end) ?? start
+    segments.push({ text: segText, start, end })
+    const wire = Array.isArray(seg.words) ? (seg.words as WireWord[]) : []
+    const tokens = wire.filter((w) => typeof w.word === 'string').map((w) => w.word as string)
+    if (tokens.length) {
+      /*
+       * What the server calls words are whisper's tokens, and a token is a
+       * piece of a word as often as a word: "Bibles" arrives as " B" and
+       * "ibles". The space at the front of a token is whisper saying a new
+       * word starts here, so a token without one continues the last.
+       *
+       * Their times are not used. Measured with the encoder context sized
+       * to the buffer — which is what makes a pass affordable — whisper's
+       * word timing is squeezed towards the start of each segment by about
+       * the same factor as the context, so the same word came back at 1.3 s
+       * on one pass and 3.5 s on another, and the boundary that keeps
+       * settled words settled meant nothing. The segment boundaries are
+       * right under the same conditions, so each word is placed evenly
+       * inside its segment: approximate, but the same approximation on
+       * every pass, which is what the agreement needs.
+       */
+      const joined: string[] = []
+      for (const raw of tokens) {
+        const t = raw.trim()
+        if (!t) continue
+        const last = joined.length - 1
+        if (last >= 0 && (!/^\s/.test(raw) || /^[,.;:!?"”)]+$/.test(t))) joined[last] += t
+        else joined.push(t)
+      }
+      const span = Math.max(0.01, end - start)
+      joined.forEach((t, i) => {
+        words.push({
+          text: t,
+          start: start + (span * i) / joined.length,
+          end: start + (span * (i + 1)) / joined.length
+        })
+      })
+      continue
+    }
+    const plain = segText.split(/\s+/).filter(Boolean)
+    const span = Math.max(0.01, end - start)
+    plain.forEach((t, i) => {
+      words.push({
+        text: t,
+        start: start + (span * i) / plain.length,
+        end: start + (span * (i + 1)) / plain.length
+      })
+    })
+  }
+  return { text, words, segments }
 }

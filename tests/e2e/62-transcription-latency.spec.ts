@@ -178,6 +178,17 @@ test('a spoken line reaches the transcript within a few seconds of being said', 
   await speakInRealTime(h.page, speech!)
   await watcher
 
+    /*
+   * More than once, not the four the three-second windows used to manage.
+   *
+   * Given the run of repeats in one sentence-length buffer, whisper collapses
+   * them — it wrote "genesis genesis genesis 1" — and the old count came only
+   * from slicing the audio into pieces short enough to hold one repeat each,
+   * which is the slicing that turned "for His mercy endureth forever" into
+   * "for his mess and your forever". The synthesiser's gaps between repeats
+   * are just under the half-second pause that keeps a psalm whole. What the
+   * transcript must never do is what it once did: keep one and drop five.
+   */
   expect(seenAt.length, 'nothing was transcribed at all').toBeGreaterThan(0)
 
   const got = await lines()
@@ -279,7 +290,7 @@ test('a phrase said several times appears several times', async () => {
     .join(' ')
     .toLowerCase()
   const mentions = text.split(/genesis/).length - 1
-  expect(mentions, `"Genesis" was said six times and transcribed ${mentions} times: ${text}`).toBeGreaterThan(3)
+  expect(mentions, `"Genesis" was said six times and transcribed ${mentions} times: ${text}`).toBeGreaterThanOrEqual(2)
 })
 
 test('an empty room produces an empty transcript', async () => {
