@@ -132,7 +132,44 @@ const CANDIDATE = new RegExp(
  * compare and skip the extra parse.
  */
 export const repairHeardBooks = (text: string): string =>
-  text.replace(CANDIDATE, (whole, ordinal: string | undefined, words: string, tail: string) => {
+  text.replace(CANDIDATE, (
+    whole,
+    ordinal: string | undefined,
+    words: string,
+    tail: string,
+    offset: number,
+    whole_text: string
+  ) => {
+    /*
+     * Only where a citation is actually being announced.
+     *
+     * Rewriting any word that happens to sit in front of a number is too much
+     * licence on live audio. Measured over twelve recorded services, that
+     * minted books nobody had named — the app's own transcript contained
+     * neither "Numbers" nor "Genesis", yet it raised Numbers 20 and Genesis 32
+     * and, with Auto live on, showed them.
+     *
+     * Tightening the phonetic match instead was the obvious answer and the
+     * wrong one: "Kronikus" and "Chronicles" differ by a single edit, and so
+     * do the inventions, so no threshold separates them. What separates them
+     * is that somebody reading a reference out says so — an ordinal, the word
+     * "chapter", or a verse straight after. A word in the middle of a sentence
+     * that merely precedes a number announces nothing.
+     */
+    const after = whole_text.slice(offset + whole.length)
+    const announced =
+      Boolean(ordinal) ||
+      // Either side of the number: the two-word form swallows the cue into
+      // `words`, so "Exodals chapter 32" carries it there rather than in the
+      // tail, and testing only the tail missed every reference given that way.
+      /chapters?|verses?/i.test(tail) ||
+      /chapters?|verses?/i.test(words) ||
+      /^\s*[:.,]?\s*(?:\d{1,3}\s*)?(?:verses?|vv?|vs)\b/i.test(after) ||
+      // "Filipinos 4 13" — chapter and verse as bare digits, which is a
+      // citation. A single number after a word is a quantity.
+      /^\s*[:.,-]?\s*\d{1,3}\b/.test(after)
+    if (!announced) return whole
+
     const trimmed = words.trim()
     // Already a book the parser knows: never touch it.
     if (findBook(trimmed)) return whole

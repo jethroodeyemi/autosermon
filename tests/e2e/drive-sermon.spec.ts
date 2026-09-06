@@ -214,13 +214,28 @@ test('play a sermon through the app', async () => {
   await h.page.waitForTimeout(3000)
   await sample()
 
-  const words = lineLog.reduce((n, l) => n + l.text.split(/\s+/).filter(Boolean).length, 0)
+  /*
+   * One entry per paragraph, not one per time it grew.
+   *
+   * A paragraph is written to as each window lands and this log snapshots it
+   * on every change, so counting the entries reports a transcript several
+   * times the length of the recording — one fifteen minute excerpt came back
+   * claiming six hundred words a minute. Successive entries for a paragraph
+   * are prefixes of one another, so the last of each run is the paragraph.
+   */
+  const paragraphs = lineLog.reduce<typeof lineLog>((kept, entry) => {
+    const last = kept[kept.length - 1]
+    if (last && entry.text.startsWith(last.text)) kept[kept.length - 1] = entry
+    else kept.push(entry)
+    return kept
+  }, [])
+  const words = paragraphs.reduce((n, l) => n + l.text.split(/\s+/).filter(Boolean).length, 0)
   const report = {
     sermon: basename(SERMON),
     model: usable!.id,
     speed: SPEED,
     audioMinutes: Number((seconds / 60).toFixed(1)),
-    lines: lineLog.length,
+    lines: paragraphs.length,
     words,
     wordsPerMinute: Number((words / (seconds / 60)).toFixed(1)),
     detections: detLog.length,
