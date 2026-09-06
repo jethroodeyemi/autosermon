@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { bytes, hms, minutes, ms, pad, timeRange, timerDisplay } from '../../src/renderer/src/lib/format'
 import { chordFromEvent, sameChord } from '../../src/renderer/src/lib/chord'
+import { coerceSchedule, coerceTheme } from '../../src/main/services/formats'
 
 describe('pad', () => {
   it('pads to two digits', () => {
@@ -108,5 +109,53 @@ describe('keyboard chords', () => {
     expect(sameChord('shift+alt+r', chordFromEvent(press('R', { altKey: true, shiftKey: true })))).toBe(true)
     expect(sameChord('Shift+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(true)
     expect(sameChord('Alt+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(false)
+  })
+})
+
+/*
+ * Everything a service is made of has to survive being written to disk and
+ * read back. Two fields did not, and neither failure was visible until the
+ * next launch: an order of service came back with no idea which part was the
+ * sermon, and the four screens came back all showing the same thing.
+ */
+describe('reading a service back off disk', () => {
+  it('keeps what the app should be doing in each segment', () => {
+    const saved = coerceSchedule({
+      id: 'sched',
+      name: '1st Service',
+      sessions: [
+        { id: 'a', name: 'Praise & Worship', duration: 1200, kind: 'praise', start: '08:00' },
+        { id: 'b', name: 'The WORD', duration: 1800, kind: 'word' }
+      ]
+    })
+
+    expect(saved?.sessions.map((s) => s.kind)).toEqual(['praise', 'word'])
+    expect(saved?.sessions[0].start).toBe('08:00')
+  })
+
+  it('leaves a schedule written before segments existed alone', () => {
+    const old = coerceSchedule({ id: 's', name: 'Old', sessions: [{ id: 'a', name: 'Item', duration: 300 }] })
+    // Undefined, not guessed at: reading a name is the importer's job.
+    expect(old?.sessions[0].kind).toBeUndefined()
+  })
+
+  it('refuses a segment kind it does not know', () => {
+    const odd = coerceSchedule({ id: 's', name: 'S', sessions: [{ id: 'a', name: 'X', duration: 60, kind: 'brunch' }] })
+    expect(odd?.sessions[0].kind).toBeUndefined()
+  })
+
+  it('keeps where a theme puts the words', () => {
+    const theme = coerceTheme({
+      id: 'theme-livestream',
+      name: 'Livestream',
+      textRect: { x: 120, y: 726, w: 1680, h: 250 }
+    })
+    // Without this the lower third comes back centred, and the livestream,
+    // the audience screen and the stage all show the same thing.
+    expect(theme?.textRect).toEqual({ x: 120, y: 726, w: 1680, h: 250 })
+  })
+
+  it('leaves a theme that says nothing about placement saying nothing', () => {
+    expect(coerceTheme({ id: 't', name: 'Plain' })?.textRect).toBeUndefined()
   })
 })

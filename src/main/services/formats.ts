@@ -28,6 +28,7 @@ import type {
   Playlist,
   Rect,
   Schedule,
+  SegmentKind,
   ServiceDocument,
   ServiceItem,
   Session,
@@ -354,7 +355,7 @@ export const coerceFolder = (v: unknown): Folder | null => {
 export const coerceTheme = (v: unknown): Theme | null => {
   if (!isRecord(v)) return null
   const now = Date.now()
-  return {
+  const theme: Theme = {
     id: str(v.id) || makeId(),
     name: str(v.name, 'Untitled theme'),
     system: bool(v.system, false),
@@ -366,7 +367,32 @@ export const coerceTheme = (v: unknown): Theme | null => {
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
+  /*
+   * Where the theme puts the words, when it says.
+   *
+   * Absent, a theme leaves the slide where it was authored — which is what
+   * every theme did before screens had their own placement, so it cannot be
+   * defaulted to anything. Dropped here, the livestream's lower third and the
+   * audience screen's upper half would come back centred on the next launch,
+   * and the whole difference between the four screens with them.
+   */
+  if (isRecord(v.textRect)) theme.textRect = coerceRect(v.textRect)
+  else if (v.textRect === null) theme.textRect = null
+  return theme
 }
+
+/** Every segment kind, for validating one off disk. */
+const SEGMENT_KINDS: SegmentKind[] = [
+  'praise',
+  'prayer',
+  'word',
+  'thanksgiving',
+  'welcome',
+  'offering',
+  'specials',
+  'closing',
+  'other'
+]
 
 const coerceSession = (v: unknown): Session | null => {
   if (!isRecord(v)) return null
@@ -379,6 +405,17 @@ const coerceSession = (v: unknown): Session | null => {
   if (typeof v.start === 'string') s.start = v.start
   if (typeof v.minister === 'string') s.minister = v.minister
   if (typeof v.notes === 'string') s.notes = v.notes
+  /*
+   * What the app should be doing during this item.
+   *
+   * Left out, every segment of a saved order of service came back as 'other'
+   * on the next launch — the director could still time the service and could
+   * do nothing else in it, because nothing said which part was praise and
+   * which was the sermon. A schedule written before segments existed has no
+   * kind, and stays undefined rather than being guessed at here; the importer
+   * is where a name is read.
+   */
+  if (SEGMENT_KINDS.includes(v.kind as SegmentKind)) s.kind = v.kind as SegmentKind
   if (typeof v.triggerItemId === 'string' || v.triggerItemId === null) {
     s.triggerItemId = nullableStr(v.triggerItemId)
   }
