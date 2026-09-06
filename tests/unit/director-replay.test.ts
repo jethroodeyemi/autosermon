@@ -20,7 +20,8 @@
  * transcript and what reached the screens. Everything is put on the director's
  * own clock, because that is the clock its thresholds are written in — the
  * recording is played at three times, so a minute of service is twenty seconds
- * of it.
+ * of it. The trace is already stamped on that clock, so it is replayed as it
+ * was recorded.
  */
 import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
@@ -105,11 +106,10 @@ const replay = (
    * times too fast. Rows are stamped in audio seconds here, so this is the
    * service as it actually happened.
    */
-  const SPEED = 3
-  const audioOf = (t: number): number => t * SPEED
+  const audioOf = (t: number): number => t
 
   for (const row of rows) {
-    const at = audioOf(row.t) * 1000
+    const at = row.t * 1000
 
     if (row.what === 'observe') {
       /*

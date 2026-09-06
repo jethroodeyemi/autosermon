@@ -108,28 +108,24 @@ let unsubscribe: (() => void) | null = null
  * ninety seconds apart in the service, so every threshold measured that way was
  * measured through a three-fold distortion.
  *
+ * Both readings measure the same thing — time since the service began — so the
+ * one can take over from the other without a step. Measuring one from the epoch
+ * and the other from zero does not: adopting the audio position mid-service
+ * threw every timestamp already recorded a billion seconds into the future, and
+ * the tracker discarded all of its evidence at the first window it heard.
+ *
  * Only the driver that actually hears the audio may set it. A transcript line
- * carries a time too, but a recogniser that was handed text rather than sound
- * stamps them all at a fraction of a second — adopted as the clock, that
- * freezes the service at seventy milliseconds and every span becomes zero.
- * Where nothing reports a position this falls back to the wall, which for a
- * live service is the same thing.
+ * carries a time too, but a recogniser handed text rather than sound stamps
+ * them all at a fraction of a second, which freezes the service at seventy
+ * milliseconds and collapses every span to zero.
  */
+let startedWallAt = 0
 let serviceMs = 0
 let serviceKnown = false
 
-const now = (): number => (serviceKnown ? serviceMs : Date.now())
+const now = (): number => (serviceKnown ? serviceMs : Date.now() - startedWallAt)
 
-/**
- * Moves the service clock forward; it never runs backwards.
- *
- * Only adopted once it has actually advanced. A driver that hears no audio —
- * a remote recogniser handed only text — stamps every line at zero, and taking
- * that as the service's clock freezes it: nothing is ever more than a moment
- * old, no evidence ever decays, and no handover can ever be far enough apart to
- * count. The wall clock is right for those, and for a live service the two are
- * the same thing anyway.
- */
+/** Moves the service clock forward; it never runs backwards. */
 const markServiceTime = (seconds: number | undefined): void => {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return
   serviceKnown = true
@@ -141,18 +137,19 @@ const markServiceTime = (seconds: number | undefined): void => {
  *
  * A service is ninety minutes long, and a decision in the middle of one cannot
  * be reconstructed afterwards from the transcript: twice a segment changed with
- * no visible cause and there was nothing to look at. Off unless
- * AUTOSERMON_DIRECTOR_LOG names a file, so it costs a live service nothing.
+ * no visible cause and there was nothing to look at. Stamped on the service's
+ * own clock, so a line in it lines up with a minute of the recording. Off
+ * unless AUTOSERMON_DIRECTOR_LOG names a file, so it costs a live service
+ * nothing.
  */
 const TRACE = process.env.AUTOSERMON_DIRECTOR_LOG ?? ''
-let traceStartedAt = 0
 
 const trace = (what: string, detail: unknown): void => {
   if (!TRACE) return
   try {
-    if (!traceStartedAt) traceStartedAt = now()
-    const line = JSON.stringify({ t: Math.round((now() - traceStartedAt) / 1000), what, detail })
-    appendFileSync(TRACE, `${line}\n`)
+    const line = JSON.stringify({ t: Math.round(now() / 1000), what, detail })
+    appendFileSync(TRACE, `${line}
+`)
   } catch {
     // Diagnostics must never be able to stop a service.
   }
@@ -587,7 +584,7 @@ const start = async (): Promise<void> => {
     throw new Error('There is no order of service loaded. Import one, or build a schedule first.')
   }
   enabled = true
-  traceStartedAt = 0
+  startedWallAt = Date.now()
   tracker.watch(TRACE ? (mark) => trace('observe', mark) : null)
   tracker.reset()
   position = null
