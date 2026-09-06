@@ -244,3 +244,48 @@ describe('following through a song', () => {
     expect(match?.itemId).toBe(item.id)
   })
 })
+
+/*
+ * The same score means different things depending on whether anybody is
+ * singing.
+ *
+ * Measured on a recorded service: "Please be seated and open your bibles with
+ * me this morning" scores 72 against these sheets — higher than the choir's own
+ * "I come before you today, there's just one thing that I want", which scores
+ * 48. No reading of the words separates them. What separates them is that one
+ * was sung, which the voice gate knows before any word exists.
+ */
+describe('what the gate is for', () => {
+  const items = library(
+    'thanksgiving-first-service.pdf',
+    'praise-worship.docx',
+    'songs-first-service.pdf',
+    'thanksgiving-second-service.docx'
+  )
+  const index = new SongIndex(items)
+
+  it('will not enter a song off a spoken line, however well it scores', () => {
+    const spoken = 'Please be seated and open your bibles with me this morning'
+    const match = index.match(spoken)
+    expect(match!.confidence, 'the premise of this test has changed').toBeGreaterThan(45)
+    expect(shouldFollow(match, false, false), 'a spoken line put a song on the screens').toBe(false)
+  })
+
+  it('enters a song off one surviving pair when the room is singing', () => {
+    /*
+     * The scores of a real sung line, as whisper heard it over a recorded
+     * service: the choir's "I come before you today, there's just one thing
+     * that I want" against the song it belongs to. Its second pair did not
+     * survive the PA, which is ordinary, and requiring one lost every song of
+     * that thanksgiving.
+     *
+     * Stated as the numbers rather than the sentence because the sentence
+     * belongs to a different service's songs than the sheets loaded here.
+     */
+    const sung = { itemId: 'x', slideIndex: 0, confidence: 48, margin: 21, pairs: 1 }
+
+    expect(shouldFollow(sung, false, true), 'a sung line was still thrown away').toBe(true)
+    // And the same numbers, off a driver that cannot say whether anyone sang.
+    expect(shouldFollow(sung, false, false)).toBe(false)
+  })
+})

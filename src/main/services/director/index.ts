@@ -429,6 +429,12 @@ const onLine = (line: TranscriptLine): void => {
    * circle: it says whether the sound is sung or spoken before any words are
    * recognised, and it is right about it 98% of the time.
    */
+  /*
+   * Whether the gate has actually heard singing, as opposed to the app merely
+   * believing it is in a singing part of the service. The matcher's bar
+   * depends on it.
+   */
+  const heardSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
   const match = shouldLookForSongs(at) ? songIndex.match(line.text, position) : null
   /*
    * With no gate to say so, a matched song is what says the room is singing.
@@ -447,7 +453,7 @@ const onLine = (line: TranscriptLine): void => {
    */
   const saidSomethingElse =
     petitions.length > 0 || cues.some((c) => c.kind !== 'praise' && c.kind !== 'thanksgiving')
-  if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId)) {
+  if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId, false)) {
     const kind = tracker.singingKind()
     if (kind) tracker.observe(kind, 0.6, at)
   }
@@ -458,7 +464,7 @@ const onLine = (line: TranscriptLine): void => {
   switch (tracker.state.kind) {
     case 'praise':
     case 'thanksgiving': {
-      if (!match || !shouldFollow(match, match.itemId === position?.itemId)) break
+      if (!match || !shouldFollow(match, match.itemId === position?.itemId, heardSinging)) break
       if (match.itemId === position?.itemId && match.slideIndex === position.slideIndex) {
         lastSongAt = at
         break

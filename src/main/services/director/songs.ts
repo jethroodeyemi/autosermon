@@ -350,11 +350,37 @@ export class SongIndex {
  * a repeated chorus looks like — and picking an arbitrary one of them is worse
  * than staying put.
  */
-export const shouldFollow = (match: SongMatch | null, sameSong: boolean): boolean => {
+export const shouldFollow = (
+  match: SongMatch | null,
+  sameSong: boolean,
+  /**
+   * Whether the room is known to be singing, from the voice gate.
+   *
+   * Not a detail: it changes what the same score means. Words matched against
+   * lyrics while a congregation is audibly singing are probably those lyrics
+   * misheard; the same score off a preacher mid-sentence is a coincidence, and
+   * no measurement of the words can tell those apart. "Please be seated and
+   * open your bibles with me this morning" scores 72 against these sheets —
+   * higher than the choir's own "I come before you today", which scores 48.
+   * What separates them is not the score but that one of them was sung.
+   */
+  confirmedSinging = false
+): boolean => {
   if (!match) return false
-  // Landing on a different song is a bigger claim than moving within one, so
-  // it needs more of everything.
-  if (match.pairs < (sameSong ? 1 : 2)) return false
+
+  /*
+   * At least one pair, always: an isolated word is a collision.
+   *
+   * Two, unless the room is singing. On the sheets a second pair costs
+   * nothing — printed lyrics matched against themselves keep every pair. Sung
+   * through a PA and transcribed it is a different text: over a recorded
+   * service the choir's own line came back with one surviving pair, which is a
+   * good match by every other measure, and was thrown away. Not one song of
+   * the thanksgiving was followed.
+   */
+  if (match.pairs < 1) return false
+  if (!sameSong && match.pairs < 2 && !(confirmedSinging && match.confidence >= 45)) return false
+
   const floor = sameSong ? 20 : 30
   const clear = sameSong ? 2 : 5
   return match.confidence >= floor && match.margin >= clear
