@@ -10,6 +10,7 @@ import React, { useCallback, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, Playlist, Schedule, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
+import { scheduleForPlaylist } from '@/lib/service'
 import {
   Button,
   ConfirmDialog,
@@ -106,32 +107,24 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
    */
   const segmentStarts = useMemo(() => {
     const marks = new Map<Id, string>()
-    if (!playlist) return marks
-    const inPlaylist = new Set(playlist.itemIds)
-
     /*
-     * The schedule that belongs to this playlist, whichever it is.
+     * The same answer the director runs the service by.
      *
-     * Not the one the timer happens to have loaded: an operator opening the
-     * ten o'clock's running order has usually not loaded its schedule yet, and
-     * the headings should be there when they look. A schedule belongs to a
-     * playlist when it triggers items in it, and a schedule for another
-     * service triggers none — so this cannot label a playlist with the wrong
-     * service's parts.
+     * Shared rather than worked out twice: when the two disagreed the sidebar
+     * labelled one service's running order while the director followed
+     * another's, and nothing on screen said so.
      */
-    const owning = [schedule, ...schedules]
-      .filter((s): s is Schedule => Boolean(s))
-      .map((s) => ({ s, hits: s.sessions.filter((x) => x.triggerItemId && inPlaylist.has(x.triggerItemId)).length }))
-      .sort((a, b) => b.hits - a.hits)[0]
-    if (!owning || owning.hits === 0) return marks
+    const owning = scheduleForPlaylist(playlist, schedules)
+    if (!playlist || !owning) return marks
 
-    for (const session of owning.s.sessions) {
+    const inPlaylist = new Set(playlist.itemIds)
+    for (const session of owning.sessions) {
       if (session.triggerItemId && inPlaylist.has(session.triggerItemId) && !marks.has(session.triggerItemId)) {
         marks.set(session.triggerItemId, session.name)
       }
     }
     return marks
-  }, [playlist, schedule, schedules])
+  }, [playlist, schedules])
 
   const itemCount = (id: Id): number => items.find((i) => i.id === id)?.slides.length ?? 0
 

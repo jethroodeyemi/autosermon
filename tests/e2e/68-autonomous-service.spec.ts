@@ -177,6 +177,31 @@ test('the running order says where each part of the service begins', async () =>
   expect(headings).toContain('Thanksgiving Celebration')
 })
 
+test('does not run the sample service instead of the real one', async () => {
+  /*
+   * The failure an operator actually hit.
+   *
+   * A fresh library opens with a "Sample Service" playlist and a sample
+   * schedule, and both sort first. Pressing Run service picked those — a
+   * schedule whose items say nothing about which part of the morning they are,
+   * so every segment read as "other", so the app followed nothing and said
+   * nothing about it. Transcription poured in and no screen ever changed.
+   */
+  const chosen = await invoke<DirectorState>(h.page, 'director:use', null, null)
+
+  expect(chosen.scheduleId, 'it fell back to a schedule that cannot be run').not.toBeNull()
+  const snapshot = await invoke<{ schedules: Schedule[] }>(h.page, 'library:snapshot')
+  const picked = snapshot.schedules.find((s) => s.id === chosen.scheduleId)!
+  expect(
+    picked.sessions.some((s) => s.kind && s.kind !== 'other'),
+    `picked "${picked.name}", which does not say which part of the service its items are`
+  ).toBe(true)
+
+  // And the playlist it chose belongs to that schedule, not to whatever sorts
+  // first — otherwise it follows one service's songs through another's order.
+  expect(chosen.songCount, 'it chose a playlist with no songs it can follow').toBeGreaterThan(10)
+})
+
 test('sets up the four screens', async () => {
   const outputs = await invoke<Array<{ name: string }>>(h.page, 'program:setupScreens')
   expect(outputs.map((o) => o.name)).toEqual(

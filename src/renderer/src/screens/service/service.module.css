@@ -1411,3 +1411,9 @@
 .segmentMark:first-child {
   margin-top: 0;
 }
+
+/* A service the app cannot run: the name is the problem, so it reads as one. */
+.directorWarn {
+  color: var(--warn, #d97706);
+  font-weight: 500;
+}

@@ -108,14 +108,39 @@ const reload = async (): Promise<void> => {
   if (!library) return
   const snapshot = await library.snapshot()
 
-  const schedule = scheduleId ? snapshot.schedules.find((s) => s.id === scheduleId) : snapshot.schedules[0]
+  /*
+   * A schedule that can actually be run, when nobody has named one.
+   *
+   * The first in the library is whatever the church made first — for most that
+   * is the sample schedule, whose items say nothing about which part of the
+   * service they are. Running it means every segment reads as 'other', so the
+   * app follows nothing and does it silently, which is indistinguishable from
+   * being broken. Preferring one that classifies its items at least fails
+   * visibly, and the operator's own choice always wins over both.
+   */
+  const runnable = snapshot.schedules.filter((s) => s.sessions.some((x) => x.kind && x.kind !== 'other'))
+  const schedule = scheduleId
+    ? snapshot.schedules.find((s) => s.id === scheduleId)
+    : (runnable[0] ?? snapshot.schedules[0])
   scheduleId = schedule?.id ?? null
   sessions = schedule?.sessions ?? []
   tracker.setSessions(sessions)
 
+  /*
+   * The playlist that schedule belongs to, when nobody has named one.
+   *
+   * Same failure otherwise: `playlists[0]` is last year's, so the follower
+   * spends the morning matching a choir against songs nobody is singing.
+   */
+  const owned = schedule
+    ? snapshot.playlists.find((p) => {
+        const ids = new Set(p.itemIds)
+        return schedule.sessions.some((x) => x.triggerItemId && ids.has(x.triggerItemId))
+      })
+    : undefined
   const playlist: Playlist | undefined = playlistId
     ? snapshot.playlists.find((p) => p.id === playlistId)
-    : snapshot.playlists[0]
+    : (owned ?? snapshot.playlists[0])
   playlistId = playlist?.id ?? null
 
   items = new Map(snapshot.items.map((item) => [item.id, item]))
