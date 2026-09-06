@@ -14,6 +14,7 @@ import type {
   AiReach,
   Background,
   Detection,
+  DirectorState,
   DisplayInfo,
   DisplayLayout,
   Folder,
@@ -113,6 +114,13 @@ export interface AppState {
   aiNotes: AiNote[]
   detFilter: DetFilter
   autoLive: boolean
+  /**
+   * What the autonomous director believes and is doing.
+   *
+   * Mirrored here so the operator's bar repaints from the same push that moves
+   * the screens, rather than polling for a state it is already being told.
+   */
+  director: DirectorState | null
   transcriptQuery: string
   autoScroll: boolean
 
@@ -398,6 +406,7 @@ export const useStore = create<Store>()(
     aiNotes: [],
     detFilter: 'All',
     autoLive: false,
+    director: null,
     transcriptQuery: '',
     autoScroll: true,
 
@@ -554,6 +563,9 @@ export const useStore = create<Store>()(
           break
         case 'program:state':
           set({ program: e.state })
+          break
+        case 'director:state':
+          set({ director: e.state })
           break
         case 'timer:state':
           set({ timer: e.state })

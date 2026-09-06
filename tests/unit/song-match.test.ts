@@ -159,6 +159,40 @@ describe('the whole morning in one index', () => {
     expect(right / tried, `missed:\n${wrong.slice(0, 10).join('\n')}`).toBeGreaterThan(0.85)
   })
 
+  it('acts on a line the song repeats', () => {
+    /*
+     * Most of what a choir sings is a repeated line.
+     *
+     * "Hallelujah oh my soul will sing" is printed three times in its own song,
+     * so it scores identically on three slides. Measuring the margin against
+     * the next-best slide made that nil and the follower could never enter the
+     * song at all — which, since choruses repeat, is most of praise and
+     * worship. The question worth asking is whether it could be a *different
+     * song*.
+     */
+    const repeated = 'Hallelujah oh my soul will sing'
+    const match = index.match(repeated)
+    expect(match, 'a repeated chorus line matched nothing').toBeTruthy()
+    expect(shouldFollow(match, false), 'a repeated chorus line was not acted on').toBe(true)
+  })
+
+  it('acts on a single sung line, not just a whole slide', () => {
+    // What arrives is a few seconds of singing, which is often one line.
+    let acted = 0
+    let tried = 0
+    for (const item of items) {
+      for (const slide of item.slides) {
+        for (const line of textOf(item, item.slides.indexOf(slide)).split('\n')) {
+          if (lyricKeys(line).length < 4) continue
+          tried += 1
+          if (shouldFollow(index.match(line), false)) acted += 1
+        }
+      }
+    }
+    expect(tried).toBeGreaterThan(40)
+    expect(acted / tried, 'most single lines were ignored').toBeGreaterThan(0.6)
+  })
+
   it('stays silent through a sermon', () => {
     const preaching = [
       'Turn with me to the book of Romans chapter eight verse twenty eight',

@@ -16,6 +16,7 @@ import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { DirectorBar } from './DirectorBar'
 import s from './service.module.css'
 
 /* -------------------------------------------------------- capture */
@@ -585,6 +586,8 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           ···
         </button>
       </div>
+
+      <DirectorBar />
 
       {transcription.state === 'error' && (
         <div className={cx(s.banner, s.bannerDanger)} role="alert">

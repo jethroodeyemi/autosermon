@@ -19,6 +19,14 @@ import type { SegmentKind, Session } from '@shared/types'
 const EVIDENCE_MS = 90_000
 
 /**
+ * How many of the most recent observations decide a handover.
+ *
+ * Small on purpose. It is the difference between "what has this segment been"
+ * and "what is the room now", and only the second can move a service on.
+ */
+const RECENT_MARKS = 5
+
+/**
  * How far past a segment's scheduled start the clock alone may move things on.
  *
  * Long, because the clock is the weaker signal. A service that is four minutes
@@ -26,6 +34,16 @@ const EVIDENCE_MS = 90_000
  * being heard has stopped saying anything either way.
  */
 const CLOCK_GRACE_MS = 4 * 60_000
+
+/**
+ * The shortest a segment may last before the clock alone may end it.
+ *
+ * Without it the clock moves the service on again the moment it has moved it,
+ * because entering a segment clears the evidence that would have argued for
+ * staying — so an app started outside the times on the sheet walked the whole
+ * order of service in five lines. No part of a service is over in a minute.
+ */
+const MIN_SEGMENT_MS = 60_000
 
 /** A piece of evidence that the service is in some part of itself. */
 interface Mark {
@@ -136,6 +154,29 @@ export class SegmentTracker {
   }
 
   /**
+   * Evidence among the last few things heard, rather than all of them.
+   *
+   * Deciding a handover on totals cannot work: twenty minutes of praise piles
+   * up twenty minutes of praise evidence, and a service that has been in a
+   * segment for a while can never leave it however plainly the room has moved
+   * on. What says the service has moved is not how much was heard but what was
+   * heard *last* — so only the most recent marks vote, and a couple of clear
+   * cues for the next thing outweigh a morning of the previous one.
+   */
+  private recent(kind: SegmentKind, now: number, count = RECENT_MARKS): number {
+    let sum = 0
+    const from = Math.max(0, this.marks.length - count)
+    for (let i = from; i < this.marks.length; i += 1) {
+      const mark = this.marks[i]
+      if (mark.kind !== kind) continue
+      const age = now - mark.at
+      if (age > EVIDENCE_MS) continue
+      sum += mark.weight * (1 - age / EVIDENCE_MS)
+    }
+    return sum
+  }
+
+  /**
    * Records that the room sounded like a part of the service.
    *
    * `weight` lets a caller say how sure it is: a matched song is near-proof of
@@ -182,28 +223,49 @@ export class SegmentTracker {
 
     if (next === -1) return null
 
-    const here = this.evidence(this.kindAt(this.index), now)
-    const there = this.evidence(this.kindAt(next), now)
+    const here = this.recent(this.kindAt(this.index), now)
+    const there = this.recent(this.kindAt(next), now)
 
     /*
      * The next segment has to be winning, not merely present.
      *
      * A preacher reads scripture during praise and the choir sings during
-     * communion; one stray cue is not the service moving on. Requiring the next
-     * segment to be clearly louder than this one — and this one to have gone
-     * quiet — is what stops the screen jumping back and forth across a
-     * handover.
+     * communion; one stray cue is not the service moving on. Requiring real
+     * cues for the next thing *and* for it to be what the room has been
+     * sounding like lately is what stops the screen jumping back and forth
+     * across a handover.
      */
-    if (there >= 0.8 && there > here * 2) return this.moveTo(next, now, 'cue')
+    if (there >= 0.8 && there > here) return this.moveTo(next, now, 'cue')
 
     // The clock only gets to decide once nothing is being heard either way.
+    if (!this.clockApplies(wallClock)) return null
+    // A segment that has only just started is not over, whatever the sheet says.
+    if (now - this.since < MIN_SEGMENT_MS) return null
+
     const due = this.dueIndex(wallClock)
-    if (due > this.index && here < 0.3) {
+    if (due > this.index && this.evidence(this.kindAt(this.index), now) < 0.3) {
       const start = this.sessions[this.index + 1]?.start
       const late = start ? this.msPastStart(wallClock, start) : 0
       if (late >= CLOCK_GRACE_MS) return this.moveTo(this.index + 1, now, 'clock')
     }
     return null
+  }
+
+  /**
+   * Whether the printed times mean anything right now.
+   *
+   * A run sheet describes one Sunday morning. Opened on a Tuesday evening — a
+   * rehearsal, a test, an operator setting up — every item on it is hours
+   * overdue, and a clock that believes that will drive the service to its last
+   * item before anybody has sung a note. Outside the window the sheet
+   * describes, only what is heard counts.
+   */
+  private clockApplies(wallClock: Date): boolean {
+    const first = this.sessions.find((s) => s.start)?.start
+    const last = [...this.sessions].reverse().find((s) => s.start)?.start
+    if (!first || !last) return false
+    const now = wallClock.getHours() * 60 + wallClock.getMinutes()
+    return now >= minutesOfDay(first) - 60 && now <= minutesOfDay(last) + 90
   }
 
   /** Which segment the printed times say should be running now. */

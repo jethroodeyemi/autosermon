@@ -1322,3 +1322,64 @@
   border-color: var(--success);
   color: var(--success);
 }
+
+/* ------------------------------------------------- autonomous director */
+
+.director {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+/*
+ * The segment fills the bar because it is the thing worth reading.
+ * An operator who has handed the service over is checking one fact — does
+ * the app know where we are — and it should be legible without looking for it.
+ */
+.directorSegment {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.directorSegment:hover:not(:disabled) {
+  border-color: var(--border);
+  background: var(--bg-subtle);
+}
+.directorSegment:disabled {
+  cursor: default;
+  color: var(--fg-subtle);
+}
+
+.directorName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.directorDoing {
+  flex: none;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+.directorCount {
+  flex: none;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}

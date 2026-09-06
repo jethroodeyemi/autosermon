@@ -128,6 +128,7 @@ export const ServiceScreen: React.FC = () => {
   const goLiveSlide = useStore((st) => st.goLiveSlide)
   const setAudience = useStore((st) => st.setAudience)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
+  const setActivePlaylist = useStore((st) => st.setActivePlaylist)
 
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
@@ -526,6 +527,30 @@ export const ServiceScreen: React.FC = () => {
     [push, refreshLibrary, savePlaylist, setActiveItem, updateItem]
   )
 
+  /**
+   * Imports a whole service: the run sheet and the choir's song sheets at once.
+   *
+   * Deliberately not routed through the "import into" dialog. There is no one
+   * folder or playlist to put this in — it makes a playlist per service and
+   * fills each one — so asking would only offer a choice that does not apply.
+   */
+  const importService = useCallback(async (): Promise<void> => {
+    try {
+      const res = await window.autosermon['service:import']()
+      await refreshLibrary()
+      if (!res.ok) {
+        const [why] = res.warnings
+        if (why && why !== 'Cancelled') push('error', why)
+        return
+      }
+      // Land the operator in the first service that was read, ready to run it.
+      const playlist = res.created.playlists[0]
+      if (playlist) setActivePlaylist(playlist)
+    } catch (err) {
+      push('error', `That service could not be imported. ${err instanceof Error ? err.message : ''}`.trim())
+    }
+  }, [push, refreshLibrary, setActivePlaylist])
+
   /** Asks where imported files go, then runs the import. */
   const askThenImport = useCallback(
     (kind: ItemKind) =>
@@ -596,6 +621,10 @@ export const ServiceScreen: React.FC = () => {
             }
           })
       },
+      {
+        label: 'Import a service…',
+        onSelect: () => void importService()
+      },
       { label: 'Import from text', onSelect: () => setOverlay({ quickImportOpen: true }) },
       {
         label: 'Lyrics / songs',
@@ -610,7 +639,7 @@ export const ServiceScreen: React.FC = () => {
       { label: 'Live slides', onSelect: () => void startWebDisplay() },
       { label: 'From network', onSelect: openNetwork }
     ],
-    [askThenImport, createItem, openNetwork, setActiveItem, setOverlay, setScreen, startWebDisplay]
+    [askThenImport, createItem, importService, openNetwork, setActiveItem, setOverlay, setScreen, startWebDisplay]
   )
 
   const openAddContent = useCallback(

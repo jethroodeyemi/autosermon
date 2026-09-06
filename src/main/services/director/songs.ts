@@ -240,7 +240,34 @@ export class SongIndex {
     const norm = this.weight(grams)
 
     let best: { slide: Indexed; score: number; pairs: number } | null = null
-    let runnerUp = 0
+    /*
+     * The best score each song reached, not the best each slide reached.
+     *
+     * Margin exists to answer "could this be something else?", and within one
+     * song the answer is always yes: a chorus is printed three times, so its
+     * lines score identically on three slides and the margin is nil. Measured
+     * that way a repeated line could never be acted on — and a repeated line is
+     * most of what a choir sings. Between songs the question is real, and that
+     * is where the margin is taken.
+     */
+    const bySong = new Map<Id, number>()
+
+    /*
+     * The words first, on their own.
+     *
+     * Where the choir already was is worth knowing, but it is not evidence
+     * about what they are singing now — and applied as a multiplier it stopped
+     * being a hint and became a decision. Weighted at a third above everything
+     * else, the current song won against any challenger it was merely close to,
+     * so the follower locked onto the first song of the morning and sat on its
+     * fourth slide through three more: "Daily as I live" is a different song by
+     * every word in it and still lost to a song already on the screen.
+     *
+     * So the raw scores are taken first and the prior only sorts out the
+     * candidates that were already near the top of them.
+     */
+    const scored: Array<{ slide: Indexed; raw: number; pairs: number }> = []
+    let bestRaw = 0
 
     for (const slide of this.slides) {
       let shared = 0
@@ -257,29 +284,43 @@ export class SongIndex {
       }
       if (shared <= 0) continue
 
-      let score = shared / (norm * this.weight(slide.grams))
+      const raw = shared / (norm * this.weight(slide.grams))
+      if (raw > bestRaw) bestRaw = raw
+      scored.push({ slide, raw, pairs })
+    }
+    if (!scored.length) return null
 
-      if (from) {
-        if (slide.itemId === from.itemId) {
-          // Still in the same song is much likelier than a new one mid-verse.
-          score *= 1.35
-          const step = slide.slideIndex - from.slideIndex
-          if (step === 1) score *= 1.3
-          else if (step === 0) score *= 1.15
-          else if (step > 1 && step <= 3) score *= 1.05
-          // Going back happens — a chorus comes round again — but it has to
-          // win on the words rather than on where the follower already was.
-          else if (step < 0) score *= 0.8
-        }
+    /*
+     * Only the near-best get the benefit of where the choir was.
+     *
+     * Inside this band the words genuinely cannot tell the candidates apart —
+     * which is exactly the repeated-chorus case the prior exists for — and
+     * outside it they can, so it has no business speaking.
+     */
+    const band = bestRaw * 0.82
+
+    for (const { slide, raw, pairs } of scored) {
+      let score = raw
+      if (from && raw >= band && slide.itemId === from.itemId) {
+        score *= 1.06
+        const step = slide.slideIndex - from.slideIndex
+        if (step === 1) score *= 1.1
+        else if (step === 0) score *= 1.04
+        // Going back happens — a chorus comes round again — but it has to win
+        // on the words rather than on where the follower already was.
+        else if (step < 0) score *= 0.94
       }
 
-      if (!best || score > best.score) {
-        runnerUp = best?.score ?? runnerUp
-        best = { slide, score, pairs }
-      } else if (score > runnerUp) runnerUp = score
+      if (score > (bySong.get(slide.itemId) ?? 0)) bySong.set(slide.itemId, score)
+      if (!best || score > best.score) best = { slide, score, pairs }
     }
 
     if (!best) return null
+    let runnerUp = 0
+    for (const [itemId, score] of bySong) {
+      if (itemId !== best.slide.itemId && score > runnerUp) runnerUp = score
+    }
+
     const confidence = Math.round(Math.min(1, best.score) * 100)
     const margin = Math.round(Math.min(1, best.score - runnerUp) * 100)
     return {

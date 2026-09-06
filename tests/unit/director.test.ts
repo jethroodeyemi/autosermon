@@ -100,6 +100,35 @@ describe('SegmentTracker', () => {
     expect(tracker.advance(later, at('08:26'))?.reason).toBe('clock')
   })
 
+  it('ignores the clock outside the morning the sheet describes', () => {
+    /*
+     * A rehearsal on a Tuesday evening, or an operator setting up at eleven at
+     * night. Every item on an eight o'clock sheet is hours overdue, and a clock
+     * that believes that walked the whole order of service in five lines —
+     * entering a segment clears the evidence that would have argued for
+     * staying, so the next line moved it on again.
+     */
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+
+    for (let i = 0; i < 6; i += 1) {
+      now += 90_000
+      tracker.advance(now, at('23:05'))
+    }
+    expect(tracker.state.kind, 'the clock raced through the service').toBe('praise')
+  })
+
+  it('will not end a segment that has only just started', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+    // Inside the service's own window, and long past the next item's start —
+    // but praise began four seconds ago. No part of a service is over in one.
+    expect(tracker.advance(now + 4000, at('09:00'))).toBeNull()
+    expect(tracker.advance(now + 90_000, at('09:00'))?.reason).toBe('clock')
+  })
+
   it('forgets evidence when it moves', () => {
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000

@@ -212,7 +212,16 @@ const phrasePoints = async (heardText: string, fallback: string[], at: number): 
    */
   const online = ctxRef?.settings().bible.paraphrase.mode === 'online'
   if (!online || !ai?.configured()) {
-    if (fallback[0]) offerPoint(fallback[0], at)
+    /*
+     * The first petition that has not been up yet, not the first petition.
+     *
+     * A transcript line grows: the paragraph the recogniser is building holds
+     * everything said since it started, so the earliest petition in it is the
+     * one already on the screen and every later one is what has just been
+     * prayed. Taking `fallback[0]` meant the screen showed the leader's opening
+     * sentence for the whole prayer session and nothing after it.
+     */
+    for (const point of fallback) if (offerPoint(point, at)) break
     return
   }
   // One request at a time: the leader keeps talking, and three overlapping
