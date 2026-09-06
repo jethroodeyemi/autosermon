@@ -595,6 +595,11 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     displayId: null,
     web: { enabled: false, port: 9876, outputId: null },
     timer: { show: false, fontSize: 150 },
+    /*
+     * Two minutes: long enough that a verse is still up while it is being
+     * expounded, short enough that it is not still up during the next thing.
+     */
+    autoClearSeconds: 120,
     fadeScripture: true,
     scriptureLayoutId: 'layout-scripture',
     notesLayoutId: 'layout-notes',

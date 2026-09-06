@@ -350,7 +350,7 @@ const stopAtZero = (): void => {
   persist()
 }
 
-const startSession = (sessionId: Id): void => {
+const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
   const list = sessions()
   const index = list.findIndex((s) => s.id === sessionId)
   const session = list[index]
@@ -364,7 +364,10 @@ const startSession = (sessionId: Id): void => {
   config.mode = 'countdown'
   config.duration = sessionDuration(index)
   frozen = config.duration
-  baseRemaining = config.duration
+  // Started late: the time already gone is gone, but never the whole item —
+  // a countdown that opens on zero is a countdown nobody can read.
+  const gone = Math.min(Math.max(elapsedSeconds, 0), Math.max(config.duration - 30, 0))
+  baseRemaining = config.duration - gone
   startedAt = Date.now()
   running = true
   if (schedule) schedule.updatedAt = Date.now()

@@ -67,6 +67,48 @@ const sung = (name: string, perUtterance = 2): string[] => {
   return out.filter((phrase) => phrase.split(/\s+/).length >= 5)
 }
 
+/**
+ * The same order of service, with its times moved so that `minutesAgo` ago is
+ * when it began.
+ *
+ * The app decides where a service is partly from the time of day, so a suite
+ * with fixed times on the sheet passes or fails depending on the hour it is
+ * run at — this file, run at four minutes to nine on a September Sunday, put
+ * itself straight into The WORD, which was correct and wrecked every test
+ * after it. The clock cannot be moved under a running app, so the sheet is.
+ */
+const shifted = (schedule: Schedule, minutesAgo: number): Schedule => {
+  const first = schedule.sessions.find((s) => s.start)?.start
+  if (!first) return schedule
+  const [h0, m0] = first.split(':').map(Number)
+  const now = new Date()
+  const shift = now.getHours() * 60 + now.getMinutes() - minutesAgo - (h0 * 60 + m0)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  return {
+    ...schedule,
+    sessions: schedule.sessions.map((s) => {
+      if (!s.start) return s
+      const [hh, mm] = s.start.split(':').map(Number)
+      const at = (hh * 60 + mm + shift + 1440) % 1440
+      return { ...s, start: `${pad(Math.floor(at / 60))}:${pad(at % 60)}`, triggered: false }
+    })
+  }
+}
+
+/**
+ * Loads an order of service the way the Timer screen does.
+ *
+ * Saved to the library first and then handed to the Timer, because the library
+ * is where the times live: the Timer holds the choice of which service is
+ * running, and the director reads the service itself from the library. Setting
+ * only the Timer's copy leaves the app running yesterday's times.
+ */
+const loadSchedule = async (schedule: Schedule): Promise<Schedule> => {
+  const saved = await invoke<Schedule>(h.page, 'library:saveSchedule', schedule)
+  await invoke(h.page, 'timer:setSchedule', saved)
+  return saved
+}
+
 test.describe.configure({ mode: 'serial', timeout: 5 * 60_000 })
 
 test.beforeAll(async () => {
@@ -224,7 +266,9 @@ test('hands the service over from the order of service alone', async () => {
    * well was asking them to say the same thing twice, and gave them a way to
    * say it two different ways.
    */
-  await invoke(h.page, 'timer:setSchedule', firstService)
+  // Five minutes before the first item: this is the service being started on
+  // time, which is what everything below it is about.
+  await loadSchedule(shifted(firstService, -5))
   const chosen = await invoke<DirectorState>(h.page, 'director:use', null, null)
 
   expect(chosen.scheduleId, 'it did not take the schedule from Timer').toBe(firstService.id)
@@ -236,7 +280,7 @@ test('hands the service over from the order of service alone', async () => {
 
   const started = await invoke<DirectorState>(h.page, 'director:start')
   expect(started.enabled).toBe(true)
-  // Nothing has been heard, so it has not decided anything yet.
+  // Nothing due and nothing heard, so it has not decided anything yet.
   expect(started.segmentIndex).toBe(-1)
 })
 
@@ -460,4 +504,186 @@ test('walked through the service without going backwards', async () => {
   expect(state.enabled).toBe(true)
   expect(state.segmentIndex).toBeGreaterThanOrEqual(0)
   expect(state.segmentIndex).toBeLessThan(firstService.sessions.length)
+})
+
+/*
+ * Picking up a service that is already running.
+ *
+ * The app is not always open before the service is: it gets started late, or
+ * restarted mid-morning when a machine falls over. What has to happen then is
+ * that pressing the button puts the app where the morning actually is — not at
+ * the top of the sheet, and not, as it used to, in the Praise & Worship of an
+ * hour ago because a choir was singing and that was the first singing item.
+ *
+ * The clock cannot be moved under a running app, so the sheet is moved
+ * instead: the same eight items, given times that put this minute three
+ * quarters of an hour into them.
+ */
+test.describe('joining a service already under way', () => {
+  /** Loads the sheet with times that make now `minutesAgo` into the service. */
+  const startedAgo = async (minutesAgo: number): Promise<Schedule> => {
+    await invoke(h.page, 'director:stop')
+    const moved = await loadSchedule(shifted(firstService, minutesAgo))
+    await invoke(h.page, 'director:use', null, null)
+    return moved
+  }
+
+  test('starts in the sermon when the sermon is what is due', async () => {
+    // The WORD begins sixty-five minutes in and runs thirty, so seventy is
+    // five minutes into a sermon already being preached.
+    const moved = await startedAgo(70)
+    const state = await invoke<DirectorState>(h.page, 'director:start')
+
+    expect(state.segmentKind, 'it went back to the top of the sheet').toBe('word')
+    expect(moved.sessions[state.segmentIndex].name).toBe('The WORD')
+  })
+
+  test('counts down what is left of the item, not the whole of it', async () => {
+    /*
+     * The WORD is thirty minutes and this one is five minutes old, so a back
+     * screen showing thirty is telling the preacher he has time he has not
+     * got.
+     */
+    const timer = await invoke<{ remaining: number; running: boolean }>(h.page, 'timer:state')
+    expect(timer.running, 'the timer was not started for the item it joined').toBe(true)
+    expect(timer.remaining).toBeGreaterThan(22 * 60)
+    expect(timer.remaining, 'it started the sermon clock from the top').toBeLessThan(28 * 60)
+  })
+
+  test('joins the thanksgiving, not the praise, when it arrives to a choir', async () => {
+    /*
+     * The failure this was written for. Both are the same choir singing the
+     * same kind of thing, ninety minutes apart, and only the clock separates
+     * them — so a late start that went by the singing alone put the service
+     * back into the morning's first item and stayed there.
+     */
+    const moved = await startedAgo(97)
+    await invoke(h.page, 'director:start')
+    await invoke(h.page, 'program:clear')
+
+    for (const line of sung('thanksgiving-first-service.pdf').slice(0, 8)) {
+      await say(line, 300)
+      if ((await director()).songId) break
+    }
+
+    const state = await director()
+    expect(state.segmentKind, 'a late start heard a choir and went back to praise').toBe('thanksgiving')
+    expect(moved.sessions[state.segmentIndex].name).toBe('Thanksgiving Celebration')
+
+    // And it puts that segment's songs up, from where it joined.
+    await until('a thanksgiving song', (p) => p.content?.type === 'slide', 8000)
+    const song = items.find((i) => i.id === state.songId)
+    expect(song?.tags, `it followed "${song?.name}"`).toContain('Thanksgiving')
+  })
+
+  test('still starts at the top when the service has not begun', async () => {
+    // Five minutes before the first item: nothing is due, so nothing is skipped.
+    await startedAgo(-5)
+    const state = await invoke<DirectorState>(h.page, 'director:start')
+    expect(state.segmentIndex).toBeLessThanOrEqual(0)
+  })
+})
+
+/*
+ * Taking things down again.
+ *
+ * A verse the app put up by itself stayed on every screen until something
+ * happened to replace it — through the rest of a sermon, the thanksgiving and
+ * the benediction, because nothing else ever came. What the app chose it has
+ * to take back, since nobody is at the desk to. What an operator chose is
+ * theirs, and stays.
+ */
+test.describe('content the app put up comes down again', () => {
+  const verse = {
+    type: 'scripture' as const,
+    verses: [{ ref: 'Romans 8:28', text: 'And we know that all things work together for good' }],
+    ref: 'Romans 8:28',
+    translation: 'KJV'
+  }
+
+  test.beforeEach(async () => {
+    await invoke(h.page, 'director:stop')
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('clears itself after the hold it was given', async () => {
+    await invoke(h.page, 'program:show', verse, 1200)
+    expect((await program()).content?.type).toBe('scripture')
+
+    await h.page.waitForTimeout(1800)
+    expect((await program()).content, 'the verse was still up').toBeNull()
+  })
+
+  test('starts the clock again for every new thing shown', async () => {
+    await invoke(h.page, 'program:show', verse, 1400)
+    await h.page.waitForTimeout(1000)
+    // A second verse most of the way through the first one's hold.
+    await invoke(h.page, 'program:show', { ...verse, ref: 'John 3:16' }, 1400)
+
+    await h.page.waitForTimeout(900)
+    const held = await program()
+    expect(held.content, 'the new verse went down on the old one’s clock').not.toBeNull()
+
+    await h.page.waitForTimeout(1200)
+    expect((await program()).content).toBeNull()
+  })
+
+  test('uses the number the operator chose, not a fixed two minutes', async () => {
+    /*
+     * Both halves of the wiring at once: the verse is put up by Auto live from
+     * the renderer, and the clock that takes it down is kept in main.
+     */
+    await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 3 } })
+    try {
+      await invoke(h.page, 'transcribe:start', 'remote').catch(() => undefined)
+      await h.page.evaluate(() => {
+        ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } })
+          .__STORE__.getState()
+          .setAutoLive(true)
+      })
+
+      await say('Please open your bibles to Philippians chapter 4 verse 13', 900)
+      await until('scripture to reach the screens', (p) => p.content?.type === 'scripture', 12_000)
+
+      await h.page.waitForTimeout(3600)
+      expect((await program()).content, 'the verse outlived the three seconds it was given').toBeNull()
+    } finally {
+      await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
+    }
+  })
+
+  test('never clears when the operator sets it to nought', async () => {
+    await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 0 } })
+    try {
+      await say('Turn with me to Psalm chapter 23 verse 1', 900)
+      const shown = await until('scripture to reach the screens', (p) => p.content?.type === 'scripture', 12_000)
+      expect(shown.content?.type).toBe('scripture')
+
+      await h.page.waitForTimeout(2500)
+      expect((await program()).content, 'it cleared a screen the church asked to keep').not.toBeNull()
+    } finally {
+      await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
+      await invoke(h.page, 'program:clear')
+    }
+  })
+
+  test('leaves what an operator put up alone', async () => {
+    await invoke(h.page, 'program:show', verse)
+    await h.page.waitForTimeout(1800)
+    expect((await program()).content, 'it took down what somebody chose by hand').not.toBeNull()
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('a pending clear does not fire over what somebody chose next', async () => {
+    await invoke(h.page, 'program:show', verse, 1200)
+    await h.page.waitForTimeout(600)
+    // The operator overrides it by hand, which cancels the hold with it.
+    await invoke(h.page, 'program:show', { ...verse, ref: 'Psalm 23:1' })
+
+    await h.page.waitForTimeout(1400)
+    const state = await program()
+    expect(state.content, 'the app cleared a slide the operator had chosen').not.toBeNull()
+    if (state.content?.type === 'scripture') expect(state.content.ref).toBe('Psalm 23:1')
+    await invoke(h.page, 'program:clear')
+  })
 })

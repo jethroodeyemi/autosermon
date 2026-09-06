@@ -132,7 +132,8 @@ export interface Services {
     flush: () => Promise<void>
   }
   program?: {
-    show: (content: import('../shared/types').ProgramContent) => void
+    /** `holdMs` takes it down again on its own; see `program:show`. */
+    show: (content: import('../shared/types').ProgramContent, holdMs?: number) => void
     clear: () => void
     /** The media layer beneath the slide: set it, or clear either half. */
     showMedia: (media: unknown) => void
@@ -144,7 +145,15 @@ export interface Services {
   }
   timer?: {
     state: () => import('../shared/types').TimerState
-    startSession: (id: string) => void
+    /**
+     * Run a schedule item, optionally already part-way through it.
+     *
+     * `elapsedSeconds` is for joining a service late: an item that started at
+     * twenty past nine and is picked up at twenty-five past has ten minutes
+     * left, not fifteen, and a back screen counting down from fifteen is worse
+     * than no clock at all.
+     */
+    startSession: (id: string, elapsedSeconds?: number) => void
     /** The running schedule item's name, or null when nothing is running. */
     currentSessionName: () => string | null
     /** The order of service loaded in the Timer, which is the one being run. */

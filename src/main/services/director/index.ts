@@ -41,6 +41,21 @@ import { POINTS_SCHEMA, POINTS_SYSTEM, prayerPoints, readPoints, samePoint } fro
  * Long enough to pray it, short enough that a stale point is not still there
  * when the next one is being prayed.
  */
+/**
+ * How long anything the app put up by itself stays, at the outside.
+ *
+ * The rules below are tighter where there is something better to go on — a
+ * song slide goes when the singing stops, a prayer point when the next one
+ * arrives — but each of those needs the room to keep talking to notice. This
+ * is the backstop for when it does not, and it starts again with every new
+ * thing shown. Nought, which is a church saying it would rather the last thing
+ * stayed, means no backstop.
+ */
+const holdMs = (): number | undefined => {
+  const seconds = ctxRef?.settings().display.autoClearSeconds
+  return seconds && seconds > 0 ? seconds * 1000 : undefined
+}
+
 const POINT_MS = 22_000
 
 /** How long to keep showing a song slide after the singing stops. */
@@ -260,7 +275,7 @@ const showSlide = (itemId: Id, slideIndex: number): void => {
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
-  ctx().services.program?.show({ type: 'slide', itemId, slideIndex, slide })
+  ctx().services.program?.show({ type: 'slide', itemId, slideIndex, slide }, holdMs())
   position = { itemId, slideIndex }
   lastSongAt = now()
   pointClearAt = 0
@@ -269,10 +284,13 @@ const showSlide = (itemId: Id, slideIndex: number): void => {
 
 /** Puts a prayer point on the screens as a note. */
 const showPoint = (text: string): void => {
-  ctx().services.program?.show({
-    type: 'note',
-    note: { id: makeId(), text, type: 'point', at: now(), starred: false, shared: true }
-  })
+  ctx().services.program?.show(
+    {
+      type: 'note',
+      note: { id: makeId(), text, type: 'point', at: now(), starred: false, shared: true }
+    },
+    holdMs()
+  )
   pointClearAt = now() + POINT_MS
   publish()
 }
@@ -285,11 +303,27 @@ const showPoint = (text: string): void => {
  * part of the service that is actually happening, not the part that was
  * scheduled to be.
  */
-const enterSegment = (index: number): void => {
+/**
+ * How far into an item the morning already is.
+ *
+ * Only ever asked at the moment a service is picked up, and only of the item
+ * the sheet's own times chose — the answer for a handover heard in the room is
+ * always nought, because as far as the room is concerned it is starting now.
+ */
+const goneFrom = (start: string | undefined): number => {
+  if (!start) return 0
+  const [h, m] = start.split(':').map(Number)
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0
+  const clock = new Date()
+  const gone = (clock.getHours() * 60 + clock.getMinutes() - (h * 60 + m)) * 60 + clock.getSeconds()
+  return gone > 0 ? gone : 0
+}
+
+const enterSegment = (index: number, elapsedSeconds = 0): void => {
   const session = sessions[index]
   if (!session) return
   trace('enter', { index, name: session.name, kind: session.kind, weights: tracker.weights(now()) })
-  ctx().services.timer?.startSession(session.id)
+  ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
   position = null
   recentPoints = []
@@ -468,6 +502,14 @@ const onLine = (line: TranscriptLine): void => {
   if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId, false)) {
     const kind = tracker.singingKind()
     if (kind) tracker.observe(kind, 0.6, at)
+    /*
+     * Before the service has been placed there is no kind to vote for — a
+     * choir is a choir whichever of the morning's singing items this is, and
+     * which one it is depends on the time of day rather than on the words. So
+     * what gets recorded is the bare fact that the room is singing, which is
+     * what places it.
+     */
+    else tracker.observeSinging(at)
   }
 
   const move = tracker.advance(at, new Date())
@@ -615,6 +657,20 @@ const start = async (): Promise<void> => {
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()
+
+  /*
+   * Place it now, rather than on the first thing it hears.
+   *
+   * A service is not always started before it starts. The app gets opened
+   * late, or restarted mid-morning, and waiting for whisper to deliver a line
+   * before deciding where the service is leaves half a minute of "Listening…"
+   * with the screens blank — and, worse, leaves the timer unstarted for an
+   * item already half over. The clock is enough to place it on its own, so it
+   * does, and the first thing actually heard corrects it if the morning has
+   * run away from the sheet.
+   */
+  const move = tracker.advance(now(), new Date())
+  if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start))
   publish()
 }
 

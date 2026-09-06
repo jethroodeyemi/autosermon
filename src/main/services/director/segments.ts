@@ -61,6 +61,28 @@ export const DEFAULT_TUNING: TrackerTuning = {
 }
 
 /**
+ * How far ahead of its printed start a segment has to be before the sheet
+ * starts arguing against moving into it, and where that argument is strongest.
+ *
+ * The room decides, but not on its own and not at any hour. A service was
+ * moved into its Thanksgiving Celebration with five minutes of the sermon
+ * still to run, on a phrase in a sermon that sounded like a handover — and a
+ * run sheet that says the sermon has five minutes left is real evidence
+ * against that, which was being thrown away. So an early move costs more: at
+ * the printed time it costs nothing, and five minutes early it costs seven
+ * tenths again.
+ *
+ * The surcharge is set by what separates the two cases rather than by taste.
+ * A phrase gives two observations, worth about 1.75 once decayed; a real early
+ * handover — a choir actually called up — goes on arriving, and four over
+ * three quarters of a minute come to about 2.7. A bar of 2.38 sits between
+ * them. Doubling it, which was the first guess, sat at 2.8 and threw away the
+ * real handover along with the phrase.
+ */
+const EARLY_FULL_MS = 5 * 60_000
+const EARLY_COST = 0.7
+
+/**
  * How far past a segment's scheduled start the clock alone may move things on.
  *
  * Long, because the clock is the weaker signal. A service that is four minutes
@@ -77,7 +99,7 @@ const CLOCK_GRACE_MS = 4 * 60_000
  * staying — so an app started outside the times on the sheet walked the whole
  * order of service in five lines. No part of a service is over in a minute.
  */
-const MIN_SEGMENT_MS = 60_000
+export const MIN_SEGMENT_MS = 60_000
 
 /**
  * How long the room must keep singing before that alone moves the service.
@@ -225,6 +247,15 @@ export class SegmentTracker {
    * thanksgiving was never reached.
    */
   singingKind(): SegmentKind | null {
+    /*
+     * Before the service has been placed there is no "here" to look ahead
+     * from, and looking ahead from nowhere means looking ahead from the top of
+     * the sheet — so joining a service at twenty-five past nine, with the
+     * choir in full voice, produced evidence for the Praise & Worship of an
+     * hour and a half earlier. Which singing item this is is then a question
+     * for the clock, and `placeAtStart` asks it.
+     */
+    if (this.index === -1) return null
     const here = this.kindAt(this.index)
     if (here === 'praise' || here === 'thanksgiving') return here
     /*
@@ -259,17 +290,35 @@ export class SegmentTracker {
    * the morning the first time it misses a handover. Looking ahead costs
    * nothing and the evidence bar is the same.
    */
-  private aheadIndex(now: number): { index: number; weight: number } | null {
+  private aheadIndex(now: number, wallClock: Date): { index: number; weight: number } | null {
     let best: { index: number; weight: number } | null = null
     for (let i = this.index + 1; i < this.sessions.length; i += 1) {
       const support = this.support(this.kindAt(i), now)
+      /*
+       * What it costs to move on before the sheet says to.
+       *
+       * Nothing at the printed time, rising to seven tenths again five minutes
+       * ahead of it — so the same handover phrase that moves a service on time
+       * cannot move it out of a sermon with five minutes still to run.
+       */
+      const early = this.earlyBy(i, wallClock)
+      const scale = 1 + (EARLY_COST * Math.min(early, EARLY_FULL_MS)) / EARLY_FULL_MS
       // Heard enough, heard more than once, and heard over a stretch of time.
-      if (support.weight < this.tuning.moveWeight) continue
-      if (support.count < this.tuning.moveObservations) continue
-      if (support.spread < this.tuning.moveSpreadMs) continue
+      if (support.weight < this.tuning.moveWeight * scale) continue
+      if (support.count < this.tuning.moveObservations + (early > 0 ? 1 : 0)) continue
+      if (support.spread < this.tuning.moveSpreadMs * scale) continue
       if (!best || support.weight > best.weight) best = { index: i, weight: support.weight }
     }
     return best
+  }
+
+  /** How long until a segment is printed to begin, or nought once it is due. */
+  private earlyBy(index: number, wallClock: Date): number {
+    if (!this.clockApplies(wallClock)) return 0
+    const start = this.sessions[index]?.start
+    if (!start) return 0
+    const minutes = minutesOfDay(start) - (wallClock.getHours() * 60 + wallClock.getMinutes())
+    return minutes > 0 ? minutes * 60_000 : 0
   }
 
 
@@ -392,12 +441,7 @@ export class SegmentTracker {
 
     // Nothing has started yet: the first thing that sounds like the service
     // beginning starts it.
-    if (this.index === -1) {
-      const first = this.sessions.findIndex((s) => this.support(s.kind ?? 'other', now).weight >= 0.6)
-      if (first >= 0) return this.moveTo(first, now, 'start')
-      if (this.dueIndex(wallClock) === 0) return this.moveTo(0, now, 'clock')
-      return null
-    }
+    if (this.index === -1) return this.placeAtStart(now, wallClock)
 
     if (next === -1) return null
 
@@ -457,7 +501,7 @@ export class SegmentTracker {
      * back and forth across a handover — while still letting the service skip
      * an item nobody did.
      */
-    const ahead = this.aheadIndex(now)
+    const ahead = this.aheadIndex(now, wallClock)
     if (ahead && ahead.weight > here) return this.moveTo(ahead.index, now, 'cue')
     void next
 
@@ -490,6 +534,57 @@ export class SegmentTracker {
     if (!first || !last) return false
     const now = wallClock.getHours() * 60 + wallClock.getMinutes()
     return now >= minutesOfDay(first) - 60 && now <= minutesOfDay(last) + 90
+  }
+
+  /**
+   * Where to join a service, including one already halfway through.
+   *
+   * Handing over at nine twenty-five, because somebody has just arrived at the
+   * desk or the app was restarted, has to land on the Thanksgiving
+   * Celebration — not on the Praise & Worship of an hour and a half ago. The
+   * old rule took the first item whose kind the room sounded like, so hearing
+   * singing during the thanksgiving placed the service in the morning's first
+   * singing item and, since the tracker only moves forward, left it there.
+   *
+   * Nothing is committed yet, which makes this the one moment every signal can
+   * be weighed together and the one moment the answer may lie in either
+   * direction. What is heard still decides *what* is happening, because a
+   * service runs late and a sheet does not know that. What the clock decides
+   * is *which* one: a morning has two prayer items and two singing items, and
+   * "the first one of that kind" is only the right answer for the first half
+   * hour. Where nothing has been heard yet — an app opened into a quiet
+   * moment — the sheet is all there is, and it is enough.
+   */
+  private placeAtStart(now: number, wallClock: Date): SegmentMove | null {
+    const due = this.clockApplies(wallClock) ? this.dueIndex(wallClock) : -1
+    const anchor = due >= 0 ? due : 0
+
+    /** Of the items that fit, the one nearest to where the sheet says we are. */
+    const nearest = (fits: (index: number) => boolean): number => {
+      let best = -1
+      this.sessions.forEach((_, index) => {
+        if (!fits(index)) return
+        if (best === -1 || Math.abs(index - anchor) < Math.abs(best - anchor)) best = index
+      })
+      return best
+    }
+
+    // What has been said outranks the rest: it is about this minute.
+    const said = nearest((index) => this.support(this.kindAt(index), now).weight >= 0.6)
+    if (said >= 0) return this.moveTo(said, now, 'start')
+
+    // Then what is being sung, which says the kind but not which one of it.
+    const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
+    if (singingNow) {
+      const sung = nearest((index) => {
+        const kind = this.kindAt(index)
+        return kind === 'praise' || kind === 'thanksgiving'
+      })
+      if (sung >= 0) return this.moveTo(sung, now, 'start')
+    }
+
+    // And failing both, the sheet alone: at nine o'clock a service is preaching.
+    return due >= 0 ? this.moveTo(due, now, 'start') : null
   }
 
   /** Which segment the printed times say should be running now. */

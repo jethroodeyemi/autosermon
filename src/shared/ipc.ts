@@ -370,7 +370,15 @@ export interface ApiSchema {
   ) => Promise<{ ok: boolean; ms?: number; ratio?: number; error?: string }>
 
   /* ----- program output ----- */
-  'program:show': (content: ProgramContent) => Promise<void>
+  /**
+   * Put something on the screens.
+   *
+   * `holdMs` is for content the app chose by itself — a verse it heard, a
+   * prayer point it wrote, a song slide it followed — which comes down again
+   * after that long unless something replaces it first. Anything an operator
+   * put up passes nothing and stays until they say otherwise.
+   */
+  'program:show': (content: ProgramContent, holdMs?: number) => Promise<void>
   'program:clear': () => Promise<void>
   /** Puts a background on the media layer, or clears it when given null. */
   'program:showMedia': (media: Background | null) => Promise<void>

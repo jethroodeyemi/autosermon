@@ -941,6 +941,15 @@ export interface Settings {
       outputId: Id | null
     }
     timer: { show: boolean; fontSize: number }
+    /**
+     * Seconds an unchanged slide the app put up stays before it clears itself.
+     *
+     * Only ever applies to what the app chose by itself — a verse it heard, a
+     * prayer point it wrote, a song slide it followed. What an operator puts
+     * up is their decision and stays until they change it. Zero switches it
+     * off, for a church that would rather the last thing shown stayed.
+     */
+    autoClearSeconds: number
     fadeScripture: boolean
     scriptureLayoutId: Id | null
     notesLayoutId: Id | null

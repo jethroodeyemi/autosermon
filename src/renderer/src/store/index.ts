@@ -44,6 +44,18 @@ import { newId } from '@/lib/id'
 
 const api = (): Window['autosermon'] => window.autosermon
 
+/**
+ * How long something the app put on the screens by itself stays there.
+ *
+ * The same setting the director uses, and for the same reason: what the app
+ * chose it should also take back, because nobody is watching to.
+ */
+const autoHoldMs = (settings: Settings | null): number | undefined => {
+  const seconds = settings?.display.autoClearSeconds
+  return seconds && seconds > 0 ? seconds * 1000 : undefined
+}
+
+
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
 export type LeftTab = 'playlist' | 'library' | 'notes'
 export type VerseTab = 'chat' | 'bible'
@@ -258,7 +270,7 @@ export interface AppActions {
   saveSchedule: (s: Schedule) => Promise<void>
 
   /* output */
-  goLive: (content: ProgramContent, key?: string | null) => Promise<void>
+  goLive: (content: ProgramContent, key?: string | null, holdMs?: number) => Promise<void>
   goLiveSlide: (itemId: Id, index: number) => Promise<void>
   clearLive: () => Promise<void>
   /** Puts a background on the media layer, under whatever slide is up. */
@@ -550,12 +562,22 @@ export const useStore = create<Store>()(
           const bar = get().settings?.bible.general.autoLiveThreshold ?? 85
           const sure = e.detection.kind === 'direct' || e.detection.confidence >= bar
           if (get().autoLive && sure && e.detection.verses.length) {
-            void get().goLive({
-              type: 'scripture',
-              verses: e.detection.verses,
-              ref: e.detection.ref,
-              translation: get().translation
-            })
+            /*
+             * Auto live is the app deciding, so the verse comes down again on
+             * its own. Left up it stayed through everything that followed —
+             * the preacher moved on, the choir came up, and Romans 8 was still
+             * on the livestream.
+             */
+            void get().goLive(
+              {
+                type: 'scripture',
+                verses: e.detection.verses,
+                ref: e.detection.ref,
+                translation: get().translation
+              },
+              null,
+              autoHoldMs(get().settings)
+            )
           }
           break
         case 'transcription:note':
@@ -931,8 +953,8 @@ export const useStore = create<Store>()(
 
     /* ------------------------------------------------------- output */
 
-    async goLive(content, key) {
-      await api()['program:show'](content)
+    async goLive(content, key, holdMs) {
+      await api()['program:show'](content, holdMs)
       set({ liveKey: key ?? null })
     },
 

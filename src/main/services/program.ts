@@ -547,7 +547,28 @@ const onDisplaysChanged = (): void => {
   void relocate()
 }
 
-const show = (content: ProgramContent): void => {
+/**
+ * Takes down content the app put up by itself, after a while.
+ *
+ * A verse the preacher read stayed on every screen until something else
+ * happened to replace it, which through a quiet stretch of a service meant
+ * until the end of it. What an operator puts up by hand stays up — that is
+ * them deciding — so only the automatic paths ask for a hold, and the next
+ * thing shown, by anyone, replaces the pending clear rather than adding to it.
+ */
+let holdTimer: ReturnType<typeof setTimeout> | null = null
+
+const holdFor = (ms: number | undefined): void => {
+  if (holdTimer) clearTimeout(holdTimer)
+  holdTimer = null
+  if (!ms || !Number.isFinite(ms) || ms <= 0) return
+  holdTimer = setTimeout(() => {
+    holdTimer = null
+    clearSlide()
+  }, ms)
+}
+
+const show = (content: ProgramContent, holdMs?: number): void => {
   /*
    * Refuse before touching what is on screen.
    *
@@ -565,6 +586,7 @@ const show = (content: ProgramContent): void => {
   if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
   }
+  holdFor(holdMs)
   publish()
 }
 
@@ -576,6 +598,7 @@ const show = (content: ProgramContent): void => {
  * reachable separately below.
  */
 const clear = (): void => {
+  holdFor(undefined)
   state.content = null
   state.media = null
   state.transition = { ...DEFAULT_TRANSITION }
@@ -606,6 +629,7 @@ const clearMedia = (): void => {
  * of the one that was just removed.
  */
 const clearSlide = (): void => {
+  if (holdTimer) holdFor(undefined)
   state.content = null
   state.transition = { ...DEFAULT_TRANSITION }
   publish()
@@ -714,8 +738,8 @@ const mod: ServiceModule = {
      */
     ensureOutputs()
 
-    context.handle('program:show', async (content) => {
-      show(content)
+    context.handle('program:show', async (content, holdMs) => {
+      show(content, holdMs)
     })
 
     context.handle('program:clear', async () => {

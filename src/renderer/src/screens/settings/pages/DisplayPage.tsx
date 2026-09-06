@@ -234,6 +234,18 @@ const WebThemeCard: React.FC = () => {
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
       )}
+      <NumberRow
+        label="Clear automatic slides after"
+        desc={
+          d.autoClearSeconds > 0
+            ? 'Seconds an unchanged slide the app put up stays before it clears. What you put up by hand stays until you change it. 0 never clears.'
+            : 'Never clears. Whatever the app last put up stays on the screens until something replaces it.'
+        }
+        value={d.autoClearSeconds}
+        min={0}
+        max={3600}
+        onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
+      />
       <SwitchRow
         label="Fade scripture transition"
         desc="Fades scripture between verses and when cleared, on every screen"

@@ -1037,7 +1037,21 @@ test.describe('recorder', () => {
       /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
     )
 
-    // A service session gives the take something to be named after.
+    /*
+     * A service session gives the take something to be named after.
+     *
+     * The schedule is emptied first because the recorder prefers the running
+     * schedule item's name, which is right — a take belongs to "The WORD"
+     * rather than to a timestamp — and an earlier test in this file left one
+     * running, so the takes came out named after its sermon.
+     */
+    await invoke(h.page, 'timer:setSchedule', {
+      id: 's36-naming',
+      name: 's36 Naming',
+      sessions: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
     await invoke(h.page, 'transcribe:newSession')
     await invoke(h.page, 'settings:patch', {
       recorder: { naming: 'session-timestamp', includeSessionName: true }
