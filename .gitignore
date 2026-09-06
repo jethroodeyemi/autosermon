@@ -27,3 +27,6 @@ shot-*.png
 
 # TypeScript incremental build state — regenerated, never reviewed.
 *.tsbuildinfo
+
+# Recordings and run reports from validation runs
+.cache/

@@ -482,6 +482,15 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
+  /**
+   * Turns a playlist into a schedule of one session per song.
+   *
+   * A new schedule, not this one with its contents replaced. It used to write
+   * over whatever was loaded, keeping its id and taking the playlist's name —
+   * so an operator who picked "1st Service" here, reasonably enough, watched
+   * their imported order of service become forty one-minute songs, under the
+   * same name, with nothing to undo it.
+   */
   const fromPlaylist = async (p: Playlist): Promise<void> => {
     try {
       const built = await api['timer:sessionFromPlaylist'](p.id)
@@ -489,7 +498,15 @@ export const TimerScreen: React.FC = () => {
         push('warn', `“${p.name}” has nothing that can become a timed session.`)
         return
       }
-      await persist(built, p.name)
+      await saveSchedule({
+        id: makeId(),
+        // Named apart from the playlist so the two never read as one thing in
+        // a list of schedules, which is how this was mistaken for a service.
+        name: `${p.name} (songs)`,
+        sessions: built,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      })
       push('success', `Built ${built.length} sessions from “${p.name}”.`)
     } catch (err) {
       push('error', `Could not build a schedule from “${p.name}”. ${errText(err)}`)
@@ -740,11 +757,25 @@ export const TimerScreen: React.FC = () => {
               checked: sch.id === schedule?.id,
               onSelect: () => void loadSchedule(sch)
             })),
-            ...(schedules.length && playlists.length ? [{ sep: true }] : []),
-            ...playlists.map((p) => ({
-              label: `From ${p.name}`,
-              onSelect: () => void fromPlaylist(p)
-            }))
+            /*
+             * Playlists one level down, because they are not schedules.
+             * Listed flat beside them, and named the same by an import that
+             * makes both, "From 1st Service" read as another way of loading
+             * the first service rather than as a way of replacing it with its
+             * own song list.
+             */
+            ...(playlists.length
+              ? [
+                  { sep: true },
+                  {
+                    label: 'Build one from a playlist',
+                    items: playlists.map((p) => ({
+                      label: p.name,
+                      onSelect: () => void fromPlaylist(p)
+                    }))
+                  }
+                ]
+              : [])
           ]
         },
         { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
@@ -1061,7 +1092,7 @@ export const TimerScreen: React.FC = () => {
                     onClick={(e) =>
                       openUnder(
                         e,
-                        playlists.map((p) => ({ label: `From ${p.name}`, onSelect: () => void fromPlaylist(p) }))
+                        playlists.map((p) => ({ label: p.name, onSelect: () => void fromPlaylist(p) }))
                       )
                     }
                   >

@@ -32,6 +32,27 @@ const AUDIO = process.env.AUDIO ?? ''
 const SONGS = process.env.SONGS ?? ''
 const OUT = process.env.OUT ?? ''
 const SPEED = Number(process.env.SPEED ?? '3')
+/**
+ * The church's own documents, instead of a hand-written list of what was sung.
+ *
+ * When the recording is of a service whose sheets exist — the September 6th
+ * first service is — the honest test is the one the church would run: import
+ * the documents, load the order of service, press the button. Nothing about
+ * the songs, the order or the times is then supplied by the test.
+ */
+const DOCS = (process.env.DOCS ?? '').split(',').map((d) => d.trim()).filter(Boolean)
+const SERVICE = process.env.SERVICE ?? '1st Service'
+/**
+ * Move the printed times so the service begins now.
+ *
+ * The app reads the time of day: it places a service that has already started,
+ * and the sheet's times argue against leaving a segment early. Replaying at a
+ * fixed hour of the afternoon tests neither. Offsets are divided by SPEED so
+ * the sheet keeps pace with the replay — exact at 1x, and at anything faster
+ * the sheet's minutes are compressed while the thresholds measured against it
+ * are not, so run the number that matters at 1x.
+ */
+const ALIGN = process.env.ALIGN === '1'
 
 test.describe.configure({ timeout: 4 * 60 * 60_000 })
 
@@ -92,7 +113,10 @@ const ORDER: Array<[string, string, number]> = [
 
 test('plays a whole recorded service into the app and writes down what it did', async () => {
   test.skip(!AUDIO || !existsSync(AUDIO), 'set AUDIO to a service recording')
-  test.skip(!SONGS || !existsSync(SONGS), 'set SONGS to the directory of ground-truth song lists')
+  test.skip(
+    !DOCS.length && (!SONGS || !existsSync(SONGS)),
+    'set DOCS to the church documents, or SONGS to ground-truth song lists'
+  )
 
   const h: Harness = await launch()
 
@@ -132,50 +156,95 @@ test('plays a whole recorded service into the app and writes down what it did', 
 
   /* ------------------------------------------- the service, as it was */
 
-  const items = [
-    ...songsFrom(join(SONGS, 'songs-praise.json'), 'Praise & Worship'),
-    ...songsFrom(join(SONGS, 'songs-thanks.json'), 'Thanksgiving')
-  ]
-  for (const item of items) await invoke(h.page, 'library:saveItem', item)
+  let items: ServiceItem[]
+  let schedule: Schedule
+  let playlistId: string
 
-  const playlist = {
-    id: makeId(),
-    name: 'August 2 — 1st Service',
-    itemIds: items.map((i) => i.id),
-    createdAt: Date.now(),
-    updatedAt: Date.now()
-  }
-  await invoke(h.page, 'library:savePlaylist', playlist)
+  if (DOCS.length) {
+    // Exactly what the church does with the files their teams send.
+    const imported = await invoke<{ ok: boolean; created: { schedules: string[] } }>(h.page, 'service:import', DOCS)
+    expect(imported.ok, 'the documents did not import').toBe(true)
 
-  const firstOf = (tag: string): string | null => items.find((i) => i.tags.includes(tag))?.id ?? null
-  const sessions: Session[] = ORDER.map(([name, start, minutes]) => {
-    const kind = segmentKind(name)
-    const session: Session = {
+    const snap = await invoke<{ schedules: Schedule[]; playlists: Array<{ id: string; name: string; itemIds: string[] }>; items: ServiceItem[] }>(
+      h.page,
+      'library:snapshot'
+    )
+    const found = snap.schedules.find((s) => s.name.includes(SERVICE))
+    const list = snap.playlists.find((p) => p.name.includes(SERVICE))
+    expect(found, `no schedule for ${SERVICE} came out of those documents`).toBeTruthy()
+    expect(list, `no playlist for ${SERVICE} came out of those documents`).toBeTruthy()
+    schedule = found!
+    playlistId = list!.id
+    items = snap.items.filter((i) => list!.itemIds.includes(i.id))
+  } else {
+    items = [
+      ...songsFrom(join(SONGS, 'songs-praise.json'), 'Praise & Worship'),
+      ...songsFrom(join(SONGS, 'songs-thanks.json'), 'Thanksgiving')
+    ]
+    for (const item of items) await invoke(h.page, 'library:saveItem', item)
+
+    const playlist = {
+      id: makeId(),
+      name: 'August 2 — 1st Service',
+      itemIds: items.map((i) => i.id),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    await invoke(h.page, 'library:savePlaylist', playlist)
+    playlistId = playlist.id
+
+    const firstOf = (tag: string): string | null => items.find((i) => i.tags.includes(tag))?.id ?? null
+    const sessions: Session[] = ORDER.map(([name, start, minutes]) => ({
       id: makeId(),
       name,
       start,
       duration: minutes * 60,
-      kind,
+      kind: segmentKind(name),
       triggerItemId:
-        kind === 'praise' ? firstOf('Praise & Worship') : kind === 'thanksgiving' ? firstOf('Thanksgiving') : null,
+        segmentKind(name) === 'praise'
+          ? firstOf('Praise & Worship')
+          : segmentKind(name) === 'thanksgiving'
+            ? firstOf('Thanksgiving')
+            : null,
       triggerSlideIndex: 0,
       triggered: false
+    }))
+    schedule = {
+      id: makeId(),
+      name: 'August 2 — 1st Service',
+      sessions,
+      createdAt: Date.now(),
+      updatedAt: Date.now()
     }
-    return session
-  })
-  const schedule: Schedule = {
-    id: makeId(),
-    name: 'August 2 — 1st Service',
-    sessions,
-    createdAt: Date.now(),
-    updatedAt: Date.now()
   }
+
+  if (ALIGN) {
+    const printed = schedule.sessions.map((s) => s.start).find(Boolean)
+    if (printed) {
+      const [h0, m0] = printed.split(':').map(Number)
+      const base = h0 * 60 + m0
+      const now = new Date()
+      const pad = (n: number): string => String(n).padStart(2, '0')
+      schedule = {
+        ...schedule,
+        sessions: schedule.sessions.map((s) => {
+          if (!s.start) return s
+          const [hh, mm] = s.start.split(':').map(Number)
+          const offset = Math.round((hh * 60 + mm - base) / SPEED)
+          const at = (now.getHours() * 60 + now.getMinutes() + offset + 1440) % 1440
+          return { ...s, start: `${pad(Math.floor(at / 60))}:${pad(at % 60)}`, triggered: false }
+        })
+      }
+    }
+  }
+
+  const sessions = schedule.sessions
   await invoke(h.page, 'library:saveSchedule', schedule)
   await invoke(h.page, 'timer:setSchedule', schedule)
 
   await invoke(h.page, 'program:setupScreens')
   await invoke(h.page, 'program:setLive', true)
-  await invoke(h.page, 'director:use', schedule.id, playlist.id)
+  await invoke(h.page, 'director:use', schedule.id, playlistId)
 
   // Auto live is what puts scripture on the screen; the director only places
   // the service. A sermon runs itself only with both.

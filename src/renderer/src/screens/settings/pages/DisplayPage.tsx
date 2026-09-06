@@ -52,18 +52,34 @@ export const DisplayPage: React.FC = () => {
 /**
  * The screens tab.
  *
- * One card, because there is one list: the monitors this computer has and the
- * placeholders the operator made. There used to be a "Main screen" card here
- * with a Second display switch — from when there was a single audience output
- * — and then a separate Monitors card beside the outputs, which said the same
- * thing twice.
+ * The list of screens, and the one rule that applies to all of them at once.
+ * There used to be a "Main screen" card here with a Second display switch —
+ * from when there was a single audience output — and then a separate Monitors
+ * card beside the outputs, which said the same thing twice.
  */
 const ScreensTab: React.FC = () => {
   const settings = useSettings()
+  const patchSettings = useStore((s) => s.patchSettings)
   if (!settings) return <PageBusy />
+  const seconds = settings.display.autoClearSeconds
   return (
     <Stack>
       <OutputsCard />
+      <Card title="Automatic slides">
+        <NumberRow
+          label="Clear after"
+          desc={
+            seconds > 0
+              ? 'Seconds an unchanged slide the app put up by itself stays on the screens. Starts again with each new slide. Anything you put up by hand stays until you change it.'
+              : 'Never cleared. Whatever the app last put up stays on the screens until something replaces it.'
+          }
+          value={seconds}
+          min={0}
+          max={3600}
+          right={<span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>{seconds > 0 ? 'seconds' : 'off'}</span>}
+          onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
+        />
+      </Card>
     </Stack>
   )
 }
@@ -234,18 +250,6 @@ const WebThemeCard: React.FC = () => {
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
       )}
-      <NumberRow
-        label="Clear automatic slides after"
-        desc={
-          d.autoClearSeconds > 0
-            ? 'Seconds an unchanged slide the app put up stays before it clears. What you put up by hand stays until you change it. 0 never clears.'
-            : 'Never clears. Whatever the app last put up stays on the screens until something replaces it.'
-        }
-        value={d.autoClearSeconds}
-        min={0}
-        max={3600}
-        onCommit={(autoClearSeconds) => void patchSettings({ display: { autoClearSeconds } })}
-      />
       <SwitchRow
         label="Fade scripture transition"
         desc="Fades scripture between verses and when cleared, on every screen"
