@@ -3,6 +3,7 @@
  * audience on-air control, upgrade and the account menu.
  */
 import React from 'react'
+import { AutoService } from '@/components/AutoService'
 import { useStore, type Screen } from '@/store'
 import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
@@ -129,6 +130,12 @@ export const AppHeader: React.FC = () => {
           )
         })}
       </nav>
+
+      {/*
+        Next to the nav, because handing the service over is the one thing an
+        operator does that is about the whole service rather than a screen.
+      */}
+      <AutoService />
 
       <div className="spacer" />
 

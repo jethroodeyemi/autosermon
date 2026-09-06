@@ -71,6 +71,7 @@ let scheduleId: Id | null = null
 let playlistId: Id | null = null
 
 let sessions: Session[] = []
+let scheduleName: string | null = null
 let items = new Map<Id, ServiceItem>()
 let songIndex = new SongIndex([])
 let tracker = new SegmentTracker([])
@@ -161,6 +162,8 @@ const state = (): DirectorState => {
   return {
     enabled,
     scheduleId,
+    scheduleName,
+    segmentCount: sessions.length,
     playlistId,
     segmentIndex: segment.index,
     segmentName: session?.name ?? null,
@@ -201,10 +204,19 @@ const reload = async (): Promise<void> => {
    * visibly, and the operator's own choice always wins over both.
    */
   const runnable = snapshot.schedules.filter((s) => s.sessions.some((x) => x.kind && x.kind !== 'other'))
+  /*
+   * The order of service loaded in the Timer, unless told otherwise.
+   *
+   * That screen is where a church says which service it is running today, and
+   * it is already showing the times, the ministers and the running order. Any
+   * second place to say it is a way for the two to disagree.
+   */
+  const loaded = ctx().services.timer?.scheduleId() ?? null
   const schedule = scheduleId
     ? snapshot.schedules.find((s) => s.id === scheduleId)
-    : (runnable[0] ?? snapshot.schedules[0])
+    : (snapshot.schedules.find((s) => s.id === loaded) ?? runnable[0] ?? snapshot.schedules[0])
   scheduleId = schedule?.id ?? null
+  scheduleName = schedule?.name ?? null
   sessions = schedule?.sessions ?? []
   tracker.setSessions(sessions)
 

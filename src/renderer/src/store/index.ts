@@ -1029,7 +1029,19 @@ export const useStore = create<Store>()(
     },
 
     setDetFilter: (detFilter) => set({ detFilter }),
-    setAutoLive: (autoLive) => set({ autoLive }),
+    /*
+     * Auto live is held on while the app is running the service.
+     *
+     * A service running itself with scripture held back is not a thing anybody
+     * wants: the detector would go on finding verses and the screens would go
+     * on showing nothing, which looks exactly like the app being broken. The
+     * one control that turns it off is the one that stops the service running
+     * itself.
+     */
+    setAutoLive: (autoLive) => {
+      if (!autoLive && get().director?.enabled) return
+      set({ autoLive })
+    },
     starDetection: (id) =>
       set((st) => ({
         detections: st.detections.map((d) => (d.id === id ? { ...d, starred: !d.starred } : d))

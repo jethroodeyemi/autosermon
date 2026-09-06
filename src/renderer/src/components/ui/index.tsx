@@ -526,6 +526,14 @@ export function useMenu(): {
   menu: React.ReactNode
   openAt: (e: React.MouseEvent, items: MenuItemSpec[], width?: number) => void
   openUnder: (e: React.MouseEvent, items: MenuItemSpec[], width?: number) => void
+  /**
+   * Anchor a dropdown to an element rather than to a click.
+   *
+   * For a menu whose contents have to be fetched before it can be shown: by the
+   * time the answer arrives the click event has been reset and its
+   * `currentTarget` is gone, so the element is what survives the wait.
+   */
+  openBelow: (anchor: HTMLElement, items: MenuItemSpec[], width?: number) => void
   close: () => void
   isOpen: boolean
 } {
@@ -545,10 +553,16 @@ export function useMenu(): {
     setState({ at: { x: r.left, y: r.bottom + 4 }, items, width })
   }, [])
 
+  const openBelow = useCallback((anchor: HTMLElement, items: MenuItemSpec[], width?: number) => {
+    const r = anchor.getBoundingClientRect()
+    setState({ at: { x: r.left, y: r.bottom + 4 }, items, width })
+  }, [])
+
   return {
     menu: state ? <Menu at={state.at} items={state.items} width={state.width} onClose={close} /> : null,
     openAt,
     openUnder,
+    openBelow,
     close,
     isOpen: state !== null
   }

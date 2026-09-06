@@ -147,6 +147,8 @@ export interface Services {
     startSession: (id: string) => void
     /** The running schedule item's name, or null when nothing is running. */
     currentSessionName: () => string | null
+    /** The order of service loaded in the Timer, which is the one being run. */
+    scheduleId: () => string | null
   }
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus

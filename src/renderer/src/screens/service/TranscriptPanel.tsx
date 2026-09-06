@@ -16,7 +16,6 @@ import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
-import { DirectorBar } from './DirectorBar'
 import s from './service.module.css'
 
 /* -------------------------------------------------------- capture */
@@ -392,6 +391,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const autoScroll = useStore((st) => st.autoScroll)
   const setAutoScroll = useStore((st) => st.setAutoScroll)
   const toggleTranscription = useStore((st) => st.toggleTranscription)
+  const autoRunning = useStore((st) => st.director?.enabled === true)
   const newTranscriptSession = useStore((st) => st.newTranscriptSession)
   const noiseReduction = useStore((st) => st.settings?.transcription.noiseReduction ?? false)
   const translation = useStore((st) => st.translation)
@@ -568,8 +568,17 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         <button
           type="button"
           className={cx(s.trBtn, listening && s.trBtnOn)}
-          title="Start / stop transcription (Shift+T)"
-          disabled={busy}
+          /*
+           * Held on while the app is running the service, which needs to hear
+           * the room to do anything at all. Stopping it there would leave a
+           * director listening to silence and an operator with no sign of it.
+           */
+          title={
+            autoRunning
+              ? 'The app is running the service and needs to hear the room. Stop it from the Auto button.'
+              : 'Start / stop transcription (Shift+T)'
+          }
+          disabled={busy || autoRunning}
           onClick={() => void toggleTranscription()}
         >
           {busy ? <Spinner /> : <span className={cx(s.trBtnDot, listening && s.trBtnDotSquare)} />}
@@ -586,8 +595,6 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           ···
         </button>
       </div>
-
-      <DirectorBar />
 
       {transcription.state === 'error' && (
         <div className={cx(s.banner, s.bannerDanger)} role="alert">

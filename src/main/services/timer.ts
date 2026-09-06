@@ -561,7 +561,15 @@ const mod: ServiceModule = {
        * to label what was happening — the recorder puts it in the filename.
        */
       currentSessionName: () =>
-        schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null
+        schedule?.sessions.find((s) => s.id === config.currentSessionId)?.name ?? null,
+      /*
+       * The order of service the operator has loaded.
+       *
+       * This screen is where a church chooses which service it is running, so
+       * it is the answer to "which one" for anything that has to know —
+       * rather than making them say it twice.
+       */
+      scheduleId: () => schedule?.id ?? null
     }
 
     await load()

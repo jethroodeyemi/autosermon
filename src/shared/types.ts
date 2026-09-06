@@ -645,6 +645,15 @@ export interface ProgramState {
 export interface DirectorState {
   enabled: boolean
   scheduleId: Id | null
+  /**
+   * The order of service it will run, named, and how many items it has.
+   *
+   * Reported rather than looked up by the caller: the renderer keeps its own
+   * copy of the loaded schedule and that copy can be behind, which is how the
+   * header came to offer to run a service the Timer was no longer showing.
+   */
+  scheduleName: string | null
+  segmentCount: number
   playlistId: Id | null
   /** Index into the schedule's sessions; -1 before the service starts. */
   segmentIndex: number

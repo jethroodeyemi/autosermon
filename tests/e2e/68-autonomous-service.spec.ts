@@ -177,21 +177,26 @@ test('the running order says where each part of the service begins', async () =>
   expect(headings).toContain('Thanksgiving Celebration')
 })
 
-test('does not run the sample service instead of the real one', async () => {
+test('runs the order of service that is loaded, not the first one in the library', async () => {
   /*
    * The failure an operator actually hit.
    *
    * A fresh library opens with a "Sample Service" playlist and a sample
-   * schedule, and both sort first. Pressing Run service picked those — a
+   * schedule, and both sort first. Pressing the button picked those — a
    * schedule whose items say nothing about which part of the morning they are,
-   * so every segment read as "other", so the app followed nothing and said
+   * so every segment read as "other", the app followed nothing, and said
    * nothing about it. Transcription poured in and no screen ever changed.
+   *
+   * The Timer is now the single place a church says which service it is
+   * running, so this follows it. Refusing a schedule that cannot be run is the
+   * button's job, where there is somebody to tell.
    */
+  await invoke(h.page, 'timer:setSchedule', firstService)
   const chosen = await invoke<DirectorState>(h.page, 'director:use', null, null)
 
-  expect(chosen.scheduleId, 'it fell back to a schedule that cannot be run').not.toBeNull()
   const snapshot = await invoke<{ schedules: Schedule[] }>(h.page, 'library:snapshot')
   const picked = snapshot.schedules.find((s) => s.id === chosen.scheduleId)!
+  expect(picked.name, 'it ran a different service to the one loaded').toContain('1st Service')
   expect(
     picked.sessions.some((s) => s.kind && s.kind !== 'other'),
     `picked "${picked.name}", which does not say which part of the service its items are`
@@ -210,9 +215,20 @@ test('sets up the four screens', async () => {
   await invoke(h.page, 'program:setLive', true)
 })
 
-test('hands the service over', async () => {
+test('hands the service over from the order of service alone', async () => {
+  /*
+   * No playlist is named, and none should have to be.
+   *
+   * The order of service loaded in Timer says which songs it uses, through the
+   * item each segment triggers — so asking the operator to pick a playlist as
+   * well was asking them to say the same thing twice, and gave them a way to
+   * say it two different ways.
+   */
   await invoke(h.page, 'timer:setSchedule', firstService)
-  const chosen = await invoke<DirectorState>(h.page, 'director:use', firstService.id, firstPlaylist.id)
+  const chosen = await invoke<DirectorState>(h.page, 'director:use', null, null)
+
+  expect(chosen.scheduleId, 'it did not take the schedule from Timer').toBe(firstService.id)
+  expect(chosen.playlistId, 'it did not find the playlist from the schedule').toBe(firstPlaylist.id)
   expect(chosen.songCount, 'the playlist has no songs it can recognise').toBeGreaterThan(10)
 
   await invoke(h.page, 'transcribe:start', 'remote')
@@ -222,6 +238,24 @@ test('hands the service over', async () => {
   expect(started.enabled).toBe(true)
   // Nothing has been heard, so it has not decided anything yet.
   expect(started.segmentIndex).toBe(-1)
+})
+
+test('holds the microphone and Auto live on while it runs', async () => {
+  /*
+   * A service running itself with the microphone off, or scripture held back,
+   * looks exactly like the app being broken: the detector goes on finding
+   * verses and the screens go on showing nothing. The only control that
+   * releases them is the one that stops the service running itself.
+   */
+  const locked = await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { autoLive: boolean; setAutoLive: (v: boolean) => void } }
+    }).__STORE__
+    store.getState().setAutoLive(true)
+    store.getState().setAutoLive(false)
+    return store.getState().autoLive
+  })
+  expect(locked, 'Auto live could be switched off mid-service').toBe(true)
 })
 
 test('follows the choir through praise and worship', async () => {
