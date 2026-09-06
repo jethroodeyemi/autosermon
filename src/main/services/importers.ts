@@ -13,6 +13,10 @@ import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
 import type { Schedule, ServiceItem, Session, Slide, TextTemplate } from '@shared/types'
 import { coerceItem, coerceSchedule, coerceSlide, isRecord } from './formats'
+import { docxText } from './docs/docx-text'
+import { pdfText } from './docs/pdf-text'
+import { looksLikeServicePlan, planToSessions, readServicePlans } from './docs/service-plan'
+import { DEFAULT_LINES_PER_SLIDE, looksLikeSongSheet, songbookFromText } from './docs/songbook'
 
 export interface TextChunk {
   text: string
@@ -852,6 +856,60 @@ const parsePlainText = (text: string, name: string, markdown: boolean): ForeignI
   return result
 }
 
+/* --------------------------------------------------- PDF / Word documents */
+
+/**
+ * A PDF or Word file, read as whatever it turns out to be.
+ *
+ * These two formats carry both of the documents a church sends before a
+ * Sunday — the run sheet and the choir's song list — and which one is in the
+ * file is decided by looking, not by the extension. A sheet of songs becomes
+ * one item per song; anything else falls back to the plain-text reader, which
+ * already knows how to find sections and slides.
+ */
+const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport => {
+  const bytes = new Uint8Array(buf)
+  const read = ext === 'pdf' ? pdfText(bytes) : null
+  const text = read ? read.text : docxText(bytes).text
+  if (!text.trim()) {
+    const failed = empty()
+    failed.warnings.push(
+      ext === 'pdf'
+        ? `${name}: that PDF holds no text — it is a scan. Import it as an image instead.`
+        : `${name}: the document contained no readable text.`
+    )
+    return failed
+  }
+
+  /*
+   * A run sheet first, because it is the one that can be read exactly.
+   *
+   * Only a PDF gets this: the parser works off the table's columns, and those
+   * survive in a PDF's geometry but not in a Word paragraph, where the cells
+   * arrive as separate lines with nothing saying which row they belonged to.
+   */
+  const rows = read ? read.rows.flat() : []
+  if (rows.length && looksLikeServicePlan(rows)) {
+    const result = empty()
+    for (const plan of readServicePlans(rows)) {
+      result.schedules.push({
+        id: makeId(),
+        name: plan.date ? `${plan.name} — ${plan.date}` : plan.name,
+        sessions: planToSessions(plan),
+        ...nowPair()
+      })
+    }
+    if (result.schedules.length) return result
+  }
+
+  if (looksLikeSongSheet(text)) {
+    const title = basename(name, extname(name))
+    const book = songbookFromText(text, name, DEFAULT_LINES_PER_SLIDE, [title])
+    if (book.items.length) return { items: book.items, schedules: [], warnings: book.warnings }
+  }
+  return parsePlainText(text, name, false)
+}
+
 /* -------------------------------------------------------------- dispatch */
 
 /** Read one foreign file. Warnings explain anything that could not be parsed. */
@@ -888,6 +946,9 @@ export const importForeignFile = async (file: string): Promise<ForeignImport> =>
       case 'md':
       case 'markdown':
         return parsePlainText(buf.toString('utf8'), name, true)
+      case 'pdf':
+      case 'docx':
+        return parseDocument(buf, name, ext)
       default:
         return parsePlainText(buf.toString('utf8'), name, false)
     }

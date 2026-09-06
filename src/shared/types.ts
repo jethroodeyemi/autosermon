@@ -398,6 +398,26 @@ export interface TranscriptionStatus {
 
 export type TimerMode = 'countdown' | 'countto'
 
+/**
+ * What the app does during a stretch of the service.
+ *
+ * A run sheet says "Praise & Worship", "Prayer Session", "The WORD". Those are
+ * not just labels: they decide what the app listens for and what it does with
+ * what it hears — follow the choir through a playlist, catch prayer points,
+ * put up the scripture being preached. Everything else is 'other', which is
+ * timed and shown but drives nothing on its own.
+ */
+export type SegmentKind =
+  | 'praise'
+  | 'prayer'
+  | 'word'
+  | 'thanksgiving'
+  | 'welcome'
+  | 'offering'
+  | 'specials'
+  | 'closing'
+  | 'other'
+
 export interface Session {
   id: Id
   name: string
@@ -405,6 +425,13 @@ export interface Session {
   start?: string
   /** Seconds. */
   duration: number
+  /**
+   * What the app should be doing here, from the item's name.
+   *
+   * Absent on schedules built before the app understood segments, and on any
+   * the operator typed by hand; those are treated as 'other'.
+   */
+  kind?: SegmentKind
   minister?: string
   /** Service item to trigger when the session starts. */
   triggerItemId?: Id | null
