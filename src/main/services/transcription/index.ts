@@ -626,7 +626,7 @@ const mod: ServiceModule = {
       const current = ctx.settings().transcription.localModel
       const installed = await listLocalModels(ctx).catch(() => [])
       const nothingInstalled = installed.every((m) => !m.installed)
-      if (current === 'whisper-base.en' && nothingInstalled) {
+      if ((current === 'whisper-base.en' || current === 'whisper-small') && nothingInstalled) {
         const wanted = recommendedLocalModel()
         if (wanted !== current) await ctx.patchSettings({ transcription: { localModel: wanted } })
       }

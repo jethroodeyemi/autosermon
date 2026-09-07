@@ -159,21 +159,25 @@ describe('the whole morning in one index', () => {
     expect(right / tried, `missed:\n${wrong.slice(0, 10).join('\n')}`).toBeGreaterThan(0.85)
   })
 
-  it('acts on a line the song repeats', () => {
+  it('follows a repeated chorus line once the song is established', () => {
     /*
      * Most of what a choir sings is a repeated line.
      *
-     * "Hallelujah oh my soul will sing" is printed three times in its own song,
-     * so it scores identically on three slides. Measuring the margin against
-     * the next-best slide made that nil and the follower could never enter the
-     * song at all — which, since choruses repeat, is most of praise and
-     * worship. The question worth asking is whether it could be a *different
-     * song*.
+     * "Hallelujah oh my soul will sing" is printed three times in its own
+     * song, so it scores identically on three slides; the question worth
+     * asking is whether it could be a *different song*, which is what the
+     * margin measures, and it cannot.
+     *
+     * It will not, on its own, *enter* the song: stripped of filler it is two
+     * consecutive pairs, and two pairs at full confidence is exactly the
+     * profile of the false matches measured over a real service — worship of
+     * a song that was not on the sheet scored a hundred on one pair. Once the
+     * song is established, one pair is enough to move between its slides.
      */
     const repeated = 'Hallelujah oh my soul will sing'
     const match = index.match(repeated)
     expect(match, 'a repeated chorus line matched nothing').toBeTruthy()
-    expect(shouldFollow(match, false), 'a repeated chorus line was not acted on').toBe(true)
+    expect(shouldFollow(match, true), 'a repeated chorus line was not followed').toBe(true)
   })
 
   it('acts on a single sung line, not just a whole slide', () => {
@@ -185,7 +189,7 @@ describe('the whole morning in one index', () => {
         for (const line of textOf(item, item.slides.indexOf(slide)).split('\n')) {
           if (lyricKeys(line).length < 4) continue
           tried += 1
-          if (shouldFollow(index.match(line), false)) acted += 1
+          if (shouldFollow(index.match(line), true)) acted += 1
         }
       }
     }
@@ -271,21 +275,29 @@ describe('what the gate is for', () => {
     expect(shouldFollow(match, false, false), 'a spoken line put a song on the screens').toBe(false)
   })
 
-  it('enters a song off one surviving pair when the room is singing', () => {
+  it('will not enter a song on one surviving pair, however sure it sounds', () => {
     /*
-     * The scores of a real sung line, as whisper heard it over a recorded
-     * service: the choir's "I come before you today, there's just one thing
-     * that I want" against the song it belongs to. Its second pair did not
-     * survive the PA, which is ordinary, and requiring one lost every song of
-     * that thanksgiving.
+     * This used to be the opposite test, written from a single line of one
+     * recording: the choir's own line came back with one surviving pair and
+     * was thrown away, so one pair was allowed to enter a song when the gate
+     * confirmed singing.
      *
-     * Stated as the numbers rather than the sentence because the sentence
-     * belongs to a different service's songs than the sheets loaded here.
+     * A whole service, labelled by hand, says that was too generous. In the
+     * six minutes of congregational worship before the choir's set — songs
+     * that are on no sheet — single pairs reached a hundred confidence
+     * repeatedly and would have put three different wrong songs on the
+     * screens. The choir's actual song, when it came, matched on three and
+     * four pairs. So one pair no longer enters, and the first line of a set
+     * is missed rather than the whole set being wrong.
      */
-    const sung = { itemId: 'x', slideIndex: 0, confidence: 48, margin: 21, pairs: 1 }
+    const onePair = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
+    expect(shouldFollow(onePair, false, true), 'one pair put a wrong song on the screens').toBe(false)
 
-    expect(shouldFollow(sung, false, true), 'a sung line was still thrown away').toBe(true)
-    // And the same numbers, off a driver that cannot say whether anyone sang.
-    expect(shouldFollow(sung, false, false)).toBe(false)
+    // Three is what the choir singing its own song actually looked like.
+    const threePairs = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 45, pairs: 3 }
+    expect(shouldFollow(threePairs, false, true), 'the choir singing its own song was refused').toBe(true)
+
+    // And within a song, one pair still moves the slide on.
+    expect(shouldFollow(onePair, true, true)).toBe(true)
   })
 })

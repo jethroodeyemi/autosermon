@@ -515,7 +515,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   transcription: {
     mode: 'cloud',
     cloudProvider: 'autosermon',
-    localModel: 'whisper-base.en',
+    localModel: 'whisper-small',
     modelSpeed: {},
     localBinary: '',
     remoteUrl: '',

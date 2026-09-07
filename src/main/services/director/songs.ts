@@ -369,17 +369,32 @@ export const shouldFollow = (
   if (!match) return false
 
   /*
-   * At least one pair, always: an isolated word is a collision.
+   * Consecutive word pairs are what separate a song from a coincidence, and
+   * nothing else does.
    *
-   * Two, unless the room is singing. On the sheets a second pair costs
-   * nothing — printed lyrics matched against themselves keep every pair. Sung
-   * through a PA and transcribed it is a different text: over a recorded
-   * service the choir's own line came back with one surviving pair, which is a
-   * good match by every other measure, and was thrown away. Not one song of
-   * the thanksgiving was followed.
+   * Measured over a whole recorded service, with the three parts labelled by
+   * hand — congregational worship of songs that were not on the sheet, then
+   * twenty-five minutes of preaching, then the choir's own thanksgiving set:
+   *
+   *   the choir singing a song on the list   3 and 4 pairs, confidence 100
+   *   worship of a song not on the list      1 pair, confidence 100
+   *   a sentence of the sermon               1 pair, confidence 51
+   *   the choir between songs                1 pair, confidence 85 and 91
+   *
+   * Confidence does not separate them: a single pair reaches a hundred as
+   * readily on a line nobody sang. Three consecutive pairs did not happen once
+   * outside the song that was actually being sung. So entering a song takes
+   * three; following it from slide to slide takes one, because by then the
+   * question is only which line of a song already established.
+   *
+   * The cost is that the first line of a set is usually missed and the song is
+   * entered on its second, about twenty seconds late. That is the right way to
+   * be wrong: a congregation reading the wrong song for a whole set is worse
+   * than reading nothing for one line.
    */
   if (match.pairs < 1) return false
-  if (!sameSong && match.pairs < 2 && !(confirmedSinging && match.confidence >= 45)) return false
+  if (!sameSong && match.pairs < 3) return false
+  void confirmedSinging
 
   const floor = sameSong ? 20 : 30
   const clear = sameSong ? 2 : 5

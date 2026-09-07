@@ -119,6 +119,9 @@ const PROMPT =
  * full thirty-second encoder or 'fit' to size it to the buffer.
  */
 const CONFIGS = [
+  { name: 'smallML-20s', model: 'ggml-small.bin', buffer: 20, ctx: 0, beam: 5 },
+  { name: 'smallML-30s', model: 'ggml-small.bin', buffer: 30, ctx: 0, beam: 5 },
+  { name: 'baseML-20s', model: 'ggml-base.bin', buffer: 20, ctx: 0, beam: 5 },
   { name: 'small-20s-carry', model: 'ggml-small.en.bin', buffer: 20, ctx: 0, beam: 5, carry: true },
   { name: 'small-12s-carry', model: 'ggml-small.en.bin', buffer: 12, ctx: 0, beam: 5, carry: true },
   { name: 'small-8s-full', model: 'ggml-small.en.bin', buffer: 8, ctx: 0, beam: 5, prompt: false },

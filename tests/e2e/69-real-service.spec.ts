@@ -32,6 +32,9 @@ const AUDIO = process.env.AUDIO ?? ''
 const SONGS = process.env.SONGS ?? ''
 const OUT = process.env.OUT ?? ''
 const SPEED = Number(process.env.SPEED ?? '3')
+/** A slice of the recording, for validating one part of a service on its own. */
+const FROM = Number(process.env.FROM ?? '0')
+const SECONDS = Number(process.env.SECONDS ?? '0')
 /**
  * The church's own documents, instead of a hand-written list of what was sung.
  *
@@ -53,6 +56,14 @@ const SERVICE = process.env.SERVICE ?? '1st Service'
  * are not, so run the number that matters at 1x.
  */
 const ALIGN = process.env.ALIGN === '1'
+/**
+ * Which item of the order of service the slice begins in.
+ *
+ * A recording of a whole morning is validated a part at a time, and the part
+ * being played is rarely the one the sheet's first line describes. Naming it
+ * shifts the times so that item is the one running when the audio starts.
+ */
+const ALIGN_TO = process.env.ALIGN_TO ?? ''
 
 test.describe.configure({ timeout: 4 * 60 * 60_000 })
 
@@ -219,7 +230,10 @@ test('plays a whole recorded service into the app and writes down what it did', 
   }
 
   if (ALIGN) {
-    const printed = schedule.sessions.map((s) => s.start).find(Boolean)
+    const anchor = ALIGN_TO
+      ? schedule.sessions.find((x) => x.name.toLowerCase().includes(ALIGN_TO.toLowerCase()))
+      : null
+    const printed = anchor?.start ?? schedule.sessions.map((s) => s.start).find(Boolean)
     if (printed) {
       const [h0, m0] = printed.split(':').map(Number)
       const base = h0 * 60 + m0
@@ -260,7 +274,10 @@ test('plays a whole recorded service into the app and writes down what it did', 
 
   /* ------------------------------------------------------- the service */
 
-  const audio = pcmOf(AUDIO)
+  const whole = pcmOf(AUDIO)
+  const audio = SECONDS
+    ? whole.subarray(Math.floor(FROM * 16_000), Math.floor((FROM + SECONDS) * 16_000))
+    : whole
   const seconds = audio.length / 16_000
   console.log(`playing ${(seconds / 60).toFixed(1)} minutes at ${SPEED}x`)
 
@@ -413,5 +430,6 @@ test('plays a whole recorded service into the app and writes down what it did', 
   console.log(`  ${screenLog.length} things put on the screens`)
 
   await h.close()
-  expect(lineLog.length).toBeGreaterThan(50)
+  // Scaled to what was played: this spec also runs over a slice of a service.
+  expect(lineLog.length).toBeGreaterThan(Math.min(50, Math.floor(seconds / 60)))
 })

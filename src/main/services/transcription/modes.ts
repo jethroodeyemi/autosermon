@@ -924,6 +924,13 @@ export const LOCAL_MODELS: LocalModelDef[] = [
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin'
   },
   {
+    id: 'whisper-base',
+    name: 'Base — for computers that cannot hold Small',
+    file: 'ggml-base.bin',
+    size: 142 * MB,
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin'
+  },
+  {
     id: 'whisper-base.en',
     name: 'Base (English) — quick, misses names',
     file: 'ggml-base.en.bin',
@@ -944,11 +951,25 @@ export const LOCAL_MODELS: LocalModelDef[] = [
      * It costs about a second per three-second window on a mid-range laptop,
      * which is comfortably inside real time.
      */
+    id: 'whisper-small',
+    name: 'Small — recommended: hears singing and other languages',
+    file: 'ggml-small.bin',
+    size: 466 * MB,
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin'
+  },
+  {
     id: 'whisper-small.en',
-    name: 'Small (English) — accurate on most computers',
+    name: 'Small (English only) — deaf to singing',
     file: 'ggml-small.en.bin',
     size: 466 * MB,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin'
+  },
+  {
+    id: 'whisper-large-v3-turbo',
+    name: 'Large v3 Turbo — hears singing and other languages',
+    file: 'ggml-large-v3-turbo-q5_0.bin',
+    size: 574 * MB,
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
   },
   {
     id: 'whisper-medium.en',
@@ -962,20 +983,25 @@ export const LOCAL_MODELS: LocalModelDef[] = [
 /**
  * The model this computer can hold and keep up with.
  *
- * Measured on a Ryzen 9 laptop with sixteen gigabytes and no graphics card,
- * on a real sermon: medium.en could only keep up when held to four-second
- * buffers, and at that length it read worse than small.en given twelve. A
- * bigger model shown a fragment loses to a smaller one shown the sentence.
- * So on a processor alone, Small; Medium on a desktop with the cores to
- * decode it whole, and — once the engine can use one — on a graphics chip.
- * Base only where there is not room for Small.
+ * Small, and the multilingual one rather than the English-only build of the
+ * same size. Scored against Gemini's transcript of six minutes of this
+ * church's own service it is both better and faster — 29.1% word error at
+ * 0.18 of real time, against small.en's 30.7% at 0.28 — and it is the only
+ * model in reach that hears the choir at all. Given twenty seconds of a
+ * worship song, small.en wrote "Woe be lique t'er" and the multilingual model
+ * wrote "we'll be lifted up over all the goats, we lay our trust and worship",
+ * which is close enough to the sheet's "Oh be lifted, above all other gods,
+ * we lay our crowns and worship you" for the song follower to place it.
+ *
+ * Turbo hears it better still (27.2%) and cannot be run here: 1.8 times real
+ * time inside the app, so it falls behind and drops audio. It becomes the
+ * right answer on a machine with a usable graphics chip, which is why it is
+ * offered.
  */
 export const recommendedLocalModel = (): string => {
   const gb = os.totalmem() / 1024 ** 3
-  const threads = os.cpus().length
-  if (gb >= 16 && threads >= 16) return 'whisper-medium.en'
-  if (gb >= 6) return 'whisper-small.en'
-  return 'whisper-base.en'
+  if (gb >= 6) return 'whisper-small'
+  return 'whisper-base'
 }
 
 const modelPath = (ctx: ServiceContext, def: LocalModelDef): string =>
@@ -1623,13 +1649,24 @@ const TOOL_LINE = /^\s*(whisper_|main:|system_info|ggml_|load_backend|error:|usa
  *
  * Stripped rather than dropped, because whisper appends them to real speech.
  */
-const ANNOTATION = /[[(*][^\])*\n]{0,60}[\])*]|[♪♫]+[^♪♫\n]{0,60}[♪♫]+|[♪♫]+/g
+/**
+ * The model's own stage directions: [BLANK_AUDIO], (music), (applause).
+ *
+ * Bracketed only. The note marks whisper wraps singing in are handled
+ * separately, because it puts the lyrics *between* them — "♪ We lay our
+ * crowns and worship you ♪" — and a pattern that swallowed the pair swallowed
+ * the words with it. Every song this church sang reached the transcript as
+ * nothing at all, which is why the follower never found one.
+ */
+const ANNOTATION = /[[(][^\])\n]{0,60}[\])]/g
 
 /** Strip whisper.cpp's `[00:00:00.000 --> 00:00:02.000]` prefix. */
 const cleanWhisperLine = (raw: string): string =>
   raw
     .replace(/^\s*\[[0-9:.\s>-]+\]\s*/, '')
     .replace(ANNOTATION, ' ')
+    // The note marks go; whatever was sung between them stays.
+    .replace(/[♪♫*]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 

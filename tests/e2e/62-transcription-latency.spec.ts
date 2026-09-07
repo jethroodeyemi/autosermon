@@ -118,6 +118,35 @@ async function speakInRealTime(page: Page, samples: Int16Array): Promise<number>
 /** The live transcript, as the operator's own panel reads it. */
 const lines = (): Promise<TranscriptLine[]> => storeState<TranscriptLine[]>(h.page, 'transcript')
 
+/**
+ * An empty room, delivered at the pace a microphone delivers it.
+ *
+ * Slow and fast noise over a mains hum: the shape of a hall with nobody in
+ * it, which the voice gate reads as not-speech.
+ */
+async function roomTone(page: Page, seconds: number): Promise<void> {
+  await page.evaluate(async (howLong: number) => {
+    const rate = 16_000
+    const api = (window as unknown as {
+      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
+    }).autosermon
+    let slow = 0
+    let fast = 0
+    let n = 0
+    for (let chunk = 0; chunk < howLong * 4; chunk += 1) {
+      const pcm = new Int16Array(rate / 4)
+      for (let i = 0; i < pcm.length; i += 1, n += 1) {
+        slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
+        fast = 0.9 * fast + 0.1 * (Math.random() * 2 - 1)
+        const hum = Math.sin((2 * Math.PI * 50 * n) / rate) * 0.25
+        pcm[i] = Math.max(-32768, Math.min(32767, Math.round((slow * 1.6 + fast * 0.4 + hum) * 2200)))
+      }
+      await api['transcribe:pushAudio'](pcm.buffer, false)
+      await new Promise((r) => setTimeout(r, 250))
+    }
+  }, seconds)
+}
+
 /** Points the test profile at the engine and model this machine already has. */
 async function useBorrowedEngine(borrowed: { binary: string; model: string }): Promise<boolean> {
   const profileModels = join(h.userData, 'models')
@@ -314,26 +343,7 @@ test('an empty room produces an empty transcript', async () => {
    * a window like this with "you", "Thank you." or one number repeated, and
    * every one of those reached the transcript and then the verse detector.
    */
-  await h.page.evaluate(async () => {
-    const rate = 16_000
-    const api = (window as unknown as {
-      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
-    }).autosermon
-    let slow = 0
-    let fast = 0
-    let i = 0
-    for (let chunk = 0; chunk < 80; chunk += 1) {
-      const count = rate / 4
-      const pcm = new Int16Array(count)
-      for (let k = 0; k < count; k += 1, i += 1) {
-        slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
-        fast = 0.9 * fast + 0.1 * (Math.random() * 2 - 1)
-        const hum = Math.sin((2 * Math.PI * 50 * i) / rate) * 0.25
-        pcm[k] = Math.max(-32768, Math.min(32767, Math.round((slow * 1.6 + fast * 0.4 + hum) * 2600)))
-      }
-      await api['transcribe:pushAudio'](pcm.buffer, false)
-    }
-  })
+  await roomTone(h.page, 20)
   await h.page.waitForTimeout(6000)
 
   const said = (await lines()).map((l) => l.text)
@@ -360,51 +370,19 @@ test('a pause ends the paragraph, and nothing is written during it', async () =>
 
   await speakInRealTime(h.page, speech!)
   /*
-   * Let the backlog drain before taking the reading.
+   * Let the backlog drain, with the microphone still running.
    *
    * A sentence is written down once it is a few seconds behind the newest
-   * audio, so when the speaking stops there is still a pass in flight and a
-   * tail waiting on the idle commit. Sampling the transcript the instant the
-   * audio ends measures that backlog, not whether silence invents words.
+   * audio, so when the speaking stops there is a pass in flight and a tail
+   * waiting to be committed — and both need the microphone to keep delivering
+   * for the driver to know time has passed, which is what a microphone does.
+   * Sampling the transcript the instant the speech ends measures that
+   * backlog, not whether silence invents words.
    */
-  let settled = ''
-  for (let still = 0; still < 6; ) {
-    await new Promise((r) => setTimeout(r, 1000))
-    const now = (await lines()).map((l) => l.text).join(' ')
-    still = now === settled ? still + 1 : 0
-    settled = now
-  }
-  const afterSpeaking = settled
+  await roomTone(h.page, 12)
+  const afterSpeaking = (await lines()).map((l) => l.text).join(' ')
 
-  /*
-   * Ten seconds of an empty room in the middle of a service.
-   *
-   * Two things used to happen here and both reached the operator. The buffer
-   * still held the tail of the last sentence, so every provisional pass
-   * re-read it and the transcript kept writing itself with nobody speaking;
-   * and because those passes arrived several times a second they kept the
-   * paragraph clock alive, so the pause never ended a line.
-   */
-  await h.page.evaluate(async () => {
-    const rate = 16_000
-    const api = (window as unknown as {
-      autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
-    }).autosermon
-    let slow = 0
-    let fast = 0
-    let n = 0
-    for (let chunk = 0; chunk < 40; chunk += 1) {
-      const pcm = new Int16Array(rate / 4)
-      for (let i = 0; i < pcm.length; i += 1, n += 1) {
-        slow = 0.985 * slow + 0.015 * (Math.random() * 2 - 1)
-        fast = 0.9 * fast + 0.1 * (Math.random() * 2 - 1)
-        const hum = Math.sin((2 * Math.PI * 50 * n) / rate) * 0.25
-        pcm[i] = Math.max(-32768, Math.min(32767, Math.round((slow * 1.6 + fast * 0.4 + hum) * 2200)))
-      }
-      await api['transcribe:pushAudio'](pcm.buffer, false)
-      await new Promise((r) => setTimeout(r, 250))
-    }
-  })
+  await roomTone(h.page, 10)
 
   const afterSilence = (await lines()).map((l) => l.text).join(' ')
   expect(afterSilence, 'the transcript wrote itself while nobody was speaking').toBe(afterSpeaking)
