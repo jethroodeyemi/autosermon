@@ -258,7 +258,21 @@ test('the app runs this whole service', async () => {
     createdAt: Date.now(),
     updatedAt: Date.now()
   }
-  await invoke(h.page, 'library:saveSchedule', schedule)
+  /*
+   * Saved the way the Timer screen saves one, so the app on screen is honest.
+   *
+   * Over raw IPC the library takes it and the renderer never hears, so the
+   * Timer went on showing the sample schedule every profile is seeded with
+   * while the director ran this one — six items called one thing above a
+   * header naming an item from eight called another. Anyone watching a replay
+   * saw an app that looked broken and was not.
+   */
+  await h.page.evaluate(async (sch) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } }
+    }).__STORE__
+    await store.getState().saveSchedule(sch)
+  }, schedule)
   await invoke(h.page, 'timer:setSchedule', schedule)
   await invoke(h.page, 'director:use', schedule.id, playlist.id)
   await invoke(h.page, 'director:start')
