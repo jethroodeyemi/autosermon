@@ -69,6 +69,30 @@ describe('what a session name means', () => {
     expect(segmentKind('Closing Prayer')).toBe('closing')
   })
 
+  /*
+   * The church's own printed order of service, row for row.
+   *
+   * Every other name here was collected from recordings; these are the sheet
+   * itself, which is what the app is actually handed on a Sunday. "Sunday
+   * School" was the one it could not read — twenty minutes of teaching filed
+   * as 'other', with nothing listening for the scripture in it.
+   */
+  it.each([
+    ["Worker's Prayer Meeting", 'prayer'],
+    ['Sunday School', 'word'],
+    ['Praise & Worship', 'praise'],
+    ['Prayer Session', 'prayer'],
+    ['Welcoming, Announcement & Offerings', 'welcome'],
+    ['The WORD', 'word'],
+    ['Closing Prayers, Pastoral Blessing, Benediction & Closing Songs', 'closing'],
+    // The Wednesday Bible service, and the first Sunday of the month.
+    ['Communion', 'communion'],
+    ['Thanksgiving', 'thanksgiving'],
+    ['Offering & Thanksgiving', 'thanksgiving']
+  ])('the printed sheet: %s is %s', (name, want) => {
+    expect(segmentKind(name)).toBe(want)
+  })
+
   it('listens for scripture wherever somebody is speaking', () => {
     for (const name of ['Teaching on Conflict', 'Communion', 'Bible Reading', 'Testimony', 'Altar Call']) {
       expect(segmentSpeaks(segmentKind(name)), name).toBe(true)

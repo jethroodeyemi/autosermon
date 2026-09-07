@@ -65,6 +65,31 @@ const extractJson = (raw: string): Record<string, unknown> | null => {
  */
 const LABEL = /^\s*(?:point|application|quote|summary|note|key point|takeaway)\s*[:–-]\s+/i
 
+/** Marks that already end a sentence; a closing quote or bracket may follow. */
+const ENDS_SENTENCE = /[.!?…][)"'”’\]]*$/
+
+/**
+ * A note as a sentence: a capital at the front, a stop at the back.
+ *
+ * Asked for in the prompt, and mostly given — but a note goes on a wall in
+ * front of a congregation, and "forgiveness precedes reconciliation" with no
+ * capital and no full stop reads as a fragment however well it was written.
+ * A model that has been asked for four notes at once is exactly where that
+ * slips, so the shape is made certain here rather than hoped for.
+ *
+ * Only the shape. Nothing is added to the words, and a note that already ends
+ * in a question mark or an ellipsis keeps it.
+ */
+export const asSentence = (raw: string): string => {
+  const text = raw.trim()
+  if (!text) return ''
+  // The first letter, which may sit behind an opening quote or bracket.
+  const at = text.search(/\p{L}/u)
+  const capitalised =
+    at < 0 ? text : text.slice(0, at) + text[at].toUpperCase() + text.slice(at + 1)
+  return ENDS_SENTENCE.test(capitalised) ? capitalised : `${capitalised}.`
+}
+
 export const readNotes = (payload: Record<string, unknown>): Array<{ text: string; type: AiNote['type'] }> => {
   const raw = payload.notes
   if (!Array.isArray(raw)) return []
@@ -72,7 +97,7 @@ export const readNotes = (payload: Record<string, unknown>): Array<{ text: strin
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
     const bag = entry as Record<string, unknown>
-    const text = typeof bag.text === 'string' ? bag.text.trim().replace(LABEL, '') : ''
+    const text = typeof bag.text === 'string' ? asSentence(bag.text.replace(LABEL, '')) : ''
     if (!text) continue
     const kind = typeof bag.type === 'string' ? (bag.type as AiNote['type']) : 'point'
     out.push({ text, type: NOTE_TYPES.has(kind) ? kind : 'point' })
@@ -149,7 +174,7 @@ export const createNotes = (
               'for a recap, and "quote" ONLY for a sentence the preacher said in full and memorably — a ' +
               "quote is the one kind that keeps the speaker's own words, and it must still be a whole " +
               'sentence. The type belongs in the "type" field and NEVER in the text: a note must not begin ' +
-              '"Point:", "Application:" or any other label. Do not mention the preacher or the transcript — ' +
+              '"Point:", "Application:" or any other label. Every note begins with a capital letter and ends with a full stop, question mark or exclamation mark. Do not mention the preacher or the transcript — ' +
               'write what was taught, not that somebody taught it. If nothing is worth capturing, return an ' +
               'empty list.\n' +
               'Reply with strict JSON only: {"notes":[{"text":"...","type":"point"}]}.' +

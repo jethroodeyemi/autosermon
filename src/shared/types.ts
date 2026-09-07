@@ -554,7 +554,7 @@ const KINDS: Array<[RegExp, SegmentKind]> = [
     'praise'
   ],
   [
-    /\bsermon\b|\bthe word\b|\bmessage\b|\bpreach\w*\b|\bexhortation\b|\bbible study\b|\bteaching\b|\bseminar\b|\bworkshop\b|\bq\s*&\s*a\b|\bquestions? and answers?\b|\bpanel\b|\bdiscussion\b|\blesson\b|\bdevotional\b/i,
+    /\bsermon\b|\bthe word\b|\bmessage\b|\bpreach\w*\b|\bexhortation\b|\bbible study\b|\bbible class\b|\bsunday school\b|\bteaching\b|\bseminar\b|\bworkshop\b|\bq\s*&\s*a\b|\bquestions? and answers?\b|\bpanel\b|\bdiscussion\b|\blesson\b|\bdevotional\b/i,
     'word'
   ],
   [

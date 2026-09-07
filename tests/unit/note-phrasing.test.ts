@@ -18,7 +18,7 @@
 import { describe, expect, it } from 'vitest'
 import { defaultSettings } from '../../src/shared/defaults'
 import { migrateSettings } from '../../src/main/services/settings'
-import { readNotes } from '../../src/main/services/transcription/notes'
+import { asSentence, readNotes } from '../../src/main/services/transcription/notes'
 
 describe('the guidance a church starts with', () => {
   const guidance = defaultSettings().bible.aiNotes.guidance
@@ -82,6 +82,32 @@ describe('a label the model wrote into the note', () => {
 
   it('keeps the type it was given, whatever the text said', () => {
     const got = readNotes({ notes: [{ text: 'Point: he is risen.', type: 'quote' }] })
-    expect(got[0]).toEqual({ text: 'he is risen.', type: 'quote' })
+    expect(got[0]).toEqual({ text: 'He is risen.', type: 'quote' })
+  })
+})
+
+describe('a note as a sentence', () => {
+  it.each([
+    ['forgiveness precedes reconciliation', 'Forgiveness precedes reconciliation.'],
+    ['God does not change', 'God does not change.'],
+    ['He is risen.', 'He is risen.'],
+    ['is he really risen?', 'Is he really risen?'],
+    ['what a God!', 'What a God!'],
+    ['"not by might, nor by power"', '"Not by might, nor by power".'],
+    ['the sky is the starting point…', 'The sky is the starting point…'],
+    ['  he is faithful  ', 'He is faithful.'],
+    ['He said “go.”', 'He said “go.”'],
+    ['God is with you (Isaiah 41)', 'God is with you (Isaiah 41).']
+  ])('%s', (raw, want) => {
+    expect(asSentence(raw)).toBe(want)
+  })
+
+  it('is nothing when there was nothing', () => {
+    expect(asSentence('   ')).toBe('')
+  })
+
+  it('shapes what reaches the operator, label and all', () => {
+    const got = readNotes({ notes: [{ text: 'point: forgiveness precedes reconciliation', type: 'point' }] })
+    expect(got[0].text).toBe('Forgiveness precedes reconciliation.')
   })
 })

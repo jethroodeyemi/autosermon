@@ -158,8 +158,22 @@ test('the app runs this whole service', async () => {
    * at the top of each chunk, so consecutive reports of the same kind are one
    * part rather than several.
    */
-  const parts = truth.segments.filter(
+  const rawParts = truth.segments.filter(
     (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
+  )
+  /*
+   * Two parts a printed sheet cannot tell apart are one part.
+   *
+   * A session's start is written "HH:MM", so at three times speed anything the
+   * ground truth put less than about ninety seconds apart lands on the same
+   * printed minute — and the app was handed a running order with two items
+   * starting at 09:19 and two more at 09:27, then marked wrong for entering
+   * only one of each. No clock can do better, and no church would print it.
+   * The first of a colliding pair is kept, because that is what its minute
+   * says was running.
+   */
+  const parts = rawParts.filter(
+    (p, i) => i === 0 || Math.round(p.at / SPEED / 60) > Math.round(rawParts[i - 1].at / SPEED / 60)
   )
   /*
    * Printed times, compressed by the replay speed.
@@ -275,13 +289,31 @@ test('the app runs this whole service', async () => {
   }
   const watcher = setInterval(() => void sample().catch(() => undefined), 2000)
 
+  /*
+   * The audio is kept on the clock, not merely paced by it.
+   *
+   * The director runs the service off the wall clock, and the printed sheet is
+   * written from the recording's own times divided by the replay speed — so
+   * the two only line up while the replay actually keeps to that speed. It did
+   * not: sleeping a fixed quarter-second between pushes adds however long each
+   * push took, and over two hours that put the sheet seventeen minutes of
+   * service ahead of what was being said. The app was following the order of
+   * service faithfully and being marked wrong for it.
+   *
+   * So each quarter-second of audio is given a wall-clock deadline measured
+   * from the first sample, and the pause is whatever is left of it. A machine
+   * that cannot keep up no longer drifts silently — it stops sleeping, and the
+   * lateness is reported with the run.
+   */
   const BLOCK = 16_000 * 20
+  const clockFrom = Date.now()
+  let behindMs = 0
   try {
     for (let from = 0; from < audio.length; from += BLOCK) {
       const slice = audio.subarray(from, Math.min(audio.length, from + BLOCK))
       const b64 = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength).toString('base64')
-      await h.page.evaluate(
-        async ([encoded, speed]) => {
+      behindMs = await h.page.evaluate(
+        async ([encoded, speed, base, done]) => {
           const raw = atob(encoded as string)
           const bytes = new Uint8Array(raw.length)
           for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
@@ -291,19 +323,34 @@ test('the app runs this whole service', async () => {
           const api = (window as unknown as {
             autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
           }).autosermon
+          let late = 0
           for (let at = 0; at < samples.length; at += step) {
             const part = samples.slice(at, Math.min(samples.length, at + step))
             await api['transcribe:pushAudio'](part.buffer, false)
-            await new Promise((r) => setTimeout(r, 250 / (speed as number)))
+            // Where this much audio was due, in wall time, from the very first
+            // sample of the service rather than of this block.
+            const seconds = (done as number) + (at + part.length) / rate
+            const due = (base as number) + (seconds / (speed as number)) * 1000
+            const wait = due - Date.now()
+            if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+            else late = -wait
           }
+          return late
         },
-        [b64, SPEED] as [string, number]
+        [b64, SPEED, clockFrom, played - FROM] as [string, number, number, number]
       )
       played += slice.length / 16_000
     }
   } finally {
     clearInterval(watcher)
   }
+  /*
+   * How far the sheet and the service came apart, in seconds of service.
+   *
+   * Reported rather than asserted: a slow machine is allowed to fall behind,
+   * but every number below has to be read knowing whether it did.
+   */
+  const driftSeconds = Math.round((behindMs / 1000) * SPEED)
   await invoke(h.page, 'transcribe:stop').catch(() => undefined)
   await h.page.waitForTimeout(8000)
   await sample()
@@ -378,6 +425,9 @@ test('the app runs this whole service', async () => {
     notesAsked: asked,
     segmentsPlanned: sessions.length,
     segmentsEntered: segmentsSeen.length,
+    /* Seconds of service by which the replay fell behind its own sheet. */
+    driftSeconds,
+    partsDropped: rawParts.length - parts.length,
     missedSongs: singable.filter((s) => !foundSongs.includes(s)).map((s) => `${s.at}s ${s.title}`).slice(0, 10),
     missedScriptures: truth.scriptures
       .filter((s) => !foundVerses.includes(s))
