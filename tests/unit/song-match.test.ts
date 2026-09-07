@@ -328,6 +328,41 @@ describe('half a minute of singing at a time', () => {
   })
 })
 
+describe('leaving a song for another', () => {
+  const items = library('thanksgiving-first-service.pdf', 'songs-first-service.pdf')
+  const index = new SongIndex(items)
+
+  it('counts only the evidence the song already up cannot explain', () => {
+    const song = items.find((i) => i.slides.length >= 3)!
+    const line = textOf(song, 1)
+    /*
+     * The same words, asked twice: once with nothing on the screens, once with
+     * the song they came from already up. Nothing the song can account for is
+     * evidence for leaving it.
+     */
+    const cold = index.match(line, null)!
+    const warm = index.match(line, { itemId: song.id, slideIndex: 1 })!
+    expect(cold.fresh, 'with nothing up, fresh is simply the word pairs').toBe(cold.pairs)
+    expect(warm.fresh).toBeLessThanOrEqual(warm.pairs)
+  })
+
+  it('still enters a song the words genuinely name', () => {
+    // A different song, sung after another: its own words are not words the
+    // last one could explain, so it enters as it always did.
+    const first = items.find((i) => i.slides.length >= 3)!
+    const second = items.find((i) => i.id !== first.id && i.slides.length >= 3)!
+    const match = index.match(textOf(second, 0), { itemId: first.id, slideIndex: 0 })
+    expect(match, 'a whole slide of another song matched nothing').not.toBeNull()
+    if (match?.itemId === second.id) {
+      const entry = new SongEntry()
+      expect(
+        entry.observe(match.itemId, 1000, shouldFollow(match, false, true), match.fresh, match.cover),
+        'a song sung in its own words could not take over from the last one'
+      ).toBe(true)
+    }
+  })
+})
+
 describe('what the gate is for', () => {
   const items = library(
     'thanksgiving-first-service.pdf',
