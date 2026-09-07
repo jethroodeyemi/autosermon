@@ -88,6 +88,17 @@ let sessions: Session[] = []
 let scheduleName: string | null = null
 let items = new Map<Id, ServiceItem>()
 let songIndex = new SongIndex([])
+/**
+ * A song index per playlist a session names, besides the service's own.
+ *
+ * Built once at load rather than per line: a service sings from several lists
+ * — the opening worship, the thanksgiving set, the closing songs — and
+ * rebuilding an index on every heard phrase would put a pass over the
+ * morning's lyrics inside the hot path.
+ */
+let songIndexes = new Map<Id, SongIndex>()
+/** The list the follower searched last, so a change of list clears its place. */
+let lastSearched: SongIndex | null = null
 let tracker = new SegmentTracker([])
 
 let position: SongPosition | null = null
@@ -275,10 +286,26 @@ const reload = async (): Promise<void> => {
    * follower would spend the morning choosing between six settings of the same
    * chorus. The playlist is the statement of what is being sung today.
    */
-  const songs = (playlist?.itemIds ?? [])
-    .map((id) => items.get(id))
-    .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
-  songIndex = new SongIndex(songs)
+  const songsOf = (list: Playlist | undefined): ServiceItem[] =>
+    (list?.itemIds ?? [])
+      .map((id) => items.get(id))
+      .filter((item): item is ServiceItem => Boolean(item) && item!.kind === 'song')
+  songIndex = new SongIndex(songsOf(playlist))
+
+  /*
+   * And one for every other list this order of service names.
+   *
+   * An item that names its own playlist is the church saying what is being
+   * sung in that part of the morning, which is a narrower and better answer
+   * than the service's list as a whole.
+   */
+  songIndexes = new Map()
+  for (const session of sessions) {
+    const id = session.playlistId
+    if (!id || songIndexes.has(id) || id === playlistId) continue
+    const list = snapshot.playlists.find((p) => p.id === id)
+    if (list) songIndexes.set(id, new SongIndex(songsOf(list)))
+  }
   publish()
 }
 
@@ -409,7 +436,22 @@ const onLine = (line: TranscriptLine): void => {
    * depends on it.
    */
   const heardSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
-  const match = shouldLookForSongs(at) ? songIndex.match(line.text, position) : null
+  /*
+   * The songs this part of the service is singing from.
+   *
+   * The item's own list when it names one, and the service's otherwise. A
+   * position held in one list means nothing in another, so it is dropped at
+   * the boundary rather than pointing the follower at a slide of a song that
+   * is not in the list it is now searching.
+   */
+  const named = sessions[tracker.state.index]?.playlistId ?? null
+  const searching = (named && songIndexes.get(named)) || songIndex
+  if (searching !== lastSearched) {
+    lastSearched = searching
+    position = null
+    songEntry.reset()
+  }
+  const match = shouldLookForSongs(at) ? searching.match(line.text, position) : null
   /*
    * With no gate to say so, a matched song is what says the room is singing.
    *

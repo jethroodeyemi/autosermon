@@ -14,16 +14,25 @@
 import { expect, test } from '@playwright/test'
 import { makeId } from '../../src/shared/defaults'
 import { goTo, invoke, launch, type Harness } from './helpers'
+import { segmentKind } from '../../src/shared/types'
 import type { Detection, ProgramState, Schedule, Session, Verse } from '../../src/shared/types'
 
 const schedules = async (h: Harness): Promise<Schedule[]> =>
   (await invoke<{ schedules: Schedule[] }>(h.page, 'library:snapshot')).schedules
 
+/**
+ * A session as the dialog builds one.
+ *
+ * The kind is set from the name, which is what the dialog does and what an
+ * imported order of service carries — a session with no kind at all is read as
+ * 'other', and 'other' is not a singing item.
+ */
 const session = (name: string, start: string, over: Partial<Session> = {}): Session => ({
   id: makeId(),
   name,
   start,
   duration: 600,
+  kind: segmentKind(name),
   triggerItemId: null,
   triggerSlideIndex: null,
   triggered: false,
@@ -141,5 +150,76 @@ test('a session can be silenced without touching the church setting', async () =
     'silencing one session silenced the rest of the service'
   ).toBe('scripture')
 
+  await h.close()
+})
+
+test('a singing item puts up its songs and nothing else', async () => {
+  const h: Harness = await launch()
+
+  /*
+   * The screen through a praise session belongs to the words being sung.
+   *
+   * A verse the preacher has not reached yet, or a point drawn out of a
+   * chorus, arrives over the top of the lyrics a congregation is reading.
+   * Notes were already held back through singing; scripture was not, and went
+   * up anyway. This is the default rather than a rule — an item that says what
+   * it allows is still obeyed.
+   */
+  const schedule: Schedule = {
+    id: makeId(),
+    name: 'Singing and preaching',
+    sessions: [session('Praise & Worship', '09:00'), session('The WORD', '09:20')],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await goTo(h.page, 'timer')
+  await h.page.evaluate(async (sch) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } }
+    }).__STORE__
+    await store.getState().saveSchedule(sch)
+  }, schedule)
+  await h.page.waitForTimeout(300)
+
+  const saved = (await schedules(h)).find((s) => s.id === schedule.id)!
+  expect(
+    saved.sessions.find((s) => s.name === 'Praise & Worship')?.autoLive,
+    'the church setting was written onto a session nobody edited'
+  ).toBeUndefined()
+
+  await goTo(h.page, 'service')
+  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'director:use', saved.id, null)
+  await h.page.evaluate(() => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(true)
+  })
+  await invoke(h.page, 'director:start')
+
+  const push = async (ref: string): Promise<void> => {
+    await h.page.evaluate((d) => {
+      const store = (window as unknown as {
+        __STORE__: { getState: () => { handleEvent: (e: unknown) => void } }
+      }).__STORE__
+      store.getState().handleEvent({ type: 'transcription:detection', detection: d })
+    }, detection(ref))
+    await h.page.waitForTimeout(600)
+  }
+
+  await invoke(h.page, 'director:goToSegment', 0)
+  await h.page.waitForTimeout(300)
+  await push('John 3:16')
+  let program = await invoke<ProgramState>(h.page, 'program:state')
+  expect(program.content?.type, 'a verse went up over the singing').not.toBe('scripture')
+
+  await invoke(h.page, 'director:goToSegment', 1)
+  await h.page.waitForTimeout(300)
+  await push('Romans 8:28')
+  program = await invoke<ProgramState>(h.page, 'program:state')
+  expect(program.content?.type, 'the sermon stopped showing scripture too').toBe('scripture')
+
+  await invoke(h.page, 'director:stop')
   await h.close()
 })

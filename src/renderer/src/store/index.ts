@@ -30,6 +30,7 @@ import type {
   UpdateStatus,
   Schedule,
   SearchResult,
+  SegmentKind,
   ServiceItem,
   Session,
   Settings,
@@ -102,7 +103,8 @@ const carryOperatorChoices = (next: Session[], previous: Session[]): Session[] =
       ...session,
       // The model derives a kind from the name; an operator's own answer wins.
       kind: was.kind ?? session.kind,
-      ...(was.autoLive ? { autoLive: was.autoLive } : {})
+      ...(was.autoLive ? { autoLive: was.autoLive } : {}),
+      ...(was.playlistId ? { playlistId: was.playlistId } : {})
     }
   })
 }
@@ -118,10 +120,33 @@ const carryOperatorChoices = (next: Session[], previous: Session[]): Session[] =
  */
 const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
   const director = state.director
-  if (director?.enabled) return director.autoLiveKinds
+  const own = director?.enabled
+    ? director.autoLiveKinds
+    : (state.timer.currentSessionId
+        ? state.schedule?.sessions.find((s) => s.id === state.timer.currentSessionId)?.autoLive ?? null
+        : null)
+  if (own) return own
+  /*
+   * A singing item shows the songs, and nothing else.
+   *
+   * The screen through a praise session belongs to the words being sung: a
+   * verse the preacher has not reached yet, or a point drawn out of a chorus,
+   * arrives over the top of the lyrics the congregation is reading. Notes were
+   * already held back through singing; scripture was not, and went up anyway.
+   *
+   * This is the default and not a rule: an item that has said what it allows
+   * has said it, and is honoured above — a church that wants its call to
+   * worship put up during the singing sets it on that item.
+   */
+  const kind = director?.enabled ? director.segmentKind : sessionKindNow(state)
+  return segmentSings(kind) ? [] : null
+}
+
+/** What part of the service the Timer is in, when the director is not running. */
+const sessionKindNow = (state: AppState): SegmentKind | null => {
   const id = state.timer.currentSessionId
   if (!id) return null
-  return state.schedule?.sessions.find((s) => s.id === id)?.autoLive ?? null
+  return state.schedule?.sessions.find((s) => s.id === id)?.kind ?? null
 }
 
 

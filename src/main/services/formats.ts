@@ -437,6 +437,9 @@ const coerceSession = (v: unknown): Session | null => {
    * `arr()`, which turns a missing field into an empty one — the difference
    * between an item that inherits and an item that has been silenced.
    */
+  if (typeof v.playlistId === 'string' || v.playlistId === null) {
+    s.playlistId = nullableStr(v.playlistId)
+  }
   if (Array.isArray(v.autoLive)) {
     s.autoLive = v.autoLive.filter((k): k is AutoLiveKind =>
       AUTO_LIVE_KINDS.some((known) => known.kind === k)

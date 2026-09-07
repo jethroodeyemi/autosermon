@@ -859,6 +859,7 @@ export const TimerScreen: React.FC = () => {
         open={dialogOpen}
         session={editing}
         items={items}
+        playlists={playlists}
         inheritedAutoLive={inheritedAutoLive ?? ['verse']}
         onClose={() => {
           setDialogOpen(false)

@@ -621,6 +621,19 @@ export interface Session {
    * out of it landing on the screen mid-sentence is worse than nothing.
    */
   autoLive?: AutoLiveKind[]
+  /**
+   * The playlist this part of the service sings from.
+   *
+   * A service does not sing one list all morning: the opening worship, the
+   * thanksgiving set and the closing songs are three different lists, and a
+   * follower given all of them at once is choosing between six settings of the
+   * same chorus. Naming one per item is the church saying what is being sung
+   * now, and the follower moves freely within it.
+   *
+   * Absent means the service's own playlist, which is what a schedule with one
+   * list wants.
+   */
+  playlistId?: Id | null
 }
 
 export interface Schedule {

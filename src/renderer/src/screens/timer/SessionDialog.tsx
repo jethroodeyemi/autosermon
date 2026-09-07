@@ -6,7 +6,7 @@
  * starts, which is how the design wires the schedule to the program output.
  */
 import React, { useEffect, useMemo, useState } from 'react'
-import type { AutoLiveKind, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
+import type { AutoLiveKind, Playlist, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
@@ -19,6 +19,8 @@ export interface SessionDialogProps {
   session: Session | null
   /** Library items offered by the trigger picker. */
   items: ServiceItem[]
+  /** Song lists an item of the service can be told to sing from. */
+  playlists: Playlist[]
   /**
    * What the church allows live by itself, for a session that has not
    * overridden it — shown as the starting point when one is being built.
@@ -40,6 +42,8 @@ interface Draft {
    * nothing until an operator could say so.
    */
   kind: SegmentKind | ''
+  /** The song list this part of the service sings from; '' means the service's own. */
+  playlistId: string
   /**
    * What may go live by itself here, or null to leave it to the church's
    * setting. An empty list is a real answer and not the same as null.
@@ -56,6 +60,7 @@ interface Draft {
 const emptyDraft = (): Draft => ({
   name: '',
   kind: '',
+  playlistId: '',
   autoLive: null,
   start: '',
   durationMin: '5',
@@ -70,6 +75,7 @@ const toDraft = (s: Session | null): Draft =>
     ? {
         name: s.name,
         kind: s.kind ?? '',
+        playlistId: s.playlistId ?? '',
         autoLive: s.autoLive ?? null,
         start: s.start ?? '',
         durationMin: String(Math.max(1, Math.round(s.duration / 60))),
@@ -94,6 +100,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
   open,
   session,
   items,
+  playlists,
   inheritedAutoLive,
   onClose,
   onSubmit
@@ -139,6 +146,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
       // untouched session stays inheriting rather than being pinned to
       // whatever the setting happened to be the day it was edited.
       ...(draft.autoLive ? { autoLive: draft.autoLive } : {}),
+      playlistId: draft.playlistId || null,
       start: draft.start.trim() ? draft.start.trim() : undefined,
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
@@ -322,6 +330,35 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
         </label>
 
         <div className={css.triggerBox}>
+          {/*
+            Which songs this part of the service is singing from.
+
+            A service does not sing one list all morning — the opening worship,
+            the thanksgiving set and the closing songs are three lists — and a
+            follower given all of them at once is choosing between six settings
+            of the same chorus. Naming one here says what is being sung now,
+            and the follower moves freely within it.
+          */}
+          <label className={css.formField}>
+            <span className={css.formLabel}>Songs</span>
+            <Select
+              size="md"
+              title="The song list this part of the service sings from"
+              value={draft.playlistId}
+              onChange={(e) => patch({ playlistId: e.target.value })}
+            >
+              <option value="">The service&rsquo;s own list</option>
+              {playlists.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            <span className={css.formHint}>
+              The follower searches only these, and moves between them as the choir does.
+            </span>
+          </label>
+
           <div className={css.formField}>
             <span className={css.formLabel}>Trigger</span>
             <span className={css.formHint}>

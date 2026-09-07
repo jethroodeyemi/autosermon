@@ -30,21 +30,8 @@ if (!files.length) {
  * Consecutive reports of one kind are one part; the ground truth is taken five
  * minutes at a time and says what was running at the top of each chunk.
  */
-const partsOf = (truth, speed) => {
-  const raw = truth.segments.filter(
-    (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
-  )
-  /*
-   * And two parts a printed sheet cannot tell apart are one part.
-   *
-   * The same merge the suite makes when it builds the running order: a
-   * session's start is written "HH:MM", so anything closer than a printed
-   * minute cannot be given a time of its own. Scoring against the unmerged
-   * list marks the app wrong for items it was never given.
-   */
-  const minute = (at) => Math.round(at / speed / 60)
-  return raw.filter((p, i) => i === 0 || minute(p.at) > minute(raw[i - 1].at))
-}
+const partsOf = (truth) =>
+  truth.segments.filter((s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600)
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%`.padStart(4) : '   —')
 
@@ -56,22 +43,12 @@ for (const f of files) {
   const run = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8'))
   const truth = JSON.parse(readFileSync(truthFile, 'utf8'))
   const speed = run.report?.speed ?? 3
-  const parts = partsOf(truth, speed)
+  const parts = partsOf(truth)
   const entered = run.segments ?? []
   if (!parts.length || !entered.length) continue
 
-  /*
-   * Two parts a sheet cannot tell apart.
-   *
-   * A session's start is written "HH:MM", so at three times speed anything the
-   * ground truth put less than about ninety seconds apart lands on the same
-   * printed minute. The app is then being asked to enter two items at one time,
-   * which no clock can do — counted separately, because it is the harness's
-   * fault and not the app's.
-   */
-  const minuteOf = (at) => Math.round(at / speed / 60)
-  let collided = 0
-  for (let i = 1; i < parts.length; i += 1) if (minuteOf(parts[i].at) === minuteOf(parts[i - 1].at)) collided += 1
+  /* How many rows the church's own sheet held for this morning. */
+  const collided = (run.report?.sheetRows ?? []).length
 
   /** What part the service was actually in, at a second of the recording. */
   const truthAt = (at) => {
@@ -128,7 +105,7 @@ for (const f of files) {
   })
 }
 
-console.log('svc   parts  same-minute  entered   time in the right part   median lag')
+console.log('svc   truth  sheet rows  entered   time in the right part   median lag')
 for (const r of rows) {
   const total = r.right + r.wrong + r.unstarted
   console.log(
@@ -141,7 +118,7 @@ for (const r of rows) {
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0)
 const total = sum('right') + sum('wrong') + sum('unstarted')
 console.log('\n=== over every service run ===')
-console.log(`parts in the running orders : ${sum('parts')}  (${sum('collided')} share a printed minute)`)
+console.log(`stretches the services ran  : ${sum('parts')}  (given to the app as ${sum('collided')} printed rows)`)
 console.log(`time in the right part      : ${pct(sum('right'), total)}`)
 console.log(`time in the wrong part      : ${pct(sum('wrong'), total)}`)
 console.log(`time before the first part  : ${pct(sum('unstarted'), total)}`)

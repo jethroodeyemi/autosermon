@@ -26,6 +26,8 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
+import { rowsForRecording, sheetFor } from './sheets'
+import { segmentSings } from '../../src/shared/types'
 import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
 
 const SERVICE = process.env.SERVICE ?? 's01'
@@ -152,37 +154,24 @@ test('the app runs this whole service', async () => {
   await invoke(h.page, 'library:savePlaylist', playlist)
 
   /*
-   * The running order this service actually ran in.
+   * The order of service the church would have printed for this morning.
    *
-   * Ground truth is taken five minutes at a time and reports the part running
-   * at the top of each chunk, so consecutive reports of the same kind are one
-   * part rather than several.
-   */
-  const rawParts = truth.segments.filter(
-    (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
-  )
-  /*
-   * Two parts a printed sheet cannot tell apart are one part.
+   * Built out of the ground truth directly, this used to come to sixteen and
+   * twenty-five rows — "Opening Worship", "Sermon", "Opening Prayer",
+   * "Welcome and Announcements", "Offering", "Prayer for the Offering",
+   * "Worship", "Testimonies", "Worship" — because the truth is taken five
+   * minutes at a time. No church prints that and the app will never be handed
+   * it: the real Sunday sheet has seven rows. Measuring against one nobody
+   * would print made the task both harder than and different from the one that
+   * matters.
    *
-   * A session's start is written "HH:MM", so at three times speed anything the
-   * ground truth put less than about ninety seconds apart lands on the same
-   * printed minute — and the app was handed a running order with two items
-   * starting at 09:19 and two more at 09:27, then marked wrong for entering
-   * only one of each. No clock can do better, and no church would print it.
-   * The first of a colliding pair is kept, because that is what its minute
-   * says was running.
+   * So the church's own sheet is used, with the times this recording actually
+   * ran its parts at.
    */
-  const parts = rawParts.filter(
-    (p, i) => i === 0 || Math.round(p.at / SPEED / 60) > Math.round(rawParts[i - 1].at / SPEED / 60)
-  )
-  /*
-   * Printed times, compressed by the replay speed.
-   *
-   * The director reads the wall clock, and at three times speed an hour of
-   * service passes in twenty minutes — so the sheet has to run at the same
-   * rate or every item is overdue the moment it starts. The order and the
-   * proportions are the service's own.
-   */
+  const sheet = sheetFor(truth)
+  const parts = rowsForRecording(truth, sheet.rows)
+  test.skip(parts.length < 2, `${SERVICE} has too little of an order of service to run`)
+
   /* --------------------------------------------------------- the settings */
 
   await invoke(h.page, 'settings:patch', {
@@ -244,12 +233,31 @@ test('the app runs this whole service', async () => {
     id: makeId(),
     name: p.name,
     start: clockFor(p.at),
-    duration: Math.max(60, Math.round(((parts[i + 1]?.at ?? truth.duration) - p.at) / SPEED)),
+    /*
+     * The length the sheet prints, not the length the morning took.
+     *
+     * Praise & Worship is twenty minutes on the sheet whether the choir sang
+     * for fifteen or thirty-five, and that is the number an operator reads off
+     * the Timer. Writing the elapsed time instead made the printed order of
+     * service disagree with the paper it was copied from. The director never
+     * reads this — it runs off the printed start times — so what belongs here
+     * is what the church wrote down.
+     */
+    duration: Math.max(60, Math.round((p.minutes * 60) / SPEED)),
     kind: p.kind as Session['kind'],
     // A singing item names the songs it uses, the way an imported sheet does.
-    triggerItemId: p.kind === 'praise' || p.kind === 'thanksgiving' ? firstSinging : null,
+    triggerItemId: segmentSings(p.kind) ? firstSinging : null,
     triggerSlideIndex: 0,
-    triggered: false
+    triggered: false,
+    /*
+     * A singing item sings from the service's list, and puts nothing else up.
+     *
+     * The screen through a praise session belongs to the words being sung; a
+     * verse or a point arriving over the top of the lyrics is a distraction.
+     * That is the church's own answer for these items, and the app's default
+     * — set explicitly here so the replay measures it rather than inheriting.
+     */
+    ...(segmentSings(p.kind) ? { playlistId: playlist.id, autoLive: [] as [] } : {})
   }))
   const schedule: Schedule = {
     id: makeId(),
@@ -454,11 +462,12 @@ test('the app runs this whole service', async () => {
     versesLive: verses.length,
     notesLive: notes.length,
     notesAsked: asked,
+    sheet: sheet.name,
+    sheetRows: parts.map((p) => `${p.at}s ${p.kind} ${p.name}`),
     segmentsPlanned: sessions.length,
     segmentsEntered: segmentsSeen.length,
     /* Seconds of service by which the replay fell behind its own sheet. */
     driftSeconds,
-    partsDropped: rawParts.length - parts.length,
     missedSongs: singable.filter((s) => !foundSongs.includes(s)).map((s) => `${s.at}s ${s.title}`).slice(0, 10),
     missedScriptures: truth.scriptures
       .filter((s) => !foundVerses.includes(s))
