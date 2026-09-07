@@ -26,7 +26,7 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
-import { rowsForRecording, sheetFor } from './sheets'
+import { printedSchedule, sheetFor } from './sheets'
 import { segmentSings } from '../../src/shared/types'
 import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
 
@@ -169,7 +169,7 @@ test('the app runs this whole service', async () => {
    * ran its parts at.
    */
   const sheet = sheetFor(truth)
-  const parts = rowsForRecording(truth, sheet.rows)
+  const parts = printedSchedule(sheet.rows)
   test.skip(parts.length < 2, `${SERVICE} has too little of an order of service to run`)
 
   /* --------------------------------------------------------- the settings */
@@ -469,7 +469,14 @@ test('the app runs this whole service', async () => {
     notesLive: notes.length,
     notesAsked: asked,
     sheet: sheet.name,
-    sheetRows: parts.map((p) => `${p.at}s ${p.kind} ${p.name}`),
+    /*
+     * The sheet the app was given, kept with the run.
+     *
+     * Scoring needs to tell two different failures apart: the app losing its
+     * place in its own order of service, and the order of service not matching
+     * what the morning actually did. Only the first is the app's.
+     */
+    sheetRows: parts.map((p) => ({ at: p.at, kind: p.kind, name: p.name, minutes: p.minutes })),
     segmentsPlanned: sessions.length,
     segmentsEntered: segmentsSeen.length,
     /* Seconds of service by which the replay fell behind its own sheet. */

@@ -104,76 +104,43 @@ export const sheetFor = (truth: Heard): { name: string; rows: SheetRow[] } => {
 }
 
 /**
- * The sheet's rows, given the times this recording actually ran them at.
+ * The printed order of service, laid out on the recording's clock.
  *
- * A church prints one row per part of the morning and the app is handed that;
- * what the app must not be handed is a row per five minutes of ground truth.
- * So the printed rows keep their names and their order, and each is given the
- * moment the recording reached that part.
+ * The sheet is the ground truth for what runs and in what order — it is the
+ * paper the church works from, and the app is handed it before a note is sung.
+ * An earlier version of this built the running order out of the ground truth
+ * instead and used the sheet only for names, which meant reordering the
+ * church's own programme to match whatever the recogniser had segmented: one
+ * thanksgiving Sunday had the birthdays lifted to the end because that is
+ * where a five-minute chunk happened to mention them, and rows the truth never
+ * detected were dropped altogether, so the sheet came to two thirds of its
+ * printed length.
  *
- * Walked in order, both at once: a run of the recording that matches the row
- * being looked for opens that row, and anything else is part of the row
- * already open. A row the day never reached is left out — a Sunday with no
- * testimony does not print one.
+ * So: every row, in the order it is printed, for as long as it is printed for.
+ * The first streamed row begins where the recording does, and the rows before
+ * the camera — the workers' prayer meeting, Sunday school — run up to it, which
+ * is why their times come out negative. They are in the sheet because the
+ * church times them; they are not in the recording because it does not stream
+ * them.
+ *
+ * A service that overruns its plan therefore drifts from this, which is the
+ * honest thing: that is what a printed sheet does on a Sunday, and coping with
+ * it is the app's job rather than the harness's.
  */
-export const rowsForRecording = (truth: Heard, rows: SheetRow[]): Array<SheetRow & { at: number }> => {
-  const heard = (truth.segments ?? []).filter(
-    (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
-  )
-  /** Each stretch of the recording, with how long it ran. */
-  const runs = heard.map((p, i) => ({
-    ...p,
-    seconds: (heard[i + 1]?.at ?? truth.duration) - p.at
-  }))
-
-  /*
-   * The rows before the camera claim no part of the recording.
-   *
-   * The workers' prayer meeting is a prayer and Sunday school is teaching, so
-   * left in the search they take the first prayer and the first quiet stretch
-   * they find — one Sunday had "Sunday School" claiming minute 84 and Praise &
-   * Worship pushed to minute 56. They happened before the stream started, and
-   * are laid out backwards from where it does.
-   */
-  const shown = rows.filter((r) => r.streamed !== false)
-  const before = rows.filter((r) => r.streamed === false)
-
-  /*
-   * Each row takes the longest stretch of its kind, and the rows are then put
-   * in the order the morning actually ran them.
-   *
-   * A printed sheet is a plan, and a service is not obliged to keep to its
-   * order. One thanksgiving Sunday ran the birthdays after the sermon rather
-   * than before, and matching strictly forwards let that row take minute 122
-   * and leave "The WORD" and the thanksgiving set with nothing after it — a
-   * service handed a sheet with no sermon in it, so nothing listened for
-   * scripture through the preaching.
-   *
-   * Longest rather than first, because a service says a thing briefly before
-   * it says it properly: that same morning had a two-minute exhortation at
-   * minute 33 and the sermon proper, thirty-two minutes of it, at minute 66.
-   */
-  const taken = new Set<number>()
+export const printedSchedule = (rows: SheetRow[]): Array<SheetRow & { at: number }> => {
+  const first = rows.findIndex((r) => r.streamed !== false)
+  const start = first < 0 ? 0 : first
   const out: Array<SheetRow & { at: number }> = []
-  for (const row of shown) {
-    let best = -1
-    runs.forEach((run, i) => {
-      if (taken.has(i) || run.kind !== row.kind) return
-      if (best < 0 || run.seconds > runs[best].seconds) best = i
-    })
-    if (best < 0) continue
-    taken.add(best)
-    out.push({ ...row, at: runs[best].at })
-  }
-  out.sort((a, b) => a.at - b.at)
-  if (!out.length) return out
-  out.sort((a, b) => a.at - b.at)
 
-  let edge = out[0].at
-  const lead = []
-  for (const row of [...before].reverse()) {
-    edge -= row.minutes * 60
-    lead.unshift({ ...row, at: edge })
+  let at = 0
+  for (let i = start; i < rows.length; i += 1) {
+    out.push({ ...rows[i], at })
+    at += rows[i].minutes * 60
   }
-  return [...lead, ...out]
+  at = 0
+  for (let i = start - 1; i >= 0; i -= 1) {
+    at -= rows[i].minutes * 60
+    out.unshift({ ...rows[i], at })
+  }
+  return out
 }

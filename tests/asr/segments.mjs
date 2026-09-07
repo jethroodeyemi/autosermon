@@ -1,15 +1,29 @@
 /**
- * How much of a service the app spent believing it was in the right part.
+ * Whether the app kept its place in the service, and whether the service kept
+ * to its sheet.
  *
- * Everything else scored here asks what reached the screens. This asks the
- * question underneath it: the director follows the order of service, and if it
- * believes the sermon is still the praise then songs are hunted through
- * preaching and nothing listens for scripture. A song that never went up may
- * only mean the choir was not recognised; a service tracked to the wrong part
- * means nothing was ever going to work.
+ * Those are two different questions and only the first is about the app, so
+ * they are asked separately. The church's printed order of service is what the
+ * app is handed and is the ground truth for what runs and in what order; the
+ * recogniser's segmentation is the ground truth for what was being said. They
+ * do not have to agree — a service overruns, a testimony runs long, the
+ * birthdays move — and an app that follows its sheet faithfully through a
+ * morning that wandered from it must not be marked wrong for the wandering.
+ *
+ *   followed its sheet     the app's row against the row its own sheet says is
+ *                          due. Nothing else is involved. This one is the app's.
+ *
+ *   sheet fits the morning  the printed row against what was actually being
+ *                          done. A fact about the morning, and the size of the
+ *                          problem that detection has to solve.
+ *
+ *   doing the right thing   whether the app was following songs while people
+ *                           sang and listening for scripture while they spoke,
+ *                           however the rows were named. What a congregation
+ *                           actually sees, and bounded above by the other two.
  *
  * Scored second by second rather than transition by transition, because what
- * matters to a congregation is how long the app was wrong, not how many times.
+ * matters is how long the app was wrong, not how many times.
  *
  *   node tests/asr/segments.mjs
  */
@@ -24,16 +38,23 @@ if (!files.length) {
   process.exit(0)
 }
 
-/**
- * The running order the harness built, the same way the suite builds it.
- *
- * Consecutive reports of one kind are one part; the ground truth is taken five
- * minutes at a time and says what was running at the top of each chunk.
- */
-const partsOf = (truth) =>
+const SINGS = new Set(['praise', 'thanksgiving'])
+const SPEAKS = new Set(['word', 'prayer', 'reading', 'communion', 'testimony'])
+/** What the app should be doing during a part of this kind. */
+const doing = (kind) => (SINGS.has(kind) ? 'follow songs' : SPEAKS.has(kind) ? 'listen' : 'keep time')
+
+/** What the recogniser says was happening, run by run. */
+const heardRuns = (truth) =>
   truth.segments.filter((s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600)
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%`.padStart(4) : '   —')
+
+/** The last entry at or before `when`, from a list in time order. */
+const asOf = (list, when) => {
+  let seen = null
+  for (const item of list) if (item.at <= when) seen = item
+  return seen
+}
 
 const rows = []
 for (const f of files) {
@@ -42,90 +63,71 @@ for (const f of files) {
   if (!existsSync(truthFile)) continue
   const run = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8'))
   const truth = JSON.parse(readFileSync(truthFile, 'utf8'))
-  const speed = run.report?.speed ?? 3
-  const parts = partsOf(truth)
+
+  const sheet = (run.report?.sheetRows ?? []).filter((r) => r && typeof r === 'object')
   const entered = run.segments ?? []
-  if (!parts.length || !entered.length) continue
-
-  /* How many rows the church's own sheet held for this morning. */
-  const collided = (run.report?.sheetRows ?? []).length
-
-  /** What part the service was actually in, at a second of the recording. */
-  const truthAt = (at) => {
-    let found = -1
-    for (let i = 0; i < parts.length; i += 1) if (parts[i].at <= at) found = i
-    return found
-  }
-  /** What part the app believed it was in, at the same second. */
-  const appAt = (at) => {
-    let seen = null
-    for (const s of entered) if (s.at <= at) seen = s
-    return seen
-  }
+  const said = heardRuns(truth)
+  if (!sheet.length || !entered.length || !said.length) continue
 
   const end = Math.min(truth.duration, entered[entered.length - 1].at + 300)
-  let right = 0
-  let wrong = 0
-  let unstarted = 0
+  let onSheet = 0
+  let sheetFits = 0
+  let doingRight = 0
+  let ticks = 0
   const confusion = new Map()
-  for (let at = 0; at < end; at += 5) {
-    const want = parts[truthAt(at)]
-    const got = appAt(at)
-    if (!want) continue
-    if (!got) {
-      unstarted += 1
-      continue
-    }
-    if (got.kind === want.kind) right += 1
+
+  for (let when = 0; when < end; when += 5) {
+    const due = asOf(sheet, when)
+    const app = asOf(entered, when)
+    const real = asOf(said, when)
+    if (!due || !app || !real) continue
+    ticks += 1
+
+    // The app against its own sheet: did it know which row was due?
+    if (app.name === due.name) onSheet += 1
+    // The sheet against the morning: did the paper describe what was going on?
+    if (doing(due.kind) === doing(real.kind)) sheetFits += 1
+    // And what a congregation would have seen it do.
+    if (doing(app.kind) === doing(real.kind)) doingRight += 1
     else {
-      wrong += 1
-      const key = `${want.kind} read as ${got.kind}`
+      const key = `${doing(real.kind)} wanted, ${doing(app.kind)} instead`
       confusion.set(key, (confusion.get(key) ?? 0) + 1)
     }
   }
 
-  /* How late the app was to each part it did reach, in service seconds. */
-  const lags = []
-  for (const part of parts) {
-    const hit = entered.find((s) => s.kind === part.kind && s.at >= part.at - 120)
-    if (hit) lags.push(hit.at - part.at)
-  }
-  lags.sort((a, b) => a - b)
-
   rows.push({
     svc,
-    parts: parts.length,
-    collided,
-    reached: entered.length,
-    right,
-    wrong,
-    unstarted,
-    median: lags.length ? lags[Math.floor(lags.length / 2)] : null,
+    sheetName: run.report?.sheet ?? '?',
+    printed: sheet.length,
+    entered: entered.length,
+    onSheet,
+    sheetFits,
+    doingRight,
+    ticks,
+    drift: run.report?.driftSeconds ?? 0,
     worst: [...confusion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2)
   })
 }
 
-console.log('svc   truth  sheet rows  entered   time in the right part   median lag')
+console.log('svc   sheet          rows entered  followed sheet  doing right  sheet fits morning')
 for (const r of rows) {
-  const total = r.right + r.wrong + r.unstarted
   console.log(
-    `${r.svc.padEnd(5)} ${String(r.parts).padStart(5)} ${String(r.collided).padStart(12)} ` +
-      `${String(r.reached).padStart(8)}   ${pct(r.right, total)} ${String('(' + r.wrong * 5 + 's wrong)').padStart(14)}   ` +
-      (r.median === null ? '   —' : `${String(r.median).padStart(5)}s`)
+    `${r.svc.padEnd(5)} ${r.sheetName.padEnd(13)} ${String(r.printed).padStart(4)} ${String(r.entered).padStart(7)}  ` +
+      `${pct(r.onSheet, r.ticks)}            ${pct(r.doingRight, r.ticks)}         ${pct(r.sheetFits, r.ticks)}`
   )
 }
 
 const sum = (k) => rows.reduce((a, r) => a + r[k], 0)
-const total = sum('right') + sum('wrong') + sum('unstarted')
 console.log('\n=== over every service run ===')
-console.log(`stretches the services ran  : ${sum('parts')}  (given to the app as ${sum('collided')} printed rows)`)
-console.log(`time in the right part      : ${pct(sum('right'), total)}`)
-console.log(`time in the wrong part      : ${pct(sum('wrong'), total)}`)
-console.log(`time before the first part  : ${pct(sum('unstarted'), total)}`)
+console.log(`followed its own order of service : ${pct(sum('onSheet'), sum('ticks'))}`)
+console.log(`doing the right thing at the time : ${pct(sum('doingRight'), sum('ticks'))}`)
+console.log(`the sheet fitted the morning      : ${pct(sum('sheetFits'), sum('ticks'))}   <- the morning, not the app`)
+const late = rows.filter((r) => r.drift)
+if (late.length) console.log(`replays that fell behind          : ${late.map((r) => `${r.svc} ${r.drift}s`).join(', ')}`)
 
-console.log('\n=== what it was mistaken for ===')
+console.log('\n=== when it was doing the wrong thing ===')
 const all = new Map()
 for (const r of rows) for (const [key, n] of r.worst) all.set(key, (all.get(key) ?? 0) + n)
-for (const [key, n] of [...all.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10)) {
+for (const [key, n] of [...all.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8)) {
   console.log(`  ${String(n * 5).padStart(6)}s  ${key}`)
 }
