@@ -107,6 +107,45 @@ if ([...bySong.values()].some((v) => v.size)) {
   }
 }
 
+/*
+ * And the number that actually matters: how much of the singing had the right
+ * words on the screens.
+ *
+ * "Songs found" counts a song that appeared for eighty seconds and then left
+ * the screen blank for nine minutes as a success, which is how a set that
+ * barely worked was reported as two songs out of two. A congregation does not
+ * read a count.
+ */
+const singingRuns = [...sung.values()]
+  .sort((a, b) => a.at - b.at)
+  .map((s, i, all) => ({ ...s, until: all[i + 1]?.at ?? s.at + 300 }))
+
+if (singingRuns.length) {
+  let right = 0
+  let wrong = 0
+  let blank = 0
+  const liveAt = (when) => {
+    let seen = null
+    for (const x of shown) if (x.at <= when) seen = x
+    return seen
+  }
+  for (const run of singingRuns) {
+    for (let when = run.at; when < run.until; when += 5) {
+      const live = liveAt(when)
+      if (!live || live.type !== 'slide') blank += 1
+      else if (looksLike(live.what, run.title)) right += 1
+      else wrong += 1
+    }
+  }
+  const total = right + wrong + blank || 1
+  const pc = (n) => `${Math.round((n / total) * 100)}%`.padStart(4)
+  console.log('
+TIME THE CHOIR SPENT SINGING')
+  console.log(`  with the right song on the screens : ${pc(right)}  (${right * 5}s)`)
+  console.log(`  with the wrong song on the screens : ${pc(wrong)}  (${wrong * 5}s)`)
+  console.log(`  with nothing on the screens        : ${pc(blank)}  (${blank * 5}s)`)
+}
+
 /* ------------------------------------------------------------- the scripture */
 
 const read = new Map()

@@ -549,7 +549,24 @@ const onLine = (line: TranscriptLine): void => {
    * the announcements — which is exactly the thing an operator is there to
    * prevent, and the most visible way for this to look broken.
    */
-  if (position && at - lastSongAt > SONG_IDLE_MS) {
+  /*
+   * Not while the room is still singing.
+   *
+   * The choir sings for eighteen minutes and the app can only read some of it:
+   * over one recorded worship set, of thirty-six heard lines three carried
+   * enough to enter a song, six to hold one, and twenty-seven nothing usable
+   * at all. Matches therefore arrive a couple of minutes apart, and clearing
+   * after forty-five seconds threw away the place as well as the slide — so
+   * every one of those gaps needed a fresh three-pair line to recover from,
+   * and a hymn found at 25:49 left the screen blank from 27:09 to 36:09 while
+   * it was still being sung.
+   *
+   * Singing is the evidence that the set has not ended. While it continues,
+   * where the choir was is the best answer available and a blank screen is
+   * not a better one. When it stops, the slide goes as it always did.
+   */
+  const stillSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
+  if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
     ctx().services.program?.clearSlide()
     position = null
     publish()
