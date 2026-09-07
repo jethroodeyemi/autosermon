@@ -13,7 +13,7 @@ import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { dialog } from 'electron'
 import { stat } from 'node:fs/promises'
-import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel } from './modes'
+import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { log } from '../../log'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
@@ -624,11 +624,20 @@ const mod: ServiceModule = {
     const ctx = ctxRef
     if (ctx) {
       const current = ctx.settings().transcription.localModel
+      /*
+       * An install from before the English-only models were dropped is moved
+       * to the multilingual build of the same size, once, here — rather than
+       * left pointing at an id that no longer exists and finding out on a
+       * Sunday morning.
+       */
+      const renamed = resolveModelId(current)
+      if (renamed !== current) await ctx.patchSettings({ transcription: { localModel: renamed } })
+
       const installed = await listLocalModels(ctx).catch(() => [])
       const nothingInstalled = installed.every((m) => !m.installed)
-      if ((current === 'whisper-base.en' || current === 'whisper-small') && nothingInstalled) {
-        const wanted = recommendedLocalModel()
-        if (wanted !== current) await ctx.patchSettings({ transcription: { localModel: wanted } })
+      if (nothingInstalled) {
+        const wanted = recommendedLocalModel(ctx.settings().transcription.modelSpeed)
+        if (wanted !== renamed) await ctx.patchSettings({ transcription: { localModel: wanted } })
       }
     }
   },

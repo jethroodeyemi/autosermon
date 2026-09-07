@@ -905,80 +905,95 @@ export const remoteWsUrl = (raw: string): string => {
 
 /* ----------------------------------------------------------- local models */
 
+/**
+ * How good a model is, in the operator's words.
+ *
+ * A fixed property of the model, not of the computer: Turbo is the most
+ * accurate one there is whether or not this machine can run it. Whether it
+ * can is the separate "Recommended" badge, and keeping the two apart is what
+ * stops the list contradicting itself.
+ */
+const MB = 1024 * 1024
+
+export type LocalModelTag = 'fastest' | 'fast' | 'accurate' | 'most accurate'
+
 interface LocalModelDef {
   id: string
   name: string
+  tag: LocalModelTag
   file: string
+  /** Exact bytes, so a truncated download is caught rather than rounded past. */
   size: number
   url: string
 }
 
-const MB = 1024 * 1024
-
+/**
+ * The models AutoSermon offers, all multilingual.
+ *
+ * The English-only builds are gone. They were never better on this church's
+ * speech and they are deaf to its singing: given twenty seconds of a
+ * congregation singing "Oh be lifted, above all other gods", small.en wrote
+ * "Woe be lique t'er" and medium.en wrote nothing at all, while the
+ * multilingual build of the same size wrote "we'll be lifted up over all the
+ * goats, we lay our trust and worship" — close enough for the song follower to
+ * place. Multilingual Small also beat small.en on plain speech and ran faster
+ * (29.1% word error at 0.18 of real time against 30.7% at 0.28).
+ *
+ * There is no Medium. Its English-only build was the only one there was, and
+ * its replacement is Turbo rather than a 1.4 GB multilingual Medium that has
+ * never been measured here and would be recommended to nobody.
+ */
 export const LOCAL_MODELS: LocalModelDef[] = [
   {
-    id: 'whisper-tiny.en',
-    name: 'Tiny (English) — fastest',
-    file: 'ggml-tiny.en.bin',
-    size: 75 * MB,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin'
+    id: 'whisper-tiny',
+    name: 'Tiny',
+    tag: 'fastest',
+    file: 'ggml-tiny.bin',
+    size: 77_691_713,
+    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin'
   },
   {
     id: 'whisper-base',
-    name: 'Base — for computers that cannot hold Small',
+    name: 'Base',
+    tag: 'fast',
     file: 'ggml-base.bin',
-    size: 142 * MB,
+    size: 147_951_465,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin'
   },
   {
-    id: 'whisper-base.en',
-    name: 'Base (English) — quick, misses names',
-    file: 'ggml-base.en.bin',
-    size: 142 * MB,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin'
-  },
-  {
-    /*
-     * Recommended, on the evidence of a real service rather than a preference.
-     *
-     * Measured over thirty-seven minutes of a recorded Sunday service — a full
-     * congregation, a room, an accent — against a reference transcript from a
-     * different recogniser: Base got 20.1% of words wrong and Small 7.3%. That
-     * gap is not cosmetic. The word Base lost most often was the book name:
-     * "Psalm" appears twice in Small's transcript of that service and not once
-     * in Base's, so the reference the preacher read was never findable at all.
-     *
-     * It costs about a second per three-second window on a mid-range laptop,
-     * which is comfortably inside real time.
-     */
     id: 'whisper-small',
-    name: 'Small — recommended: hears singing and other languages',
+    name: 'Small',
+    tag: 'accurate',
     file: 'ggml-small.bin',
-    size: 466 * MB,
+    size: 487_601_967,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin'
   },
   {
-    id: 'whisper-small.en',
-    name: 'Small (English only) — deaf to singing',
-    file: 'ggml-small.en.bin',
-    size: 466 * MB,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en.bin'
-  },
-  {
     id: 'whisper-large-v3-turbo',
-    name: 'Large v3 Turbo — hears singing and other languages',
+    name: 'Large v3 Turbo',
+    tag: 'most accurate',
     file: 'ggml-large-v3-turbo-q5_0.bin',
-    size: 574 * MB,
+    size: 574_041_195,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
-  },
-  {
-    id: 'whisper-medium.en',
-    name: 'Medium (English) — most accurate',
-    file: 'ggml-medium.en.bin',
-    size: 1536 * MB,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-medium.en.bin'
   }
 ]
+
+/**
+ * What an install that predates this list should use instead.
+ *
+ * An operator sitting on small.en must not find Local mode broken on a Sunday
+ * because the id in their settings no longer exists.
+ */
+export const REPLACED_MODELS: Record<string, string> = {
+  'whisper-tiny.en': 'whisper-tiny',
+  'whisper-base.en': 'whisper-base',
+  'whisper-small.en': 'whisper-small',
+  'whisper-medium.en': 'whisper-large-v3-turbo'
+}
+
+/** The id to actually use, following a rename if the settings hold an old one. */
+export const resolveModelId = (id: string): string =>
+  LOCAL_MODELS.some((m) => m.id === id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
 
 /**
  * The model this computer can hold and keep up with.
@@ -998,10 +1013,25 @@ export const LOCAL_MODELS: LocalModelDef[] = [
  * right answer on a machine with a usable graphics chip, which is why it is
  * offered.
  */
-export const recommendedLocalModel = (): string => {
+export const recommendedLocalModel = (measured?: Record<string, ModelSpeed>): string => {
+  /*
+   * A measurement beats a guess.
+   *
+   * Once the operator has timed a model on this computer there is no need to
+   * infer anything: the most accurate model that came in comfortably faster
+   * than real time is the right one. Turbo is 1.8 times real time on the
+   * church's laptop and a fraction of it on a machine with a graphics chip the
+   * engine can use, and no rule about memory and cores can tell those apart.
+   */
+  const ladder = [...LOCAL_MODELS].reverse()
+  const fastEnough = ladder.find((m) => (measured?.[m.id]?.ratio ?? 0) >= 1.5)
+  if (fastEnough) return fastEnough.id
+
   const gb = os.totalmem() / 1024 ** 3
-  if (gb >= 6) return 'whisper-small'
-  return 'whisper-base'
+  const cores = os.cpus().length
+  if (gb >= 6 && cores >= 4) return 'whisper-small'
+  if (gb >= 3) return 'whisper-base'
+  return 'whisper-tiny'
 }
 
 const modelPath = (ctx: ServiceContext, def: LocalModelDef): string =>
@@ -1022,12 +1052,16 @@ const sizeLooksComplete = (actual: number, expected: number): boolean =>
 
 export const listLocalModels = async (
   ctx: ServiceContext
-): Promise<Array<{ id: string; name: string; size: number; installed: boolean; recommended: boolean }>> => {
-  const recommended = recommendedLocalModel()
+): Promise<
+  Array<{ id: string; name: string; tag: string; size: number; installed: boolean; recommended: boolean }>
+> => {
+  // Whatever has been timed on this computer beats a guess from its specification.
+  const recommended = recommendedLocalModel(ctx.settings().transcription.modelSpeed)
   return Promise.all(
     LOCAL_MODELS.map(async (def) => ({
       id: def.id,
       name: def.name,
+      tag: def.tag,
       size: def.size,
       installed: sizeLooksComplete(await fileSize(modelPath(ctx, def)), def.size),
       recommended: def.id === recommended
@@ -2334,7 +2368,10 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   }
 
   const wanted = ctx.settings().transcription.localModel
-  const def = LOCAL_MODELS.find((m) => m.id === wanted) ?? LOCAL_MODELS[1]
+  const def =
+    LOCAL_MODELS.find((m) => m.id === resolveModelId(wanted)) ??
+    LOCAL_MODELS.find((m) => m.id === 'whisper-small') ??
+    LOCAL_MODELS[0]
   const file = modelPath(ctx, def)
   if (!sizeLooksComplete(await fileSize(file), def.size)) {
     throw new DriverStartError(

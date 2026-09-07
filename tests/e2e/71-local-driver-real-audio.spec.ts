@@ -21,7 +21,7 @@ import type { TranscriptLine } from '../../src/shared/types'
 const AUDIO = process.env.AUDIO ?? ''
 const FROM = Number(process.env.FROM ?? '0')
 const SECONDS = Number(process.env.SECONDS ?? '60')
-const MODEL = process.env.MODEL ?? 'whisper-medium.en'
+const MODEL = process.env.MODEL ?? 'whisper-small'
 
 test.describe.configure({ timeout: 10 * 60_000 })
 

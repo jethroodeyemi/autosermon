@@ -75,9 +75,11 @@ const LANGUAGES: Array<{ value: string; label: string }> = [
 interface LocalModel {
   id: string
   name: string
+  /** How good it is: fastest, fast, accurate, most accurate. Fixed. */
+  tag: string
   size: number
   installed: boolean
-  /** The one this computer can hold and keep up with, as main measured it. */
+  /** Whether this computer should use it, which is a different question. */
   recommended: boolean
 }
 
@@ -477,16 +479,27 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
           <span className={c.listMain}>
             <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               {m.name}
-              {m.id === current && m.installed && engine?.path ? (
-                <Badge title="Used for local transcription">In use</Badge>
-              ) : null}
+              {/*
+                Two badges answering two questions. The tag is what the model
+                is — fixed, true on any computer. Recommended is what this
+                computer should use, which is why the most accurate model is
+                not always the recommended one.
+              */}
+              <Badge title="How accurate this model is, on any computer">{m.tag}</Badge>
               {m.recommended ? (
                 <Badge
                   color="var(--accent)"
-                  title="Judged from this computer's memory and cores: it holds this model and keeps up with speech"
+                  title={
+                    speeds[m.id]
+                      ? `Measured at ${speeds[m.id].ratio.toFixed(1)}× real time on this computer`
+                      : "Fits this computer's memory and cores"
+                  }
                 >
-                  Recommended here
+                  Recommended
                 </Badge>
+              ) : null}
+              {m.id === current && m.installed && engine?.path ? (
+                <Badge title="Used for local transcription">In use</Badge>
               ) : null}
             </span>
             <span className={c.listSub}>

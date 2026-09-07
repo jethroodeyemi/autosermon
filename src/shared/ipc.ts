@@ -341,7 +341,18 @@ export interface ApiSchema {
   'transcribe:exportSession': (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   'transcribe:detect': (text: string) => Promise<Detection[]>
   'transcribe:devices': () => Promise<DeviceInfo[]>
-  'transcribe:localModels': () => Promise<Array<{ id: string; name: string; size: number; installed: boolean; recommended: boolean }>>
+  'transcribe:localModels': () => Promise<
+    Array<{
+      id: string
+      name: string
+      /** How good it is, fixed: 'fastest' … 'most accurate'. */
+      tag: string
+      size: number
+      installed: boolean
+      /** Whether this computer should use it, which is a different question. */
+      recommended: boolean
+    }>
+  >
   /**
    * The whisper.cpp program Local mode would run, and where it came from.
    *
