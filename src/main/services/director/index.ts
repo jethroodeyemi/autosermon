@@ -674,9 +674,11 @@ const shouldLookForSongs = (at: number): boolean => {
    * An item the order of service calls Praise or Thanksgiving is the church's
    * own statement that this is singing, and it does not stop being true
    * because the gate mis-hears a loud band. Looking is cheap; what protects
-   * the screens is the bar for acting, which needs two agreeing lines and a
-   * three-pair line among them, and never once cleared that outside a song
-   * actually being sung.
+   * the screens is the bar for acting, which needs a line carrying three
+   * consecutive word pairs that no song already up can explain, over a fifth
+   * of the line — and no line outside a song actually being sung has ever
+   * cleared it across twelve recorded services and a recording of a
+   * congregation singing off the sheet entirely.
    */
   const kind = tracker.state.kind
   const singingItem = segmentSings(kind) || tracker.state.index === -1

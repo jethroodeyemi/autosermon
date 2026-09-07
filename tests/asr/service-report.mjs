@@ -80,12 +80,25 @@ for (const s of [...sung.values()].sort((a, b) => a.at - b.at)) {
   const up = slides.filter((sl) => looksLike(sl.what, s.title))
   const inTime = up.find((sl) => sl.at >= s.at - 90 && sl.at <= s.at + 240)
   if (inTime) songsUp += 1
+  /*
+   * Where the time came from, because it is not always a measurement.
+   *
+   * The captions can only place a song whose distinctive words they heard, and
+   * on singing they often did not: "How Great Thou Art" keeps the model's time
+   * because the captions render "how great Thou art" as "how great th", and
+   * "I Am More Than A Song" was moved on the strength of "song", "today" and
+   * "brought" to a window two minutes from where it was sung. A song marked
+   * `model` is a guess with minutes of slack in it, and the app must not be
+   * marked wrong — or right — on that alone.
+   */
   console.log(
-    `  ${mmss(s.at).padStart(7)}  ${s.title.slice(0, 38).padEnd(40)}` +
+    `  ${mmss(s.at).padStart(7)} ${(s.by === 'captions' ? ' ' : '~').padEnd(2)}${s.title.slice(0, 37).padEnd(39)}` +
       (inTime ? `up at ${mmss(inTime.at)}` : up.length ? `up, but at ${mmss(up[0].at)}` : 'never on the screens')
   )
 }
 console.log(`  -> ${songsUp} of ${sung.size} on the screens while being sung`)
+const guessed = [...sung.values()].filter((s) => s.by !== 'captions').length
+if (guessed) console.log(`     (~ marks the ${guessed} whose time is the model's guess, not the captions')`)
 
 /*
  * And whether it followed the choir through them.
