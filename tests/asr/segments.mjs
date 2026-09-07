@@ -66,7 +66,18 @@ for (const f of files) {
 
   const sheet = (run.report?.sheetRows ?? []).filter((r) => r && typeof r === 'object')
   const entered = run.segments ?? []
-  const said = heardRuns(truth)
+  /*
+   * What was actually running: the church's own boundaries where somebody
+   * wrote them down, and the recogniser's otherwise.
+   *
+   * The recogniser is asked five minutes at a time and is sometimes wrong
+   * about which part of the service it is in — it once read a passing mention
+   * of birthdays as the family specials, an hour after they happened. That is
+   * a fine way to find songs and scripture and a poor way to judge whether the
+   * app knew where it was, so a hand-timed service is judged against the hand.
+   */
+  const timed = (run.report?.blocks ?? []).filter((b) => b && typeof b === 'object')
+  const said = timed.length ? timed : heardRuns(truth)
   if (!sheet.length || !entered.length || !said.length) continue
 
   const end = Math.min(truth.duration, entered[entered.length - 1].at + 300)
@@ -105,15 +116,17 @@ for (const f of files) {
     doingRight,
     ticks,
     drift: run.report?.driftSeconds ?? 0,
+    byHand: timed.length > 0,
     worst: [...confusion.entries()].sort((a, b) => b[1] - a[1]).slice(0, 2)
   })
 }
 
-console.log('svc   sheet          rows entered  followed sheet  doing right  sheet fits morning')
+console.log('svc   sheet          rows entered  followed sheet  doing right  sheet fits morning  truth')
 for (const r of rows) {
   console.log(
     `${r.svc.padEnd(5)} ${r.sheetName.padEnd(13)} ${String(r.printed).padStart(4)} ${String(r.entered).padStart(7)}  ` +
-      `${pct(r.onSheet, r.ticks)}            ${pct(r.doingRight, r.ticks)}         ${pct(r.sheetFits, r.ticks)}`
+      `${pct(r.onSheet, r.ticks)}            ${pct(r.doingRight, r.ticks)}         ${pct(r.sheetFits, r.ticks)}` +
+      `        ${r.byHand ? 'by hand' : 'inferred'}`
   )
 }
 

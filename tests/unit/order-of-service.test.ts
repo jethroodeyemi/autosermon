@@ -15,6 +15,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { MIDWEEK, SUNDAY, THANKSGIVING, printedSchedule } from '../e2e/sheets'
+import { timedBlocks } from '../e2e/blocks'
 import { segmentSings, segmentSpeaks } from '../../src/shared/types'
 
 const minutes = (rows: Array<{ minutes: number }>): number => rows.reduce((a, r) => a + r.minutes, 0)
@@ -120,5 +121,48 @@ describe('what the app will do in each row', () => {
     const school = SUNDAY.find((r) => r.name === 'Sunday School')!
     expect(segmentSings(school.kind)).toBe(false)
     expect(segmentSpeaks(school.kind)).toBe(false)
+  })
+})
+
+describe('a service the church timed by hand', () => {
+  it('is the blocks they wrote down', () => {
+    const s13 = timedBlocks('s13')!
+    expect(s13.blocks.map((b) => b.name)).toEqual([
+      'Sunday School',
+      'Praise & Worship',
+      'Prayer Session',
+      'Welcoming, Announcements & Offering',
+      'The Word',
+      'Closing Prayers, Benediction & Pastoral Blessing'
+    ])
+    expect(s13.blocks.map((b) => b.at)).toEqual([0, 1229, 2340, 2935, 3241, 5065])
+  })
+
+  it('starts where the church still records', () => {
+    // Sunday school was streamed when this was recorded and is not any more,
+    // so the app would never be given the first twenty and a half minutes.
+    expect(timedBlocks('s13')!.from).toBe(1229)
+  })
+
+  /*
+   * This is the case the printed sheet is measured against.
+   *
+   * The morning kept to its paper almost exactly, so an app that follows the
+   * sheet should be right nearly all of it — and where it is not, the gap is
+   * the sheet's rather than the app's.
+   */
+  it('ran very nearly to its printed lengths', () => {
+    const s13 = timedBlocks('s13')!
+    const ran = (name: string): number => {
+      const i = s13.blocks.findIndex((b) => b.name === name)
+      const next = s13.blocks[i + 1]
+      return Math.round(((next?.at ?? 5891) - s13.blocks[i].at) / 60)
+    }
+    const printed = new Map(SUNDAY.map((r) => [r.kind, r.minutes]))
+    expect(ran('Prayer Session'), 'the prayer session').toBe(printed.get('prayer'))
+    expect(ran('Welcoming, Announcements & Offering'), 'the welcome').toBe(printed.get('welcome'))
+    expect(ran('The Word'), 'the sermon').toBe(printed.get('word'))
+    // The one that differs, and by which every later block runs early.
+    expect(ran('Praise & Worship'), 'the worship').toBe(19)
   })
 })

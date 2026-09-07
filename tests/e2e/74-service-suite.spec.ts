@@ -27,6 +27,7 @@ import { goTo, invoke, launch, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
 import { printedSchedule, sheetFor } from './sheets'
+import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
 import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
 
@@ -34,8 +35,15 @@ const SERVICE = process.env.SERVICE ?? 's01'
 const SPEED = Number(process.env.SPEED ?? '3')
 const MODEL_WANTED = process.env.ASR_MODEL ?? 'small'
 const ENGINE = process.env.ENGINE ?? 'bin'
-/** A slice of the recording, for checking a fix without replaying two hours. */
-const FROM = Number(process.env.FROM ?? '0')
+/**
+ * A slice of the recording, for checking a fix without replaying two hours.
+ *
+ * A service the church has timed by hand says where its own useful recording
+ * starts — one of them was streamed back when Sunday school still was, and the
+ * app would never be given those twenty minutes.
+ */
+const TIMED = timedBlocks(process.env.SERVICE ?? 's01')
+const FROM = Number(process.env.FROM ?? TIMED?.from ?? 0)
 const SECONDS = Number(process.env.SECONDS ?? '0')
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
 const WAV = `.cache/services/${SERVICE}.wav`
@@ -477,6 +485,16 @@ test('the app runs this whole service', async () => {
      * what the morning actually did. Only the first is the app's.
      */
     sheetRows: parts.map((p) => ({ at: p.at, kind: p.kind, name: p.name, minutes: p.minutes })),
+    /*
+     * What the church says was actually running, when somebody wrote it down.
+     *
+     * Moved onto the replay's own clock — the recording is played from `FROM`,
+     * so a block at twenty minutes of the video is at zero of the replay — and
+     * kept with the run so the scorer prefers it to anything a model inferred.
+     */
+    blocks: (TIMED?.blocks ?? [])
+      .filter((b) => b.at >= FROM)
+      .map((b) => ({ at: b.at - FROM, kind: b.kind, name: b.name })),
     segmentsPlanned: sessions.length,
     segmentsEntered: segmentsSeen.length,
     /* Seconds of service by which the replay fell behind its own sheet. */
