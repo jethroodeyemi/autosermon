@@ -130,11 +130,37 @@ for (const r of rows) {
   )
 }
 
-const sum = (k) => rows.reduce((a, r) => a + r[k], 0)
+const over = (list, k) => list.reduce((a, r) => a + r[k], 0)
+const sum = (k) => over(rows, k)
+const hand = rows.filter((r) => r.byHand)
+const guessed = rows.filter((r) => !r.byHand)
+
 console.log('\n=== over every service run ===')
-console.log(`followed its own order of service : ${pct(sum('onSheet'), sum('ticks'))}`)
-console.log(`doing the right thing at the time : ${pct(sum('doingRight'), sum('ticks'))}`)
-console.log(`the sheet fitted the morning      : ${pct(sum('sheetFits'), sum('ticks'))}   <- the morning, not the app`)
+console.log(`followed its own order of service : ${pct(sum('onSheet'), sum('ticks'))}   <- the app's own`)
+
+/*
+ * The next two are only as good as what "was happening" was taken from, and
+ * the recogniser is not good at it.
+ *
+ * Asked five minutes at a time, it cut one continuous thirty-minute sermon
+ * into six pieces — a welcome, a prayer, a worship, the word, a testimony and
+ * another prayer — of which one was the sermon. Scored against that, the
+ * church's own printed sheet fitted its own morning 65% of the time; scored
+ * against the boundaries the church wrote down for the same recording, 93%.
+ * The sheet did not change. So the two are reported apart, and the inferred
+ * one is a floor rather than a measurement.
+ */
+if (hand.length) {
+  console.log('\n  against the boundaries the church timed by hand:')
+  console.log(`    doing the right thing at the time : ${pct(over(hand, 'doingRight'), over(hand, 'ticks'))}`)
+  console.log(`    the sheet fitted the morning      : ${pct(over(hand, 'sheetFits'), over(hand, 'ticks'))}`)
+  console.log(`    services                          : ${hand.map((r) => r.svc).join(', ')}`)
+}
+if (guessed.length) {
+  console.log('\n  against what the recogniser inferred (a floor, not a measurement):')
+  console.log(`    doing the right thing at the time : ${pct(over(guessed, 'doingRight'), over(guessed, 'ticks'))}`)
+  console.log(`    the sheet fitted the morning      : ${pct(over(guessed, 'sheetFits'), over(guessed, 'ticks'))}`)
+}
 const late = rows.filter((r) => r.drift)
 if (late.length) console.log(`replays that fell behind          : ${late.map((r) => `${r.svc} ${r.drift}s`).join(', ')}`)
 
