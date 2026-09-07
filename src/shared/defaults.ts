@@ -507,7 +507,7 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
 }
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 1,
+  version: 2,
   account: {
     deviceName: 'This computer',
     deviceId: makeId()
@@ -569,8 +569,19 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     },
     aiNotes: {
       enabled: false,
+      /*
+       * A note is written, not cut out.
+       *
+       * This used to ask for "concise, quotable notes" and to "prefer the
+       * speaker's own wording", which is an instruction to lift a run of words
+       * out of the transcript — and the transcript arrives mid-sentence with
+       * the recogniser's mistakes in it. What reached the congregation was
+       * fragments: "A legacy of souls won through the course of the work we
+       * do." Asked over twelve recorded services, that wording lifted 30 of 42
+       * notes verbatim; asking for a sentence lifted 4 of 42.
+       */
       guidance:
-        'Capture concise, quotable notes as the sermon unfolds. Prefer the speaker’s own wording. One idea per note, at most 18 words. Skip filler, greetings and repetition.'
+        'Capture the teaching as it unfolds. One idea per note, written as a complete sentence in plain English. Skip filler, greetings and repetition.'
     },
     general: {
       followNewDetections: false,

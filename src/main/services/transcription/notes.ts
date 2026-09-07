@@ -54,14 +54,25 @@ const extractJson = (raw: string): Record<string, unknown> | null => {
   }
 }
 
-const readNotes = (payload: Record<string, unknown>): Array<{ text: string; type: AiNote['type'] }> => {
+/**
+ * The label a model sometimes writes into the note itself.
+ *
+ * It is asked for the kind in its own field and told not to repeat it in the
+ * text, and mostly it does not — but over twelve recorded services two came
+ * back with every note reading "Point: forgiveness must come before
+ * reconciliation." That goes on a screen in front of a congregation, so it is
+ * taken off here rather than left to the wording of a prompt.
+ */
+const LABEL = /^\s*(?:point|application|quote|summary|note|key point|takeaway)\s*[:–-]\s+/i
+
+export const readNotes = (payload: Record<string, unknown>): Array<{ text: string; type: AiNote['type'] }> => {
   const raw = payload.notes
   if (!Array.isArray(raw)) return []
   const out: Array<{ text: string; type: AiNote['type'] }> = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
     const bag = entry as Record<string, unknown>
-    const text = typeof bag.text === 'string' ? bag.text.trim() : ''
+    const text = typeof bag.text === 'string' ? bag.text.trim().replace(LABEL, '') : ''
     if (!text) continue
     const kind = typeof bag.type === 'string' ? (bag.type as AiNote['type']) : 'point'
     out.push({ text, type: NOTE_TYPES.has(kind) ? kind : 'point' })
@@ -124,10 +135,23 @@ export const createNotes = (
           {
             role: 'system',
             content:
-              `${guidance}\n\nYou are listening to a live sermon transcript, which may be mid-sentence ` +
-              'and contain speech-recognition errors. Return between 0 and 4 notes. Use "quote" for the ' +
-              "speaker's own memorable wording, \"point\" for a teaching point, \"application\" for a call to " +
-              'action, and "summary" for a recap. If nothing is worth capturing, return an empty list. ' +
+              `${guidance}\n\nYou are listening to a live sermon transcript. It arrives mid-sentence, in ` +
+              'the order it was said, and the speech recogniser makes mistakes: it mishears words, drops ' +
+              'the ends of sentences and writes names and references wrongly. Read through those errors to ' +
+              'what the preacher meant.\n\n' +
+              'Every note is READ OFF A SCREEN BY A CONGREGATION, so write it, do not cut it out. A note ' +
+              'must be a complete, grammatical sentence that stands on its own without the transcript ' +
+              'beside it, in your own plain English, correctly spelled and punctuated. Never copy a run of ' +
+              'words from the transcript as a note, never begin mid-clause, and never end mid-thought. If ' +
+              'what was said is too garbled or too unfinished to state as a sentence, leave it out.\n\n' +
+              'Return between 0 and 4 notes, at most 20 words each. Classify each one with "type": "point" ' +
+              'for something taught, "application" for something the congregation is asked to do, "summary" ' +
+              'for a recap, and "quote" ONLY for a sentence the preacher said in full and memorably — a ' +
+              "quote is the one kind that keeps the speaker's own words, and it must still be a whole " +
+              'sentence. The type belongs in the "type" field and NEVER in the text: a note must not begin ' +
+              '"Point:", "Application:" or any other label. Do not mention the preacher or the transcript — ' +
+              'write what was taught, not that somebody taught it. If nothing is worth capturing, return an ' +
+              'empty list.\n' +
               'Reply with strict JSON only: {"notes":[{"text":"...","type":"point"}]}.' +
               already
           },

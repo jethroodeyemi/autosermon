@@ -35,7 +35,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 1
+const SETTINGS_VERSION = 2
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -132,8 +132,33 @@ const migrations: Record<number, Migration> = {
       }
     }
     return data
+  },
+  1: (data) => {
+    /*
+     * The notes guidance that told the model to lift the speaker's words.
+     *
+     * "Prefer the speaker's own wording" is an instruction to cut a run of
+     * words out of a transcript that arrives mid-sentence and full of the
+     * recogniser's mistakes, and what reached the congregation was fragments.
+     * Changing the shipped default fixes nothing for anyone who already has a
+     * settings file, because theirs is written down.
+     *
+     * Only replaced when it is still word for word what shipped: a church that
+     * has written its own guidance keeps it.
+     */
+    const bible = isRecord(data.bible) ? data.bible : null
+    const notes = bible && isRecord(bible.aiNotes) ? bible.aiNotes : null
+    if (notes && typeof notes.guidance === 'string' && notes.guidance.trim() === OLD_NOTES_GUIDANCE) {
+      notes.guidance = defaultSettings().bible.aiNotes.guidance
+    }
+    return data
   }
 }
+
+/** The notes guidance shipped before it asked for whole sentences. */
+const OLD_NOTES_GUIDANCE =
+  'Capture concise, quotable notes as the sermon unfolds. Prefer the speaker’s own wording. ' +
+  'One idea per note, at most 18 words. Skip filler, greetings and repetition.'
 
 /** Pull any plaintext keys out of a legacy settings blob. */
 function harvestLegacyKeys(data: Record<string, unknown>): Array<[AiProviderId, string]> {
@@ -149,7 +174,14 @@ function harvestLegacyKeys(data: Record<string, unknown>): Array<[AiProviderId, 
   return found
 }
 
-function migrate(raw: Record<string, unknown>): Record<string, unknown> {
+/**
+ * Brings a settings file forward to the current version.
+ *
+ * Exported because what it does is a decision about somebody's saved data —
+ * whose guidance gets replaced and whose is left alone — and that is worth
+ * pinning down in a test rather than only in a comment.
+ */
+export function migrateSettings(raw: Record<string, unknown>): Record<string, unknown> {
   let data = raw
   let version = typeof data.version === 'number' && Number.isFinite(data.version) ? data.version : 0
   while (version < SETTINGS_VERSION) {
@@ -559,7 +591,7 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
     // backup can hold values this build no longer accepts — a transcription
     // mode that has been removed, say — and those would otherwise start the
     // app in a state no control can produce.
-    current = syncHasKey(sanitize(deepMerge(defaultSettings(), migrate(stored))))
+    current = syncHasKey(sanitize(deepMerge(defaultSettings(), migrateSettings(stored))))
   } else {
     current = syncHasKey(defaultSettings())
   }
@@ -682,7 +714,7 @@ async function importSettings(
       ctx.toast('error', error)
       return { ok: false, error }
     }
-    await replaceAll(migrate({ ...candidate }))
+    await replaceAll(migrateSettings({ ...candidate }))
     await flush()
     ctx.toast('success', 'Settings imported.')
     log.info(`settings: imported from ${file}`)
