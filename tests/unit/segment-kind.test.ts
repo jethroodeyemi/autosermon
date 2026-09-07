@@ -74,18 +74,31 @@ describe('what a session name means', () => {
    *
    * Every other name here was collected from recordings; these are the sheet
    * itself, which is what the app is actually handed on a Sunday. "Sunday
-   * School" was the one it could not read — twenty minutes of teaching filed
-   * as 'other', with nothing listening for the scripture in it.
+   * School" is the one that cannot be read from its name at all: it is
+   * teaching, and this church neither streams it nor puts anything on a screen
+   * for it, so the right answer is the one only the church knows.
    */
   it.each([
     ["Worker's Prayer Meeting", 'prayer'],
-    ['Sunday School', 'word'],
+    /*
+     * Sunday School is timed and nothing else.
+     *
+     * It looks like teaching and it is, but this church does not stream it or
+     * put anything on a screen for it, so the app has nothing to do in it —
+     * and 'other' is exactly that: the clock runs, nothing goes live. A church
+     * that does present it sets the kind on the session.
+     */
+    ['Sunday School', 'other'],
     ['Praise & Worship', 'praise'],
     ['Prayer Session', 'prayer'],
     ['Welcoming, Announcement & Offerings', 'welcome'],
     ['The WORD', 'word'],
     ['Closing Prayers, Pastoral Blessing, Benediction & Closing Songs', 'closing'],
-    // The Wednesday Bible service, and the first Sunday of the month.
+    // The first Sunday of the month, from the thanksgiving sheet's own rows.
+    ['Welcoming, Announcement & Offerings, Testimony', 'testimony'],
+    ['Our Family Specials: Baby dedication, Marriage, & Birthdays', 'specials'],
+    ['Thanksgiving Celebration', 'thanksgiving'],
+    // The Wednesday Bible service.
     ['Communion', 'communion'],
     ['Thanksgiving', 'thanksgiving'],
     ['Offering & Thanksgiving', 'thanksgiving']
