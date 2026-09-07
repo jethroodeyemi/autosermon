@@ -267,6 +267,7 @@ export const TimerScreen: React.FC = () => {
   const playlists = useStore((s) => s.playlists)
   const items = useStore((s) => s.items)
   const panels = useStore((s) => s.settings?.panels)
+  const inheritedAutoLive = useStore((s) => s.settings?.bible.general.autoLiveKinds)
   const server = useStore((s) => s.server)
   const saveSchedule = useStore((s) => s.saveSchedule)
   const refreshTimer = useStore((s) => s.refreshTimer)
@@ -858,6 +859,7 @@ export const TimerScreen: React.FC = () => {
         open={dialogOpen}
         session={editing}
         items={items}
+        inheritedAutoLive={inheritedAutoLive ?? ['verse']}
         onClose={() => {
           setDialogOpen(false)
           setEditing(null)

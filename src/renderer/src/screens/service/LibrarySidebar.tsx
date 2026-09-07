@@ -248,14 +248,32 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     async (p: Playlist): Promise<void> => {
       try {
         const sessions = await window.autosermon['timer:sessionFromPlaylist'](p.id)
+        if (sessions.length === 0) {
+          push('warn', `“${p.name}” has nothing that can become a timed session.`)
+          return
+        }
         const now = Date.now()
-        await saveSchedule(
-          schedule
-            ? { ...schedule, sessions, updatedAt: now }
-            : { id: newId(), name: p.name, sessions, createdAt: now, updatedAt: now }
-        )
+        /*
+         * A new schedule, never over the loaded one.
+         *
+         * This used to keep the loaded schedule's id and replace every session
+         * in it, so a church that had built its order of service — the times,
+         * the ministers, what part of the service each item is, what each may
+         * put on the screens by itself — lost all of it to one click on a
+         * playlist, with nothing to undo it. The Timer screen's own version of
+         * this was fixed; this one was not.
+         */
+        await saveSchedule({
+          id: newId(),
+          // Named apart from the playlist so the two never read as one thing
+          // in a list of schedules.
+          name: `${p.name} (songs)`,
+          sessions,
+          createdAt: now,
+          updatedAt: now
+        })
         setScreen('timer')
-        push('success', `Loaded ${sessions.length} sessions into the timer schedule.`)
+        push('success', `Built ${sessions.length} sessions from “${p.name}”.`)
       } catch (err) {
         push('error', `Could not build a schedule. ${err instanceof Error ? err.message : ''}`.trim())
       }

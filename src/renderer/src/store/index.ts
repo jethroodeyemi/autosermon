@@ -31,6 +31,7 @@ import type {
   Schedule,
   SearchResult,
   ServiceItem,
+  Session,
   Settings,
   AutoLiveKind,
   Slide,
@@ -52,13 +53,75 @@ const api = (): Window['autosermon'] => window.autosermon
  * The same setting the director uses, and for the same reason: what the app
  * chose it should also take back, because nobody is watching to.
  */
-/** Whether a church has asked for this kind of thing to go up by itself. */
-const autoLives = (settings: Settings | null, kind: AutoLiveKind): boolean =>
-  (settings?.bible.general.autoLiveKinds ?? ['verse']).includes(kind)
+/**
+ * Whether this kind of thing may go up by itself, here and now.
+ *
+ * The church's setting, unless the item of the service now running has made
+ * its own choice — a testimony is written into slides and put up by hand, and
+ * a point drawn out of it landing on the screen halfway through is worse than
+ * nothing. An empty list is that choice, so it is honoured rather than being
+ * mistaken for an absent one.
+ */
+const autoLives = (
+  settings: Settings | null,
+  kind: AutoLiveKind,
+  session: AutoLiveKind[] | null
+): boolean => (session ?? settings?.bible.general.autoLiveKinds ?? ['verse']).includes(kind)
 
 const autoHoldMs = (settings: Settings | null): number | undefined => {
   const seconds = settings?.display.autoClearSeconds
   return seconds && seconds > 0 ? seconds * 1000 : undefined
+}
+
+/**
+ * What an operator set by hand, carried onto a rewritten running order.
+ *
+ * The assistant is told to send every session back, not only the ones it
+ * changed, and it builds each one fresh with a new id — so asking it to move a
+ * single start time replaced the whole order of service with model-made
+ * sessions. What the model cannot know goes with them: which part of the
+ * service an item is, once an operator has corrected the guess, and what that
+ * item may put on the screens by itself.
+ *
+ * Matched by id first, and by name for the sessions the model rebuilt; each
+ * old session is claimed once, so two items sharing a name do not both take
+ * the first one's settings.
+ */
+const carryOperatorChoices = (next: Session[], previous: Session[]): Session[] => {
+  const byId = new Map(previous.map((s) => [s.id, s]))
+  const unclaimed = previous.filter((s) => !next.some((n) => n.id === s.id))
+  const key = (name: string): string => name.trim().toLowerCase()
+  return next.map((session) => {
+    let was = byId.get(session.id)
+    if (!was) {
+      const at = unclaimed.findIndex((s) => key(s.name) === key(session.name))
+      if (at >= 0) was = unclaimed.splice(at, 1)[0]
+    }
+    if (!was) return session
+    return {
+      ...session,
+      // The model derives a kind from the name; an operator's own answer wins.
+      kind: was.kind ?? session.kind,
+      ...(was.autoLive ? { autoLive: was.autoLive } : {})
+    }
+  })
+}
+
+/**
+ * The choice the item of the service now running has made, if it made one.
+ *
+ * The director is asked first because it resolves the order of service itself
+ * and reports the item it is in, so nothing here depends on the renderer's own
+ * copy being current. With the director off the Timer still knows which item
+ * is running, and a church that only runs the clock should get the same
+ * behaviour; there the renderer's schedule is the one the Timer was handed.
+ */
+const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
+  const director = state.director
+  if (director?.enabled) return director.autoLiveKinds
+  const id = state.timer.currentSessionId
+  if (!id) return null
+  return state.schedule?.sessions.find((s) => s.id === id)?.autoLive ?? null
 }
 
 
@@ -571,7 +634,12 @@ export const useStore = create<Store>()(
            */
           const bar = get().settings?.bible.general.autoLiveThreshold ?? 85
           const sure = e.detection.kind === 'direct' || e.detection.confidence >= bar
-          if (get().autoLive && sure && e.detection.verses.length && autoLives(get().settings, 'verse')) {
+          if (
+            get().autoLive &&
+            sure &&
+            e.detection.verses.length &&
+            autoLives(get().settings, 'verse', sessionAutoLive(get()))
+          ) {
             /*
              * Auto live is the app deciding, so the verse comes down again on
              * its own. Left up it stayed through everything that followed —
@@ -629,7 +697,7 @@ export const useStore = create<Store>()(
            */
           const running = get().director?.enabled === true
           const speaking = !running || segmentSpeaks(get().director?.segmentKind)
-          if (get().autoLive && speaking && autoLives(get().settings, e.note.type)) {
+          if (get().autoLive && speaking && autoLives(get().settings, e.note.type, sessionAutoLive(get()))) {
             void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
               holdMs: autoHoldMs(get().settings),
               rank: 'note'
@@ -1362,7 +1430,7 @@ async function runAssistantActions(
         case 'update_schedule': {
           const sessions = a.args.sessions as Schedule['sessions']
           const cur = store.schedule
-          if (cur) await store.saveSchedule({ ...cur, sessions })
+          if (cur) await store.saveSchedule({ ...cur, sessions: carryOperatorChoices(sessions, cur.sessions) })
           done.push({ name: a.name, summary: `Schedule updated (${sessions.length} sessions)` })
           break
         }

@@ -11,8 +11,9 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
-import { SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
+import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
+  AutoLiveKind,
   AutoSermonDocKind,
   Background,
   BibleBook,
@@ -427,6 +428,20 @@ const coerceSession = (v: unknown): Session | null => {
   }
   if (typeof v.triggerSlideIndex === 'number') s.triggerSlideIndex = v.triggerSlideIndex
   else if (v.triggerSlideIndex === null) s.triggerSlideIndex = null
+  /*
+   * What may go live by itself during this item.
+   *
+   * Absent and empty are different answers and both have to survive: absent
+   * means the church's own setting decides, empty means nothing goes up by
+   * itself here. So the array's presence is tested rather than run through
+   * `arr()`, which turns a missing field into an empty one — the difference
+   * between an item that inherits and an item that has been silenced.
+   */
+  if (Array.isArray(v.autoLive)) {
+    s.autoLive = v.autoLive.filter((k): k is AutoLiveKind =>
+      AUTO_LIVE_KINDS.some((known) => known.kind === k)
+    )
+  }
   return s
 }
 

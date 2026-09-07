@@ -611,6 +611,16 @@ export interface Session {
   triggerSlideIndex?: number | null
   triggered: boolean
   notes?: string
+  /**
+   * What may go live by itself during this item.
+   *
+   * Absent means the church's own setting decides, which is what nearly every
+   * item wants. An empty list is a real and different answer — nothing goes up
+   * by itself here — and is why this is a list rather than a set of switches:
+   * a testimony is written into slides and put up by hand, and a point drawn
+   * out of it landing on the screen mid-sentence is worse than nothing.
+   */
+  autoLive?: AutoLiveKind[]
 }
 
 export interface Schedule {
@@ -828,6 +838,15 @@ export interface DirectorState {
   slideIndex: number | null
   /** Songs on the playlist it can recognise. */
   songCount: number
+  /**
+   * What the item now running allows on the screens by itself, or null to
+   * leave it to the church's setting.
+   *
+   * Reported rather than looked up, for the reason `scheduleName` is: the
+   * renderer's copy of the order of service can be behind the one the director
+   * resolved, and this decides what a congregation reads.
+   */
+  autoLiveKinds: AutoLiveKind[] | null
 }
 
 export type ProgramContent =
@@ -996,6 +1015,24 @@ export interface AiProviderConfig {
 
 /** Something the app may put on the screens without being asked. */
 export type AutoLiveKind = 'verse' | 'point' | 'application' | 'quote' | 'summary'
+
+/**
+ * What Auto live may send, in the order a service meets them.
+ *
+ * "Verse" is listed with the rest because a church may not want even that
+ * going out by itself, but it does not behave like the rest: nothing below it
+ * can take its place on the screen.
+ *
+ * Shared rather than owned by the settings page, because a session may now
+ * make the same choice for itself and the two lists must not drift.
+ */
+export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
+  { kind: 'verse', label: 'Verses', hint: 'Scripture the preacher read, or a paraphrase above the confidence bar' },
+  { kind: 'point', label: 'Points', hint: 'The point being made, in a line' },
+  { kind: 'application', label: 'Applications', hint: 'What the congregation is being asked to do' },
+  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, as it was said' },
+  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes — usually too long for a screen' }
+]
 
 export interface Settings {
   version: number

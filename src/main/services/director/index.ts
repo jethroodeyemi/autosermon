@@ -190,7 +190,16 @@ const state = (): DirectorState => {
     confidence: tracker.confidence(now()),
     songId: position?.itemId ?? null,
     slideIndex: position?.slideIndex ?? null,
-    songCount: songIndex.songs().length
+    songCount: songIndex.songs().length,
+    /*
+     * Null, not the church's list, when this item says nothing.
+     *
+     * The renderer applies the setting; what it needs from here is only
+     * whether this item overrode it. An empty list IS an override — nothing
+     * goes up by itself during this item — so what counts is that the array
+     * is there, not what is in it.
+     */
+    autoLiveKinds: session?.autoLive ?? null
   }
 }
 

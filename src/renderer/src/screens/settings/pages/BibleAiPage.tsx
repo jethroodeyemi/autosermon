@@ -6,6 +6,7 @@
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
+import { AUTO_LIVE_KINDS } from '@shared/types'
 import { defaultSettings } from '@shared/defaults'
 import { useStore } from '@/store'
 import { Badge, Button, Card, ConfirmDialog, Empty, Modal, Row, Spinner, Textarea, useToast } from '@/components/ui'
@@ -33,20 +34,6 @@ const TABS = ['AI detection', 'AI notes', 'General', 'Translations']
 /** The shipped guidance, so "Reset to recommended" restores the real default. */
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
 
-/**
- * What Auto live may send, in the order a service meets them.
- *
- * "Verse" is listed with the rest because a church may not want even that
- * going out by itself, but it does not behave like the rest: nothing below it
- * can take its place on the screen.
- */
-const AUTO_LIVE_KINDS: Array<{ kind: AutoLiveKind; label: string; hint: string }> = [
-  { kind: 'verse', label: 'Verses', hint: 'Scripture the preacher read, or a paraphrase above the confidence bar' },
-  { kind: 'point', label: 'Points', hint: 'The point being made, in a line' },
-  { kind: 'application', label: 'Applications', hint: 'What the congregation is being asked to do' },
-  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, as it was said' },
-  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes — usually too long for a screen' }
-]
 
 /** The switches in `bible.general`; the colours and the threshold are not. */
 type GeneralBoolKey = Exclude<

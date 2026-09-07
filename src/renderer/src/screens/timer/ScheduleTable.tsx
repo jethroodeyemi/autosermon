@@ -151,6 +151,26 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
               >
                 {SEGMENT_KIND_NAMES[s.kind ?? segmentKind(s.name)]}
               </span>
+              {/*
+                * Only when this item overrode the church's setting.
+                *
+                * Silent otherwise, because nearly every item inherits and a tag
+                * on all of them would say nothing. The one that matters is an
+                * item nothing goes live in: that is invisible during a service
+                * and looks like the app having stopped working.
+                */}
+              {s.autoLive && (
+                <span
+                  className={cx(css.kindTag, s.autoLive.length === 0 && css.kindTagQuiet)}
+                  title={
+                    s.autoLive.length === 0
+                      ? 'Nothing goes on the screens by itself during this session'
+                      : `Only ${s.autoLive.join(', ')} go on the screens by themselves during this session`
+                  }
+                >
+                  {s.autoLive.length === 0 ? 'Nothing auto' : `Auto: ${s.autoLive.length}`}
+                </span>
+              )}
               {s.triggerItemId && (
                 <span
                   className={cx(css.trigger, !armed && css.triggerSpent)}

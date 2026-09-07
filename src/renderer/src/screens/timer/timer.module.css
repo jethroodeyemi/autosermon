@@ -682,3 +682,55 @@
   color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
+
+/*
+ * Pills, for the choices a session can make about itself.
+ *
+ * The same geometry as the pills in Settings, so the control an operator meets
+ * on a session reads as the same control they met on the settings page — that
+ * one is where this choice is normally made, and this one only overrides it.
+ */
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.pill {
+  height: 28px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.pill:hover {
+  color: var(--fg);
+}
+
+.pillOn {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--fg);
+}
+
+/* Separates "what decides" from "what is allowed". */
+.pillGap {
+  width: 1px;
+  height: 18px;
+  background: var(--border-strong);
+  margin: 0 4px;
+}
+
+/* An item nothing goes live in, which is worth noticing before the service. */
+.kindTagQuiet {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+}

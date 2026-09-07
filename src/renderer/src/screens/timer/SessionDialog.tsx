@@ -6,10 +6,10 @@
  * starts, which is how the design wires the schedule to the program output.
  */
 import React, { useEffect, useMemo, useState } from 'react'
-import type { Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
-import { SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
+import type { AutoLiveKind, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
+import { AUTO_LIVE_KINDS, SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
-import { Button, Input, Modal, Select, Textarea } from '@/components/ui'
+import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
 import { minutes, timeRange } from '@/lib/format'
 import css from './timer.module.css'
 
@@ -19,6 +19,11 @@ export interface SessionDialogProps {
   session: Session | null
   /** Library items offered by the trigger picker. */
   items: ServiceItem[]
+  /**
+   * What the church allows live by itself, for a session that has not
+   * overridden it — shown as the starting point when one is being built.
+   */
+  inheritedAutoLive: AutoLiveKind[]
   onClose: () => void
   onSubmit: (session: Session) => void
 }
@@ -35,6 +40,11 @@ interface Draft {
    * nothing until an operator could say so.
    */
   kind: SegmentKind | ''
+  /**
+   * What may go live by itself here, or null to leave it to the church's
+   * setting. An empty list is a real answer and not the same as null.
+   */
+  autoLive: AutoLiveKind[] | null
   start: string
   durationMin: string
   minister: string
@@ -46,6 +56,7 @@ interface Draft {
 const emptyDraft = (): Draft => ({
   name: '',
   kind: '',
+  autoLive: null,
   start: '',
   durationMin: '5',
   minister: '',
@@ -59,6 +70,7 @@ const toDraft = (s: Session | null): Draft =>
     ? {
         name: s.name,
         kind: s.kind ?? '',
+        autoLive: s.autoLive ?? null,
         start: s.start ?? '',
         durationMin: String(Math.max(1, Math.round(s.duration / 60))),
         minister: s.minister ?? '',
@@ -78,7 +90,14 @@ export const slideLabel = (slide: Slide, index: number): string => {
   return `${index + 1}. ${label || slide.kind}`
 }
 
-export const SessionDialog: React.FC<SessionDialogProps> = ({ open, session, items, onClose, onSubmit }) => {
+export const SessionDialog: React.FC<SessionDialogProps> = ({
+  open,
+  session,
+  items,
+  inheritedAutoLive,
+  onClose,
+  onSubmit
+}) => {
   const [draft, setDraft] = useState<Draft>(() => toDraft(session))
   const [touched, setTouched] = useState(false)
 
@@ -116,6 +135,10 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({ open, session, ite
        * the app stopped following songs through it.
        */
       kind: draft.kind || segmentKind(draft.name.trim()),
+      // Written only when this item overrode the church's setting, so an
+      // untouched session stays inheriting rather than being pinned to
+      // whatever the setting happened to be the day it was edited.
+      ...(draft.autoLive ? { autoLive: draft.autoLive } : {}),
       start: draft.start.trim() ? draft.start.trim() : undefined,
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
@@ -193,6 +216,72 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({ open, session, ite
             speaking.
           </span>
         </label>
+
+        {/*
+          What this item may put on the screens without being asked.
+
+          Almost every item wants the church's own setting, so that is the
+          default and the operator never meets this. The one that does not is
+          the item handled by hand — a testimony is written into slides and put
+          up by whoever is running the desk, and a point drawn out of it
+          arriving mid-sentence is worse than a blank screen.
+        */}
+        <div className={css.triggerBox}>
+          <div className={css.formField}>
+            <span className={css.formLabel}>Send live by itself</span>
+            <span className={css.formHint}>
+              {draft.autoLive
+                ? draft.autoLive.length === 0
+                  ? 'Nothing goes on the screens by itself during this session.'
+                  : 'Only these go on the screens by themselves during this session.'
+                : 'Whatever Settings › Bible & AI allows, like every other session.'}
+            </span>
+          </div>
+          <div className={css.pills}>
+            <button
+              type="button"
+              className={cx(css.pill, !draft.autoLive && css.pillOn)}
+              aria-pressed={!draft.autoLive}
+              title="Use the church's own setting for this session"
+              onClick={() => patch({ autoLive: null })}
+            >
+              Use the setting
+            </button>
+            <button
+              type="button"
+              className={cx(css.pill, draft.autoLive?.length === 0 && css.pillOn)}
+              aria-pressed={draft.autoLive?.length === 0}
+              title="Nothing goes live by itself during this session"
+              onClick={() => patch({ autoLive: [] })}
+            >
+              Nothing
+            </button>
+            <span className={css.pillGap} aria-hidden="true" />
+            {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
+              const on = draft.autoLive?.includes(kind) ?? false
+              return (
+                <button
+                  key={kind}
+                  type="button"
+                  className={cx(css.pill, on && css.pillOn)}
+                  aria-pressed={on}
+                  title={hint}
+                  onClick={() => {
+                    // Picking one out of "use the setting" starts from what
+                    // the church allows, so the operator subtracts from a
+                    // familiar list rather than building one from nothing.
+                    const from = draft.autoLive ?? [...inheritedAutoLive]
+                    patch({
+                      autoLive: on ? from.filter((k) => k !== kind) : [...from, kind]
+                    })
+                  }}
+                >
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
 
         <div className={css.formRow}>
           <label className={css.formField}>
