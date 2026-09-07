@@ -300,52 +300,45 @@ describe('what the gate is for', () => {
     ).toBe(false)
   })
 
-  it('takes agreeing lines and one strong one to enter a song', () => {
+  it('takes one line of three word pairs to enter a song', () => {
     /*
-     * Where the bar actually sits, and why it moved twice.
+     * Where the bar sits, and why it moved three times.
      *
-     * It was three consecutive word pairs in a single line, set on a service
-     * where the congregation sang songs the church had not loaded — so every
-     * match was wrong by construction and that sample could only argue for a
-     * higher bar. Measured on a service whose songs *were* loaded, three pairs
-     * in one line threw almost all of them away: one slide went up in an hour
-     * and a half.
+     * It began as three consecutive word pairs in a single line, on the
+     * evidence of a service where the congregation sang songs the church had
+     * not loaded — every match was wrong by construction, and no line outside
+     * a real song ever reached three pairs.
      *
-     * It then became three agreeing lines of any strength, which over ten
-     * recorded services found 28 of 119 songs. Two kinds of evidence together
-     * do better than either alone: two agreeing lines, one of which carries
-     * `AGREE_PAIRS` word pairs, finds 33 and still shows nothing at all to the
-     * congregation singing off the sheet — which two agreeing lines on their
-     * own did not.
+     * It then became agreement over time, because on a service whose songs
+     * *were* loaded three pairs in one line seemed to throw most of them away.
+     * That was the wrong conclusion from the right observation: the per-line
+     * bar had been too strict about everything else at the same time.
+     *
+     * With the per-line bar loosened, requiring agreement as well only ever
+     * discards songs that had already proved themselves. A worship set moving
+     * between "How Great Thou Art" and "How Great Is Our God" never produced
+     * two consecutive lines naming the same one, so a line at full confidence,
+     * full margin and four word pairs was thrown away for want of a partner,
+     * and fifteen minutes of singing reached a blank screen.
+     *
+     * Measured over ten recorded services, the same recordings either way:
+     *
+     *   two agreeing lines, one of three pairs   33 of 97   nothing invented
+     *   one line of three pairs                  44 of 97   nothing invented
      */
     const weak = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
     expect(shouldFollow(weak, false, true), 'a good line should pass the per-line bar').toBe(true)
 
-    // Agreement alone is not enough: no line here carries the pairs.
-    const thin = new SongEntry()
-    expect(thin.observe('x', 1000, true, 1), 'one weak line put a song on the screens').toBe(false)
-    expect(thin.observe('x', 2000, true, 1), 'two weak lines put a song on the screens').toBe(false)
-    expect(thin.observe('x', 3000, true, 1), 'three weak lines put a song on the screens').toBe(false)
-
-    // Nor is one strong line: a coincidence can be strong for a moment.
-    const alone = new SongEntry()
-    expect(alone.observe('x', 1000, true, 4), 'one strong line put a song on the screens').toBe(false)
-
-    // Both together, and the run is a song.
     const entry = new SongEntry()
-    expect(entry.observe('x', 1000, true, 1), 'one line put a song on the screens').toBe(false)
-    expect(entry.observe('x', 2000, true, 3), 'two agreeing lines with a strong one did not').toBe(true)
+    // Word pairs are the whole of it: a line that carries three enters.
+    expect(entry.observe('x', 1000, true, 3), 'a three-pair line did not enter').toBe(true)
+    expect(entry.observe('x', 2000, true, 4), 'a four-pair line did not enter').toBe(true)
 
-    // A line pointing somewhere else starts the count again, even a weak one:
-    // it is evidence against the run, not an absence of evidence.
-    const other = new SongEntry()
-    expect(other.observe('x', 1000, true, 3)).toBe(false)
-    expect(other.observe('y', 2000, false, 3)).toBe(false)
-    expect(other.observe('x', 3000, true, 3), 'a wandering match should not accumulate').toBe(false)
+    // And a line short of them does not, however confident it looks.
+    expect(entry.observe('x', 3000, true, 2), 'two pairs entered a song').toBe(false)
+    expect(entry.observe('x', 4000, true, 1), 'one pair entered a song').toBe(false)
 
-    // And agreement that straggles over more than a song is not agreement.
-    const slow = new SongEntry()
-    expect(slow.observe('x', 0, true, 3)).toBe(false)
-    expect(slow.observe('x', 200_000, true, 3), 'lines three minutes apart were counted together').toBe(false)
+    // Nor does one the per-line bar already refused.
+    expect(entry.observe('x', 5000, false, 4), 'a line below the per-line bar entered').toBe(false)
   })
 })

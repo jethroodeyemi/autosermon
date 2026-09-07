@@ -472,47 +472,42 @@ export const AGREE_PAIRS = 3
  * place, and can be measured against a recording without a running app.
  */
 export class SongEntry {
-  private pending: { itemId: Id; at: number; seen: number; best: number } | null = null
-
   /**
-   * Records what a heard line pointed at, and says whether to act.
-   *
-   * Every match is reported, not only the ones good enough to act on, because
-   * a line pointing somewhere else is evidence against the run being built —
-   * and hiding the weak ones is what let three scattered mentions of one song
-   * across a stretch of worship look like a choir singing it. `worthCounting`
-   * is whether the line cleared the per-line bar; a line that did not still
-   * interrupts.
+   * Whether a heard line is enough to put its song on the screens.
    *
    * `pairs` is how many consecutive word pairs the line shared with the slide,
-   * and one line of the run has to carry `AGREE_PAIRS` of them. Two kinds of
-   * evidence, because neither is enough alone: agreement over time was too
-   * loose on its own — dropping to two agreeing lines put a song in front of a
-   * congregation singing off the sheet entirely — and pairs within one line
-   * were too strict, having once thrown away all but one song of a service.
-   * Together they find half again as many songs as agreement alone and still
-   * show that congregation nothing.
+   * and that alone decides it. Nobody sings a line without singing its words
+   * in order, so a run of three is something only the song being sung
+   * produces: over ten recorded services and a recording of a congregation
+   * singing off the sheet entirely, no line outside a real song ever reached
+   * three.
+   *
+   * This used also to demand that a second line agree. The idea was that
+   * agreement over time separates a song from a coincidence, and it does — but
+   * once a three-pair line is required anyway, agreement can only ever throw
+   * away songs that had already proved themselves. It threw away a great many.
+   * A worship set alternating between "How Great Thou Art" and "How Great Is
+   * Our God" never produced two consecutive lines naming the same one, so a
+   * line at full confidence, full margin and four word pairs was discarded for
+   * want of a partner and fifteen minutes of singing reached a blank screen.
+   *
+   * Measured over ten services, the same recordings either way:
+   *
+   *   two agreeing lines, one of three pairs   33 of 97   nothing invented
+   *   one line of three pairs                  44 of 97   nothing invented
+   *
+   * Eleven more songs, and still nothing at all shown to the congregation
+   * singing off the sheet. `worthCounting` is whether the line cleared the
+   * per-line bar; a line that did not cannot enter anything.
    */
-  observe(itemId: Id, at: number, worthCounting: boolean, pairs: number): boolean {
-    const runs = this.pending?.itemId === itemId && at - this.pending.at <= AGREE_WINDOW_MS
-    if (!runs) {
-      this.pending = worthCounting ? { itemId, at, seen: 1, best: pairs } : null
-      return false
-    }
-    if (!worthCounting) return false
-    const best = Math.max(this.pending!.best, pairs)
-    this.pending = { itemId, at, seen: this.pending!.seen + 1, best }
-    /*
-     * A run short of pairs is kept, not thrown away: the choir is still on
-     * this song and the next line may be the clear one.
-     */
-    if (this.pending.seen < AGREE_LINES || best < AGREE_PAIRS) return false
-    this.pending = null
-    return true
+  observe(_itemId: Id, _at: number, worthCounting: boolean, pairs: number): boolean {
+    return worthCounting && pairs >= AGREE_PAIRS
   }
 
-  /** Lines that agreed about a song say nothing about the next part of a service. */
-  reset(): void {
-    this.pending = null
-  }
+  /**
+   * Kept for the director, which drops its place when the part of the service
+   * changes or the list it is searching does. There is nothing accumulated to
+   * clear any more.
+   */
+  reset(): void {}
 }
