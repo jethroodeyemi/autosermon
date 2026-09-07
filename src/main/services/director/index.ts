@@ -199,7 +199,8 @@ const state = (): DirectorState => {
      * goes up by itself during this item — so what counts is that the array
      * is there, not what is in it.
      */
-    autoLiveKinds: session?.autoLive ?? null
+    autoLiveKinds: session?.autoLive ?? null,
+    sessionNames: sessions.map((s) => s.name)
   }
 }
 

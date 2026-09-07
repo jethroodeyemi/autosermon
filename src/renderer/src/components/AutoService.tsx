@@ -161,15 +161,39 @@ export const AutoService: React.FC = () => {
         }
       ]
     }
+    /*
+     * The running order the director is actually in, not the one on the Timer.
+     *
+     * These are two different things whenever an operator loads or edits a
+     * schedule after starting the service, which the director deliberately
+     * does not follow — re-resolving mid-service would move the service under
+     * them. Naming the item from one and listing the items from the other put
+     * "Praise and Worship" at the top of a list containing no such item, and
+     * pointed every jump at the wrong index of the wrong service.
+     */
+    const order = at.sessionNames.length ? at.sessionNames : sessions.map((s) => s.name)
+    const elsewhere = loadedSchedule && at.scheduleId && loadedSchedule.id !== at.scheduleId
     return [
       { label: 'Stop running the service', onSelect: () => void stop() },
+      ...(elsewhere
+        ? [
+            { sep: true },
+            {
+              // Said plainly, because the Timer below is showing something else
+              // and an operator comparing the two needs to know which is live.
+              label: `Running ${named ?? 'another order of service'}, not the one open in Timer`,
+              disabled: true,
+              onSelect: () => undefined
+            }
+          ]
+        : []),
       { sep: true },
       /*
        * Jumping is the repair an operator actually needs when a handover is
        * missed, so it lives one click from the thing that shows it is wrong.
        */
-      ...sessions.map((session, index) => ({
-        label: session.name,
+      ...order.map((name, index) => ({
+        label: name,
         checked: index === at?.segmentIndex,
         onSelect: () => void goTo(index)
       }))

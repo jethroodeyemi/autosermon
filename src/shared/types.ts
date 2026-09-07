@@ -847,6 +847,19 @@ export interface DirectorState {
    * resolved, and this decides what a congregation reads.
    */
   autoLiveKinds: AutoLiveKind[] | null
+  /**
+   * The running order as the director resolved it, in order.
+   *
+   * The renderer has its own copy of a schedule and the two can be different
+   * things: the director keeps the order of service it started on, because
+   * re-resolving mid-service would move the service under the operator, while
+   * the Timer shows whatever has been loaded since. The header was naming its
+   * item from one and listing its items from the other, so it read "Praise and
+   * Worship" above a list that had no such item — and jumping to the fifth
+   * item of the list moved the director to the fifth item of a different
+   * service.
+   */
+  sessionNames: string[]
 }
 
 export type ProgramContent =
