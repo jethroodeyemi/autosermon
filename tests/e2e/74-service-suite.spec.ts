@@ -335,7 +335,7 @@ test('the app runs this whole service', async () => {
   const seconds = audio.length / 16_000
   console.log(`${SERVICE}: playing ${(seconds / 60).toFixed(0)} minutes at ${SPEED}x, ${items.length} songs loaded`)
 
-  const shown: Array<{ at: number; type: string; what: string }> = []
+  const shown: Array<{ at: number; type: string; what: string; slide?: number }> = []
   const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
   let lastShown = ''
   let lastSegment = ''
@@ -356,9 +356,23 @@ test('the app runs this whole service', async () => {
           : c?.type === 'note'
             ? c.note.text
             : ''
-    const key = `${c?.type ?? 'none'}|${what}`
+    /*
+     * The slide, not only the song.
+     *
+     * Keyed on the song's name alone, moving from its first line to its second
+     * was invisible — a run that put a song up and then sat on its opening
+     * slide for twenty minutes looked identical to one that followed the choir
+     * through it. Following the singing line by line is half of what the app
+     * is for, so the slide is part of what changed.
+     */
+    const key = `${c?.type ?? 'none'}|${what}|${c?.type === 'slide' ? c.slideIndex : ''}`
     if (key !== lastShown) {
-      shown.push({ at, type: c?.type ?? 'none', what })
+      shown.push({
+        at,
+        type: c?.type ?? 'none',
+        what,
+        ...(c?.type === 'slide' ? { slide: c.slideIndex } : {})
+      })
       lastShown = key
     }
     const segKey = `${d.segmentIndex}|${d.segmentKind}`

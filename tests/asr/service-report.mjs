@@ -87,6 +87,26 @@ for (const s of [...sung.values()].sort((a, b) => a.at - b.at)) {
 }
 console.log(`  -> ${songsUp} of ${sung.size} on the screens while being sung`)
 
+/*
+ * And whether it followed the choir through them.
+ *
+ * A song put up and left on its opening slide for twenty minutes is not the
+ * same as one followed line by line, and the count of songs cannot tell them
+ * apart.
+ */
+const bySong = new Map()
+for (const sl of slides) {
+  const seen = bySong.get(sl.what) ?? new Set()
+  if (sl.slide !== undefined) seen.add(sl.slide)
+  bySong.set(sl.what, seen)
+}
+if ([...bySong.values()].some((v) => v.size)) {
+  console.log('  slides moved through, per song:')
+  for (const [name, seen] of bySong) {
+    console.log(`     ${String(name).slice(0, 40).padEnd(42)}${seen.size} slide${seen.size === 1 ? '' : 's'}`)
+  }
+}
+
 /* ------------------------------------------------------------- the scripture */
 
 const read = new Map()
