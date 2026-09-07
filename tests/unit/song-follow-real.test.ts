@@ -16,7 +16,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import { songbookFromText } from '../../src/main/services/docs/songbook'
-import { SongIndex, shouldFollow } from '../../src/main/services/director/songs'
+import { SongEntry, SongIndex, shouldFollow } from '../../src/main/services/director/songs'
 
 const SWEEP = '.cache/runs/sweep-svc1.json'
 const FIXTURES = join(__dirname, 'fixtures')
@@ -42,6 +42,7 @@ describeIf('following the choir through a recorded service', () => {
   /** Every slide the app would have put on the screens, in order. */
   const decisions = (): Array<{ at: number; song: string; slide: number }> => {
     let position: { itemId: string; slideIndex: number } | null = null
+    const entry = new SongEntry()
     const out: Array<{ at: number; song: string; slide: number }> = []
     for (const chunk of chunks) {
       const text = chunk.text
@@ -51,7 +52,10 @@ describeIf('following the choir through a recorded service', () => {
       const same = match.itemId === position?.itemId
       // The gate confirms singing during a song; assumed here, which is the
       // permissive case and so the honest one for counting false positives.
-      if (!shouldFollow(match, same, true)) continue
+      if (same && !shouldFollow(match, same, true)) continue
+      // And a song only goes up once several lines have agreed on it, which is
+      // the rule the director applies and the one that keeps this honest.
+      if (!same && !entry.observe(match.itemId, chunk.at * 1000, shouldFollow(match, false, true))) continue
       if (!position || position.itemId !== match.itemId || position.slideIndex !== match.slideIndex) {
         out.push({
           at: chunk.at,

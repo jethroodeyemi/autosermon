@@ -32,7 +32,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { SegmentTracker, cueKinds, type SegmentMove } from './segments'
-import { SongIndex, shouldFollow, type SongPosition } from './songs'
+import { SongEntry, SongIndex, shouldFollow, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 
 /**
@@ -100,6 +100,9 @@ let position: SongPosition | null = null
  * the app believed it had heard singing before anybody had sung.
  */
 let lastSongAt = -Infinity
+
+/** The rule for when a new song has been heard enough to go up. */
+const songEntry = new SongEntry()
 
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
@@ -327,6 +330,8 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
   ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
   position = null
+  // Lines that agreed about a song in the last part say nothing about this one.
+  songEntry.reset()
 
   // Nothing carries over between segments; the previous one's last slide is
   // not what the congregation should be looking at during this one.
@@ -430,8 +435,30 @@ const onLine = (line: TranscriptLine): void => {
   switch (tracker.state.kind) {
     case 'praise':
     case 'thanksgiving': {
-      if (!match || !shouldFollow(match, match.itemId === position?.itemId, heardSinging)) break
-      if (match.itemId === position?.itemId && match.slideIndex === position.slideIndex) {
+      if (!match) break
+      const sameSong = match.itemId === position?.itemId
+      const good = shouldFollow(match, sameSong, heardSinging)
+
+      /*
+       * A different song takes three lines that agree before it goes up.
+       *
+       * One line is not enough and no amount of weighting makes it enough: a
+       * line of a song the choir is not singing scores as well as a line of
+       * one it is. What a song produces and a coincidence does not is
+       * agreement over time — the choir stays on it, so the next line and the
+       * one after point at the same place, while a collision moves on.
+       *
+       * Scored over two recorded services at once, one whose songs the church
+       * had loaded and one whose songs it had not: three agreeing lines found
+       * three of the four songs that were sung and invented none, where two
+       * agreeing lines found the same three and invented one, and the old rule
+       * of three word pairs in a single line found one.
+       */
+      if (sameSong) {
+        if (!good) break
+      } else if (!songEntry.observe(match.itemId, at, good)) break
+
+      if (sameSong && match.slideIndex === position?.slideIndex) {
         lastSongAt = at
         break
       }

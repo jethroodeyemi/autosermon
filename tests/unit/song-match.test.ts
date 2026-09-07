@@ -18,7 +18,7 @@ import type { ServiceItem } from '../../src/shared/types'
 import { docxText } from '../../src/main/services/docs/docx-text'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import { songbookFromText } from '../../src/main/services/docs/songbook'
-import { SongIndex, lyricKeys, shouldFollow } from '../../src/main/services/director/songs'
+import { SongEntry, SongIndex, lyricKeys, shouldFollow } from '../../src/main/services/director/songs'
 
 const FIXTURES = join(__dirname, 'fixtures')
 const bytes = (name: string): Uint8Array => new Uint8Array(readFileSync(join(FIXTURES, name)))
@@ -198,6 +198,11 @@ describe('the whole morning in one index', () => {
   })
 
   it('stays silent through a sermon', () => {
+    /*
+     * One line at a time, which is what `shouldFollow` judges. Whether a song
+     * reaches the screens also takes several lines agreeing — see `SongEntry`
+     * — so a single preached sentence scoring well here is not a slide.
+     */
     const preaching = [
       'Turn with me to the book of Romans chapter eight verse twenty eight',
       'And we know that all things work together for good to them that love God',
@@ -205,8 +210,13 @@ describe('the whole morning in one index', () => {
       'Please be seated and open your bibles with me this morning',
       'The offering baskets are coming round now so please have your envelopes ready'
     ]
+    const entry = new SongEntry()
+    let at = 0
     for (const line of preaching) {
-      expect(shouldFollow(index.match(line), false), `acted on "${line.slice(0, 40)}"`).toBe(false)
+      const match = index.match(line)
+      at += 20_000
+      if (!match || !shouldFollow(match, false)) continue
+      expect(entry.observe(match.itemId, at, true), `a sermon put a song up on "${line.slice(0, 40)}"`).toBe(false)
     }
   })
 })
@@ -269,35 +279,56 @@ describe('what the gate is for', () => {
   const index = new SongIndex(items)
 
   it('will not enter a song off a spoken line, however well it scores', () => {
+    /*
+     * "Please be seated and open your bibles with me this morning" scores 72
+     * against these sheets — higher than the choir's own line. One sentence
+     * scoring well is exactly the case that cannot be settled by reading the
+     * sentence harder, so what stops it is that the next lines of a sermon do
+     * not agree with it about which song is being sung.
+     */
     const spoken = 'Please be seated and open your bibles with me this morning'
     const match = index.match(spoken)
     expect(match!.confidence, 'the premise of this test has changed').toBeGreaterThan(45)
-    expect(shouldFollow(match, false, false), 'a spoken line put a song on the screens').toBe(false)
+
+    const entry = new SongEntry()
+    expect(entry.observe(match!.itemId, 1000, true), 'one spoken line put a song on the screens').toBe(false)
   })
 
-  it('will not enter a song on one surviving pair, however sure it sounds', () => {
+  it('takes several agreeing lines to enter a song, not one good one', () => {
     /*
-     * This used to be the opposite test, written from a single line of one
-     * recording: the choir's own line came back with one surviving pair and
-     * was thrown away, so one pair was allowed to enter a song when the gate
-     * confirmed singing.
+     * Where the bar actually sits, and why it moved.
      *
-     * A whole service, labelled by hand, says that was too generous. In the
-     * six minutes of congregational worship before the choir's set — songs
-     * that are on no sheet — single pairs reached a hundred confidence
-     * repeatedly and would have put three different wrong songs on the
-     * screens. The choir's actual song, when it came, matched on three and
-     * four pairs. So one pair no longer enters, and the first line of a set
-     * is missed rather than the whole set being wrong.
+     * It was three consecutive word pairs in a single line, set on a service
+     * where the congregation sang songs the church had not loaded — so every
+     * match was wrong by construction and that sample could only argue for a
+     * higher bar. Measured again on a service whose songs *were* loaded, three
+     * pairs threw almost all of them away: one slide went up in an hour and a
+     * half, while "Your Glory Is Tangible" matched at a hundred confidence and
+     * was refused twice.
+     *
+     * What separates a song from a coincidence is not how much one line
+     * carries but whether the next lines agree. Scored over both services at
+     * once, three agreeing lines found every song two agreeing lines found and
+     * invented none, where two invented one.
      */
-    const onePair = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
-    expect(shouldFollow(onePair, false, true), 'one pair put a wrong song on the screens').toBe(false)
+    const line = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
+    expect(shouldFollow(line, false, true), 'a good line should pass the per-line bar').toBe(true)
 
-    // Three is what the choir singing its own song actually looked like.
-    const threePairs = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 45, pairs: 3 }
-    expect(shouldFollow(threePairs, false, true), 'the choir singing its own song was refused').toBe(true)
+    const entry = new SongEntry()
+    expect(entry.observe('x', 1000, true), 'one line put a song on the screens').toBe(false)
+    expect(entry.observe('x', 2000, true), 'two lines put a song on the screens').toBe(false)
+    expect(entry.observe('x', 3000, true), 'three agreeing lines did not').toBe(true)
 
-    // And within a song, one pair still moves the slide on.
-    expect(shouldFollow(onePair, true, true)).toBe(true)
+    // A line pointing somewhere else starts the count again, even a weak one:
+    // it is evidence against the run, not an absence of evidence.
+    const other = new SongEntry()
+    expect(other.observe('x', 1000, true)).toBe(false)
+    expect(other.observe('y', 2000, false)).toBe(false)
+    expect(other.observe('x', 3000, true), 'a wandering match should not accumulate').toBe(false)
+
+    // And agreement that straggles over more than a song is not agreement.
+    const slow = new SongEntry()
+    expect(slow.observe('x', 0, true)).toBe(false)
+    expect(slow.observe('x', 200_000, true), 'lines three minutes apart were counted together').toBe(false)
   })
 })

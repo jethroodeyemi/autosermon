@@ -369,8 +369,23 @@ export const shouldFollow = (
   if (!match) return false
 
   /*
-   * Consecutive word pairs are what separate a song from a coincidence, and
-   * nothing else does.
+   * What one heard line is worth, on its own.
+   *
+   * This used to demand three consecutive word pairs from a single line, on
+   * the evidence of a service where the congregation sang songs that were on
+   * no sheet the church had loaded — so every match was wrong by construction
+   * and single pairs at full confidence put three wrong songs on the screens.
+   * That sample could only ever argue for a higher bar.
+   *
+   * Measured again on a service whose songs *were* loaded, three pairs threw
+   * almost all of them away: "Your Glory Is Tangible" matched at a hundred
+   * confidence on one pair and again on two, and one slide went up in an hour
+   * and a half. What actually separates a song from a coincidence is not how
+   * much one line carries but whether the next lines agree — a choir sings the
+   * same song for a minute, while a collision moves on. So this is now only a
+   * per-line bar, and the director requires three lines to agree before a song
+   * reaches the screens. Scored over both services at once, that finds the
+   * same songs as two agreeing lines and invents none, where two invented one.
    *
    * Measured over a whole recorded service, with the three parts labelled by
    * hand — congregational worship of songs that were not on the sheet, then
@@ -393,10 +408,62 @@ export const shouldFollow = (
    * than reading nothing for one line.
    */
   if (match.pairs < 1) return false
-  if (!sameSong && match.pairs < 3) return false
   void confirmedSinging
 
-  const floor = sameSong ? 20 : 30
+  const floor = sameSong ? 20 : 45
   const clear = sameSong ? 2 : 5
   return match.confidence >= floor && match.margin >= clear
+}
+
+/**
+ * How many heard lines must agree before a new song reaches the screens, and
+ * how long they have to agree in.
+ *
+ * Ninety seconds because that is about how long a choir stays on one song, and
+ * three because that is what separated two recorded services: a congregation
+ * singing from its own library produced three agreeing lines readily, and one
+ * singing songs the library did not hold never did.
+ */
+export const AGREE_LINES = 3
+export const AGREE_WINDOW_MS = 90_000
+
+/**
+ * Whether the choir has stayed on a song long enough to put it up.
+ *
+ * The judgement that `shouldFollow` cannot make, because it sees one line at a
+ * time. A line of a song nobody is singing scores as well as a line of one
+ * they are; what a song produces and a coincidence does not is agreement over
+ * time. Kept here rather than in the director so the rule is one thing, in one
+ * place, and can be measured against a recording without a running app.
+ */
+export class SongEntry {
+  private pending: { itemId: Id; at: number; seen: number } | null = null
+
+  /**
+   * Records what a heard line pointed at, and says whether to act.
+   *
+   * Every match is reported, not only the ones good enough to act on, because
+   * a line pointing somewhere else is evidence against the run being built —
+   * and hiding the weak ones is what let three scattered mentions of one song
+   * across a stretch of worship look like a choir singing it. `worthCounting`
+   * is whether the line cleared the per-line bar; a line that did not still
+   * interrupts.
+   */
+  observe(itemId: Id, at: number, worthCounting: boolean): boolean {
+    const runs = this.pending?.itemId === itemId && at - this.pending.at <= AGREE_WINDOW_MS
+    if (!runs) {
+      this.pending = worthCounting ? { itemId, at, seen: 1 } : null
+      return false
+    }
+    if (!worthCounting) return false
+    this.pending = { itemId, at, seen: this.pending!.seen + 1 }
+    if (this.pending.seen < AGREE_LINES) return false
+    this.pending = null
+    return true
+  }
+
+  /** Lines that agreed about a song say nothing about the next part of a service. */
+  reset(): void {
+    this.pending = null
+  }
 }
