@@ -433,6 +433,44 @@ test('puts up the scripture the preacher reads', async () => {
   }
 })
 
+test('runs the prayer session the same way it runs the sermon', async () => {
+  /*
+   * A prayer session has scripture in it, and points, exactly as a sermon
+   * does — the leader reads a verse and prays a petition — and the operator
+   * asked whether it is handled the same way. It is, and this is what says so.
+   *
+   * Nothing in the app gates scripture detection or note-writing by which
+   * part of the service is running: every final line goes to the detector and
+   * to the summariser whatever the segment. The only thing a segment decides
+   * is whether the choir is being followed. So the test is that the same
+   * sentence, in the prayer session, does the same thing.
+   */
+  const prayer = firstService.sessions.findIndex((s) => s.kind === 'prayer')
+  expect(prayer, 'this order of service has no prayer session').toBeGreaterThanOrEqual(0)
+  await invoke(h.page, 'director:goToSegment', prayer)
+  await invoke(h.page, 'program:clear')
+  await h.page.evaluate(() => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(true)
+  })
+
+  expect((await director()).segmentKind).toBe('prayer')
+  await say('Let us turn together to Philippians chapter 4 verse 6 as we pray', 900)
+
+  const state = await until(
+    'scripture to reach the screens during the prayer session',
+    (p) => p.content?.type === 'scripture',
+    12_000
+  )
+  if (state.content?.type === 'scripture') {
+    expect(state.content.ref).toContain('Philippians 4')
+    expect(state.content.verses.length).toBeGreaterThan(0)
+  }
+  // And the service is still in the prayer session: a verse does not move it.
+  expect((await director()).segmentKind).toBe('prayer')
+})
+
 test('follows the choir again for the thanksgiving', async () => {
   const index = firstService.sessions.findIndex((s) => s.kind === 'thanksgiving')
   await invoke(h.page, 'director:goToSegment', index)
