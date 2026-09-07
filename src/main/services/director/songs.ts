@@ -559,7 +559,29 @@ export const shouldFollow = (
    * be wrong: a congregation reading the wrong song for a whole set is worse
    * than reading nothing for one line.
    */
-  if (match.pairs < 1) return false
+  /*
+   * Word order, and only for a song not already on the screens.
+   *
+   * Entering one is a question about whether anybody is singing it at all, and
+   * order is what answers that: a preacher saying "Romans" collides with "the
+   * river that never runs dry" on the consonants and cannot collide on the
+   * pairs. Moving from one line of a song to the next is not that question.
+   * The song is established, the room is still singing it, and the only thing
+   * in doubt is which line — where the worst case is the wrong line of the
+   * right song, and the alternative is a slide that never moves.
+   *
+   * It never moved. Word order is the first thing singing destroys: "Then
+   * sings my soul, my Saviour God to Thee" reaches the follower as "Oh, and
+   * see my soul, my second God to be", which shares two thirds of the words
+   * and not one pair of them. Replaying what twelve services actually heard,
+   * asking of a move only what is asked of any match:
+   *
+   *   slides entered per song found      1.95 -> 2.26
+   *   the right line of the right song    53% -> 68%
+   *   entries at the wrong time            14 -> 14
+   *   singing with the right song up       43% -> 43%
+   */
+  if (!sameSong && match.pairs < 1) return false
   void confirmedSinging
 
   const floor = sameSong ? 20 : 45

@@ -33,7 +33,19 @@ import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Sess
 
 const SERVICE = process.env.SERVICE ?? 's01'
 const SPEED = Number(process.env.SPEED ?? '3')
-const MODEL_WANTED = process.env.ASR_MODEL ?? 'small'
+/*
+ * The model the app would actually choose here.
+ *
+ * `pickModel` walks the ladder from the largest down and takes the first one
+ * this machine transcribes faster than 1.5 times real time, so any laptop with
+ * a graphics chip the engine can use gets Turbo — the church's included, at 1.8
+ * times real time. The suite asked for Small, which is not what a church runs,
+ * and the difference is not small where it matters: on a sung minute of this
+ * recording the multilingual Small misses 68% of the words and Turbo 44%.
+ * Every song measurement taken against Small was taken against the wrong
+ * engine.
+ */
+const MODEL_WANTED = process.env.ASR_MODEL ?? 'turbo'
 const ENGINE = process.env.ENGINE ?? 'bin'
 /**
  * A slice of the recording, for checking a fix without replaying two hours.

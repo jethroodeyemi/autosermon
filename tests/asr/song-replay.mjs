@@ -30,6 +30,30 @@ const RUNS = '.cache/runs'
 const only = process.argv[2]
 /** Whether to keep moving between heard lines at the pace the last one showed. */
 const PACE = process.env.PACE === '1'
+/**
+ * How long a song may stay on the screens without a heard line agreeing, while
+ * the room is still singing. 0 leaves it up for ever, which is what shipped.
+ */
+const STALE = Number(process.env.STALE ?? '0')
+/**
+ * The bar for moving from one song of a set to the next, as pairs and cover.
+ *
+ * Entering from nothing and moving on within a set are not the same risk. Cold,
+ * the room may not be singing at all. Warm, a song of this playlist is already
+ * up and the choir is audibly still going: the question is only which one.
+ */
+const SWITCH = (process.env.SWITCH ?? '').split(',').map(Number)
+/**
+ * An entry rule to try instead of the shipped one: pairs,cover,confidence,margin.
+ *
+ * Word order is what the shipped rule is built on, and singing is where word
+ * order goes. "Then sings my soul, my Saviour God to Thee" reaches the
+ * follower as "Oh, and see my soul, my second God to be" — two thirds of the
+ * words, not one pair of them in the right order.
+ */
+const ENTRY = (process.env.ENTRY ?? '').split(',').map(Number)
+/** What moving from slide to slide inside a song already established takes. */
+const MOVE = process.env.MOVE ?? 'shipped'
 
 /** The library the app was given: the songs the church sang, as they sang them. */
 const libraryOf = (truth) => {
@@ -132,19 +156,53 @@ for (const svc of services) {
     live = { itemId, slideIndex: slide }
     events.push({ at, itemId, name: items.find((i) => i.id === itemId)?.name ?? '?', slide })
   }
+  let confirmedAt = 0
   for (let i = 0; i < heard.length; i += 1) {
     const line = heard[i]
     const at = line.t
     const match = index.match(line.text, live)
+    /*
+     * A song nothing has agreed with for a while comes down.
+     *
+     * The set moves on and the follower cannot always follow it: the choir's
+     * next song reaches the recogniser as something no rule will admit, so the
+     * one before it stays up. Over twelve services "My Redeemer Lives" is on
+     * the screens through eight songs that are not it. A blank screen is the
+     * honest answer to not knowing, and the congregation prefers it to reading
+     * the wrong words.
+     */
+    if (STALE && live && at - confirmedAt > STALE) {
+      live = null
+      events.push({ at: confirmedAt + STALE, itemId: null, name: null, slide: -1 })
+    }
     if (!match) continue
     const same = live?.itemId === match.itemId
     const worth = shouldFollow(match, same, true)
     if (!same) {
-      if (!entry.observe(match.itemId, at, worth, match.pairs, match.cover)) continue
-    } else if (!worth) continue
+      const warm = SWITCH.length === 2 && live !== null
+      const ok =
+        ENTRY.length === 4
+          ? match.pairs >= ENTRY[0] &&
+            match.cover >= ENTRY[1] &&
+            match.confidence >= ENTRY[2] &&
+            match.margin >= ENTRY[3]
+          : warm
+            ? worth && match.pairs >= SWITCH[0] && match.cover >= SWITCH[1]
+            : entry.observe(match.itemId, at, worth, match.pairs, match.cover)
+      if (!ok) continue
+    } else if (
+      MOVE === 'shipped'
+        ? !worth && ENTRY.length !== 4
+        : MOVE === 'nopairs'
+          ? !(match.confidence >= 20 && match.margin >= 2)
+          : false
+    ) {
+      continue
+    }
     if (!live || live.itemId !== match.itemId || live.slideIndex !== match.slideIndex) {
       show(at, match.itemId, match.slideIndex)
     }
+    confirmedAt = at
 
     /*
      * And keep moving until the next line arrives.
@@ -206,7 +264,7 @@ for (const svc of services) {
   for (const r of runs) {
     for (let when = r.at; when < r.until; when += 5) {
       const up = liveAt(when)
-      if (!up) blank += 1
+      if (!up || !up.itemId) blank += 1
       else if (looksLike(up.name, r.title)) {
         right += 1
         // And of the moments with the right song up, was it the right line?
