@@ -318,9 +318,20 @@ test('the app runs this whole service', async () => {
   /* ------------------------------------------------------------ the audio */
 
   const whole = pcmOf(WAV)
-  const audio = SECONDS
-    ? whole.subarray(Math.floor(FROM * 16_000), Math.floor((FROM + SECONDS) * 16_000))
-    : whole
+  /*
+   * From where the recording becomes useful, to the end unless told otherwise.
+   *
+   * `FROM` used to be applied only when a length was given as well, so every
+   * slice began in the right place and every full service began at zero. The
+   * one recording that opens with twenty minutes of Sunday school — which this
+   * church does not stream, and the app must never be handed — was played in
+   * full. `played` starts at `FROM` either way, so the run was labelled twenty
+   * minutes out on top of it.
+   */
+  const audio = whole.subarray(
+    Math.floor(FROM * 16_000),
+    SECONDS ? Math.floor((FROM + SECONDS) * 16_000) : whole.length
+  )
   const seconds = audio.length / 16_000
   console.log(`${SERVICE}: playing ${(seconds / 60).toFixed(0)} minutes at ${SPEED}x, ${items.length} songs loaded`)
 
