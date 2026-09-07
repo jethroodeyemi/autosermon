@@ -136,6 +136,15 @@ export interface SongMatch {
    * With no song up this is the same as `pairs`.
    */
   fresh: number
+  /**
+   * Words of the heard line found in the slide, as a count.
+   *
+   * `cover` is the same thing as a proportion, and a proportion cannot tell a
+   * whole line of a real song from a slide too short to miss: "Forever and
+   * ever" is three words, so two of them cover most of it, and a preacher
+   * saying "forever and ever" mid-sermon covers it entirely.
+   */
+  hits: number
 }
 
 /** Where the follower currently believes the choir is. */
@@ -423,7 +432,7 @@ export class SongIndex {
      * most of what a choir sings. Between songs the question is real, and that
      * is where the margin is taken.
      */
-    const bySong = new Map<Id, number>()
+    const bySong = new Map<Id, { score: number; slide: Indexed }>()
 
     /*
      * The words first, on their own.
@@ -490,14 +499,37 @@ export class SongIndex {
         else if (step < 0) score *= 0.94
       }
 
-      if (score > (bySong.get(slide.itemId) ?? 0)) bySong.set(slide.itemId, score)
+      if (score > (bySong.get(slide.itemId)?.score ?? 0)) bySong.set(slide.itemId, { score, slide })
       if (!best || score > best.score) best = { slide, score, pairs, hit, fresh }
     }
 
     if (!best) return null
+    /*
+     * A rival that says the same thing is not a rival.
+     *
+     * Margin asks "could this be something else?", and a song saying the same
+     * words is not something else — not to a congregation reading them. This
+     * church's list holds "You Will Never Change" and "You Will Never Ever
+     * Change" as separate songs, so a line of either scored a hundred against
+     * both and nothing at all clear of the other. "You are the Lord, you will
+     * never change, you will never ever change" — heard almost perfectly, and
+     * covering the whole of the slide it named — reached the screens as
+     * nothing, because the app could not decide which of two identical answers
+     * to give.
+     *
+     * So the runner-up is taken from the songs that would put different words
+     * up, and the near-duplicates are left out of it.
+     */
+    const chosen = best.slide
+    const sameWords = (other: Indexed): boolean => {
+      let shared = 0
+      for (const gram of other.grams) if (chosen.grams.has(gram)) shared += 1
+      return shared / Math.max(1, Math.min(other.grams.size, chosen.grams.size)) >= 0.6
+    }
     let runnerUp = 0
-    for (const [itemId, score] of bySong) {
-      if (itemId !== best.slide.itemId && score > runnerUp) runnerUp = score
+    for (const [itemId, rival] of bySong) {
+      if (itemId === chosen.itemId || sameWords(rival.slide)) continue
+      if (rival.score > runnerUp) runnerUp = rival.score
     }
 
     const confidence = Math.round(Math.min(1, best.score) * 100)
@@ -509,7 +541,8 @@ export class SongIndex {
       margin,
       pairs: best.pairs,
       cover: best.hit / Math.max(1, words),
-      fresh: best.fresh
+      fresh: best.fresh,
+      hits: best.hit
     }
   }
 }
@@ -695,6 +728,36 @@ export const AGREE_PAIRS = 3
 export const AGREE_COVER = 0.2
 
 /**
+ * How much of a line must be the song's own words for two pairs to be enough.
+ *
+ * Three pairs is asked because a pair count grows with the length of the line:
+ * forty words of preaching get forty chances to collide and a sung line gets
+ * four. A line that is almost entirely the song's words is not that case, and
+ * some songs cannot produce three pairs at all — "You are the Lord, you will
+ * never change, you will never ever change" is most of the song, heard nearly
+ * word for word, and carries two, because the song has three distinct words
+ * in it.
+ *
+ * Measured over twelve services' transcripts, with the near-duplicate margin
+ * fix in place, against the rule as it was:
+ *
+ *   bar          songs   at the wrong time   right song up   wrong song up   blank
+ *   three pairs   61            14                43%             46%         11%
+ *   or 2 at 0.60  68            19                50%             48%          2%
+ *   or 2 at 0.65  67            17                52%             46%          2%
+ *   or 2 at 0.70  65            17                43%             45%         11%
+ *
+ * 0.65 is taken. Six more songs and nine points of singing that had a blank
+ * screen now have the right words on it, and the wrong song is on the screens
+ * no longer than it was — 46% either way. The three extra entries at the wrong
+ * time are the price, and they do not show up as time because they are
+ * corrected by the next line that disagrees.
+ */
+export const WHOLE_LINE_COVER = 0.65
+/** And how many of the song's words it must actually be, as a count. */
+export const WHOLE_LINE_WORDS = 4
+
+/**
  * Whether the choir has stayed on a song long enough to put it up.
  *
  * The judgement that `shouldFollow` cannot make, because it sees one line at a
@@ -737,8 +800,28 @@ export class SongEntry {
    * singing off the sheet. `worthCounting` is whether the line cleared the
    * per-line bar; a line that did not cannot enter anything.
    */
-  observe(_itemId: Id, _at: number, worthCounting: boolean, fresh: number, cover: number): boolean {
-    return worthCounting && fresh >= AGREE_PAIRS && cover >= AGREE_COVER
+  observe(
+    _itemId: Id,
+    _at: number,
+    worthCounting: boolean,
+    fresh: number,
+    cover: number,
+    hits = 0
+  ): boolean {
+    if (!worthCounting) return false
+    if (fresh >= AGREE_PAIRS && cover >= AGREE_COVER) return true
+    /*
+     * Or a line that is almost all of a song's own words, from a song too
+     * short to give three pairs of them.
+     *
+     * Four words is what stops it admitting the short slide. "You are the
+     * Lord, you will never change, you will never ever change" shares Lord,
+     * never, change and ever; "Forever and ever" has only three words in it,
+     * so a preacher who says two of them covers most of the slide and enters
+     * a song nobody was singing — which is what the recorded negative controls
+     * caught when this had no floor on the count.
+     */
+    return fresh >= 2 && cover >= WHOLE_LINE_COVER && hits >= WHOLE_LINE_WORDS
   }
 
   /**

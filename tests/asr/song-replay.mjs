@@ -77,6 +77,16 @@ const AGREE = (process.env.AGREE ?? '').split(',').map(Number)
 const HOLD = Number(process.env.HOLD ?? '0')
 /** Word pairs a rival song must carry that the one already up cannot explain. */
 const FRESH = Number(process.env.FRESH ?? '0')
+/**
+ * Cover at which two word pairs are enough to enter, instead of three.
+ *
+ * The three-pair bar exists because a long sentence of preaching gets forty
+ * chances to collide and a short sung line gets four. A line that is *entirely*
+ * the song's words is not that case: "You are the Lord, you will never change,
+ * you will never ever change" covers all of the slide it names and carries two
+ * pairs, because the song has barely three distinct words in it.
+ */
+const WHOLE = Number(process.env.WHOLE ?? '0')
 
 /** The library the app was given: the songs the church sang, as they sang them. */
 const libraryOf = (truth) => {
@@ -241,7 +251,7 @@ for (const svc of services) {
             match.margin >= ENTRY[3]
           : warm
             ? worth && match.pairs >= SWITCH[0] && match.cover >= SWITCH[1]
-            : entry.observe(match.itemId, at, worth, match.fresh, match.cover)
+            : entry.observe(match.itemId, at, worth, match.fresh, match.cover, match.hits)
       if (!ok) continue
     } else if (
       MOVE === 'shipped'
