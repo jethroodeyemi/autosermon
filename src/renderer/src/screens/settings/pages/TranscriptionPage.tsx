@@ -285,17 +285,21 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   const [locating, setLocating] = useState(false)
   const [gettingEngine, setGettingEngine] = useState(false)
   const [canInstallEngine, setCanInstallEngine] = useState(false)
+  /** What this computer's graphics hardware can do for the engine, if anything. */
+  const [gpu, setGpu] = useState<{ accelerable: boolean; reason: string } | null>(null)
 
   const load = useCallback(async () => {
     try {
-      const [list, found, installable] = await Promise.all([
+      const [list, found, installable, graphics] = await Promise.all([
         window.autosermon['transcribe:localModels'](),
         window.autosermon['transcribe:localEngine'](),
-        window.autosermon['transcribe:engineInstallable']()
+        window.autosermon['transcribe:engineInstallable'](),
+        window.autosermon['transcribe:gpu']().catch(() => null)
       ])
       setModels(list)
       setEngine(found)
       setCanInstallEngine(installable)
+      setGpu(graphics)
       setError(null)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
@@ -437,6 +441,14 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                 ? 'A whisper.cpp program runs the model. It is downloaded with your first model, or get it now.'
                 : 'A whisper.cpp program runs the model, and none is published for this computer. Install one yourself, then locate it.'}
         </span>
+        {/*
+          What the machine can do, in one line.
+
+          Worth saying because it decides which model is usable: Large v3 Turbo
+          is the most accurate one offered and needs a graphics chip the engine
+          can use, and without one this computer is a Small computer.
+        */}
+        {gpu ? <span className={c.listSub}>{gpu.reason}</span> : null}
       </span>
       <span style={{ display: 'flex', gap: 8 }}>
         {!engine?.path && canInstallEngine && (
@@ -447,7 +459,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
             title="Download a whisper.cpp build for this computer"
           >
             {gettingEngine ? <Spinner /> : null}
-            {gettingEngine ? 'Getting…' : 'Get engine'}
+            {gettingEngine ? 'Getting…' : gpu?.accelerable ? 'Get engine · graphics card' : 'Get engine'}
           </Button>
         )}
         {engine?.source === 'chosen' && (

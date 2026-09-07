@@ -360,6 +360,21 @@ export interface ApiSchema {
    * the half of Local mode the operator has to supply.
    */
   'transcribe:localEngine': () => Promise<LocalEngineInfo>
+  /**
+   * What graphics hardware this computer has, and whether an accelerated
+   * engine is worth downloading for it.
+   *
+   * A guess until an engine has actually run: ggml loads its backends
+   * dynamically and says nothing when one fails, so a machine that looks
+   * capable may still be transcribing on its cores.
+   */
+  'transcribe:gpu': () => Promise<{
+    vendor: 'nvidia' | 'amd' | 'intel' | 'apple' | 'none'
+    name: string | null
+    driver: number | null
+    accelerable: boolean
+    reason: string
+  }>
   /** Opens a file picker for a whisper.cpp program and remembers the choice. */
   'transcribe:chooseLocalEngine': () => Promise<LocalEngineInfo & { error?: string }>
   /** Forgets the chosen engine, falling back to whatever the build provides. */
@@ -586,7 +601,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:sessions', 'transcribe:session', 'transcribe:deleteSession', 'transcribe:exportSession',
   'transcribe:detect', 'transcribe:devices', 'transcribe:localModels', 'transcribe:installLocalModel',
   'transcribe:benchmarkModel',
-  'transcribe:localEngine', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
+  'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',

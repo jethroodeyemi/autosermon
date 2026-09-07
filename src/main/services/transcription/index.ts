@@ -7,6 +7,7 @@
  * this service only ever receives text or PCM that the renderer pushes.
  */
 import { makeId } from '../../../shared/defaults'
+import { detectGpu } from './gpu'
 import { createDetector, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
@@ -536,6 +537,8 @@ const mod: ServiceModule = {
       }
     })
 
+    ctx.handle('transcribe:gpu', async () => detectGpu())
+
     ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
 
     /*
@@ -590,7 +593,7 @@ const mod: ServiceModule = {
       return localEngine(ctx)
     })
 
-    ctx.handle('transcribe:installLocalEngine', async () => installLocalEngine(ctx))
+    ctx.handle('transcribe:installLocalEngine', async () => installLocalEngine(ctx, (await detectGpu()).accelerable))
 
     ctx.handle('transcribe:engineInstallable', async () => engineInstallable())
 

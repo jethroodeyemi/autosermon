@@ -1363,6 +1363,28 @@ interface EngineTarget {
   keep: RegExp
 }
 
+/**
+ * The build for a machine with an NVIDIA card, and why only this one.
+ *
+ * whisper.cpp publishes two CUDA archives. The 11.8 one is broken and must
+ * never be shipped: verified in v1.9.1 and v1.9.2, it contains cudart but
+ * neither cublas64_11.dll nor cublasLt64_11.dll, so ggml-cuda.dll cannot load
+ * — and because ggml loads backends silently, the result is a 269 MB download
+ * followed by transcription on the processor with nothing said about it.
+ *
+ * The 12.4 archive bundles the whole CUDA runtime it needs (cudart, cublas,
+ * cublasLt, nvrtc), so no toolkit has to be installed — only a driver. That is
+ * what makes it 670 MB, and it is why the `keep` list below must take those
+ * DLLs: keeping ggml-cuda.dll without them produces exactly the silent
+ * fall-back to the processor that the broken 11.8 archive produces.
+ */
+const CUDA_TARGET: EngineTarget = {
+  arch: ['x64'],
+  match: /^whisper-cublas-12\.4\.0-bin-x64\.zip$/i,
+  archive: 'zip',
+  keep: /^(whisper-cli\.exe|whisper-server\.exe|whisper\.dll|ggml.*\.dll|cudart64_.*\.dll|cublas(Lt)?64_.*\.dll|nvrtc.*\.dll)$/i
+}
+
 const ENGINE_TARGETS: Partial<Record<NodeJS.Platform, EngineTarget>> = {
   /*
    * Verified end to end: whisper-cli.exe imports whisper.dll and ggml.dll,
@@ -1380,10 +1402,13 @@ const ENGINE_TARGETS: Partial<Record<NodeJS.Platform, EngineTarget>> = {
     keep: /^(whisper-cli\.exe|whisper-server\.exe|whisper\.dll|ggml.*\.dll)$/i
   },
   linux: {
-    // x64 only: the published tarball is an x86-64 build, and handing it to
-    // an ARM machine would download 9 MB to fail a smoke test.
-    arch: ['x64'],
-    match: /^whisper-.*(linux|ubuntu).*(x64|amd64)\.tar\.gz$/i,
+    // Both architectures are published, so an ARM machine gets the ARM build
+    // rather than being told there is nothing for it.
+    arch: process.arch === 'arm64' ? ['arm64'] : ['x64'],
+    match:
+      process.arch === 'arm64'
+        ? /^whisper-.*(linux|ubuntu).*arm64\.tar\.gz$/i
+        : /^whisper-.*(linux|ubuntu).*(x64|amd64)\.tar\.gz$/i,
     archive: 'tar',
     keep: /.*/
   }
@@ -1393,7 +1418,15 @@ const ENGINE_TARGETS: Partial<Record<NodeJS.Platform, EngineTarget>> = {
 const engineDir = (ctx: ServiceContext): string => path.join(ctx.paths.models, 'bin')
 
 /** The build published for this exact machine, if there is one. */
-const engineTarget = (): EngineTarget | null => {
+const engineTarget = (accelerated = false): EngineTarget | null => {
+  /*
+   * The CUDA build only where it will actually run: an NVIDIA card, a driver
+   * new enough, and Windows, which is the only platform it is published for.
+   * Everywhere else this is the ordinary eight-megabyte processor build.
+   */
+  if (accelerated && process.platform === 'win32' && CUDA_TARGET.arch.includes(process.arch)) {
+    return CUDA_TARGET
+  }
   const target = ENGINE_TARGETS[process.platform]
   // Platform alone is not enough: an ARM Linux box would be offered an x86-64
   // tarball and told an install was available that cannot possibly run.
@@ -1443,18 +1476,26 @@ const engineRuns = async (binary: string): Promise<boolean> =>
  * verifies by running the result rather than by trusting that a file appeared.
  */
 export const installLocalEngine = async (
-  ctx: ServiceContext
+  ctx: ServiceContext,
+  /**
+   * Fetch the build that uses the graphics card rather than the processor.
+   *
+   * Two thirds of a gigabyte against eight megabytes, so it is never the
+   * default: the caller asks for it only after `detectGpu()` has said this
+   * machine has an NVIDIA card and a driver new enough to load it.
+   */
+  accelerated = false
 ): Promise<{ ok: boolean; error?: string }> => {
   const existing = await findLocalBinary(ctx)
   if (existing) return { ok: true }
 
-  const target = engineTarget()
+  const target = engineTarget(accelerated)
   if (!target) {
     return {
       ok: false,
       error:
         process.platform === 'darwin'
-          ? 'whisper.cpp publishes no macOS program to download. Install one with “brew install whisper-cpp”, then use “Locate engine” in Settings → Transcription.'
+          ? 'whisper.cpp publishes no macOS program to download. Install one with “brew install whisper-cpp” — on Apple Silicon that build uses the graphics chip — and AutoSermon will find it without a file dialog.'
           : 'There is no published speech engine for this platform. Build whisper.cpp and use “Locate engine” in Settings → Transcription.'
     }
   }
@@ -1610,6 +1651,19 @@ const BINARY_NAMES =
  * somewhere else. In order: the operator's own choice, an environment
  * override for development, then a build that shipped one next to the models.
  */
+/** Engines a package manager may have left where the app can find them. */
+const PACKAGE_MANAGER_BINARIES: string[] =
+  process.platform === 'darwin'
+    ? ['/opt/homebrew/bin/whisper-cli', '/usr/local/bin/whisper-cli']
+    : process.platform === 'linux'
+      ? [
+          '/home/linuxbrew/.linuxbrew/bin/whisper-cli',
+          path.join(os.homedir(), '.linuxbrew', 'bin', 'whisper-cli'),
+          '/usr/local/bin/whisper-cli',
+          '/usr/bin/whisper-cli'
+        ]
+      : []
+
 export const findLocalBinary = async (ctx: ServiceContext): Promise<string | null> => {
   const chosen = ctx.settings().transcription.localBinary?.trim()
   if (chosen && (await fileSize(chosen)) > 0) return chosen
@@ -1620,6 +1674,19 @@ export const findLocalBinary = async (ctx: ServiceContext): Promise<string | nul
       const candidate = path.join(root, name)
       if ((await fileSize(candidate)) > 0) return candidate
     }
+  }
+  /*
+   * Where a package manager puts one.
+   *
+   * whisper.cpp publishes no runnable build for macOS at all — its only Apple
+   * asset is a library — so `brew install whisper-cpp` is the way in there, and
+   * on Apple Silicon that build uses Metal. Looking in the two places brew
+   * installs to saves the operator a file dialog they had no way to know they
+   * needed. Linuxbrew's build is Vulkan-enabled, which is the only accelerated
+   * engine available to an AMD or Intel machine anywhere.
+   */
+  for (const candidate of PACKAGE_MANAGER_BINARIES) {
+    if ((await fileSize(candidate)) > 0) return candidate
   }
   return null
 }
