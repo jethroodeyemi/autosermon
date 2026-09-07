@@ -54,6 +54,29 @@ const SWITCH = (process.env.SWITCH ?? '').split(',').map(Number)
 const ENTRY = (process.env.ENTRY ?? '').split(',').map(Number)
 /** What moving from slide to slide inside a song already established takes. */
 const MOVE = process.env.MOVE ?? 'shipped'
+/**
+ * An order-free entry rule to try: consecutive lines naming the same song,
+ * each covering at least this much of itself, as "lines,cover".
+ *
+ * Word order is what the shipped rule is built on and singing is where word
+ * order goes, so the question is whether agreement over time can carry the
+ * same weight: a collision moves on, a choir stays on the song.
+ */
+const AGREE = (process.env.AGREE ?? '').split(',').map(Number)
+/**
+ * Seconds a song stays put unless two consecutive lines name a different one.
+ *
+ * Entering from nothing and abandoning a song the choir is audibly singing are
+ * not the same question. "Then sings my soul, my Saviour God to Thee, how
+ * great Thou art" reached the app as "I say, oh God to me, how great, how
+ * great, how great" — and on those words "How Great Is Our God" is genuinely
+ * the better match, at a hundred confidence and fifty margin. Nothing about
+ * the words can save it. What can is that the choir had been singing the other
+ * song twenty seconds earlier, and choirs do not change song mid-verse.
+ */
+const HOLD = Number(process.env.HOLD ?? '0')
+/** Word pairs a rival song must carry that the one already up cannot explain. */
+const FRESH = Number(process.env.FRESH ?? '0')
 
 /** The library the app was given: the songs the church sang, as they sang them. */
 const libraryOf = (truth) => {
@@ -157,6 +180,8 @@ for (const svc of services) {
     events.push({ at, itemId, name: items.find((i) => i.id === itemId)?.name ?? '?', slide })
   }
   let confirmedAt = 0
+  let agreeing = null
+  let pending = null
   for (let i = 0; i < heard.length; i += 1) {
     const line = heard[i]
     const at = line.t
@@ -180,6 +205,24 @@ for (const svc of services) {
     const worth = shouldFollow(match, same, true)
     if (!same) {
       const warm = SWITCH.length === 2 && live !== null
+      if (AGREE.length === 2) {
+        if (match.cover >= AGREE[1] && shouldFollow({ ...match, pairs: 1 }, false, true)) {
+          if (agreeing && agreeing.itemId === match.itemId) agreeing.n += 1
+          else agreeing = { itemId: match.itemId, n: 1 }
+        } else agreeing = null
+        if (!agreeing || agreeing.n < AGREE[0]) continue
+        show(at, match.itemId, match.slideIndex)
+        confirmedAt = at
+        continue
+      }
+      if (HOLD && live && at - confirmedAt < HOLD) {
+        if (!pending || pending.itemId !== match.itemId) {
+          pending = { itemId: match.itemId, at }
+          continue
+        }
+      }
+      pending = null
+      if (FRESH && live && match.fresh < FRESH) continue
       const ok =
         ENTRY.length === 4
           ? match.pairs >= ENTRY[0] &&
@@ -188,7 +231,7 @@ for (const svc of services) {
             match.margin >= ENTRY[3]
           : warm
             ? worth && match.pairs >= SWITCH[0] && match.cover >= SWITCH[1]
-            : entry.observe(match.itemId, at, worth, match.pairs, match.cover)
+            : entry.observe(match.itemId, at, worth, match.fresh, match.cover)
       if (!ok) continue
     } else if (
       MOVE === 'shipped'

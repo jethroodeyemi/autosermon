@@ -116,6 +116,26 @@ export interface SongMatch {
    * throws the number away.
    */
   cover: number
+  /**
+   * Word pairs this slide shares with the heard line that the slide the
+   * follower was already on does not.
+   *
+   * The evidence for leaving a song, as opposed to the evidence for the match.
+   * "Then sings my soul, my Saviour God to Thee, how great Thou art" reached
+   * the app as "I say, oh God to me, how great, how great, how great", and on
+   * those words "How Great Is Our God" wins outright — a hundred confidence,
+   * fifty clear of everything else, three word pairs. It is the better match.
+   * It is also the wrong song, and no measurement of the words will say so,
+   * because the recogniser dropped the two words that tell them apart.
+   *
+   * What tells them apart is that every pair it won on is a pair the song
+   * already on the screens shares. A choir moving to a genuinely different
+   * song brings words the old one cannot explain; a mangled line of the song
+   * they are still singing does not.
+   *
+   * With no song up this is the same as `pairs`.
+   */
+  fresh: number
 }
 
 /** Where the follower currently believes the choir is. */
@@ -320,13 +340,15 @@ export class SongIndex {
      */
     const here = path[path.length - 1]
     let evidence = here
+    let best = here
     for (const step of path) {
       if (step.itemId !== here.itemId) continue
       if (step.pairs > evidence.pairs || (step.pairs === evidence.pairs && step.cover > evidence.cover)) {
         evidence = step
       }
+      if (step.fresh > best.fresh) best = step
     }
-    return { ...evidence, slideIndex: here.slideIndex }
+    return { ...evidence, slideIndex: here.slideIndex, fresh: best.fresh }
   }
 
   /**
@@ -385,7 +407,12 @@ export class SongIndex {
     let words = 0
     for (const gram of grams) if (!gram.includes(PAIR)) words += 1
 
-    let best: { slide: Indexed; score: number; pairs: number; hit: number } | null = null
+    /* The slide the follower is on, whose words a rival has to beat. */
+    const held = from
+      ? this.slides.find((s) => s.itemId === from.itemId && s.slideIndex === from.slideIndex && !s.spansJoin)
+      : undefined
+
+    let best: { slide: Indexed; score: number; pairs: number; hit: number; fresh: number } | null = null
     /*
      * The best score each song reached, not the best each slide reached.
      *
@@ -412,13 +439,14 @@ export class SongIndex {
      * So the raw scores are taken first and the prior only sorts out the
      * candidates that were already near the top of them.
      */
-    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number }> = []
+    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number; fresh: number }> = []
     let bestRaw = 0
 
     for (const slide of this.slides) {
       let shared = 0
       let pairs = 0
       let hit = 0
+      let fresh = 0
       for (const gram of grams) {
         if (!slide.grams.has(gram)) continue
         const idf = this.idf.get(gram) ?? Math.log(2)
@@ -427,6 +455,7 @@ export class SongIndex {
         if (gram.includes(PAIR)) {
           pairs += 1
           shared += idf * idf * 2
+          if (!held || slide.itemId === held.itemId || !held.grams.has(gram)) fresh += 1
         } else {
           hit += 1
           shared += idf * idf
@@ -436,7 +465,7 @@ export class SongIndex {
 
       const raw = shared / (norm * this.weight(slide.grams))
       if (raw > bestRaw) bestRaw = raw
-      scored.push({ slide, raw, pairs, hit })
+      scored.push({ slide, raw, pairs, hit, fresh })
     }
     if (!scored.length) return null
 
@@ -449,7 +478,7 @@ export class SongIndex {
      */
     const band = bestRaw * 0.82
 
-    for (const { slide, raw, pairs, hit } of scored) {
+    for (const { slide, raw, pairs, hit, fresh } of scored) {
       let score = raw
       if (from && raw >= band && slide.itemId === from.itemId) {
         score *= 1.06
@@ -462,7 +491,7 @@ export class SongIndex {
       }
 
       if (score > (bySong.get(slide.itemId) ?? 0)) bySong.set(slide.itemId, score)
-      if (!best || score > best.score) best = { slide, score, pairs, hit }
+      if (!best || score > best.score) best = { slide, score, pairs, hit, fresh }
     }
 
     if (!best) return null
@@ -479,7 +508,8 @@ export class SongIndex {
       confidence,
       margin,
       pairs: best.pairs,
-      cover: best.hit / Math.max(1, words)
+      cover: best.hit / Math.max(1, words),
+      fresh: best.fresh
     }
   }
 }
@@ -677,8 +707,13 @@ export class SongEntry {
   /**
    * Whether a heard line is enough to put its song on the screens.
    *
-   * `pairs` is how many consecutive word pairs the line shared with the slide,
-   * and that alone decides it. Nobody sings a line without singing its words
+   * `fresh` is how many consecutive word pairs the line shared with the slide
+   * that the song already on the screens cannot itself explain, and that alone
+   * decides it. With nothing up it is simply the word pairs. With a song up it
+   * is what stops a mangled line of the song being sung from being read as a
+   * different one: "how great, how great, how great" is three pairs for "How
+   * Great Is Our God" and two of them belong equally to "How Great Thou Art",
+   * which is what the choir was actually singing. Nobody sings a line without singing its words
    * in order, so a run of three is something only the song being sung
    * produces: over ten recorded services and a recording of a congregation
    * singing off the sheet entirely, no line outside a real song ever reached
@@ -702,8 +737,8 @@ export class SongEntry {
    * singing off the sheet. `worthCounting` is whether the line cleared the
    * per-line bar; a line that did not cannot enter anything.
    */
-  observe(_itemId: Id, _at: number, worthCounting: boolean, pairs: number, cover: number): boolean {
-    return worthCounting && pairs >= AGREE_PAIRS && cover >= AGREE_COVER
+  observe(_itemId: Id, _at: number, worthCounting: boolean, fresh: number, cover: number): boolean {
+    return worthCounting && fresh >= AGREE_PAIRS && cover >= AGREE_COVER
   }
 
   /**

@@ -528,7 +528,7 @@ const onLine = (line: TranscriptLine): void => {
        */
       if (sameSong) {
         if (!good) break
-      } else if (!songEntry.observe(match.itemId, at, good, match.pairs, match.cover)) break
+      } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover)) break
 
       /*
        * Shown again even when it is the slide we already put up.
