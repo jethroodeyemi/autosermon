@@ -10,7 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { repairHeardBooks } from './books-heard'
-import { findBook } from '../bible/books'
+import { findBook, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -325,8 +325,89 @@ const joinSpokenVerse = (text: string): string =>
     verse
   ) => (chapter && verse ? `${chapter}:${verse}` : whole))
 
+/**
+ * "Luke 181" is Luke 18:1.
+ *
+ * The recogniser hears "Luke eighteen one" and writes the digits with no colon
+ * between them; "Philippians four nineteen" comes back as `Philippians 419`.
+ * Every service in the sample had several, and not one of them reached the
+ * screens — the number is not a chapter any book has, so the reference simply
+ * disappeared.
+ *
+ * The canon decides where to cut, so this never guesses. A number that already
+ * names a chapter of that book is left exactly as it is, which is what keeps
+ * Psalm 119 out of it. Otherwise the run is cut at every position and a cut is
+ * only kept if the chapter exists and the verse exists inside it: Luke 1 stops
+ * at verse 80, so `Luke 181` cannot be 1:81, and Philippians has four
+ * chapters, so `419` cannot be 41:9. Both leave one answer.
+ *
+ * Where two cuts are both real the number is left alone. A reference nobody
+ * asked for on the screens is worse than one that never arrives.
+ */
+const splitRunTogetherRefs = (text: string): string =>
+  text.replace(
+    /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{2,4})\b(?!\s*[:.]\s*\d)/gi,
+    (whole: string, name: string, digits: string) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      const asChapter = Number(digits)
+      if (asChapter >= 1 && asChapter <= book.chapters) return whole
+      const cuts: Array<[number, number]> = []
+      for (let at = 1; at < digits.length; at += 1) {
+        // "108" is not chapter 1 verse 8: nobody says the nought.
+        if (digits[at] === '0') continue
+        const chapter = Number(digits.slice(0, at))
+        const verse = Number(digits.slice(at))
+        if (chapter < 1 || chapter > book.chapters) continue
+        if (verse < 1 || verse > verseCount(book.index, chapter)) continue
+        cuts.push([chapter, verse])
+      }
+      return cuts.length === 1 ? `${name} ${cuts[0][0]}:${cuts[0][1]}` : whole
+    }
+  )
+
+/**
+ * The other marks the recogniser puts between a chapter and its verse.
+ *
+ * It writes what it hears a pause as, and a colon is only one of the answers:
+ * real services gave "Hebrews 13/8", "we will go first to Matthew 17, 20" and
+ * "Zechariah chapter 4, 6 to 9". Each of those parsed as the chapter alone, so
+ * the congregation got the top of the chapter instead of the verse that was
+ * read — seventeen of the thirty-five wrong verses in the sample were a
+ * chapter's first verse standing in for the one nobody could parse.
+ *
+ * The canon vetoes the reading, which is what makes a comma safe to take as a
+ * separator: "Psalm 23, 24 and 25" is three psalms, and Psalm 23 has six
+ * verses, so 23:24 is impossible and the text is left alone.
+ */
+const repairRefSeparators = (text: string): string =>
+  text.replace(
+    /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(?:chapters?\s+)?(\d{1,3})\s*[/,]\s*(?:and\s+)?(?:verses?\s+)?(\d{1,3})\b/gi,
+    (whole: string, name: string, chapterText: string, verseText: string) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      const chapter = Number(chapterText)
+      const verse = Number(verseText)
+      if (chapter < 1 || chapter > book.chapters) return whole
+      if (verse < 1 || verse > verseCount(book.index, chapter)) return whole
+      return `${name} ${chapter}:${verse}`
+    }
+  )
+
+/**
+ * "the 14th verse" is verse 14.
+ *
+ * Preaching names a verse both ways round, and only one of them was understood.
+ * A service that had just given the chapter went on to "the 14th verse", the
+ * verse was dropped, and Ephesians 5:1 went up instead of 5:14.
+ */
+const ordinalVerses = (text: string): string =>
+  text.replace(/\b(\d{1,3})(?:st|nd|rd|th)\s+verse\b/gi, 'verse $1')
+
 export const normaliseForDetection = (text: string): string =>
-  canonicaliseRefs(joinSpokenVerse(normaliseNumberWords(text)))
+  splitRunTogetherRefs(
+    canonicaliseRefs(repairRefSeparators(ordinalVerses(joinSpokenVerse(normaliseNumberWords(text)))))
+  )
 
 /* ------------------------------------------------------------ ref helpers */
 
@@ -440,19 +521,78 @@ const sharesPhrase = (chunk: string, verseText: string): boolean => {
 
 /* ----------------------------------------------------------- chunk window */
 
-export const chunkWords = (words: string[], min: number, max: number): string[] => {
+/** Half-overlapping spans of `total` words, as `[from, to)` pairs. */
+const chunkRanges = (total: number, min: number, max: number): Array<[number, number]> => {
   const floor = Math.max(1, min)
-  if (words.length < floor) return []
-  if (max <= 0 || words.length <= max) return [words.join(' ')]
+  if (total < floor) return []
+  if (max <= 0 || total <= max) return [[0, total]]
   const step = Math.max(1, Math.floor(max / 2))
-  const out: string[] = []
-  for (let i = 0; i < words.length; i += step) {
-    const slice = words.slice(i, i + max)
-    if (slice.length < floor) break
-    out.push(slice.join(' '))
-    if (i + max >= words.length) break
+  const out: Array<[number, number]> = []
+  for (let i = 0; i < total; i += step) {
+    const to = Math.min(total, i + max)
+    if (to - i < floor) break
+    out.push([i, to])
+    if (i + max >= total) break
   }
   return out
+}
+
+export const chunkWords = (words: string[], min: number, max: number): string[] =>
+  chunkRanges(words.length, min, max).map(([from, to]) => words.slice(from, to).join(' '))
+
+/**
+ * The window sizes a quotation is looked for at.
+ *
+ * A quoted verse is drowned by the speech around it. "My help comes from the
+ * Lord" names Psalm 121:2 at 98 on its own; inside the sentence it was said in
+ * it scores 66 and the psalm is not in the top six, and the window handed to
+ * the matcher is four recogniser lines — two hundred words and more — embedded
+ * whole as a single vector. That is why passages quoted almost verbatim
+ * produced nothing: not the index, which is good, but that nobody ever asked
+ * it about the quotation by itself.
+ *
+ * One size cannot do it. Short quotations need a tight window to stand out —
+ * Psalm 121:2 reaches the bar only in eight words — while a longer one needs
+ * room to be itself, "train up a child in the way they should go" scoring 87
+ * across fifteen words and 70 across eleven. So the window is asked at three
+ * scales and the best answer wins. Measured at 8 ms a query on this machine,
+ * which is what makes asking three times affordable.
+ */
+const QUOTE_WINDOWS: readonly number[] = [8, 14, 22]
+
+/**
+ * Every verse-sized piece of the window worth asking about, largest first.
+ *
+ * `maxChunkWords` still governs when the operator has set one; zero — which is
+ * the default, and reads as "no limit" — now means the scales above rather
+ * than one chunk of everything.
+ *
+ * Only pieces that reach into the newest line are returned. The window carries
+ * the lines before it so a quotation split across two of them is still found
+ * whole, but those lines were already asked about when they were new, and
+ * asking again every line over a four-line window is four times the work for
+ * the same answer — enough of it that the pass would still be running when the
+ * next line superseded it.
+ */
+export const quoteChunks = (words: string[], min: number, max: number, from = 0): string[] => {
+  const sizes = max > 0 ? [max] : [...QUOTE_WINDOWS].sort((a, b) => b - a)
+  const floor = Math.max(1, min)
+  if (words.length < floor) return []
+  /*
+   * Citations are taken out of the whole window and of the lines before it
+   * separately, so the two word counts can disagree. Clamped here rather than
+   * trusted from the caller: a count that overshot would drop every piece and
+   * the pass would find nothing, silently.
+   */
+  const newest = Math.min(Math.max(0, from), Math.max(0, words.length - 1))
+  const out = new Set<string>()
+  for (const size of sizes) {
+    for (const [start, end] of chunkRanges(words.length, Math.min(floor, size), size)) {
+      if (end <= newest) continue
+      out.add(words.slice(start, end).join(' '))
+    }
+  }
+  return [...out]
 }
 
 /* -------------------------------------------------------------- detector */
@@ -863,7 +1003,13 @@ export const createDetector = (
      * — wrong scripture on the screen next to the one the preacher named.
      */
     const words = withoutCitations(lines.join(' ')).split(/\s+/).filter(Boolean)
-    const chunks = chunkWords(words, para.minChunkWords, para.maxChunkWords)
+    /*
+     * Where the newest line starts, so the pass only asks about what is new.
+     * The lines before it are still there for a quotation that straddles them.
+     */
+    const priorWords =
+      lines.length > 1 ? withoutCitations(lines.slice(0, -1).join(' ')).split(/\s+/).filter(Boolean).length : 0
+    const chunks = quoteChunks(words, para.minChunkWords, para.maxChunkWords, priorWords)
     if (!chunks.length) return []
 
     const t = translation()

@@ -11,6 +11,7 @@
  *   node tests/asr/rescore.mjs
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { sameRef } from './refs.mjs'
 
 const dir = '.cache/runs'
 const files = readdirSync(dir).filter((f) => /^suite-s\d+\.json$/.test(f)).sort()
@@ -21,14 +22,6 @@ if (!files.length) {
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%`.padStart(4) : '   —')
 
-/** Two references name the same place, allowing for a range or a whole chapter. */
-const sameRef = (a, b) => {
-  const norm = (s) =>
-    String(s).toLowerCase().replace(/\s+/g, ' ').replace(/(\d+):(\d+)\s*-\s*\d+/, '$1:$2').trim()
-  const x = norm(a)
-  const y = norm(b)
-  return x === y || x.startsWith(y) || y.startsWith(x)
-}
 const looksLike = (name, title) =>
   String(name).toLowerCase().includes(String(title).toLowerCase().slice(0, Math.min(18, title.length)))
 
