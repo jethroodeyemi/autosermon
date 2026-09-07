@@ -139,8 +139,7 @@ if (singingRuns.length) {
   }
   const total = right + wrong + blank || 1
   const pc = (n) => `${Math.round((n / total) * 100)}%`.padStart(4)
-  console.log('
-TIME THE CHOIR SPENT SINGING')
+  console.log('\nTIME THE CHOIR SPENT SINGING')
   console.log(`  with the right song on the screens : ${pc(right)}  (${right * 5}s)`)
   console.log(`  with the wrong song on the screens : ${pc(wrong)}  (${wrong * 5}s)`)
   console.log(`  with nothing on the screens        : ${pc(blank)}  (${blank * 5}s)`)
