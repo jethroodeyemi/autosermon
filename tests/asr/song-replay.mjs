@@ -128,25 +128,35 @@ const services = readdirSync(RUNS)
  * moment are known. The slide of the live song whose words best overlap them
  * is the slide that should have been up.
  */
-const slideTruth = (said, item, when) => {
+const slideTruth = (said, item, when, showing) => {
   const near = said.filter((c) => c.at >= when - 6 && c.at <= when + 6)
   if (!near.length) return null
   const heard = new Set(lyricKeys(near.map((c) => c.text).join(' ')))
   if (heard.size < 3) return null
-  let best = null
-  item.slides.forEach((slide, index) => {
-    const keys = new Set(
-      lyricKeys(slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join(' '))
-    )
-    if (!keys.size) return
+  const overlap = (index) => {
+    const slide = item.slides[index]
+    if (!slide) return 0
+    const keys = new Set(lyricKeys(slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join(' ')))
+    if (!keys.size) return 0
     let shared = 0
     for (const k of keys) if (heard.has(k)) shared += 1
-    const score = shared / keys.size
-    if (!best || score > best.score) best = { index, score }
-  })
+    return shared / keys.size
+  }
+  let best = 0
+  for (let i = 0; i < item.slides.length; i += 1) best = Math.max(best, overlap(i))
   // Weak overlap everywhere means the captions did not hear this line; no
   // answer is better than a wrong one.
-  return best && best.score >= 0.4 ? best.index : null
+  if (best < 0.4) return null
+  /*
+   * Judged on the words shown, not the slide's number.
+   *
+   * These songs repeat themselves on paper: "I Am More Than A Song" prints "I
+   * am more than a song" on slides 0, 2, 4 and 7 and "this living sacrifice"
+   * on 10 and 12. A follower that moves from slide 12 to slide 4 has changed
+   * nothing a congregation can see, and scoring it as a mistake measures the
+   * printing rather than the app.
+   */
+  return overlap(showing) >= best - 0.05
 }
 
 const totals = { sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0 }
@@ -313,10 +323,10 @@ for (const svc of services) {
         // And of the moments with the right song up, was it the right line?
         if (said.length) {
           const item = items.find((i) => i.id === up.itemId)
-          const want = item ? slideTruth(said, item, when) : null
-          if (want !== null) {
+          const right = item ? slideTruth(said, item, when, up.slide) : null
+          if (right !== null) {
             slideSeen += 1
-            if (Math.abs(want - up.slide) <= 1) slideOk += 1
+            if (right) slideOk += 1
           }
         }
       } else other += 1
