@@ -191,6 +191,17 @@ const slideText = (slide: Slide): string =>
     .join('\n')
 
 /**
+ * How much of a heard line is read at once, in lyric words.
+ *
+ * About one slide. Two printed lines of a song come to eight to fourteen words
+ * once the filler is dropped, and a window that size asks "which slide is
+ * this" rather than "which song is somewhere in this half minute".
+ */
+const WINDOW_KEYS = 10
+/** How far the window moves, so every slide falls whole inside one of them. */
+const WINDOW_STRIDE = 5
+
+/**
  * The songs of a playlist, ready to be matched against.
  *
  * Built once when the playlist is loaded rather than per line: rebuilding it on
@@ -293,9 +304,80 @@ export class SongIndex {
    * mid-verse; with it, staying put or moving on is preferred over going back.
    */
   match(heard: string, from: SongPosition | null = null): SongMatch | null {
+    const path = this.follow(heard, from)
+    if (!path.length) return null
+    /*
+     * Where the choir is, from the end of the line. Whether to believe it,
+     * from the best of it.
+     *
+     * Two questions, and the same window answers them badly. The choir is at
+     * the end of the line, because the line ends at now — showing the window
+     * that scored highest puts up a slide they finished singing twenty-five
+     * seconds ago. But whether a song is being sung at all is a question about
+     * the whole half minute, and the strongest evidence in it is the honest
+     * answer: a choir that sang one clear line and three mumbled ones has sung
+     * the song, and reading only the last of the four throws it away.
+     */
+    const here = path[path.length - 1]
+    let evidence = here
+    for (const step of path) {
+      if (step.itemId !== here.itemId) continue
+      if (step.pairs > evidence.pairs || (step.pairs === evidence.pairs && step.cover > evidence.cover)) {
+        evidence = step
+      }
+    }
+    return { ...evidence, slideIndex: here.slideIndex }
+  }
+
+  /**
+   * Every slide one heard line passed through, in the order it passed through
+   * them.
+   *
+   * The driver hands over about half a minute of singing at a time — a median
+   * of thirty-two lyric words over twelve recorded services, which is two to
+   * four slides — and scoring that as one thing produces one slide. Measured
+   * across those services the follower entered 0.9 slides per song sung: it
+   * found a song, showed a slide, and sat on it while the choir sang the rest.
+   *
+   * A window is about the length of one slide, so each window asks the
+   * question the index can actually answer. Each is matched from where the
+   * previous one landed, so a chorus repeating within the line is read as
+   * moving forward rather than as the same slide four times.
+   *
+   * It is also a stricter test than the whole line, which is why it does not
+   * cost accuracy to gain speed: three consecutive word pairs inside ten words
+   * is a great deal harder to collide with than three pairs anywhere in forty.
+   */
+  follow(heard: string, from: SongPosition | null = null): SongMatch[] {
     const keys = lyricKeys(heard)
+    if (keys.length < 3 || !this.slides.length) return []
+    if (keys.length <= WINDOW_KEYS + WINDOW_STRIDE) {
+      const only = this.score(keys, from)
+      return only ? [only] : []
+    }
+    const out: SongMatch[] = []
+    let at = from
+    for (let start = 0; start < keys.length; start += WINDOW_STRIDE) {
+      const window = keys.slice(start, start + WINDOW_KEYS)
+      if (window.length < 3) break
+      const match = this.score(window, at)
+      if (!match) continue
+      at = match
+      const last = out[out.length - 1]
+      if (last && last.itemId === match.itemId && last.slideIndex === match.slideIndex) {
+        // The same slide again is not a move; keep the better evidence for it.
+        if (match.pairs > last.pairs) out[out.length - 1] = match
+        continue
+      }
+      out.push(match)
+      if (start + WINDOW_KEYS >= keys.length) break
+    }
+    return out
+  }
+
+  private score(keys: string[], from: SongPosition | null): SongMatch | null {
     // Two keys is a coincidence waiting to happen; a sung line gives more.
-    if (keys.length < 3 || !this.slides.length) return null
+    if (keys.length < 3) return null
     const grams = gramsOf(keys)
     const norm = this.weight(grams)
 

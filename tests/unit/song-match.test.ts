@@ -272,6 +272,62 @@ describe('following through a song', () => {
  * 48. No reading of the words separates them. What separates them is that one
  * was sung, which the voice gate knows before any word exists.
  */
+describe('half a minute of singing at a time', () => {
+  /*
+   * What the driver actually delivers.
+   *
+   * Not a line but a blob: over twelve recorded services the median heard line
+   * carries forty-six words, which is three or four slides of a song. Read as
+   * one thing it produces one slide, and the choir sings the other three to a
+   * screen that has stopped moving.
+   */
+  const items = library('thanksgiving-first-service.pdf')
+  const index = new SongIndex(items)
+  const song = items.find((i) => i.slides.length >= 5)!
+
+  it('reads a long line as the several slides it covers', () => {
+    const heard = [0, 1, 2, 3].map((i) => textOf(song, i)).join(' ')
+    const path = index.follow(heard, null)
+    expect(path.length, 'four slides of singing came back as one decision').toBeGreaterThan(1)
+    expect(path.every((p) => p.itemId === song.id)).toBe(true)
+    // And it ends up where the singing ended, not where it started.
+    expect(path[path.length - 1].slideIndex).toBeGreaterThan(path[0].slideIndex)
+  })
+
+  it('reports where the choir is now, not where the line began', () => {
+    const heard = [0, 1, 2, 3].map((i) => textOf(song, i)).join(' ')
+    const match = index.match(heard, null)!
+    expect(match.itemId).toBe(song.id)
+    /*
+     * The line ends at now. Showing the slide that opened it puts up words the
+     * choir finished singing half a minute ago, which is the difference
+     * between following a set and trailing it.
+     */
+    expect(match.slideIndex).toBeGreaterThan(1)
+  })
+
+  it('keeps the best evidence in the line, not the last of it', () => {
+    /*
+     * A choir sings one clear line and three the recogniser mangles. The song
+     * has been sung; reading only the final window throws that away and the
+     * set reaches a blank screen.
+     */
+    const clear = textOf(song, 0)
+    const heard = `${clear} ${'la la la '.repeat(6)}${textOf(song, 1)}`
+    const match = index.match(heard, null)
+    expect(match, 'a line containing a whole slide of the song matched nothing').not.toBeNull()
+    expect(match!.itemId).toBe(song.id)
+    expect(match!.pairs, 'the evidence of the clear line was lost').toBeGreaterThanOrEqual(2)
+  })
+
+  it('still reads a short line as one thing', () => {
+    // Most of what the app hears outside a set is short, and nothing about it
+    // should change.
+    const path = index.follow(textOf(song, 0), null)
+    expect(path.length).toBe(1)
+  })
+})
+
 describe('what the gate is for', () => {
   const items = library(
     'thanksgiving-first-service.pdf',

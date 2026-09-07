@@ -1,0 +1,255 @@
+/**
+ * The song follower, run over what the app actually heard.
+ *
+ * A replay of a service costs an hour of wall clock, which is the wrong price
+ * for a question about one function. Every completed run kept the lines the
+ * driver delivered, with their times — real whisper output off real church
+ * audio, buffering and voice gate included — so the follower can be asked the
+ * same questions again in a second.
+ *
+ * The three numbers that matter, and they are not the same question:
+ *
+ *   songs found          how many of the songs the church sang reached the
+ *                        screens while they were being sung.
+ *   slides per song      whether it followed the choir through one. A song put
+ *                        up and left on its opening slide for nine minutes
+ *                        counts as found and is not what a congregation needs.
+ *   entries at the wrong time
+ *                        songs put up when that song was not being sung. The
+ *                        one failure worse than a blank screen.
+ *
+ *   node tests/asr/song-replay.mjs [s09]
+ */
+import { readFileSync, readdirSync, existsSync } from 'node:fs'
+import { readTranscript } from './captions.mjs'
+
+const { SongIndex, SongEntry, shouldFollow, lyricKeys } = await import('../../src/main/services/director/songs.ts')
+const { songSlides } = await import('../../src/main/services/docs/songbook.ts')
+
+const RUNS = '.cache/runs'
+const only = process.argv[2]
+/** Whether to keep moving between heard lines at the pace the last one showed. */
+const PACE = process.env.PACE === '1'
+
+/** The library the app was given: the songs the church sang, as they sang them. */
+const libraryOf = (truth) => {
+  const byTitle = new Map()
+  for (const song of truth.songs ?? []) {
+    const lines = (song.lines ?? []).map((l) => l.trim()).filter(Boolean)
+    if (lines.length < 4) continue
+    const key = song.title.toLowerCase().trim()
+    const have = byTitle.get(key) ?? []
+    byTitle.set(key, have.length >= lines.length ? have : lines)
+  }
+  let n = 0
+  return [...byTitle.entries()].map(([key, lines]) => ({
+    id: `i${(n += 1)}`,
+    kind: 'song',
+    name: truth.songs.find((s) => s.title.toLowerCase().trim() === key)?.title ?? key,
+    slides: songSlides(lines, 2)
+  }))
+}
+
+/** When each song was sung, and until when. */
+const sungRuns = (truth) => {
+  const first = new Map()
+  for (const song of truth.songs ?? []) {
+    if ((song.lines ?? []).length < 4) continue
+    const key = song.title.toLowerCase().trim()
+    if (!first.has(key) || first.get(key).at > song.at) first.set(key, { title: song.title, at: song.at })
+  }
+  const runs = [...first.values()].sort((a, b) => a.at - b.at)
+  return runs.map((r, i) => ({ ...r, until: runs[i + 1]?.at ?? r.at + 300 }))
+}
+
+const services = readdirSync(RUNS)
+  .filter((f) => /^truth-s\d+\.json$/.test(f))
+  .map((f) => f.slice(6, -5))
+  .filter((s) => !only || s === only)
+  .filter((s) => existsSync(`${RUNS}/old/suite-${s}.json`) || existsSync(`${RUNS}/suite-${s}.json`))
+  .sort()
+
+/**
+ * Which slide the choir was actually on, from YouTube's own timed captions.
+ *
+ * "The right song is up" is not the question a congregation asks; they ask
+ * whether the words in front of them are the words being sung. Song accuracy
+ * cannot see the difference between following a hymn line by line and putting
+ * its first slide up and leaving it there for nine minutes.
+ *
+ * The captions carry a timestamp on every line, so the words sung around a
+ * moment are known. The slide of the live song whose words best overlap them
+ * is the slide that should have been up.
+ */
+const slideTruth = (said, item, when) => {
+  const near = said.filter((c) => c.at >= when - 6 && c.at <= when + 6)
+  if (!near.length) return null
+  const heard = new Set(lyricKeys(near.map((c) => c.text).join(' ')))
+  if (heard.size < 3) return null
+  let best = null
+  item.slides.forEach((slide, index) => {
+    const keys = new Set(
+      lyricKeys(slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join(' '))
+    )
+    if (!keys.size) return
+    let shared = 0
+    for (const k of keys) if (heard.has(k)) shared += 1
+    const score = shared / keys.size
+    if (!best || score > best.score) best = { index, score }
+  })
+  // Weak overlap everywhere means the captions did not hear this line; no
+  // answer is better than a wrong one.
+  return best && best.score >= 0.4 ? best.index : null
+}
+
+const totals = { sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0 }
+console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide')
+
+for (const svc of services) {
+  const runFile = existsSync(`${RUNS}/suite-${svc}.json`) ? `${RUNS}/suite-${svc}.json` : `${RUNS}/old/suite-${svc}.json`
+  const run = JSON.parse(readFileSync(runFile, 'utf8'))
+  const truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
+  const heard = (run.heard ?? []).filter((h) => h && h.text)
+  if (!heard.length) continue
+
+  const items = libraryOf(truth)
+  if (!items.length) continue
+  const capFile = `.cache/captions/${svc}.en.srt`
+  const said = existsSync(capFile) ? readTranscript(capFile) : []
+  const index = new SongIndex(items)
+  const entry = new SongEntry()
+  const runs = sungRuns(truth)
+
+  /*
+   * The screens, as the director would have driven them.
+   *
+   * Entering a song takes the entry rule; moving inside one takes only the
+   * per-line bar, which is the director's own division of the question.
+   */
+  let live = null
+  const events = []
+  const show = (at, itemId, slide) => {
+    live = { itemId, slideIndex: slide }
+    events.push({ at, itemId, name: items.find((i) => i.id === itemId)?.name ?? '?', slide })
+  }
+  for (let i = 0; i < heard.length; i += 1) {
+    const line = heard[i]
+    const at = line.t
+    const match = index.match(line.text, live)
+    if (!match) continue
+    const same = live?.itemId === match.itemId
+    const worth = shouldFollow(match, same, true)
+    if (!same) {
+      if (!entry.observe(match.itemId, at, worth, match.pairs, match.cover)) continue
+    } else if (!worth) continue
+    if (!live || live.itemId !== match.itemId || live.slideIndex !== match.slideIndex) {
+      show(at, match.itemId, match.slideIndex)
+    }
+
+    /*
+     * And keep moving until the next line arrives.
+     *
+     * The driver delivers half a minute of singing at a time, so between one
+     * line and the next the choir sings two or three more slides with nothing
+     * new reaching the screens. How fast they are moving is already known: the
+     * line just read passed through several slides, and how many, over how
+     * long, is a pace.
+     *
+     * It is a guess, so it is bounded — never further than the line itself
+     * travelled, never past the end of the song, and abandoned the moment a
+     * real line says otherwise.
+     */
+    if (!PACE) continue
+    const path = index.follow(line.text, live)
+    const steps = new Set(path.filter((p) => p.itemId === match.itemId).map((p) => p.slideIndex)).size
+    if (steps < 2) continue
+    const span = Math.min(30, i > 0 ? at - heard[i - 1].t : 26)
+    const pace = span / steps
+    const until = heard[i + 1]?.t ?? at + span
+    const item = items.find((x) => x.id === match.itemId)
+    const last = (item?.slides.length ?? 1) - 1
+    for (let n = 1; n <= steps && live; n += 1) {
+      const when = at + n * pace
+      if (when >= until) break
+      const next = match.slideIndex + n
+      if (next > last) break
+      show(when, match.itemId, next)
+    }
+  }
+
+  /* Was that song being sung when it went up? */
+  const looksLike = (a, b) => String(a).toLowerCase().includes(String(b).toLowerCase().slice(0, 18))
+  const entries = events.filter((e, i) => i === 0 || events[i - 1].itemId !== e.itemId)
+  const wrongTime = entries.filter(
+    (e) => !runs.some((r) => looksLike(e.name, r.title) && e.at >= r.at - 90 && e.at <= r.until + 60)
+  ).length
+
+  let found = 0
+  let changes = 0
+  for (const r of runs) {
+    const mine = events.filter((e) => looksLike(e.name, r.title) && e.at >= r.at - 90 && e.at <= r.until + 60)
+    if (mine.length) found += 1
+    changes += new Set(mine.map((e) => e.slide)).size
+  }
+
+  /* And how much of the singing had the right words up. */
+  const liveAt = (when) => {
+    let seen = null
+    for (const e of events) if (e.at <= when) seen = e
+    return seen
+  }
+  let right = 0
+  let other = 0
+  let blank = 0
+  let slideOk = 0
+  let slideSeen = 0
+  for (const r of runs) {
+    for (let when = r.at; when < r.until; when += 5) {
+      const up = liveAt(when)
+      if (!up) blank += 1
+      else if (looksLike(up.name, r.title)) {
+        right += 1
+        // And of the moments with the right song up, was it the right line?
+        if (said.length) {
+          const item = items.find((i) => i.id === up.itemId)
+          const want = item ? slideTruth(said, item, when) : null
+          if (want !== null) {
+            slideSeen += 1
+            if (Math.abs(want - up.slide) <= 1) slideOk += 1
+          }
+        }
+      } else other += 1
+    }
+  }
+
+  totals.sung += runs.length
+  totals.found += found
+  totals.changes += changes
+  totals.wrong += wrongTime
+  totals.right += right
+  totals.other += other
+  totals.blank += blank
+  totals.slideOk += slideOk
+  totals.slideSeen += slideSeen
+
+  const ticks = right + other + blank || 1
+  console.log(
+    `${svc.padEnd(6)} ${String(runs.length).padStart(4)} ${String(found).padStart(6)}  ` +
+      `${(changes / Math.max(1, found)).toFixed(1).padStart(10)}  ${String(entries.length).padStart(7)} ` +
+      `${String(wrongTime).padStart(14)}   ${`${Math.round((right / ticks) * 100)}%`.padStart(10)}` +
+      `${(slideSeen ? `${Math.round((slideOk / slideSeen) * 100)}%` : '—').padStart(13)}`
+  )
+}
+
+const ticks = totals.right + totals.other + totals.blank || 1
+console.log('\n=== every service ===')
+console.log(`songs on the screens while sung : ${totals.found} of ${totals.sung}`)
+console.log(`slides entered per song found   : ${(totals.changes / Math.max(1, totals.found)).toFixed(2)}`)
+console.log(`entries at the wrong time       : ${totals.wrong}`)
+console.log(`singing with the right song up  : ${Math.round((totals.right / ticks) * 100)}%`)
+console.log(`            the wrong song up   : ${Math.round((totals.other / ticks) * 100)}%`)
+console.log(`            nothing up          : ${Math.round((totals.blank / ticks) * 100)}%`)
+console.log(
+  `right line of the right song    : ${totals.slideSeen ? `${Math.round((totals.slideOk / totals.slideSeen) * 100)}%` : '—'}` +
+    `   (of ${totals.slideSeen} moments the captions could settle)`
+)

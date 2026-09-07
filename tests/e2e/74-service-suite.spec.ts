@@ -392,7 +392,31 @@ test('the app runs this whole service', async () => {
    * believes it is in, and how far through the audio it has got.
    */
   const progressFile = `.cache/runs/progress-${SERVICE}.json`
-  const writeProgress = (): void => {
+  /*
+   * The last thing the recogniser heard goes in too.
+   *
+   * Watching a run and seeing nothing on the screens says only that; it does
+   * not say whether the room is silent, whether the engine has died, or
+   * whether the words arrived and the matcher turned them down. One is a
+   * catastrophe and one is a tuning question, and they look the same from
+   * outside.
+   */
+  const writeProgress = async (): Promise<void> => {
+    let heardTail: Array<{ t: number; text: string }> = []
+    try {
+      heardTail = await h.page.evaluate(() => {
+        const store = (window as unknown as {
+          __STORE__: { getState: () => { transcript: Array<{ t: number; text: string; final: boolean }> } }
+        }).__STORE__
+        return store
+          .getState()
+          .transcript.filter((l) => l.final)
+          .slice(-4)
+          .map((l) => ({ t: Math.round(l.t), text: l.text }))
+      })
+    } catch {
+      /* mid-navigation, or the window has gone */
+    }
     try {
       mkdirSync('.cache/runs', { recursive: true })
       writeFileSync(
@@ -406,6 +430,7 @@ test('the app runs this whole service', async () => {
             verses: shown.filter((x) => x.type === 'scripture').length,
             notes: shown.filter((x) => x.type === 'note').length,
             segment: segmentsSeen[segmentsSeen.length - 1] ?? null,
+            heardTail,
             lastShown: shown.slice(-6),
             segments: segmentsSeen
           },
@@ -419,7 +444,7 @@ test('the app runs this whole service', async () => {
   }
 
   const watcher = setInterval(() => void sample().catch(() => undefined), 2000)
-  const progress = setInterval(writeProgress, 15_000)
+  const progress = setInterval(() => void writeProgress(), 15_000)
 
   /*
    * The audio is kept on the clock, not merely paced by it.
