@@ -367,7 +367,45 @@ test('the app runs this whole service', async () => {
       lastSegment = segKey
     }
   }
+  /*
+   * A running account of the service, written as it goes.
+   *
+   * A replay takes half an hour and used to write nothing until it finished,
+   * so the only way to find out that a worship set had reached a blank screen
+   * was to watch the app or wait. Three real faults were found by somebody
+   * looking over my shoulder rather than by me reading anything. This file is
+   * how a run is watched: what is on the screens, what part of the service it
+   * believes it is in, and how far through the audio it has got.
+   */
+  const progressFile = `.cache/runs/progress-${SERVICE}.json`
+  const writeProgress = (): void => {
+    try {
+      mkdirSync('.cache/runs', { recursive: true })
+      writeFileSync(
+        progressFile,
+        JSON.stringify(
+          {
+            service: SERVICE,
+            playedSeconds: Math.round(played),
+            ofSeconds: Math.round(FROM + seconds),
+            slides: shown.filter((x) => x.type === 'slide').length,
+            verses: shown.filter((x) => x.type === 'scripture').length,
+            notes: shown.filter((x) => x.type === 'note').length,
+            segment: segmentsSeen[segmentsSeen.length - 1] ?? null,
+            lastShown: shown.slice(-6),
+            segments: segmentsSeen
+          },
+          null,
+          1
+        )
+      )
+    } catch {
+      /* watching a run must never be able to stop one */
+    }
+  }
+
   const watcher = setInterval(() => void sample().catch(() => undefined), 2000)
+  const progress = setInterval(writeProgress, 15_000)
 
   /*
    * The audio is kept on the clock, not merely paced by it.
@@ -423,6 +461,7 @@ test('the app runs this whole service', async () => {
     }
   } finally {
     clearInterval(watcher)
+    clearInterval(progress)
   }
   /*
    * How far the sheet and the service came apart, in seconds of service.

@@ -80,6 +80,8 @@ interface Indexed {
   /** Distinct unigram and bigram keys, for scoring. */
   grams: Set<string>
   words: number
+  /** A window laid over two neighbouring slides rather than one slide. */
+  spansJoin?: boolean
 }
 
 export interface SongMatch {
@@ -188,20 +190,59 @@ export class SongIndex {
   private readonly order = new Map<Id, number>()
 
   constructor(items: ServiceItem[]) {
+    const real: Indexed[] = []
     items.forEach((item, position) => {
       if (item.kind !== 'song') return
       this.order.set(item.id, position)
       item.slides.forEach((slide, slideIndex) => {
         const keys = lyricKeys(slideText(slide))
         if (!keys.length) return
-        this.slides.push({ itemId: item.id, slideIndex, keys, grams: gramsOf(keys), words: keys.length })
+        real.push({ itemId: item.id, slideIndex, keys, grams: gramsOf(keys), words: keys.length })
       })
     })
 
-    const total = this.slides.length || 1
+    // Rarity is a fact about the song's slides, so it is counted over those
+    // alone and not over the windows added below.
+    const total = real.length || 1
     const seen = new Map<string, number>()
-    for (const slide of this.slides) for (const gram of slide.grams) seen.set(gram, (seen.get(gram) ?? 0) + 1)
+    for (const slide of real) for (const gram of slide.grams) seen.set(gram, (seen.get(gram) ?? 0) + 1)
     for (const [gram, count] of seen) this.idf.set(gram, Math.log(1 + total / count))
+
+    this.slides.push(...real)
+
+    /*
+     * And a window over each pair of neighbouring slides.
+     *
+     * A slide holds two lines of a song; the app hears twenty-five seconds of
+     * singing, which is four or five. So a heard line almost always straddles
+     * a slide boundary, and matching it against one slide at a time splits its
+     * evidence in half — the pair that crosses the join is lost entirely.
+     *
+     * "I see the stars and I hear the rolling thunder" came back from a real
+     * service near word for word against a library holding exactly those
+     * lines, and scored two word pairs, because "I see the stars" ends one
+     * slide and "and I hear the rolling thunder" begins the next. Two is below
+     * the bar, so fifteen minutes of a hymn everybody knew reached a blank
+     * screen.
+     *
+     * Each window carries both slides' words and, because the keys are joined
+     * in order, the bigram across the join as well. It reports the first slide
+     * of the pair, which is where the choir is when a line spans both.
+     */
+    for (let i = 1; i < real.length; i += 1) {
+      const before = real[i - 1]
+      const here = real[i]
+      if (before.itemId !== here.itemId || here.slideIndex !== before.slideIndex + 1) continue
+      const keys = [...before.keys, ...here.keys]
+      this.slides.push({
+        itemId: here.itemId,
+        slideIndex: before.slideIndex,
+        keys,
+        grams: gramsOf(keys),
+        words: keys.length,
+        spansJoin: true
+      })
+    }
   }
 
   get size(): number {
@@ -213,9 +254,14 @@ export class SongIndex {
     return [...this.order.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => id)
   }
 
-  /** How many slides a song has in the index. */
+  /**
+   * How many slides a song has in the index.
+   *
+   * The song's own slides, not the windows laid across their joins — those are
+   * a way of reading a heard line, not slides anybody can be shown.
+   */
   slideCount(itemId: Id): number {
-    return this.slides.filter((s) => s.itemId === itemId).length
+    return this.slides.filter((s) => s.itemId === itemId && !s.spansJoin).length
   }
 
   private weight(grams: Set<string>): number {
