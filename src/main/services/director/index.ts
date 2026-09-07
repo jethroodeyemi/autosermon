@@ -267,7 +267,10 @@ const reload = async (): Promise<void> => {
    * spends the morning matching a choir against songs nobody is singing.
    */
   const owned = schedule
-    ? snapshot.playlists.find((p) => {
+    ? // An item that names its list says it outright; otherwise the list is
+      // the one holding whatever a session triggers.
+      snapshot.playlists.find((p) => schedule.sessions.some((x) => x.playlistId === p.id)) ??
+      snapshot.playlists.find((p) => {
         const ids = new Set(p.itemIds)
         return schedule.sessions.some((x) => x.triggerItemId && ids.has(x.triggerItemId))
       })

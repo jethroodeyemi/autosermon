@@ -359,13 +359,23 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </span>
           </label>
 
-          <div className={css.formField}>
-            <span className={css.formLabel}>Trigger</span>
-            <span className={css.formHint}>
-              Sends a slide to the audience display the moment this session starts.
-            </span>
-          </div>
-          {items.length === 0 ? (
+          {/*
+            The trigger is for an item that is not singing.
+
+            Once a session names a playlist there is nothing for it to do: the
+            follower finds the song and the slide from what it hears, and moves
+            between them as the choir does. A fixed slide sent at the start
+            would only be the first thing it then replaces.
+          */}
+          {!draft.playlistId && (
+            <div className={css.formField}>
+              <span className={css.formLabel}>Trigger</span>
+              <span className={css.formHint}>
+                Sends a slide to the audience display the moment this session starts.
+              </span>
+            </div>
+          )}
+          {draft.playlistId ? null : items.length === 0 ? (
             <span className={css.formHint}>
               No service items in the library yet — add a song or presentation on the Service screen and it will
               show up here.

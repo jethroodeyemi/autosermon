@@ -228,7 +228,6 @@ test('the app runs this whole service', async () => {
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
   }
-  const firstSinging = items[0]?.id ?? null
   const sessions: Session[] = parts.map((p, i) => ({
     id: makeId(),
     name: p.name,
@@ -245,9 +244,16 @@ test('the app runs this whole service', async () => {
      */
     duration: Math.max(60, Math.round((p.minutes * 60) / SPEED)),
     kind: p.kind as Session['kind'],
-    // A singing item names the songs it uses, the way an imported sheet does.
-    triggerItemId: segmentSings(p.kind) ? firstSinging : null,
-    triggerSlideIndex: 0,
+    /*
+     * A singing item names its list, and nothing else.
+     *
+     * The trigger — a fixed item and slide sent when the item starts — is what
+     * a sheet used to say its songs with, and a playlist says it better: the
+     * follower finds the song and the slide from what it hears. A slide sent
+     * at the start would only be the first thing it replaces.
+     */
+    triggerItemId: null,
+    triggerSlideIndex: null,
     triggered: false,
     /*
      * A singing item sings from the service's list, and puts nothing else up.

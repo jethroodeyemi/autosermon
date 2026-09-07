@@ -139,28 +139,33 @@ export const rowsForRecording = (truth: Heard, rows: SheetRow[]): Array<SheetRow
   const before = rows.filter((r) => r.streamed === false)
 
   /*
-   * Walked forwards: each row takes the first stretch of its kind after the
-   * row before it.
+   * Each row takes the longest stretch of its kind, and the rows are then put
+   * in the order the morning actually ran them.
    *
-   * The rows of a printed sheet are in order and a service mostly keeps to it.
-   * Two cleverer rules were tried and both were worse. Taking each row's
-   * longest stretch instead put Praise & Worship at minute 110 of a service
-   * that opened with it. Adding a floor, so a two-minute exhortation could not
-   * claim "The WORD", threw away every Closing — a closing is short by nature.
+   * A printed sheet is a plan, and a service is not obliged to keep to its
+   * order. One thanksgiving Sunday ran the birthdays after the sermon rather
+   * than before, and matching strictly forwards let that row take minute 122
+   * and leave "The WORD" and the thanksgiving set with nothing after it — a
+   * service handed a sheet with no sermon in it, so nothing listened for
+   * scripture through the preaching.
    *
-   * What this costs is a row on a morning that ran out of the printed order:
-   * one thanksgiving Sunday took the birthdays after the sermon rather than
-   * before, and the sheet built for it is short by one. That is the right way
-   * to be wrong — the app is given fewer, real rows rather than invented ones.
+   * Longest rather than first, because a service says a thing briefly before
+   * it says it properly: that same morning had a two-minute exhortation at
+   * minute 33 and the sermon proper, thirty-two minutes of it, at minute 66.
    */
-  const out = []
-  let after = -1
+  const taken = new Set<number>()
+  const out: Array<SheetRow & { at: number }> = []
   for (const row of shown) {
-    const hit = runs.find((p) => p.at > after && p.kind === row.kind)
-    if (!hit) continue
-    out.push({ ...row, at: hit.at })
-    after = hit.at
+    let best = -1
+    runs.forEach((run, i) => {
+      if (taken.has(i) || run.kind !== row.kind) return
+      if (best < 0 || run.seconds > runs[best].seconds) best = i
+    })
+    if (best < 0) continue
+    taken.add(best)
+    out.push({ ...row, at: runs[best].at })
   }
+  out.sort((a, b) => a.at - b.at)
   if (!out.length) return out
   out.sort((a, b) => a.at - b.at)
 
