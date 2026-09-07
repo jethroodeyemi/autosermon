@@ -1,0 +1,412 @@
+/**
+ * A whole service, played into the app as sound, and judged on what reached
+ * the screens.
+ *
+ * The audio is the recording, not a transcript of it: the microphone path, the
+ * voice gate that decides whether anybody is singing, the driver's buffering
+ * and every threshold that depends on them are all in the test, because those
+ * are the parts most likely to be wrong on a Sunday. Feeding the app text
+ * instead would exercise the detector and skip the half of the system that
+ * decides whether the detector ever hears anything.
+ *
+ * The library is built from the service itself: the songs Gemini heard become
+ * items with the words as they were sung, and the parts it heard become the
+ * running order, with times compressed to match the replay so the clock that
+ * drives the service is the real one. That is what a church would have loaded
+ * on the day, and it is the only way to ask whether the app finds a song that
+ * is actually there rather than one it was handed.
+ *
+ *   SERVICE=s01 SPEED=3 npx playwright test tests/e2e/74-service-suite.spec.ts
+ */
+import { expect, test } from '@playwright/test'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import { goTo, invoke, launch, type Harness } from './helpers'
+import { makeId } from '../../src/shared/defaults'
+import { songSlides } from '../../src/main/services/docs/songbook'
+import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
+
+const SERVICE = process.env.SERVICE ?? 's01'
+const SPEED = Number(process.env.SPEED ?? '3')
+const MODEL_WANTED = process.env.ASR_MODEL ?? 'small'
+const ENGINE = process.env.ENGINE ?? 'bin'
+/** A slice of the recording, for checking a fix without replaying two hours. */
+const FROM = Number(process.env.FROM ?? '0')
+const SECONDS = Number(process.env.SECONDS ?? '0')
+const TRUTH = `.cache/runs/truth-${SERVICE}.json`
+const WAV = `.cache/services/${SERVICE}.wav`
+
+interface Truth {
+  duration: number
+  segments: Array<{ at: number; kind: string; name: string }>
+  songs: Array<{ at: number; endsAt?: number; title: string; language?: string; lines: string[] }>
+  scriptures: Array<{ at: number; reference: string; spokenAs?: string }>
+}
+
+/** 16 kHz mono PCM out of a WAV, whatever chunk layout it used. */
+const pcmOf = (file: string): Int16Array => {
+  const buf = readFileSync(file)
+  let at = 12
+  while (at + 8 <= buf.length) {
+    const id = buf.toString('ascii', at, at + 4)
+    const size = buf.readUInt32LE(at + 4)
+    if (id === 'data') return new Int16Array(buf.buffer, buf.byteOffset + at + 8, Math.floor(size / 2))
+    at += 8 + size + (size % 2)
+  }
+  throw new Error('no data chunk in that WAV')
+}
+
+test.describe.configure({ mode: 'serial', timeout: 6 * 60 * 60_000 })
+
+test('the app runs this whole service', async () => {
+  test.skip(!existsSync(TRUTH) || !existsSync(WAV), `no recording or ground truth for ${SERVICE}`)
+  const truth: Truth = JSON.parse(readFileSync(TRUTH, 'utf8'))
+
+  /* ------------------------------------------------ a model for the notes */
+
+  let asked = 0
+  const model: Server = createServer((req, res) => {
+    if ((req.url ?? '').startsWith('/api/tags')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ models: [{ name: 'llama3.1', model: 'llama3.1' }] }))
+      return
+    }
+    let body = ''
+    req.on('data', (c) => (body += c))
+    req.on('end', () => {
+      asked += 1
+      /*
+       * A note built from the words it was given, so a note that reaches the
+       * screens can be checked against what was being said at the time rather
+       * than being a fixed string that always looks right.
+       */
+      const said = /"content":"([^"]{0,400})/.exec(body.split('"role":"user"')[1] ?? '')?.[1] ?? ''
+      const words = said.replace(/\\[nrt]/g, ' ').split(/\s+/).filter(Boolean).slice(-12).join(' ')
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          model: 'llama3.1',
+          message: {
+            role: 'assistant',
+            content: JSON.stringify({ notes: [{ text: `Point: ${words}`.slice(0, 150), type: 'point' }] })
+          }
+        })
+      )
+    })
+  })
+  await new Promise<void>((r) => model.listen(0, '127.0.0.1', r))
+  const modelUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}`
+
+  const h: Harness = await launch()
+
+  /* ------------------------------------------------------- speech engine */
+
+  const root =
+    process.platform === 'win32'
+      ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
+      : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+  const engineDir = join(root, ENGINE)
+  const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
+  const modelFile = readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
+  test.skip(!binary || !modelFile, 'no whisper engine and model on this machine')
+
+  const profileModels = join(h.userData, 'models')
+  mkdirSync(join(profileModels, 'bin'), { recursive: true })
+  copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
+  for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
+
+  /* ---------------------------------------------------------- the library */
+
+  const byTitle = new Map<string, string[]>()
+  for (const song of truth.songs) {
+    const lines = (song.lines ?? []).map((l) => l.trim()).filter(Boolean)
+    if (lines.length < 4) continue
+    const key = song.title.toLowerCase().trim()
+    const have = byTitle.get(key) ?? []
+    byTitle.set(key, have.length >= lines.length ? have : lines)
+  }
+  const items: ServiceItem[] = [...byTitle.entries()].map(([key, lines]) => ({
+    id: makeId(),
+    kind: 'song',
+    name: truth.songs.find((s) => s.title.toLowerCase().trim() === key)?.title ?? key,
+    color: '#e0407a',
+    slides: songSlides(lines, 2),
+    arrangement: null,
+    folderId: null,
+    themeId: null,
+    tags: ['Service'],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }))
+  for (const item of items) await invoke(h.page, 'library:saveItem', item)
+
+  const playlist: Playlist = {
+    id: makeId(),
+    name: `${SERVICE} songs`,
+    itemIds: items.map((i) => i.id),
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await invoke(h.page, 'library:savePlaylist', playlist)
+
+  /*
+   * The running order this service actually ran in.
+   *
+   * Ground truth is taken five minutes at a time and reports the part running
+   * at the top of each chunk, so consecutive reports of the same kind are one
+   * part rather than several.
+   */
+  const parts = truth.segments.filter(
+    (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
+  )
+  /*
+   * Printed times, compressed by the replay speed.
+   *
+   * The director reads the wall clock, and at three times speed an hour of
+   * service passes in twenty minutes — so the sheet has to run at the same
+   * rate or every item is overdue the moment it starts. The order and the
+   * proportions are the service's own.
+   */
+  const began = new Date()
+  const startedAt = began.getHours() * 60 + began.getMinutes()
+  const clockFor = (at: number): string => {
+    // Measured from where the replay actually starts, so a slice of a service
+    // does not put the director back at the top of the sheet.
+    const minutes = (startedAt + Math.round((at - FROM) / SPEED / 60) + 1440) % 1440
+    const pad = (n: number): string => String(n).padStart(2, '0')
+    return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
+  }
+  const firstSinging = items[0]?.id ?? null
+  const sessions: Session[] = parts.map((p, i) => ({
+    id: makeId(),
+    name: p.name,
+    start: clockFor(p.at),
+    duration: Math.max(60, Math.round(((parts[i + 1]?.at ?? truth.duration) - p.at) / SPEED)),
+    kind: p.kind as Session['kind'],
+    // A singing item names the songs it uses, the way an imported sheet does.
+    triggerItemId: p.kind === 'praise' || p.kind === 'thanksgiving' ? firstSinging : null,
+    triggerSlideIndex: 0,
+    triggered: false
+  }))
+  const schedule: Schedule = {
+    id: makeId(),
+    name: `${SERVICE} order of service`,
+    sessions,
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await invoke(h.page, 'library:saveSchedule', schedule)
+  await invoke(h.page, 'timer:setSchedule', schedule)
+
+  /* --------------------------------------------------------- the settings */
+
+  await invoke(h.page, 'settings:patch', {
+    transcription: {
+      mode: 'local',
+      localBinary: binary!,
+      localModel: 'whisper-small',
+      microphoneId: 'no-such-microphone',
+      language: 'en'
+    },
+    ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
+    bible: {
+      searchMode: 'offline',
+      aiNotes: { enabled: true },
+      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
+      general: { autoLiveThreshold: 85, autoLiveKinds: ['verse', 'point', 'application', 'quote'] }
+    },
+    display: { autoClearSeconds: 120 }
+  })
+  await invoke(h.page, 'ai:providers').catch(() => undefined)
+  await goTo(h.page, 'service')
+  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'director:use', schedule.id, playlist.id)
+  await h.page.evaluate(() => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(true)
+  })
+  await invoke(h.page, 'transcribe:start', 'local')
+  await invoke(h.page, 'director:start')
+
+  /* ------------------------------------------------------------ the audio */
+
+  const whole = pcmOf(WAV)
+  const audio = SECONDS
+    ? whole.subarray(Math.floor(FROM * 16_000), Math.floor((FROM + SECONDS) * 16_000))
+    : whole
+  const seconds = audio.length / 16_000
+  console.log(`${SERVICE}: playing ${(seconds / 60).toFixed(0)} minutes at ${SPEED}x, ${items.length} songs loaded`)
+
+  const shown: Array<{ at: number; type: string; what: string }> = []
+  const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
+  let lastShown = ''
+  let lastSegment = ''
+  let played = FROM
+
+  const sample = async (): Promise<void> => {
+    const at = Math.round(played)
+    const [p, d] = await Promise.all([
+      invoke<ProgramState>(h.page, 'program:state'),
+      invoke<DirectorState>(h.page, 'director:state')
+    ])
+    const c = p.content
+    const what =
+      c?.type === 'slide'
+        ? items.find((i) => i.id === c.itemId)?.name ?? c.itemId
+        : c?.type === 'scripture'
+          ? c.ref
+          : c?.type === 'note'
+            ? c.note.text
+            : ''
+    const key = `${c?.type ?? 'none'}|${what}`
+    if (key !== lastShown) {
+      shown.push({ at, type: c?.type ?? 'none', what })
+      lastShown = key
+    }
+    const segKey = `${d.segmentIndex}|${d.segmentKind}`
+    if (segKey !== lastSegment) {
+      segmentsSeen.push({ at, kind: d.segmentKind, name: d.segmentName })
+      lastSegment = segKey
+    }
+  }
+  const watcher = setInterval(() => void sample().catch(() => undefined), 2000)
+
+  const BLOCK = 16_000 * 20
+  try {
+    for (let from = 0; from < audio.length; from += BLOCK) {
+      const slice = audio.subarray(from, Math.min(audio.length, from + BLOCK))
+      const b64 = Buffer.from(slice.buffer, slice.byteOffset, slice.byteLength).toString('base64')
+      await h.page.evaluate(
+        async ([encoded, speed]) => {
+          const raw = atob(encoded as string)
+          const bytes = new Uint8Array(raw.length)
+          for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i)
+          const samples = new Int16Array(bytes.buffer)
+          const rate = 16_000
+          const step = rate / 4
+          const api = (window as unknown as {
+            autosermon: Record<string, (...args: unknown[]) => Promise<unknown>>
+          }).autosermon
+          for (let at = 0; at < samples.length; at += step) {
+            const part = samples.slice(at, Math.min(samples.length, at + step))
+            await api['transcribe:pushAudio'](part.buffer, false)
+            await new Promise((r) => setTimeout(r, 250 / (speed as number)))
+          }
+        },
+        [b64, SPEED] as [string, number]
+      )
+      played += slice.length / 16_000
+    }
+  } finally {
+    clearInterval(watcher)
+  }
+  await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+  await h.page.waitForTimeout(8000)
+  await sample()
+
+  /*
+   * What the app actually heard, kept with the report.
+   *
+   * A run costs the better part of an hour, so a missed song has to be
+   * answerable afterwards — against the words the matcher was given — rather
+   * than by playing the service again to find out.
+   */
+  const heard = await h.page.evaluate(() => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { transcript: Array<{ t: number; text: string; final: boolean }> } }
+    }).__STORE__
+    return store.getState().transcript.filter((l) => l.final).map((l) => ({ t: l.t, text: l.text }))
+  })
+
+  /* ---------------------------------------------------------- the scoring */
+
+  const slides = shown.filter((s) => s.type === 'slide')
+  const verses = shown.filter((s) => s.type === 'scripture')
+  const notes = shown.filter((s) => s.type === 'note')
+
+  /*
+   * When a song was sung, to the nearest five minutes.
+   *
+   * Ground truth is taken five minutes at a time and its song start times
+   * bunch at the top of each chunk — five songs reported as beginning in the
+   * first three seconds of one. The identities and the words are sound; the
+   * seconds are not, so a song is judged over the chunk it was reported in.
+   */
+  const CHUNK = 300
+  const windowOf = (song: { at: number; endsAt?: number }): [number, number] => {
+    const from = Math.floor(song.at / CHUNK) * CHUNK
+    return [from - 60, Math.max(song.endsAt ?? 0, from + CHUNK) + 120]
+  }
+  const looksLike = (name: string, title: string): boolean =>
+    name.toLowerCase().includes(title.toLowerCase().slice(0, Math.min(18, title.length)))
+
+  const singable = truth.songs.filter((s) => byTitle.has(s.title.toLowerCase().trim()))
+  const foundSongs = singable.filter((song) => {
+    const [from, to] = windowOf(song)
+    return slides.some((s) => s.at >= from && s.at <= to && looksLike(s.what, song.title))
+  })
+  const wrongSlides = slides.filter((s) => {
+    const near = truth.songs.filter((song) => {
+      const [from, to] = windowOf(song)
+      return s.at >= from && s.at <= to
+    })
+    return near.length > 0 && !near.some((song) => looksLike(s.what, song.title))
+  })
+
+  const foundVerses = truth.scriptures.filter((ref) =>
+    verses.some((v) => v.at >= ref.at - 120 && v.at <= ref.at + 180 && sameRef(v.what, ref.reference))
+  )
+
+  const report = {
+    service: SERVICE,
+    minutes: Math.round(truth.duration / 60),
+    speed: SPEED,
+    songsSung: truth.songs.length,
+    songsInLibrary: items.length,
+    songsFound: foundSongs.length,
+    songsSingable: singable.length,
+    slidesShown: slides.length,
+    slidesWrong: wrongSlides.length,
+    scripturesSpoken: truth.scriptures.length,
+    scripturesFound: foundVerses.length,
+    versesLive: verses.length,
+    notesLive: notes.length,
+    notesAsked: asked,
+    segmentsPlanned: sessions.length,
+    segmentsEntered: segmentsSeen.length,
+    missedSongs: singable.filter((s) => !foundSongs.includes(s)).map((s) => `${s.at}s ${s.title}`).slice(0, 10),
+    missedScriptures: truth.scriptures
+      .filter((s) => !foundVerses.includes(s))
+      .map((s) => `${s.at}s ${s.reference}`)
+      .slice(0, 10),
+    wrongSlides: wrongSlides.map((s) => `${s.at}s ${s.what}`).slice(0, 10)
+  }
+  mkdirSync('.cache/runs', { recursive: true })
+  writeFileSync(
+    `.cache/runs/suite-${SERVICE}.json`,
+    JSON.stringify(
+      { report, shown, segments: segmentsSeen, plan: sessions.map((s) => `${s.start} ${s.kind} ${s.name}`), heard },
+      null,
+      1
+    )
+  )
+  console.log(JSON.stringify(report, null, 1))
+
+  await new Promise<void>((r) => model.close(() => r()))
+  await h.close()
+
+  // A floor, so a run that heard nothing at all fails rather than scoring zero
+  // quietly. What the run is for is the report.
+  expect(shown.length, 'nothing ever reached the screens').toBeGreaterThan(0)
+})
+
+/** Whether two references name the same place, allowing for a range. */
+function sameRef(a: string, b: string): boolean {
+  const norm = (s: string): string =>
+    s.toLowerCase().replace(/\s+/g, ' ').replace(/(\d+):(\d+)\s*-\s*\d+/, '$1:$2').trim()
+  return norm(a) === norm(b) || norm(a).startsWith(norm(b)) || norm(b).startsWith(norm(a))
+}

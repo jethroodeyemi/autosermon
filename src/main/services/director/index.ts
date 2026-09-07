@@ -526,9 +526,26 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
  * following off entirely for every church that does not transcribe locally.
  */
 const shouldLookForSongs = (at: number): boolean => {
-  if (soundSeen) return at - singingAt < SINGING_MEMORY_MS
+  /*
+   * The sheet counts as well as the room.
+   *
+   * The gate hears one congregation two ways. Measured over a single service:
+   * through the opening worship it called 56 of 60 seconds sung, and through
+   * the praise an hour later it called 53 of 60 *speech* — same room, same
+   * choir, different microphone gain and a fuller band. Song following was
+   * allowed only within twenty seconds of a sung verdict, so it was switched
+   * off for half a service and the choir sang to a blank screen.
+   *
+   * An item the order of service calls Praise or Thanksgiving is the church's
+   * own statement that this is singing, and it does not stop being true
+   * because the gate mis-hears a loud band. Looking is cheap; what protects
+   * the screens is the bar for acting, which needs three consecutive word
+   * pairs and never once cleared them outside a song actually being sung.
+   */
   const kind = tracker.state.kind
-  return kind === 'praise' || kind === 'thanksgiving' || tracker.state.index === -1
+  const singingItem = kind === 'praise' || kind === 'thanksgiving' || tracker.state.index === -1
+  if (soundSeen) return singingItem || at - singingAt < SINGING_MEMORY_MS
+  return singingItem
 }
 
 /* -------------------------------------------------------------- module */

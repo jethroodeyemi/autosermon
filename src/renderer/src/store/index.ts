@@ -602,7 +602,20 @@ export const useStore = create<Store>()(
            * morning; ask and He will give you". A church chooses which kinds it
            * wants; scripture still outranks all of them.
            */
-          if (get().autoLive && autoLives(get().settings, e.note.type)) {
+          /*
+           * Never over a song.
+           *
+           * The summariser reads whatever it is given, and during praise that
+           * is lyrics — so it wrote "Point: Parmasai parmasai parmasai" and
+           * the app put it on the screens. Over a real service twenty-one of
+           * the fifty-eight notes that went live were made of song words. In a
+           * singing item the screen belongs to the words being sung, and if
+           * the follower has not found the song then a blank screen is the
+           * honest answer rather than a paraphrase of a chorus.
+           */
+          const singing = get().director?.enabled === true &&
+            (get().director?.segmentKind === 'praise' || get().director?.segmentKind === 'thanksgiving')
+          if (get().autoLive && !singing && autoLives(get().settings, e.note.type)) {
             void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
               holdMs: autoHoldMs(get().settings),
               rank: 'note'
