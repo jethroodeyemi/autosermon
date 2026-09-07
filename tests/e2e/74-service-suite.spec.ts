@@ -183,6 +183,53 @@ test('the app runs this whole service', async () => {
    * rate or every item is overdue the moment it starts. The order and the
    * proportions are the service's own.
    */
+  /* --------------------------------------------------------- the settings */
+
+  await invoke(h.page, 'settings:patch', {
+    transcription: {
+      mode: 'local',
+      localBinary: binary!,
+      localModel: 'whisper-small',
+      microphoneId: 'no-such-microphone',
+      language: 'en'
+    },
+    ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
+    bible: {
+      searchMode: 'offline',
+      aiNotes: { enabled: true },
+      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
+      general: { autoLiveThreshold: 85, autoLiveKinds: ['verse', 'point', 'application', 'quote'] }
+    },
+    display: { autoClearSeconds: 120 }
+  })
+  await invoke(h.page, 'ai:providers').catch(() => undefined)
+  await goTo(h.page, 'service')
+  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
+  await invoke(h.page, 'program:setLive', true)
+  await h.page.evaluate(() => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(true)
+  })
+  /*
+   * The engine is up and warm before the sheet is written.
+   *
+   * Launching whisper and paying for its first pass takes seconds, and every
+   * one of them used to sit between the printed times and the first sample of
+   * audio.
+   */
+  await invoke(h.page, 'transcribe:start', 'local')
+  /*
+   * Stamped once everything slow is behind us.
+   *
+   * The printed times are written from this moment, and the audio does not
+   * start until the engine has been launched and warmed — a minute of setup
+   * that the sheet knew nothing about. Every item was therefore printed a
+   * minute early, and at three times speed the director entered each part of
+   * the service two to four minutes before it began. Measured over a whole
+   * service, every one of its sixteen items was entered early by between 114
+   * and 225 seconds: a fixed offset, which is what setup time looks like.
+   */
   const began = new Date()
   const startedAt = began.getHours() * 60 + began.getMinutes()
   const clockFor = (at: number): string => {
@@ -213,37 +260,7 @@ test('the app runs this whole service', async () => {
   }
   await invoke(h.page, 'library:saveSchedule', schedule)
   await invoke(h.page, 'timer:setSchedule', schedule)
-
-  /* --------------------------------------------------------- the settings */
-
-  await invoke(h.page, 'settings:patch', {
-    transcription: {
-      mode: 'local',
-      localBinary: binary!,
-      localModel: 'whisper-small',
-      microphoneId: 'no-such-microphone',
-      language: 'en'
-    },
-    ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
-    bible: {
-      searchMode: 'offline',
-      aiNotes: { enabled: true },
-      paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75 },
-      general: { autoLiveThreshold: 85, autoLiveKinds: ['verse', 'point', 'application', 'quote'] }
-    },
-    display: { autoClearSeconds: 120 }
-  })
-  await invoke(h.page, 'ai:providers').catch(() => undefined)
-  await goTo(h.page, 'service')
-  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
-  await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'director:use', schedule.id, playlist.id)
-  await h.page.evaluate(() => {
-    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
-      .getState()
-      .setAutoLive(true)
-  })
-  await invoke(h.page, 'transcribe:start', 'local')
   await invoke(h.page, 'director:start')
 
   /* ------------------------------------------------------------ the audio */

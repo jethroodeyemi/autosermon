@@ -30,8 +30,21 @@ if (!files.length) {
  * Consecutive reports of one kind are one part; the ground truth is taken five
  * minutes at a time and says what was running at the top of each chunk.
  */
-const partsOf = (truth) =>
-  truth.segments.filter((s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600)
+const partsOf = (truth, speed) => {
+  const raw = truth.segments.filter(
+    (s, i, all) => i === 0 || s.kind !== all[i - 1].kind || s.at - all[i - 1].at > 600
+  )
+  /*
+   * And two parts a printed sheet cannot tell apart are one part.
+   *
+   * The same merge the suite makes when it builds the running order: a
+   * session's start is written "HH:MM", so anything closer than a printed
+   * minute cannot be given a time of its own. Scoring against the unmerged
+   * list marks the app wrong for items it was never given.
+   */
+  const minute = (at) => Math.round(at / speed / 60)
+  return raw.filter((p, i) => i === 0 || minute(p.at) > minute(raw[i - 1].at))
+}
 
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)}%`.padStart(4) : '   —')
 
@@ -43,8 +56,7 @@ for (const f of files) {
   const run = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8'))
   const truth = JSON.parse(readFileSync(truthFile, 'utf8'))
   const speed = run.report?.speed ?? 3
-
-  const parts = partsOf(truth)
+  const parts = partsOf(truth, speed)
   const entered = run.segments ?? []
   if (!parts.length || !entered.length) continue
 

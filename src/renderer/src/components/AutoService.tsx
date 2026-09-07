@@ -136,6 +136,21 @@ export const AutoService: React.FC = () => {
     }
   }, [])
 
+  /**
+   * Moves a running service onto the order of service the Timer has loaded.
+   *
+   * Resolving with no schedule named is what the header already does when
+   * idle, and it means "whatever the Timer is showing". Segment tracking
+   * starts again from the top, which is right: this is a different service.
+   */
+  const switchToLoaded = useCallback(async (): Promise<void> => {
+    try {
+      setState(await window.autosermon['director:use'](null, null))
+    } catch (err) {
+      push('error', err instanceof Error ? err.message : 'That order of service could not be loaded.')
+    }
+  }, [push])
+
   const goTo = useCallback(async (index: number): Promise<void> => {
     try {
       setState(await window.autosermon['director:goToSegment'](index))
@@ -178,10 +193,19 @@ export const AutoService: React.FC = () => {
       ...(elsewhere
         ? [
             { sep: true },
+            /*
+             * Something to press, not only something to read.
+             *
+             * An operator who has noticed this is looking at two running orders
+             * and wants the one they loaded. Stopping and starting again does
+             * it, and costs them the middle of a service to work out.
+             */
             {
-              // Said plainly, because the Timer below is showing something else
-              // and an operator comparing the two needs to know which is live.
-              label: `Running ${named ?? 'another order of service'}, not the one open in Timer`,
+              label: `Switch to ${loadedSchedule.name}`,
+              onSelect: () => void switchToLoaded()
+            },
+            {
+              label: `Running ${named ?? 'another order of service'} instead`,
               disabled: true,
               onSelect: () => undefined
             }

@@ -82,6 +82,18 @@ test('the running order it reports is the one it is running', async () => {
   expect(at.segmentName).toBe('Praise and Worship')
   expect(at.sessionNames, 'the item it names is not among the items it lists').toContain(at.segmentName)
 
+  /* ------------------- and the operator can move onto the one they loaded */
+
+  const switched = await invoke<DirectorState>(h.page, 'director:use', null, null)
+  expect(switched.enabled, 'switching orders of service stopped the service').toBe(true)
+  expect(switched.scheduleName, 'it did not move onto the loaded order of service').toBe(
+    'The one open in Timer'
+  )
+  expect(switched.sessionNames).toEqual(['Opening Prayer', 'Worship & Praise', 'Sermon'])
+  // A different service starts again from the top rather than at whatever
+  // index the last one happened to be on.
+  expect(switched.segmentIndex, 'it kept its place in a service it is no longer running').toBe(-1)
+
   await invoke(h.page, 'director:stop')
   await h.close()
 })
