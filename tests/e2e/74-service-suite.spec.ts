@@ -493,6 +493,8 @@ test('the app runs this whole service', async () => {
     notesLive: notes.length,
     notesAsked: asked,
     sheet: sheet.name,
+    /* Where in the recording the replay began, so a report can line up. */
+    from: FROM,
     /*
      * The sheet the app was given, kept with the run.
      *
@@ -508,9 +510,14 @@ test('the app runs this whole service', async () => {
      * so a block at twenty minutes of the video is at zero of the replay — and
      * kept with the run so the scorer prefers it to anything a model inferred.
      */
-    blocks: (TIMED?.blocks ?? [])
-      .filter((b) => b.at >= FROM)
-      .map((b) => ({ at: b.at - FROM, kind: b.kind, name: b.name })),
+    /*
+     * Left on the recording's own clock, which is what everything else here
+     * uses: the replay reports what it showed at the second of the recording
+     * it showed it, and the ground truth's songs and passages are in those
+     * seconds too. Shifting only these to a replay-relative zero put the
+     * blocks twenty minutes away from everything they had to be compared with.
+     */
+    blocks: (TIMED?.blocks ?? []).filter((b) => b.at >= FROM),
     segmentsPlanned: sessions.length,
     segmentsEntered: segmentsSeen.length,
     /* Seconds of service by which the replay fell behind its own sheet. */

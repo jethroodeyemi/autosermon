@@ -1,0 +1,127 @@
+/**
+ * One service, in full: what the app did against what the church says happened.
+ *
+ * The other scorers average over every recording, which is the right way to
+ * tell whether a change helped and the wrong way to find out what is broken.
+ * This one takes a single service and lays it out block by block — where the
+ * app thought it was, which songs reached the screens and when, which passages
+ * did, and what went up that should not have.
+ *
+ * Written for the service the church timed by hand, where every boundary is
+ * theirs rather than a model's, so nothing here is an argument about the ruler.
+ *
+ *   node tests/asr/service-report.mjs s13
+ */
+import { existsSync, readFileSync } from 'node:fs'
+import { sameRef } from './refs.mjs'
+
+const svc = process.argv[2] ?? 's13'
+const run = `.cache/runs/suite-${svc}.json`
+const truthFile = `.cache/runs/truth-${svc}.json`
+if (!existsSync(run) || !existsSync(truthFile)) {
+  console.log(`no run or truth for ${svc}`)
+  process.exit(0)
+}
+
+const report = JSON.parse(readFileSync(run, 'utf8'))
+const truth = JSON.parse(readFileSync(truthFile, 'utf8'))
+const shown = report.shown ?? []
+const entered = report.segments ?? []
+const rawBlocks = (report.report?.blocks ?? []).filter((b) => b && typeof b === 'object')
+/*
+ * Everything here is on the recording's own clock. A run recorded before the
+ * blocks were left on it wrote them relative to where the replay started, so
+ * they arrive twenty minutes from everything they have to be compared with.
+ */
+const origin = (report.segments ?? []).length ? Math.min(...report.segments.map((e) => e.at)) : 0
+const shift = rawBlocks.length && rawBlocks[0].at < origin - 60 ? origin : 0
+const blocks = rawBlocks.map((b) => ({ ...b, at: b.at + shift }))
+const sheet = (report.report?.sheetRows ?? []).filter((r) => r && typeof r === 'object')
+/* Everything below is on the recording's own clock. */
+
+const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+const slides = shown.filter((s) => s.type === 'slide')
+const verses = shown.filter((s) => s.type === 'scripture')
+const notes = shown.filter((s) => s.type === 'note')
+
+console.log(`\n${'='.repeat(78)}\n${svc} — ${report.report?.sheet ?? '?'} order of service, ${report.report?.minutes}min`)
+console.log(`replay drift ${report.report?.driftSeconds ?? '?'}s   heard ${(report.heard ?? []).length} lines`)
+console.log('='.repeat(78))
+
+/* ------------------------------------------------------- where it thought it was */
+
+console.log('\nWHERE THE APP THOUGHT IT WAS')
+if (!blocks.length) console.log('  (this service has no hand-timed blocks)')
+for (const block of blocks) {
+  const got = [...entered].reverse().find((e) => e.at <= block.at + 30)
+  const arrived = entered.find((e) => e.name && e.kind === block.kind && e.at >= block.at - 600)
+  const lag = arrived ? Math.round(arrived.at - block.at) : null
+  console.log(
+    `  ${mmss(block.at).padStart(7)}  ${block.name.slice(0, 34).padEnd(36)}` +
+      `app: ${(got?.name ?? '—').slice(0, 26).padEnd(28)}` +
+      (lag === null ? 'never entered' : `${lag >= 0 ? '+' : ''}${lag}s`)
+  )
+}
+
+/* ----------------------------------------------------------------- the songs */
+
+const sung = new Map()
+for (const song of truth.songs ?? []) {
+  if ((song.lines ?? []).length < 4) continue
+  const at = song.at
+  const key = song.title.toLowerCase().trim()
+  if (!sung.has(key) || sung.get(key).at > at) sung.set(key, { title: song.title, at, by: song.locatedBy })
+}
+const looksLike = (a, b) => String(a).toLowerCase().includes(String(b).toLowerCase().slice(0, 18))
+
+console.log(`\nSONGS THE CHOIR SANG (${sung.size})`)
+let songsUp = 0
+for (const s of [...sung.values()].sort((a, b) => a.at - b.at)) {
+  const up = slides.filter((sl) => looksLike(sl.what, s.title))
+  const inTime = up.find((sl) => sl.at >= s.at - 90 && sl.at <= s.at + 240)
+  if (inTime) songsUp += 1
+  console.log(
+    `  ${mmss(s.at).padStart(7)}  ${s.title.slice(0, 38).padEnd(40)}` +
+      (inTime ? `up at ${mmss(inTime.at)}` : up.length ? `up, but at ${mmss(up[0].at)}` : 'never on the screens')
+  )
+}
+console.log(`  -> ${songsUp} of ${sung.size} on the screens while being sung`)
+
+/* ------------------------------------------------------------- the scripture */
+
+const read = new Map()
+for (const s of truth.scriptures ?? []) {
+  const at = s.at
+  const key = String(s.reference).toLowerCase().trim()
+  if (!read.has(key) || read.get(key).at > at) read.set(key, { ref: s.reference, at })
+}
+console.log(`\nSCRIPTURE READ ALOUD (${read.size})`)
+let refsUp = 0
+const missed = []
+for (const r of [...read.values()].sort((a, b) => a.at - b.at)) {
+  const up = verses.find((v) => sameRef(v.what, r.ref) && v.at >= r.at - 120 && v.at <= r.at + 300)
+  if (up) refsUp += 1
+  else missed.push(`${mmss(r.at)} ${r.ref}`)
+}
+console.log(`  -> ${refsUp} of ${read.size} reached the screens`)
+if (missed.length) console.log(`  missed: ${missed.slice(0, 14).join(' | ')}`)
+
+const wrong = verses.filter((v) => ![...read.values()].some((r) => sameRef(v.what, r.ref)))
+if (wrong.length) console.log(`  shown that nobody read (${wrong.length}): ${wrong.slice(0, 10).map((v) => `${mmss(v.at)} ${v.what}`).join(' | ')}`)
+
+/* ----------------------------------------------------------------- the notes */
+
+const blockAt = (at) => {
+  let seen = null
+  for (const b of blocks) if (b.at <= at) seen = b
+  return seen
+}
+const SINGS = new Set(['praise', 'thanksgiving'])
+const duringSinging = notes.filter((n) => SINGS.has(blockAt(n.at)?.kind))
+console.log(`\nNOTES PUT ON THE SCREENS (${notes.length})`)
+console.log(`  while the church says the room was singing: ${duringSinging.length}`)
+for (const n of notes.slice(0, 6)) {
+  console.log(`  ${mmss(n.at).padStart(7)}  [${blockAt(n.at)?.kind ?? '?'}] ${String(n.what).slice(0, 62)}`)
+}
+
+console.log('\n' + '='.repeat(78))
