@@ -455,13 +455,12 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                 : 'A whisper.cpp program runs the model, and none is published for this computer. Install one yourself, then locate it.'}
         </span>
         {/*
-          What the machine can do, in one line.
-
-          Worth saying because it decides which model is usable: Large v3 Turbo
-          is the most accurate one offered and needs a graphics chip the engine
-          can use, and without one this computer is a Small computer.
+          What the machine can do, in one line — and only while it is not
+          already doing it. Once the engine has said it loaded a graphics
+          backend, the badge above says so and repeating that no build exists
+          for this hardware would be flatly untrue.
         */}
-        {gpu ? <span className={c.listSub}>{gpu.reason}</span> : null}
+        {gpu && engine?.backend === 'cpu' ? <span className={c.listSub}>{gpu.reason}</span> : null}
       </span>
       <span style={{ display: 'flex', gap: 8 }}>
         {!engine?.path && canInstallEngine && (
