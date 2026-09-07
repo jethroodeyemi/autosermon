@@ -1920,9 +1920,9 @@ const COMMIT_LAG_SECONDS = 4
  */
 const IDLE_COMMIT_SECONDS = 2
 const PASS_EVERY_SECONDS = 0.5
-/** A frame this far below the recent speech level is quiet. */
-const QUIET_BELOW = 0.18
-const LEVEL_FRAME_SECONDS = 0.06
+/** How many times a dead resident engine is brought back before the tool takes over. */
+const ENGINE_RESTARTS = 5
+const ENGINE_RESTART_WAIT_MS = 5_000
 /** The gate judges the newest audio in pieces this long. */
 const GATE_SLICE_SECONDS = 1
 /** Settled text carried into the next pass as what the model just heard. */
@@ -1969,18 +1969,16 @@ class LocalDriver implements TranscriptionDriver {
   private committedUntil = 0
   /** When the gate last heard somebody — speaking or singing. */
   private lastVoiceAt = -1
-  /** Seconds of capture the level detector has looked at. */
-  private levelled = 0
-  /** How loud the speaker has been lately; decays so a quiet voice still registers. */
-  private speechLevel = 0
-  /** When a frame was last loud enough to be speech. */
-  private lastLoudAt = -1
 
   private context = ''
   private lastTail = ''
   private lastRepeat = ''
   private repeats = 0
   private warnedBacklog = false
+  /** How many times the resident engine has been brought back since it last worked. */
+  private restarts = 0
+  /** No restart attempt before this, so a dead engine is not respawned in a spin. */
+  private restartAfter = 0
 
   constructor(
     private readonly host: DriverHost,
@@ -2007,14 +2005,13 @@ class LocalDriver implements TranscriptionDriver {
     this.lastPassSeconds = 0
     this.committedUntil = 0
     this.lastVoiceAt = -1
-    this.levelled = 0
-    this.speechLevel = 0
-    this.lastLoudAt = -1
     this.context = ''
     this.lastTail = ''
     this.lastRepeat = ''
     this.repeats = 0
     this.warnedBacklog = false
+    this.restarts = 0
+    this.restartAfter = 0
 
     /*
      * The resident engine before the first word, not during it. An engine
@@ -2052,36 +2049,9 @@ class LocalDriver implements TranscriptionDriver {
     if (pcm.length) {
       this.pcm = this.pcm.length ? Buffer.concat([this.pcm, pcm]) : Buffer.from(pcm)
       this.head += pcm.length / (TARGET_RATE * 2)
-      this.level()
       this.gate()
     }
     this.schedule(final)
-  }
-
-  /**
-   * Follows the level frame by frame, to know when a sentence has ended.
-   *
-   * The speech level is the loudest recent frame, decaying slowly, so a pause
-   * is judged against this speaker in this hall rather than against a fixed
-   * number — and a frame well below it is quiet even in a noisy room.
-   */
-  private level(): void {
-    const frameBytes = Math.floor((TARGET_RATE * 2 * LEVEL_FRAME_SECONDS) / 2) * 2
-    while (this.head - this.levelled >= LEVEL_FRAME_SECONDS) {
-      const from = Math.round((this.levelled - this.pcmStart) * TARGET_RATE) * 2
-      if (from < 0 || from + frameBytes > this.pcm.length) {
-        this.levelled = this.head
-        break
-      }
-      const rms = pcm16Rms(this.pcm.subarray(from, from + frameBytes))
-      const at = this.levelled
-      this.levelled += LEVEL_FRAME_SECONDS
-      this.speechLevel = Math.max(rms, this.speechLevel * 0.995)
-      const loud = rms > 0.01 && rms > this.speechLevel * QUIET_BELOW
-      if (loud) {
-        this.lastLoudAt = at + LEVEL_FRAME_SECONDS
-        }
-    }
   }
 
   /**
@@ -2184,6 +2154,37 @@ class LocalDriver implements TranscriptionDriver {
    * by the time the next pass is compared with this one.
    */
   private async runSegment(flush: boolean): Promise<void> {
+    /*
+     * However the pass ends, the window slides.
+     *
+     * `schedule` refuses to start a pass while one is running, so the buffer
+     * only ever gets trimmed here — and the trim used to sit at the end of the
+     * happy path. A pass that threw (a dead engine, most of a service's worth
+     * of them) left the buffer growing, and since every push concatenates it,
+     * an hour of failure meant copying a hundred megabytes several times a
+     * second. The failure has to be survivable, not compounding.
+     */
+    try {
+      await this.pass(flush)
+    } finally {
+      this.slide()
+    }
+  }
+
+  /**
+   * The window slides: audio older than the cap goes, and so does anything
+   * already written down — but never so much that the model is left with a
+   * fragment, which is what makes a short buffer read badly.
+   */
+  private slide(): void {
+    const keepFrom = Math.max(
+      this.head - BUFFER_CAP_SECONDS,
+      Math.min(this.committedUntil, this.head - COMMIT_LAG_SECONDS * 2)
+    )
+    if (keepFrom > this.pcmStart) this.dropTo(keepFrom)
+  }
+
+  private async pass(flush: boolean): Promise<void> {
     const pcm = this.pcm
     const start = this.pcmStart
     const seconds = pcm.length / (TARGET_RATE * 2)
@@ -2243,14 +2244,6 @@ class LocalDriver implements TranscriptionDriver {
       this.host.emitLine(tail, false, Math.max(start, this.committedUntil))
     }
     if (flush) this.lastTail = ''
-
-    /*
-     * The window slides: audio older than the cap goes, and so does anything
-     * already written down — but never so much that the model is left with a
-     * fragment, which is what makes a short buffer read badly.
-     */
-    const keepFrom = Math.max(this.head - BUFFER_CAP_SECONDS, Math.min(this.committedUntil, this.head - COMMIT_LAG_SECONDS * 2))
-    if (keepFrom > this.pcmStart) this.dropTo(keepFrom)
   }
 
   /**
@@ -2287,15 +2280,52 @@ class LocalDriver implements TranscriptionDriver {
     this.pcm = bytes >= this.pcm.length ? EMPTY_PCM : Buffer.from(this.pcm.subarray(bytes))
     this.pcmStart = cut
     if (this.gated < cut) this.gated = cut
-    if (this.levelled < cut) this.levelled = cut
   }
 
   /** One buffer through whichever engine this install has. */
   private async decode(pcm: Buffer): Promise<Hypothesis> {
     const wav = wavFromPcm16(pcm)
     const seconds = pcm.length / (TARGET_RATE * 2)
-    if (this.server) return this.server.transcribe(wav, { beamSize: this.beamSize })
-    return this.decodeWithCli(wav, seconds)
+    const server = await this.resident()
+    if (!server) return this.decodeWithCli(wav, seconds)
+    const heard = await server.transcribe(wav, { beamSize: this.beamSize })
+    // It came back and it works; a later death starts its own count.
+    this.restarts = 0
+    return heard
+  }
+
+  /**
+   * The resident engine, brought back if it has died.
+   *
+   * whisper-server is a separate process and it can go: out of memory part way
+   * through a long service, or a graphics driver reset underneath it. It used
+   * to be started once and never looked at again, so a death twelve minutes in
+   * left every later pass throwing `The local speech server is not running`
+   * and the rest of the morning untranscribed, with nothing on screen saying
+   * why. Now it is restarted, and while it is down the command line tool
+   * beside it does the work — slower, but the words still arrive.
+   */
+  private async resident(): Promise<LocalServer | null> {
+    const server = this.server
+    if (!server) return null
+    if (server.ready) return server
+    // Not every pass: a wait between attempts, so an engine that cannot start
+    // is not respawned four times a second.
+    if (Date.now() < this.restartAfter) return null
+    this.restartAfter = Date.now() + ENGINE_RESTART_WAIT_MS
+    this.restarts += 1
+    const why = server.failure
+    if (this.restarts > ENGINE_RESTARTS) {
+      this.server = null
+      void server.stop()
+      log.warn(`the speech engine would not stay up; using the command line tool${why ? `: ${why}` : ''}`)
+      this.host.ctx.toast('warn', 'The speech engine keeps stopping. Transcribing the slower way.')
+      return null
+    }
+    log.warn(`restarting the speech engine (attempt ${this.restarts})${why ? `: ${why}` : ''}`)
+    if (!(await server.start())) return null
+    this.restartAfter = 0
+    return server
   }
 
   /**

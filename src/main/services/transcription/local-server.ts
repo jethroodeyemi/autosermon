@@ -118,6 +118,9 @@ export class LocalServer {
   private child: ChildProcess | null = null
   private url = ''
   private starting: Promise<boolean> | null = null
+  /** The last thing it printed before it died, which is why it died. */
+  private lastError = ''
+  private stopped = false
 
   constructor(private readonly opts: LocalServerOptions) {}
 
@@ -125,8 +128,20 @@ export class LocalServer {
     return this.child !== null && this.url !== ''
   }
 
-  /** Starts it and waits until it answers, or gives up and says so. */
+  /** Why the engine last stopped, for the operator and the log. */
+  get failure(): string {
+    return this.lastError
+  }
+
+  /**
+   * Starts it and waits until it answers, or gives up and says so.
+   *
+   * Safe to call again after it has died: a service is two hours long and the
+   * engine dying at minute twelve used to mean the rest of the morning went
+   * untranscribed, silently.
+   */
   async start(): Promise<boolean> {
+    if (this.stopped) return false
     if (this.ready) return true
     if (this.starting) return this.starting
     this.starting = this.launch().finally(() => {
@@ -159,21 +174,28 @@ export class LocalServer {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true
     })
-    // Drained, or the pipes fill and the child stops answering.
+    // Drained, or the pipes fill and the child stops answering. What it last
+    // said is kept: when it dies mid-service that line is the only evidence.
     child.stdout?.resume()
-    child.stderr?.resume()
-    child.on('exit', (code) => {
-      if (this.child === child) {
-        this.child = null
-        this.url = ''
-        if (code !== 0 && code !== null) log.warn(`whisper server exited with code ${code}`)
-      }
+    let tail = ''
+    child.stderr?.setEncoding('utf8')
+    child.stderr?.on('data', (chunk: string) => {
+      tail = (tail + chunk).slice(-2000)
     })
-    child.on('error', () => {
-      if (this.child === child) {
-        this.child = null
-        this.url = ''
-      }
+    child.on('exit', (code) => {
+      if (this.child !== child) return
+      this.child = null
+      this.url = ''
+      if (code === 0 || code === null) return
+      this.lastError = tail.split(/\r?\n/).filter(Boolean).pop() ?? `exit code ${code}`
+      log.warn(`whisper server exited with code ${code}: ${this.lastError}`)
+    })
+    child.on('error', (err: Error) => {
+      if (this.child !== child) return
+      this.child = null
+      this.url = ''
+      this.lastError = err.message
+      log.warn(`whisper server could not run: ${err.message}`)
     })
     this.child = child
 
@@ -232,6 +254,7 @@ export class LocalServer {
   }
 
   async stop(): Promise<void> {
+    this.stopped = true
     const child = this.child
     this.child = null
     this.url = ''
