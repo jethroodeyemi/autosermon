@@ -216,7 +216,10 @@ describe('the whole morning in one index', () => {
       const match = index.match(line)
       at += 20_000
       if (!match || !shouldFollow(match, false)) continue
-      expect(entry.observe(match.itemId, at, true), `a sermon put a song up on "${line.slice(0, 40)}"`).toBe(false)
+      expect(
+        entry.observe(match.itemId, at, true, match.pairs),
+        `a sermon put a song up on "${line.slice(0, 40)}"`
+      ).toBe(false)
     }
   })
 })
@@ -291,44 +294,58 @@ describe('what the gate is for', () => {
     expect(match!.confidence, 'the premise of this test has changed').toBeGreaterThan(45)
 
     const entry = new SongEntry()
-    expect(entry.observe(match!.itemId, 1000, true), 'one spoken line put a song on the screens').toBe(false)
+    expect(
+      entry.observe(match!.itemId, 1000, true, match!.pairs),
+      'one spoken line put a song on the screens'
+    ).toBe(false)
   })
 
-  it('takes several agreeing lines to enter a song, not one good one', () => {
+  it('takes agreeing lines and one strong one to enter a song', () => {
     /*
-     * Where the bar actually sits, and why it moved.
+     * Where the bar actually sits, and why it moved twice.
      *
      * It was three consecutive word pairs in a single line, set on a service
      * where the congregation sang songs the church had not loaded — so every
      * match was wrong by construction and that sample could only argue for a
-     * higher bar. Measured again on a service whose songs *were* loaded, three
-     * pairs threw almost all of them away: one slide went up in an hour and a
-     * half, while "Your Glory Is Tangible" matched at a hundred confidence and
-     * was refused twice.
+     * higher bar. Measured on a service whose songs *were* loaded, three pairs
+     * in one line threw almost all of them away: one slide went up in an hour
+     * and a half.
      *
-     * What separates a song from a coincidence is not how much one line
-     * carries but whether the next lines agree. Scored over both services at
-     * once, three agreeing lines found every song two agreeing lines found and
-     * invented none, where two invented one.
+     * It then became three agreeing lines of any strength, which over ten
+     * recorded services found 28 of 119 songs. Two kinds of evidence together
+     * do better than either alone: two agreeing lines, one of which carries
+     * `AGREE_PAIRS` word pairs, finds 33 and still shows nothing at all to the
+     * congregation singing off the sheet — which two agreeing lines on their
+     * own did not.
      */
-    const line = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
-    expect(shouldFollow(line, false, true), 'a good line should pass the per-line bar').toBe(true)
+    const weak = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
+    expect(shouldFollow(weak, false, true), 'a good line should pass the per-line bar').toBe(true)
 
+    // Agreement alone is not enough: no line here carries the pairs.
+    const thin = new SongEntry()
+    expect(thin.observe('x', 1000, true, 1), 'one weak line put a song on the screens').toBe(false)
+    expect(thin.observe('x', 2000, true, 1), 'two weak lines put a song on the screens').toBe(false)
+    expect(thin.observe('x', 3000, true, 1), 'three weak lines put a song on the screens').toBe(false)
+
+    // Nor is one strong line: a coincidence can be strong for a moment.
+    const alone = new SongEntry()
+    expect(alone.observe('x', 1000, true, 4), 'one strong line put a song on the screens').toBe(false)
+
+    // Both together, and the run is a song.
     const entry = new SongEntry()
-    expect(entry.observe('x', 1000, true), 'one line put a song on the screens').toBe(false)
-    expect(entry.observe('x', 2000, true), 'two lines put a song on the screens').toBe(false)
-    expect(entry.observe('x', 3000, true), 'three agreeing lines did not').toBe(true)
+    expect(entry.observe('x', 1000, true, 1), 'one line put a song on the screens').toBe(false)
+    expect(entry.observe('x', 2000, true, 3), 'two agreeing lines with a strong one did not').toBe(true)
 
     // A line pointing somewhere else starts the count again, even a weak one:
     // it is evidence against the run, not an absence of evidence.
     const other = new SongEntry()
-    expect(other.observe('x', 1000, true)).toBe(false)
-    expect(other.observe('y', 2000, false)).toBe(false)
-    expect(other.observe('x', 3000, true), 'a wandering match should not accumulate').toBe(false)
+    expect(other.observe('x', 1000, true, 3)).toBe(false)
+    expect(other.observe('y', 2000, false, 3)).toBe(false)
+    expect(other.observe('x', 3000, true, 3), 'a wandering match should not accumulate').toBe(false)
 
     // And agreement that straggles over more than a song is not agreement.
     const slow = new SongEntry()
-    expect(slow.observe('x', 0, true)).toBe(false)
-    expect(slow.observe('x', 200_000, true), 'lines three minutes apart were counted together').toBe(false)
+    expect(slow.observe('x', 0, true, 3)).toBe(false)
+    expect(slow.observe('x', 200_000, true, 3), 'lines three minutes apart were counted together').toBe(false)
   })
 })

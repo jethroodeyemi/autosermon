@@ -11,6 +11,7 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
+import { SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoSermonDocKind,
   Background,
@@ -397,17 +398,7 @@ export const coerceTheme = (v: unknown): Theme | null => {
 }
 
 /** Every segment kind, for validating one off disk. */
-const SEGMENT_KINDS: SegmentKind[] = [
-  'praise',
-  'prayer',
-  'word',
-  'thanksgiving',
-  'welcome',
-  'offering',
-  'specials',
-  'closing',
-  'other'
-]
+const SEGMENT_KINDS: readonly SegmentKind[] = ALL_SEGMENT_KINDS
 
 const coerceSession = (v: unknown): Session | null => {
   if (!isRecord(v)) return null

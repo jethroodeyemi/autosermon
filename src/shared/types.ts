@@ -444,11 +444,152 @@ export type SegmentKind =
   | 'prayer'
   | 'word'
   | 'thanksgiving'
+  | 'reading'
+  | 'communion'
+  | 'testimony'
   | 'welcome'
   | 'offering'
   | 'specials'
   | 'closing'
   | 'other'
+
+/**
+ * Every kind, in the order an operator should be offered them.
+ *
+ * Singing first, then the spoken parts the app listens to, then the ones it
+ * only times.
+ */
+export const SEGMENT_KINDS: readonly SegmentKind[] = [
+  'praise',
+  'thanksgiving',
+  'word',
+  'prayer',
+  'reading',
+  'communion',
+  'testimony',
+  'welcome',
+  'offering',
+  'specials',
+  'closing',
+  'other'
+]
+
+/** What an operator is shown for each kind. */
+export const SEGMENT_KIND_NAMES: Record<SegmentKind, string> = {
+  praise: 'Songs',
+  thanksgiving: 'Thanksgiving',
+  word: 'Sermon',
+  prayer: 'Prayer',
+  reading: 'Bible reading',
+  communion: 'Communion',
+  testimony: 'Testimony',
+  welcome: 'Welcome',
+  offering: 'Offering',
+  specials: 'Special item',
+  closing: 'Closing',
+  other: 'Nothing automatic'
+}
+
+/**
+ * Whether the app follows the choir through a playlist here.
+ *
+ * Asked in six places and written out longhand in all of them, which is why a
+ * service item called "Choir Ministration" was never looked at for songs: the
+ * name did not say "praise", so it was filed as 'other' and the follower never
+ * ran. The kind is the answer, not the name — and it is one function now, so a
+ * new singing kind reaches every caller at once.
+ */
+export const segmentSings = (kind: SegmentKind | null | undefined): boolean =>
+  kind === 'praise' || kind === 'thanksgiving'
+
+/**
+ * Which kind an item's name means, in the order the tests have to run.
+ *
+ * Order matters more than it looks. "Closing Prayers, Pastoral Blessing,
+ * Benediction & Closing Songs" contains both "prayer" and "songs", and it is
+ * the close of the service; "Worker's Prayer Meeting" contains "prayer" and is
+ * not the prayer session the app should be following. The specific patterns
+ * therefore come before the general ones.
+ *
+ * The list grew against real run sheets. Over a hundred and forty-five session
+ * names taken from twelve recorded services, it disagreed with what the
+ * segment actually turned out to be on fifty-seven of them, and the misses
+ * were not obscure: "Choir Ministration" fell through to 'other', so the
+ * follower never looked for a song through the whole of it, and a dozen names
+ * beginning "Teaching on", "Q&A" and "Panel Discussion" were not recognised as
+ * preaching, so nothing listened for the scripture in them.
+ *
+ * A name will always be able to defeat this — which is why the kind is a field
+ * an operator can set, and this only supplies the first guess.
+ */
+const KINDS: Array<[RegExp, SegmentKind]> = [
+  [/\bclosing\b|\bbenediction\b|\bpastoral blessing\b|\bdismissal\b|\bgrace\b/i, 'closing'],
+  [/\bcommunion\b|\blord'?s supper\b|\bbreaking of bread\b|\beucharist\b/i, 'communion'],
+  [
+    /\bbible reading\b|\bscripture reading\b|\bresponsive reading\b|\bmemory verse\b|\btext(?:s)? for (?:the|today)\b/i,
+    'reading'
+  ],
+  /*
+   * A prayer that mentions singing is still a prayer.
+   *
+   * "Prayer of Thanksgiving", "Thanksgiving Prayer", "Congregational Prayer"
+   * — thanksgiving and congregational are both singing words, and singing
+   * kinds are the ones the follower hunts songs through. Reading them as
+   * singing would put slides up in the middle of a prayer; reading a sung
+   * item as prayer only means its songs are not followed. A wrong slide in
+   * front of a praying congregation is the worse of the two, so prayer is
+   * tested first and the closing is tested before that.
+   */
+  [
+    /\bprayer\b|\bintercession\b|\baltar call\b|\bsupplication\b|\bdeclarations?\b|\bprophetic\b|\banointing\b/i,
+    'prayer'
+  ],
+  [/\bthanksgiving\b|\bofferings? (?:and|&) thanksgiving\b/i, 'thanksgiving'],
+  // "Ministration" on its own is a choir or a soloist; ministering the word is
+  // preaching, and has to be tested before the singing rule claims the word.
+  [/\bministration of the word\b|\bword ministration\b/i, 'word'],
+  /* Singing, however the sheet names it. */
+  [
+    /\bpraise\s*(?:&|and)?\s*worship\b|\bworship\b|\bpraise\b|\bsongs?\b|\bhymns?\b|\bchoir\b|\bministration\b|\bcongregational\b|\bsinging\b|\bchoruses?\b/i,
+    'praise'
+  ],
+  [
+    /\bsermon\b|\bthe word\b|\bmessage\b|\bpreach\w*\b|\bexhortation\b|\bbible study\b|\bteaching\b|\bseminar\b|\bworkshop\b|\bq\s*&\s*a\b|\bquestions? and answers?\b|\bpanel\b|\bdiscussion\b|\blesson\b|\bdevotional\b/i,
+    'word'
+  ],
+  [
+    /\bprayer\b|\bintercession\b|\baltar call\b|\bsupplication\b|\bdeclarations?\b|\bprophetic\b|\banointing\b/i,
+    'prayer'
+  ],
+  [/\btestimon\w*\b/i, 'testimony'],
+  [/\bwelcom\w*\b|\bannouncement\w*\b|\bgreeting\b|\brecognition\b|\bintroduction\b|\bopening remarks?\b/i, 'welcome'],
+  [/\boffering\b|\btithe\b|\bcollection\b/i, 'offering'],
+  [
+    /\bdedication\b|\bbirthday\b|\bmarriage\b|\bspecials?\b|\bchild naming\b|\bsend[\s-]?off\b|\bfarewell\b|\banniversar\w+\b/i,
+    'specials'
+  ]
+]
+
+/** What part of the service an item's name describes. */
+export const segmentKind = (name: string): SegmentKind => {
+  for (const [pattern, kind] of KINDS) if (pattern.test(name)) return kind
+  return 'other'
+}
+
+/**
+ * Whether scripture and notes are worth listening for here.
+ *
+ * Preaching and prayer both quote scripture, and so do a reading, communion
+ * and a testimony. The parts that are only timed — welcome, offering, a
+ * birthday — are not on this list, and neither is singing, which has the
+ * playlist instead.
+ */
+export const segmentSpeaks = (kind: SegmentKind | null | undefined): boolean =>
+  kind === 'word' ||
+  kind === 'prayer' ||
+  kind === 'reading' ||
+  kind === 'communion' ||
+  kind === 'testimony'
 
 export interface Session {
   id: Id

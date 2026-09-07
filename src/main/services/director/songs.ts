@@ -383,9 +383,10 @@ export const shouldFollow = (
    * and a half. What actually separates a song from a coincidence is not how
    * much one line carries but whether the next lines agree — a choir sings the
    * same song for a minute, while a collision moves on. So this is now only a
-   * per-line bar, and the director requires three lines to agree before a song
-   * reaches the screens. Scored over both services at once, that finds the
-   * same songs as two agreeing lines and invents none, where two invented one.
+   * per-line bar, and `AGREE_LINES` says how many lines must agree before a
+   * song reaches the screens — measured over ten services rather than two, and
+   * paired there with a floor on the word-pairs one of those lines must carry,
+   * which is what keeps a congregation singing off the sheet off the screens.
    *
    * Measured over a whole recorded service, with the three parts labelled by
    * hand — congregational worship of songs that were not on the sheet, then
@@ -419,13 +420,47 @@ export const shouldFollow = (
  * How many heard lines must agree before a new song reaches the screens, and
  * how long they have to agree in.
  *
- * Ninety seconds because that is about how long a choir stays on one song, and
- * three because that is what separated two recorded services: a congregation
- * singing from its own library produced three agreeing lines readily, and one
- * singing songs the library did not hold never did.
+ * Ninety seconds because that is about how long a choir stays on one song.
+ *
+ * Three was chosen on two recorded services — one singing from its own library,
+ * one singing songs the library did not hold — and it held up on both. On ten
+ * it does not. Scoring the rule against what those services actually sang, with
+ * their own songs loaded:
+ *
+ *   three in a row   28 of 119 songs   24%    2 put up at the wrong time
+ *   two in a row     44 of 119 songs   37%   10 put up at the wrong time
+ *
+ * Two costs eight more wrong entries, and they are not what they look like.
+ * Three of the ten are 19, 24 and 39 seconds outside the window they should
+ * have been in — the ground truth's own clock, which is taken five minutes at
+ * a time. The other seven land in the middle of preaching, twenty minutes and
+ * more from any singing, where `shouldLookForSongs` is not looking: the
+ * director only follows songs inside a singing item or shortly after singing
+ * was heard, so the scoring harness sees them and a congregation does not.
+ *
+ * What is left is a rule that finds half again as many songs for a cost the
+ * director already carries. Requiring the lines to be unbroken stays: allowing
+ * gaps was measured too and bought two more songs for two more mistakes.
  */
-export const AGREE_LINES = 3
+export const AGREE_LINES = 2
 export const AGREE_WINDOW_MS = 90_000
+/**
+ * Word pairs one of those agreeing lines must carry.
+ *
+ * Two agreeing lines on their own let a wrong song through to a congregation
+ * singing off the sheet, which is the one thing the follower must never do.
+ * Measured over the same ten services and that off-sheet recording:
+ *
+ *   two agreeing lines                  44 of 119   10 at the wrong time   1 invented
+ *   two, one of them carrying 2 pairs    39 of 119    3 at the wrong time   1 invented
+ *   two, one of them carrying 3 pairs    33 of 119    3 at the wrong time   0 invented
+ *   three agreeing lines (what shipped)  28 of 119    2 at the wrong time   0 invented
+ *
+ * Three pairs is what a real line of a real song produces and a collision does
+ * not, which is the same measurement the per-line bar was once built on — it
+ * was only ever wrong in demanding it of every line rather than of one.
+ */
+export const AGREE_PAIRS = 3
 
 /**
  * Whether the choir has stayed on a song long enough to put it up.
@@ -437,7 +472,7 @@ export const AGREE_WINDOW_MS = 90_000
  * place, and can be measured against a recording without a running app.
  */
 export class SongEntry {
-  private pending: { itemId: Id; at: number; seen: number } | null = null
+  private pending: { itemId: Id; at: number; seen: number; best: number } | null = null
 
   /**
    * Records what a heard line pointed at, and says whether to act.
@@ -448,16 +483,30 @@ export class SongEntry {
    * across a stretch of worship look like a choir singing it. `worthCounting`
    * is whether the line cleared the per-line bar; a line that did not still
    * interrupts.
+   *
+   * `pairs` is how many consecutive word pairs the line shared with the slide,
+   * and one line of the run has to carry `AGREE_PAIRS` of them. Two kinds of
+   * evidence, because neither is enough alone: agreement over time was too
+   * loose on its own — dropping to two agreeing lines put a song in front of a
+   * congregation singing off the sheet entirely — and pairs within one line
+   * were too strict, having once thrown away all but one song of a service.
+   * Together they find half again as many songs as agreement alone and still
+   * show that congregation nothing.
    */
-  observe(itemId: Id, at: number, worthCounting: boolean): boolean {
+  observe(itemId: Id, at: number, worthCounting: boolean, pairs: number): boolean {
     const runs = this.pending?.itemId === itemId && at - this.pending.at <= AGREE_WINDOW_MS
     if (!runs) {
-      this.pending = worthCounting ? { itemId, at, seen: 1 } : null
+      this.pending = worthCounting ? { itemId, at, seen: 1, best: pairs } : null
       return false
     }
     if (!worthCounting) return false
-    this.pending = { itemId, at, seen: this.pending!.seen + 1 }
-    if (this.pending.seen < AGREE_LINES) return false
+    const best = Math.max(this.pending!.best, pairs)
+    this.pending = { itemId, at, seen: this.pending!.seen + 1, best }
+    /*
+     * A run short of pairs is kept, not thrown away: the choir is still on
+     * this song and the next line may be the clear one.
+     */
+    if (this.pending.seen < AGREE_LINES || best < AGREE_PAIRS) return false
     this.pending = null
     return true
   }

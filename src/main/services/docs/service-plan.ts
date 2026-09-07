@@ -23,42 +23,10 @@ import { makeId } from '@shared/defaults'
  * for scripture, "Prayer Session" means catch the points being prayed. Without
  * it every segment would need an operator to say what it was.
  */
-export type SegmentKind =
-  | 'praise'
-  | 'prayer'
-  | 'word'
-  | 'thanksgiving'
-  | 'welcome'
-  | 'offering'
-  | 'specials'
-  | 'closing'
-  | 'other'
-
-/**
- * Which kind an item's name means, in the order the tests have to run.
- *
- * Order matters more than it looks. "Closing Prayers, Pastoral Blessing,
- * Benediction & Closing Songs" contains both "prayer" and "songs", and it is
- * the close of the service; "Worker's Prayer Meeting" contains "prayer" and is
- * not the prayer session the app should be following. The specific patterns
- * therefore come before the general ones.
- */
-const KINDS: Array<[RegExp, SegmentKind]> = [
-  [/\bclosing\b|\bbenediction\b|\bpastoral blessing\b|\bdismissal\b|\bgrace\b/i, 'closing'],
-  [/\bthanksgiving\b|\bofferings? (?:and|&) thanksgiving\b/i, 'thanksgiving'],
-  [/\bpraise\s*(?:&|and)?\s*worship\b|\bworship\b|\bpraise\b|\bopening songs?\b|\bcongregational\b/i, 'praise'],
-  [/\bsermon\b|\bthe word\b|\bmessage\b|\bpreaching\b|\bexhortation\b|\bbible study\b|\bministration of the word\b/i, 'word'],
-  [/\bprayer\b|\bintercession\b|\baltar call\b|\bsupplication\b/i, 'prayer'],
-  [/\bwelcom\w*\b|\bannouncement\b|\btestimon\w*\b|\bgreeting\b/i, 'welcome'],
-  [/\boffering\b|\btithe\b|\bcollection\b/i, 'offering'],
-  [/\bdedication\b|\bbirthday\b|\bmarriage\b|\bspecials?\b|\bchild naming\b/i, 'specials']
-]
-
-/** What part of the service an item's name describes. */
-export const segmentKind = (name: string): SegmentKind => {
-  for (const [pattern, kind] of KINDS) if (pattern.test(name)) return kind
-  return 'other'
-}
+export { segmentKind } from '@shared/types'
+export type { SegmentKind } from '@shared/types'
+import { segmentKind } from '@shared/types'
+import type { SegmentKind } from '@shared/types'
 
 /**
  * A run-sheet row, before it becomes a session.

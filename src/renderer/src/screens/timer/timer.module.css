@@ -659,3 +659,26 @@
   border-color: var(--border-hover);
   background: var(--hover);
 }
+
+/*
+ * What the app does during a session, beside its name.
+ *
+ * Quiet by default because on most rows it only confirms what the name already
+ * says; a singing item is picked out because that is the one the song follower
+ * runs through, and the one worth noticing when it is wrong.
+ */
+.kindTag {
+  font-size: 11px;
+  color: var(--fg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 0 5px;
+  line-height: 16px;
+  flex: none;
+  white-space: nowrap;
+}
+
+.kindTagSings {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}

@@ -13,6 +13,7 @@
  * one starts. Evidence decays, so a segment that went quiet ten minutes ago is
  * not still holding the service open.
  */
+import { segmentSings } from '@shared/types'
 import type { SegmentKind, Session } from '@shared/types'
 
 /** How long a piece of evidence keeps counting for. */
@@ -235,7 +236,7 @@ export class SegmentTracker {
      */
     if (this.index === -1) return null
     const here = this.kindAt(this.index)
-    if (here === 'praise' || here === 'thanksgiving') return here
+    if (segmentSings(here)) return here
     /*
      * The very next item, and no further.
      *
@@ -252,7 +253,7 @@ export class SegmentTracker {
      * and still stops the app doing anything else, but it votes for nothing.
      */
     const next = this.kindAt(this.index + 1)
-    return next === 'praise' || next === 'thanksgiving' ? next : null
+    return segmentSings(next) ? next : null
   }
 
   /**
@@ -435,18 +436,18 @@ export class SegmentTracker {
      *
      * Being wrongly *outside* a singing item is the expensive mistake: it is a
      * whole set with no lyrics on the screens. Being wrongly inside one is
-     * nearly free, because the song follower needs three consecutive word
-     * pairs before it shows anything and those never occurred outside a song
-     * actually being sung. Replayed against the recorded service, letting this
+     * nearly free, because the song follower needs two agreeing lines with a
+     * three-pair line among them before it shows anything, and that never
+     * occurred outside a song actually being sung. Replayed against the recorded service, letting this
      * run on a timed sheet cut the time a choir sang with a blank screen from
      * four minutes to one, and changed nothing else.
      *
      * Only the next item, never further: +2 is the Family Specials to
      * Thanksgiving jump that skipped a whole sermon.
      */
-    const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
+    const hereSings = segmentSings(this.kindAt(this.index))
     const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
-    const nextSings = this.kindAt(this.index + 1) === 'praise' || this.kindAt(this.index + 1) === 'thanksgiving'
+    const nextSings = segmentSings(this.kindAt(this.index + 1))
 
     if (singingNow && !hereSings && nextSings && now - this.singingSince >= SINGING_ENTERS_MS) {
       return this.moveTo(this.index + 1, now, 'cue')
@@ -585,7 +586,7 @@ export class SegmentTracker {
     if (singingNow) {
       const sung = nearest((index) => {
         const kind = this.kindAt(index)
-        return kind === 'praise' || kind === 'thanksgiving'
+        return segmentSings(kind)
       })
       if (sung >= 0) return this.moveTo(sung, now, 'start')
     }

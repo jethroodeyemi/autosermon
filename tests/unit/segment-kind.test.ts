@@ -1,0 +1,80 @@
+/**
+ * Reading a run sheet's own words.
+ *
+ * Every name here was written by a church on an order of service, taken from
+ * twelve recorded ones. The classifier used to disagree with what the segment
+ * actually turned out to be on 57 of the 145 distinct names, and the expensive
+ * misses were not exotic: "Choir Ministration" fell through to 'other', so the
+ * song follower never ran through the whole of it, and a dozen names beginning
+ * "Teaching on", "Seminar" or "Q&A" were not read as preaching.
+ *
+ * The kind an operator can set is what finally settles a name like "Work as
+ * Worship" — a sermon title with a singing word in it, which nothing reading
+ * names alone can place. This only has to supply a sensible first guess.
+ */
+import { describe, expect, it } from 'vitest'
+import { segmentKind } from '../../src/main/services/docs/service-plan'
+import { segmentSings, segmentSpeaks } from '../../src/shared/types'
+
+describe('what a session name means', () => {
+  it.each([
+    ['Choir Ministration', 'praise'],
+    ['Congregational Singing', 'praise'],
+    ['Opening Worship', 'praise'],
+    ['Hymn', 'praise'],
+    ['Songs of Praise', 'praise'],
+    ['Ministration', 'praise'],
+    ['Ministration of the Word', 'word'],
+    ['Teaching on Forgiveness', 'word'],
+    ['Parenting Seminar (Part 1)', 'word'],
+    ['Q&A Session', 'word'],
+    ['Panel Discussion on Forgiveness', 'word'],
+    ['The WORD', 'word'],
+    ['Communion', 'communion'],
+    ["Lord's Supper", 'communion'],
+    ['Bible Reading', 'reading'],
+    ['Scripture Reading', 'reading'],
+    ['Testimonies', 'testimony'],
+    ['Announcements', 'welcome'],
+    ['Offering & Announcements', 'welcome'],
+    ['Prophetic Declarations', 'prayer'],
+    ['Altar Call', 'prayer'],
+    ['Praise & Worship', 'praise'],
+    ['Thanksgiving', 'thanksgiving'],
+    ['Send-off for a Member', 'specials'],
+    ['Baby Dedication', 'specials'],
+    ['Benediction', 'closing']
+  ])('%s is %s', (name, want) => {
+    expect(segmentKind(name)).toBe(want)
+  })
+
+  /*
+   * A prayer that mentions singing is a prayer.
+   *
+   * Thanksgiving and "congregational" are both singing words, and a singing
+   * kind is one the follower hunts songs through — so reading these as singing
+   * would put slides up in front of a praying congregation.
+   */
+  it.each([
+    'Prayer of Thanksgiving',
+    'Thanksgiving Prayer',
+    'Opening Prayer & Thanksgiving',
+    'Congregational Prayer',
+    'Offering Prayer'
+  ])('%s is not a singing item', (name) => {
+    expect(segmentSings(segmentKind(name))).toBe(false)
+  })
+
+  it('still closes on a closing prayer', () => {
+    expect(segmentKind('Closing Prayer')).toBe('closing')
+  })
+
+  it('listens for scripture wherever somebody is speaking', () => {
+    for (const name of ['Teaching on Conflict', 'Communion', 'Bible Reading', 'Testimony', 'Altar Call']) {
+      expect(segmentSpeaks(segmentKind(name)), name).toBe(true)
+    }
+    for (const name of ['Offering', 'Announcements', 'Praise & Worship', 'Baby Dedication']) {
+      expect(segmentSpeaks(segmentKind(name)), name).toBe(false)
+    }
+  })
+})

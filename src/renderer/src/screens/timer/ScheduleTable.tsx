@@ -7,6 +7,7 @@
  */
 import React, { useState } from 'react'
 import type { Id, Session } from '@shared/types'
+import { SEGMENT_KIND_NAMES, segmentKind, segmentSings } from '@shared/types'
 import { cx, useMenu } from '@/components/ui'
 import { minutes, pad, timeRange } from '@/lib/format'
 import css from './timer.module.css'
@@ -138,6 +139,18 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
 
             <span role="cell" className={css.nameCell}>
               <span className={css.name}>{s.name}</span>
+              {/*
+                * What the app will do here, shown because it decides whether a
+                * whole session is followed for songs — and because the guess it
+                * makes from the name is sometimes wrong in a way only the
+                * operator can see.
+                */}
+              <span
+                className={cx(css.kindTag, segmentSings(s.kind) && css.kindTagSings)}
+                title="What the app does during this session — change it on the session"
+              >
+                {SEGMENT_KIND_NAMES[s.kind ?? segmentKind(s.name)]}
+              </span>
               {s.triggerItemId && (
                 <span
                   className={cx(css.trigger, !armed && css.triggerSpent)}

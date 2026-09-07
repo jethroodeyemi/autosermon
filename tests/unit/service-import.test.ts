@@ -80,7 +80,10 @@ describe('reading a run sheet', () => {
       'prayer',
       'praise',
       'prayer',
-      'welcome',
+      // Testimonies are their own part now: somebody is speaking, and what
+      // they quote is worth listening for. They used to be filed with the
+      // welcome, which is only timed.
+      'testimony',
       'specials',
       'word',
       'thanksgiving',
@@ -96,7 +99,16 @@ describe('reading a run sheet', () => {
     expect(segmentKind('Sermon')).toBe('word')
     expect(segmentKind('Thanksgiving Celebration')).toBe('thanksgiving')
     expect(segmentKind('Offering and Tithes')).toBe('offering')
-    expect(segmentKind('Choir Ministration')).toBe('other')
+    /*
+     * A choir ministration is singing, whatever the sheet calls it.
+     *
+     * This read as 'other' until real run sheets were counted: across twelve
+     * recorded services the follower never once looked for a song through a
+     * segment named this way, because 'other' is not a singing kind. Ministering
+     * the WORD is preaching and is still read as such.
+     */
+    expect(segmentKind('Choir Ministration')).toBe('praise')
+    expect(segmentKind('Ministration of the Word')).toBe('word')
   })
 
   it('turns a plan into sessions the timer can run', () => {

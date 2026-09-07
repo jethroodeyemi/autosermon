@@ -8,6 +8,7 @@
 import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
+import { segmentSings, segmentSpeaks } from '@shared/types'
 import type {
   AiNote,
   AiProviderInfo,
@@ -613,9 +614,22 @@ export const useStore = create<Store>()(
            * the follower has not found the song then a blank screen is the
            * honest answer rather than a paraphrase of a chorus.
            */
-          const singing = get().director?.enabled === true &&
-            (get().director?.segmentKind === 'praise' || get().director?.segmentKind === 'thanksgiving')
-          if (get().autoLive && !singing && autoLives(get().settings, e.note.type)) {
+          /*
+           * And only where somebody is speaking.
+           *
+           * "Not singing" let every note through the announcements, the
+           * offering and the closing — one recorded service put eighty-three
+           * notes on the screens and read two passages. What the summariser is
+           * given during those is a rota and a car park request. The part's
+           * own kind is the answer, and it is a field the operator can set on
+           * any item the app guessed wrong about.
+           *
+           * With no order of service running there is nothing to ask, so what
+           * is found is still offered.
+           */
+          const running = get().director?.enabled === true
+          const speaking = !running || segmentSpeaks(get().director?.segmentKind)
+          if (get().autoLive && speaking && autoLives(get().settings, e.note.type)) {
             void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
               holdMs: autoHoldMs(get().settings),
               rank: 'note'

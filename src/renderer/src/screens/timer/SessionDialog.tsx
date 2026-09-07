@@ -6,7 +6,8 @@
  * starts, which is how the design wires the schedule to the program output.
  */
 import React, { useEffect, useMemo, useState } from 'react'
-import type { Session, ServiceItem, Slide } from '@shared/types'
+import type { Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
+import { SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { Button, Input, Modal, Select, Textarea } from '@/components/ui'
 import { minutes, timeRange } from '@/lib/format'
@@ -24,6 +25,16 @@ export interface SessionDialogProps {
 
 interface Draft {
   name: string
+  /**
+   * What part of the service this is.
+   *
+   * Empty means "read it from the name", which is what the app has always done
+   * and is right nearly always. It is a field because a name can defeat any
+   * reading of it: a sermon called "Work as Worship" is not a singing item, and
+   * a singing item called "Choir Ministration" was followed for songs by
+   * nothing until an operator could say so.
+   */
+  kind: SegmentKind | ''
   start: string
   durationMin: string
   minister: string
@@ -34,6 +45,7 @@ interface Draft {
 
 const emptyDraft = (): Draft => ({
   name: '',
+  kind: '',
   start: '',
   durationMin: '5',
   minister: '',
@@ -46,6 +58,7 @@ const toDraft = (s: Session | null): Draft =>
   s
     ? {
         name: s.name,
+        kind: s.kind ?? '',
         start: s.start ?? '',
         durationMin: String(Math.max(1, Math.round(s.duration / 60))),
         minister: s.minister ?? '',
@@ -95,6 +108,14 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({ open, session, ite
     const next: Session = {
       id: session?.id ?? makeId(),
       name: draft.name.trim(),
+      /*
+       * Always written, never dropped.
+       *
+       * The dialog used to carry no kind at all, so editing a session to move
+       * its start time silently threw away what part of the service it was and
+       * the app stopped following songs through it.
+       */
+      kind: draft.kind || segmentKind(draft.name.trim()),
       start: draft.start.trim() ? draft.start.trim() : undefined,
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
@@ -148,6 +169,29 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({ open, session, ite
             onChange={(e) => patch({ name: e.target.value })}
           />
           {nameError && <span className={css.formError}>{nameError}</span>}
+        </label>
+
+        <label className={css.formField}>
+          <span className={css.formLabel}>What this is</span>
+          <Select
+            size="md"
+            title="What the app should be doing during this session"
+            value={draft.kind}
+            onChange={(e) => patch({ kind: e.target.value as SegmentKind | '' })}
+          >
+            <option value="">
+              {`From the name — ${SEGMENT_KIND_NAMES[segmentKind(draft.name.trim() || 'x')]}`}
+            </option>
+            {SEGMENT_KINDS.map((k) => (
+              <option key={k} value={k}>
+                {SEGMENT_KIND_NAMES[k]}
+              </option>
+            ))}
+          </Select>
+          <span className={css.formHint}>
+            Songs are followed through a singing item; scripture and notes are watched for where somebody is
+            speaking.
+          </span>
         </label>
 
         <div className={css.formRow}>

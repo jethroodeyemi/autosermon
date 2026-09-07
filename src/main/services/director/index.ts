@@ -31,6 +31,7 @@ import type {
 import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
+import { segmentSings } from '@shared/types'
 import { SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import { SongEntry, SongIndex, shouldFollow, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
@@ -456,7 +457,7 @@ const onLine = (line: TranscriptLine): void => {
        */
       if (sameSong) {
         if (!good) break
-      } else if (!songEntry.observe(match.itemId, at, good)) break
+      } else if (!songEntry.observe(match.itemId, at, good, match.pairs)) break
 
       if (sameSong && match.slideIndex === position?.slideIndex) {
         lastSongAt = at
@@ -566,11 +567,12 @@ const shouldLookForSongs = (at: number): boolean => {
    * An item the order of service calls Praise or Thanksgiving is the church's
    * own statement that this is singing, and it does not stop being true
    * because the gate mis-hears a loud band. Looking is cheap; what protects
-   * the screens is the bar for acting, which needs three consecutive word
-   * pairs and never once cleared them outside a song actually being sung.
+   * the screens is the bar for acting, which needs two agreeing lines and a
+   * three-pair line among them, and never once cleared that outside a song
+   * actually being sung.
    */
   const kind = tracker.state.kind
-  const singingItem = kind === 'praise' || kind === 'thanksgiving' || tracker.state.index === -1
+  const singingItem = segmentSings(kind) || tracker.state.index === -1
   if (soundSeen) return singingItem || at - singingAt < SINGING_MEMORY_MS
   return singingItem
 }
