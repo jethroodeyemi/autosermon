@@ -206,8 +206,8 @@ const TemplatesModal: React.FC<{
     open={open}
     onClose={onClose}
     width={560}
-    title="Schedule templates"
-    sub="Saved running orders you can drop into the timer."
+    title="Schedules"
+    sub="Every order of service you have saved. Load one, or delete one you no longer need."
     footer={
       <>
         <Button onClick={onSaveCurrent} title="Save the current schedule as a new template">
@@ -221,7 +221,7 @@ const TemplatesModal: React.FC<{
   >
     {schedules.length === 0 ? (
       <Empty dashed>
-        <span>No templates saved yet.</span>
+        <span>No schedules saved yet.</span>
         <span>Build a running order below, then use “Save template” to keep it for next week.</span>
       </Empty>
     ) : (
@@ -308,7 +308,15 @@ export const TimerScreen: React.FC = () => {
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [templateNameOpen, setTemplateNameOpen] = useState(false)
-  const [pendingTemplateDelete, setPendingTemplateDelete] = useState<Schedule | null>(null)
+  /*
+   * A schedule the operator has asked to delete, and which list they asked
+   * from. The record is the same either way — a template *is* a schedule —
+   * but "template" and "schedule" are different words to the person reading
+   * the dialog, and the wrong one reads like it will delete something else.
+   */
+  const [pendingDeleteSchedule, setPendingDeleteSchedule] = useState<
+    { schedule: Schedule; as: 'template' | 'schedule' } | null
+  >(null)
   /** Set while an import is in flight, so the menu can show it is working. */
   const [importing, setImporting] = useState(false)
   /** Peers found by a network scan, awaiting the operator's choice. */
@@ -644,13 +652,31 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  const deleteTemplate = async (sch: Schedule): Promise<void> => {
+  /**
+   * Removes a schedule from the library.
+   *
+   * The same operation whether the operator found it under Templates or under
+   * Load schedule: a template is a schedule that has not been loaded. Deleting
+   * the one that *is* loaded also empties the Timer, because leaving the
+   * screen showing an order of service that no longer exists is how an
+   * operator ends up running a service the app cannot save anything back to.
+   */
+  const deleteSchedule = async (sch: Schedule): Promise<void> => {
     try {
       await api['library:deleteSchedule'](sch.id)
+      if (schedule?.id === sch.id) {
+        await api['timer:setSchedule']({
+          id: makeId(),
+          name: 'Service schedule',
+          sessions: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        })
+      }
       await refreshLibrary()
       push('success', `Deleted “${sch.name}”.`)
     } catch (err) {
-      push('error', `Could not delete that template. ${errText(err)}`)
+      push('error', `Could not delete that schedule. ${errText(err)}`)
     }
   }
 
@@ -775,11 +801,24 @@ export const TimerScreen: React.FC = () => {
                     }))
                   }
                 ]
+              : []),
+            /*
+             * Deleting is not on the row that loads.
+             *
+             * These rows are chosen in a hurry on a Sunday morning and a
+             * delete beside a load is a delete that eventually happens by
+             * accident. It goes to the dialog that already lists every saved
+             * order of service with a Load and a Delete beside each — which
+             * an operator with two identically named schedules never found,
+             * because it was called Templates.
+             */
+            ...(schedules.length
+              ? [{ sep: true }, { label: 'Manage schedules…', onSelect: () => setTemplatesOpen(true) }]
               : [])
           ]
         },
         { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
-        { label: 'Templates…', onSelect: () => setTemplatesOpen(true) },
+        { label: 'Schedules…', onSelect: () => setTemplatesOpen(true) },
         { label: 'Remote access link', onSelect: () => void copyRemoteLink() },
         { sep: true },
         { label: compact ? 'Exit compact mode' : 'Compact mode', onSelect: () => setCompact((c) => !c) }
@@ -831,7 +870,7 @@ export const TimerScreen: React.FC = () => {
         activeId={schedule?.id ?? null}
         onClose={() => setTemplatesOpen(false)}
         onLoad={(s) => void loadSchedule(s)}
-        onDelete={(s) => setPendingTemplateDelete(s)}
+        onDelete={(s) => setPendingDeleteSchedule({ schedule: s, as: 'template' })}
         onSaveCurrent={() => setTemplateNameOpen(true)}
       />
       <PromptDialog
@@ -856,14 +895,18 @@ export const TimerScreen: React.FC = () => {
         }}
       />
       <ConfirmDialog
-        open={pendingTemplateDelete !== null}
-        title="Delete template"
+        open={pendingDeleteSchedule !== null}
+        title={pendingDeleteSchedule?.as === 'schedule' ? 'Delete schedule' : 'Delete template'}
         danger
         confirmLabel="Delete"
-        message={`“${pendingTemplateDelete?.name ?? ''}” will be deleted from the library.`}
-        onClose={() => setPendingTemplateDelete(null)}
+        message={
+          pendingDeleteSchedule?.schedule.id === schedule?.id
+            ? `“${pendingDeleteSchedule?.schedule.name ?? ''}” is the order of service that is loaded. Deleting it clears the Timer as well.`
+            : `“${pendingDeleteSchedule?.schedule.name ?? ''}” will be deleted from the library. The songs it uses stay where they are.`
+        }
+        onClose={() => setPendingDeleteSchedule(null)}
         onConfirm={() => {
-          if (pendingTemplateDelete) void deleteTemplate(pendingTemplateDelete)
+          if (pendingDeleteSchedule) void deleteSchedule(pendingDeleteSchedule.schedule)
         }}
       />
       {menu}
@@ -915,10 +958,10 @@ export const TimerScreen: React.FC = () => {
         <button
           type="button"
           className={css.hBtn}
-          title="Browse saved templates"
+          title="Every order of service you have saved: load one, or delete one"
           onClick={() => setTemplatesOpen(true)}
         >
-          Templates
+          Schedules
         </button>
         <button
           type="button"
