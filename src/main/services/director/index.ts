@@ -31,7 +31,7 @@ import type {
 import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
-import { SegmentTracker, cueKinds } from './segments'
+import { SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import { SongIndex, shouldFollow, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 
@@ -308,16 +308,22 @@ const goneFrom = (start: string | undefined): number => {
   return gone > 0 ? gone : 0
 }
 
-const enterSegment = (index: number, elapsedSeconds = 0): void => {
+const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['reason']): void => {
   const session = sessions[index]
   if (!session) return
-  trace('enter', { index, name: session.name, kind: session.kind, weights: tracker.weights(now()) })
+  trace('enter', { index, name: session.name, kind: session.kind, reason, weights: tracker.weights(now()) })
   /*
    * Before the timer, because starting a session fires the item's slide
    * trigger, and a verse still held from the sermon would otherwise outrank
    * the choir's first slide and keep it off the screens.
+   *
+   * Except when it was only the clock that moved. Giving up the claim lets
+   * the next AI note overwrite a verse the preacher may still be expounding,
+   * and a clock move is the one the app is least sure of — the printed times
+   * were the thing that did not match the morning at all on a measured
+   * service. Something actually heard, or the operator, still releases it.
    */
-  ctx().services.program?.releaseHold()
+  if (reason !== 'clock') ctx().services.program?.releaseHold()
   ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
   position = null
@@ -419,7 +425,7 @@ const onLine = (line: TranscriptLine): void => {
   }
 
   const move = tracker.advance(at, new Date())
-  if (move) enterSegment(move.to)
+  if (move) enterSegment(move.to, 0, move.reason)
 
   switch (tracker.state.kind) {
     case 'praise':
@@ -560,7 +566,7 @@ const start = async (): Promise<void> => {
    * run away from the sheet.
    */
   const move = tracker.advance(now(), new Date())
-  if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start))
+  if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start), move.reason)
 
   /*
    * A clock the service is run by has to be read even when nobody is talking.
@@ -573,7 +579,7 @@ const start = async (): Promise<void> => {
   ticker = setInterval(() => {
     if (!enabled) return
     const tick = tracker.advance(now(), new Date())
-    if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start))
+    if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start), tick.reason)
   }, TICK_MS)
   publish()
 }
@@ -616,8 +622,10 @@ const mod: ServiceModule = {
 
     /** Lets the operator take over: jump to a segment by hand. */
     context.handle('director:goToSegment', async (index: number) => {
-      const move = tracker.moveTo(index, now(), 'cue')
-      if (move) enterSegment(move.to)
+      // The operator correcting the app is its own reason: it is the strongest
+      // evidence there is, and a trace that says 'cue' for it cannot be read.
+      const move = tracker.moveTo(index, now(), 'operator')
+      if (move) enterSegment(move.to, 0, 'operator')
       return state()
     })
 

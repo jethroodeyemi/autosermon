@@ -167,7 +167,7 @@ export interface SegmentState {
 export interface SegmentMove {
   from: number
   to: number
-  reason: 'cue' | 'clock' | 'start' | 'end'
+  reason: 'cue' | 'clock' | 'start' | 'end' | 'operator'
 }
 
 const minutesOfDay = (clock: string): number => {
@@ -237,21 +237,22 @@ export class SegmentTracker {
     const here = this.kindAt(this.index)
     if (here === 'praise' || here === 'thanksgiving') return here
     /*
-     * Only a singing item the service could plausibly be reaching.
+     * The very next item, and no further.
      *
      * A song during the announcements is singing, and the next singing item on
      * the sheet may be the thanksgiving three items and forty minutes away —
      * so taking it as evidence for that let a welcome song at fifteen minutes
-     * argue the service had reached its thanksgiving celebration. Singing says
-     * what kind of thing is happening; it cannot say the service has jumped
-     * half an hour ahead. Beyond reach it is still singing, and still stops
-     * the app doing anything else, but it votes for nothing.
+     * argue the service had reached its thanksgiving celebration.
+     *
+     * This looked two items ahead, which on this church's sheet buys exactly
+     * one thing: Family Specials to Thanksgiving, skipping the sermon. That is
+     * the jump that actually happened on a Sunday, and it is the only thing
+     * +2 reaches. The two legitimate lookaheads — prayer into praise, sermon
+     * into thanksgiving — are both +1. Beyond one item it is still singing,
+     * and still stops the app doing anything else, but it votes for nothing.
      */
-    for (let i = this.index + 1; i <= this.index + 2 && i < this.sessions.length; i += 1) {
-      const kind = this.kindAt(i)
-      if (kind === 'praise' || kind === 'thanksgiving') return kind
-    }
-    return null
+    const next = this.kindAt(this.index + 1)
+    return next === 'praise' || next === 'thanksgiving' ? next : null
   }
 
   /**
@@ -424,45 +425,51 @@ export class SegmentTracker {
      * what is *shown* — which song, which verse, which point — and never which
      * part of the service is running.
      */
+    /*
+     * Sustained singing enters the very next item, ahead of the clock.
+     *
+     * The one thing the room is allowed to say on a timed sheet, and the only
+     * one worth hearing: whether it is singing is measured off the waveform
+     * rather than inferred from words, and it points at the one thing a
+     * segment change visibly does — whether the choir is being followed.
+     *
+     * Being wrongly *outside* a singing item is the expensive mistake: it is a
+     * whole set with no lyrics on the screens. Being wrongly inside one is
+     * nearly free, because the song follower needs three consecutive word
+     * pairs before it shows anything and those never occurred outside a song
+     * actually being sung. Replayed against the recorded service, letting this
+     * run on a timed sheet cut the time a choir sang with a blank screen from
+     * four minutes to one, and changed nothing else.
+     *
+     * Only the next item, never further: +2 is the Family Specials to
+     * Thanksgiving jump that skipped a whole sermon.
+     */
+    const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
+    const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
+    const nextSings = this.kindAt(this.index + 1) === 'praise' || this.kindAt(this.index + 1) === 'thanksgiving'
+
+    if (singingNow && !hereSings && nextSings && now - this.singingSince >= SINGING_ENTERS_MS) {
+      return this.moveTo(this.index + 1, now, 'cue')
+    }
+
+    /*
+     * Otherwise, when the sheet has times, the times decide.
+     *
+     * Going by ear was wrong in both directions on one morning: at five to
+     * eleven the app was still in the announcements the sheet had ended three
+     * minutes earlier, and twenty minutes later a choir ministration during
+     * the family specials moved it into the Thanksgiving Celebration, half an
+     * hour early. A service is a plan, and what a room sounds like at any
+     * moment cannot reconstruct which item of a plan it is in: singing happens
+     * in four of the eight items and prayer in three. So everything except the
+     * singing rule above is left to the printed times.
+     */
     if (this.timed(wallClock)) {
       const due = this.dueIndex(wallClock)
       return due > this.index ? this.moveTo(due, now, 'clock') : null
     }
 
     if (next === -1) return null
-
-    /*
-     * Singing, sustained, moves the service by itself.
-     *
-     * Checked before the general rules because it is better evidence than any
-     * of them: measured off the waveform rather than inferred from words, and
-     * pointing at the one thing a segment change visibly does. A service is
-     * either singing or it is not, and when it is, the item it is in is the
-     * singing one.
-     */
-    const hereSings = this.kindAt(this.index) === 'praise' || this.kindAt(this.index) === 'thanksgiving'
-    const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
-
-    if (singingNow && !hereSings && now - this.singingSince >= SINGING_ENTERS_MS) {
-      /*
-       * Into the singing item the service has reached, not the next one there
-       * is.
-       *
-       * A choir ministration during the family specials is singing, and taking
-       * it as the thanksgiving skipped the entire sermon — thirty-four minutes
-       * into a service, with three items and forty minutes of the plan
-       * unaccounted for. Singing says which *kind* of thing is happening; it
-       * cannot say the service has jumped half an hour ahead. So it may only
-       * step into the singing item that comes next, and only once the service
-       * has reached the item before it.
-       */
-      for (let i = this.index + 1; i < this.sessions.length; i += 1) {
-        const kind = this.kindAt(i)
-        if (kind !== 'praise' && kind !== 'thanksgiving') continue
-        if (i <= this.index + 2) return this.moveTo(i, now, 'cue')
-        break
-      }
-    }
 
     /*
      * And out of it when the singing stops.

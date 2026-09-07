@@ -213,6 +213,29 @@ describe('SegmentTracker', () => {
     expect(tracker.state.kind, 'the clock raced through the service').toBe('praise')
   })
 
+  it('follows the choir into the thanksgiving before the sheet says so', () => {
+    /*
+     * The one thing the room is allowed to say on a timed sheet.
+     *
+     * A choir that starts early used to sing a whole set with nothing on the
+     * screens, because the clock alone decided and the clock said the sermon
+     * was still running. Replayed against a recorded service, letting
+     * sustained singing enter the very next item cut that from four minutes to
+     * one. It may only ever step one item: The WORD is item five and the
+     * Thanksgiving Celebration is item six.
+     */
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(5, now, 'clock') // The WORD, printed 08:50 to 09:20
+
+    for (let i = 0; i < 6; i += 1) tracker.observeSinging((now += 20_000))
+    // 09:05 — a quarter of an hour before the sheet hands over.
+    const move = tracker.advance(now, at('09:05'))
+
+    expect(move?.to, 'a choir singing through the sermon was ignored').toBe(6)
+    expect(tracker.state.kind).toBe('thanksgiving')
+  })
+
   it('stays in the family specials while a choir ministers in them', () => {
     /*
      * Exactly what went wrong on a Sunday. During Our Family Specials the
