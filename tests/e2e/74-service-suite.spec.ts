@@ -230,9 +230,25 @@ test('the app runs this whole service', async () => {
   const began = new Date()
   const startedAt = began.getHours() * 60 + began.getMinutes()
   const clockFor = (at: number): string => {
-    // Measured from where the replay actually starts, so a slice of a service
-    // does not put the director back at the top of the sheet.
-    const minutes = (startedAt + Math.round((at - FROM) / SPEED / 60) + 1440) % 1440
+    /*
+     * The printed time, undivided.
+     *
+     * The director reads its sheet on the service's own clock, which runs at
+     * the speed the audio arrives — so a replay at three times has a service
+     * clock running at three times, and the sheet it is handed is the one the
+     * church would load rather than one with every time divided by the replay
+     * speed. Measured from where the replay actually starts, so a slice of a
+     * service does not put the director back at the top of the sheet.
+     */
+    /*
+     * The sheet's own times are already measured from where the stream starts
+     * — its first streamed row is zero — and the audio starts there too. This
+     * used to subtract `FROM` as well, because the times came from the
+     * recording rather than from the sheet, and subtracting it twice put the
+     * director twenty minutes into a service that had not begun: it opened in
+     * the prayer session while the choir was still singing.
+     */
+    const minutes = (startedAt + Math.round(at / 60) + 1440) % 1440
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
   }
@@ -250,7 +266,7 @@ test('the app runs this whole service', async () => {
      * reads this — it runs off the printed start times — so what belongs here
      * is what the church wrote down.
      */
-    duration: Math.max(60, Math.round((p.minutes * 60) / SPEED)),
+    duration: Math.max(60, p.minutes * 60),
     kind: p.kind as Session['kind'],
     /*
      * A singing item names its list, and nothing else.

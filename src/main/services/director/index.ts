@@ -156,6 +156,22 @@ let serviceKnown = false
 
 const now = (): number => (serviceKnown ? serviceMs : Date.now() - startedWallAt)
 
+/**
+ * The time of day the service has reached, by its own clock.
+ *
+ * The printed sheet is read against this rather than against the wall, and the
+ * two are the same thing on a Sunday: audio arrives in real time, so a service
+ * that began at 08:20 and has run forty minutes is at 09:00 both ways.
+ *
+ * They stop being the same whenever the audio does not arrive in real time — a
+ * recording replayed faster than life, a stalled capture catching up, a stream
+ * buffering. The sheet belongs to the service, so it is read on the service's
+ * clock; reading it on the wall meant a replay had to be handed a doctored
+ * sheet with every printed time divided by the replay speed, which is not the
+ * sheet the church would load.
+ */
+const serviceClock = (): Date => new Date(startedWallAt + now())
+
 /** Moves the service clock forward; it never runs backwards. */
 const markServiceTime = (seconds: number | undefined): void => {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return
@@ -347,7 +363,7 @@ const goneFrom = (start: string | undefined): number => {
   if (!start) return 0
   const [h, m] = start.split(':').map(Number)
   if (!Number.isFinite(h) || !Number.isFinite(m)) return 0
-  const clock = new Date()
+  const clock = serviceClock()
   const gone = (clock.getHours() * 60 + clock.getMinutes() - (h * 60 + m)) * 60 + clock.getSeconds()
   return gone > 0 ? gone : 0
 }
@@ -485,7 +501,7 @@ const onLine = (line: TranscriptLine): void => {
     else tracker.observeSinging(at)
   }
 
-  const move = tracker.advance(at, new Date())
+  const move = tracker.advance(at, serviceClock())
   if (move) enterSegment(move.to, 0, move.reason)
 
   switch (tracker.state.kind) {
@@ -666,7 +682,7 @@ const start = async (): Promise<void> => {
    * does, and the first thing actually heard corrects it if the morning has
    * run away from the sheet.
    */
-  const move = tracker.advance(now(), new Date())
+  const move = tracker.advance(now(), serviceClock())
   if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start), move.reason)
 
   /*
@@ -679,7 +695,7 @@ const start = async (): Promise<void> => {
    */
   ticker = setInterval(() => {
     if (!enabled) return
-    const tick = tracker.advance(now(), new Date())
+    const tick = tracker.advance(now(), serviceClock())
     if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start), tick.reason)
   }, TICK_MS)
   publish()
