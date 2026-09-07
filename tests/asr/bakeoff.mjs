@@ -21,7 +21,8 @@ const only = (args.find((a) => a.startsWith('--only=')) ?? '').replace('--only='
 const pickSlices = (args.find((a) => a.startsWith('--slices=')) ?? '').replace('--slices=', '').split(',').filter(Boolean)
 
 const MODELS = join(process.env.APPDATA ?? '', 'autosermon', 'models')
-const SERVER = join(MODELS, 'bin', 'whisper-server.exe')
+/** ENGINE names the engine folder, so an accelerated build can be scored too. */
+const SERVER = join(MODELS, process.env.ENGINE ?? 'bin', 'whisper-server.exe')
 const WORK = '.cache/bakeoff2'
 mkdirSync(WORK, { recursive: true })
 
@@ -119,6 +120,8 @@ const PROMPT =
  * full thirty-second encoder or 'fit' to size it to the buffer.
  */
 const CONFIGS = [
+  { name: 'turbo-20s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 20, ctx: 0, beam: 5 },
+  { name: 'turbo-30s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 30, ctx: 0, beam: 5 },
   { name: 'smallML-20s', model: 'ggml-small.bin', buffer: 20, ctx: 0, beam: 5 },
   { name: 'smallML-30s', model: 'ggml-small.bin', buffer: 30, ctx: 0, beam: 5 },
   { name: 'baseML-20s', model: 'ggml-base.bin', buffer: 20, ctx: 0, beam: 5 },

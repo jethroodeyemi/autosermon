@@ -408,7 +408,20 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           Speech engine
           {engine?.path ? (
-            engine.resident ? (
+            /*
+             * What it is actually running on, asked of the engine rather than
+             * inferred from the hardware: a machine with a perfectly good
+             * graphics chip may still be transcribing on its cores, because a
+             * backend that fails to load says nothing at all.
+             */
+            engine.backend !== 'cpu' ? (
+              <Badge
+                color="var(--accent)"
+                title={`Running on the graphics chip through ${engine.backend === 'cuda' ? 'CUDA' : engine.backend === 'vulkan' ? 'Vulkan' : 'Metal'} — the largest model is usable here`}
+              >
+                Ready · graphics card
+              </Badge>
+            ) : engine.resident ? (
               <Badge title="The engine stays loaded, so a window costs about a quarter as much">
                 Ready · fast
               </Badge>

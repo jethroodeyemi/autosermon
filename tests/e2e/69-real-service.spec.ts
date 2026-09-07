@@ -137,9 +137,16 @@ test('plays a whole recorded service into the app and writes down what it did', 
     process.platform === 'win32'
       ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
       : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
-  const binary = [join(root, 'bin', 'whisper-cli.exe'), join(root, 'whisper-cli')].find((p) => existsSync(p))
-  const model = readdirSync(root).find((f) => f === 'ggml-small.en.bin')
-  test.skip(!binary || !model, 'no whisper engine and small.en on this machine')
+  // ENGINE names the engine folder, so an accelerated build can be replayed too.
+  const engineDir = join(root, process.env.ENGINE ?? 'bin')
+  const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
+  /*
+   * Whichever model this run is about, copied into the throwaway profile.
+   * ASR_MODEL matches part of the app's id — "small" or "turbo".
+   */
+  const wanted = process.env.ASR_MODEL ?? 'small'
+  const model = readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(wanted))
+  test.skip(!binary || !model, `no whisper engine and ${wanted} model on this machine`)
 
   const profileModels = join(h.userData, 'models')
   mkdirSync(profileModels, { recursive: true })
@@ -147,7 +154,7 @@ test('plays a whole recorded service into the app and writes down what it did', 
   const binDir = join(profileModels, 'bin')
   if (existsSync(join(root, 'bin'))) {
     mkdirSync(binDir, { recursive: true })
-    for (const f of readdirSync(join(root, 'bin'))) copyFileSync(join(root, 'bin', f), join(binDir, f))
+    for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(binDir, f))
   }
 
   await invoke(h.page, 'settings:patch', {
@@ -161,8 +168,8 @@ test('plays a whole recorded service into the app and writes down what it did', 
     }
   })
   const offered = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
-  const usable = offered.find((m) => m.installed && m.id.includes('small'))
-  expect(usable, 'small.en is not offered').toBeTruthy()
+  const usable = offered.find((m) => m.installed && m.id.includes(process.env.ASR_MODEL ?? 'small'))
+  expect(usable, `the ${wanted} model is not offered`).toBeTruthy()
   await invoke(h.page, 'settings:patch', { transcription: { localModel: usable!.id } })
 
   /* ------------------------------------------- the service, as it was */

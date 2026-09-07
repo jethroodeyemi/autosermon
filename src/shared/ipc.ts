@@ -143,6 +143,8 @@ export interface StockResult {
 
 /** Where Local mode's speech engine is, and where it came from. */
 export interface LocalEngineInfo {
+  /** What the engine is actually running on, from its own greeting. */
+  backend: 'cuda' | 'vulkan' | 'metal' | 'cpu'
   path: string | null
   /**
    * Where it came from. `installed` means AutoSermon downloaded it; `bundled`

@@ -13,6 +13,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { examineWindow, looksInvented } from './voice-gate'
 import { LocalServer, serverBesideCli, type Hypothesis } from './local-server'
+import { provenBackend } from './gpu'
 import { log } from '../../log'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
@@ -1013,7 +1014,19 @@ export const resolveModelId = (id: string): string =>
  * right answer on a machine with a usable graphics chip, which is why it is
  * offered.
  */
-export const recommendedLocalModel = (measured?: Record<string, ModelSpeed>): string => {
+export const recommendedLocalModel = (
+  measured?: Record<string, ModelSpeed>,
+  /**
+   * Whether the engine is running on a graphics chip.
+   *
+   * It changes the answer outright rather than by a margin. Measured on the
+   * church's own laptop, Large v3 Turbo takes 12.2 seconds to transcribe
+   * twenty on the processor and 3.0 on the same machine's integrated graphics
+   * — from far too slow to comfortably real time. So an accelerated engine
+   * gets the most accurate model straight away, before anything is timed.
+   */
+  accelerated = false
+): string => {
   /*
    * A measurement beats a guess.
    *
@@ -1026,6 +1039,7 @@ export const recommendedLocalModel = (measured?: Record<string, ModelSpeed>): st
   const ladder = [...LOCAL_MODELS].reverse()
   const fastEnough = ladder.find((m) => (measured?.[m.id]?.ratio ?? 0) >= 1.5)
   if (fastEnough) return fastEnough.id
+  if (accelerated) return ladder[0].id
 
   const gb = os.totalmem() / 1024 ** 3
   const cores = os.cpus().length
@@ -1055,8 +1069,13 @@ export const listLocalModels = async (
 ): Promise<
   Array<{ id: string; name: string; tag: string; size: number; installed: boolean; recommended: boolean }>
 > => {
-  // Whatever has been timed on this computer beats a guess from its specification.
-  const recommended = recommendedLocalModel(ctx.settings().transcription.modelSpeed)
+  // Whatever has been timed on this computer beats a guess from its
+  // specification, and a graphics chip the engine can use beats both.
+  const engine = await localEngine(ctx).catch(() => null)
+  const recommended = recommendedLocalModel(
+    ctx.settings().transcription.modelSpeed,
+    Boolean(engine?.path) && engine?.backend !== 'cpu'
+  )
   return Promise.all(
     LOCAL_MODELS.map(async (def) => ({
       id: def.id,
@@ -1691,9 +1710,63 @@ export const findLocalBinary = async (ctx: ServiceContext): Promise<string | nul
   return null
 }
 
+/**
+ * Which backend an installed engine actually brought up, asked of the engine.
+ *
+ * ggml loads its backends dynamically and, in a release build, says nothing at
+ * all when one fails — it quietly leaves the processor in charge. So the only
+ * honest way to know whether a machine is really using its graphics chip is to
+ * run the engine once and read what it says for itself. Cached per binary: it
+ * costs a process, and the answer changes only when the engine or driver does.
+ */
+const backendCache = new Map<string, EngineBackend>()
+
+export type EngineBackend = 'cuda' | 'vulkan' | 'metal' | 'cpu'
+
+const engineBackend = async (binary: string): Promise<EngineBackend> => {
+  const known = backendCache.get(binary)
+  if (known) return known
+  const answer = await new Promise<EngineBackend>((resolve) => {
+    let settled = false
+    const done = (value: EngineBackend): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve(value)
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill()
+      } catch {
+        /* already gone */
+      }
+      done('cpu')
+    }, 15_000)
+    /*
+     * `--help`, because ggml registers its backends before the arguments are
+     * read and greets from each one it manages to load. Nothing is loaded and
+     * no audio device is touched, and a build with no accelerated backend
+     * simply prints its usage and nothing else — which is the answer.
+     */
+    const child = spawn(binary, ['--help'], { windowsHide: true })
+    let out = ''
+    child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
+    child.stderr?.on('data', (d: Buffer) => (out += d.toString()))
+    child.on('error', () => done('cpu'))
+    child.on('close', () => done(provenBackend(out)))
+  })
+  backendCache.set(binary, answer)
+  return answer
+}
+
 export interface LocalEngineInfo {
   /** The executable that would run, or null when Local cannot start. */
   path: string | null
+  /**
+   * What it is actually running on, from its own greeting rather than from a
+   * guess about the hardware.
+   */
+  backend: EngineBackend
   /** Where it came from, so the UI can say whether it is the operator's. */
   source: 'chosen' | 'env' | 'installed' | 'bundled' | null
   /** True when the operator named a file that is no longer readable. */
@@ -1707,15 +1780,25 @@ export interface LocalEngineInfo {
 const hasResident = (cli: string): boolean => existsSync(serverBesideCli(cli))
 
 export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo> => {
+  /** Every answer carries what the engine is actually running on. */
+  const found = async (
+    binary: string,
+    source: LocalEngineInfo['source']
+  ): Promise<LocalEngineInfo> => ({
+    path: binary,
+    source,
+    backend: await engineBackend(binary),
+    missingChosen: false,
+    resident: hasResident(binary)
+  })
+
   const chosen = ctx.settings().transcription.localBinary?.trim()
   if (chosen) {
-    if ((await fileSize(chosen)) > 0)
-      return { path: chosen, source: 'chosen', missingChosen: false, resident: hasResident(chosen) }
-    return { path: null, source: null, missingChosen: true, resident: false }
+    if ((await fileSize(chosen)) > 0) return found(chosen, 'chosen')
+    return { path: null, source: null, backend: 'cpu', missingChosen: true, resident: false }
   }
   const override = process.env.AUTOSERMON_WHISPER_BIN
-  if (override && (await fileSize(override)) > 0)
-    return { path: override, source: 'env', missingChosen: false, resident: hasResident(override) }
+  if (override && (await fileSize(override)) > 0) return found(override, 'env')
   // `bin` is where installLocalEngine puts what it downloaded; the models
   // root is where a build that shipped one would have put it.
   const roots: Array<[string, LocalEngineInfo['source']]> = [
@@ -1725,11 +1808,10 @@ export const localEngine = async (ctx: ServiceContext): Promise<LocalEngineInfo>
   for (const [root, source] of roots) {
     for (const name of BINARY_NAMES) {
       const candidate = path.join(root, name)
-      if ((await fileSize(candidate)) > 0)
-        return { path: candidate, source, missingChosen: false, resident: hasResident(candidate) }
+      if ((await fileSize(candidate)) > 0) return found(candidate, source)
     }
   }
-  return { path: null, source: null, missingChosen: false, resident: false }
+  return { path: null, source: null, backend: 'cpu', missingChosen: false, resident: false }
 }
 
 /* ----------------------------------------------------------- local driver */

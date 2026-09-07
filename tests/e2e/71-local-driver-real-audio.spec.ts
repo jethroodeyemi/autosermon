@@ -46,14 +46,19 @@ test('a slice of a real service, through the local driver, in real time', async 
     process.platform === 'win32'
       ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
       : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
-  const binary = [join(root, 'bin', 'whisper-cli.exe'), join(root, 'whisper-cli')].find((p) => existsSync(p))
+  /*
+   * ENGINE names the folder the engine lives in, so the same measurement can
+   * be taken against an accelerated build as against the processor one.
+   */
+  const engineDir = process.env.ENGINE ? join(root, process.env.ENGINE) : join(root, 'bin')
+  const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
   test.skip(!binary, 'no whisper engine on this machine')
 
   // The profile gets the engine and every model the machine has, so MODEL can be any of them.
   const profileModels = join(h.userData, 'models')
   mkdirSync(join(profileModels, 'bin'), { recursive: true })
   for (const f of readdirSync(root)) if (f.endsWith('.bin')) copyFileSync(join(root, f), join(profileModels, f))
-  for (const f of readdirSync(join(root, 'bin'))) copyFileSync(join(root, 'bin', f), join(profileModels, 'bin', f))
+  for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
 
   await invoke(h.page, 'settings:patch', {
     transcription: { mode: 'local', localBinary: binary!, microphoneId: 'no-such-microphone', language: 'en' }
