@@ -55,7 +55,7 @@ describeIf('following the choir through a recorded service', () => {
       if (same && !shouldFollow(match, same, true)) continue
       // And a song only goes up once several lines have agreed on it, which is
       // the rule the director applies and the one that keeps this honest.
-      if (!same && !entry.observe(match.itemId, chunk.at * 1000, shouldFollow(match, false, true), match.pairs))
+      if (!same && !entry.observe(match.itemId, chunk.at * 1000, shouldFollow(match, false, true), match.pairs, match.cover))
         continue
       if (!position || position.itemId !== match.itemId || position.slideIndex !== match.slideIndex) {
         out.push({

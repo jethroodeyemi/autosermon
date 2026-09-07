@@ -102,6 +102,20 @@ export interface SongMatch {
    * of these and a real one has several.
    */
   pairs: number
+  /**
+   * How much of the heard line is in the slide, 0..1.
+   *
+   * `pairs` is an absolute count, so it grows with the length of the line: a
+   * long sentence of preaching gets forty chances to collide on a word pair
+   * and a short sung line gets four. A proportion works the other way round,
+   * which is why it separates where the count does not — over eleven recorded
+   * services the median is 0.50 on lines naming the song actually being sung
+   * and 0.09 on lines where nothing loaded was being sung at all.
+   *
+   * It costs nothing: the scoring loop already counts the unigram hits and
+   * throws the number away.
+   */
+  cover: number
 }
 
 /** Where the follower currently believes the choir is. */
@@ -285,7 +299,11 @@ export class SongIndex {
     const grams = gramsOf(keys)
     const norm = this.weight(grams)
 
-    let best: { slide: Indexed; score: number; pairs: number } | null = null
+    // Unigrams of the heard line, which is what `cover` is a proportion of.
+    let words = 0
+    for (const gram of grams) if (!gram.includes(PAIR)) words += 1
+
+    let best: { slide: Indexed; score: number; pairs: number; hit: number } | null = null
     /*
      * The best score each song reached, not the best each slide reached.
      *
@@ -312,12 +330,13 @@ export class SongIndex {
      * So the raw scores are taken first and the prior only sorts out the
      * candidates that were already near the top of them.
      */
-    const scored: Array<{ slide: Indexed; raw: number; pairs: number }> = []
+    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number }> = []
     let bestRaw = 0
 
     for (const slide of this.slides) {
       let shared = 0
       let pairs = 0
+      let hit = 0
       for (const gram of grams) {
         if (!slide.grams.has(gram)) continue
         const idf = this.idf.get(gram) ?? Math.log(2)
@@ -326,13 +345,16 @@ export class SongIndex {
         if (gram.includes(PAIR)) {
           pairs += 1
           shared += idf * idf * 2
-        } else shared += idf * idf
+        } else {
+          hit += 1
+          shared += idf * idf
+        }
       }
       if (shared <= 0) continue
 
       const raw = shared / (norm * this.weight(slide.grams))
       if (raw > bestRaw) bestRaw = raw
-      scored.push({ slide, raw, pairs })
+      scored.push({ slide, raw, pairs, hit })
     }
     if (!scored.length) return null
 
@@ -345,7 +367,7 @@ export class SongIndex {
      */
     const band = bestRaw * 0.82
 
-    for (const { slide, raw, pairs } of scored) {
+    for (const { slide, raw, pairs, hit } of scored) {
       let score = raw
       if (from && raw >= band && slide.itemId === from.itemId) {
         score *= 1.06
@@ -358,7 +380,7 @@ export class SongIndex {
       }
 
       if (score > (bySong.get(slide.itemId) ?? 0)) bySong.set(slide.itemId, score)
-      if (!best || score > best.score) best = { slide, score, pairs }
+      if (!best || score > best.score) best = { slide, score, pairs, hit }
     }
 
     if (!best) return null
@@ -374,7 +396,8 @@ export class SongIndex {
       slideIndex: best.slide.slideIndex,
       confidence,
       margin,
-      pairs: best.pairs
+      pairs: best.pairs,
+      cover: best.hit / Math.max(1, words)
     }
   }
 }
@@ -509,6 +532,35 @@ export const AGREE_WINDOW_MS = 90_000
 export const AGREE_PAIRS = 3
 
 /**
+ * How much of an entering line must be in the slide, 0..1.
+ *
+ * `pairs` is an absolute count, so it grows with the length of the line: a
+ * forty-word sentence of preaching gets forty chances to collide on a word
+ * pair, and a four-word sung line gets four. That is how the pair count alone
+ * admits "I had only started the registration in June so even by the time
+ * we're supposed to..." as a song called "You Get The Glory" — three pairs,
+ * and almost none of the sentence. Cover is a proportion, so length works
+ * against a coincidence instead of for it.
+ *
+ * Measured over twelve recorded services, and over a recording of a
+ * congregation singing songs the church had never loaded:
+ *
+ *   pairs >= 3                127 of 269 songs   10 put up at the wrong time
+ *   pairs >= 3, cover >= 0.2  126 of 269         5
+ *   pairs >= 2, cover >= 0.2  142 of 269         9   but puts songs up during
+ *                                                    the sermon, and claims one
+ *                                                    for worship that was never
+ *                                                    loaded
+ *
+ * Two pairs finds fifteen more songs and is tempting. It is not taken: those
+ * false entries are a congregation reading the wrong words, which is worse
+ * than reading none, and cover cannot separate them — "Oh glorious God, we
+ * praise Your name" covers three quarters of a slide it was never sung from.
+ * What cover does do is halve the wrong-time entries at the cost of one song.
+ */
+export const AGREE_COVER = 0.2
+
+/**
  * Whether the choir has stayed on a song long enough to put it up.
  *
  * The judgement that `shouldFollow` cannot make, because it sees one line at a
@@ -546,8 +598,8 @@ export class SongEntry {
    * singing off the sheet. `worthCounting` is whether the line cleared the
    * per-line bar; a line that did not cannot enter anything.
    */
-  observe(_itemId: Id, _at: number, worthCounting: boolean, pairs: number): boolean {
-    return worthCounting && pairs >= AGREE_PAIRS
+  observe(_itemId: Id, _at: number, worthCounting: boolean, pairs: number, cover: number): boolean {
+    return worthCounting && pairs >= AGREE_PAIRS && cover >= AGREE_COVER
   }
 
   /**

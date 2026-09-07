@@ -659,9 +659,26 @@ export const useStore = create<Store>()(
            */
           const bar = get().settings?.bible.general.autoLiveThreshold ?? 85
           const sure = e.detection.kind === 'direct' || e.detection.confidence >= bar
+          /*
+           * Not over the singing, whatever part of the service this is.
+           *
+           * A verse outranks a song slide, so one going live in the middle of
+           * a sung set takes the screen and holds it for the whole clear time
+           * — and every song slide the director tries to show in those two
+           * minutes is refused silently while it goes on believing it is
+           * following the choir. Notes were already guarded this way; verses
+           * were not, and went up over the singing thirteen times across six
+           * recorded services.
+           *
+           * The item's own setting still decides where it has one: a church
+           * that wants its call to worship up during the singing says so on
+           * that item.
+           */
+          const singingNow = get().director?.enabled === true && get().director?.singingNow === true
           if (
             get().autoLive &&
             sure &&
+            !singingNow &&
             e.detection.verses.length &&
             autoLives(get().settings, 'verse', sessionAutoLive(get()))
           ) {

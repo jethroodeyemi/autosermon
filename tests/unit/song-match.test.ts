@@ -217,7 +217,7 @@ describe('the whole morning in one index', () => {
       at += 20_000
       if (!match || !shouldFollow(match, false)) continue
       expect(
-        entry.observe(match.itemId, at, true, match.pairs),
+        entry.observe(match.itemId, at, true, match.pairs, match.cover),
         `a sermon put a song up on "${line.slice(0, 40)}"`
       ).toBe(false)
     }
@@ -295,50 +295,51 @@ describe('what the gate is for', () => {
 
     const entry = new SongEntry()
     expect(
-      entry.observe(match!.itemId, 1000, true, match!.pairs),
+      entry.observe(match!.itemId, 1000, true, match!.pairs, match!.cover),
       'one spoken line put a song on the screens'
     ).toBe(false)
   })
 
-  it('takes one line of three word pairs to enter a song', () => {
+  it('takes three word pairs and enough of the line to enter a song', () => {
     /*
-     * Where the bar sits, and why it moved three times.
+     * Two tests, because neither alone is safe.
      *
-     * It began as three consecutive word pairs in a single line, on the
-     * evidence of a service where the congregation sang songs the church had
-     * not loaded — every match was wrong by construction, and no line outside
-     * a real song ever reached three pairs.
+     * `pairs` counts consecutive word pairs shared with a slide, and it is an
+     * absolute count: a forty-word sentence of preaching gets forty chances to
+     * collide and a four-word sung line gets four. So it lets a long sentence
+     * in — "I had only started the registration in June" reached three pairs
+     * against a song called "You Get The Glory", covering almost none of
+     * itself.
      *
-     * It then became agreement over time, because on a service whose songs
-     * *were* loaded three pairs in one line seemed to throw most of them away.
-     * That was the wrong conclusion from the right observation: the per-line
-     * bar had been too strict about everything else at the same time.
+     * `cover` is how much of the heard line is in the slide, which is a
+     * proportion, so length works against a coincidence instead of for it. The
+     * scoring loop already counted it and threw it away.
      *
-     * With the per-line bar loosened, requiring agreement as well only ever
-     * discards songs that had already proved themselves. A worship set moving
-     * between "How Great Thou Art" and "How Great Is Our God" never produced
-     * two consecutive lines naming the same one, so a line at full confidence,
-     * full margin and four word pairs was thrown away for want of a partner,
-     * and fifteen minutes of singing reached a blank screen.
+     * Measured over twelve recorded services:
      *
-     * Measured over ten recorded services, the same recordings either way:
+     *   pairs >= 3                127 of 269 songs   10 at the wrong time
+     *   pairs >= 3, cover >= 0.2  126 of 269          5
+     *   pairs >= 2, cover >= 0.2  142 of 269          9, but songs during the
+     *                                                 sermon and one claimed
+     *                                                 for worship never loaded
      *
-     *   two agreeing lines, one of three pairs   33 of 97   nothing invented
-     *   one line of three pairs                  44 of 97   nothing invented
+     * Two pairs finds fifteen more and is not taken: a congregation reading
+     * the wrong words is worse than reading none, and cover cannot save it —
+     * "Oh glorious God, we praise Your name" covers three quarters of a slide
+     * nobody sang from.
      */
-    const weak = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1 }
+    const weak = { itemId: 'x', slideIndex: 0, confidence: 100, margin: 48, pairs: 1, cover: 1 }
     expect(shouldFollow(weak, false, true), 'a good line should pass the per-line bar').toBe(true)
 
     const entry = new SongEntry()
-    // Word pairs are the whole of it: a line that carries three enters.
-    expect(entry.observe('x', 1000, true, 3), 'a three-pair line did not enter').toBe(true)
-    expect(entry.observe('x', 2000, true, 4), 'a four-pair line did not enter').toBe(true)
+    expect(entry.observe('x', 1000, true, 3, 0.5), 'three pairs covering half the line did not enter').toBe(true)
+    expect(entry.observe('x', 2000, true, 4, 1), 'a whole line of the song did not enter').toBe(true)
 
-    // And a line short of them does not, however confident it looks.
-    expect(entry.observe('x', 3000, true, 2), 'two pairs entered a song').toBe(false)
-    expect(entry.observe('x', 4000, true, 1), 'one pair entered a song').toBe(false)
-
-    // Nor does one the per-line bar already refused.
-    expect(entry.observe('x', 5000, false, 4), 'a line below the per-line bar entered').toBe(false)
+    // Enough of the line, but not enough of it in order.
+    expect(entry.observe('x', 3000, true, 2, 1), 'two pairs entered a song').toBe(false)
+    // In order, but almost none of the line: the long sermon sentence.
+    expect(entry.observe('x', 4000, true, 3, 0.13), 'a sermon sentence entered a song').toBe(false)
+    // And nothing the per-line bar already refused.
+    expect(entry.observe('x', 5000, false, 4, 1), 'a line below the per-line bar entered').toBe(false)
   })
 })

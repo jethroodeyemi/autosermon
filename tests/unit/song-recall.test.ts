@@ -130,7 +130,7 @@ describeIf('where songs are lost', () => {
           if (ok) position = { itemId: match.itemId, slideIndex: match.slideIndex }
           continue
         }
-        if (!entry.observe(match.itemId, at, ok, match.pairs)) continue
+        if (!entry.observe(match.itemId, at, ok, match.pairs, match.cover)) continue
         entered.add(match.itemId)
         position = { itemId: match.itemId, slideIndex: match.slideIndex }
       }

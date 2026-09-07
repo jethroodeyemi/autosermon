@@ -529,12 +529,22 @@ const onLine = (line: TranscriptLine): void => {
        */
       if (sameSong) {
         if (!good) break
-      } else if (!songEntry.observe(match.itemId, at, good, match.pairs)) break
+      } else if (!songEntry.observe(match.itemId, at, good, match.pairs, match.cover)) break
 
-      if (sameSong && match.slideIndex === position?.slideIndex) {
-        lastSongAt = at
-        break
-      }
+      /*
+       * Shown again even when it is the slide we already put up.
+       *
+       * The program clears a slide on its own after `display.autoClearSeconds`
+       * — two minutes by default — and never tells the director, which goes on
+       * believing that slide is live. This used to return here on a match for
+       * the slide it thought was showing, so once the screen had blanked only
+       * a match on a *different* slide could bring anything back. That is the
+       * blank screen an operator sees in the middle of a sung set: the app is
+       * sure it is already showing what it is not.
+       *
+       * Showing it again is cheap, restores it if it went, and refreshes the
+       * hold so it does not go while the choir is still singing it.
+       */
       showSlide(match.itemId, match.slideIndex)
       break
     }
@@ -565,7 +575,16 @@ const onLine = (line: TranscriptLine): void => {
    * where the choir was is the best answer available and a blank screen is
    * not a better one. When it stops, the slide goes as it always did.
    */
-  const stillSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
+  /*
+   * Still singing, by the sheet as well as by the room.
+   *
+   * `singingAt` only moves when the gate calls a window *voiced*, and the gate
+   * calls this church's choir *speech* about half the time — the measurement
+   * is in `shouldLookForSongs` below. So the room alone is not a reliable
+   * answer to "has the singing stopped", and an item the order of service says
+   * is singing is the other half of it.
+   */
+  const stillSinging = (soundSeen && at - singingAt < SINGING_MEMORY_MS) || segmentSings(tracker.state.kind)
   if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
     ctx().services.program?.clearSlide()
     position = null
