@@ -269,7 +269,24 @@ test('the app runs this whole service', async () => {
      * director twenty minutes into a service that had not begun: it opened in
      * the prayer session while the choir was still singing.
      */
-    const minutes = (startedAt + Math.round(at / 60) + 1440) % 1440
+    /*
+     * And anchored to where the sheet's first row actually is in the
+     * recording, not to where the replay was told to start.
+     *
+     * The app's clock begins at zero when the run does, so a sheet written
+     * from that moment says its first row starts wherever the replay was cut
+     * in. Starting four minutes into a worship set that began at 20:29 moved
+     * every printed boundary 251 seconds later down the recording: the app sat
+     * in the prayer session through the whole welcome and would have reached
+     * the sermon five minutes after the preacher did. Nothing about the app
+     * was late — the paper it was handed was.
+     *
+     * `anchor` is where the sheet's zero lives in the recording, which is
+     * where the useful stream starts. Skipping forward past it has to take the
+     * sheet along.
+     */
+    const anchor = TIMED?.from ?? 0
+    const minutes = (startedAt + Math.round((at - (FROM - anchor)) / 60) + 1440) % 1440
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
   }
