@@ -120,7 +120,14 @@ test('a slice of a real service, through the local driver, in real time', async 
     .filter((s, i, arr) => arr.findIndex((o) => o.id === s.id) === i || true)
     .reduce<Record<string, string>>((acc, s) => ({ ...acc, [s.id]: s.text }), {})
 
-  /* How far behind the room each settled word was, from the audio time it carries. */
+  /*
+   * How far behind the room the transcript was.
+   *
+   * Per paragraph, and per sentence. A paragraph is stamped with the time its
+   * first sentence was spoken and goes on growing, so its lag is an upper
+   * bound that grows with the paragraph; what an operator waits for is the
+   * next sentence, which is the second figure.
+   */
   const lags = finals.map((s) => (s.wall - started) / 1000 - s.t)
   const median = [...lags].sort((a, b) => a - b)[Math.floor(lags.length / 2)] ?? NaN
 
@@ -132,16 +139,20 @@ test('a slice of a real service, through the local driver, in real time', async 
   /* The driver's own account of each pass: how long it took and how far the settled words trailed the audio. */
   try {
     const trace = readFileSync(join(h.userData, 'logs', 'main.log'), 'utf8')
-    const passes = [...trace.matchAll(/asr pass ([\d.]+)s over ([\d.]+)s of audio, settled to ([\d.]+)s, head ([\d.]+)s/g)].map(
-      (m) => ({ took: Number(m[1]), over: Number(m[2]), settled: Number(m[3]), head: Number(m[4]) })
+    const passes = [...trace.matchAll(/asr pass ([\d.]+)s over ([\d.]+)s of audio, head ([\d.]+)s/g)].map(
+      (m) => ({ took: Number(m[1]), over: Number(m[2]), head: Number(m[3]) })
     )
     if (passes.length) {
       const mean = (xs: number[]): number => xs.reduce((a, b) => a + b, 0) / xs.length
-      const lag = passes.map((p) => p.head - p.settled).sort((a, b) => a - b)
       console.log(
         `passes: ${passes.length} · mean ${mean(passes.map((p) => p.took)).toFixed(2)} s over ${mean(passes.map((p) => p.over)).toFixed(1)} s of audio · rtf ${(mean(passes.map((p) => p.took)) / mean(passes.map((p) => p.over))).toFixed(2)}`
       )
-      console.log(`settled words trail the audio by: median ${lag[Math.floor(lag.length / 2)].toFixed(1)} s, worst ${lag[lag.length - 1].toFixed(1)} s`)
+    }
+    const commits = [...trace.matchAll(/asr commit lag ([\d.]+)s/g)].map((m) => Number(m[1])).sort((a, b) => a - b)
+    if (commits.length) {
+      console.log(
+        `sentences written down: ${commits.length} · behind the room by median ${commits[Math.floor(commits.length / 2)].toFixed(1)} s, worst ${commits[commits.length - 1].toFixed(1)} s`
+      )
     }
   } catch {
     console.log('no pass trace found')

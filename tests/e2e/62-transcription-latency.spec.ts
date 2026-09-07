@@ -359,7 +359,22 @@ test('a pause ends the paragraph, and nothing is written during it', async () =>
   await invoke(h.page, 'transcribe:start', 'local')
 
   await speakInRealTime(h.page, speech!)
-  const afterSpeaking = (await lines()).map((l) => l.text).join(' ')
+  /*
+   * Let the backlog drain before taking the reading.
+   *
+   * A sentence is written down once it is a few seconds behind the newest
+   * audio, so when the speaking stops there is still a pass in flight and a
+   * tail waiting on the idle commit. Sampling the transcript the instant the
+   * audio ends measures that backlog, not whether silence invents words.
+   */
+  let settled = ''
+  for (let still = 0; still < 6; ) {
+    await new Promise((r) => setTimeout(r, 1000))
+    const now = (await lines()).map((l) => l.text).join(' ')
+    still = now === settled ? still + 1 : 0
+    settled = now
+  }
+  const afterSpeaking = settled
 
   /*
    * Ten seconds of an empty room in the middle of a service.

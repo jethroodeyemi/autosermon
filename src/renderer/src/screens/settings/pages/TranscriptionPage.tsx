@@ -472,24 +472,6 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   return (
     <>
       {engineRow}
-      <Row
-        label="Words to expect"
-        desc="Names, places and the words a general English model spells wrong here. The songs on the running order and the ministers on the order of service are added by themselves."
-      >
-        <Textarea
-          rows={3}
-          style={{ width: 280, resize: 'vertical' }}
-          placeholder={'Jehovah Jireh\nPastor Wumi Oyetuga\nIkorodu'}
-          defaultValue={settings?.transcription.vocabulary ?? ''}
-          aria-label="Words the transcriber should expect"
-          onBlur={(e) => {
-            const vocabulary = e.currentTarget.value
-            if (vocabulary !== (settings?.transcription.vocabulary ?? '')) {
-              void patchSettings({ transcription: { vocabulary } })
-            }
-          }}
-        />
-      </Row>
       {models.map((m) => (
         <div key={m.id} className={c.listRow}>
           <span className={c.listMain}>

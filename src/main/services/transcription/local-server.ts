@@ -9,13 +9,11 @@
  * a growing buffer be transcribed again and again and only the settled words
  * shown as final.
  *
- * Nothing that shapes the decoding is fixed at start-up any more. The old
- * server was started with the audio context cut to a third and the beam
- * search turned off, because every window was three seconds long and had to
- * finish quickly. Those are per-request choices now, made from how much audio
- * is actually in the buffer, so a short buffer decodes fast and a long one
- * decodes well. Measured on the same thirty seconds of preaching, "for his
- * mess and your forever" became "for His mercy endureth forever".
+ * The old server was started with the audio context cut to a third and the
+ * beam search turned off, because every window was three seconds long and had
+ * to finish quickly. Both are gone: the beam is a per-request choice now, and
+ * the encoder always sees its full thirty seconds, which is worth seventeen
+ * points of word error rate on this church's own recording.
  */
 import { spawn, type ChildProcess } from 'node:child_process'
 import { createServer } from 'node:net'
@@ -78,26 +76,31 @@ export interface Hypothesis {
   segments: Array<{ text: string; start: number; end: number }>
 }
 
-/** How one request should be decoded. */
+/**
+ * How one request should be decoded.
+ *
+ * There is no prompt and no audio context here, and both absences are
+ * measured. Scoring nine configurations against Gemini's transcript of the
+ * same six minutes of a real service:
+ *
+ *   full encoder context, no prompt   30.7%  word error rate
+ *   context fitted to the buffer      47.8%
+ *   the same, with a keyword prompt   38.6%
+ *   the same, carrying previous text  33.2%
+ *
+ * Fitting the encoder to the buffer is the cheap trick this driver was built
+ * on — it is also seventeen points of accuracy, and on the sermon itself the
+ * difference was 4% against 39%. Whisper is trained on thirty seconds of
+ * spectrogram whatever it is given, and truncating that is truncating what it
+ * knows. A prompt costs too: whisper's prompt is meant to be the transcript of
+ * the audio just before, not a list of words to look out for, and it takes
+ * both as licence to write what it expected rather than what it heard.
+ */
 export interface DecodeOptions {
-  /** Text the model should treat as what came just before this audio. */
-  prompt?: string
-  /**
-   * Encoder frames to use, out of 1500 for thirty seconds.
-   *
-   * Sized to the audio: fifty a second plus a margin. Measured on this
-   * laptop, an eight second buffer decodes in 3.1 s on medium.en sized this
-   * way and 8.6 s padded to the full thirty, with the same words.
-   */
-  audioCtx?: number
   beamSize?: number
   /** Give up after this long; a wedged request must not hold the queue. */
   timeoutMs?: number
 }
-
-/** Encoder frames for this much audio: fifty a second, with room either side. */
-export const audioContextFor = (seconds: number): number =>
-  Math.max(256, Math.min(1500, Math.ceil(seconds * 50) + 64))
 
 interface WireWord {
   word?: unknown
@@ -208,8 +211,6 @@ export class LocalServer {
     form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'window.wav')
     form.append('response_format', 'verbose_json')
     form.append('temperature', '0')
-    if (opts.prompt) form.append('prompt', opts.prompt)
-    if (opts.audioCtx) form.append('audio_ctx', String(opts.audioCtx))
     if (opts.beamSize) form.append('beam_size', String(opts.beamSize))
 
     const abort = new AbortController()

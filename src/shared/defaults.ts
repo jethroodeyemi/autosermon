@@ -526,7 +526,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     keepHistory: true,
     historyDays: 90,
     silenceTimeout: 8,
-    vocabulary: '',
     beamSize: 5,
     punctuation: true
   },

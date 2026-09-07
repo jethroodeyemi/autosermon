@@ -900,15 +900,6 @@ export interface Settings {
     silenceTimeout: number
     punctuation: boolean
     /**
-     * Words the recogniser should expect, one or more per line.
-     *
-     * Names, places, the words a general English model spells wrong at this
-     * church. They go in front of the model as the text it thinks it just
-     * heard, alongside the songs on the running order and the ministers on
-     * the order of service, which it adds by itself.
-     */
-    vocabulary: string
-    /**
      * How many candidate transcriptions the local model keeps while decoding.
      *
      * One is what the old driver used and is what "greedy" means: take the
