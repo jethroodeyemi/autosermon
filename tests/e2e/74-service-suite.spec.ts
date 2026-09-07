@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
+import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
 import { printedSchedule, sheetFor } from './sheets'
 import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
@@ -133,6 +134,14 @@ test('the app runs this whole service', async () => {
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
   const modelFile = readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
   test.skip(!binary || !modelFile, 'no whisper engine and model on this machine')
+  /*
+   * And tell the app to use the one that was copied.
+   *
+   * Naming a model in the settings that is not on the profile is how the suite
+   * ran an hour and a half of a service against an engine that never started.
+   */
+  const modelId = LOCAL_MODELS.find((m) => m.file === modelFile)?.id
+  test.skip(!modelId, `${modelFile} is not a model the app knows`)
 
   const profileModels = join(h.userData, 'models')
   mkdirSync(join(profileModels, 'bin'), { recursive: true })
@@ -198,7 +207,7 @@ test('the app runs this whole service', async () => {
     transcription: {
       mode: 'local',
       localBinary: binary!,
-      localModel: 'whisper-small',
+      localModel: modelId,
       microphoneId: 'no-such-microphone',
       language: 'en'
     },

@@ -513,19 +513,18 @@ const onLine = (line: TranscriptLine): void => {
       const good = shouldFollow(match, sameSong, heardSinging)
 
       /*
-       * A different song takes three lines that agree before it goes up.
+       * Entering a song is a different question from moving inside one.
        *
-       * One line is not enough and no amount of weighting makes it enough: a
-       * line of a song the choir is not singing scores as well as a line of
-       * one it is. What a song produces and a coincidence does not is
-       * agreement over time — the choir stays on it, so the next line and the
-       * one after point at the same place, while a collision moves on.
+       * Entering asks whether anybody is singing this at all, and the answer
+       * is word order: a line of a song the choir is not singing scores as
+       * well on the words as a line of one it is, and only a real line carries
+       * its words consecutively. `SongEntry` holds that bar.
        *
-       * Scored over two recorded services at once, one whose songs the church
-       * had loaded and one whose songs it had not: three agreeing lines found
-       * three of the four songs that were sung and invented none, where two
-       * agreeing lines found the same three and invented one, and the old rule
-       * of three word pairs in a single line found one.
+       * Moving asks only which line of a song already established, where the
+       * worst case is the wrong line of the right song. Order cannot be asked
+       * for there — singing is what destroys it — and asking anyway is what
+       * left the follower entering 1.9 slides per song sung while the choir
+       * sang on.
        */
       if (sameSong) {
         if (!good) break
