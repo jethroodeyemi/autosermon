@@ -873,6 +873,17 @@ export interface DirectorState {
    * service.
    */
   sessionNames: string[]
+  /**
+   * Whether the room is singing right now, as the voice gate hears it.
+   *
+   * Not the same question as whether this is a singing item, and the
+   * difference is what goes on the screens: a worship set that runs past its
+   * printed end is still singing while the sheet has moved on to the prayer,
+   * and a prayer item lets notes through — so the summariser was handed
+   * lyrics and put "You take the honor, I just wanna say you'll get the glor."
+   * in front of the congregation.
+   */
+  singingNow: boolean
 }
 
 export type ProgramContent =

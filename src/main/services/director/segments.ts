@@ -93,6 +93,18 @@ const SINGING_ENTERS_MS = 75_000
 const SINGING_GAP_MS = 40_000
 
 /**
+ * How long a singing item may outstay its printed end while the room sings.
+ *
+ * Twenty minutes, which is generous on purpose. Continued singing is direct
+ * evidence and a printed length is a plan: on the thanksgiving Sunday that
+ * prompted this the worship still had more than ten minutes to run when the
+ * sheet's twenty were up, so a shorter cap would have moved on early anyway.
+ * What the cap is really for is a gate that has stuck reporting singing, so it
+ * only has to be short enough that a morning cannot be frozen by one.
+ */
+const SINGING_HOLDS_MS = 1_200_000
+
+/**
  * How long a singing item may go unsung before the service has moved on.
  *
  * The other half of the rule below, and the half that was missing: a service
@@ -187,6 +199,13 @@ export class SegmentTracker {
   private marks: Mark[] = []
   private index = -1
   private since = 0
+  /**
+   * When the clock first said to leave a singing item that was still singing.
+   *
+   * The hold is bounded from here, so a morning that sings through everything
+   * still reaches the sermon.
+   */
+  private heldSince = 0
   /** Wall-clock ms at which the current segment was scheduled to start. */
   private started = 0
 
@@ -385,6 +404,8 @@ export class SegmentTracker {
     this.index = index
     this.since = now
     this.started = now
+    // A new item has not outstayed anything yet.
+    this.heldSince = 0
     // Evidence belongs to the segment that produced it.
     this.marks = []
     return move
@@ -467,7 +488,30 @@ export class SegmentTracker {
      */
     if (this.timed(wallClock)) {
       const due = this.dueIndex(wallClock)
-      return due > this.index ? this.moveTo(due, now, 'clock') : null
+      if (due <= this.index) return null
+      /*
+       * A singing item does not end while the room is still singing.
+       *
+       * The counterpart of the rule above, and the same evidence read the
+       * other way: sustained singing brings the next item forward when that
+       * item sings, so it must also hold the current one open. On a
+       * thanksgiving Sunday the worship ran past its printed twenty minutes
+       * and the app moved into the prayer session on the clock while the choir
+       * was still going — which is bad twice over, because the words on the
+       * screens stopped being the words being sung, and because a prayer item
+       * lets notes through, so the summariser turned the lyrics into points
+       * and put them up: "You take the honor, I just wanna say you'll get the
+       * glor."
+       *
+       * Bounded, because a sheet that is only a suggestion is no sheet at all.
+       * A morning that sings through the sermon still reaches the sermon.
+       */
+      if (hereSings && singingNow) {
+        if (!this.heldSince) this.heldSince = now
+        if (now - this.heldSince < SINGING_HOLDS_MS) return null
+      }
+      this.heldSince = 0
+      return this.moveTo(due, now, 'clock')
     }
 
     if (next === -1) return null
@@ -618,6 +662,7 @@ export class SegmentTracker {
     this.started = 0
     this.singingSince = 0
     this.lastSinging = 0
+    this.heldSince = 0
   }
 
   /** Exposed so the director can report how sure it is. */

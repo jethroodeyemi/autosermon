@@ -183,15 +183,56 @@ describe('SegmentTracker', () => {
     expect(tracker.state.kind).toBe('praise')
   })
 
-  it('moves on at the printed time even while the room is still going', () => {
-    // The choir running long does not extend the item: the sheet ends it.
+  it('does not end a singing item while the room is still singing', () => {
+    /*
+     * The sheet used to end it, and that was wrong on a real morning. On a
+     * thanksgiving Sunday the worship still had more than ten minutes to run
+     * when its printed twenty were up; the app moved into the prayer session
+     * on the clock while the choir was going, so the words on the screens
+     * stopped being the words being sung — and because a prayer item lets
+     * notes through, the summariser turned the lyrics into points and put
+     * "You take the honor, I just wanna say you'll get the glor." up in front
+     * of the congregation.
+     *
+     * This is the counterpart of the rule above and rests on the same
+     * evidence: sustained singing already brings a singing item forward, so it
+     * must also hold one open.
+     */
     const tracker = new SegmentTracker(sessions())
     const now = 1_000_000
     tracker.moveTo(1, now, 'start')
     tracker.observeSinging(now)
 
-    expect(tracker.advance(now + 1000, at('08:25'))?.reason).toBe('clock')
+    expect(tracker.advance(now + 1000, at('08:25')), 'the choir was cut off by the clock').toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+  })
+
+  it('but lets the sheet end it once the singing stops', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+    tracker.observeSinging(now)
+    // Nothing sung for a minute; the room has moved on and so does the sheet.
+    expect(tracker.advance(now + 90_000, at('08:25'))?.reason).toBe('clock')
     expect(tracker.state.kind).toBe('prayer')
+  })
+
+  it('does not let a stuck gate freeze the morning', () => {
+    /*
+     * The hold is bounded. A gate that goes on reporting singing — a band
+     * playing under everything, a microphone left open — must not keep a
+     * service in its opening item all morning.
+     */
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+    let moved: ReturnType<typeof tracker.advance> = null
+    for (let minute = 0; minute < 40 && !moved; minute += 1) {
+      now += 60_000
+      tracker.observeSinging(now)
+      moved = tracker.advance(now, at('08:25'))
+    }
+    expect(moved?.reason, 'singing held the item open for ever').toBe('clock')
   })
 
   it('ignores the clock outside the morning the sheet describes', () => {

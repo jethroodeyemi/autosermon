@@ -721,7 +721,18 @@ export const useStore = create<Store>()(
            * is found is still offered.
            */
           const running = get().director?.enabled === true
-          const speaking = !running || segmentSpeaks(get().director?.segmentKind)
+          /*
+           * And never while the room is actually singing.
+           *
+           * The item's kind is what the sheet says; this is what the room is
+           * doing, and they part company whenever a service runs over. A
+           * worship set past its printed end is still singing while the sheet
+           * has moved to the prayer session — and a prayer item lets notes
+           * through, so the summariser was handed lyrics and put "You take the
+           * honor, I just wanna say you'll get the glor." on the screens.
+           */
+          const speaking =
+            !running || (segmentSpeaks(get().director?.segmentKind) && get().director?.singingNow !== true)
           if (get().autoLive && speaking && autoLives(get().settings, e.note.type, sessionAutoLive(get()))) {
             void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
               holdMs: autoHoldMs(get().settings),

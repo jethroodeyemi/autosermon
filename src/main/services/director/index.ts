@@ -227,7 +227,8 @@ const state = (): DirectorState => {
      * is there, not what is in it.
      */
     autoLiveKinds: session?.autoLive ?? null,
-    sessionNames: sessions.map((s) => s.name)
+    sessionNames: sessions.map((s) => s.name),
+    singingNow: soundSeen && now() - singingAt < SINGING_MEMORY_MS
   }
 }
 
