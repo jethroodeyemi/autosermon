@@ -130,7 +130,11 @@ describeIf('where songs are lost', () => {
           if (ok) position = { itemId: match.itemId, slideIndex: match.slideIndex }
           continue
         }
-        if (!entry.observe(match.itemId, at, ok, match.pairs, match.cover)) continue
+        // The arguments the director passes, not the ones that happen to be to
+        // hand: it gives `fresh` and `hits`, and passing `pairs` with no `hits`
+        // measured a rule the app does not run — the whole-line branch of
+        // `observe` needs `hits` and so could never fire here at all.
+        if (!entry.observe(match.itemId, at, ok, match.fresh, match.cover, match.hits)) continue
         entered.add(match.itemId)
         position = { itemId: match.itemId, slideIndex: match.slideIndex }
       }

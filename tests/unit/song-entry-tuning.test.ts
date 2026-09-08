@@ -90,7 +90,8 @@ const wouldEnter = (items: ServiceItem[], heard: Array<{ t: number; text: string
       if (good) position = { itemId: match.itemId, slideIndex: match.slideIndex }
       continue
     }
-    if (!entry.observe(match.itemId, line.t * 1000, good, match.pairs, match.cover)) continue
+    // As the director calls it: `fresh` and `hits`, not `pairs` and nothing.
+    if (!entry.observe(match.itemId, line.t * 1000, good, match.fresh, match.cover, match.hits)) continue
     entered.push(items.find((i) => i.id === match.itemId)?.name ?? '?')
     position = { itemId: match.itemId, slideIndex: match.slideIndex }
   }

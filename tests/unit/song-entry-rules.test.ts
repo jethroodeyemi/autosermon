@@ -29,13 +29,30 @@ import type { ServiceItem } from '../../src/shared/types'
 
 const RUNS = '.cache/runs'
 const OFF_SHEET = `${RUNS}/sweep-svc1.json`
-const services = existsSync(RUNS)
-  ? readdirSync(RUNS)
-      .filter((f) => /^suite-s\d+\.json$/.test(f))
-      .map((f) => f.slice(6, -5))
-      .filter((s) => existsSync(`${RUNS}/truth-${s}.json`))
-      .sort()
-  : []
+/*
+ * Every service on this machine, wherever its run was filed.
+ *
+ * The entry rules below were chosen against twelve services, and this read
+ * one directory — so once the older runs were archived into `old/` it was
+ * quietly comparing them against a single morning and printing the table as
+ * though nothing had changed. A rule that looks best on one service is how the
+ * bar gets lowered.
+ *
+ * The current directory wins where both hold a service, because that is the
+ * newer run of it.
+ */
+const CORPUS = [`${RUNS}/old`, RUNS]
+const found = new Map<string, string>()
+for (const dir of CORPUS) {
+  if (!existsSync(dir)) continue
+  for (const f of readdirSync(dir)) {
+    if (!/^suite-s\d+\.json$/.test(f)) continue
+    const service = f.slice(6, -5)
+    if (existsSync(`${RUNS}/truth-${service}.json`)) found.set(service, join(dir, f))
+  }
+}
+const services = [...found.keys()].sort()
+const runFile = (service: string): string => found.get(service) ?? `${RUNS}/suite-${service}.json`
 
 interface Truth {
   songs: Array<{ at: number; endsAt?: number; title: string; lines?: string[] }>
@@ -173,7 +190,7 @@ describeIf('how much agreement enters a song', () => {
       const misses: string[] = []
       for (const svc of services) {
         const truth: Truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
-        const heard = heardFrom(`${RUNS}/suite-${svc}.json`)
+        const heard = heardFrom(runFile(svc))
         const items = libraryOf(truth)
         if (!items.length) continue
         const byId = new Map(items.map((i) => [i.id, i.name.toLowerCase().trim()]))
