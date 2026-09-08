@@ -109,11 +109,14 @@ export const parseRef = (raw) => {
     .replace(/\s+/g, ' ')
     .trim()
   // The numbers at the end are the chapter and verse; everything before is the book.
-  const m = /^(.*?)\s*(\d+)\s*(?::\s*(\d+))?\s*(?:[-–]\s*\d+(?::\d+)?)?\s*$/.exec(text)
+  const m = /^(.*?)\s*(\d+)\s*(?::\s*(\d+))?\s*(?:[-–]\s*(?:\d+:)?(\d+))?\s*$/.exec(text)
   if (!m) return null
   let book = m[1].trim()
   const chapter = Number(m[2])
   const verse = m[3] === undefined ? null : Number(m[3])
+  // The end of a range, which used to be thrown away — so a passage read as
+  // 39-44 and shown at 40 was scored as the wrong verse.
+  const endVerse = m[4] === undefined ? verse : Number(m[4])
 
   // A leading book number, however it was written.
   let number = ''
@@ -125,7 +128,7 @@ export const parseRef = (raw) => {
   const bare = book.replace(/[^a-z]/g, '')
   const name = ALIASES.get(bare) ?? bare
   if (!name) return null
-  return { book: `${number}${name}`, chapter, verse }
+  return { book: `${number}${name}`, chapter, verse, endVerse }
 }
 
 /**
@@ -143,5 +146,13 @@ export const sameRef = (a, b) => {
   if (!x || !y) return false
   if (x.book !== y.book || x.chapter !== y.chapter) return false
   if (x.verse === null || y.verse === null) return true
-  return x.verse === y.verse
+  /*
+   * Overlapping, not identical.
+   *
+   * A passage is read as a range and the app shows one card from inside it:
+   * John 11:39-44 was read and John 11:40 went up, which a congregation is
+   * reading correctly and the old comparison called a miss. Showing
+   * Deuteronomy 6:1 when 6:6 was read still is one — the ranges do not meet.
+   */
+  return x.verse <= (y.endVerse ?? y.verse) && y.verse <= (x.endVerse ?? x.verse)
 }

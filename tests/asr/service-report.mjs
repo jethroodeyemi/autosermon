@@ -40,6 +40,17 @@ const sheet = (report.report?.sheetRows ?? []).filter((r) => r && typeof r === '
 /* Everything below is on the recording's own clock. */
 
 const mmss = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`
+
+/*
+ * Only what the app was actually played.
+ *
+ * The ground truth covers the whole recording, and this service was streamed
+ * back when the church still streamed Sunday school — twenty minutes the app
+ * is never given and would never be given. Counting the passages read in it
+ * put fourteen readings in the denominator that no version of the app could
+ * have heard, and turned a good morning into "5 of 35".
+ */
+const playedFrom = (report.segments ?? []).length ? Math.min(...report.segments.map((e) => e.at)) - 30 : 0
 const slides = shown.filter((s) => s.type === 'slide')
 const verses = shown.filter((s) => s.type === 'scripture')
 const notes = shown.filter((s) => s.type === 'note')
@@ -68,6 +79,7 @@ for (const block of blocks) {
 const sung = new Map()
 for (const song of truth.songs ?? []) {
   if ((song.lines ?? []).length < 4) continue
+  if (song.at < playedFrom) continue
   const at = song.at
   const key = song.title.toLowerCase().trim()
   if (!sung.has(key) || sung.get(key).at > at) sung.set(key, { title: song.title, at, by: song.locatedBy })
@@ -131,7 +143,15 @@ if ([...bySong.values()].some((v) => v.size)) {
  */
 const singingRuns = [...sung.values()]
   .sort((a, b) => a.at - b.at)
-  .map((s, i, all) => ({ ...s, until: all[i + 1]?.at ?? s.at + 300 }))
+  /*
+   * A song is sung for a few minutes, not until the next one starts.
+   *
+   * Run to the next song, "You Are Worthy, Lord" at 45:00 lasts until "From
+   * The Rising Of The Sun" at 57:18 — so twelve minutes of prayer and
+   * preaching counted as singing with a blank screen, and three quarters of
+   * the morning's "singing" was the sermon.
+   */
+  .map((s, i, all) => ({ ...s, until: Math.min(all[i + 1]?.at ?? s.at + 300, s.at + 300) }))
 
 if (singingRuns.length) {
   let right = 0
@@ -162,6 +182,7 @@ if (singingRuns.length) {
 
 const read = new Map()
 for (const s of truth.scriptures ?? []) {
+  if (s.at < playedFrom) continue
   const at = s.at
   const key = String(s.reference).toLowerCase().trim()
   if (!read.has(key) || read.get(key).at > at) read.set(key, { ref: s.reference, at })
