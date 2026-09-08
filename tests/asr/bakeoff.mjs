@@ -63,13 +63,22 @@ const freePortBase = 19100
 let portAt = 0
 
 class Server {
-  constructor(model, extra = []) {
+  /*
+   * Threads are a setting, not a constant.
+   *
+   * This used to launch every engine with eight of them while the app launched
+   * its own with fourteen, so the bakeoff's numbers described a machine the
+   * app was not running on: turbo timed here at 3.1 seconds a window cost 5.2
+   * in the running app on the same laptop.
+   */
+  constructor(model, extra = [], threads = 8) {
     this.model = model
     this.extra = extra
+    this.threads = threads
   }
   async start() {
     this.port = freePortBase + portAt++
-    this.child = spawn(SERVER, ['-m', join(MODELS, this.model), '--host', '127.0.0.1', '--port', String(this.port), '-t', '8', '-l', 'en', ...this.extra], {
+    this.child = spawn(SERVER, ['-m', join(MODELS, this.model), '--host', '127.0.0.1', '--port', String(this.port), '-t', String(this.threads), '-l', 'en', ...this.extra], {
       stdio: ['ignore', 'ignore', 'ignore'],
       windowsHide: true
     })
@@ -119,7 +128,28 @@ const PROMPT =
  * `buffer` is how much audio the model is shown at once; `ctx` is 0 for the
  * full thirty-second encoder or 'fit' to size it to the buffer.
  */
+/*
+ * What the running app actually costs per window, and which setting owns it.
+ *
+ * These decode the window the driver decodes — seven seconds at 384 encoder
+ * frames — and vary one thing at a time. The app takes 5.2 seconds over a
+ * seven-second window on an eight-core laptop, against 3.1 measured here, and
+ * the difference has to be one of: the thread count (the app asks for
+ * fourteen on eight physical cores), the beam (five, on a window holding
+ * about twenty-five tokens), or whisper's temperature fallback, which decodes
+ * a window it dislikes up to five more times and dislikes short windows.
+ */
+const LIVE = 'ggml-large-v3-turbo-q5_0.bin'
 const CONFIGS = [
+  { name: 'live-t14-b5', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 14, prompt: false },
+  { name: 'live-t8-b5', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 8, prompt: false },
+  { name: 'live-t6-b5', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 6, prompt: false },
+  { name: 'live-t8-b1', model: LIVE, buffer: 7, ctx: 384, beam: 1, threads: 8, prompt: false },
+  { name: 'live-t8-b2', model: LIVE, buffer: 7, ctx: 384, beam: 2, threads: 8, prompt: false },
+  { name: 'live-t8-b1-nf', model: LIVE, buffer: 7, ctx: 384, beam: 1, threads: 8, prompt: false, extra: ['-nf'] },
+  { name: 'live-t8-b5-nf', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 8, prompt: false, extra: ['-nf'] },
+  { name: 'live-t8-b1-ac256', model: LIVE, buffer: 5, ctx: 256, beam: 1, threads: 8, prompt: false },
+  { name: 'live-small-t8-b1', model: 'ggml-small.bin', buffer: 7, ctx: 384, beam: 1, threads: 8, prompt: false },
   { name: 'turbo-20s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 20, ctx: 0, beam: 5 },
   { name: 'turbo-30s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 30, ctx: 0, beam: 5 },
   { name: 'smallML-20s', model: 'ggml-small.bin', buffer: 20, ctx: 0, beam: 5 },
@@ -162,7 +192,7 @@ for (const cfg of CONFIGS) {
     console.log(`${cfg.name.padEnd(20)} model not installed, skipped`)
     continue
   }
-  const server = new Server(cfg.model)
+  const server = new Server(cfg.model, cfg.extra ?? [], cfg.threads ?? 8)
   if (!(await server.start())) {
     console.log(`${cfg.name.padEnd(20)} server would not start`)
     continue
@@ -180,7 +210,8 @@ for (const cfg of CONFIGS) {
         execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', String(slice.from + at), '-t', String(len), '-i', wav, clip])
       }
       const got = await server.decode(clip, {
-        audioCtx: cfg.ctx === 'fit' ? Math.min(1500, Math.ceil(len * 50) + 64) : 0,
+        audioCtx:
+          cfg.ctx === 'fit' ? Math.min(1500, Math.ceil(len * 50) + 64) : typeof cfg.ctx === 'number' ? cfg.ctx : 0,
         beamSize: cfg.beam,
         prompt: cfg.carry ? parts.join(' ').trim().slice(-220) : cfg.prompt ? PROMPT : ''
       })

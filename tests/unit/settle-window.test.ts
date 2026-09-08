@@ -13,7 +13,7 @@
  * the preacher's "Matthew 19:23" heard, shown, and never scanned.
  */
 import { describe, expect, it } from 'vitest'
-import { settleBounds, settlesNow } from '../../src/main/services/transcription/modes'
+import { segmentSpan, settleBounds, settlesNow } from '../../src/main/services/transcription/modes'
 
 /** The window the engine is actually given: seven seconds ending at `head`. */
 const windowOf = (head: number, passSeconds: number): ReturnType<typeof settleBounds> =>
@@ -53,5 +53,38 @@ describe('what settles on a pass', () => {
   it('settles everything left on the last pass of a session', () => {
     const bounds = settleBounds(100, 100, true)
     expect(settlesNow(99.5, 100, bounds)).toBe(true)
+  })
+})
+
+/**
+ * Whisper's own times, which are measured against a window it padded and are
+ * not always inside the audio at all.
+ */
+describe('when a recognised sentence was', () => {
+  // A pass over 7.3 seconds of audio ending at second 100 of the service.
+  const start = 92.7
+  const head = 100
+
+  it('takes ordinary times as given', () => {
+    expect(segmentSpan(start, head, { start: 1.2, end: 4.8 })).toEqual({ from: 93.9, to: 97.5 })
+  })
+
+  it('refuses an ending past the end of the audio', () => {
+    /*
+     * Verbatim from a replay: a sentence in a 7.3-second window reported as
+     * ending at 25.5. Believed, it put the commit point eighteen seconds ahead
+     * of the recording and everything spoken in between was skipped as already
+     * written down.
+     */
+    expect(segmentSpan(start, head, { start: 0, end: 25.5 }).to).toBe(head)
+  })
+
+  it('refuses a beginning before the start of the audio', () => {
+    expect(segmentSpan(start, head, { start: -3, end: 2 }).from).toBe(start)
+  })
+
+  it('never ends before it begins', () => {
+    const span = segmentSpan(start, head, { start: 5, end: 1 })
+    expect(span.to).toBeGreaterThanOrEqual(span.from)
   })
 })

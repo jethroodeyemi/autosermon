@@ -2007,6 +2007,31 @@ export const settlesNow = (
 ): boolean => to <= bounds.settleBefore || from < bounds.forgetBefore
 
 /**
+ * When a recognised sentence was, on the capture clock, taken no further than
+ * the window it came from.
+ *
+ * Whisper times its segments against the thirty seconds it padded the audio
+ * into, and with the encoder scaled those times drift outside the audio
+ * altogether: one pass over 7.3 seconds of a real sermon reported a sentence
+ * ending at 25. Believed, that put the commit point eighteen seconds into the
+ * future, and every sentence until the recording caught up was skipped as
+ * already written — a hole in the transcript for each pass that did it.
+ *
+ * The window is the one thing certainly true about when the audio was.
+ *
+ * @param start where the buffer this pass saw begins, on the capture clock
+ * @param head  where it ends
+ */
+export const segmentSpan = (
+  start: number,
+  head: number,
+  seg: { start: number; end: number }
+): { from: number; to: number } => {
+  const from = Math.min(Math.max(start + seg.start, start), head)
+  return { from, to: Math.min(Math.max(start + seg.end, from), head) }
+}
+
+/**
  * Quiet this long and whatever is still provisional is written down.
  *
  * Sentences are committed once they are older than the lag above, which is
@@ -2285,15 +2310,27 @@ class LocalDriver implements TranscriptionDriver {
   }
 
   /**
-   * The window slides: audio older than the cap goes, and so does anything
-   * already written down — but never so much that the model is left with a
-   * fragment, which is what makes a short buffer read badly.
+   * The window slides to whatever has been written down, and no further.
+   *
+   * A sentence beginning before the commit point is skipped as already
+   * written, so a buffer that starts in the middle of one loses its opening
+   * words for good. Cutting exactly at the commit point makes the two
+   * boundaries the same boundary: every pass is shown the audio nobody has
+   * read yet and nothing else.
+   *
+   * It used to keep the last eight seconds of already-written audio in front
+   * of the model as context, which on a seven-second window was simply the
+   * whole window — so the cut was always the cap, always mid-sentence, and the
+   * overlap was re-decoded only to be thrown away. What the model needs of the
+   * last sentence it gets as a prompt, in `context`, which is text and costs
+   * nothing to carry.
+   *
+   * The cap still wins when the engine has fallen behind the room. That loses
+   * audio, and it is the only thing that stops the transcript drifting further
+   * behind for the rest of the service.
    */
   private slide(): void {
-    const keepFrom = Math.max(
-      this.head - BUFFER_CAP_SECONDS,
-      Math.min(this.committedUntil, this.head - COMMIT_LAG_SECONDS * 2)
-    )
+    const keepFrom = Math.max(this.head - BUFFER_CAP_SECONDS, this.committedUntil)
     if (keepFrom > this.pcmStart) this.dropTo(keepFrom)
   }
 
@@ -2334,8 +2371,7 @@ class LocalDriver implements TranscriptionDriver {
     const bounds = settleBounds(head, this.head, flush)
     const pending: string[] = []
     for (const seg of heard.segments) {
-      const from = start + seg.start
-      const to = start + seg.end
+      const { from, to } = segmentSpan(start, head, seg)
       const text = cleanWhisperLine(seg.text)
       if (!text) continue
       if (from < this.committedUntil - 0.05) continue
