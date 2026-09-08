@@ -83,6 +83,34 @@ test.describe('pipeline overhead', () => {
     expect(found[0].verses[0]?.text ?? '').toContain('all things work together')
   })
 
+  test('a preacher staying on one verse gets one card, not a column of them', async () => {
+    /*
+     * The detector forgets a reference after ten seconds, so a preacher who
+     * returns to a verse is heard again — which is right, and which produced
+     * a column of identical cards for a preacher who simply stayed on one.
+     * Watched on a recorded service: two Isaiah 46:1, both at 100%, the same
+     * quote under each, and the operator scrolling past copies to find what
+     * else had been heard.
+     */
+    const cards = async (): Promise<Detection[]> =>
+      (await storeState<Detection[]>(h.page, 'detections')).filter((d) => d.ref.startsWith('Habakkuk 2:4'))
+
+    await speak('let us look at Habakkuk chapter 2 verse 4')
+    await expect.poll(async () => (await cards()).length, { timeout: 8000 }).toBe(1)
+    const first = (await cards())[0]
+
+    // Past the detector's own window, so it genuinely raises it a second time.
+    await h.page.waitForTimeout(11_000)
+    await speak('again in Habakkuk chapter 2 verse 4, the just shall live by his faith')
+
+    // Long enough that a second card would certainly have appeared by now.
+    await h.page.waitForTimeout(4_000)
+    const after = await cards()
+    expect(after.length, 'the same reference was added a second time').toBe(1)
+    expect(after[0].id, 'the card was replaced rather than refreshed in place').toBe(first.id)
+    expect(after[0].at, 'the card kept the older time').toBeGreaterThanOrEqual(first.at)
+  })
+
   test('line to detection is the app overhead on top of ASR', async () => {
     // This is the number to add to whatever the chosen ASR provider costs.
     // Repeating one reference is deduplicated on purpose, so each run quotes a

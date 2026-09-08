@@ -231,6 +231,22 @@
   text-wrap: pretty;
 }
 
+/*
+ * What was heard, cut to three lines.
+ *
+ * A recogniser window runs to a paragraph, and printed whole it pushed the
+ * reference, the confidence and the buttons of the next detection off the
+ * panel — one card filling the rail. Three lines is enough to recognise the
+ * sentence and to judge a paraphrase by; the right-click menu opens the rest.
+ */
+.detSourceClamp {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
 .detActions {
   display: flex;
   align-items: center;

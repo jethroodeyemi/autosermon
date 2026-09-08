@@ -103,6 +103,9 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
    * "Follow live verse in Bible tab": chase whatever the output is showing.
    * Only a *change* of live reference moves the cursor, so the operator can
    * still walk the chapter by hand while a verse stays on screen.
+   *
+   * Read from the program rather than from the detections, so it is right
+   * however the verse got there — Auto live, a click, a hotkey or this tab.
    */
   const followed = useRef<string | null>(null)
   useEffect(() => {
@@ -110,11 +113,40 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     const content = program.content
     const live = content?.type === 'scripture' ? content.verses[0]?.ref ?? null : null
     if (!live || live === followed.current) return
+
     const i = chapterVerses.findIndex((v) => v.ref === live)
-    if (i < 0) return
+    if (i >= 0) {
+      followed.current = live
+      setCurrentVerse(i)
+      return
+    }
+
+    /*
+     * The live verse is in another chapter, so open that chapter.
+     *
+     * This used to give up here, and giving up is almost always what happened:
+     * a chapter holds one book's worth of the morning and a preacher moves
+     * between books every few minutes. Watched on a recorded service, the
+     * browser sat on Genesis 1 — where it opens — for the entire sermon while
+     * the panel beside it filled with Matthew 19:26 at full confidence and
+     * that verse was live on every screen in the building. The setting is on
+     * by default and reads as broken, because within a chapter it works.
+     *
+     * `loadChapter` takes the whole reference and places the cursor on its
+     * verse, and the effect above scrolls that verse into view.
+     */
+    if (draft.trim() !== bibleRef.trim()) return
     followed.current = live
-    setCurrentVerse(i)
-  }, [program.content, chapterVerses, general?.followLiveInBibleTab, setCurrentVerse])
+    void loadChapter(live)
+  }, [
+    program.content,
+    chapterVerses,
+    general?.followLiveInBibleTab,
+    setCurrentVerse,
+    loadChapter,
+    draft,
+    bibleRef
+  ])
 
   /* ---------------------------------------------------------- keyboard */
 

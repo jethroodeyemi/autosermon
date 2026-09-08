@@ -1071,6 +1071,62 @@ test.describe('the chapter browser', () => {
     await expect.poll(async () => storeState<number>(h.page, 'currentVerseIndex')).toBe(4)
     await invoke(h.page, 'program:clear')
   })
+
+  test('the Bible tab opens the chapter a live verse is in, not just its own', async () => {
+    /*
+     * The half of following that was missing, and the half that matters.
+     *
+     * Following only moved the cursor when the live verse was already in the
+     * chapter on screen, and gave up otherwise — so it worked inside a chapter
+     * and never between them, which is where a sermon spends its time. Watched
+     * on a recorded service: the browser sat on Genesis 1, where it opens, for
+     * the whole sermon while Matthew 19:26 was detected at full confidence and
+     * live on every screen in the building.
+     */
+    await patch({ bible: { general: { followLiveInBibleTab: true } } })
+    await h.page.getByLabel('Bible reference').fill('Genesis 1')
+    await h.page.getByRole('button', { name: 'Load' }).click()
+    await expect.poll(async () => storeState<string>(h.page, 'bibleRef')).toBe('Genesis 1')
+
+    const verses = await versesOf('Matthew 19:26')
+    await invoke(h.page, 'program:show', {
+      type: 'scripture',
+      verses,
+      ref: 'Matthew 19:26',
+      translation: 'KJV'
+    })
+
+    await expect
+      .poll(async () => storeState<string>(h.page, 'bibleRef'), {
+        message: 'the browser stayed in Genesis while another book was live'
+      })
+      .toBe('Matthew 19:26')
+    // Matthew 19 holds thirty verses, and the cursor sits on the twenty-sixth.
+    await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses')).length).toBe(30)
+    expect(await storeState<number>(h.page, 'currentVerseIndex')).toBe(25)
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('but not while the operator is part way through typing a reference', async () => {
+    // Loading a chapter rewrites the reference box, so chasing a verse that
+    // goes live mid-keystroke would throw away what was being typed.
+    await patch({ bible: { general: { followLiveInBibleTab: true } } })
+    await h.page.getByLabel('Bible reference').fill('Genesis 1')
+    await h.page.getByRole('button', { name: 'Load' }).click()
+    await expect.poll(async () => storeState<string>(h.page, 'bibleRef')).toBe('Genesis 1')
+
+    await h.page.getByLabel('Bible reference').fill('Habakk')
+    const verses = await versesOf('Matthew 19:26')
+    await invoke(h.page, 'program:show', {
+      type: 'scripture',
+      verses,
+      ref: 'Matthew 19:26',
+      translation: 'KJV'
+    })
+    await expect(h.page.getByLabel('Bible reference')).toHaveValue('Habakk')
+    expect(await storeState<string>(h.page, 'bibleRef')).toBe('Genesis 1')
+    await invoke(h.page, 'program:clear')
+  })
 })
 
 /* ======================================================================== */

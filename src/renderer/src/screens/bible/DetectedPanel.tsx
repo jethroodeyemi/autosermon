@@ -88,6 +88,8 @@ export const DetectedPanel: React.FC = () => {
   const bodyRef = useRef<HTMLDivElement>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
+  /** Detections whose heard-text the operator has asked to see in full. */
+  const [openQuotes, setOpenQuotes] = useState<ReadonlySet<string>>(() => new Set())
 
   const bible = settings?.bible
   const general = bible?.general
@@ -204,6 +206,21 @@ export const DetectedPanel: React.FC = () => {
     { label: 'Add as slide', onSelect: () => void actions.addSlide(verseText(d), d.ref) },
     { label: 'Open in Bible tab', onSelect: () => void actions.openInBibleTab(d.ref) },
     { label: 'Copy text', onSelect: () => void actions.copyText(`${verseText(d)}\n${d.ref}`) },
+    ...(d.sourceText
+      ? [
+          {
+            label: openQuotes.has(d.id) ? 'Hide what was heard' : 'Show what was heard',
+            checked: openQuotes.has(d.id),
+            onSelect: () =>
+              setOpenQuotes((was) => {
+                const next = new Set(was)
+                if (!next.delete(d.id)) next.add(d.id)
+                return next
+              })
+          },
+          { label: 'Copy what was heard', onSelect: () => void actions.copyText(d.sourceText ?? '') }
+        ]
+      : []),
     {
       label: d.manual ? 'Unstar' : 'Star',
       checked: d.starred,
@@ -422,6 +439,7 @@ export const DetectedPanel: React.FC = () => {
                   markRead(row.detection.id)
                   openAt(e, detectionMenu(row.detection))
                 }}
+                quoteOpen={openQuotes.has(row.detection.id)}
               />
             ) : (
               <NoteRow
@@ -475,6 +493,8 @@ interface DetectionRowProps {
   onOpen: () => void
   onStar: () => void
   onMenu: (e: React.MouseEvent) => void
+  /** Whether the words that were heard are shown in full or clamped. */
+  quoteOpen: boolean
 }
 
 const DetectionRow: React.FC<DetectionRowProps> = ({
@@ -488,7 +508,8 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
   onAddSlide,
   onOpen,
   onStar,
-  onMenu
+  onMenu,
+  quoteOpen
 }) => (
   <div
     className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
@@ -537,7 +558,16 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
     ) : (
       <p className={s.detSource}>No verse text in the current translation.</p>
     )}
-    {d.sourceText && <p className={s.detSource}>“{d.sourceText}”</p>}
+    {/*
+      The words that were heard, which are context rather than content.
+      A recogniser window can run to a paragraph, and printed whole it pushed
+      the verse, the confidence and the buttons off the panel — one detection
+      filling the rail. Three lines is enough to recognise what was said and to
+      judge a paraphrase by; the right-click menu shows the rest.
+    */}
+    {d.sourceText && (
+      <p className={cx(s.detSource, !quoteOpen && s.detSourceClamp)}>“{d.sourceText}”</p>
+    )}
 
     <div className={s.detActions}>
       <Button

@@ -75,6 +75,16 @@ const autoHoldMs = (settings: Settings | null): number | undefined => {
 }
 
 /**
+ * How long the same reference goes on being the same detection.
+ *
+ * Long enough to cover a passage being read, restated and returned to, which
+ * is how a preacher treats the verse he is on; short enough that coming back
+ * to it later in the sermon is a new card, which is the thing the detector's
+ * own ten-second window exists to allow.
+ */
+const REPEAT_DETECTION_MS = 120_000
+
+/**
  * What an operator set by hand, carried onto a rewritten running order.
  *
  * The assistant is told to send every session back, not only the ones it
@@ -633,7 +643,58 @@ export const useStore = create<Store>()(
           })
           break
         case 'transcription:detection':
-          set((st) => ({ detections: [e.detection, ...st.detections].slice(0, 500) }))
+          /*
+           * The same reference again is the same card, not another one.
+           *
+           * The detector deliberately forgets a reference after ten seconds so
+           * a preacher who returns to a verse gets it again — but a preacher
+           * who stays on one, reading it and coming back to it over a couple
+           * of minutes, produced a column of identical cards. Two Isaiah 46:1
+           * at 100% and the same quote, one under the other, and the operator
+           * scrolling past copies to find what else had been heard.
+           *
+           * So a repeat refreshes the card already at the top: its time, its
+           * words and the best confidence either reading had, keeping the id
+           * so nothing downstream treats it as new, and keeping whether the
+           * operator had starred or seen it.
+           */
+          set((st) => {
+            /*
+             * Anywhere in the recent window, not only at the top.
+             *
+             * Matching the newest card alone looked sufficient and was not:
+             * tier 2 runs asynchronously over a rolling window of lines, so
+             * something else lands between two readings of the same verse
+             * often enough. Then there were two Habakkuk 2:4 with one card
+             * between them, which is the same redundancy a row apart.
+             */
+            const was = st.detections.findIndex(
+              (d) => d.ref === e.detection.ref && e.detection.at - d.at < REPEAT_DETECTION_MS
+            )
+            if (was < 0) return { detections: [e.detection, ...st.detections].slice(0, 500) }
+            /*
+             * On the reference alone, not on which tier found it.
+             *
+             * One sentence can raise the same verse twice — "again in Habakkuk
+             * 2:4, the just shall live by his faith" is a reference tier 1
+             * parses and, in the same breath, wording tier 2 recognises. So a
+             * repeat keeps whichever reading is the stronger claim: a
+             * reference the preacher said outranks a resemblance the app
+             * noticed.
+             */
+            const before = st.detections[was]
+            const direct = before.kind === 'direct' ? before : e.detection
+            const merged: Detection = {
+              ...e.detection,
+              id: before.id,
+              kind: before.kind === 'direct' ? before.kind : e.detection.kind,
+              verses: direct.verses.length ? direct.verses : e.detection.verses,
+              starred: before.starred,
+              read: before.read,
+              confidence: Math.max(before.confidence, e.detection.confidence)
+            }
+            return { detections: [merged, ...st.detections.filter((_, i) => i !== was)] }
+          })
           /*
            * Auto live sends a reference out; it does not send out a guess.
            *
