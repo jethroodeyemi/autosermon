@@ -9,6 +9,8 @@
 import { describe, expect, it } from 'vitest'
 import { heardKey, repairHeardBooks } from '../../src/main/services/transcription/books-heard'
 import { parseReferences } from '../../src/main/services/bible/parser'
+import { findBook } from '../../src/main/services/bible/books'
+import { normaliseForDetection } from '../../src/main/services/transcription/detect'
 
 /** What the detector ends up with: repaired, then parsed. */
 const refs = (text: string): string[] =>
@@ -149,5 +151,26 @@ describe('one edit, and only when a citation was said aloud', () => {
      */
     expect(repairHeardBooks('zacchaeus chapter 4 verse 7')).not.toContain('Peter')
     expect(repairHeardBooks('the verse 4 says')).toBe('the verse 4 says')
+  })
+})
+
+/**
+ * "Hebrew" without its s, which is how the recogniser writes it.
+ *
+ * A teaching service said "Hebrew 4 12" and "Hebrew 4:12" and neither reached
+ * a book: `hebr` was already an alias and `hebrew` — one letter longer — was
+ * not, because it is also a word of its own.
+ */
+describe('the book the recogniser spells as the language', () => {
+  it('reads Hebrew with a chapter and verse as Hebrews', () => {
+    expect(findBook('hebrew')?.name).toBe('Hebrews')
+  })
+
+  it.each([
+    'the Hebrew people were slaves in Egypt',
+    'he spoke in Hebrew and Greek',
+    'the Hebrew children in the fiery furnace'
+  ])('leaves the language and the people alone: %s', (line) => {
+    expect(parseReferences(normaliseForDetection(line))).toHaveLength(0)
   })
 })

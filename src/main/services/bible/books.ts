@@ -83,7 +83,16 @@ const SEEDS: Seed[] = [
   { n: '2 Timothy', a: '2 Tim', t: 'NT', x: ['timothy', 'tim', 'ti', 'tm'], v: [18,26,17,22] },
   { n: 'Titus', a: 'Titus', t: 'NT', x: ['tit', 'tt'], v: [16,15,15] },
   { n: 'Philemon', a: 'Phlm', t: 'NT', x: ['philem', 'phm', 'pm'], v: [25] },
-  { n: 'Hebrews', a: 'Heb', t: 'NT', x: ['hbr', 'hebr'], v: [14,18,19,16,14,20,28,13,28,39,40,29,25] },
+  /*
+   * "hebrew" without its s, which is how the recogniser writes it: a teaching
+   * service said "Hebrew 4 12" and "Hebrew 4:12" and neither reached a book,
+   * because "hebrew" is a word of its own and was not an alias. `hebr` was
+   * already here and is one letter shorter.
+   *
+   * A book name only becomes a reference with a chapter after it, so the
+   * language and the people are untouched.
+   */
+  { n: 'Hebrews', a: 'Heb', t: 'NT', x: ['hbr', 'hebr', 'hebrew'], v: [14,18,19,16,14,20,28,13,28,39,40,29,25] },
   { n: 'James', a: 'Jas', t: 'NT', x: ['jam', 'jm'], v: [27,26,18,17,20] },
   { n: '1 Peter', a: '1 Pet', t: 'NT', x: ['peter', 'pet', 'pe', 'pt', 'ptr'], v: [25,25,22,19,14] },
   { n: '2 Peter', a: '2 Pet', t: 'NT', x: ['peter', 'pet', 'pe', 'pt', 'ptr'], v: [21,22,18] },
