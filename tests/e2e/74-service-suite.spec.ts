@@ -157,7 +157,17 @@ test('the app runs this whole service', async () => {
           })
           .sort((a, b) => b.shared - a.shared)
         const best = scored[0]
-        const clear = best && best.shared >= 3 && best.shared > (scored[1]?.shared ?? 0)
+        /*
+         * Two of a song's own words, and clear of everything else.
+         *
+         * Three was too shy to stand in for a model. "I hear the stars" — the
+         * app's own hearing of "I see the stars, and I hear the rolling
+         * thunder" — shares "stars" and "hear" with the hymn and nothing at
+         * all with any other song on the list, and a refusal there is not what
+         * a model would do. Being uniquely ahead is what keeps it honest: on a
+         * tie it still refuses, which is the answer that matters most.
+         */
+        const clear = best && best.shared >= 2 && best.shared > (scored[1]?.shared ?? 0)
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           JSON.stringify({

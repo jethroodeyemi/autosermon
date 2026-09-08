@@ -709,9 +709,10 @@ const onLine = (line: TranscriptLine): void => {
     if (naming || at - lastAskedAt < ASK_EVERY_MS) break followSong
     lastAskedAt = at
     naming = true
-    const songs = searching.songs().map((id) => items.get(id)).filter((i): i is ServiceItem => Boolean(i))
+    const songsToName = searching.songs().map((id) => items.get(id)).filter((i): i is ServiceItem => Boolean(i))
+    trace('ask-model', { heard: heardLately.slice(-120), songs: songsToName.length })
     const heard = heardLately
-    void nameSong(ctx(), heard, songs)
+    void nameSong(ctx(), heard, songsToName)
       .then((named) => {
         naming = false
         /*
@@ -721,6 +722,7 @@ const onLine = (line: TranscriptLine): void => {
          * may have found the song itself — and it is the better authority when
          * it has, because it knows the line as well as the song.
          */
+        trace('model-said', { named, position: position?.itemId ?? null })
         if (!named || position || !enabled) return
         const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
         showSlide(named, best?.itemId === named ? best.slideIndex : 0)
