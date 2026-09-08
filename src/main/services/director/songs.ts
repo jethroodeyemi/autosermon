@@ -669,6 +669,38 @@ export const shouldFollow = (
 }
 
 /**
+ * How far ahead an unsettled line may move the screens: to the next slide.
+ *
+ * A choir sings forwards. Allowed to move anywhere in the song, the fast path
+ * put up slides 4, 3, 4, 13, 2 and 3 of the same hymn inside a minute, and 1,
+ * 4, 5, 4, 5, 2 inside the next — every one of them under two seconds from the
+ * room, and half of them backwards. Replaying the follower's own recorded
+ * inputs over eighteen minutes of a worship set, one rule at a time:
+ *
+ *                            slides shown   back to the one before   right line
+ *   no unsettled moves at all      141                19                17%
+ *   anywhere in the song           223                61                19%
+ *   the next slide only            172                36                19%
+ *
+ * The fast path costs nothing in accuracy and buys three seconds; what it cost
+ * was flicker, and nearly all of that was moving backwards. A chorus genuinely
+ * coming round again is a backward jump, and the settled line three seconds
+ * behind makes it — this only says the screens will not guess at one.
+ */
+export const PROVISIONAL_STEPS = 1
+
+/** Whether an unsettled line may move from `from` to `to`. */
+export const movesForward = (
+  from: SongPosition,
+  to: { itemId: Id; slideIndex: number },
+  steps: number = PROVISIONAL_STEPS
+): boolean => {
+  if (to.itemId !== from.itemId) return false
+  const step = to.slideIndex - from.slideIndex
+  return step >= 1 && step <= steps
+}
+
+/**
  * How many heard lines must agree before a new song reaches the screens, and
  * how long they have to agree in.
  *

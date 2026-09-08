@@ -24,11 +24,9 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
+import { RUNS, libraryOf, looksLike, runFileFor, slideTruth, sungRuns } from './song-truth.mjs'
 
-const { SongIndex, SongEntry, shouldFollow, lyricKeys } = await import('../../src/main/services/director/songs.ts')
-const { songSlides } = await import('../../src/main/services/docs/songbook.ts')
-
-const RUNS = '.cache/runs'
+const { SongIndex, SongEntry, shouldFollow } = await import('../../src/main/services/director/songs.ts')
 const only = process.argv[2]
 /** Whether to keep moving between heard lines at the pace the last one showed. */
 const PACE = process.env.PACE === '1'
@@ -90,100 +88,12 @@ const FRESH = Number(process.env.FRESH ?? '0')
  */
 const WHOLE = Number(process.env.WHOLE ?? '0')
 
-/** The library the app was given: the songs the church sang, as they sang them. */
-const libraryOf = (truth) => {
-  const byTitle = new Map()
-  for (const song of truth.songs ?? []) {
-    const lines = (song.lines ?? []).map((l) => l.trim()).filter(Boolean)
-    if (lines.length < 4) continue
-    const key = song.title.toLowerCase().trim()
-    const have = byTitle.get(key) ?? []
-    byTitle.set(key, have.length >= lines.length ? have : lines)
-  }
-  let n = 0
-  return [...byTitle.entries()].map(([key, lines]) => ({
-    id: `i${(n += 1)}`,
-    kind: 'song',
-    name: truth.songs.find((s) => s.title.toLowerCase().trim() === key)?.title ?? key,
-    slides: songSlides(lines, 2)
-  }))
-}
-
-/** When each song was sung, and until when. */
-const sungRuns = (truth) => {
-  const first = new Map()
-  for (const song of truth.songs ?? []) {
-    if ((song.lines ?? []).length < 4) continue
-    const key = song.title.toLowerCase().trim()
-    if (!first.has(key) || first.get(key).at > song.at) first.set(key, { title: song.title, at: song.at })
-  }
-  const runs = [...first.values()].sort((a, b) => a.at - b.at)
-  return runs.map((r, i) => ({ ...r, until: runs[i + 1]?.at ?? r.at + 300 }))
-}
-
-/**
- * The newest run of a service, wherever it was filed.
- *
- * Runs get archived into `old/`, and a run of a particular recogniser is filed
- * under its own name so it cannot overwrite the local engine's. Looking only
- * for `suite-<id>.json` in one directory meant s14 was never scored at all —
- * its run is `suite-s14-small.json` — while the sibling harness in
- * tests/unit/verse-replay.test.ts already searched all four names.
- */
-const runFileFor = (svc) =>
-  [`${RUNS}/suite-${svc}.json`, `${RUNS}/suite-${svc}-small.json`, `${RUNS}/old/suite-${svc}.json`].find((p) =>
-    existsSync(p)
-  ) ?? null
-
 const services = readdirSync(RUNS)
   .filter((f) => /^truth-s\d+\.json$/.test(f))
   .map((f) => f.slice(6, -5))
   .filter((s) => !only || s === only)
   .filter((s) => runFileFor(s))
   .sort()
-
-/**
- * Which slide the choir was actually on, from YouTube's own timed captions.
- *
- * "The right song is up" is not the question a congregation asks; they ask
- * whether the words in front of them are the words being sung. Song accuracy
- * cannot see the difference between following a hymn line by line and putting
- * its first slide up and leaving it there for nine minutes.
- *
- * The captions carry a timestamp on every line, so the words sung around a
- * moment are known. The slide of the live song whose words best overlap them
- * is the slide that should have been up.
- */
-const slideTruth = (said, item, when, showing) => {
-  const near = said.filter((c) => c.at >= when - 6 && c.at <= when + 6)
-  if (!near.length) return null
-  const heard = new Set(lyricKeys(near.map((c) => c.text).join(' ')))
-  if (heard.size < 3) return null
-  const overlap = (index) => {
-    const slide = item.slides[index]
-    if (!slide) return 0
-    const keys = new Set(lyricKeys(slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join(' ')))
-    if (!keys.size) return 0
-    let shared = 0
-    for (const k of keys) if (heard.has(k)) shared += 1
-    return shared / keys.size
-  }
-  let best = 0
-  for (let i = 0; i < item.slides.length; i += 1) best = Math.max(best, overlap(i))
-  // Weak overlap everywhere means the captions did not hear this line; no
-  // answer is better than a wrong one.
-  if (best < 0.4) return null
-  /*
-   * Judged on the words shown, not the slide's number.
-   *
-   * These songs repeat themselves on paper: "I Am More Than A Song" prints "I
-   * am more than a song" on slides 0, 2, 4 and 7 and "this living sacrifice"
-   * on 10 and 12. A follower that moves from slide 12 to slide 4 has changed
-   * nothing a congregation can see, and scoring it as a mistake measures the
-   * printing rather than the app.
-   */
-  return overlap(showing) >= best - 0.05
-}
 
 const totals = { sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0 }
 console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide')
@@ -328,7 +238,6 @@ for (const svc of services) {
   }
 
   /* Was that song being sung when it went up? */
-  const looksLike = (a, b) => String(a).toLowerCase().includes(String(b).toLowerCase().slice(0, 18))
   const entries = events.filter((e, i) => i === 0 || events[i - 1].itemId !== e.itemId)
   const wrongTime = entries.filter(
     (e) => !runs.some((r) => looksLike(e.name, r.title) && e.at >= r.at - 90 && e.at <= r.until + 60)

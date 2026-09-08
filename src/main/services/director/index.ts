@@ -33,7 +33,7 @@ import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
 import { roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
-import { SongEntry, SongIndex, shouldFollow, type SongMatch, type SongPosition } from './songs'
+import { SongEntry, SongIndex, movesForward, shouldFollow, type SongMatch, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
@@ -323,6 +323,35 @@ const markServiceTime = (seconds: number | undefined): void => {
  */
 const TRACE = process.env.AUTOSERMON_DIRECTOR_LOG ?? ''
 
+/**
+ * Every input the song follower saw, so its rules can be replayed offline.
+ *
+ * The provisional path can only be tuned by replaying a service, and a replay
+ * costs nineteen minutes and does not repeat: whisper's buffer boundaries fall
+ * where the wall clock puts them, so four runs of code that differed hardly at
+ * all produced 82, 71, 84 and 102 slide changes. Differences that size swallow
+ * every rule worth testing.
+ *
+ * What does repeat is the line stream. Written down with the two flags the
+ * follower consults — whether the service is somewhere songs are looked for,
+ * and whether the room is audibly singing — a rule can be scored against a
+ * real morning in milliseconds, and against the captions' own account of which
+ * line was being sung.
+ *
+ * Off unless AUTOSERMON_FOLLOW_LOG names a file.
+ */
+const FOLLOW_LOG = process.env.AUTOSERMON_FOLLOW_LOG ?? ''
+
+const follow = (row: Record<string, unknown>): void => {
+  if (!FOLLOW_LOG) return
+  try {
+    appendFileSync(FOLLOW_LOG, `${JSON.stringify(row)}
+`)
+  } catch {
+    // Diagnostics must never be able to stop a service.
+  }
+}
+
 const trace = (what: string, detail: unknown): void => {
   if (!TRACE) return
   try {
@@ -515,6 +544,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   shownSettled = settled
+  follow({ k: 'show', at: now(), name: item.name, slide: slideIndex, settled })
   publish()
 }
 
@@ -729,6 +759,8 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
    * choir having moved on from the recogniser having changed its mind.
    */
   if (match.hits < PROVISIONAL_MOVE_WORDS) return
+  // Forwards, and one slide at a time. See `PROVISIONAL_STEPS`.
+  if (!movesForward(position, match)) return
   if (!shouldFollow(match, true, true)) return
   showSlide(match.itemId, match.slideIndex, false)
 }
@@ -736,6 +768,19 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
 const onLine = (line: TranscriptLine): void => {
   if (!enabled || !line.text.trim()) return
   actingOnHeardAt = line.heardAt ?? null
+  if (FOLLOW_LOG) {
+    const at = now()
+    follow({
+      k: 'line',
+      at,
+      t: line.t,
+      id: line.id,
+      final: line.final,
+      look: shouldLookForSongs(at),
+      sing: soundSeen && at - singingAt < SINGING_MEMORY_MS,
+      text: line.text
+    })
+  }
   if (!line.final) {
     followProvisional(line, now())
     return
@@ -1171,6 +1216,7 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
   soundSeen = true
   markServiceTime(sound.atSeconds)
   trace('sound', { voiced: sound.voiced, at: sound.atSeconds })
+  follow({ k: 'sound', at: now(), t: sound.atSeconds ?? null, voiced: sound.voiced })
   if (!sound.voiced) return
   const at = now()
   singingAt = at
