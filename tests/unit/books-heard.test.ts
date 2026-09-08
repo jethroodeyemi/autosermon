@@ -96,3 +96,58 @@ describe('a name the parser already knows', () => {
     expect(repairHeardBooks(said)).toBe(said)
   })
 })
+
+describe('the books too short to have a skeleton', () => {
+  /*
+   * Isaiah reduces to `is`, John to `jn`, Luke to `lk`, and Job, Joel, Jude
+   * and Ruth are no longer either. Every one of them used to be left out of
+   * the table for being under three consonants, so no mishearing of the
+   * most-read books in the canon could be repaired at all.
+   */
+  it('repairs a short book heard with something stuck on the end', () => {
+    // Said twice in one recorded service, and detected neither time.
+    expect(refs('isaac 49 verse 11 we are going to read')).toContain('Isaiah 49:11')
+  })
+
+  it('still refuses a word that is merely near one', () => {
+    /*
+     * Two consonants are near everything, so nearness is not what is asked
+     * for: the heard word has to begin with the book and add no more than one
+     * consonant. "Jonathan" reduces to `jntn` against John's `jn` — it starts
+     * with it and is two longer, which is a different word rather than a
+     * mishearing.
+     */
+    expect(repairHeardBooks('jonathan 3 verse 16')).toBe('jonathan 3 verse 16')
+    expect(repairHeardBooks('isaacs 49 verse 11')).toBe('isaacs 49 verse 11')
+    // And nothing at all without the cue, however close it lands.
+    expect(repairHeardBooks('isaac 49 11')).toBe('isaac 49 11')
+  })
+})
+
+describe('one edit, and only when a citation was said aloud', () => {
+  it('repairs a book one consonant out', () => {
+    // Both from the same morning: the reading, and the reference for it.
+    expect(refs('zacchaeus chapter 4 verse 7')).toContain('Zechariah 4:7')
+    expect(refs('but God is bigger. Zacharias 4 verse 7 says')).toContain('Zechariah 4:7')
+  })
+
+  it('will not do it for a number alone', () => {
+    /*
+     * The two inventions this cost when the cue was not required, over twelve
+     * recorded services. Both were licensed by `ORDINAL`, which cannot tell
+     * the English pronoun "I" from the Roman numeral.
+     */
+    expect(repairHeardBooks('of us, I think about 11 day says')).toBe('of us, I think about 11 day says')
+    expect(repairHeardBooks('I was the first son of 15 And I')).toBe('I was the first son of 15 And I')
+  })
+
+  it('never repairs the cue word itself', () => {
+    /*
+     * "chapter" is one edit from Peter once the vowels are gone, and it stands
+     * exactly where a book stands: "zacchaeus chapter 4" came back as
+     * "zacchaeus Peter 4".
+     */
+    expect(repairHeardBooks('zacchaeus chapter 4 verse 7')).not.toContain('Peter')
+    expect(repairHeardBooks('the verse 4 says')).toBe('the verse 4 says')
+  })
+})

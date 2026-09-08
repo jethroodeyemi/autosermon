@@ -75,8 +75,7 @@ const bookTable = (): Array<{ name: string; key: string }> => {
   for (const book of BOOKS) {
     const bare = book.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim()
     const key = heardKey(bare)
-    // Two consonants is not a book, it is a coincidence waiting to happen.
-    if (key.length < 3 || seen.has(key)) continue
+    if (!key || seen.has(key)) continue
     seen.add(key)
     table.push({ name: bare, key })
   }
@@ -84,16 +83,63 @@ const bookTable = (): Array<{ name: string; key: string }> => {
 }
 
 /** Nearest book to what was heard, or null when nothing is close enough. */
-const nearestBook = (phrase: string, limit = 0.2): string | null => {
+const nearestBook = (phrase: string, limit = 0.2, cued = false): string | null => {
   const key = heardKey(phrase)
   if (key.length < 3) return null
   let bestName: string | null = null
   let bestScore = Infinity
+  let bestEdits = Infinity
+  /*
+   * Which books are equally near, because an arbitrary pick is not a repair.
+   *
+   * Books, not entries: the table holds every alias, so Isaiah is in it as
+   * "Isaiah", "Isa", "Isai" and "Esaias", several of which reduce to the same
+   * skeleton. Counting rows made a book its own rival and refused every
+   * repair.
+   */
+  const equallyNear = new Set<string>()
   for (const entry of bookTable()) {
-    const score = distance(key, entry.key) / Math.max(key.length, entry.key.length)
+    /*
+     * A book of two consonants is matched by what it starts with, not by how
+     * far away it is.
+     *
+     * Isaiah reduces to `is`, John to `jn`, Luke to `lk`, and Job, Joel, Jude
+     * and Ruth are no longer either. These used to be left out of the table
+     * altogether — two consonants being "a coincidence waiting to happen" — so
+     * no mishearing of the most-read books in the canon could ever be
+     * repaired. A preacher said Isaiah 49 twice, it arrived as "isaac 49 verse
+     * 11", and nothing could be done with it.
+     *
+     * Distance is the wrong measure at that length: one edit out of two is
+     * half the word, and everything is close to everything. What a mishearing
+     * of a short book actually looks like is the book with something stuck on
+     * the end — "Isaac" for Isaiah, "Johnson" for John — so that is what is
+     * asked for, and only one consonant of it.
+     */
+    if (entry.key.length < 3) {
+      if (!cued || !key.startsWith(entry.key) || key.length - entry.key.length > 1) continue
+      const score = 1 / Math.max(key.length, entry.key.length)
+      if (score < bestScore) {
+        bestScore = score
+        bestEdits = 1
+        bestName = entry.name
+        equallyNear.clear()
+        equallyNear.add(entry.name)
+      } else if (score === bestScore) {
+        equallyNear.add(entry.name)
+      }
+      continue
+    }
+    const edits = distance(key, entry.key)
+    const score = edits / Math.max(key.length, entry.key.length)
     if (score < bestScore) {
       bestScore = score
+      bestEdits = edits
       bestName = entry.name
+      equallyNear.clear()
+      equallyNear.add(entry.name)
+    } else if (score === bestScore) {
+      equallyNear.add(entry.name)
     }
   }
   if (!bestName) return null
@@ -106,7 +152,29 @@ const nearestBook = (phrase: string, limit = 0.2): string | null => {
    * match completely.
    */
   const ceiling = key.length <= 3 ? 0 : limit
-  return bestScore <= ceiling ? bestName : null
+  if (bestScore <= ceiling) return bestName
+  /*
+   * Unless one book, and only one, is a single edit away.
+   *
+   * The exactness above cost two references in one recorded service. The
+   * preacher said Isaiah 49 twice and it arrived as "isaac 49 verse 11";
+   * he read Zechariah 4 and it arrived as "zacchaeus chapter 4 verse 7".
+   * "Isaac" reduces to `isk` against Isaiah's `is`, and "Zacchaeus" to `sks`
+   * against Zechariah's `skr` — one edit each, and a third of three is a third,
+   * so both were thrown away and the congregation saw neither passage.
+   *
+   * This is only reached from `repairHeardBooks`, which has already satisfied
+   * itself that somebody was announcing a citation — an ordinal, the word
+   * "chapter" or "verse", or a chapter and verse together. That is the test
+   * doing the real work, and it is why loosening the phonetics here is not the
+   * thing the comment above warns against: a word merely standing in front of
+   * a number never gets this far.
+   *
+   * One edit and one candidate. Where two books are equally close the heard
+   * word has not named either of them, and guessing between them is how a
+   * congregation ends up reading a passage nobody mentioned.
+   */
+  return cued && bestEdits === 1 && equallyNear.size === 1 ? bestName : null
 }
 
 /**
@@ -114,6 +182,9 @@ const nearestBook = (phrase: string, limit = 0.2): string | null => {
  * The parser understands both, so either may be written back.
  */
 const ORDINAL = '(?:[123]|1st|2nd|3rd|first|second|third|i{1,3})'
+
+/** Words that announce a citation, and are never the book being announced. */
+const CUE_WORD = /^(?:chapters?|verses?|vv?|vs)$/i
 
 /*
  * One or two words immediately before something shaped like a chapter number.
@@ -170,10 +241,40 @@ export const repairHeardBooks = (text: string): string =>
       /^\s*[:.,-]?\s*\d{1,3}\b/.test(after)
     if (!announced) return whole
 
+    /*
+     * Said in so many words, or merely followed by a number.
+     *
+     * The looser repairs below — a book of two consonants, and a skeleton one
+     * edit out — are allowed only where somebody actually said "chapter" or
+     * "verse", or wrote the colon. A number alone is not enough, and the
+     * difference is not academic: over twelve recorded services those two
+     * repairs found four real citations, every one of them cued, and invented
+     * two, neither of which was. "I think about 11 day" became Obadiah 11 —
+     * the ordinal that licensed it being the English pronoun "I", which this
+     * pattern cannot tell from the Roman numeral — and "I was the first son of
+     * 15" became 1 Samuel 15.
+     */
+    const cued =
+      /chapters?|verses?/i.test(tail) ||
+      /chapters?|verses?/i.test(words) ||
+      /^\s*[:.,]?\s*(?:\d{1,3}\s*)?(?:verses?|vv?|vs)\b/i.test(after) ||
+      /^\s*:\s*\d{1,3}\b/.test(after)
+
     const trimmed = words.trim()
     // Already a book the parser knows: never touch it.
     if (findBook(trimmed)) return whole
-    const lastWord = trimmed.split(/\s+/).pop() ?? ''
+    /*
+     * The cue is not the book.
+     *
+     * "Zacchaeus chapter 4" puts "chapter" immediately before the number, so
+     * that is the word this arrives holding — and `chapter` is one edit from
+     * Peter once the vowels are gone. Repairing it turns a citation somebody
+     * really made into one they did not: "zacchaeus Peter 4 verse 7".
+     */
+    const parts = trimmed.split(/\s+/).filter(Boolean)
+    const at = parts.map((w) => CUE_WORD.test(w)).lastIndexOf(false)
+    if (at < 0) return whole
+    const lastWord = parts[at]
     if (findBook(lastWord)) return whole
 
     /*
@@ -184,11 +285,14 @@ export const repairHeardBooks = (text: string): string =>
      * books do arrive as two words, so the pair is still worth trying, but
      * only as a fallback.
      */
-    const oneWord = nearestBook(lastWord)
-    const bothWords = oneWord ? null : trimmed.includes(' ') ? nearestBook(trimmed) : null
+    const pair = at > 0 ? `${parts[at - 1]} ${lastWord}` : ''
+    const oneWord = nearestBook(lastWord, 0.2, cued)
+    const bothWords = oneWord || !pair ? null : nearestBook(pair, 0.2, cued)
     const chosen = oneWord ?? bothWords
     if (!chosen) return whole
 
-    const kept = oneWord ? trimmed.slice(0, trimmed.length - lastWord.length) : ''
-    return `${ordinal ?? ''}${kept}${chosen}${tail}`
+    const rebuilt = [...parts]
+    if (oneWord) rebuilt[at] = chosen
+    else rebuilt.splice(at - 1, 2, chosen)
+    return `${ordinal ?? ''}${rebuilt.join(' ')}${tail}`
   })
