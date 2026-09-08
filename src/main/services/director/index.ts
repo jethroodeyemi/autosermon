@@ -562,83 +562,45 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
 }
 
 /**
- * A line the recogniser has not settled on yet, for the follower alone.
+ * A heard line, dispatched by whatever part of the service this is.
  *
- * The engine answers about once a second. A paragraph closes on a pause or at
- * twenty-five seconds, and continuous singing never gives a pause — so during
- * a worship set the follower was handed a line every twenty-five to thirty-one
- * seconds and nothing in between. Measured over one set: every song went up
- * correctly, between sixteen and thirty-five seconds after the choir moved to
- * it, and every one of those delays was exactly one paragraph gap. The
- * follower was not wrong about the songs, it was starved of the words.
+ * Settled lines only. Following a song on the recogniser's provisional text
+ * was tried, because during continuous singing a paragraph runs to its
+ * twenty-five second cap and the follower was handed a line every twenty-five
+ * to thirty-one seconds while the engine answered every one. Measured on a
+ * worship set it worked: every song change came fourteen to forty seconds
+ * earlier, and no wrong slide.
  *
- * Provisional text is the same words a second old instead of half a minute,
- * and the bar a new song must clear is unchanged: three consecutive word pairs
- * the song already up cannot explain, which over ten recorded services no line
- * outside a real song ever reached. Being provisional is not what that bar
- * asks about.
+ * It was measured on nothing else, and that is what was wrong with it. The
+ * entry bar it leans on — three consecutive word pairs the song already up
+ * cannot explain — is trusted because no line outside a real song has cleared
+ * it across twelve recorded services and an off-sheet control, and every one
+ * of those is a replay of settled lines. Provisional text was never in that
+ * evidence, and it arrives five times as often, so five times as many chances
+ * to clear the bar by luck.
  *
- * Only a different song, though. Moving inside a song already up asks for no
- * word pairs at all by design — the worst case there is the wrong line of the
- * right song, and a bar would cost more than it saved at one line every
- * twenty-five seconds. At one line a second it is not a bar at all: run that
- * way, a single twenty-second stretch put up slides 12, 1, 11, 0, 3 and 7 of
- * the same hymn, and each of those counted as agreement, so the song never
- * went stale and the set never moved on while the room sang the next song
- * three times over. Movement inside a song stays on settled lines, which
- * arrive about every five seconds — near enough the rate a congregation
- * actually moves through the words.
+ * A prayer meeting collected. Handed a Sunday sheet, the app sat in Praise &
+ * Worship while the room prayed — "let your name be glorified in my life",
+ * "help us to be the light of the world" — against a library holding "Shine,
+ * Jesus, Shine" and "Set Our Hearts On Fire". Replay the settled lines of that
+ * prayer and not one enters a song. Live, twenty-eight slides went up; and
+ * because a song on the screens is what tells the app the room is singing,
+ * all twelve scripture references found in that prayer were held back. A false
+ * entry does not merely show a congregation the wrong words, it silences the
+ * right ones — which in a teaching service is the whole job.
  *
- * What this must not do is anything that counts. The cues, the petitions and
- * the verse detector each read a paragraph once, and a provisional line is
- * that same paragraph again — so none of them is run here, and `recentHeard`
- * is not added to either: the newest words are handed to the matcher alongside
- * it and then forgotten, so a paragraph still enters the window once, when it
- * settles.
+ * Asking the voice gate instead of the printed sheet was tried next and is not
+ * enough: through that prayer the gate still called eight of a hundred and
+ * forty-two windows sung, and eight openings is all it takes.
+ *
+ * So the trade is a latency gain in worship against a correctness loss in
+ * teaching, and it is the wrong way round. The song-change delay is worth
+ * attacking again — but from the settled side, and measured over the corpus
+ * and the control rather than over one morning.
  */
-const followWhileSung = (line: TranscriptLine, at: number): void => {
-  /*
-   * And only where the room actually sounds like singing.
-   *
-   * `shouldLookForSongs` is content with the printed sheet, because a sheet
-   * that says Praise is the church's own statement about the next twenty
-   * minutes and the gate mis-hears a loud band. What makes that safe for
-   * settled lines is the entry bar, and the evidence for the entry bar is
-   * twelve recorded services and an off-sheet control — all of them replays of
-   * settled lines. Provisional text was never in that evidence.
-   *
-   * A prayer meeting showed the difference. Handed a Sunday sheet, the app sat
-   * in Praise & Worship while the room prayed — "let your name be glorified in
-   * my life", "help us to be the light of the world" — against a library
-   * holding "Shine, Jesus, Shine" and "Set Our Hearts On Fire". Replayed, not
-   * one settled line of that prayer enters a song. Live, twenty-eight slides
-   * went up, and because a song on the screens is what tells the app the room
-   * is singing, every one of twelve scripture references found in that prayer
-   * was held back from the screens. A false entry does not merely show the
-   * wrong words; it silences the right ones.
-   *
-   * The gate separates the two cases cleanly: through a worship set it called
-   * thirty-nine of forty-three windows sung, and through this prayer it called
-   * all two hundred and fifty-two of them speech. So provisional text — the
-   * weaker evidence — asks for the stronger signal, and settled lines go on
-   * being judged as they always were.
-   */
-  if (!soundSeen || at - singingAt >= SINGING_MEMORY_MS) return
-  if (!shouldLookForSongs(at)) return
-  const searching = songsInPlay()
-  const match = searching.match(`${recentHeard.map((l) => l.text).join(' ')} ${line.text}`.trim(), position)
-  if (!match || match.itemId === position?.itemId) return
-  if (takeSongLine(match, at, true)) lastLyricAt = at
-}
-
-/** A heard line, dispatched by whatever part of the service this is. */
 const onLine = (line: TranscriptLine): void => {
-  if (!enabled || !line.text.trim()) return
+  if (!enabled || !line.final || !line.text.trim()) return
   const at = now()
-  if (!line.final) {
-    followWhileSung(line, at)
-    return
-  }
   trace('line', { id: line.id, audio: line.t, text: line.text })
 
   /*
