@@ -787,8 +787,33 @@ const onLine = (line: TranscriptLine): void => {
      * song's words within the last few minutes. Between songs of a set both
      * hold, which is exactly the gap this is for.
      */
+    /*
+     * And the room has to have sung something, not just the paper.
+     *
+     * The sheet alone is enough for the matcher, whose bar is three
+     * consecutive word pairs no line outside a real song has cleared across
+     * twelve services and a control. It is not enough for the model, which is
+     * the weakest evidence in the app: it is asked precisely when the matcher
+     * has failed, and asked to choose from a list rather than to say whether
+     * anybody is singing at all.
+     *
+     * A prayer meeting handed a Sunday sheet made the point in sixteen
+     * seconds. The first words of the service were "In the name of Jesus that
+     * the light by little", the sheet said Praise & Worship, so a model was
+     * asked which of two songs this was — and named one. Eight slides
+     * followed; and because a song on the screens is what tells the app the
+     * room is singing, twelve scripture references found in that prayer were
+     * held back from the congregation.
+     *
+     * So the model waits for the gate to have heard singing at some point,
+     * which is a much weaker demand than asking it to be right now: through a
+     * worship set the gate called thirty-nine of forty-three windows sung, and
+     * through eighty minutes of prayer meeting it never once called a window
+     * sung before this fired.
+     */
+    const sungAloud = soundSeen && singingAt > 0 && at - singingAt < SET_MEMORY_MS
     const inASet =
-      segmentSings(tracker.state.kind) ||
+      sungAloud ||
       at - lastSongAt < SET_MEMORY_MS ||
       at - lastLyricAt < SET_MEMORY_MS
     /*
