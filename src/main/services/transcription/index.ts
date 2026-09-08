@@ -13,6 +13,7 @@ import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { dialog } from 'electron'
+import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { log } from '../../log'
@@ -183,6 +184,22 @@ const stopTicker = (): void => {
  */
 const lineListeners = new Set<(line: TranscriptLine) => void>()
 
+/**
+ * The same trace file the director writes, for the half of the path it cannot
+ * see. A detection that never arrives looks identical from the director to one
+ * that was never made, and the difference is the whole diagnosis.
+ */
+const TRACE_FILE = process.env.AUTOSERMON_DIRECTOR_LOG ?? ''
+const trace = (what: string, detail: unknown): void => {
+  if (!TRACE_FILE) return
+  try {
+    appendFileSync(TRACE_FILE, `${JSON.stringify({ what, detail })}
+`)
+  } catch {
+    /* tracing must never stop a service */
+  }
+}
+
 const emitLine = (line: TranscriptLine): void => {
   const copy: TranscriptLine = { ...line }
   for (const listener of lineListeners) {
@@ -314,12 +331,14 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
    * costs nothing: the detector already refuses a reference it raised a moment
    * ago.
    */
+  trace('feed-detector', { text: (committed || clean).slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(committed || clean)
   notes?.push(clean)
 }
 
 const onDetection = (detection: Detection): void => {
   const ctx = ctxRef
+  trace('detector-said', { ref: detection.ref, kind: detection.kind })
   if (!ctx) return
   if (session && ctx.settings().bible.general.addDetectedToHistory) {
     session.detections.push(detection)
