@@ -18,7 +18,9 @@
  *                        songs put up when that song was not being sung. The
  *                        one failure worse than a blank screen.
  *
- *   node tests/asr/song-replay.mjs [s09]
+ *   npx vite-node --config vitest.config.ts tests/asr/song-replay.mjs [s09]
+ *
+ * (`node` alone cannot load the TypeScript it imports.)
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
@@ -119,11 +121,25 @@ const sungRuns = (truth) => {
   return runs.map((r, i) => ({ ...r, until: runs[i + 1]?.at ?? r.at + 300 }))
 }
 
+/**
+ * The newest run of a service, wherever it was filed.
+ *
+ * Runs get archived into `old/`, and a run of a particular recogniser is filed
+ * under its own name so it cannot overwrite the local engine's. Looking only
+ * for `suite-<id>.json` in one directory meant s14 was never scored at all —
+ * its run is `suite-s14-small.json` — while the sibling harness in
+ * tests/unit/verse-replay.test.ts already searched all four names.
+ */
+const runFileFor = (svc) =>
+  [`${RUNS}/suite-${svc}.json`, `${RUNS}/suite-${svc}-small.json`, `${RUNS}/old/suite-${svc}.json`].find((p) =>
+    existsSync(p)
+  ) ?? null
+
 const services = readdirSync(RUNS)
   .filter((f) => /^truth-s\d+\.json$/.test(f))
   .map((f) => f.slice(6, -5))
   .filter((s) => !only || s === only)
-  .filter((s) => existsSync(`${RUNS}/old/suite-${s}.json`) || existsSync(`${RUNS}/suite-${s}.json`))
+  .filter((s) => runFileFor(s))
   .sort()
 
 /**
@@ -173,10 +189,23 @@ const totals = { sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, bl
 console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide')
 
 for (const svc of services) {
-  const runFile = existsSync(`${RUNS}/suite-${svc}.json`) ? `${RUNS}/suite-${svc}.json` : `${RUNS}/old/suite-${svc}.json`
-  const run = JSON.parse(readFileSync(runFile, 'utf8'))
+  const run = JSON.parse(readFileSync(runFileFor(svc), 'utf8'))
   const truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
-  const heard = (run.heard ?? []).filter((h) => h && h.text)
+  /*
+   * Heard lines are timed from the start of the slice that was played; the
+   * songs are timed from the start of the service. `report.from` is the
+   * difference, and ignoring it scored s13 against a 3760-second misalignment
+   * — every song looked missed and one entry looked like it landed in the
+   * wrong place entirely.
+   *
+   * The arithmetic says which it is: from + the last heard line lands within
+   * nine seconds of the end of the service on all three runs that carry a
+   * `from` (s13 3760+2126 vs 5891, s14 1229+4402 vs 5640, s14-gemini
+   * 1950+3686 vs 5640). The same files already store `shown` in absolute
+   * time, so a run was internally offset for one array and not the other.
+   */
+  const from = typeof run.report?.from === 'number' ? run.report.from : 0
+  const heard = (run.heard ?? []).filter((h) => h && h.text).map((h) => ({ ...h, t: h.t + from }))
   if (!heard.length) continue
 
   const items = libraryOf(truth)

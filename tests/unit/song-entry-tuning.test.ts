@@ -76,10 +76,13 @@ const heardFrom = (file: string): Array<{ t: number; text: string }> => {
  * so a line pointing elsewhere interrupts a run rather than being invisible
  * to it.
  */
-const wouldEnter = (items: ServiceItem[], heard: Array<{ t: number; text: string }>): string[] => {
+const wouldEnterAt = (
+  items: ServiceItem[],
+  heard: Array<{ t: number; text: string }>
+): Array<{ at: number; name: string }> => {
   const index = new SongIndex(items)
   const entry = new SongEntry()
-  const entered: string[] = []
+  const entered: Array<{ at: number; name: string }> = []
   let position: { itemId: string; slideIndex: number } | null = null
   for (const line of heard) {
     const match = index.match(line.text, position ?? undefined)
@@ -92,13 +95,31 @@ const wouldEnter = (items: ServiceItem[], heard: Array<{ t: number; text: string
     }
     // As the director calls it: `fresh` and `hits`, not `pairs` and nothing.
     if (!entry.observe(match.itemId, line.t * 1000, good, match.fresh, match.cover, match.hits)) continue
-    entered.push(items.find((i) => i.id === match.itemId)?.name ?? '?')
+    entered.push({ at: line.t, name: items.find((i) => i.id === match.itemId)?.name ?? '?' })
     position = { itemId: match.itemId, slideIndex: match.slideIndex }
   }
-  return [...new Set(entered)]
+  return entered
 }
 
-const LOADED = { truth: '.cache/runs/truth-s02.json', heard: '.cache/runs/suite-s02.json' }
+/** The songs entered, by name, for the questions that do not care when. */
+const wouldEnter = (items: ServiceItem[], heard: Array<{ t: number; text: string }>): string[] => [
+  ...new Set(wouldEnterAt(items, heard).map((e) => e.name))
+]
+
+/**
+ * A service's run, wherever it was filed.
+ *
+ * Runs are archived into `old/` once newer ones exist. Naming one directory
+ * meant both tests below skipped themselves in silence the day that happened —
+ * including the off-sheet control, which is the guard every argument about
+ * lowering the entry bar leans on.
+ */
+const runOf = (service: string): string =>
+  [`.cache/runs/suite-${service}.json`, `.cache/runs/suite-${service}-small.json`, `.cache/runs/old/suite-${service}.json`].find(
+    (p) => existsSync(p)
+  ) ?? `.cache/runs/suite-${service}.json`
+
+const LOADED = { truth: '.cache/runs/truth-s02.json', heard: runOf('s02') }
 const UNLOADED = { heard: '.cache/runs/sweep-svc1.json' }
 const ready = existsSync(LOADED.truth) && existsSync(LOADED.heard) && existsSync(UNLOADED.heard)
 const describeIf = ready ? describe : describe.skip
@@ -132,14 +153,33 @@ describeIf('what it takes to enter a song', () => {
 
   it('shows nothing to a congregation singing off the sheet', () => {
     /*
-     * The first six minutes of a service whose opening worship — "Oh be
-     * lifted", "Elohim Adonai" — is on neither of the church's two sheets.
-     * Every match here is a collision, and the right number of slides is none.
+     * A whole service against the church's two sheets, not six minutes of one.
+     *
+     * This is the guard every argument about lowering the entry bar leans on —
+     * "invented off-sheet: 0" — and it was reading the first four hundred
+     * seconds of a recording that runs for four thousand nine hundred and
+     * sixty. Twenty of two hundred and forty-nine chunks: eight per cent of
+     * the evidence, quoted as though it were all of it.
+     *
+     * Six minutes was chosen because that opening worship — "Oh be lifted",
+     * "Elohim Adonai" — is known to be on neither sheet, and nothing was known
+     * about the rest. So the rest was checked: over the whole recording the
+     * shipped rule enters exactly one song, "Come and see", between 72:00 and
+     * 73:20, and the transcript there is the congregation singing "come and
+     * see, come and see what the Lord has done" for eighty seconds. That song
+     * IS on a sheet, so the entry is right and the recording is a control for
+     * its whole length.
+     *
+     * Hence the shape of this: nothing outside that one window, ever.
      */
     const items = libraryFromSheets()
-    const early = heardFrom(UNLOADED.heard).filter((l) => l.t < 400)
+    const all = heardFrom(UNLOADED.heard)
+    expect(all.length, 'the off-sheet control lost its transcript').toBeGreaterThan(200)
+
+    const sungOnSheet = (at: number): boolean => at >= 4300 && at <= 4420
+    const invented = wouldEnterAt(items, all).filter((e) => !sungOnSheet(e.at))
     expect(
-      wouldEnter(items, early),
+      invented.map((e) => `${Math.round(e.at)}s ${e.name}`),
       'a song was invented for a congregation singing off the sheet'
     ).toHaveLength(0)
   })

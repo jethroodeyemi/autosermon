@@ -223,9 +223,20 @@ describeIf('how much agreement enters a song', () => {
         }
       }
 
-      // The congregation singing songs on neither of the church's sheets: the
-      // right number of slides is none.
-      const offSheet = entriesUnder(rule, libraryFromSheets(), heardFrom(OFF_SHEET).filter((l) => l.t < 400)).length
+      /*
+       * The congregation singing songs on neither of the church's sheets: the
+       * right number of slides is none.
+       *
+       * The whole recording, not its first four hundred seconds of four
+       * thousand nine hundred. Six minutes was chosen when only that opening
+       * was known to be off-sheet; the rest has since been checked, and the
+       * one thing the shipped rule enters over the full length is "Come and
+       * see" while the congregation sings it, which is a sheet song correctly
+       * found. Everything outside that window is an invention.
+       */
+      const offSheet = entriesUnder(rule, libraryFromSheets(), heardFrom(OFF_SHEET)).filter(
+        (e) => !(e.at >= 4300 && e.at <= 4420)
+      ).length
 
       rows.push(
         `${rule.name.padEnd(22)} found ${String(found).padStart(3)}/${sung}  ` +
