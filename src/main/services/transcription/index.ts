@@ -104,6 +104,7 @@ const ensureSession = (): TranscriptSession => {
   if (!session) {
     session = blankSession()
     detector?.reset()
+  recentFinals = []
     notes?.reset()
     resetLineState()
     store?.save(session)
@@ -183,6 +184,14 @@ const stopTicker = (): void => {
  * trip between the choir reaching a line and the line appearing.
  */
 const lineListeners = new Set<(line: TranscriptLine) => void>()
+
+/**
+ * Recently settled text, so a reference split across a pause is still seen
+ * whole. Cleared with the session.
+ */
+let recentFinals: Array<{ at: number; text: string }> = []
+/** How much of it the detector is shown. */
+const DETECT_WINDOW_MS = 30_000
 
 /**
  * The same trace file the director writes, for the half of the path it cannot
@@ -331,8 +340,27 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
    * costs nothing: the detector already refuses a reference it raised a moment
    * ago.
    */
-  trace('feed-detector', { text: (committed || clean).slice(-90), has: Boolean(detector) })
-  detector?.onFinalLine(committed || clean)
+  /*
+   * A rolling half minute, across paragraphs as well as within one.
+   *
+   * Feeding the paragraph was not enough. A paragraph ends at a pause, and
+   * with the engine on a seven-second window pauses are frequent: "we take the
+   * first example in the book of Genesis, right?" ended one and "the heavens
+   * and earth" began the next, so "Genesis 1 verse 1" fell between them and
+   * was never in any single thing the detector was shown. Nineteen sentences
+   * fed and not one reference raised, with the words plainly in the
+   * transcript.
+   *
+   * The detector already refuses a reference it raised a moment ago, so the
+   * overlap costs nothing. Half a minute is what a spoken citation and the
+   * sentence carrying it fit inside.
+   */
+  recentFinals = [...recentFinals, { at: now, text: committed || clean }].filter(
+    (l) => now - l.at < DETECT_WINDOW_MS
+  )
+  const forDetector = recentFinals.map((l) => l.text).join(' ')
+  trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
+  detector?.onFinalLine(forDetector)
   notes?.push(clean)
 }
 
