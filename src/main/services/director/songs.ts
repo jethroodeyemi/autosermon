@@ -682,10 +682,24 @@ export const shouldFollow = (
  *   anywhere in the song           223                61                19%
  *   the next slide only            172                36                19%
  *
- * The fast path costs nothing in accuracy and buys three seconds; what it cost
- * was flicker, and nearly all of that was moving backwards. A chorus genuinely
- * coming round again is a backward jump, and the settled line three seconds
- * behind makes it — this only says the screens will not guess at one.
+ * And over a second recording of the same eighteen minutes, which hears
+ * different words because whisper's buffers fall where the wall clock puts
+ * them:
+ *
+ *   no unsettled moves at all      129                25                21%
+ *   anywhere in the song           196                48                27%
+ *   the next slide only            147                34                24%
+ *
+ * Both agree on what is worth acting on: the fast path is worth having, and
+ * restricting it to the next slide takes out a third to a half of the times
+ * the screens went back to the line before. Neither can settle the right-line
+ * column, where three points is three of the hundred and twenty-odd moments
+ * the captions could settle and the two recordings disagree about the sign. So
+ * this is a rule about flicker, and it is not paid for in accuracy.
+ *
+ * A chorus genuinely coming round again is a backward jump, and the settled
+ * line three seconds behind still makes it — this only says the screens will
+ * not guess at one.
  */
 export const PROVISIONAL_STEPS = 1
 
