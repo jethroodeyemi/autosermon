@@ -946,10 +946,21 @@ export const createDetector = (
      * repair only rewrites a word standing directly in front of a chapter
      * number, and only when it is phonetically all but identical to a book.
      */
+    /*
+     * And normalised again once it has its name back.
+     *
+     * Every repair inside `normaliseForDetection` is gated on `findBook`, so a
+     * misheard name vetoes all of them: "Secreia 4, 7" kept its comma, parsed
+     * as the bare chapter, and Zechariah 4:1 went up for a service that read
+     * 4:7. Repairing the name first and normalising after costs one more parse
+     * and gives the separator repairs a book they can recognise.
+     */
     const candidates = new Set([text, normaliseForDetection(text)])
     for (const seed of [...candidates]) {
       const repaired = repairHeardBooks(seed)
-      if (repaired !== seed) candidates.add(repaired)
+      if (repaired === seed) continue
+      candidates.add(repaired)
+      candidates.add(normaliseForDetection(repaired))
     }
     const t = translation()
 

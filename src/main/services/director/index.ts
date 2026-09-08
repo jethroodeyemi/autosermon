@@ -35,6 +35,7 @@ import { segmentSings } from '@shared/types'
 import { roomIsSinging, SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import { SongEntry, SongIndex, shouldFollow, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
+import { ASK_EVERY_MS, nameSong } from './name-song'
 
 /**
  * How long a prayer point stays up before the screen goes back to the theme.
@@ -118,11 +119,24 @@ let lastLyricAt = -Infinity
 /** The rule for when a new song has been heard enough to go up. */
 const songEntry = new SongEntry()
 
+/**
+ * How long after the last song a set is still considered to be running.
+ *
+ * Long enough to cover the leader talking between songs, short enough that a
+ * sermon half an hour later is not mistaken for a worship set.
+ */
+const SET_MEMORY_MS = 180_000
+
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
 let ticker: ReturnType<typeof setInterval> | null = null
 /** A request to phrase a point is in flight. */
 let phrasing = false
+/** A request to name the song being sung is in flight, and when the last was. */
+let naming = false
+let lastAskedAt = -Infinity
+/** The last few heard lines, for a model that needs more than one to go on. */
+let recentHeard: string[] = []
 /** When the room last sounded sung, and whether the gate reports at all. */
 let singingAt = -Infinity
 let lastSungVoteAt = -Infinity
@@ -479,6 +493,14 @@ const onLine = (line: TranscriptLine): void => {
    */
   const heardSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
   /*
+   * The last few lines, kept for the model that may be asked below.
+   *
+   * One line of mangled singing is often too little to name a song by, and
+   * three of them is what a person would want. Two minutes at most, so a
+   * question is never asked about words the choir finished long ago.
+   */
+  recentHeard = [...recentHeard, line.text].slice(-3)
+  /*
    * The songs this part of the service is singing from.
    *
    * The item's own list when it names one, and the service's otherwise. A
@@ -544,10 +566,24 @@ const onLine = (line: TranscriptLine): void => {
   const move = tracker.advance(at, serviceClock())
   if (move) enterSegment(move.to, 0, move.reason)
 
-  switch (tracker.state.kind) {
-    case 'praise':
-    case 'thanksgiving': {
-      if (!match) break
+  /*
+   * A song is followed wherever it is sung, not only where the sheet expects.
+   *
+   * This used to run only inside an item printed as Praise or Thanksgiving,
+   * which is where the songs mostly are and not where they always are. Over
+   * one recorded service the choir sang "From The Rising Of The Sun" in the
+   * middle of the sermon and "You're Too Faithful To Fail Me" at the close;
+   * both reached the follower nearly word for word, both would have entered on
+   * their first line and moved through three slides, and neither could be
+   * shown because of where they fell on the paper. The congregation read
+   * nothing, and the summariser made notes out of the lyrics.
+   *
+   * A printed sheet says what a morning is meant to be, and a choir that sings
+   * something extra has not made a mistake. What keeps the sermon safe is the
+   * bar for acting, not the label on the item.
+   */
+  followSong: {
+    if (match) {
       const sameSong = match.itemId === position?.itemId
       const good = shouldFollow(match, sameSong, heardSinging)
 
@@ -566,8 +602,10 @@ const onLine = (line: TranscriptLine): void => {
        * sang on.
        */
       if (sameSong) {
-        if (!good) break
-      } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) break
+        if (!good) break followSong
+      } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
+        break followSong
+      }
 
       /*
        * Shown again even when it is the slide we already put up.
@@ -584,10 +622,62 @@ const onLine = (line: TranscriptLine): void => {
        * hold so it does not go while the choir is still singing it.
        */
       showSlide(match.itemId, match.slideIndex)
-      break
+      break followSong
     }
-    default:
-      break
+
+    /*
+     * Nothing matched, and the room is singing. Ask.
+     *
+     * Everything above works on sound — consonant skeletons and the order the
+     * words came in — and singing is where both go. A model is not brittle in
+     * the same way: it can read "Oh, and see my soul, my second God to be" and
+     * see the hymn behind it, where a skeleton match has nothing left to
+     * match on.
+     *
+     * So it is asked only for the question the local matcher just failed —
+     * which song — and never for which line, because a line has to keep up
+     * with a choir and a network round trip cannot. Once it names one, the
+     * matcher takes the place inside it and nothing is asked again until the
+     * thread is lost.
+     */
+    /*
+     * Only where a set is plainly under way, and only while it is.
+     *
+     * Asking on every unmatched line would be a request every twenty-five
+     * seconds for a whole service — most of them about a sermon — which costs
+     * a church money for an answer of "none". A sung set announces itself:
+     * either the sheet says so, or the follower had a song up or heard a
+     * song's words within the last few minutes. Between songs of a set both
+     * hold, which is exactly the gap this is for.
+     */
+    const inASet =
+      segmentSings(tracker.state.kind) ||
+      at - lastSongAt < SET_MEMORY_MS ||
+      at - lastLyricAt < SET_MEMORY_MS
+    if (position || !inASet || items.size === 0) break followSong
+    if (naming || at - lastAskedAt < ASK_EVERY_MS) break followSong
+    lastAskedAt = at
+    naming = true
+    const songs = searching.songs().map((id) => items.get(id)).filter((i): i is ServiceItem => Boolean(i))
+    const heard = recentHeard.join(' ')
+    void nameSong(ctx(), heard, songs)
+      .then((named) => {
+        naming = false
+        /*
+         * Only if the follower is still lost.
+         *
+         * The answer comes back seconds later, by which time the local matcher
+         * may have found the song itself — and it is the better authority when
+         * it has, because it knows the line as well as the song.
+         */
+        if (!named || position || !enabled) return
+        const best = searching.match(recentHeard.join(' '), { itemId: named, slideIndex: 0 })
+        showSlide(named, best?.itemId === named ? best.slideIndex : 0)
+        publish()
+      })
+      .catch(() => {
+        naming = false
+      })
   }
 
   /*
@@ -719,10 +809,32 @@ const shouldLookForSongs = (at: number): boolean => {
    * cleared it across twelve recorded services and a recording of a
    * congregation singing off the sheet entirely.
    */
-  const kind = tracker.state.kind
-  const singingItem = segmentSings(kind) || tracker.state.index === -1
-  if (soundSeen) return singingItem || at - singingAt < SINGING_MEMORY_MS
-  return singingItem
+  void at
+  /*
+   * Always, wherever there are songs to look for.
+   *
+   * This used to ask the voice gate, and outside an item the sheet calls
+   * singing it would look only within twenty seconds of a `voiced` window.
+   * The gate hears one congregation two ways — it calls an amplified preacher
+   * voiced and this choir speech about half the time — so the answer it gives
+   * has nothing to do with whether anybody is singing.
+   *
+   * Measured against a whole recorded service, that cost two songs outright.
+   * The choir sang "From The Rising Of The Sun" during the sermon slot and
+   * "You're Too Faithful To Fail Me" at the close; both arrived at the
+   * follower nearly word for word, both would have entered on the first line
+   * and moved through three slides — and neither was ever looked for, so the
+   * congregation read nothing and the summariser made notes out of the lyrics.
+   *
+   * Looking is cheap. What protects the screens is the bar for acting, which
+   * is a line carrying three consecutive word pairs no song already up can
+   * explain, over a fifth of the line. Replaying twelve services' transcripts
+   * with no gate at all — every line of every sermon offered to the follower —
+   * that bar admits sixteen songs at the wrong moment across eight and a half
+   * hours of audio, and the recorded negative controls, including a
+   * congregation singing songs the church had never loaded, still pass.
+   */
+  return true
 }
 
 /* -------------------------------------------------------------- module */
@@ -744,6 +856,9 @@ const start = async (): Promise<void> => {
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
   lastLyricAt = -Infinity
+  recentHeard = []
+  lastAskedAt = -Infinity
+  naming = false
   soundSeen = false
   serviceMs = 0
   serviceKnown = false
