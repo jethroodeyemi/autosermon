@@ -190,8 +190,18 @@ const lineListeners = new Set<(line: TranscriptLine) => void>()
  * whole. Cleared with the session.
  */
 let recentFinals: Array<{ at: number; text: string }> = []
-/** How much of it the detector is shown. */
-const DETECT_WINDOW_MS = 30_000
+/**
+ * How much of it the detector is shown.
+ *
+ * Counted in paragraphs as well as in seconds, because the detector is fed
+ * once per paragraph and a paragraph ends at a pause: half a minute of wall
+ * clock turned out to hold exactly one of them, which is the thing that was
+ * already failing. Three is enough for a citation to survive the pause in the
+ * middle of it, and ninety seconds stops a reference being raised long after
+ * anybody said it.
+ */
+const DETECT_WINDOW_MS = 90_000
+const DETECT_PARAGRAPHS = 3
 
 /**
  * The same trace file the director writes, for the half of the path it cannot
@@ -355,9 +365,9 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
    * overlap costs nothing. Half a minute is what a spoken citation and the
    * sentence carrying it fit inside.
    */
-  recentFinals = [...recentFinals, { at: now, text: committed || clean }].filter(
-    (l) => now - l.at < DETECT_WINDOW_MS
-  )
+  recentFinals = [...recentFinals, { at: now, text: committed || clean }]
+    .filter((l) => now - l.at < DETECT_WINDOW_MS)
+    .slice(-DETECT_PARAGRAPHS)
   const forDetector = recentFinals.map((l) => l.text).join(' ')
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(forDetector)
