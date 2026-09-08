@@ -597,11 +597,38 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
  * settles.
  */
 const followWhileSung = (line: TranscriptLine, at: number): void => {
+  /*
+   * And only where the room actually sounds like singing.
+   *
+   * `shouldLookForSongs` is content with the printed sheet, because a sheet
+   * that says Praise is the church's own statement about the next twenty
+   * minutes and the gate mis-hears a loud band. What makes that safe for
+   * settled lines is the entry bar, and the evidence for the entry bar is
+   * twelve recorded services and an off-sheet control — all of them replays of
+   * settled lines. Provisional text was never in that evidence.
+   *
+   * A prayer meeting showed the difference. Handed a Sunday sheet, the app sat
+   * in Praise & Worship while the room prayed — "let your name be glorified in
+   * my life", "help us to be the light of the world" — against a library
+   * holding "Shine, Jesus, Shine" and "Set Our Hearts On Fire". Replayed, not
+   * one settled line of that prayer enters a song. Live, twenty-eight slides
+   * went up, and because a song on the screens is what tells the app the room
+   * is singing, every one of twelve scripture references found in that prayer
+   * was held back from the screens. A false entry does not merely show the
+   * wrong words; it silences the right ones.
+   *
+   * The gate separates the two cases cleanly: through a worship set it called
+   * thirty-nine of forty-three windows sung, and through this prayer it called
+   * all two hundred and fifty-two of them speech. So provisional text — the
+   * weaker evidence — asks for the stronger signal, and settled lines go on
+   * being judged as they always were.
+   */
+  if (!soundSeen || at - singingAt >= SINGING_MEMORY_MS) return
   if (!shouldLookForSongs(at)) return
   const searching = songsInPlay()
   const match = searching.match(`${recentHeard.map((l) => l.text).join(' ')} ${line.text}`.trim(), position)
   if (!match || match.itemId === position?.itemId) return
-  if (takeSongLine(match, at, soundSeen && at - singingAt < SINGING_MEMORY_MS)) lastLyricAt = at
+  if (takeSongLine(match, at, true)) lastLyricAt = at
 }
 
 /** A heard line, dispatched by whatever part of the service this is. */
