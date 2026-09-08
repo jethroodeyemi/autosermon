@@ -117,6 +117,8 @@ let lastSongAt = -Infinity
 let lastLyricAt = -Infinity
 /** When a heard line last agreed with the song actually on the screens. */
 let lastAgreedAt = -Infinity
+/** When a reference was last read aloud, which is not singing. */
+let lastReadingAt = -Infinity
 
 /** The rule for when a new song has been heard enough to go up. */
 const songEntry = new SongEntry()
@@ -166,6 +168,14 @@ const MODEL_NEEDS_WORDS = 2
  * song stands clear of the rest of the list.
  */
 const MODEL_NEEDS_MARGIN = 5
+
+/**
+ * How long after a reference is read aloud the song namer stays quiet.
+ *
+ * Long enough to cover the reading itself and the sentence after it, short
+ * enough that a set resuming afterwards is followed as usual.
+ */
+const READING_QUIET_MS = 30_000
 
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
@@ -762,6 +772,22 @@ const onLine = (line: TranscriptLine): void => {
      * there is a model, not whose.
      */
     if (!ctx().services.ai?.configured()) break followSong
+    /*
+     * And not over a reading.
+     *
+     * Asked "which of these songs is this", a model answers with one of them,
+     * and a passage of scripture read aloud during a worship set is the case
+     * it has no way to refuse: the words are reverent, the cadence is a
+     * cadence, and nothing in them says "this is not a song". Twice on one
+     * recording it named one — over Zechariah 4:7, and over Matthew 21:22 and
+     * Mark 11:24 read one after the other — and both went on the screens.
+     *
+     * Neither a word count nor a margin separates those from a real sung line;
+     * both were tried and both let one of the two through. What separates them
+     * is something the app already knows and was not asking: a reading raises
+     * a reference, and singing does not.
+     */
+    if (at - lastReadingAt < READING_QUIET_MS) break followSong
     if (naming || at - lastAskedAt < ASK_EVERY_MS) break followSong
     lastAskedAt = at
     naming = true
@@ -880,6 +906,9 @@ const onLine = (line: TranscriptLine): void => {
 const onDetection = (detection: Detection): void => {
   if (!enabled) return
   trace('detection', { kind: detection.kind, ref: detection.ref })
+  // Somebody is reading, not singing. `lastReadingAt` is what keeps the song
+  // namer off a passage of scripture; see where it is used.
+  if (detection.kind === 'direct') lastReadingAt = now()
   if (detection.kind !== 'direct') return
   tracker.observe('word', 1, now())
 }
@@ -996,6 +1025,7 @@ const start = async (): Promise<void> => {
   lastSongAt = -Infinity
   lastLyricAt = -Infinity
   lastAgreedAt = -Infinity
+  lastReadingAt = -Infinity
   recentHeard = []
   lastAskedAt = -Infinity
   naming = false
