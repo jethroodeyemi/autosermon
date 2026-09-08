@@ -102,7 +102,22 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
   const constraint: MediaTrackConstraints = {
     channelCount: 1,
     noiseSuppression: noiseReduction,
-    echoCancellation: noiseReduction,
+    /*
+     * Never, and not the operator's to turn on.
+     *
+     * Echo cancellation removes from the microphone whatever the machine is
+     * playing out of the speakers, which it can only do if it is given that
+     * signal to subtract. Nothing here plays audio out — the capture graph
+     * ends in a gain node held at zero, a few lines below, precisely so it
+     * does not — so there is no echo to cancel and nothing to subtract.
+     * Switched on, it is a filter fitting itself to silence and taking part
+     * of a choir away with it, and this is a desk feed with the room's own
+     * PA already in it.
+     *
+     * It was wired to the Noise reduction setting, which is a different
+     * claim about a different problem.
+     */
+    echoCancellation: false,
     autoGainControl: true,
     /*
      * The Sample rate setting describes the microphone, and this is the only
@@ -129,6 +144,24 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
         return
       }
       publish({ error: null, denied: false })
+
+      /*
+       * What the device actually agreed to, which is not what was asked for.
+       *
+       * Every constraint above is a request: a device may refuse the rate,
+       * ignore the channel count, or apply processing whatever was asked for.
+       * Nothing recorded what was granted, so a question as basic as "is
+       * automatic gain control on for this microphone" could only be argued
+       * about. One line settles it for whoever has the recording afterwards.
+       */
+      const track = stream.getAudioTracks()[0]
+      if (track) {
+        const got = track.getSettings() as MediaTrackSettings & { autoGainControl?: boolean }
+        console.info(
+          `capture: ${track.label || 'device'} ${got.sampleRate ?? '?'}Hz ch=${got.channelCount ?? '?'} ` +
+            `agc=${got.autoGainControl ?? '?'} ns=${got.noiseSuppression ?? '?'} aec=${got.echoCancellation ?? '?'}`
+        )
+      }
 
       /*
        * Run the graph at 16 kHz and let Chromium do the rate conversion.

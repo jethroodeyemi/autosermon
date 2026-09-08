@@ -780,7 +780,7 @@ const MicrophoneTab: React.FC = () => {
         />
         <SwitchRow
           label="Noise reduction"
-          desc="Applies the browser echo and noise suppression filters to the captured audio."
+          desc="Filters steady background noise out of the microphone. Leave it off for a choir: it treats a held note as noise."
           checked={t.noiseReduction}
           onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
         />
