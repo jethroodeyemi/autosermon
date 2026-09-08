@@ -298,7 +298,23 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
   if (!final) return
   // Voice commands consume the line so a command is not treated as content.
   if (voice?.handle(clean)) return
-  detector?.onFinalLine(clean)
+  /*
+   * The paragraph so far, not the words this pass happened to add.
+   *
+   * The engine is shown a short window now — seven seconds, so that a pass
+   * costs three and a slide can change while the choir is still on the line —
+   * and a spoken reference does not fit in one. "In Ezekiel 37 verse 1, the
+   * Bible says" arrives as "In Ezekiel 37" and then "verse 1, the Bible says",
+   * and tier 1 parsing each fragment alone sees a chapter and then a number.
+   * Watched on a real service: every reference in a prayer session was in the
+   * transcript, plainly, and not one detection was raised.
+   *
+   * `committed` is what the recogniser has settled on for this paragraph, so
+   * the sentence is whole by the time it matters. Re-reading it as it grows
+   * costs nothing: the detector already refuses a reference it raised a moment
+   * ago.
+   */
+  detector?.onFinalLine(committed || clean)
   notes?.push(clean)
 }
 
