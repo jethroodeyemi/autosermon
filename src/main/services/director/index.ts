@@ -189,6 +189,21 @@ const MODEL_NEEDS_MARGIN = 5
 const MODEL_NEEDS_PAIRS = 2
 
 /**
+ * The song's own words a provisional fragment must carry to move the slide.
+ *
+ * Moving inside a song asks for no word pairs by design — the worst case is
+ * the wrong line of the right song, and at one settled line every twenty-five
+ * seconds a bar costs more than it saves. Provisional lines arrive a hundred
+ * times more often than that, and run unguarded they do not follow a choir,
+ * they flicker: one twenty-second stretch of a worship set put up slides 12,
+ * 1, 11, 0, 3 and 7 of the same hymn.
+ *
+ * Two of the song's own words is the least that separates the choir having
+ * moved on from the recogniser having changed its mind about the same words.
+ */
+const PROVISIONAL_MOVE_WORDS = 2
+
+/**
  * How long after a reference is read aloud the song namer stays quiet.
  *
  * Long enough to cover the reading itself and the sentence after it, short
@@ -458,7 +473,15 @@ const reload = async (): Promise<void> => {
 /* ------------------------------------------------------------- actions */
 
 /** Puts a song slide on the screens. */
-const showSlide = (itemId: Id, slideIndex: number): void => {
+/**
+ * @param settled whether a line the recogniser has committed to put this up.
+ *
+ * A slide moved on provisional text is shown and nothing more. It must not
+ * touch `lastSongAt`, which is the clock behind "is the room still singing"
+ * and behind a song going stale — those are judgements about the service, and
+ * a guess that the next pass may withdraw has no business making them.
+ */
+const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
@@ -467,7 +490,7 @@ const showSlide = (itemId: Id, slideIndex: number): void => {
     { holdMs: holdMs(), rank: 'slide' }
   )
   position = { itemId, slideIndex }
-  lastSongAt = now()
+  if (settled) lastSongAt = now()
   publish()
 }
 
@@ -621,8 +644,77 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
  * attacking again — but from the settled side, and measured over the corpus
  * and the control rather than over one morning.
  */
+/**
+ * A line the recogniser has not settled on, used to move within a song already
+ * on the screens — and for nothing else at all.
+ *
+ * This is where the wait goes. Measured against the caption track of a real
+ * service, a word takes a median of 7.1 seconds to reach the director, and the
+ * budget closes on the constants: a quarter of a second of capture, half a
+ * second waiting for the next pass, a second of inference, four seconds of
+ * `COMMIT_LAG_SECONDS`, and a second or so of sentence granularity. Four of
+ * those seven are the deliberate wait for whisper to stop revising the end of
+ * what it heard.
+ *
+ * The provisional line costs none of it. It carries the same audio and arrives
+ * at head plus one pass — 1.25 to 2.25 seconds after the words were spoken —
+ * and until now every one of them was thrown away here.
+ *
+ * What makes this safe is what it is NOT allowed to do. Provisional following
+ * was tried this morning for *entering* a song and reverted, because the bar
+ * that admits a new song is trusted on twelve services and an off-sheet
+ * control, all of them replays of settled lines. Moving inside a song already
+ * up never reaches that bar — `songEntry.observe` is only consulted for a
+ * different song — so the worst this can do is show the wrong line of the
+ * right song for one pass, which a congregation reads as the words moving
+ * early and the operator does not have to touch.
+ *
+ * So: no cue votes, no petitions, no verse detection, nothing added to
+ * `recentHeard`, no `songEntry`, no `lastSongAt`, no `lastLyricAt`, no
+ * `lastAgreedAt`. It changes which slide of the current song is showing, and
+ * that is all it changes.
+ */
+const followProvisional = (line: TranscriptLine, at: number): void => {
+  // First, because it drops the place when the list being searched changes.
+  const searching = songsInPlay()
+  if (!position) return
+  if (!shouldLookForSongs(at)) return
+  /*
+   * The room, not the paper. A sheet that says Praise covers the prayer that
+   * opens it, and provisional text is the weaker evidence of the two.
+   */
+  if (!soundSeen || at - singingAt >= SINGING_MEMORY_MS) return
+
+  /*
+   * This paragraph's newest words in place of its settled ones: `line.text` is
+   * what has been committed plus the tail, so it already contains everything
+   * `recentHeard` holds for this line and more.
+   */
+  const heard = [...recentHeard.filter((l) => l.id !== line.id).map((l) => l.text), line.text].join(' ')
+  const match = searching.match(heard, position)
+  if (!match || match.itemId !== position.itemId) return
+  if (match.slideIndex === position.slideIndex) return
+  /*
+   * And a fragment has to be worth acting on.
+   *
+   * The bar for moving inside a song asks for no word pairs by design, because
+   * one line every twenty-five seconds is too few to spend evidence on. At one
+   * line a second it is not a bar at all: run that way over a worship set, a
+   * single twenty-second stretch put up slides 12, 1, 11, 0, 3 and 7 of the
+   * same hymn. Two of the song's own words is the least that distinguishes the
+   * choir having moved on from the recogniser having changed its mind.
+   */
+  if (match.hits < PROVISIONAL_MOVE_WORDS) return
+  if (!shouldFollow(match, true, true)) return
+  showSlide(match.itemId, match.slideIndex, false)
+}
+
 const onLine = (line: TranscriptLine): void => {
-  if (!enabled || !line.final || !line.text.trim()) return
+  if (!enabled || !line.text.trim()) return
+  if (!line.final) {
+    followProvisional(line, now())
+    return
+  }
   const at = now()
   trace('line', { id: line.id, audio: line.t, text: line.text })
 
