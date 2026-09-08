@@ -611,7 +611,8 @@ const onLine = (line: TranscriptLine): void => {
    * same-song move bar, not the entry rule, that this exposes.
    */
   followSong: {
-    if (match) {
+    askModel: {
+      if (!match) break askModel
       const sameSong = match.itemId === position?.itemId
       const good = shouldFollow(match, sameSong, heardSinging)
 
@@ -629,10 +630,20 @@ const onLine = (line: TranscriptLine): void => {
        * left the follower entering 1.9 slides per song sung while the choir
        * sang on.
        */
+      /*
+       * A refusal here falls through to the model below rather than ending the
+       * line.
+       *
+       * This used to leave the block, so the model was asked only where the
+       * matcher had found nothing at all — and a matcher that finds nothing at
+       * all is rare. Through a hymn the whole room knew, every line produced a
+       * weak match that the entry rule quite correctly refused, and the second
+       * opinion that exists for exactly that case was never asked for once.
+       */
       if (sameSong) {
-        if (!good) break followSong
+        if (!good) break askModel
       } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
-        break followSong
+        break askModel
       }
 
       /*
