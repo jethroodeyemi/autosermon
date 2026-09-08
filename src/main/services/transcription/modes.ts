@@ -1155,7 +1155,7 @@ export const benchmarkLocalModel = async (
   if (!engine.path) {
     return { ok: false, error: 'The speech engine is not installed yet.' }
   }
-  const threads = Math.max(2, Math.min(8, os.cpus().length - 1))
+  const threads = engineThreads()
 
   /*
    * Timed the way the driver runs it.
@@ -1878,6 +1878,25 @@ const cleanWhisperLine = (raw: string): string =>
 const EMPTY_PCM = Buffer.alloc(0)
 
 /**
+ * How many cores the speech engine may have.
+ *
+ * It used to be eight at most, whatever the machine had, which on a sixteen
+ * core laptop left half of it idle while the choir sang to a stale screen. A
+ * pass over a sung window costs 5.3 seconds on eight threads here, 4.0 on
+ * twelve and 3.8 on fourteen — and the driver will not start a pass until the
+ * last one is done, so that time is the floor on how soon a slide can change.
+ *
+ * One core is left for everything else on a small machine and two on a large
+ * one, because the app has a renderer, a projection window and a recorder to
+ * run as well, and an engine that takes the whole processor makes the service
+ * it is transcribing stutter.
+ */
+const engineThreads = (): number => {
+  const cores = os.cpus().length
+  return cores <= 8 ? Math.max(2, cores - 1) : Math.min(14, cores - 2)
+}
+
+/**
  * How much audio the model is shown at once, at most.
  *
  * Whisper was trained on thirty seconds and its encoder is paid for by the
@@ -2004,7 +2023,7 @@ class LocalDriver implements TranscriptionDriver {
   }
 
   private get threads(): number {
-    return Math.max(2, Math.min(8, os.cpus().length - 1))
+    return engineThreads()
   }
 
   async start(): Promise<void> {
