@@ -883,7 +883,26 @@ const onLine = (line: TranscriptLine): void => {
    * answer to "has the singing stopped", and an item the order of service says
    * is singing is the other half of it.
    */
-  const stillSinging = (soundSeen && at - singingAt < SINGING_MEMORY_MS) || segmentSings(tracker.state.kind)
+  /*
+   * Whether the set is still running, asked of the app rather than the gate.
+   *
+   * This used to ask the voice gate, which calls a praying congregation
+   * voiced — so the last slide of the last song stayed up through the prayer
+   * after it. Watched on a service: the choir finished at 56:09, the room
+   * went to prayer, and that slide was still on the screens two minutes later
+   * with nobody singing a word of it.
+   *
+   * `roomIsSinging` is the same question the screens already hold verses and
+   * notes on, and it is answered by what the app itself is doing: an item the
+   * sheet calls singing, or a song recently confirmed by the words. Both stop
+   * being true when a set ends, and neither moves with the microphone gain.
+   */
+  const stillSinging = roomIsSinging(
+    tracker.state.kind,
+    position !== null,
+    Math.min(at - lastSongAt, at - lastLyricAt),
+    SINGING_MEMORY_MS
+  )
   if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
     ctx().services.program?.clearSlide()
     position = null
