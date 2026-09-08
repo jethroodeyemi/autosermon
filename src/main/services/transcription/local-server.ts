@@ -114,6 +114,16 @@ interface WireSegment {
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 
+/**
+ * Encoder frames the model is shown, of the 1500 a padded thirty seconds has.
+ *
+ * 512 frames is a little over ten seconds, which is more than the driver ever
+ * puts in one window.
+ */
+export const AUDIO_CONTEXT_FRAMES = 512
+/** What those frames come to in seconds, for whoever fills the buffer. */
+export const AUDIO_CONTEXT_SECONDS = Math.floor((AUDIO_CONTEXT_FRAMES / 1500) * 30)
+
 export class LocalServer {
   private child: ChildProcess | null = null
   private url = ''
@@ -168,7 +178,35 @@ export class LocalServer {
       '-t',
       String(this.opts.threads),
       '-l',
-      this.opts.language
+      this.opts.language,
+      /*
+       * How much of the window the encoder is paid for.
+       *
+       * Whisper pads every window to thirty seconds and encodes all of it, so
+       * a pass costs the same whether it is shown eight seconds of singing or
+       * twenty. On a laptop with no graphics backend that is twelve seconds of
+       * work for a decision that has to arrive in three, and it is why the
+       * slides crawled: the driver waits for the last pass before starting
+       * another, so nothing could reach the screens more than once every
+       * twelve seconds however well it matched.
+       *
+       * Sizing the context to the window instead — 512 of the 1500 frames,
+       * which is about ten seconds — costs three seconds a pass on the same
+       * machine, and reads the singing better rather than worse:
+       *
+       *   an eight-second sung window   full context " oh "
+       *                                 ac 512       "Let us sing my soul"
+       *   a sermon window               indistinguishable either way
+       *
+       * Padding twenty-two seconds of silence onto eight seconds of choir is
+       * evidently enough to convince the model there was nothing much there.
+       *
+       * `AUDIO_CONTEXT_SECONDS` is what this buys, and the buffer is capped
+       * under it: the context truncates the END of a window, which is the
+       * newest words and the only ones a song follower wants.
+       */
+      '-ac',
+      String(AUDIO_CONTEXT_FRAMES)
     ]
     const child = spawn(this.opts.binary, args, {
       stdio: ['ignore', 'pipe', 'pipe'],

@@ -35,27 +35,27 @@ import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Sess
 const SERVICE = process.env.SERVICE ?? 's01'
 const SPEED = Number(process.env.SPEED ?? '3')
 /*
- * The model the app would actually choose here, which is not the largest one.
+ * The model the app chooses here, now that a pass costs what it should.
  *
- * `pickModel` takes the biggest model this machine transcribes faster than 1.5
- * times real time, and it measures that over a ten-second window because that
- * is the shape of the question: how long until the next update reaches the
- * screens. Whisper's encoder always processes a padded thirty seconds, so the
- * cost of a pass barely depends on how much audio is in it — on this laptop,
- * with no usable graphics backend, one pass over a sung window costs:
+ * Whisper pads every window to thirty seconds and encodes all of it, so the
+ * cost of a pass barely depended on how much audio was in it. Sizing the
+ * encoder's context to the window instead — see `AUDIO_CONTEXT_FRAMES` — takes
+ * a sung window on this laptop, which has no graphics backend whisper.cpp
+ * publishes a build for, from twelve seconds to three:
  *
- *            20s window   10s window   8s window
- *   turbo       13.0s        12.0s       12.2s      ratio 0.83
- *   small        6.4s         3.0s        2.7s      ratio 3.36
+ *              before   after
+ *   turbo       12.0s    3.1s
+ *   small        3.0s      —
  *
- * So Turbo cannot put a slide up more often than every twelve seconds however
- * short the window, and a congregation moves through one every ten to twenty.
- * The suite asked for Turbo on the strength of a real-time factor measured
- * over a whole minute, which hides that fixed cost entirely and is the wrong
- * question: following a song is about how soon the next answer arrives, not
- * how many minutes an hour the machine can get through.
+ * That is the difference between a slide that can change every twelve seconds
+ * and one that can change every three, and a congregation moves through a
+ * slide every ten to twenty. Before it was measured, this suite asked for
+ * Turbo on the strength of a real-time factor taken over a whole minute, which
+ * hides the fixed per-pass cost and answers the wrong question entirely: not
+ * how much audio an hour the machine can get through, but how soon the next
+ * answer reaches the screens.
  */
-const MODEL_WANTED = process.env.ASR_MODEL ?? 'small'
+const MODEL_WANTED = process.env.ASR_MODEL ?? 'turbo'
 const ENGINE = process.env.ENGINE ?? 'bin'
 /**
  * A slice of the recording, for checking a fix without replaying two hours.

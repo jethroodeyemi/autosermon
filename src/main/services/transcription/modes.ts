@@ -12,7 +12,7 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { examineWindow, looksInvented } from './voice-gate'
-import { LocalServer, serverBesideCli, type Hypothesis } from './local-server'
+import { AUDIO_CONTEXT_FRAMES, AUDIO_CONTEXT_SECONDS, LocalServer, serverBesideCli, type Hypothesis } from './local-server'
 import { provenBackend } from './gpu'
 import { log } from '../../log'
 import { once } from 'node:events'
@@ -1208,7 +1208,11 @@ export const benchmarkLocalModel = async (
       '-t',
       String(threads),
       '-bs',
-      String(Math.max(1, ctx.settings().transcription.beamSize || 5))
+      String(Math.max(1, ctx.settings().transcription.beamSize || 5)),
+      // The same encoder context the resident server runs with, or this
+      // measures a model the app will never actually run that way.
+      '-ac',
+      String(AUDIO_CONTEXT_FRAMES)
     ]
     const started = Date.now()
     const child = spawn(engine.path, args, { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
@@ -1884,7 +1888,16 @@ const EMPTY_PCM = Buffer.alloc(0)
  * is what stops the transcript drifting minutes behind the room. Measured on
  * a Ryzen 9 laptop, medium.en decodes eight seconds in about three.
  */
-const BUFFER_CAP_SECONDS = 20
+const BUFFER_CAP_SECONDS = AUDIO_CONTEXT_SECONDS
+/*
+ * And it is the encoder's context that decides it now, not the model's memory.
+ *
+ * Twenty seconds was chosen when the cap was only a backstop for a machine
+ * that had fallen behind. It is now the working size, because the encoder is
+ * told to read about ten seconds and it reads them from the START of the
+ * window — so a longer buffer does not add context, it throws away the end,
+ * which is the newest singing and the only part a follower can act on.
+ */
 /**
  * How much audio the model is shown, and why it is not less.
  *
@@ -2353,7 +2366,11 @@ class LocalDriver implements TranscriptionDriver {
         '-t',
         String(this.threads),
         '-bs',
-        String(this.beamSize)
+        String(this.beamSize),
+        // As the resident server runs: the fallback must not be slower than
+        // the thing it is standing in for.
+        '-ac',
+        String(AUDIO_CONTEXT_FRAMES)
       ]
       const child = spawn(this.binary, args, { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
       let out = ''
