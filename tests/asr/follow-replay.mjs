@@ -204,11 +204,35 @@ if (process.env.CHECK === '1') {
   )
 }
 
+/*
+ * What the accuracy columns cannot answer, said rather than scored as nought.
+ *
+ * `sungRuns` gives a song the time until the next one starts, which is a fair
+ * account of a worship set and a poor one of a service that sings three times
+ * in an hour and a half: the Bible study's "Shine, Jesus, Shine" is given a
+ * sixty-three second window that closed before the app had heard enough to
+ * enter it, and its second run an hour later is dropped for sharing a title
+ * with the first. Scored against that, a run that behaved well reads 0%.
+ *
+ * The counts above are exact — they are the app's own decisions replayed — so
+ * the flicker columns mean what they say on every service, and the accuracy
+ * ones mean something only where the singing is dense enough to bound.
+ */
+const thin = ticks < 200
+
 console.log(
   `${svc}  rule ${RULE.join(',')}\n` +
     `  slides shown            ${shows.length}  (${provisional} from unsettled text)\n` +
     `  back to the one before  ${returns}\n` +
     `  inside three seconds    ${quick}\n` +
-    `  right song up           ${ticks ? Math.round((right / ticks) * 100) : 0}%  of ${ticks} moments\n` +
-    `  right line of it        ${slideSeen ? Math.round((slideOk / slideSeen) * 100) : 0}%  of ${slideSeen} the captions could settle`
+    `  right song up           ${
+      thin
+        ? `— ${right} of ${ticks} moments, too few to score`
+        : `${Math.round((right / ticks) * 100)}%  of ${ticks} moments`
+    }\n` +
+    `  right line of it        ${
+      slideSeen >= 20
+        ? `${Math.round((slideOk / slideSeen) * 100)}%  of ${slideSeen} the captions could settle`
+        : `— ${slideSeen} moments the captions could settle`
+    }`
 )
