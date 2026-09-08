@@ -117,10 +117,19 @@ const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFi
 /**
  * Encoder frames the model is shown, of the 1500 a padded thirty seconds has.
  *
- * 512 frames is a little over ten seconds, which is more than the driver ever
- * puts in one window.
+ * 384 frames is about seven and a half seconds. Timed on this laptop with
+ * fourteen threads and flash attention, one pass over a sung window costs:
+ *
+ *            ac 512   ac 384
+ *   turbo     4.8s     3.1s
+ *   small     2.3s     1.0s
+ *
+ * Turbo is kept because it reads singing far better at the same context — a
+ * seven-second sung window came back "I'll sing my soul, let us sing my soul"
+ * against Small's "Dancing my soul", and one window Small returned only as
+ * "(singing in foreign language)".
  */
-export const AUDIO_CONTEXT_FRAMES = 512
+export const AUDIO_CONTEXT_FRAMES = 384
 /** What those frames come to in seconds, for whoever fills the buffer. */
 export const AUDIO_CONTEXT_SECONDS = Math.floor((AUDIO_CONTEXT_FRAMES / 1500) * 30)
 

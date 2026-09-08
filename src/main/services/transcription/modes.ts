@@ -2150,7 +2150,24 @@ class LocalDriver implements TranscriptionDriver {
       if (seconds > BUFFER_CAP_SECONDS) this.dropTo(this.head - BUFFER_CAP_SECONDS)
       return
     }
-    const wait = Math.max(PASS_EVERY_SECONDS, Math.min(this.lastPassSeconds, BUFFER_CAP_SECONDS / 2))
+    /*
+     * Wait as long as the last pass took, and no less.
+     *
+     * This used to be capped at half the buffer, which schedules passes closer
+     * together than the engine can serve them whenever a pass costs more than
+     * that — and the shortfall is not absorbed anywhere, it accumulates. On
+     * this laptop, with a pass costing about four seconds against a cap of
+     * three and a half, the transcript fell a second and a half further behind
+     * every pass: seventeen seconds behind the room, then thirty-four, then
+     * fifty-five, and a hymn reached its end before the app had heard its
+     * first line.
+     *
+     * Measuring the wait off the engine's own last pass is self-correcting. A
+     * machine that transcribes a window in one second is asked again a second
+     * later; one that takes four is asked in four and stays exactly one pass
+     * behind instead of falling further behind for ever.
+     */
+    const wait = Math.max(PASS_EVERY_SECONDS, Math.min(this.lastPassSeconds, BUFFER_CAP_SECONDS))
     if (this.head - this.passedAt >= wait) this.run(false)
   }
 
