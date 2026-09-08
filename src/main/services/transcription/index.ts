@@ -189,7 +189,7 @@ const lineListeners = new Set<(line: TranscriptLine) => void>()
  * Recently settled text, so a reference split across a pause is still seen
  * whole. Cleared with the session.
  */
-let recentFinals: Array<{ at: number; text: string }> = []
+let recentFinals: Array<{ id: string; at: number; text: string }> = []
 /**
  * How much of it the detector is shown.
  *
@@ -232,11 +232,48 @@ const emitLine = (line: TranscriptLine): void => {
   ctxRef?.emit({ type: 'transcription:line', line: copy })
 }
 
+/**
+ * A paragraph the recogniser has settled on, handed to everything that reads.
+ *
+ * One entry per paragraph, replaced as that paragraph grows rather than added
+ * to. A paragraph arrives sentence by sentence and each arrival carries the
+ * whole of it again, so appending meant the detector's three paragraphs were
+ * three copies of the same one — the window it was given to find a citation
+ * split across a pause was spent on the sentence it already had.
+ */
+const scanParagraph = (id: string, paragraph: string, added: string): void => {
+  const text = paragraph.replace(/\s+/g, ' ').trim()
+  if (!text) return
+  const at = Date.now()
+  const kept = recentFinals.filter((l) => l.id !== id)
+  recentFinals = [...kept, { id, at, text }]
+    .filter((l) => at - l.at < DETECT_WINDOW_MS)
+    .slice(-DETECT_PARAGRAPHS)
+  const forDetector = recentFinals.map((l) => l.text).join(' ')
+  trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
+  detector?.onFinalLine(forDetector)
+  const fresh = added.replace(/\s+/g, ' ').trim()
+  if (fresh) notes?.push(fresh)
+}
+
+/**
+ * The paragraph is closed, because a pause ended it or the session did.
+ *
+ * What is closed here is the transcript the operator keeps and the line the
+ * director acts on, so it is also the line the verse detector reads. Feeding
+ * the detector only from the driver's own final results left a gap between
+ * the two: a paragraph whose last words were still provisional when the pause
+ * came was stamped final, written down, shown, and voted on by the director,
+ * and no part of it was ever scanned for scripture. Over fifteen minutes of a
+ * real sermon that was forty-two paragraphs, one of which was the preacher
+ * saying "Matthew 19:23" and turning to it.
+ */
 const finaliseActiveLine = (): void => {
   if (!activeLine || activeLine.final) return
   activeLine.final = true
   emitLine(activeLine)
   if (session) store?.save(session)
+  scanParagraph(activeLine.id, activeLine.text, activeLine.text.slice(committed.length))
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
@@ -365,13 +402,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
    * overlap costs nothing. Half a minute is what a spoken citation and the
    * sentence carrying it fit inside.
    */
-  recentFinals = [...recentFinals, { at: now, text: committed || clean }]
-    .filter((l) => now - l.at < DETECT_WINDOW_MS)
-    .slice(-DETECT_PARAGRAPHS)
-  const forDetector = recentFinals.map((l) => l.text).join(' ')
-  trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
-  detector?.onFinalLine(forDetector)
-  notes?.push(clean)
+  scanParagraph(line.id, committed || clean, clean)
 }
 
 const onDetection = (detection: Detection): void => {

@@ -1943,6 +1943,49 @@ const BUFFER_CAP_SECONDS = AUDIO_CONTEXT_SECONDS
 const COMMIT_LAG_SECONDS = 4
 
 /**
+ * The two edges that decide whether a recognised sentence is written down.
+ *
+ * `settleBefore` is the age rule: a sentence that ended long enough ago has
+ * stopped changing and can be trusted. `forgetBefore` is the one that makes
+ * the age rule safe on a short window — the point the buffer is about to slide
+ * to, past which audio is never decoded again.
+ *
+ * Without the second edge the two constants fight each other. A seven-second
+ * window and a four-second lag leave only the first three seconds able to
+ * settle, and whisper hands back one segment for a window that short, so it
+ * ended after the boundary, stayed provisional, and its audio was dropped
+ * before another pass could look at it. Over fifteen minutes of a real sermon
+ * that lost half of everything the model heard, including the preacher saying
+ * "Matthew 19:23" and reading it aloud.
+ *
+ * @param head    the end of the audio this pass was given
+ * @param captured everything captured so far, which is what the slide measures
+ *                 from — it has moved on while the pass ran
+ * @param flush   the last pass of a session, after which there is no next one
+ */
+export const settleBounds = (
+  head: number,
+  captured: number,
+  flush: boolean
+): { settleBefore: number; forgetBefore: number } =>
+  flush
+    ? { settleBefore: Infinity, forgetBefore: Infinity }
+    : { settleBefore: head - COMMIT_LAG_SECONDS, forgetBefore: captured - BUFFER_CAP_SECONDS }
+
+/**
+ * Whether one recognised sentence is written down on this pass.
+ *
+ * Old enough to have stopped changing, or old enough that nothing will ever
+ * look at it again — in which case what the model heard is all there will
+ * ever be, and it beats losing the sentence.
+ */
+export const settlesNow = (
+  from: number,
+  to: number,
+  bounds: { settleBefore: number; forgetBefore: number }
+): boolean => to <= bounds.settleBefore || from < bounds.forgetBefore
+
+/**
  * Quiet this long and whatever is still provisional is written down.
  *
  * Sentences are committed once they are older than the lag above, which is
@@ -2261,7 +2304,13 @@ class LocalDriver implements TranscriptionDriver {
      * the rest is shown as provisional and decoded again next time. On the
      * last pass everything left is committed — there is no next time.
      */
-    const settleBefore = flush ? Infinity : head - COMMIT_LAG_SECONDS
+    /*
+     * `this.head` has moved on while the pass ran, and `slide` reads it again
+     * straight after this, later still — so the forget edge taken here is the
+     * conservative one, and a sentence it leaves behind is simply offered
+     * again on the next pass.
+     */
+    const bounds = settleBounds(head, this.head, flush)
     const pending: string[] = []
     for (const seg of heard.segments) {
       const from = start + seg.start
@@ -2278,7 +2327,7 @@ class LocalDriver implements TranscriptionDriver {
        * Lord." after the closing sentence.
        */
       if (this.lastVoiceAt >= 0 && from > this.lastVoiceAt + 0.5) continue
-      if (to <= settleBefore) {
+      if (settlesNow(from, to, bounds)) {
         this.committedUntil = Math.max(this.committedUntil, to)
         if (process.env.AUTOSERMON_ASR_TRACE) log.info(`asr commit lag ${(head - to).toFixed(2)}s`)
         this.commit(text, from)

@@ -805,6 +805,26 @@ export const createDetector = (
    */
   let anchor: { book: string; bookIndex: number; chapter: number; at: number } | null = null
 
+  /**
+   * References that parsed but whose words could not be fetched.
+   *
+   * A reference with no verse text behind it used to be dropped where it was
+   * found, silently and for good. That is the wrong response to the one thing
+   * that actually goes wrong here: the bible is loaded in the background so
+   * the window can open, and until it is, every lookup comes back empty.
+   * Measured on a recorded service, the first several minutes of a sermon were
+   * parsed correctly and thrown away — "Genesis 1 verse 1" reached the
+   * detector twice, was understood, and vanished, with no error anywhere and
+   * nothing on the screens to say so.
+   *
+   * So a reference that cannot be resolved is kept and tried again on the next
+   * line. The words arrive late rather than not at all, which is what an
+   * operator would do.
+   */
+  let unresolved: Array<{ ref: VerseRef; label: string; text: string; at: number }> = []
+  /** How long an unresolved reference is worth carrying. */
+  const RESOLVE_WINDOW_MS = 90_000
+
   const seen = (ref: string): boolean => {
     const key = dedupeKey(ref)
     const at = recent.get(key)
@@ -928,7 +948,13 @@ export const createDetector = (
     } catch {
       return []
     }
-    if (!verses.length) return []
+    if (!verses.length) {
+      const label = formatRef(ref)
+      if (!unresolved.some((u) => u.label === label)) {
+        unresolved = [...unresolved, { ref, label, text, at: Date.now() }].slice(-8)
+      }
+      return []
+    }
     return [build('direct', formatRef(ref), verses, 100, text)]
   }
 
@@ -998,7 +1024,14 @@ export const createDetector = (
         } catch {
           verses = []
         }
-        if (!verses.length) continue
+        if (!verses.length) {
+          // Understood, but its words are not available yet. Kept for the pass
+          // at the top of the next line rather than thrown away here.
+          if (!unresolved.some((u) => u.label === label)) {
+            unresolved = [...unresolved, { ref, label, text, at: Date.now() }].slice(-8)
+          }
+          continue
+        }
         out.push(build('direct', label, verses, 100, text))
       }
     }
@@ -1169,6 +1202,30 @@ export const createDetector = (
         }
       }
 
+      /*
+       * Anything understood earlier whose words were not available then.
+       *
+       * Tried before this line is read, so a reference recovers as soon as the
+       * bible has finished loading rather than waiting for the preacher to say
+       * it again — which he will not.
+       */
+      if (unresolved.length) {
+        const now = Date.now()
+        const still: typeof unresolved = []
+        for (const held of unresolved) {
+          if (now - held.at > RESOLVE_WINDOW_MS) continue
+          let verses: Verse[] = []
+          try {
+            verses = ctx.services.bible?.verses(translation(), held.ref) ?? []
+          } catch {
+            verses = []
+          }
+          if (verses.length) emit([build('direct', held.label, verses, 100, held.text)])
+          else still.push(held)
+        }
+        unresolved = still
+      }
+
       const clearPending = (): void => {
         if (pendingTimer) clearTimeout(pendingTimer)
         pendingTimer = null
@@ -1298,6 +1355,7 @@ export const createDetector = (
       pendingTimer = null
       pending = null
       anchor = null
+      unresolved = []
     }
   }
 }
