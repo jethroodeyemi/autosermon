@@ -168,6 +168,25 @@ const MODEL_NEEDS_WORDS = 2
  * song stands clear of the rest of the list.
  */
 const MODEL_NEEDS_MARGIN = 5
+/**
+ * And at least a little of the song's word order.
+ *
+ * A margin says the words pick one song out of the list, which is only as
+ * strong as the list. A church midweek carries two songs, and a prayer about
+ * "the glory of your name" stands five clear of the only alternative without
+ * resembling either. Two words and a margin let a model name "Shine, Jesus,
+ * Shine" over that prayer, and once a song is up the app believes the room is
+ * singing — so every scripture reference read in the rest of that prayer was
+ * held back from the congregation.
+ *
+ * Word order is what the whole follower is built on, because vocabulary is
+ * what a collision shares and order is what it does not. Asking the model's
+ * answer for two consecutive word pairs is far below the three fresh pairs
+ * that enter a song unaided, so it still does the job it exists for —
+ * confirming a song the matcher could not quite take — while a prayer that
+ * merely borrows a song's vocabulary cannot pass.
+ */
+const MODEL_NEEDS_PAIRS = 2
 
 /**
  * How long after a reference is read aloud the song namer stays quiet.
@@ -909,12 +928,19 @@ const onLine = (line: TranscriptLine): void => {
          */
         const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
         const agrees = Boolean(best) && best!.itemId === named
-        if (!best || !agrees || best.hits < MODEL_NEEDS_WORDS || best.margin < MODEL_NEEDS_MARGIN) {
+        if (
+          !best ||
+          !agrees ||
+          best.hits < MODEL_NEEDS_WORDS ||
+          best.margin < MODEL_NEEDS_MARGIN ||
+          best.pairs < MODEL_NEEDS_PAIRS
+        ) {
           trace('model-refused', {
             named,
             agrees,
             hits: best?.hits ?? 0,
-            margin: best?.margin ?? 0
+            margin: best?.margin ?? 0,
+            pairs: best?.pairs ?? 0
           })
           return
         }
