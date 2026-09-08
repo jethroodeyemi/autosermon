@@ -526,7 +526,22 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     keepHistory: true,
     historyDays: 90,
     silenceTimeout: 8,
-    beamSize: 5,
+    /*
+     * One, because a beam buys nothing on a window this short.
+     *
+     * Five was chosen when the engine was shown twenty or thirty seconds at a
+     * time. It is now shown seven, which is about twenty-five tokens, and
+     * there is little for a beam to explore in that. Scored against Gemini
+     * over two sung and two spoken minutes of a real service, mean word error
+     * came to 34.1% at beam 1, 38.4% at 2, 43.9% at 3 and 39.2% at 5 — not a
+     * trend, which is itself the finding: the spread between beams is noise
+     * and none of them is better than the cheapest.
+     *
+     * And the cheapest is materially cheaper: 0.10 times real time against
+     * 0.12 at five, on top of the model being four times faster than the one
+     * this was measured with before.
+     */
+    beamSize: 1,
     punctuation: true
   },
   bible: {

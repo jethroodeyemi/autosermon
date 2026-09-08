@@ -33,7 +33,7 @@ import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
 import { roomIsSinging, SegmentTracker, cueKinds, type SegmentMove } from './segments'
-import { SongEntry, SongIndex, shouldFollow, type SongPosition } from './songs'
+import { SongEntry, SongIndex, shouldFollow, type SongMatch, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
@@ -185,8 +185,16 @@ let phrasing = false
 /** A request to name the song being sung is in flight, and when the last was. */
 let naming = false
 let lastAskedAt = -Infinity
-/** The last few heard lines with their times, so the matcher sees a phrase. */
-let recentHeard: Array<{ at: number; text: string }> = []
+/**
+ * The last few heard paragraphs with their times, so the matcher sees a phrase.
+ *
+ * One entry per paragraph, replaced as it grows rather than added to. A
+ * paragraph arrives sentence by sentence carrying the whole of itself again,
+ * so appending filled the window with copies of the newest one — six entries
+ * that were three growths of two paragraphs, where the point of keeping six is
+ * to see half a minute of singing.
+ */
+let recentHeard: Array<{ id: Id; at: number; text: string }> = []
 /**
  * How much of what was just heard the song matcher is shown.
  *
@@ -495,10 +503,115 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
 
 /* -------------------------------------------------------------- hearing */
 
+/**
+ * The songs this part of the service is singing from.
+ *
+ * The item's own list when it names one, and the service's otherwise. A
+ * position held in one list means nothing in another, so it is dropped at the
+ * boundary rather than pointing the follower at a slide of a song that is not
+ * in the list it is now searching.
+ */
+const songsInPlay = (): SongIndex => {
+  const named = sessions[tracker.state.index]?.playlistId ?? null
+  const searching = (named && songIndexes.get(named)) || songIndex
+  if (searching !== lastSearched) {
+    lastSearched = searching
+    position = null
+    songEntry.reset()
+  }
+  return searching
+}
+
+/**
+ * Put up the line the choir is on, if the evidence carries it.
+ *
+ * Returns whether the song was taken, which is what tells the caller there is
+ * nothing to ask a model about.
+ *
+ * Entering a song is a different question from moving inside one. Entering
+ * asks whether anybody is singing this at all, and the answer is word order: a
+ * line of a song the choir is not singing scores as well on the words as a
+ * line of one it is, and only a real line carries its words consecutively.
+ * `SongEntry` holds that bar. Moving asks only which line of a song already
+ * established, where the worst case is the wrong line of the right song. Order
+ * cannot be asked for there — singing is what destroys it — and asking anyway
+ * is what left the follower entering 1.9 slides per song sung while the choir
+ * sang on.
+ *
+ * The slide is shown again even when it is the one already up. The program
+ * clears a slide on its own after `display.autoClearSeconds` — two minutes by
+ * default — and never tells the director, which goes on believing that slide
+ * is live. Returning early on a match for the slide it thought was showing
+ * meant that once the screen had blanked, only a match on a *different* slide
+ * could bring anything back: that is the blank screen an operator sees in the
+ * middle of a sung set, with the app sure it is already showing what it is
+ * not. Showing it again is cheap, restores it if it went, and refreshes the
+ * hold so it does not go while the choir is still singing it.
+ */
+const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): boolean => {
+  const sameSong = match.itemId === position?.itemId
+  const good = shouldFollow(match, sameSong, heardSinging)
+  if (sameSong) {
+    if (!good) return false
+  } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
+    return false
+  }
+  showSlide(match.itemId, match.slideIndex)
+  lastAgreedAt = at
+  return true
+}
+
+/**
+ * A line the recogniser has not settled on yet, for the follower alone.
+ *
+ * The engine answers about once a second. A paragraph closes on a pause or at
+ * twenty-five seconds, and continuous singing never gives a pause — so during
+ * a worship set the follower was handed a line every twenty-five to thirty-one
+ * seconds and nothing in between. Measured over one set: every song went up
+ * correctly, between sixteen and thirty-five seconds after the choir moved to
+ * it, and every one of those delays was exactly one paragraph gap. The
+ * follower was not wrong about the songs, it was starved of the words.
+ *
+ * Provisional text is the same words a second old instead of half a minute,
+ * and the bar a new song must clear is unchanged: three consecutive word pairs
+ * the song already up cannot explain, which over ten recorded services no line
+ * outside a real song ever reached. Being provisional is not what that bar
+ * asks about.
+ *
+ * Only a different song, though. Moving inside a song already up asks for no
+ * word pairs at all by design — the worst case there is the wrong line of the
+ * right song, and a bar would cost more than it saved at one line every
+ * twenty-five seconds. At one line a second it is not a bar at all: run that
+ * way, a single twenty-second stretch put up slides 12, 1, 11, 0, 3 and 7 of
+ * the same hymn, and each of those counted as agreement, so the song never
+ * went stale and the set never moved on while the room sang the next song
+ * three times over. Movement inside a song stays on settled lines, which
+ * arrive about every five seconds — near enough the rate a congregation
+ * actually moves through the words.
+ *
+ * What this must not do is anything that counts. The cues, the petitions and
+ * the verse detector each read a paragraph once, and a provisional line is
+ * that same paragraph again — so none of them is run here, and `recentHeard`
+ * is not added to either: the newest words are handed to the matcher alongside
+ * it and then forgotten, so a paragraph still enters the window once, when it
+ * settles.
+ */
+const followWhileSung = (line: TranscriptLine, at: number): void => {
+  if (!shouldLookForSongs(at)) return
+  const searching = songsInPlay()
+  const match = searching.match(`${recentHeard.map((l) => l.text).join(' ')} ${line.text}`.trim(), position)
+  if (!match || match.itemId === position?.itemId) return
+  if (takeSongLine(match, at, soundSeen && at - singingAt < SINGING_MEMORY_MS)) lastLyricAt = at
+}
+
 /** A heard line, dispatched by whatever part of the service this is. */
 const onLine = (line: TranscriptLine): void => {
-  if (!enabled || !line.final || !line.text.trim()) return
+  if (!enabled || !line.text.trim()) return
   const at = now()
+  if (!line.final) {
+    followWhileSung(line, at)
+    return
+  }
   trace('line', { id: line.id, audio: line.t, text: line.text })
 
   /*
@@ -569,23 +682,11 @@ const onLine = (line: TranscriptLine): void => {
    * bar for acting gets everything the choir has sung recently to clear
    * itself on.
    */
-  recentHeard = [...recentHeard, { at, text: line.text }].filter((l) => at - l.at < MATCH_WINDOW_MS).slice(-6)
+  recentHeard = [...recentHeard.filter((l) => l.id !== line.id), { id: line.id, at, text: line.text }]
+    .filter((l) => at - l.at < MATCH_WINDOW_MS)
+    .slice(-6)
   const heardLately = recentHeard.map((l) => l.text).join(' ')
-  /*
-   * The songs this part of the service is singing from.
-   *
-   * The item's own list when it names one, and the service's otherwise. A
-   * position held in one list means nothing in another, so it is dropped at
-   * the boundary rather than pointing the follower at a slide of a song that
-   * is not in the list it is now searching.
-   */
-  const named = sessions[tracker.state.index]?.playlistId ?? null
-  const searching = (named && songIndexes.get(named)) || songIndex
-  if (searching !== lastSearched) {
-    lastSearched = searching
-    position = null
-    songEntry.reset()
-  }
+  const searching = songsInPlay()
   const match = shouldLookForSongs(at) ? searching.match(heardLately, position) : null
   /*
    * Words that are a song's words, whether or not the song goes up.
@@ -661,59 +762,16 @@ const onLine = (line: TranscriptLine): void => {
    * same-song move bar, not the entry rule, that this exposes.
    */
   followSong: {
-    askModel: {
-      if (!match) break askModel
-      const sameSong = match.itemId === position?.itemId
-      const good = shouldFollow(match, sameSong, heardSinging)
-
-      /*
-       * Entering a song is a different question from moving inside one.
-       *
-       * Entering asks whether anybody is singing this at all, and the answer
-       * is word order: a line of a song the choir is not singing scores as
-       * well on the words as a line of one it is, and only a real line carries
-       * its words consecutively. `SongEntry` holds that bar.
-       *
-       * Moving asks only which line of a song already established, where the
-       * worst case is the wrong line of the right song. Order cannot be asked
-       * for there — singing is what destroys it — and asking anyway is what
-       * left the follower entering 1.9 slides per song sung while the choir
-       * sang on.
-       */
-      /*
-       * A refusal here falls through to the model below rather than ending the
-       * line.
-       *
-       * This used to leave the block, so the model was asked only where the
-       * matcher had found nothing at all — and a matcher that finds nothing at
-       * all is rare. Through a hymn the whole room knew, every line produced a
-       * weak match that the entry rule quite correctly refused, and the second
-       * opinion that exists for exactly that case was never asked for once.
-       */
-      if (sameSong) {
-        if (!good) break askModel
-      } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
-        break askModel
-      }
-
-      /*
-       * Shown again even when it is the slide we already put up.
-       *
-       * The program clears a slide on its own after `display.autoClearSeconds`
-       * — two minutes by default — and never tells the director, which goes on
-       * believing that slide is live. This used to return here on a match for
-       * the slide it thought was showing, so once the screen had blanked only
-       * a match on a *different* slide could bring anything back. That is the
-       * blank screen an operator sees in the middle of a sung set: the app is
-       * sure it is already showing what it is not.
-       *
-       * Showing it again is cheap, restores it if it went, and refreshes the
-       * hold so it does not go while the choir is still singing it.
-       */
-      showSlide(match.itemId, match.slideIndex)
-      lastAgreedAt = at
-      break followSong
-    }
+    /*
+     * A refusal falls through to the model below rather than ending the line.
+     *
+     * This used to leave the block, so the model was asked only where the
+     * matcher had found nothing at all — and a matcher that finds nothing at
+     * all is rare. Through a hymn the whole room knew, every line produced a
+     * weak match that the entry rule quite correctly refused, and the second
+     * opinion that exists for exactly that case was never asked for once.
+     */
+    if (match && takeSongLine(match, at, heardSinging)) break followSong
 
     /*
      * Nothing matched, and the room is singing. Ask.
