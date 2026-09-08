@@ -243,16 +243,18 @@ let singingAt = -Infinity
 let lastSungVoteAt = -Infinity
 let soundSeen = false
 /**
- * How fresh the line currently being acted on is, in audio seconds.
+ * When the newest audio behind the line being acted on arrived, on the wall
+ * clock.
  *
- * Set on the way into every decision a heard line drives, and stamped onto
- * whatever reaches the screens, so the distance between a word being spoken
- * and a slide changing is a subtraction rather than something inferred from a
- * caption track. Three different inferences gave three different answers.
+ * Stamped onto whatever reaches the screens so the distance from the room to
+ * the screens is a subtraction of two `Date.now()` values. Three separate
+ * inferences — against a caption track, against a paragraph's first word,
+ * against a replay's own clock — gave three different answers, one of them
+ * negative.
  */
-let actingOnHeardTo: number | null = null
-/** The freshness stamp of whatever last reached the screens. */
-let shownHeardTo: number | null = null
+let actingOnHeardAt: number | null = null
+/** How long the last thing on the screens took to get there, in ms. */
+let shownLagMs: number | null = null
 /** The text of each transcript line that has already been voted on. */
 let votedText = new Map<Id, string>()
 let unsubscribe: (() => void) | null = null
@@ -363,11 +365,11 @@ const state = (): DirectorState => {
      * the morning is at a singing point.
      */
     /*
-     * The audio time of the newest word behind whatever is on the screens, so
-     * the distance from spoken to projected can be subtracted rather than
-     * inferred. Null where nothing was driven by a heard line.
+     * How long the last thing on the screens took to get there, from the
+     * newest audio behind it arriving. Null where nothing was driven by a
+     * heard line.
      */
-    shownHeardTo,
+    shownLagMs,
     singingNow: songIsOnTheScreens(
       position !== null,
       Math.min(now() - lastSongAt, now() - lastLyricAt),
@@ -508,7 +510,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   )
   position = { itemId, slideIndex }
   if (settled) lastSongAt = now()
-  shownHeardTo = actingOnHeardTo
+  shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   publish()
 }
 
@@ -729,7 +731,7 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
 
 const onLine = (line: TranscriptLine): void => {
   if (!enabled || !line.text.trim()) return
-  actingOnHeardTo = line.heardTo ?? null
+  actingOnHeardAt = line.heardAt ?? null
   if (!line.final) {
     followProvisional(line, now())
     return

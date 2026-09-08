@@ -383,15 +383,15 @@ export interface TranscriptLine {
   confidence?: number
   speaker?: string
   /**
-   * Seconds since session start of the line's NEWEST word — how fresh it is.
+   * Wall clock at which the newest audio behind this line arrived.
    *
    * `t` is where a line begins, and a line runs to twenty-five seconds, so it
-   * says nothing about how far behind the room the app is. This does: anything
-   * decided off this line was decided about audio that ended here, so
-   * subtracting it from the clock gives the real distance between a word being
-   * spoken and a slide changing, without inferring it from a caption track.
+   * says nothing about how far behind the room the app is. This does, and it
+   * is the only form of the question with nothing to calibrate: the distance
+   * from the room to the screens is `Date.now()` minus this, both ends on the
+   * same clock.
    */
-  heardTo?: number
+  heardAt?: number
 }
 
 /**
@@ -894,8 +894,8 @@ export interface DirectorState {
    * in front of the congregation.
    */
   singingNow: boolean
-  /** Audio seconds of the newest word behind what is on the screens. */
-  shownHeardTo?: number | null
+  /** Milliseconds from the newest audio arriving to this reaching the screens. */
+  shownLagMs?: number | null
 }
 
 export type ProgramContent =

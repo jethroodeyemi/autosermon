@@ -277,7 +277,7 @@ const finaliseActiveLine = (): void => {
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
-const handleResult = (text: string, final: boolean, atSeconds?: number, heardTo?: number): void => {
+const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?: number): void => {
   const ctx = ctxRef
   if (!ctx) return
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -366,14 +366,14 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardTo?
   }
 
   /*
-   * How fresh this line is, which is not the same as when it began.
+   * When the newest audio behind this line arrived, on the wall clock.
    *
-   * `t` is the first word of a paragraph that may run twenty-five seconds.
-   * `heardTo` is the last, so anything decided off this line was decided about
-   * audio ending here — which is what makes the distance between a word being
-   * spoken and a slide changing a subtraction rather than a guess.
+   * `t` is the first word of a paragraph that may run twenty-five seconds, so
+   * it says nothing about how far behind the room the app is. This does, and
+   * it is the only version of the question with no clock to calibrate: both
+   * ends are `Date.now()`.
    */
-  if (heardTo !== undefined) line.heardTo = audioBaseSeconds + heardTo
+  if (heardAt !== undefined) line.heardAt = heardAt
 
   emitLine(line)
   store?.save(current)

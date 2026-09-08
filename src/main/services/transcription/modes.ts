@@ -251,13 +251,14 @@ export interface DriverHost {
    * line about the opening prayer carried the timestamp of the sermon.
    */
   /**
-   * @param heardTo the newest audio these words describe, on the same clock.
-   *
-   * `atSeconds` says where the words start and is what the transcript is
-   * stamped with. This says where they end, which is the only thing that
-   * measures how far behind the room the app is running.
+   * @param heardAt wall clock at which the newest audio behind these words
+   * arrived, so the distance from the room to the screens is `Date.now()`
+   * minus this and nothing has to be calibrated. Audio seconds cannot serve:
+   * a replay pushes sound faster than it counts it, so the driver's audio
+   * clock ran up to nineteen seconds ahead of the harness's and the
+   * subtraction came out negative.
    */
-  emitLine: (text: string, final: boolean, atSeconds?: number, heardTo?: number) => void
+  emitLine: (text: string, final: boolean, atSeconds?: number, heardAt?: number) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
   /**
@@ -792,7 +793,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
       ]).finally(() => clearTimeout(timer))
       const said = text.trim()
       // The window runs from `at` for its own length; its newest word is the end.
-      if (said) this.host.emitLine(said, true, at, at + pcm.length / (TARGET_RATE * 2))
+      if (said) this.host.emitLine(said, true, at)
     } catch (err) {
       this.host.setState('listening', err instanceof Error ? err.message : String(err))
     }
@@ -2207,6 +2208,17 @@ class LocalDriver implements TranscriptionDriver {
   private committedUntil = 0
   /** When the gate last heard somebody — speaking or singing. */
   private lastVoiceAt = -1
+  /**
+   * Wall clock at which the newest audio in the buffer arrived.
+   *
+   * The only honest way to say how far behind the room the screens are. Audio
+   * seconds cannot be compared against a replay's own clock — a replay pushes
+   * sound faster than it counts it, so the driver's audio clock ran eight to
+   * nineteen seconds AHEAD of the harness's, and the subtraction came out
+   * negative. This is `Date.now()` at both ends, so there is nothing to
+   * calibrate and nothing to get wrong.
+   */
+  private newestAudioAt = 0
 
   private context = ''
   private lastTail = ''
@@ -2283,6 +2295,7 @@ class LocalDriver implements TranscriptionDriver {
   }
 
   pushAudio(pcm: Buffer, final: boolean): void {
+    if (pcm.length) this.newestAudioAt = Date.now()
     if (!this.running && !final) return
     if (pcm.length) {
       this.pcm = this.pcm.length ? Buffer.concat([this.pcm, pcm]) : Buffer.from(pcm)
@@ -2504,7 +2517,7 @@ class LocalDriver implements TranscriptionDriver {
       if (settlesNow(from, to, bounds)) {
         this.committedUntil = Math.max(this.committedUntil, to)
         if (process.env.AUTOSERMON_ASR_TRACE) log.info(`asr commit lag ${(head - to).toFixed(2)}s`)
-        this.commit(text, from, to)
+        this.commit(text, from)
       } else {
         pending.push(text)
       }
@@ -2515,7 +2528,7 @@ class LocalDriver implements TranscriptionDriver {
       this.lastTail = tail
       // The tail runs to the end of the audio this pass was shown, so `head`
       // is when its newest word was spoken.
-      this.host.emitLine(tail, false, Math.max(start, this.committedUntil), head)
+      this.host.emitLine(tail, false, Math.max(start, this.committedUntil), this.newestAudioAt)
     }
     if (flush) this.lastTail = ''
   }
@@ -2529,7 +2542,7 @@ class LocalDriver implements TranscriptionDriver {
    * seconds between passes over the same audio, which had the same clause
    * written twice.
    */
-  private commit(text: string, at: number, to: number): void {
+  private commit(text: string, at: number): void {
     /*
      * The same line over and over is the model's runaway, not the preacher's
      * emphasis — a preacher repeats a reference three times, not eight.
@@ -2543,7 +2556,7 @@ class LocalDriver implements TranscriptionDriver {
       this.repeats = 0
     }
     this.lastTail = ''
-    this.host.emitLine(text, true, at, to)
+    this.host.emitLine(text, true, at, this.newestAudioAt)
   }
 
   /** Forgets audio captured before `seconds`. */
