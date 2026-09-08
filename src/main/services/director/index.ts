@@ -112,6 +112,8 @@ let position: SongPosition | null = null
  * the app believed it had heard singing before anybody had sung.
  */
 let lastSongAt = -Infinity
+/** When a heard line was last recognised as a song's own words. */
+let lastLyricAt = -Infinity
 
 /** The rule for when a new song has been heard enough to go up. */
 const songEntry = new SongEntry()
@@ -229,7 +231,12 @@ const state = (): DirectorState => {
     autoLiveKinds: session?.autoLive ?? null,
     sessionNames: sessions.map((s) => s.name),
     /* Not the voice gate's verdict; see `roomIsSinging`. */
-    singingNow: roomIsSinging(tracker.state.kind, position !== null, now() - lastSongAt, SINGING_MEMORY_MS)
+    singingNow: roomIsSinging(
+      tracker.state.kind,
+      position !== null,
+      Math.min(now() - lastSongAt, now() - lastLyricAt),
+      SINGING_MEMORY_MS
+    )
   }
 }
 
@@ -488,6 +495,23 @@ const onLine = (line: TranscriptLine): void => {
   }
   const match = shouldLookForSongs(at) ? searching.match(line.text, position) : null
   /*
+   * Words that are a song's words, whether or not the song goes up.
+   *
+   * The screens hold notes back while the room is singing, and the app knowing
+   * that was made to depend on a song being on the screens or the sheet saying
+   * so. Neither covers a congregation singing inside an item the sheet calls
+   * preaching, which is what "From The Rising Of The Sun" was: the follower
+   * heard it, declined to put it up under the entry rule, and the summariser
+   * was handed the lyrics and made a note of them — "The rising of the sun to
+   * the setting of" on the screens in the middle of the sermon.
+   *
+   * Recognising a line as a song's is enough to know better than to summarise
+   * it, and it is a much weaker claim than showing that song: the per-line bar
+   * asks only that the words be that line, not that the choir has stayed on it
+   * long enough to be worth the screens.
+   */
+  if (match && shouldFollow(match, match.itemId === position?.itemId, true)) lastLyricAt = at
+  /*
    * With no gate to say so, a matched song is what says the room is singing.
    *
    * Only where there is no sound report: where there is, the sound votes, and
@@ -719,6 +743,7 @@ const start = async (): Promise<void> => {
   singingAt = -Infinity
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
+  lastLyricAt = -Infinity
   soundSeen = false
   serviceMs = 0
   serviceKnown = false
