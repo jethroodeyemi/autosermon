@@ -2211,14 +2211,24 @@ class LocalDriver implements TranscriptionDriver {
   /**
    * Wall clock at which the newest audio in the buffer arrived.
    *
-   * The only honest way to say how far behind the room the screens are. Audio
-   * seconds cannot be compared against a replay's own clock — a replay pushes
-   * sound faster than it counts it, so the driver's audio clock ran eight to
-   * nineteen seconds AHEAD of the harness's, and the subtraction came out
+   * Audio seconds cannot be compared against a replay's own clock — a replay
+   * pushes sound faster than it counts it, so the driver's audio clock ran up
+   * to nineteen seconds AHEAD of the harness's and the subtraction came out
    * negative. This is `Date.now()` at both ends, so there is nothing to
-   * calibrate and nothing to get wrong.
+   * calibrate.
    */
   private newestAudioAt = 0
+  /**
+   * And the same, frozen at the moment the pass in flight began.
+   *
+   * Read at emit time it says "a moment ago", because audio keeps arriving
+   * while the model thinks — which is how this first reported a hundred and
+   * thirty milliseconds from the room to the screens. A pass sees the audio
+   * that had arrived when it started; that instant and the buffer's head at
+   * that instant are the two ends of the same ruler, so any second of audio
+   * in the pass can be placed on the wall clock from them.
+   */
+  private passAudioAt = 0
 
   private context = ''
   private lastTail = ''
@@ -2393,6 +2403,7 @@ class LocalDriver implements TranscriptionDriver {
   private run(flush: boolean): void {
     this.passedAt = this.head
     const began = Date.now()
+    this.passAudioAt = this.newestAudioAt
     const decoded = this.head - this.pcmStart
     this.passing = this.runSegment(flush)
       .finally(() => {
@@ -2517,7 +2528,7 @@ class LocalDriver implements TranscriptionDriver {
       if (settlesNow(from, to, bounds)) {
         this.committedUntil = Math.max(this.committedUntil, to)
         if (process.env.AUTOSERMON_ASR_TRACE) log.info(`asr commit lag ${(head - to).toFixed(2)}s`)
-        this.commit(text, from)
+        this.commit(text, from, this.heardAt(to, head))
       } else {
         pending.push(text)
       }
@@ -2526,11 +2537,25 @@ class LocalDriver implements TranscriptionDriver {
     const tail = pending.join(' ').trim()
     if (!flush && tail && tail !== this.lastTail) {
       this.lastTail = tail
-      // The tail runs to the end of the audio this pass was shown, so `head`
-      // is when its newest word was spoken.
-      this.host.emitLine(tail, false, Math.max(start, this.committedUntil), this.newestAudioAt)
+      // The tail runs to the end of the audio this pass was shown, so the
+      // pass's own head is when its newest word was spoken.
+      this.host.emitLine(tail, false, Math.max(start, this.committedUntil), this.heardAt(head, head))
     }
     if (flush) this.lastTail = ''
+  }
+
+  /**
+   * When the audio ending at `end` reached the app, on the wall clock.
+   *
+   * The pass was handed everything up to `head` at `passAudioAt`, and audio
+   * arrives in real time, so a second of it earlier than the head arrived
+   * that many seconds earlier. Stamping every emission this way — rather than
+   * with the newest audio at emit time — is the difference between measuring
+   * inference and measuring nothing.
+   */
+  private heardAt(end: number, head: number): number | undefined {
+    if (!this.passAudioAt) return undefined
+    return this.passAudioAt - Math.max(0, head - end) * 1000
   }
 
   /**
@@ -2542,7 +2567,7 @@ class LocalDriver implements TranscriptionDriver {
    * seconds between passes over the same audio, which had the same clause
    * written twice.
    */
-  private commit(text: string, at: number): void {
+  private commit(text: string, at: number, heardAt: number | undefined): void {
     /*
      * The same line over and over is the model's runaway, not the preacher's
      * emphasis — a preacher repeats a reference three times, not eight.
@@ -2556,7 +2581,7 @@ class LocalDriver implements TranscriptionDriver {
       this.repeats = 0
     }
     this.lastTail = ''
-    this.host.emitLine(text, true, at, this.newestAudioAt)
+    this.host.emitLine(text, true, at, heardAt)
   }
 
   /** Forgets audio captured before `seconds`. */
