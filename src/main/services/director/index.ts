@@ -115,6 +115,8 @@ let position: SongPosition | null = null
 let lastSongAt = -Infinity
 /** When a heard line was last recognised as a song's own words. */
 let lastLyricAt = -Infinity
+/** When a heard line last agreed with the song actually on the screens. */
+let lastAgreedAt = -Infinity
 
 /** The rule for when a new song has been heard enough to go up. */
 const songEntry = new SongEntry()
@@ -126,6 +128,18 @@ const songEntry = new SongEntry()
  * sermon half an hour later is not mistaken for a worship set.
  */
 const SET_MEMORY_MS = 180_000
+
+/**
+ * How long a song stays on the screens with nothing agreeing with it before
+ * the app doubts it.
+ *
+ * A choir stays on a song for minutes and the follower loses the thread for
+ * stretches of that, so this cannot be short. But a set moves on, and the bar
+ * for entering a different song is deliberately high — three consecutive word
+ * pairs, which garbled singing rarely carries — so without this the app can
+ * hold a finished song through the whole of the next one.
+ */
+const SONG_STALE_MS = 45_000
 
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
@@ -661,6 +675,7 @@ const onLine = (line: TranscriptLine): void => {
        * hold so it does not go while the choir is still singing it.
        */
       showSlide(match.itemId, match.slideIndex)
+      lastAgreedAt = at
       break followSong
     }
 
@@ -693,7 +708,22 @@ const onLine = (line: TranscriptLine): void => {
       segmentSings(tracker.state.kind) ||
       at - lastSongAt < SET_MEMORY_MS ||
       at - lastLyricAt < SET_MEMORY_MS
-    if (position || !inASet || items.size === 0) break followSong
+    /*
+     * And when what is up has gone stale, even though something is up.
+     *
+     * Asking only where the screens were empty left the app able to stick on a
+     * song the choir had finished. Watched on a real service: the follower
+     * entered "I Am More Than A Song" at 39:09 and was still showing its
+     * seventh slide two minutes and twenty seconds later, through the whole of
+     * the next song and into the one after that. Nothing was wrong with the
+     * screens, so nothing asked, and the entry rule alone could not carry the
+     * switch — a set moves on faster than three consecutive word pairs arrive.
+     *
+     * A song nothing has agreed with for this long is not what the room is
+     * singing, whatever is on the screens.
+     */
+    const stale = position !== null && at - lastAgreedAt > SONG_STALE_MS
+    if ((position && !stale) || !inASet || items.size === 0) break followSong
     /*
      * And only where there is a model to ask.
      *
@@ -723,7 +753,15 @@ const onLine = (line: TranscriptLine): void => {
          * it has, because it knows the line as well as the song.
          */
         trace('model-said', { named, position: position?.itemId ?? null })
-        if (!named || position || !enabled) return
+        /*
+         * A song already up is only replaced by a different one.
+         *
+         * Where the matcher has found the song again while the question was in
+         * flight, it is the better authority — it knows the line as well as the
+         * song — and naming the same song again would only reset it to the top.
+         */
+        if (!named || !enabled) return
+        if (position && (position.itemId === named || at - lastAgreedAt <= SONG_STALE_MS)) return
         const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
         showSlide(named, best?.itemId === named ? best.slideIndex : 0)
         publish()
@@ -903,6 +941,7 @@ const start = async (): Promise<void> => {
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
   lastLyricAt = -Infinity
+  lastAgreedAt = -Infinity
   recentHeard = []
   lastAskedAt = -Infinity
   naming = false

@@ -732,7 +732,15 @@ test('the app runs this whole service', async () => {
   }
   mkdirSync('.cache/runs', { recursive: true })
   writeFileSync(
-    `.cache/runs/suite-${SERVICE}.json`,
+    /*
+     * A slice is not a service, and must not be filed as one.
+     *
+     * Checking a fix over four minutes of a worship set wrote its report over
+     * the whole service's, and every scorer that reads these — the recall
+     * test, the follower replay, the service report — then read four minutes
+     * as a morning and said the app had found none of its eight songs.
+     */
+    SECONDS ? `.cache/runs/slice-${SERVICE}.json` : `.cache/runs/suite-${SERVICE}.json`,
     JSON.stringify(
       { report, shown, segments: segmentsSeen, plan: sessions.map((s) => `${s.start} ${s.kind} ${s.name}`), heard },
       null,
