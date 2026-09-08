@@ -195,6 +195,34 @@ const minutesOfDay = (clock: string): number => {
  * job. This only answers "where are we", which is the part that has to be right
  * before anything else can be.
  */
+/**
+ * Whether a congregation is singing.
+ *
+ * The flag the screens are held back on: no verse and no note goes up while
+ * the room is singing, because the words on the screens should be the words
+ * being sung. Being wrong about it in one direction interrupts a worship set;
+ * in the other it silences the whole sermon.
+ *
+ * It is deliberately not the voice gate's verdict. The gate hears one
+ * congregation two ways — it calls this choir speech about half the time, and
+ * it calls an amplified preacher voiced, because gapless amplified speech is
+ * harmonic and fails the spiky-speech test. Taking the gate's word for it, one
+ * `voiced` window every twenty seconds pinned this true through a whole
+ * thirty-minute sermon: the app showed one verse and nine notes while the
+ * preacher read Matthew 21:22, Mark 11:24-25 and Mark 9:23-24 aloud, all three
+ * of which the transcript caught word for word.
+ *
+ * So it is what the app itself is doing instead: an item the church printed as
+ * singing, or a song actually on the screens and recently confirmed. Both are
+ * the app's own decisions, and neither moves with the microphone gain.
+ */
+export const roomIsSinging = (
+  kind: SegmentKind | null | undefined,
+  songLive: boolean,
+  sinceSongMs: number,
+  memoryMs: number
+): boolean => segmentSings(kind) || (songLive && sinceSongMs < memoryMs)
+
 export class SegmentTracker {
   private marks: Mark[] = []
   private index = -1

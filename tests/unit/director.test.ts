@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import { planToSessions, readServicePlans } from '../../src/main/services/docs/service-plan'
-import { MIN_SEGMENT_MS, SegmentTracker, cueKinds } from '../../src/main/services/director/segments'
+import { MIN_SEGMENT_MS, SegmentTracker, cueKinds, roomIsSinging } from '../../src/main/services/director/segments'
 import { prayerPoints, readPoints, samePoint } from '../../src/main/services/director/prayer'
 
 /** The same order of service with its times taken off, for going by ear. */
@@ -399,6 +399,39 @@ describe('SegmentTracker', () => {
     // It never went backwards.
     const order = visited.map((name) => all.findIndex((s) => s.name === name))
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+})
+
+describe('roomIsSinging', () => {
+  const MEMORY = 20_000
+
+  it('is false through a sermon, however the gate hears the preacher', () => {
+    /*
+     * The bug this exists for. The gate marks amplified preaching `voiced`,
+     * and when that verdict decided this flag, one window every twenty
+     * seconds silenced a thirty-minute sermon: one verse and nine notes,
+     * while Matthew 21:22, Mark 11:24-25 and Mark 9:23-24 were read aloud and
+     * transcribed correctly.
+     */
+    expect(roomIsSinging('word', false, 0, MEMORY)).toBe(false)
+    expect(roomIsSinging('word', false, 1_000_000, MEMORY)).toBe(false)
+  })
+
+  it('is true through an item the church printed as singing', () => {
+    expect(roomIsSinging('praise', false, 1_000_000, MEMORY)).toBe(true)
+    expect(roomIsSinging('thanksgiving', false, 1_000_000, MEMORY)).toBe(true)
+  })
+
+  it('is true while a song is actually on the screens, whatever the item', () => {
+    // A choir sings through the prayer session; the words up are a song's.
+    expect(roomIsSinging('prayer', true, 5_000, MEMORY)).toBe(true)
+    // And stops being true once that song has gone quiet.
+    expect(roomIsSinging('prayer', true, MEMORY + 1, MEMORY)).toBe(false)
+    expect(roomIsSinging('prayer', false, 0, MEMORY)).toBe(false)
+  })
+
+  it('says nothing is singing before the service has a kind', () => {
+    expect(roomIsSinging(null, false, 0, MEMORY)).toBe(false)
   })
 })
 

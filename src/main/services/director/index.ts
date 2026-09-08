@@ -32,7 +32,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
-import { SegmentTracker, cueKinds, type SegmentMove } from './segments'
+import { roomIsSinging, SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import { SongEntry, SongIndex, shouldFollow, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 
@@ -228,7 +228,8 @@ const state = (): DirectorState => {
      */
     autoLiveKinds: session?.autoLive ?? null,
     sessionNames: sessions.map((s) => s.name),
-    singingNow: soundSeen && now() - singingAt < SINGING_MEMORY_MS
+    /* Not the voice gate's verdict; see `roomIsSinging`. */
+    singingNow: roomIsSinging(tracker.state.kind, position !== null, now() - lastSongAt, SINGING_MEMORY_MS)
   }
 }
 
