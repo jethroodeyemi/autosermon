@@ -506,7 +506,14 @@ test('the app runs this whole service', async () => {
       `recogniser ${ONLINE ? PROVIDER : `local ${MODEL_WANTED}`}`
   )
 
-  const shown: Array<{ at: number; type: string; what: string; slide?: number; lagMs?: number }> = []
+  const shown: Array<{
+    at: number
+    type: string
+    what: string
+    slide?: number
+    lagMs?: number
+    settled?: boolean
+  }> = []
   const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
   let lastShown = ''
   let lastSegment = ''
@@ -549,7 +556,9 @@ test('the app runs this whole service', async () => {
          * to infer it instead — from a caption track, from a paragraph's first
          * word, from the replay's own clock — gave a different answer.
          */
-        ...(typeof d.shownLagMs === 'number' ? { lagMs: d.shownLagMs } : {})
+        ...(typeof d.shownLagMs === 'number' ? { lagMs: d.shownLagMs } : {}),
+        // Which path put it there, so the two can be read apart.
+        ...(typeof d.shownSettled === 'boolean' ? { settled: d.shownSettled } : {})
       })
       lastShown = key
     }

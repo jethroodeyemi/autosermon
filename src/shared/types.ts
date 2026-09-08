@@ -896,6 +896,15 @@ export interface DirectorState {
   singingNow: boolean
   /** Milliseconds from the newest audio arriving to this reaching the screens. */
   shownLagMs?: number | null
+  /**
+   * Whether the words that moved the screens had settled.
+   *
+   * The two paths cost very different amounts — an unsettled line reaches the
+   * screens in about a second, a settled one in three to seven — so a single
+   * median over both says nothing about either. Reported so a run can be read
+   * as two distributions rather than one smeared one.
+   */
+  shownSettled?: boolean | null
 }
 
 export type ProgramContent =

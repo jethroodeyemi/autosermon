@@ -255,6 +255,8 @@ let soundSeen = false
 let actingOnHeardAt: number | null = null
 /** How long the last thing on the screens took to get there, in ms. */
 let shownLagMs: number | null = null
+/** Whether the words that put it there had settled. */
+let shownSettled: boolean | null = null
 /** The text of each transcript line that has already been voted on. */
 let votedText = new Map<Id, string>()
 let unsubscribe: (() => void) | null = null
@@ -370,6 +372,7 @@ const state = (): DirectorState => {
      * heard line.
      */
     shownLagMs,
+    shownSettled,
     singingNow: songIsOnTheScreens(
       position !== null,
       Math.min(now() - lastSongAt, now() - lastLyricAt),
@@ -511,6 +514,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   position = { itemId, slideIndex }
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
+  shownSettled = settled
   publish()
 }
 
@@ -1267,6 +1271,7 @@ const start = async (): Promise<void> => {
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()
+  shownSettled = null
 
   /*
    * Place it now, rather than on the first thing it hears.
