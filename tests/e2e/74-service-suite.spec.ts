@@ -106,6 +106,27 @@ test('the app runs this whole service', async () => {
        * than being a fixed string that always looks right.
        */
       const said = /"content":"([^"]{0,400})/.exec(body.split('"role":"user"')[1] ?? '')?.[1] ?? ''
+      /*
+       * The song question gets the honest offline answer.
+       *
+       * The director asks a model which song is being sung when its own
+       * matcher has come up empty. This stub summarises whatever it is handed,
+       * so answering that question with a note would give the follower a
+       * number scraped out of the sermon — a song on the screens that no model
+       * chose and no choir sang. Replying "none" leaves the replay measuring
+       * the local follower, which is what a church without a provider runs and
+       * what every number quoted about this suite was measured on.
+       */
+      if (/Which song is this|identify which song/i.test(body)) {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            model: 'llama3.1',
+            message: { role: 'assistant', content: JSON.stringify({ song: 'none' }) }
+          })
+        )
+        return
+      }
       const words = said.replace(/\\[nrt]/g, ' ').split(/\s+/).filter(Boolean).slice(-12).join(' ')
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
@@ -290,7 +311,7 @@ test('the app runs this whole service', async () => {
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
   }
-  const sessions: Session[] = parts.map((p, i) => ({
+  const sessions: Session[] = parts.map((p) => ({
     id: makeId(),
     name: p.name,
     start: clockFor(p.at),

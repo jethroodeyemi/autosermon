@@ -97,10 +97,28 @@ export const nameSong = async (
         }
       ]
     })
+    /*
+     * Read strictly, because a loose read is how a stray number becomes a song.
+     *
+     * The answer is asked for as JSON and usually arrives that way; a model
+     * that ignores the schema and replies "3" is still understood. Anything
+     * else — a sentence, a refusal, an answer to some other question — is not
+     * mined for the first digit it happens to contain. That is how a
+     * summariser's reply about the sermon would have put song number seven on
+     * the screens.
+     */
     const said = String(answer.text ?? '').trim()
-    const picked = /(\d{1,3})/.exec(said.replace(/^\D*"?song"?\s*:?\s*/i, ''))
-    if (!picked || /none/i.test(said)) return null
-    const at = Number(picked[1]) - 1
+    let picked: string | null = null
+    try {
+      const parsed = JSON.parse(said) as { song?: unknown }
+      if (typeof parsed.song === 'string' || typeof parsed.song === 'number') picked = String(parsed.song)
+    } catch {
+      picked = said
+    }
+    if (picked === null) return null
+    const bare = /^\s*(\d{1,3})\s*$/.exec(picked.trim())
+    if (!bare) return null
+    const at = Number(bare[1]) - 1
     return songs[at]?.id ?? null
   } catch {
     // A model that is slow, unreachable or refusing must never stop a service.

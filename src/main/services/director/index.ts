@@ -580,7 +580,14 @@ const onLine = (line: TranscriptLine): void => {
    *
    * A printed sheet says what a morning is meant to be, and a choir that sings
    * something extra has not made a mistake. What keeps the sermon safe is the
-   * bar for acting, not the label on the item.
+   * bar for acting, not the label on the item — and the bar is not free. The
+   * same replay puts two slides up at the wrong moment, both of them the
+   * closing song's own words while the preacher is still quoting its title an
+   * hour later: the per-line bar for moving inside a song already up asks no
+   * word pairs at all, and the forty-five second clear below cannot fire while
+   * the gate keeps calling the preacher voiced. Two wrong slides for two songs
+   * a congregation could not otherwise read is the right way round; it is the
+   * same-song move bar, not the entry rule, that this exposes.
    */
   followSong: {
     if (match) {
@@ -655,6 +662,18 @@ const onLine = (line: TranscriptLine): void => {
       at - lastSongAt < SET_MEMORY_MS ||
       at - lastLyricAt < SET_MEMORY_MS
     if (position || !inASet || items.size === 0) break followSong
+    /*
+     * And only where there is a model to ask.
+     *
+     * No setting of its own: the app already knows, because the operator
+     * either configured a provider under Settings → AI or did not. A church on
+     * the free plan has none, so `nameSong` returns null without reaching
+     * anything, and everything above this line — which is the whole follower —
+     * runs on this machine with no network at all. One that runs Ollama on the
+     * desk is as configured as one on a hosted provider; this asks whether
+     * there is a model, not whose.
+     */
+    if (!ctx().services.ai?.configured()) break followSong
     if (naming || at - lastAskedAt < ASK_EVERY_MS) break followSong
     lastAskedAt = at
     naming = true
@@ -809,32 +828,25 @@ const shouldLookForSongs = (at: number): boolean => {
    * cleared it across twelve recorded services and a recording of a
    * congregation singing off the sheet entirely.
    */
-  void at
   /*
-   * Always, wherever there are songs to look for.
+   * The gate stays, even now the sheet no longer decides what may be shown.
    *
-   * This used to ask the voice gate, and outside an item the sheet calls
-   * singing it would look only within twenty seconds of a `voiced` window.
-   * The gate hears one congregation two ways — it calls an amplified preacher
-   * voiced and this choir speech about half the time — so the answer it gives
-   * has nothing to do with whether anybody is singing.
-   *
-   * Measured against a whole recorded service, that cost two songs outright.
-   * The choir sang "From The Rising Of The Sun" during the sermon slot and
-   * "You're Too Faithful To Fail Me" at the close; both arrived at the
-   * follower nearly word for word, both would have entered on the first line
-   * and moved through three slides — and neither was ever looked for, so the
-   * congregation read nothing and the summariser made notes out of the lyrics.
-   *
-   * Looking is cheap. What protects the screens is the bar for acting, which
-   * is a line carrying three consecutive word pairs no song already up can
-   * explain, over a fifth of the line. Replaying twelve services' transcripts
-   * with no gate at all — every line of every sermon offered to the follower —
-   * that bar admits sixteen songs at the wrong moment across eight and a half
-   * hours of audio, and the recorded negative controls, including a
-   * congregation singing songs the church had never loaded, still pass.
+   * Dropping the segment gate in `onLine` was measured against a whole
+   * recorded service, replaying its heard lines with the gate's own
+   * second-by-second verdicts. The two songs it recovers were sung with the
+   * gate wide open — 67% and 46% of their seconds came back *voiced*, and
+   * every line that mattered was inside the twenty-second memory — so looking
+   * everywhere buys neither of them. What it costs is real: through the
+   * sermon the gate still calls an amplified preacher voiced about one second
+   * in ten, which is not enough to keep the memory alive but is enough that
+   * removing the memory lets a match run on preaching. Three more slides went
+   * up at the wrong moment, one of them over a reading of John 11, all three
+   * on lines where the room had been quiet for half a minute.
    */
-  return true
+  const kind = tracker.state.kind
+  const singingItem = segmentSings(kind) || tracker.state.index === -1
+  if (soundSeen) return singingItem || at - singingAt < SINGING_MEMORY_MS
+  return singingItem
 }
 
 /* -------------------------------------------------------------- module */
