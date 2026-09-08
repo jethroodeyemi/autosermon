@@ -118,17 +118,38 @@ const bandCut = (pcm: Buffer, fromByte: number, toByte: number): number => {
  * into forty-four copies of itself. A line like that is not a transcript and
  * must never reach the operator, let alone the verse detector.
  */
+/*
+ * It repeats whole clauses, not just a few words, and not always to the end.
+ *
+ * This used to look only at the last eight words and only where they sat at
+ * the very end of the line. A real sermon window came back as nine copies of
+ * "basically telling us, church, that all that you have acquired in the world
+ * is" — fourteen words, and the ninth copy trailed off differently, so both
+ * conditions missed it and a hundred and fifty invented words went to the
+ * operator and the director. Any clause repeated back to back four times is
+ * the failure: a preacher says a line three times for emphasis, and never a
+ * fourteen-word one word for word.
+ */
 export const isRepetitionLoop = (text: string): boolean => {
-  const words = text.toLowerCase().split(/\s+/).filter(Boolean)
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
   if (words.length < 24) return false
-  for (let span = 1; span <= 8; span += 1) {
-    const tail = words.slice(-span).join(' ')
-    let hits = 0
-    for (let at = words.length - span; at >= 0; at -= span) {
-      if (words.slice(at, at + span).join(' ') !== tail) break
-      hits += 1
+  for (let span = 1; span * 4 <= words.length && span <= 20; span += 1) {
+    for (let start = 0; start + span * 4 <= words.length; start += 1) {
+      const block = words.slice(start, start + span).join(' ')
+      let at = start + span
+      let hits = 1
+      while (at + span <= words.length && words.slice(at, at + span).join(' ') === block) {
+        hits += 1
+        at += span
+      }
+      if (hits >= 4) return true
+      // Nothing inside a run that already fell short can start a longer one.
+      if (hits > 1) start = at - span - 1
     }
-    if (hits >= 4) return true
   }
   return false
 }
