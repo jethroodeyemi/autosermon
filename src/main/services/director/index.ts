@@ -135,8 +135,17 @@ let phrasing = false
 /** A request to name the song being sung is in flight, and when the last was. */
 let naming = false
 let lastAskedAt = -Infinity
-/** The last few heard lines, for a model that needs more than one to go on. */
-let recentHeard: string[] = []
+/** The last few heard lines with their times, so the matcher sees a phrase. */
+let recentHeard: Array<{ at: number; text: string }> = []
+/**
+ * How much of what was just heard the song matcher is shown.
+ *
+ * Half a minute is about two lines of a hymn as a choir sings them, and it is
+ * what the entry rule was measured against — the driver used to hand over
+ * windows that size, and the bar of three consecutive word pairs was set on
+ * them.
+ */
+const MATCH_WINDOW_MS = 30_000
 /** When the room last sounded sung, and whether the gate reports at all. */
 let singingAt = -Infinity
 let lastSungVoteAt = -Infinity
@@ -493,13 +502,25 @@ const onLine = (line: TranscriptLine): void => {
    */
   const heardSinging = soundSeen && at - singingAt < SINGING_MEMORY_MS
   /*
-   * The last few lines, kept for the model that may be asked below.
+   * The last few lines, kept so the follower is not judged on one of them.
    *
-   * One line of mangled singing is often too little to name a song by, and
-   * three of them is what a person would want. Two minutes at most, so a
-   * question is never asked about words the choir finished long ago.
+   * The engine is deliberately shown a short window — about ten seconds — so
+   * that a pass costs three seconds rather than twelve and a slide can change
+   * while the choir is still on the line. The cost of that is evidence: ten
+   * seconds of singing is a dozen words, and entering a song asks for three
+   * consecutive word pairs, which a dozen mangled words rarely carry. Shorten
+   * the window alone and the app becomes fast at knowing nothing — one whole
+   * hymn went by with a blank screen and the transcript half a minute behind.
+   *
+   * So latency and evidence are separated: the engine keeps its short window,
+   * and the matcher is given the last half minute of what it said. Matching
+   * more text costs nothing in latency, because `SongIndex.match` reports the
+   * position from the END of what it is shown — the newest words — while the
+   * bar for acting gets everything the choir has sung recently to clear
+   * itself on.
    */
-  recentHeard = [...recentHeard, line.text].slice(-3)
+  recentHeard = [...recentHeard, { at, text: line.text }].filter((l) => at - l.at < MATCH_WINDOW_MS).slice(-6)
+  const heardLately = recentHeard.map((l) => l.text).join(' ')
   /*
    * The songs this part of the service is singing from.
    *
@@ -515,7 +536,7 @@ const onLine = (line: TranscriptLine): void => {
     position = null
     songEntry.reset()
   }
-  const match = shouldLookForSongs(at) ? searching.match(line.text, position) : null
+  const match = shouldLookForSongs(at) ? searching.match(heardLately, position) : null
   /*
    * Words that are a song's words, whether or not the song goes up.
    *
@@ -678,7 +699,7 @@ const onLine = (line: TranscriptLine): void => {
     lastAskedAt = at
     naming = true
     const songs = searching.songs().map((id) => items.get(id)).filter((i): i is ServiceItem => Boolean(i))
-    const heard = recentHeard.join(' ')
+    const heard = heardLately
     void nameSong(ctx(), heard, songs)
       .then((named) => {
         naming = false
@@ -690,7 +711,7 @@ const onLine = (line: TranscriptLine): void => {
          * it has, because it knows the line as well as the song.
          */
         if (!named || position || !enabled) return
-        const best = searching.match(recentHeard.join(' '), { itemId: named, slideIndex: 0 })
+        const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
         showSlide(named, best?.itemId === named ? best.slideIndex : 0)
         publish()
       })
