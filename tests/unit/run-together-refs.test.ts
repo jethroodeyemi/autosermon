@@ -95,3 +95,34 @@ describe('a reading given verses first', () => {
     expect(normaliseForDetection(said)).toBe(said)
   })
 })
+
+/**
+ * The little words a passage is announced with.
+ *
+ * "From verse three to five" is the ordinary way to give a range aloud —
+ * eight of them across four recorded services, and a teaching service where
+ * the whole hour is passages. These did not fail quietly: the book and
+ * chapter still parsed, so the whole chapter reached the screens in place of
+ * the verses asked for.
+ */
+describe('a passage announced the way people announce one', () => {
+  it.each([
+    // The normaliser rewrites the grammar; the parser is what turns
+    // "Second Corinthians" into 2 Corinthians, so the words stay here.
+    ['Second Corinthians chapter 10 from verse 3 to 5', 'Second Corinthians 10:3-5'],
+    ['Deuteronomy chapter 6 from verse 6 to 9', 'Deuteronomy 6:6-9'],
+    ['in Luke chapter 17 from verse 11 to 19', 'Luke 17:11-19'],
+    ['turn to Romans 8 from verse 28 to 30', 'Romans 8:28-30'],
+    ['let us go to Psalms 115 and verse 1', 'Psalms 115:1'],
+    ['Isaiah 55 and verse 11', 'Isaiah 55:11'],
+    ['the book of Ephesians chapter 6 and verse 12', 'Ephesians 6:12'],
+    ['Genesis chapter 1 from verse 1 to 3', 'Genesis 1:1-3']
+  ])('%s', (line, want) => {
+    expect(normaliseForDetection(line)).toContain(want)
+  })
+
+  it('leaves a chapter nobody gave a verse for alone', () => {
+    expect(normaliseForDetection('we read the whole of Psalm 119')).toContain('Psalm 119')
+    expect(normaliseForDetection('turn to Genesis 50')).toContain('Genesis 50')
+  })
+})

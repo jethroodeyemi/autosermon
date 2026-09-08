@@ -287,17 +287,38 @@ export const normaliseNumberWords = (text: string): string => {
   return parts.join(' ')
 }
 
-/** Rewrites spoken reference grammar into the canonical "Book 3:16-18" form. */
+/**
+ * Rewrites spoken reference grammar into the canonical "Book 3:16-18" form.
+ *
+ * The little words in front of "verse" are part of how a passage is announced
+ * and were not allowed for. "From verse three to five" is the ordinary way to
+ * give a range aloud — eight of them across four recorded services, and a
+ * teaching service where the whole hour is passages — and "Psalms 115 and
+ * verse 1" is the same sentence with the word "chapter" left out, which the
+ * chapter form already permitted and the bare-number form did not.
+ *
+ * What made these worth finding is that they did not fail quietly. The book
+ * and chapter still parsed, so what reached the screens was the entire
+ * chapter: "Second Corinthians chapter 10 from verse 3 to 5" put eighteen
+ * verses up, and "Psalms 115 and verse 1" put eighteen up in place of one.
+ *
+ * Allowing the words is safe in a way that phonetic repair is not. Nothing new
+ * is invented: the book and the chapter were already read, and this only says
+ * which verses of that chapter were asked for.
+ */
 export const canonicaliseRefs = (text: string): string =>
   text
     .replace(
-      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
       '$1:$2-$3'
     )
-    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+)?verses?\s+(\d+)/gi, '$1:$2')
+    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)/gi, '$1:$2')
     .replace(/\bchapters?\s+(\d+)/gi, '$1')
-    .replace(/(\d+)\s*,?\s*verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1:$2-$3')
-    .replace(/(\d+)\s*,?\s*verses?\s+(\d+)/gi, '$1:$2')
+    .replace(
+      /(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      '$1:$2-$3'
+    )
+    .replace(/(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)/gi, '$1:$2')
     // "John three sixteen" once the numbers are digits.
     .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
       BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
