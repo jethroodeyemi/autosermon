@@ -127,11 +127,45 @@ test('the app runs this whole service', async () => {
        * what every number quoted about this suite was measured on.
        */
       if (/Which song is this|identify which song/i.test(body)) {
+        /*
+         * A stand-in for the model, judged the way a model would be.
+         *
+         * Answering "none" to everything left the shipped feature untested and
+         * the replay measuring only the local matcher. Answering from an
+         * oracle would be worse: the suite would report a follower nobody
+         * has.
+         *
+         * So it does what is asked of a model and no more — reads the words it
+         * was given, counts how many of each song's own distinctive words are
+         * in them, and names the best if it is clearly ahead. It refuses on a
+         * tie or on thin evidence, because that is the answer that matters
+         * most: a wrong song on the screens is worse than none.
+         */
+        const numbered = [...body.matchAll(/(\d{1,3})\. ([^\\]{0,240})/g)]
+        const heard = new Set(
+          (/Heard just now:[\s\S]{0,40}?\\"([^\\]{0,600})/.exec(body)?.[1] ?? '')
+            .toLowerCase()
+            .split(/[^a-z]+/)
+            .filter((w) => w.length > 3)
+        )
+        const scored = numbered
+          .map((m) => {
+            const words = new Set(m[2].toLowerCase().split(/[^a-z]+/).filter((w) => w.length > 3))
+            let shared = 0
+            for (const w of words) if (heard.has(w)) shared += 1
+            return { n: m[1], shared }
+          })
+          .sort((a, b) => b.shared - a.shared)
+        const best = scored[0]
+        const clear = best && best.shared >= 3 && best.shared > (scored[1]?.shared ?? 0)
         res.writeHead(200, { 'content-type': 'application/json' })
         res.end(
           JSON.stringify({
             model: 'llama3.1',
-            message: { role: 'assistant', content: JSON.stringify({ song: 'none' }) }
+            message: {
+              role: 'assistant',
+              content: JSON.stringify({ song: clear ? best.n : 'none' })
+            }
           })
         )
         return

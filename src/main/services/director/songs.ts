@@ -68,7 +68,23 @@ export const soundKey = (raw: string): string => {
     .replace(/[dt]/g, 't')
     .replace(/[bp]/g, 'p')
     .replace(/[mn]/g, 'n')
-  return (s[0] + s.slice(1).replace(/[aeiouh]/g, '')).replace(/(.)\1+/g, '$1')
+  const key = (s[0] + s.slice(1).replace(/[aeiouh]/g, '')).replace(/(.)\1+/g, '$1')
+  /*
+   * And a plural is the same word.
+   *
+   * "Then sings my soul" is what the sheet prints and "sing my soul" is as
+   * often as not what reaches the app, and that trailing consonant made them
+   * different words: `snjs` against `snj`. So a hymn the whole room knew
+   * shared exactly one key with its own slide, carried no word pair at all,
+   * and was refused — watched happening on a real service with the words
+   * plainly in the transcript.
+   *
+   * The same goes for every hand, star, wonder and thunder in a hymn book. It
+   * costs the difference between a singular and a plural, which no song has
+   * ever turned on, and buys the far commoner case of a singer or a recogniser
+   * dropping the s.
+   */
+  return key.length > 2 && key.endsWith('s') ? key.slice(0, -1) : key
 }
 
 /** One slide of one song, as the matcher sees it. */
