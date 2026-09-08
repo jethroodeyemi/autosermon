@@ -1094,6 +1094,30 @@ export const createDetector = (
     if (!para.enabled || !bible?.semantic) return []
 
     /*
+     * And never while the room is singing.
+     *
+     * Tier 2 asks which verse a sentence resembles, and a worship lyric is the
+     * case it cannot refuse: the words are scriptural because the song was
+     * written out of scripture. Over one recorded worship set it offered
+     * Luke 1:50 for "your mercy endureth forever" and Joshua 23:15 and
+     * Proverbs 4:2 for "you are good" — three wrong references, again and
+     * again, through eighteen minutes in which nothing at all was read. On
+     * another recording the same thing raised Isaiah 38:4 and it reached the
+     * screens.
+     *
+     * This is the mirror of the rule that keeps the song namer off a reading,
+     * and it is answered by the same thing the screens already use to hold
+     * notes back while the choir sings. A passage genuinely read out during a
+     * worship set still arrives: it is announced, and an announced reference
+     * is tier 1's, not this one's.
+     */
+    try {
+      if (ctx.services.director?.state().singingNow) return []
+    } catch {
+      /* no director, or none running: the guess stands on its own merits */
+    }
+
+    /*
      * Take the citations out before matching on wording.
      *
      * Tier 1 has already handled any reference in this text. Leaving it in
@@ -1321,13 +1345,30 @@ export const createDetector = (
       window.push(line)
       if (window.length > priors + 1) window = window.slice(-(priors + 1))
 
+      /*
+       * And nothing to guess at where the speaker announced what he is reading.
+       *
+       * Tier 2 asks which verse this text resembles. When tier 1 has already
+       * parsed a chapter and verse out of the same text there is no question
+       * left to ask, and the answer is a second, different reference drawn
+       * from the words of the first one. Watched on a recorded service: the
+       * preacher said "Isaiah 59 verse 1", tier 1 got it exactly, and tier 2
+       * offered Isaiah 38:4 from the same sentence — which went to the
+       * screens, because the duplicate guard only ever compared references to
+       * each other and these two were not the same reference.
+       *
+       * Per line, not per service: a passage read on after its announcement
+       * arrives in later lines, and those are still tier 2's to find.
+       */
+      const announced = direct.length > 0 || provisional.length > 0
+
       const gen = ++generation
       const snapshot = [...window]
       queue = queue
         .then(async () => {
           // A newer line has already superseded this window — drop the work.
           if (gen !== generation) return
-          const found = await tier2(snapshot, line)
+          const found = announced ? [] : await tier2(snapshot, line)
           if (gen !== generation) return
           for (const detection of found) {
             if (seen(detection.ref)) continue
