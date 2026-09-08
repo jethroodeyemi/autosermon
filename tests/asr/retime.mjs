@@ -74,9 +74,19 @@ const locate = (said, keys, windowSeconds, floor, near, reach) => {
   return best.hits >= Math.max(floor, Math.ceil(keys.length * 0.6)) ? best : null
 }
 
+/*
+ * One service when named, all of them otherwise.
+ *
+ * Re-running this over a service that has already been retimed searches near
+ * the time it was moved to rather than the time the model gave, so a second
+ * pass is not a repeat of the first — it can walk a song further each time. A
+ * new recording needs its own times set without disturbing anyone else's.
+ */
+const only = process.argv[2]
 const services = readdirSync(RUNS)
   .filter((f) => /^truth-s\d+\.json$/.test(f))
   .map((f) => f.slice(6, -5))
+  .filter((s) => !only || s === only)
   .filter((s) => existsSync(`${CAPS}/${s}.en.srt`))
   .sort()
 
