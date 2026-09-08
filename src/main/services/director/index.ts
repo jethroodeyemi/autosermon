@@ -150,7 +150,22 @@ const SONG_STALE_MS = 45_000
  * looking at, held back only by the bar for acting, from a passage of
  * scripture that happens to be read while a set is running.
  */
-const MODEL_NEEDS_WORDS = 3
+const MODEL_NEEDS_WORDS = 2
+/**
+ * And how far clear of a different song the words have to put it.
+ *
+ * Counting words alone was the wrong test, and refused the case this exists
+ * for: "from the rising of the sun to the setting of the same, the Lord's name
+ * is to be praised" arrived as "The set being all the same, your name is your
+ * name". The model named the song, the follower's own matcher ranked the same
+ * song best, and two shared words was one short of a floor of three.
+ *
+ * What separates that from a passage of scripture read while a set is running
+ * is not how many words matched but whether they pick one song out. Zechariah
+ * 4:7 read aloud lands weakly on whatever it lands on; a real line of a real
+ * song stands clear of the rest of the list.
+ */
+const MODEL_NEEDS_MARGIN = 5
 
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
@@ -791,8 +806,14 @@ const onLine = (line: TranscriptLine): void => {
          * whole case this exists for.
          */
         const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
-        if (!best || best.itemId !== named || best.hits < MODEL_NEEDS_WORDS) {
-          trace('model-refused', { named, hits: best?.hits ?? 0, best: best?.itemId ?? null })
+        const agrees = Boolean(best) && best!.itemId === named
+        if (!best || !agrees || best.hits < MODEL_NEEDS_WORDS || best.margin < MODEL_NEEDS_MARGIN) {
+          trace('model-refused', {
+            named,
+            agrees,
+            hits: best?.hits ?? 0,
+            margin: best?.margin ?? 0
+          })
           return
         }
         showSlide(named, best.slideIndex)
