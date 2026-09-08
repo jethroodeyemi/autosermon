@@ -32,7 +32,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
-import { roomIsSinging, SegmentTracker, cueKinds, type SegmentMove } from './segments'
+import { roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import { SongEntry, SongIndex, shouldFollow, type SongMatch, type SongPosition } from './songs'
 import { prayerPoints } from './prayer'
 import { ASK_EVERY_MS, nameSong } from './name-song'
@@ -311,9 +311,13 @@ const state = (): DirectorState => {
      */
     autoLiveKinds: session?.autoLive ?? null,
     sessionNames: sessions.map((s) => s.name),
-    /* Not the voice gate's verdict; see `roomIsSinging`. */
-    singingNow: roomIsSinging(
-      tracker.state.kind,
+    /*
+     * Not the voice gate's verdict, and not the printed sheet either; see
+     * `songIsOnTheScreens`. This is what verses and notes are held back on, so
+     * it asks whether there are sung words up to protect rather than whether
+     * the morning is at a singing point.
+     */
+    singingNow: songIsOnTheScreens(
       position !== null,
       Math.min(now() - lastSongAt, now() - lastLyricAt),
       SINGING_MEMORY_MS

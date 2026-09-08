@@ -223,6 +223,32 @@ export const roomIsSinging = (
   memoryMs: number
 ): boolean => segmentSings(kind) || (songLive && sinceSongMs < memoryMs)
 
+/**
+ * Whether there are sung words on the screens to protect.
+ *
+ * The narrower half of the question above, and the one the holding-back is
+ * actually about: a verse must not take the screen from the song a
+ * congregation is reading. Where nothing is up there is nothing to take, and a
+ * blank screen is not worth a reading.
+ *
+ * The printed sheet is deliberately not consulted. It is the right answer to
+ * "is this a singing part of the morning" and the wrong one to "is a song on
+ * the screens right now": a printed twenty-minute praise row covers the prayer
+ * that opens it and the gaps between songs, and through all of it scripture
+ * was held back for a screen with nothing on it. Measured over fourteen
+ * recorded services, twenty-five of four hundred and ninety-six references —
+ * one in twenty — were read inside a segment the truth calls praise, and they
+ * are ordinary announced ones: "Exodus 33 verse 12 to verse 14", "Ephesians
+ * chapter 1 verse 18", "Psalm 126 verse 2". A midweek service made it total
+ * rather than partial: its sheet opens on a twenty-minute praise row, the room
+ * prays through the first fourteen, and every reference read in that prayer
+ * was found and none reached the congregation.
+ *
+ * The gate stays out of it for the reason recorded above `roomIsSinging`.
+ */
+export const songIsOnTheScreens = (songLive: boolean, sinceSongMs: number, memoryMs: number): boolean =>
+  songLive && sinceSongMs < memoryMs
+
 export class SegmentTracker {
   private marks: Mark[] = []
   private index = -1

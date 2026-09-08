@@ -12,7 +12,13 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pdfText } from '../../src/main/services/docs/pdf-text'
 import { planToSessions, readServicePlans } from '../../src/main/services/docs/service-plan'
-import { MIN_SEGMENT_MS, SegmentTracker, cueKinds, roomIsSinging } from '../../src/main/services/director/segments'
+import {
+  MIN_SEGMENT_MS,
+  SegmentTracker,
+  cueKinds,
+  roomIsSinging,
+  songIsOnTheScreens
+} from '../../src/main/services/director/segments'
 import { prayerPoints, readPoints, samePoint } from '../../src/main/services/director/prayer'
 
 /** The same order of service with its times taken off, for going by ear. */
@@ -399,6 +405,36 @@ describe('SegmentTracker', () => {
     // It never went backwards.
     const order = visited.map((name) => all.findIndex((s) => s.name === name))
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+})
+
+describe('songIsOnTheScreens', () => {
+  const MEMORY = 20_000
+
+  it('is false where the sheet says singing but nothing is up', () => {
+    /*
+     * What verses and notes are held back on, and the reason it is not
+     * `roomIsSinging`. A printed twenty-minute praise row covers the prayer
+     * that opens it and the gaps between songs; holding scripture back
+     * through all of it protects a blank screen at the cost of the reading.
+     *
+     * Measured over fourteen recorded services: twenty-five of four hundred
+     * and ninety-six references are read inside a segment the truth calls
+     * praise. A midweek service made it total — its sheet opens on a praise
+     * row, the room prays through the first fourteen minutes, and every
+     * reference read in that prayer was found and none was shown.
+     */
+    expect(songIsOnTheScreens(false, 0, MEMORY)).toBe(false)
+    expect(songIsOnTheScreens(false, 1_000_000, MEMORY)).toBe(false)
+  })
+
+  it('is true while a song is up and still being agreed with', () => {
+    expect(songIsOnTheScreens(true, 0, MEMORY)).toBe(true)
+    expect(songIsOnTheScreens(true, MEMORY - 1, MEMORY)).toBe(true)
+  })
+
+  it('lets go once nothing has agreed with what is up', () => {
+    expect(songIsOnTheScreens(true, MEMORY, MEMORY)).toBe(false)
   })
 })
 
