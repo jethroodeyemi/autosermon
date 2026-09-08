@@ -375,13 +375,23 @@ export interface SearchResult {
 
 export interface TranscriptLine {
   id: Id
-  /** Seconds since session start. */
+  /** Seconds since session start, of the line's FIRST word. */
   t: number
   text: string
   /** false while the ASR is still refining this line. */
   final: boolean
   confidence?: number
   speaker?: string
+  /**
+   * Seconds since session start of the line's NEWEST word — how fresh it is.
+   *
+   * `t` is where a line begins, and a line runs to twenty-five seconds, so it
+   * says nothing about how far behind the room the app is. This does: anything
+   * decided off this line was decided about audio that ended here, so
+   * subtracting it from the clock gives the real distance between a word being
+   * spoken and a slide changing, without inferring it from a caption track.
+   */
+  heardTo?: number
 }
 
 /**
@@ -884,6 +894,8 @@ export interface DirectorState {
    * in front of the congregation.
    */
   singingNow: boolean
+  /** Audio seconds of the newest word behind what is on the screens. */
+  shownHeardTo?: number | null
 }
 
 export type ProgramContent =

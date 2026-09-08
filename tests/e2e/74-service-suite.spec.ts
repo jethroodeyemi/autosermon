@@ -506,7 +506,7 @@ test('the app runs this whole service', async () => {
       `recogniser ${ONLINE ? PROVIDER : `local ${MODEL_WANTED}`}`
   )
 
-  const shown: Array<{ at: number; type: string; what: string; slide?: number }> = []
+  const shown: Array<{ at: number; type: string; what: string; slide?: number; heardTo?: number }> = []
   const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
   let lastShown = ''
   let lastSegment = ''
@@ -542,7 +542,13 @@ test('the app runs this whole service', async () => {
         at,
         type: c?.type ?? 'none',
         what,
-        ...(c?.type === 'slide' ? { slide: c.slideIndex } : {})
+        ...(c?.type === 'slide' ? { slide: c.slideIndex } : {}),
+        /*
+         * When the newest word behind this was spoken, so the distance from
+         * the room to the screens is `at - heardTo` and not something inferred
+         * from a caption track. Three inferences gave three answers.
+         */
+        ...(typeof d.shownHeardTo === 'number' ? { heardTo: Math.round(d.shownHeardTo * 10) / 10 } : {})
       })
       lastShown = key
     }

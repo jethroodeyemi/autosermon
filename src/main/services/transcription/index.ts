@@ -277,7 +277,7 @@ const finaliseActiveLine = (): void => {
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
-const handleResult = (text: string, final: boolean, atSeconds?: number): void => {
+const handleResult = (text: string, final: boolean, atSeconds?: number, heardTo?: number): void => {
   const ctx = ctxRef
   if (!ctx) return
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -364,6 +364,16 @@ const handleResult = (text: string, final: boolean, atSeconds?: number): void =>
     line.text = committed ? `${committed} ${clean}` : clean
     line.final = false
   }
+
+  /*
+   * How fresh this line is, which is not the same as when it began.
+   *
+   * `t` is the first word of a paragraph that may run twenty-five seconds.
+   * `heardTo` is the last, so anything decided off this line was decided about
+   * audio ending here — which is what makes the distance between a word being
+   * spoken and a slide changing a subtraction rather than a guess.
+   */
+  if (heardTo !== undefined) line.heardTo = audioBaseSeconds + heardTo
 
   emitLine(line)
   store?.save(current)

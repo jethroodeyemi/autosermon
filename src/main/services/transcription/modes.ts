@@ -250,7 +250,14 @@ export interface DriverHost {
    * transcript was stamped with the times whisper happened to return, and a
    * line about the opening prayer carried the timestamp of the sermon.
    */
-  emitLine: (text: string, final: boolean, atSeconds?: number) => void
+  /**
+   * @param heardTo the newest audio these words describe, on the same clock.
+   *
+   * `atSeconds` says where the words start and is what the transcript is
+   * stamped with. This says where they end, which is the only thing that
+   * measures how far behind the room the app is running.
+   */
+  emitLine: (text: string, final: boolean, atSeconds?: number, heardTo?: number) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
   /**
@@ -784,7 +791,8 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
         })
       ]).finally(() => clearTimeout(timer))
       const said = text.trim()
-      if (said) this.host.emitLine(said, true, at)
+      // The window runs from `at` for its own length; its newest word is the end.
+      if (said) this.host.emitLine(said, true, at, at + pcm.length / (TARGET_RATE * 2))
     } catch (err) {
       this.host.setState('listening', err instanceof Error ? err.message : String(err))
     }
@@ -2496,7 +2504,7 @@ class LocalDriver implements TranscriptionDriver {
       if (settlesNow(from, to, bounds)) {
         this.committedUntil = Math.max(this.committedUntil, to)
         if (process.env.AUTOSERMON_ASR_TRACE) log.info(`asr commit lag ${(head - to).toFixed(2)}s`)
-        this.commit(text, from)
+        this.commit(text, from, to)
       } else {
         pending.push(text)
       }
@@ -2505,7 +2513,9 @@ class LocalDriver implements TranscriptionDriver {
     const tail = pending.join(' ').trim()
     if (!flush && tail && tail !== this.lastTail) {
       this.lastTail = tail
-      this.host.emitLine(tail, false, Math.max(start, this.committedUntil))
+      // The tail runs to the end of the audio this pass was shown, so `head`
+      // is when its newest word was spoken.
+      this.host.emitLine(tail, false, Math.max(start, this.committedUntil), head)
     }
     if (flush) this.lastTail = ''
   }
@@ -2519,7 +2529,7 @@ class LocalDriver implements TranscriptionDriver {
    * seconds between passes over the same audio, which had the same clause
    * written twice.
    */
-  private commit(text: string, at: number): void {
+  private commit(text: string, at: number, to: number): void {
     /*
      * The same line over and over is the model's runaway, not the preacher's
      * emphasis — a preacher repeats a reference three times, not eight.
@@ -2533,7 +2543,7 @@ class LocalDriver implements TranscriptionDriver {
       this.repeats = 0
     }
     this.lastTail = ''
-    this.host.emitLine(text, true, at)
+    this.host.emitLine(text, true, at, to)
   }
 
   /** Forgets audio captured before `seconds`. */

@@ -242,6 +242,17 @@ const MATCH_WINDOW_MS = 30_000
 let singingAt = -Infinity
 let lastSungVoteAt = -Infinity
 let soundSeen = false
+/**
+ * How fresh the line currently being acted on is, in audio seconds.
+ *
+ * Set on the way into every decision a heard line drives, and stamped onto
+ * whatever reaches the screens, so the distance between a word being spoken
+ * and a slide changing is a subtraction rather than something inferred from a
+ * caption track. Three different inferences gave three different answers.
+ */
+let actingOnHeardTo: number | null = null
+/** The freshness stamp of whatever last reached the screens. */
+let shownHeardTo: number | null = null
 /** The text of each transcript line that has already been voted on. */
 let votedText = new Map<Id, string>()
 let unsubscribe: (() => void) | null = null
@@ -351,6 +362,12 @@ const state = (): DirectorState => {
      * it asks whether there are sung words up to protect rather than whether
      * the morning is at a singing point.
      */
+    /*
+     * The audio time of the newest word behind whatever is on the screens, so
+     * the distance from spoken to projected can be subtracted rather than
+     * inferred. Null where nothing was driven by a heard line.
+     */
+    shownHeardTo,
     singingNow: songIsOnTheScreens(
       position !== null,
       Math.min(now() - lastSongAt, now() - lastLyricAt),
@@ -491,6 +508,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   )
   position = { itemId, slideIndex }
   if (settled) lastSongAt = now()
+  shownHeardTo = actingOnHeardTo
   publish()
 }
 
@@ -711,6 +729,7 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
 
 const onLine = (line: TranscriptLine): void => {
   if (!enabled || !line.text.trim()) return
+  actingOnHeardTo = line.heardTo ?? null
   if (!line.final) {
     followProvisional(line, now())
     return
