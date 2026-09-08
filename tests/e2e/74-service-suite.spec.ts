@@ -35,18 +35,27 @@ import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Sess
 const SERVICE = process.env.SERVICE ?? 's01'
 const SPEED = Number(process.env.SPEED ?? '3')
 /*
- * The model the app would actually choose here.
+ * The model the app would actually choose here, which is not the largest one.
  *
- * `pickModel` walks the ladder from the largest down and takes the first one
- * this machine transcribes faster than 1.5 times real time, so any laptop with
- * a graphics chip the engine can use gets Turbo — the church's included, at 1.8
- * times real time. The suite asked for Small, which is not what a church runs,
- * and the difference is not small where it matters: on a sung minute of this
- * recording the multilingual Small misses 68% of the words and Turbo 44%.
- * Every song measurement taken against Small was taken against the wrong
- * engine.
+ * `pickModel` takes the biggest model this machine transcribes faster than 1.5
+ * times real time, and it measures that over a ten-second window because that
+ * is the shape of the question: how long until the next update reaches the
+ * screens. Whisper's encoder always processes a padded thirty seconds, so the
+ * cost of a pass barely depends on how much audio is in it — on this laptop,
+ * with no usable graphics backend, one pass over a sung window costs:
+ *
+ *            20s window   10s window   8s window
+ *   turbo       13.0s        12.0s       12.2s      ratio 0.83
+ *   small        6.4s         3.0s        2.7s      ratio 3.36
+ *
+ * So Turbo cannot put a slide up more often than every twelve seconds however
+ * short the window, and a congregation moves through one every ten to twenty.
+ * The suite asked for Turbo on the strength of a real-time factor measured
+ * over a whole minute, which hides that fixed cost entirely and is the wrong
+ * question: following a song is about how soon the next answer arrives, not
+ * how many minutes an hour the machine can get through.
  */
-const MODEL_WANTED = process.env.ASR_MODEL ?? 'turbo'
+const MODEL_WANTED = process.env.ASR_MODEL ?? 'small'
 const ENGINE = process.env.ENGINE ?? 'bin'
 /**
  * A slice of the recording, for checking a fix without replaying two hours.
