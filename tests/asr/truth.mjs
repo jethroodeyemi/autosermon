@@ -12,7 +12,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 const [wav, out, ...spans] = process.argv.slice(2)
 if (!wav || !out || !spans.length) {
@@ -93,7 +93,18 @@ for (const span of spans) {
     console.log(`${key}: cached (${slices[key].text.split(/\s+/).length} words)`)
     continue
   }
-  const clip = join(dir, `s-${from}-${len}.wav`)
+  /*
+   * The recording is part of the name, or the cache is a trap.
+   *
+   * Clips were named for their span alone, so `s-3600-60.wav` cut from one
+   * service was handed to Gemini as the ground truth for the same span of
+   * another. Nothing failed: it returned a fluent, verbatim transcript of the
+   * wrong sermon, and the engine under test scored 148% word error against it
+   * — a number only large enough to notice by luck. A yardstick has to be
+   * checked before anything is measured with it.
+   */
+  const source = basename(wav).replace(/\.[^.]+$/, '')
+  const clip = join(dir, `${source}-${from}-${len}.wav`)
   if (!existsSync(clip)) {
     execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', String(from), '-t', String(len), '-i', wav, clip])
   }

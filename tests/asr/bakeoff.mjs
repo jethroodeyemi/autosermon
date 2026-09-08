@@ -12,7 +12,7 @@
  */
 import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 const args = process.argv.slice(2)
 const wav = args[0]
@@ -150,6 +150,20 @@ const CONFIGS = [
   { name: 'live-t8-b5-nf', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 8, prompt: false, extra: ['-nf'] },
   { name: 'live-t8-b1-ac256', model: LIVE, buffer: 5, ctx: 256, beam: 1, threads: 8, prompt: false },
   { name: 'live-small-t8-b1', model: 'ggml-small.bin', buffer: 7, ctx: 384, beam: 1, threads: 8, prompt: false },
+  /*
+   * At fourteen threads, which measured fastest of 6, 8 and 14 on this
+   * eight-core laptop: RTF 0.56, 0.47 and 0.41 over the same windows. The
+   * oversubscription that looked like the obvious culprit for the app's 5.2
+   * seconds a window is not one, so the remaining candidates are the beam and
+   * the temperature fallback.
+   */
+  { name: 'live-t14-b1', model: LIVE, buffer: 7, ctx: 384, beam: 1, threads: 14, prompt: false },
+  { name: 'live-t14-b2', model: LIVE, buffer: 7, ctx: 384, beam: 2, threads: 14, prompt: false },
+  { name: 'live-t14-b5-nf', model: LIVE, buffer: 7, ctx: 384, beam: 5, threads: 14, prompt: false, extra: ['-nf'] },
+  { name: 'live-t14-b1-nf', model: LIVE, buffer: 7, ctx: 384, beam: 1, threads: 14, prompt: false, extra: ['-nf'] },
+  { name: 'live-t14-b5-ac256', model: LIVE, buffer: 5, ctx: 256, beam: 5, threads: 14, prompt: false },
+  { name: 'live-t14-small-b5', model: 'ggml-small.bin', buffer: 7, ctx: 384, beam: 5, threads: 14, prompt: false },
+  { name: 'live-t14-small-b1', model: 'ggml-small.bin', buffer: 7, ctx: 384, beam: 1, threads: 14, prompt: false },
   { name: 'turbo-20s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 20, ctx: 0, beam: 5 },
   { name: 'turbo-30s', model: 'ggml-large-v3-turbo-q5_0.bin', buffer: 30, ctx: 0, beam: 5 },
   { name: 'smallML-20s', model: 'ggml-small.bin', buffer: 20, ctx: 0, beam: 5 },
@@ -192,7 +206,17 @@ for (const cfg of CONFIGS) {
     console.log(`${cfg.name.padEnd(20)} model not installed, skipped`)
     continue
   }
-  const server = new Server(cfg.model, cfg.extra ?? [], cfg.threads ?? 8)
+  /*
+   * The encoder context is set where the app sets it: on the engine.
+   *
+   * It was only ever sent as a request field, and a server that ignores that
+   * field decodes at its own default — the full thirty seconds — so every
+   * configuration measured the same encoder and the comparison said nothing.
+   * Eight windows took minutes rather than the five seconds a window costs in
+   * the running app, which is what gave it away.
+   */
+  const ctxArgs = typeof cfg.ctx === 'number' && cfg.ctx > 0 ? ['-ac', String(cfg.ctx)] : []
+  const server = new Server(cfg.model, [...(cfg.extra ?? []), ...ctxArgs], cfg.threads ?? 8)
   if (!(await server.start())) {
     console.log(`${cfg.name.padEnd(20)} server would not start`)
     continue
@@ -205,7 +229,9 @@ for (const cfg of CONFIGS) {
     for (let at = 0; at < slice.len; at += cfg.buffer) {
       const len = Math.min(cfg.buffer, slice.len - at)
       if (len < 1) break
-      const clip = join(WORK, `c-${slice.from}-${at}-${len}.wav`)
+      // Named for the recording as well as the span: a cache keyed on the span
+      // alone hands one service's audio to another service's scoring run.
+      const clip = join(WORK, `${basename(wav).replace(/\.[^.]+$/, '')}-${slice.from}-${at}-${len}.wav`)
       if (!existsSync(clip)) {
         execFileSync('ffmpeg', ['-v', 'error', '-y', '-ss', String(slice.from + at), '-t', String(len), '-i', wav, clip])
       }
