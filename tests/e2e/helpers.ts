@@ -62,9 +62,18 @@ function localSecrets(): Record<string, string> {
   }
 }
 
+/**
+ * Whether a named key is available to the app on this machine.
+ *
+ * The app reads its keys out of its own environment, which `launch` builds
+ * from `.secrets/test.env` — so a spec that checks `process.env` alone is
+ * asking the wrong process and skips itself on a machine that has the key.
+ */
+export const hasSecret = (name: string): boolean =>
+  Boolean((process.env[name] ?? localSecrets()[name] ?? '').trim())
+
 /** Whether the in-app Clerk sign-in form can be exercised on this machine. */
-export const hasClerkKey = (): boolean =>
-  Boolean(process.env.AUTOSERMON_CLERK_PUBLISHABLE_KEY ?? localSecrets().AUTOSERMON_CLERK_PUBLISHABLE_KEY)
+export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
 export async function launch(
   options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean } = {}

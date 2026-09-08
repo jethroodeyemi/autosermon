@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, copyFi
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, hasSecret, invoke, launch, storeState, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
@@ -33,7 +33,6 @@ import { segmentSings } from '../../src/shared/types'
 import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
 
 const SERVICE = process.env.SERVICE ?? 's01'
-const SPEED = Number(process.env.SPEED ?? '3')
 /*
  * The model the app chooses here, now that a pass costs what it should.
  *
@@ -57,6 +56,34 @@ const SPEED = Number(process.env.SPEED ?? '3')
  */
 const MODEL_WANTED = process.env.ASR_MODEL ?? 'turbo'
 const ENGINE = process.env.ENGINE ?? 'bin'
+/**
+ * Which recogniser is being measured: the local engine, or a hosted one.
+ *
+ * `PROVIDER=gemini` runs the identical service through Google Gemini instead
+ * of whisper on this machine, so the two can be compared on the same audio,
+ * the same playlist and the same score. The key is not wired up here: the
+ * harness already puts `.secrets/test.env` into the app's environment, and
+ * `resolveApiKey` falls back to `GEMINI_API_KEY` there, so a run needs nothing
+ * but this variable.
+ *
+ * A hosted recogniser is a different shape of thing and the numbers have to be
+ * read knowing it: it batches four to nine seconds of audio into one request,
+ * returns only settled text — no provisional lines at all, so the follower's
+ * fast path for entering a song cannot fire — and adds a network round trip on
+ * top of the window. It should read the words better and reach the screens
+ * later, and this is how much of each.
+ */
+const PROVIDER = process.env.PROVIDER ?? 'local'
+const ONLINE = PROVIDER !== 'local'
+/*
+ * Faster than real time, except online, where it cannot be.
+ *
+ * A hosted recogniser drops audio once three windows are outstanding, and that
+ * rule is measured in wall clock rather than in service time — so playing at
+ * three times speed throws away two thirds of the morning and calls the result
+ * an accuracy measurement.
+ */
+const SPEED = Number(process.env.SPEED ?? (ONLINE ? '1' : '3'))
 /**
  * A slice of the recording, for checking a fix without replaying two hours.
  *
@@ -207,7 +234,10 @@ test('the app runs this whole service', async () => {
   const engineDir = join(root, ENGINE)
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
   const modelFile = readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
-  test.skip(!binary || !modelFile, 'no whisper engine and model on this machine')
+  // A hosted recogniser needs neither, and a machine without them can still
+  // run this measurement.
+  test.skip(!ONLINE && (!binary || !modelFile), 'no whisper engine and model on this machine')
+  test.skip(ONLINE && !hasSecret('GEMINI_API_KEY'), 'no GEMINI_API_KEY for an online run')
   /*
    * And tell the app to use the one that was copied.
    *
@@ -215,12 +245,14 @@ test('the app runs this whole service', async () => {
    * ran an hour and a half of a service against an engine that never started.
    */
   const modelId = LOCAL_MODELS.find((m) => m.file === modelFile)?.id
-  test.skip(!modelId, `${modelFile} is not a model the app knows`)
+  test.skip(!ONLINE && !modelId, `${modelFile} is not a model the app knows`)
 
-  const profileModels = join(h.userData, 'models')
-  mkdirSync(join(profileModels, 'bin'), { recursive: true })
-  copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
-  for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
+  if (!ONLINE) {
+    const profileModels = join(h.userData, 'models')
+    mkdirSync(join(profileModels, 'bin'), { recursive: true })
+    copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
+    for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
+  }
 
   /* ---------------------------------------------------------- the library */
 
@@ -278,13 +310,20 @@ test('the app runs this whole service', async () => {
   /* --------------------------------------------------------- the settings */
 
   await invoke(h.page, 'settings:patch', {
-    transcription: {
-      mode: 'local',
-      localBinary: binary!,
-      localModel: modelId,
-      microphoneId: 'no-such-microphone',
-      language: 'en'
-    },
+    transcription: ONLINE
+      ? {
+          mode: 'cloud',
+          cloudProvider: PROVIDER,
+          microphoneId: 'no-such-microphone',
+          language: 'en'
+        }
+      : {
+          mode: 'local',
+          localBinary: binary!,
+          localModel: modelId,
+          microphoneId: 'no-such-microphone',
+          language: 'en'
+        },
     ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
     bible: {
       searchMode: 'offline',
@@ -310,7 +349,24 @@ test('the app runs this whole service', async () => {
    * one of them used to sit between the printed times and the first sample of
    * audio.
    */
-  await invoke(h.page, 'transcribe:start', 'local')
+  /*
+   * Start the mode being measured, and prove it is the one that ran.
+   *
+   * This asked for 'local' whatever the settings said, and an online run
+   * reached the hosted recogniser only because the local driver could not
+   * start and the fallback ladder caught it — silently, with a toast nobody
+   * collects. On a machine that does have a whisper binary the same command
+   * would have measured whisper and filed the report under Gemini's name.
+   */
+  await invoke(h.page, 'transcribe:start', ONLINE ? 'cloud' : 'local')
+  const started = await storeState<{ mode?: string; state?: string; message?: string }>(
+    h.page,
+    'transcription'
+  ).catch(() => null)
+  const ranAs = started?.mode ?? '(unknown)'
+  console.log(`${SERVICE}: transcription started as ${ranAs} (${started?.state ?? '?'})`)
+  expect(started?.state, `transcription would not start: ${started?.message ?? ''}`).not.toBe('error')
+  expect(ranAs, 'the driver that started is not the one being measured').toBe(ONLINE ? 'cloud' : 'local')
   /*
    * Stamped once everything slow is behind us.
    *
@@ -445,7 +501,10 @@ test('the app runs this whole service', async () => {
     SECONDS ? Math.floor((FROM + SECONDS) * 16_000) : whole.length
   )
   const seconds = audio.length / 16_000
-  console.log(`${SERVICE}: playing ${(seconds / 60).toFixed(0)} minutes at ${SPEED}x, ${items.length} songs loaded`)
+  console.log(
+    `${SERVICE}: playing ${(seconds / 60).toFixed(0)} minutes at ${SPEED}x, ${items.length} songs loaded, ` +
+      `recogniser ${ONLINE ? PROVIDER : `local ${MODEL_WANTED}`}`
+  )
 
   const shown: Array<{ at: number; type: string; what: string; slide?: number }> = []
   const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
@@ -680,6 +739,8 @@ test('the app runs this whole service', async () => {
 
   const report = {
     service: SERVICE,
+    // Which recogniser produced these numbers, so two runs are never confused.
+    recogniser: ONLINE ? PROVIDER : `local ${MODEL_WANTED}`,
     minutes: Math.round(truth.duration / 60),
     speed: SPEED,
     songsSung: truth.songs.length,
@@ -688,6 +749,17 @@ test('the app runs this whole service', async () => {
     songsSingable: singable.length,
     slidesShown: slides.length,
     slidesWrong: wrongSlides.length,
+    /*
+     * How many paragraphs the morning came to.
+     *
+     * Both the song matcher and the verse detector are handed a paragraph at a
+     * time, so this is the rate at which either of them gets to act, and it
+     * belongs beside the scores rather than buried in the transcript. A run
+     * through a hosted recogniser once came to two of them for half an hour,
+     * because its windows carried no audio time and a paragraph can only be
+     * ended by one — against about eighty for the same audio locally.
+     */
+    paragraphs: heard.length,
     scripturesSpoken: truth.scriptures.length,
     scripturesFound: foundVerses.length,
     versesLive: verses.length,
@@ -739,8 +811,16 @@ test('the app runs this whole service', async () => {
      * the whole service's, and every scorer that reads these — the recall
      * test, the follower replay, the service report — then read four minutes
      * as a morning and said the app had found none of its eight songs.
+     *
+     * Nor is another recogniser's morning. Nine things read
+     * `suite-<service>.json` as what the local engine did with that service —
+     * the recall test, the two entry-rule tests, the tuning test, the follower
+     * replay and four of the scorers in tests/asr. A hosted run filed under
+     * that name silently rebases every one of them onto a different engine.
      */
-    SECONDS ? `.cache/runs/slice-${SERVICE}.json` : `.cache/runs/suite-${SERVICE}.json`,
+    SECONDS
+      ? `.cache/runs/slice-${SERVICE}${ONLINE ? `-${PROVIDER}` : ''}.json`
+      : `.cache/runs/suite-${SERVICE}${ONLINE ? `-${PROVIDER}` : ''}.json`,
     JSON.stringify(
       { report, shown, segments: segmentsSeen, plan: sessions.map((s) => `${s.start} ${s.kind} ${s.name}`), heard },
       null,

@@ -614,19 +614,64 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
   private queued = 0
   private running = false
   private warnedBacklog = false
+  /** Windows thrown away because the recogniser was too far behind. */
+  private dropped = 0
+  /**
+   * Seconds of audio already cut into windows, which is when the next one
+   * begins.
+   *
+   * Every hosted recogniser here batches, and a batch comes back well after
+   * the audio it describes — so the words have to carry the time they were
+   * spoken or nothing downstream can place them. Without it a paragraph never
+   * ends: the twenty-five second cap is measured in audio and skipped
+   * entirely when there is no audio time, and the fallback gap is wall clock,
+   * which a four-to-nine second window never exceeds. Measured over half an
+   * hour of a real service through Gemini: **two** paragraphs, one of them
+   * 1774 characters and still growing, against about eighty for the same
+   * audio locally. The song matcher and the verse detector are each handed a
+   * paragraph, so both were being handed the whole morning at once.
+   */
+  private consumed = 0
 
   private readonly minBytes = TARGET_RATE * 2 * 4 // ~4 s
   private readonly maxBytes = TARGET_RATE * 2 * 9 // hard cut
+  /**
+   * How long one request may take before it is abandoned.
+   *
+   * Three windows may be in flight; past that the rest is dropped to catch up.
+   * That is a reasonable way to shed load and a catastrophic way to fail,
+   * because the count is only ever decremented when a request settles — so one
+   * request that never settles wedges the driver for the rest of the service.
+   * `fetch` has no timeout of its own, and nothing else here supplied one.
+   *
+   * Watched on a real service through Gemini: the transcript stopped dead at
+   * 32:48 and the count of windows never dropped below three again. Every
+   * window for the next four minutes was discarded, the screens froze on the
+   * song that was up, and nothing anywhere said why — no error, no toast, a
+   * service quietly transcribing nothing.
+   *
+   * Twenty seconds is far beyond a healthy request: the same window measured
+   * against Gemini three times running came back in 1.3, 1.5 and 1.7 seconds.
+   * Anything near this is already lost, and abandoning it costs one window
+   * where hanging costs the morning.
+   */
+  private readonly deadlineMs = 20_000
 
   constructor(protected readonly host: DriverHost) {}
 
-  /** One window, as a WAV. Returns the words, or throws with a reason. */
-  protected abstract send(wav: Buffer): Promise<string>
+  /**
+   * One window, as a WAV. Returns the words, or throws with a reason.
+   *
+   * `signal` aborts when the deadline passes; pass it to whatever performs the
+   * request so the connection is actually dropped rather than left open.
+   */
+  protected abstract send(wav: Buffer, signal: AbortSignal): Promise<string>
 
   async start(): Promise<void> {
     this.running = true
     this.buffer = []
     this.bytes = 0
+    this.consumed = 0
     this.host.setState('listening')
   }
 
@@ -673,32 +718,73 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
     const rest = joined.subarray(cut)
     this.buffer = rest.length ? [Buffer.from(rest)] : []
     this.bytes = rest.length
+    // Where this window sits on the capture clock. Advanced whether or not the
+    // window is sent, so a dropped one does not shift everything after it.
+    const at = this.consumed
+    this.consumed += window.length / (TARGET_RATE * 2)
 
     if (this.queued >= 3) {
+      this.dropped += 1
+      /*
+       * Said once to the operator, and every time to the log.
+       *
+       * A single toast is right for the room — an operator cannot act on a
+       * warning repeated every four seconds — and wrong for working out
+       * afterwards what happened. Four minutes of a service once went missing
+       * here with no record of it anywhere, because the toast had already been
+       * shown and nothing else was written down.
+       */
       if (!this.warnedBacklog) {
         this.warnedBacklog = true
         this.host.ctx.toast('warn', 'Transcription is falling behind — dropping audio to catch up.')
       }
+      log.warn(`transcription: dropped a window at ${at.toFixed(1)}s (${this.dropped} so far)`)
       return
     }
     this.queued++
     this.inflight = this.inflight
-      .then(() => this.transcribe(window))
+      .then(() => this.transcribe(window, at))
       .catch(() => undefined)
       .finally(() => {
         this.queued--
+        // Caught up: a later backlog is a new event and worth saying again.
+        if (this.queued === 0 && this.warnedBacklog) {
+          this.warnedBacklog = false
+          log.info(`transcription: caught up after dropping ${this.dropped} window(s)`)
+        }
       })
   }
 
-  private async transcribe(pcm: Buffer): Promise<void> {
+  private async transcribe(pcm: Buffer, at: number): Promise<void> {
     // Silence — do not spend a request on it, and do not invite the invented
     // sentence a hosted model returns for one either.
     const verdict = examineWindow(pcm)
-    this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech' })
+    this.host.onSound?.({
+      voiced: verdict.reason === 'voiced',
+      speech: verdict.reason === 'speech',
+      atSeconds: at
+    })
     if (!verdict.speech) return
     try {
-      const text = (await this.send(wavFromPcm16(pcm))).trim()
-      if (text) this.host.emitLine(text, true)
+      /*
+       * The deadline is enforced here as well as passed down, because a driver
+       * that ignores the signal, or a hang anywhere but the socket, would
+       * otherwise still wedge the queue — and that is the failure this exists
+       * to make impossible rather than merely unlikely.
+       */
+      const guard = new AbortController()
+      const timer = setTimeout(() => guard.abort(), this.deadlineMs)
+      timer.unref?.()
+      const text = await Promise.race([
+        this.send(wavFromPcm16(pcm), guard.signal),
+        new Promise<never>((_, reject) => {
+          guard.signal.addEventListener('abort', () =>
+            reject(new Error(`no answer in ${Math.round(this.deadlineMs / 1000)}s`))
+          )
+        })
+      ]).finally(() => clearTimeout(timer))
+      const said = text.trim()
+      if (said) this.host.emitLine(said, true, at)
     } catch (err) {
       this.host.setState('listening', err instanceof Error ? err.message : String(err))
     }
@@ -714,7 +800,7 @@ class WhisperHttpDriver extends BatchHttpDriver {
     super(host)
   }
 
-  protected async send(wav: Buffer): Promise<string> {
+  protected async send(wav: Buffer, signal: AbortSignal): Promise<string> {
     // Copy into a plain Uint8Array: a Buffer may sit on a SharedArrayBuffer,
     // which Blob does not accept.
     const bytes = new Uint8Array(wav.byteLength)
@@ -729,6 +815,7 @@ class WhisperHttpDriver extends BatchHttpDriver {
     const res = await fetch(this.endpoint.url, {
       method: 'POST',
       headers: { Authorization: this.endpoint.auth },
+      signal,
       body: form
     })
     if (!res.ok) {
@@ -768,8 +855,29 @@ class GeminiDriver extends BatchHttpDriver {
     super(host)
   }
 
+  /**
+   * The language, named rather than coded.
+   *
+   * The setting holds a whisper language code, because that is what whisper
+   * takes. Passed straight through, the prompt read "The speaker is using
+   * en." — an instruction to a chat model that means very little, and this
+   * one is being asked to transcribe a Nigerian congregation singing. The
+   * platform can turn a code into a name; where it cannot, saying nothing is
+   * better than saying "en".
+   */
+  private language(): string {
+    const code = this.host.ctx.settings().transcription.language?.trim()
+    if (!code) return ''
+    try {
+      const named = new Intl.DisplayNames(['en'], { type: 'language' }).of(code)
+      return named && named.toLowerCase() !== code.toLowerCase() ? named : ''
+    } catch {
+      return ''
+    }
+  }
+
   private prompt(): string {
-    const lang = this.host.ctx.settings().transcription.language
+    const lang = this.language()
     return [
       'Transcribe the speech in this audio exactly as spoken.',
       lang ? `The speaker is using ${lang}.` : '',
@@ -781,11 +889,12 @@ class GeminiDriver extends BatchHttpDriver {
       .join(' ')
   }
 
-  protected async send(wav: Buffer): Promise<string> {
+  protected async send(wav: Buffer, signal: AbortSignal): Promise<string> {
     const url = `${this.baseUrl}/models/${encodeURIComponent(this.model)}:generateContent?key=${encodeURIComponent(this.key)}`
     const res = await fetch(url, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
+      signal,
       body: JSON.stringify({
         contents: [
           {
