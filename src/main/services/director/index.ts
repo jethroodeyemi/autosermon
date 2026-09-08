@@ -233,8 +233,22 @@ const state = (): DirectorState => {
   }
 }
 
+/**
+ * What the renderer was last told about the singing, so a change reaches it.
+ *
+ * The screens hold verses and notes back on this flag, and the renderer keeps
+ * whatever it was last sent. It is sent only when the service moves on, a
+ * slide goes up, or a song is given up on — none of which happen through a
+ * sermon. So a service that entered the sermon while the last chorus was still
+ * fading kept `true` for half an hour, and every verse the preacher read was
+ * refused by a value nothing was left to correct.
+ */
+let toldSinging: boolean | null = null
+
 const publish = (): void => {
-  ctxRef?.emit({ type: 'director:state', state: state() })
+  const now = state()
+  toldSinging = now.singingNow
+  ctxRef?.emit({ type: 'director:state', state: now })
 }
 
 /* -------------------------------------------------------------- loading */
@@ -736,6 +750,9 @@ const start = async (): Promise<void> => {
     if (!enabled) return
     const tick = tracker.advance(now(), serviceClock())
     if (tick) enterSegment(tick.to, goneFrom(sessions[tick.to]?.start), tick.reason)
+    // And tell the screens when the singing has stopped, which no other event
+    // does: a set ends by going quiet, not by anything happening.
+    else if (state().singingNow !== toldSinging) publish()
   }, TICK_MS)
   publish()
 }
