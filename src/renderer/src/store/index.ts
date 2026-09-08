@@ -85,6 +85,46 @@ const autoHoldMs = (settings: Settings | null): number | undefined => {
 const REPEAT_DETECTION_MS = 120_000
 
 /**
+ * References the app has put on the screens by itself, and when.
+ *
+ * Auto live is the app deciding, and deciding the same thing twice in a
+ * minute adds nothing: the verse is either still up, in which case showing it
+ * again changes nothing a congregation can see, or it has come down on its
+ * hold and the sermon has moved on. What it does cost is the screen — a verse
+ * going live outranks a song slide and holds for its whole clear time.
+ *
+ * Over a recorded service the preacher read Genesis 18:12, Matthew 13:58,
+ * Isaiah 59:1 and John 10:10 in the space of a hundred seconds. The detector
+ * also raised Matthew 14:29-30, which he never said, three times inside that
+ * window, and each time it took the screen back from a verse that was right.
+ * One wrong answer shown once is a mistake; shown three times it is the
+ * loudest thing in the sermon.
+ *
+ * An operator may still show any of them by hand, and the detector's own
+ * shorter window still decides what reaches the panel.
+ */
+const autoLivedAt = new Map<string, number>()
+/** How long the app's own decision to show a reference stands for. */
+export const AUTO_LIVE_AGAIN_MS = 120_000
+
+/**
+ * Whether the app may put this reference up on its own account now.
+ *
+ * Exported for the test: everything else about auto live is decided inside a
+ * subscription that needs a running app around it.
+ */
+export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): boolean => {
+  const before = decided.get(ref)
+  if (before !== undefined && at - before < AUTO_LIVE_AGAIN_MS) return false
+  decided.set(ref, at)
+  // Nothing outside the window can matter again; a sermon raises hundreds.
+  if (decided.size > 200) {
+    for (const [key, when] of decided) if (at - when >= AUTO_LIVE_AGAIN_MS) decided.delete(key)
+  }
+  return true
+}
+
+/**
  * What an operator set by hand, carried onto a rewritten running order.
  *
  * The assistant is told to send every session back, not only the ones it
@@ -741,7 +781,9 @@ export const useStore = create<Store>()(
             sure &&
             !singingNow &&
             e.detection.verses.length &&
-            autoLives(get().settings, 'verse', sessionAutoLive(get()))
+            autoLives(get().settings, 'verse', sessionAutoLive(get())) &&
+            // And not one the app has already put up on its own. See above.
+            autoLiveIsNew(e.detection.ref, e.detection.at)
           ) {
             /*
              * Auto live is the app deciding, so the verse comes down again on

@@ -90,15 +90,82 @@ export const asSentence = (raw: string): string => {
   return ENDS_SENTENCE.test(capitalised) ? capitalised : `${capitalised}.`
 }
 
-export const readNotes = (payload: Record<string, unknown>): Array<{ text: string; type: AiNote['type'] }> => {
+/**
+ * Words as the lift test compares them: letters and digits, nothing else.
+ */
+const plain = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+
+/** How many of the transcript's own words in a row make a note a lift. */
+const LIFT_WORDS = 6
+
+/**
+ * Whether a note was cut out of the transcript rather than written.
+ *
+ * The prompt asks for a written sentence and forbids copying a run of words,
+ * and on a clean transcript the model obliges. On this church's it does not:
+ * where the recogniser mangles the speech, the model quotes the mangling
+ * faithfully, and a real service put "His shot. Who not thank this barrier?
+ * Who made the It's possible." on the projection.
+ *
+ * There is no way to tell good English from bad without a dictionary, and a
+ * dictionary would fail on Yoruba names and on this congregation's own idiom.
+ * What can be told is where the words came from: six of the transcript's own
+ * words in a row is not a sentence somebody wrote, it is a sentence somebody
+ * cut. A congregation reading a wall is better served by a blank one.
+ */
+const liftedFrom = (note: string, transcript: string): boolean => {
+  const words = plain(note)
+  if (words.length < LIFT_WORDS) return false
+  const said = ` ${plain(transcript).join(' ')} `
+  for (let at = 0; at + LIFT_WORDS <= words.length; at += 1) {
+    if (said.includes(` ${words.slice(at, at + LIFT_WORDS).join(' ')} `)) return true
+  }
+  return false
+}
+
+/**
+ * Whether a note stops in the middle of what it was saying.
+ *
+ * `asSentence` puts a full stop on anything without one, which turns a note
+ * the model left hanging into a note that merely looks finished: "Church, last
+ * week we removed the condition of this land. Say," reached the screens as
+ * "…Say, \." — a comma, a stray backslash and a stop. The last clause has to
+ * be a clause.
+ */
+const endsMidThought = (text: string): boolean => {
+  const clauses = text.replace(/[)"'”’\]]*[.!?…]\s*$/, '').split(/[,;:—]\s*/)
+  // A note with no clause break is judged on its words, not on its ending:
+  // "Rejoice." is short, not truncated.
+  if (clauses.length < 2) return false
+  return plain(clauses[clauses.length - 1] ?? '').length < 2
+}
+
+export const readNotes = (
+  payload: Record<string, unknown>,
+  /** What the notes were made from, for the lift test. Absent, nothing lifts. */
+  transcript = ''
+): Array<{ text: string; type: AiNote['type'] }> => {
   const raw = payload.notes
   if (!Array.isArray(raw)) return []
   const out: Array<{ text: string; type: AiNote['type'] }> = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
     const bag = entry as Record<string, unknown>
-    const text = typeof bag.text === 'string' ? asSentence(bag.text.replace(LABEL, '')) : ''
+    /*
+     * Backslashes never belong in a note. They arrive when a model escapes a
+     * quotation mark it then fails to close, and they go on the wall exactly
+     * as written: "Lord in heaven has said, \." was on a real projection.
+     */
+    const cleaned = typeof bag.text === 'string' ? bag.text.replace(/\\/g, '').replace(LABEL, '') : ''
+    const text = asSentence(cleaned)
     if (!text) continue
+    if (endsMidThought(text)) continue
+    if (transcript && liftedFrom(text, transcript)) continue
     const kind = typeof bag.type === 'string' ? (bag.type as AiNote['type']) : 'point'
     out.push({ text, type: NOTE_TYPES.has(kind) ? kind : 'point' })
   }
@@ -185,7 +252,7 @@ export const createNotes = (
       })
       const payload = extractJson(res.text)
       if (!payload) return
-      for (const entry of readNotes(payload)) {
+      for (const entry of readNotes(payload, transcript)) {
         const note: AiNote = {
           id: makeId(),
           text: entry.text,
