@@ -1,4 +1,18 @@
-/* TEMPORARY audit harness — replays recorded `heard` transcripts through tier 1. */
+/**
+ * The verse detector, run over what the app actually heard.
+ *
+ * The counterpart of `tests/asr/song-replay.mjs`: a replay of a service costs
+ * an hour of wall clock, which is the wrong price for a question about tier 1.
+ * Every completed run kept the lines the driver delivered, so the detector can
+ * be asked the same questions again in a second — real whisper output off real
+ * church audio, buffering and voice gate included.
+ *
+ * Off by default. It reads every recorded run on the machine, takes minutes,
+ * and writes its answers to `.cache/runs`, none of which belongs in the unit
+ * suite:
+ *
+ *   VERSE_REPLAY=1 npx vitest run verse-replay
+ */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -63,7 +77,7 @@ const replay = (lines: Array<{ t: number; text: string }>): Array<{ at: number; 
   return found
 }
 
-describe('miss audit', () => {
+describe.skipIf(!process.env.VERSE_REPLAY)('the verse detector over recorded services', () => {
   it('replays every recorded service', () => {
     const R = resolve(__dirname, '../../.cache/runs')
     const runs: Array<{ id: string; run: string }> = []
