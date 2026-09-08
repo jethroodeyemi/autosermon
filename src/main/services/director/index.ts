@@ -141,6 +141,17 @@ const SET_MEMORY_MS = 180_000
  */
 const SONG_STALE_MS = 45_000
 
+/**
+ * Words of the named song that must be in what the model was shown.
+ *
+ * The model is asked when the local matcher is unsure, so nothing else is left
+ * to disagree with it — and asked "which of these" it will pick one. Three of
+ * the song's own words is what separates a song the follower was already
+ * looking at, held back only by the bar for acting, from a passage of
+ * scripture that happens to be read while a set is running.
+ */
+const MODEL_NEEDS_WORDS = 3
+
 /** How often the printed times are read while the service runs. */
 const TICK_MS = 5000
 let ticker: ReturnType<typeof setInterval> | null = null
@@ -762,8 +773,30 @@ const onLine = (line: TranscriptLine): void => {
          */
         if (!named || !enabled) return
         if (position && (position.itemId === named || at - lastAgreedAt <= SONG_STALE_MS)) return
+        /*
+         * And the words have to bear it out.
+         *
+         * A model asked "which of these songs is this" will answer with one of
+         * them, and the app asks precisely when its own matcher is unsure — so
+         * an eager answer meets no resistance at all. Watched on a real
+         * service: the leader read Zechariah 4:7 aloud, the follower had
+         * nothing up, the model was handed "4-7, what does he say? Who are
+         * thou mountain before Zerubbabel" and named a song. It went on the
+         * screens over a reading.
+         *
+         * So the model may confirm a song, not invent one. The words it was
+         * shown must still pick that song out locally, and carry a few of its
+         * own words: enough that the follower would have been looking at it
+         * anyway and only the bar for acting stood in the way, which is the
+         * whole case this exists for.
+         */
         const best = searching.match(heardLately, { itemId: named, slideIndex: 0 })
-        showSlide(named, best?.itemId === named ? best.slideIndex : 0)
+        if (!best || best.itemId !== named || best.hits < MODEL_NEEDS_WORDS) {
+          trace('model-refused', { named, hits: best?.hits ?? 0, best: best?.itemId ?? null })
+          return
+        }
+        showSlide(named, best.slideIndex)
+        lastAgreedAt = at
         publish()
       })
       .catch(() => {
