@@ -28,15 +28,24 @@ beforeAll(() => {
 })
 
 /** The KJV, read the way the real BibleStore reads it. */
-const versesFor = (_t: string, ref: VerseRef): Verse[] => {
+const versesFor = (translation: string, ref: VerseRef): Verse[] => {
   const book = bookByIndex(ref.bookIndex ?? 0) ?? findBook(ref.book)
   if (!book || ref.chapter < 1 || ref.chapter > book.chapters) return []
   const first = Math.max(1, ref.verse ?? 1)
   const last = Math.min(ref.endVerse ?? first, verseCount(book.index, ref.chapter))
   const out: Verse[] = []
-  for (let v = first; v <= last; v += 1) {
-    const t = text.get(`${book.index}|${ref.chapter}|${v}`)
-    if (t) out.push({ book: book.name, bookIndex: book.index, chapter: ref.chapter, verse: v, text: t, ref: `${book.name} ${ref.chapter}:${v}` })
+  for (let verse = first; verse <= last; verse += 1) {
+    const found = text.get(`${book.index}|${ref.chapter}|${verse}`)
+    if (found === undefined) continue
+    out.push({
+      ref: `${book.name} ${ref.chapter}:${verse}`,
+      bookIndex: book.index,
+      book: book.name,
+      chapter: ref.chapter,
+      verse,
+      text: found,
+      translation
+    })
   }
   return out
 }
