@@ -56,3 +56,42 @@ describe('the marks a recogniser puts between chapter and verse', () => {
     expect(normaliseForDetection('there were 17, 20 people in the room')).toContain('17, 20')
   })
 })
+
+describe('a reading given verses first', () => {
+  /*
+   * "I want us to read from 39-44 John 11" is how the passage a whole sermon
+   * was built on was announced, and John 11 went up at its first verse.
+   */
+  it('reads the verses said before the book', () => {
+    expect(normaliseForDetection('I want us to read from 39-44 John 11')).toContain('John 11:39-44')
+    expect(normaliseForDetection('read from 39 to 44 John 11 and see')).toContain('John 11:39-44')
+    expect(normaliseForDetection('16 to 18, Hebrews 11, and then')).toContain('Hebrews 11:16-18')
+  })
+
+  it('leaves the spoken-word form alone, for now', () => {
+    /*
+     * Number words become digits only once a book name has been seen, so a
+     * range said entirely in words before the book is still words when this
+     * runs. The recogniser writes "39-44" in practice — that is what the
+     * captions of this service hold — so this is a gap rather than a failure,
+     * and it is written down rather than quietly assumed away.
+     */
+    expect(normaliseForDetection('from thirty nine to forty four John eleven')).toContain('John 11')
+  })
+
+  it('leaves numbers alone when there is no book in them', () => {
+    const said = 'we grew from 10 to 15 people 20 years ago'
+    expect(normaliseForDetection(said)).toBe(said)
+  })
+
+  it('refuses a range the chapter does not have', () => {
+    // Jude has one chapter and 25 verses; 39-44 is not in it.
+    const said = 'from 39 to 44 Jude 1'
+    expect(normaliseForDetection(said)).toBe(said)
+  })
+
+  it('refuses a book that has no such chapter', () => {
+    const said = 'from 2 to 3 Jude 9'
+    expect(normaliseForDetection(said)).toBe(said)
+  })
+})

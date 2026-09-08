@@ -395,6 +395,43 @@ const repairRefSeparators = (text: string): string =>
   )
 
 /**
+ * "read from 39 to 44, John 11" is John 11:39-44.
+ *
+ * Preachers give a reading both ways round, and only one of them was
+ * understood. In one recorded service the passage the whole sermon was built
+ * on — Lazarus at the tomb — was announced as "I want us to read from 39-44
+ * John 11", and what reached the screens was John 11, the chapter, opening at
+ * its first verse. The verses were said, plainly, and thrown away for being
+ * said first.
+ *
+ * Kept honest by the canon: the book has to exist, the chapter has to be in
+ * it, and both verses have to be in that chapter. "From 10 to 15 people 20"
+ * has no book in it and is left alone.
+ */
+const versesBeforeBook = (text: string): string =>
+  text.replace(
+    /\b(?:from\s+)?(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\s*,?\s+((?:[1-3]\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\b/gi,
+    (whole: string, fromText: string, toText: string, name: string, chapterText: string) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      const chapter = Number(chapterText)
+      const first = Number(fromText)
+      const last = Number(toText)
+      if (chapter < 1 || chapter > book.chapters) return whole
+      if (last < first) return whole
+      const verses = verseCount(book.index, chapter)
+      if (first < 1 || last > verses) return whole
+      /*
+       * "to" rather than a hyphen, because this runs before the tokeniser
+       * that splits hyphens apart to read "twenty-three". Writing the range
+       * with a dash here loses it two steps later; writing it in words is
+       * what `joinSpokenVerse` already turns into one.
+       */
+      return `${name} ${chapter}:${first} to ${last}`
+    }
+  )
+
+/**
  * "the 14th verse" is verse 14.
  *
  * Preaching names a verse both ways round, and only one of them was understood.
@@ -406,7 +443,19 @@ const ordinalVerses = (text: string): string =>
 
 export const normaliseForDetection = (text: string): string =>
   splitRunTogetherRefs(
-    canonicaliseRefs(repairRefSeparators(ordinalVerses(joinSpokenVerse(normaliseNumberWords(text)))))
+    /*
+     * Read for a reversed reference twice: once on the words as they arrived,
+     * and once after the number words have become digits.
+     *
+     * The tokeniser splits on the hyphen so that "twenty-three" is two number
+     * words, which is right and costs the range marker in "39-44 John 11". So
+     * the digit form is caught before that happens and the spoken form —
+     * "thirty nine to forty four, John eleven" — after. The rewrite does not
+     * match its own output, so running it twice changes nothing else.
+     */
+    canonicaliseRefs(
+      repairRefSeparators(versesBeforeBook(ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(text))))))
+    )
   )
 
 /* ------------------------------------------------------------ ref helpers */
