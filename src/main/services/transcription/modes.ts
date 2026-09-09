@@ -2666,6 +2666,27 @@ class LocalDriver implements TranscriptionDriver {
         String(this.threads),
         '-bs',
         String(this.beamSize),
+        /*
+         * No temperature fallback.
+         *
+         * Whisper re-decodes a window it is unhappy with, at a higher
+         * temperature, up to six times — and it is unhappy often on a room
+         * microphone in a hall. Timed over twenty windows of this church at the
+         * size the app actually sends, encode and decode only:
+         *
+         *   fallback on    median 14.7s, slowest 17.9s
+         *   fallback off   median  2.5s, slowest  2.6s
+         *
+         * That is where the seven- and sixteen-second waits in the latency runs
+         * were going, and nothing above the driver could see it: the pass simply
+         * took six times as long and said nothing about why.
+         *
+         * It costs no accuracy either. Scored on eighty-five references, each
+         * anchored on the moment it was read, turning it off took exact
+         * references from 32 to 35 — retrying at a higher temperature was
+         * writing worse text, not better.
+         */
+        '-nf',
         // As the resident server runs: the fallback must not be slower than
         // the thing it is standing in for.
         '-ac',

@@ -95,6 +95,16 @@ export interface Hypothesis {
  * knows. A prompt costs too: whisper's prompt is meant to be the transcript of
  * the audio just before, not a list of words to look out for, and it takes
  * both as licence to write what it expected rather than what it heard.
+ *
+ * Asked again, properly: eighty-five references were cut out of two recorded
+ * services at the moment each was read, decoded at the size the app actually
+ * sends, and scored through the app's own parser. Sixty-six book names as a
+ * prompt, citations written in digits, a sentence saying this is a church
+ * service — all three came out level with no prompt at all, 31 references
+ * against 31 of 85, and the sentence on its own was worse. An earlier run of
+ * the same bench said the prompt won by a wide margin; it was feeding whisper
+ * thirty-second windows against an encoder capped at seven, which the app
+ * never does, and on audio it cannot see whisper repeats itself.
  */
 export interface DecodeOptions {
   beamSize?: number
@@ -214,6 +224,27 @@ export class LocalServer {
        * under it: the context truncates the END of a window, which is the
        * newest words and the only ones a song follower wants.
        */
+      /*
+       * No temperature fallback.
+       *
+       * Whisper re-decodes a window it is unhappy with, at a higher
+       * temperature, up to six times — and it is unhappy often on a room
+       * microphone in a hall. Timed over twenty windows of this church at the
+       * size the app actually sends, encode and decode only:
+       *
+       *   fallback on    median 14.7s, slowest 17.9s
+       *   fallback off   median  2.5s, slowest  2.6s
+       *
+       * That is where the seven- and sixteen-second waits in the latency runs
+       * were going, and nothing above the driver could see it: the pass simply
+       * took six times as long and said nothing about why.
+       *
+       * It costs no accuracy either. Scored on eighty-five references, each
+       * anchored on the moment it was read, turning it off took exact
+       * references from 32 to 35 — retrying at a higher temperature was
+       * writing worse text, not better.
+       */
+      '-nf',
       '-ac',
       String(AUDIO_CONTEXT_FRAMES)
     ]
