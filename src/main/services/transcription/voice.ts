@@ -40,10 +40,21 @@ export interface VoiceCommands {
 
 export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
 /**
- * Slide-control commands are opt-in because they change what the congregation
- * is looking at; scripture navigation only moves the operator's own view and
- * is always available. The Hotkeys settings page exposes exactly this one
- * switch, and it must be the same key the page writes.
+ * Commands that change what the congregation is looking at are opt-in, and
+ * that is all of them.
+ *
+ * This used to say scripture navigation "only moves the operator's own view
+ * and is always available", and it was not true of the code underneath it:
+ * `showRef` calls `program.show`, the live output, the same call every other
+ * path uses. So "next verse", "go to verse 4" and both ways of naming a
+ * translation were changing the screens on any church running local
+ * transcription, with no switch to turn them off — and the translation rule
+ * fires on the tail of an ordinary sentence, so "...it is written in the King
+ * James" re-rendered the live verse and kept that translation for the rest of
+ * the morning.
+ *
+ * The Hotkeys settings page exposes exactly this one switch, and it must be
+ * the same key the page writes.
  */
   const slideControlEnabled = (): boolean =>
     ctx.settings().hotkeys.voiceSlideControl?.enabled === true
@@ -110,15 +121,22 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     }
   }
 
+  /**
+   * A verse the room asked for, held and ranked like any other.
+   *
+   * It used to be shown with neither, which drops whatever claim the screen
+   * was holding and arms nothing — so a verse stepped to by voice never came
+   * down on its own, unlike the auto-lived verse it replaced. That is the
+   * stale card left over a sermon that has moved on.
+   */
   const showRef = (translation: string, ref: VerseRef): boolean => {
     const verses = resolve(translation, ref)
     if (!verses.length) return false
-    ctx.services.program?.show({
-      type: 'scripture',
-      verses,
-      ref: formatRef(ref),
-      translation
-    })
+    const seconds = ctx.settings().display.autoClearSeconds
+    ctx.services.program?.show(
+      { type: 'scripture', verses, ref: formatRef(ref), translation },
+      { holdMs: seconds && seconds > 0 ? seconds * 1000 : undefined, rank: 'verse' }
+    )
     return true
   }
 
@@ -286,19 +304,22 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
     /** Acts on the live output, so it obeys the opt-in setting. */
     slideControl?: boolean
   }> = [
-    { label: 'next verse', re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
+    { slideControl: true, label: 'next verse', re: /^(?:go to the |go to |show )?next verse$/, run: () => nextVerse() },
     {
+      slideControl: true,
       label: 'previous verse',
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last|back one) verse$/,
       run: () => previousVerse()
     },
-    { label: 'next chapter', re: /^(?:go to the |go to |show )?next chapter$/, run: () => changeChapter(1) },
+    { slideControl: true, label: 'next chapter', re: /^(?:go to the |go to |show )?next chapter$/, run: () => changeChapter(1) },
     {
+      slideControl: true,
       label: 'previous chapter',
       re: /^(?:go (?:to |back to )?)?(?:previous|prev|last) chapter$/,
       run: () => changeChapter(-1)
     },
     {
+      slideControl: true,
       label: 'go to verse',
       re: /^(?:go to|jump to|show|show me) verse (\d{1,3})$/,
       run: (m) => goToVerse(Number(m[1]))
@@ -314,6 +335,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
      * scripture rather than an instruction about it.
      */
     {
+      slideControl: true,
       label: 'change translation',
       re: /^(?:.{0,40}?\b)?(?:in|into|to|using)\s+(?:the\s+)?([\w' ]{2,40})$/,
       run: (m, phrase) => {
@@ -323,6 +345,7 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       }
     },
     {
+      slideControl: true,
       label: 'change translation',
       re: /^(?:switch|change|set|use)\s+(?:the\s+)?(?:translation\s+)?(?:to\s+)?(?:the\s+)?([\w' ]{2,40})$/,
       run: (m, phrase) => {

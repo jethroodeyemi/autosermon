@@ -536,10 +536,23 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
-  ctx().services.program?.show(
+  /*
+   * A slide the screens refused is a slide that did not happen.
+   *
+   * Scripture outranks a song slide, so while a verse is up every slide the
+   * follower asks for is declined — and this used to record them all anyway.
+   * The damage was not the missing slide, which is the rule working: it was
+   * that `position` moved, which makes `singingNow` true, which had the
+   * renderer hold back the next verses AND the sermon notes for a worship set
+   * that was not on any screen; and that `lastSongAt` moved, so the idle
+   * clear forty-five seconds later took down the verse the congregation was
+   * reading. A refusal now changes nothing at all.
+   */
+  const shown = ctx().services.program?.show(
     { type: 'slide', itemId, slideIndex, slide },
     { holdMs: holdMs(), rank: 'slide' }
   )
+  if (shown === false) return
   position = { itemId, slideIndex }
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
@@ -594,10 +607,28 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
   // Lines that agreed about a song in the last part say nothing about this one.
   songEntry.reset()
 
-  // Nothing carries over between segments; the previous one's last slide is
-  // not what the congregation should be looking at during this one.
+  /*
+   * Nothing carries over between segments; the previous one's last slide is
+   * not what the congregation should be looking at during this one.
+   *
+   * Except a song, and only a song. Moving into a singing part used to skip
+   * the clear entirely, on the reasoning that blanking the screen between two
+   * songs of one set is worse than a stale slide — which is true of a slide,
+   * and not true of what was actually up. A move out of the sermon is exactly
+   * where the last thing shown is a scripture card or a note about the
+   * preaching, and the release above has just taken the timer off it, so it
+   * sat there pinned over the opening of the worship set with nothing left to
+   * take it down. The follower can take minutes to enter a song — this file
+   * records a hymn that left the screen blank from 27:09 to 36:09 — so the
+   * wait is real.
+   *
+   * So the exemption is now about what is on the screens rather than which
+   * part of the service it is.
+   */
   const kind = session.kind ?? 'other'
-  if (kind !== 'praise' && kind !== 'thanksgiving') ctx().services.program?.clearSlide()
+  const singing = kind === 'praise' || kind === 'thanksgiving'
+  const songUp = ctx().services.program?.state().content?.type === 'slide'
+  if (!singing || !songUp) ctx().services.program?.clearSlide()
   publish()
 }
 

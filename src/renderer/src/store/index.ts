@@ -1586,8 +1586,21 @@ async function runAssistantActions(
           const parsed = await window.autosermon['bible:parseRef'](ref)
           if (parsed[0]) {
             const verses = await window.autosermon['bible:verses'](store.translation, parsed[0])
-            await store.goLive({ type: 'scripture', verses, ref, translation: store.translation })
-            done.push({ name: a.name, summary: `Showed ${ref}` })
+            /*
+             * A reference that parses is not a reference this translation has.
+             * `bible:verses` answers with what it holds and does not complain,
+             * so an assistant asking for a passage the installed text is
+             * missing put an empty card on the screens. Every neighbouring
+             * path already checks — the LAN API answers 404 and the verse card
+             * says which translation has no text for it — and this one did
+             * not.
+             */
+            if (verses.length) {
+              await store.goLive({ type: 'scripture', verses, ref, translation: store.translation })
+              done.push({ name: a.name, summary: `Showed ${ref}` })
+            } else {
+              done.push({ name: a.name, summary: `${ref} has no text in ${store.translation}` })
+            }
           }
           break
         }

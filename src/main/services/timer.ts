@@ -373,6 +373,23 @@ const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
   if (schedule) schedule.updatedAt = Date.now()
 
   if (session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session)
+  /*
+   * And a session that triggers nothing takes down what the last one put up.
+   *
+   * A trigger shows its slide with no hold, which is right — an operator moved
+   * the service, so they meant it — but nothing here ever took one down again.
+   * On the running order the importer builds, only the sessions that own songs
+   * get a trigger: Praise, then Prayer, then the sermon, then Thanksgiving. So
+   * the opening song's first slide went up and stayed on the projector, the
+   * stage screen and the livestream through the prayer and the whole sermon,
+   * and the closing song's sat through the benediction and past the end of the
+   * service. With `autoPlay` on, nobody had to touch anything for that to
+   * happen.
+   *
+   * The director's own segment entry has always cleared; this is the same
+   * thing for the churches running the timer without it.
+   */
+  if (!session.triggerItemId) ctx?.services.program?.clearSlide()
 
   publish()
   persist()

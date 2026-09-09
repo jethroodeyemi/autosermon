@@ -132,11 +132,18 @@ export interface Services {
     flush: () => Promise<void>
   }
   program?: {
-    /** `holdMs` takes it down again on its own; see `program:show`. */
+    /**
+     * `holdMs` takes it down again on its own; see `program:show`.
+     *
+     * False means a higher-ranked claim held the screen and nothing changed.
+     * A caller that records what it showed has to read it: the director did
+     * not, and believed itself to be following a choir through slides that a
+     * scripture card was refusing one after another.
+     */
     show: (
       content: import('../shared/types').ProgramContent,
       opts?: { holdMs?: number; rank?: import('./services/program').ShowRank }
-    ) => void
+    ) => boolean
     clear: () => void
     /** The media layer beneath the slide: set it, or clear either half. */
     showMedia: (media: unknown) => void

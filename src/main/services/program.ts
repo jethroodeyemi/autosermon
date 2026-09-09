@@ -6,6 +6,7 @@
  * to the network server so browser-based displays stay in lockstep.
  */
 import { screen, type BrowserWindow } from 'electron'
+import { claimOf, outranked, type ShowRank } from './screen-rank'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { Background, DisplayInfo, Output, ProgramContent, ProgramState, Transition } from '../../shared/types'
 import { makeId } from '../../shared/defaults'
@@ -569,7 +570,21 @@ let holding: ShowRank | null = null
 const holdFor = (ms: number | undefined, rank: ShowRank | undefined): void => {
   if (holdTimer) clearTimeout(holdTimer)
   holdTimer = null
-  holding = ms && ms > 0 ? (rank ?? null) : null
+  /*
+   * The claim is made by having a rank, not by having a timer.
+   *
+   * These used to be the same decision, and that quietly switched the whole
+   * order of precedence off for any church that set "Clear after" to nought —
+   * an offered setting, described in Display as "Never cleared. Whatever the
+   * app last put up stays on the screens until something replaces it". With
+   * no hold there was no claim, so nothing was ever refused: an AI note would
+   * overwrite a verse mid-reading and a song slide would too, which is the
+   * one thing the ranking below exists to stop.
+   *
+   * Never clearing means nothing comes down on its own. It does not mean
+   * anything may cover a congregation's reading.
+   */
+  holding = claimOf(rank)
   if (!ms || !Number.isFinite(ms) || ms <= 0) return
   holdTimer = setTimeout(() => {
     holdTimer = null
@@ -578,19 +593,6 @@ const holdFor = (ms: number | undefined, rank: ShowRank | undefined): void => {
   }, ms)
 }
 
-/**
- * How much of a claim on the screen something has.
- *
- * An operator outranks everything, and says so by asking for no hold at all.
- * Below that, scripture: a congregation reading a verse is the one case where
- * replacing what is up is worse than showing nothing new, so a verse goes only
- * when another verse comes, when somebody chooses something, or when its own
- * time runs out. Then the words a choir is singing, which a note about the
- * sermon has no business covering. Notes last.
- */
-export type ShowRank = 'verse' | 'slide' | 'note'
-const RANK: Record<ShowRank, number> = { verse: 3, slide: 2, note: 1 }
-
 /** Drops the app's claim without touching what is on the screen. */
 const releaseHold = (): void => {
   if (holdTimer) clearTimeout(holdTimer)
@@ -598,7 +600,19 @@ const releaseHold = (): void => {
   holding = null
 }
 
-const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank }): void => {
+/**
+ * Puts something on the screens, and says whether it got there.
+ *
+ * The answer used to be void, so a caller could not tell a refusal from a
+ * success. The director believed every one: a scripture card holding at
+ * `verse` refused each song slide underneath it, and the director recorded
+ * them anyway — its position moved, its own `singingNow` went true on the
+ * strength of a slide that never reached a screen, and the renderer then held
+ * back both the next verses and the notes for a set that was not on the
+ * screens. Forty-five seconds later its idle-clear took down the verse the
+ * congregation actually was reading.
+ */
+const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank }): boolean => {
   /*
    * Refuse before touching what is on screen.
    *
@@ -620,7 +634,7 @@ const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank
    * being said, and putting it up then would be worse than never.
    */
   const rank = opts?.rank
-  if (rank && holding && RANK[holding] > RANK[rank]) return
+  if (outranked(holding, rank)) return false
 
   state.content = content
   if (content.type === 'slide' && content.slide?.transition) {
@@ -628,6 +642,7 @@ const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank
   }
   holdFor(opts?.holdMs, rank)
   publish()
+  return true
 }
 
 /**
@@ -1020,5 +1035,7 @@ const mod: ServiceModule = {
     ctx = null
   }
 }
+
+export type { ShowRank }
 
 export default mod
