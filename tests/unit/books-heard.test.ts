@@ -174,3 +174,101 @@ describe('the book the recogniser spells as the language', () => {
     expect(parseReferences(normaliseForDetection(line))).toHaveLength(0)
   })
 })
+
+/**
+ * The tie an ordinal looks like it settles, and must not.
+ *
+ * "2nd Thibauti chapter 3 verse 16 to 17" is 2 Timothy and comes to nothing:
+ * `tpt` is one edit from Timothy and one edit from Obadiah, and two candidates
+ * is a refusal. Letting the "2nd" pick Timothy — the only one of the pair that
+ * is ever a second — recovers that line and 283 others: of the 12,526 words in
+ * the KJV that many are one edit from two books an ordinal separates, and they
+ * are words a preacher says every week.
+ */
+describe('a tie an ordinal does not settle', () => {
+  it('refuses the tie however the reference is announced', () => {
+    expect(repairHeardBooks('2nd Thibauti chapter 3 verse 16 to 17')).toBe(
+      '2nd Thibauti chapter 3 verse 16 to 17'
+    )
+    expect(repairHeardBooks('Thibauti chapter 3 verse 16 to 17')).toBe(
+      'Thibauti chapter 3 verse 16 to 17'
+    )
+  })
+
+  it.each([
+    'the second thing chapter 2 verse 4 shows us',
+    'the first thing chapter 1 verse 1 tells us',
+    'the first mother chapter 1 verse 2',
+    'and the second only chapter 2 verse 8',
+    'chapter 2 and 3 verse 4 he read'
+  ])('leaves the enumeration a sermon is made of: %s', (said) => {
+    // Every one of these named a book once the ordinal was allowed to choose:
+    // 2 Timothy 2:4, 1 Timothy 1:1, 1 Peter 1:2, 2 Samuel 2:8, 2 Timothy 3:4.
+    expect(refs(said)).toEqual([])
+  })
+
+  it('still repairs a book that wins outright', () => {
+    // "Obadaya" names Obadiah on its own, ordinal or no ordinal.
+    expect(repairHeardBooks('2nd Obadaya chapter 1 verse 3')).toBe('2nd Obadiah chapter 1 verse 3')
+  })
+})
+
+/**
+ * Psalms, which the recogniser does not write at all.
+ *
+ * The word is destroyed and the numbers survive: across the two services one
+ * of the eighteen psalms read reached the screens. Nothing phonetic recovers
+ * it, because "some" and "Sam" both reduce to two consonants.
+ */
+describe('the psalm nobody can hear', () => {
+  it.each([
+    ['some 119 verse 105', 'Psalms 119:105'],
+    ['Sam 24 verse 3 to 4', 'Psalms 24:3-4'],
+    ['reading from the Sami 115 verse 1', 'Psalms 115:1']
+  ])('reads %s as a psalm', (said, want) => {
+    expect(refs(said)).toContain(want)
+  })
+
+  /*
+   * "Some" is ordinary English and this is the whole risk of the table, so
+   * the citation has to be given in full before it fires.
+   */
+  it.each([
+    'some of us have seen this',
+    'I want to say something about verse 5',
+    'there were some 20 verses in that chapter',
+    'some 20 people came to the front'
+  ])('leaves ordinary speech alone: %s', (said) => {
+    expect(refs(said).filter((r) => r.startsWith('Psalm'))).toEqual([])
+  })
+
+  it('leaves the abbreviation the parser already reads', () => {
+    // "1 Sam 24" is 1 Samuel, and a psalm is never numbered.
+    expect(refs('1 Sam 24 verse 3')).toContain('1 Samuel 24:3')
+  })
+})
+
+/**
+ * "versus" is what the recogniser writes when a preacher says "verses", and
+ * `canonicaliseRefs` reads it as one. This does not.
+ *
+ * It gains nothing by doing so — the detector runs this over the normalised
+ * line as well, where "zacchaeus 4 versus 7" is already "zacchaeus 4:7" and
+ * the colon licenses the repair. What accepting it here adds is the raw line,
+ * and the raw line is where a score lives.
+ */
+describe('the verse cue spelled as the Latin', () => {
+  it.each([
+    'the match ended 3 versus 1 to them',
+    'Nigeria beat them 3 versus 2 in Lagos',
+    'flesh versus 5 kinds of spirit',
+    'zacchaeus 4 versus 7'
+  ])('names no book from: %s', (said) => {
+    expect(repairHeardBooks(said)).toBe(said)
+  })
+
+  it('still finds the book once the numbers are a citation', () => {
+    // Which is the form this is handed inside the detector.
+    expect(repairHeardBooks(normaliseForDetection('zacchaeus 4 versus 7'))).toContain('Zechariah')
+  })
+})

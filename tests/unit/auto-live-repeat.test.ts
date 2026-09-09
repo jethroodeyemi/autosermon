@@ -8,10 +8,10 @@
  * has moved on.
  *
  * A recorded service is what asked for this. The preacher read Genesis 18:12,
- * Matthew 13:58, Isaiah 59:1 and John 10:10 inside a hundred seconds; the
- * detector also raised Matthew 14:29-30, which he never said, three times in
- * the same window, and each time it took the screen back from a verse that was
- * right.
+ * Matthew 13:58, Isaiah 59:1 and John 10:10 inside a hundred seconds, and
+ * Matthew 14:29-30 — read four and a half minutes before, at 3811s — arrived
+ * among them and took the screen three times, each time from a passage he was
+ * actually on.
  */
 import { describe, expect, it } from 'vitest'
 import { AUTO_LIVE_AGAIN_MS, autoLiveIsNew } from '../../src/renderer/src/store'
@@ -46,7 +46,7 @@ describe('autoLiveIsNew', () => {
   })
 
   /*
-   * The sequence off the recording, with the wrong answer among the right
+   * The sequence off the recording, with the late answer among the current
    * ones: each verse goes up once, and the repeat does not come back.
    */
   it('leaves each of a sermon’s verses one turn on the screens', () => {

@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react'
 import type { AiNote, Detection, SearchResult, Verse } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, makeId, textSlide } from '@shared/defaults'
 import { Button, cx, useToast, type MenuItemSpec } from '@/components/ui'
+import { noteSlide } from '@/lib/heldNotes'
 import { useStore } from '@/store'
 import s from './bible.module.css'
 
@@ -61,6 +62,8 @@ export interface VerseActions {
   goLiveVerses: (verses: Verse[], ref: string, source: GoLiveSource) => Promise<void>
   goLiveNote: (note: AiNote) => Promise<void>
   addSlide: (text: string, ref?: string) => Promise<void>
+  /** File an AI note as a slide, carrying the app's screen judgement with it. */
+  addNoteSlide: (note: AiNote) => Promise<void>
   copyText: (text: string) => Promise<void>
   openInBibleTab: (ref: string) => Promise<void>
   compare: (ref: string) => void
@@ -161,6 +164,19 @@ ${ref} (${st.translation})` : text
     st.setOverlay({ addSlideTo: { slides: [slide], label: ref ?? 'Scripture', kind: 'scripture' } })
   }, [])
 
+  /*
+   * A note is filed the same way, through the same dialog — the difference is
+   * `noteSlide`, which titles the slide when the app judged the note unfit for
+   * a screen. Not blocked: the operator is reading the note when they click,
+   * and a mangled one is worth keeping and fixing in the slide editor. The
+   * title is what stops it looking like any other slide a fortnight later.
+   */
+  const addNoteSlide = useCallback(async (note: AiNote) => {
+    useStore
+      .getState()
+      .setOverlay({ addSlideTo: { slides: [noteSlide(note)], label: 'Note', kind: 'scripture' } })
+  }, [])
+
   const copyText = useCallback(
     async (text: string) => {
       try {
@@ -225,7 +241,18 @@ ${ref} (${st.translation})` : text
 
   const isStarred = useCallback((ref: string) => starredRefs.split('\u0000').includes(ref), [starredRefs])
 
-  return { goLiveVerses, goLiveNote, addSlide, copyText, openInBibleTab, compare, addToHistory, toggleStar, isStarred }
+  return {
+    goLiveVerses,
+    goLiveNote,
+    addSlide,
+    addNoteSlide,
+    copyText,
+    openInBibleTab,
+    compare,
+    addToHistory,
+    toggleStar,
+    isStarred
+  }
 }
 
 /* -------------------------------------------------------------- menus */

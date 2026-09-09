@@ -354,6 +354,12 @@
   color: var(--fg-subtle);
 }
 
+/* Beside the note kind, in amber: a limit on the note, not a second label. */
+.noteHeld {
+  composes: noteType;
+  color: var(--warning);
+}
+
 .starBtn {
   border: 0;
   background: transparent;

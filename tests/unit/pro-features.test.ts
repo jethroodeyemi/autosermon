@@ -7,7 +7,7 @@
  * render size, checked where the export happens.
  */
 import { describe, expect, it } from 'vitest'
-import type { AiNote, Detection, TranscriptSession, Verse } from '../../src/shared/types'
+import type { AiNote, Detection, Slide, TranscriptSession, Verse } from '../../src/shared/types'
 import { toSummary } from '../../src/main/services/transcription/sessions'
 import { recapSlides } from '../../src/main/services/ai/recap'
 
@@ -107,6 +107,11 @@ describe('service summary export', () => {
 describe('sermon recap slides', () => {
   const plain = { polish: async (): Promise<string[] | null> => null }
 
+  const pointText = (slides: Slide[]): string =>
+    slides
+      .flatMap((s) => s.layers.filter((l) => l.kind === 'text').map((l) => (l.kind === 'text' ? l.text : '')))
+      .join('\n')
+
   it('builds a deck from the points and the verses the service produced', async () => {
     const slides = await recapSlides(session(), plain)
     const text = slides
@@ -140,6 +145,37 @@ describe('sermon recap slides', () => {
       .join('\n')
     // A church offline on a Sunday still gets the deck.
     expect(text).toContain('God wastes nothing')
+  })
+
+  /*
+   * The deck goes on the wall like every other slide, and nothing between the
+   * note and the screen cleans one up: the polish prompt is told to keep the
+   * preacher's vocabulary, and a church with no model configured gets the
+   * original text. The projection already carried this line once.
+   */
+  it('leaves out a note the app judged unfit for a screen', async () => {
+    const mangled = session({
+      notes: [
+        { ...note('point', 'His shot. Who not thank this barrier?'), screenable: false },
+        note('point', 'God wastes nothing')
+      ]
+    })
+    const text = pointText(await recapSlides(mangled, plain))
+    expect(text).not.toContain('Who not thank this barrier')
+    expect(text).toContain('God wastes nothing')
+  })
+
+  it('does not let one eat a slot a real point could have had', async () => {
+    // Six points earn a slide and they are taken in order.
+    const seven = session({
+      notes: [
+        { ...note('point', 'Lord in heaven has said,'), screenable: false },
+        ...['one', 'two', 'three', 'four', 'five', 'six'].map((n) => note('point', `Point ${n}`))
+      ]
+    })
+    const text = pointText(await recapSlides(seven, plain))
+    expect(text).toContain('Point six')
+    expect(text).not.toContain('Lord in heaven has said')
   })
 
   it('answers with nothing when there is nothing to recap', async () => {

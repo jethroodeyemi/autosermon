@@ -23,7 +23,19 @@ const clean = (value: string): string => value.replace(/\s+/g, ' ').trim()
 
 /** One line per point, trimmed to something that fits on a screen. */
 const pointLines = (notes: AiNote[]): string[] => {
-  const wanted = notes.filter((n) => n.type === 'point' || n.type === 'summary')
+  /*
+   * A note the notes engine judged unscreenable never becomes a recap point.
+   * This deck goes on the wall like any other, and nothing downstream cleans
+   * one up: the polish prompt is told to keep the speaker's vocabulary, and
+   * with no model configured the original text is what lands on the slide. So
+   * "His shot. Who not thank this barrier? Who made the It's possible." would
+   * be projected a second time, at the end of the service this time.
+   *
+   * Dropped here rather than after the six are picked, because the cap takes
+   * them in order — a mangled note left in the list eats a slot a real point
+   * of the sermon could have had.
+   */
+  const wanted = notes.filter((n) => n.screenable !== false && (n.type === 'point' || n.type === 'summary'))
   const seen = new Set<string>()
   const out: string[] = []
   for (const note of wanted) {

@@ -20,7 +20,7 @@
  *
  * A name the parser already knows is never touched.
  */
-import { BOOKS, findBook } from '../bible/books'
+import { BOOKS, findBook, verseCount } from '../bible/books'
 
 /**
  * What survives a bad microphone: the consonants, in order, with the ones that
@@ -173,6 +173,15 @@ const nearestBook = (phrase: string, limit = 0.2, cued = false): string | null =
    * One edit and one candidate. Where two books are equally close the heard
    * word has not named either of them, and guessing between them is how a
    * congregation ends up reading a passage nobody mentioned.
+   *
+   * The ordinal the speaker gave does not break the tie either, tempting as
+   * it is: "2nd Thibauti chapter 3 verse 16" is one edit from Timothy and one
+   * from Obadiah, and only Timothy is ever a second, so 2 Timothy 3:16 looks
+   * free. It is not. Of the 12,526 words in the KJV, 283 are one edit from
+   * two books that an ordinal would separate, and they are words a preacher
+   * says every week — "thing", "and", "only", "times", "mother", "family".
+   * "The second thing, chapter 2 verse 4" raised 2 Timothy 2:4 and "chapter 2
+   * and 3 verse 4" raised 2 Timothy 3:4, both from nothing but the tie.
    */
   return cued && bestEdits === 1 && equallyNear.size === 1 ? bestName : null
 }
@@ -184,7 +193,39 @@ const nearestBook = (phrase: string, limit = 0.2, cued = false): string | null =
 const ORDINAL = '(?:[123]|1st|2nd|3rd|first|second|third|i{1,3})'
 
 /** Words that announce a citation, and are never the book being announced. */
-const CUE_WORD = /^(?:chapters?|verses?|vv?|vs)$/i
+const CUE_WORD = /^(?:chapters?|verses?|versus|vv?|vs)$/i
+
+/**
+ * Psalms, as the recogniser writes it.
+ *
+ * The word is destroyed and the numbers survive, every time. Across two
+ * recorded services "Psalm 119 verse 105" arrived as "some 119 verse 105",
+ * "Psalm 24 verse 3 to 4" as "Sam 24 verse 3 to 4" and "Psalms 115" as "the
+ * Sami"; one of the eighteen psalms read reached the screens. Nothing
+ * phonetic recovers it, because "some" and "Sam" both reduce to `sn` — two
+ * consonants, which is shorter than `nearestBook` will look at and, at that
+ * length, as near Samuel as it is Zephaniah. The most-quoted book in a
+ * service is worth an explicit table.
+ */
+const PSALM_HEARD = new Set(['some', 'sam', 'sami'])
+
+/**
+ * Whether the numbers around the word spell out a psalm, chapter and verse.
+ *
+ * "Some" is ordinary English, so the table above fires only on a citation
+ * given in full: a chapter number the word stands in front of, a verse number
+ * straight after it, and that verse existing in that psalm. "Some of us have
+ * seen this" and "there were some 20 verses in it" name no verse and are left
+ * alone.
+ */
+const citesPsalm = (tail: string, after: string): boolean => {
+  const psalms = findBook('Psalms')
+  const chapter = Number(/(\d{1,3})/.exec(tail)?.[1] ?? 0)
+  if (!psalms || chapter < 1 || chapter > psalms.chapters) return false
+  const said = /^\s*(?::\s*(\d{1,3})|[.,]?\s*(?:verses?|versus|vv?|vs)\b\.?\s*(\d{1,3}))/i.exec(after)
+  const verse = Number(said?.[1] ?? said?.[2] ?? 0)
+  return verse >= 1 && verse <= verseCount(psalms.index, chapter)
+}
 
 /*
  * One or two words immediately before something shaped like a chapter number.
@@ -226,6 +267,14 @@ export const repairHeardBooks = (text: string): string =>
      * is that somebody reading a reference out says so — an ordinal, the word
      * "chapter", or a verse straight after. A word in the middle of a sentence
      * that merely precedes a number announces nothing.
+     *
+     * "Versus" is not on that list, even though `canonicaliseRefs` now reads
+     * it as "verses". It does not need to be: the detector calls this on the
+     * normalised line too, where "zacchaeus 4 versus 7" is already
+     * "zacchaeus 4:7" and the colon licenses the repair — Zechariah 4:7 comes
+     * out either way. Accepting it here only adds the raw line, and the raw
+     * line is where a score lives: it rewrote "the match ended 3 versus 1 to
+     * them" to Timothy and "Nigeria beat them 3 versus 2 in Lagos" to Peter.
      */
     const after = whole_text.slice(offset + whole.length)
     const announced =
@@ -286,7 +335,13 @@ export const repairHeardBooks = (text: string): string =>
      * only as a fallback.
      */
     const pair = at > 0 ? `${parts[at - 1]} ${lastWord}` : ''
-    const oneWord = nearestBook(lastWord, 0.2, cued)
+    /*
+     * A psalm is never numbered, so an ordinal in front of the word means it
+     * is not one: "1 Sam 24 verse 3" is the alias the parser already reads as
+     * 1 Samuel, and rewriting that takes the reading off the man.
+     */
+    const psalm = !ordinal && PSALM_HEARD.has(lastWord.toLowerCase()) && citesPsalm(tail, after)
+    const oneWord = psalm ? 'Psalms' : nearestBook(lastWord, 0.2, cued)
     const bothWords = oneWord || !pair ? null : nearestBook(pair, 0.2, cued)
     const chosen = oneWord ?? bothWords
     if (!chosen) return whole

@@ -164,7 +164,24 @@ const BOOK_WORDS = new Set([
   'rev'
 ])
 
-const CUE_WORDS = new Set(['chapter', 'chapters', 'verse', 'verses'])
+/**
+ * The words that announce a chapter or a verse.
+ *
+ * "versus" is one of them. It is what the recogniser writes when a preacher
+ * says "verses" — "Let's look at, I saw 49 versus 11" for Isaiah 49:11 — and
+ * the spelling appeared nowhere in the app, so every reference given that way
+ * was read as a chapter on its own.
+ *
+ * It is not free, because "3 versus 1" then becomes "3:1" and a colon is
+ * enough to licence a book repair. Of the 1,545 commonest words in the KJV,
+ * 213 turn into a book in a bare "<word> 3 versus 1" line — "even", "about",
+ * "work", "number". The scores a sermon actually contains came through clean
+ * ("the score was 3 versus 1", "Chelsea beat Arsenal 3 versus 1", "we lost 4
+ * versus 2"), because what stands against the number there is a verb or a
+ * name. If that stops being true, gate the bare-number form on a book word
+ * the way the "John three sixteen" rule below is gated.
+ */
+const CUE_WORDS = new Set(['chapter', 'chapters', 'verse', 'verses', 'versus'])
 
 /** Number words a spoken reference can be built from, for citation stripping. */
 const SPOKEN_NUMBER_WORDS: readonly string[] = [
@@ -309,16 +326,16 @@ export const normaliseNumberWords = (text: string): string => {
 export const canonicaliseRefs = (text: string): string =>
   text
     .replace(
-      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      /\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
       '$1:$2-$3'
     )
-    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)/gi, '$1:$2')
+    .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     .replace(/\bchapters?\s+(\d+)/gi, '$1')
     .replace(
-      /(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      /(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
       '$1:$2-$3'
     )
-    .replace(/(\d+)\s*,?\s*(?:and\s+|from\s+)?verses?\s+(\d+)/gi, '$1:$2')
+    .replace(/(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     // "John three sixteen" once the numbers are digits.
     .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
       BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
@@ -334,17 +351,20 @@ export const canonicaliseRefs = (text: string): string =>
  * chapter was found and the verse thrown away — the operator got Zechariah 4:1
  * for a sentence that named 4:6.
  *
+ * "From verse six" is the same sentence and was not joined, because only "and"
+ * was allowed to stand in front of the verse. "The passage we are looking at
+ * today. Deuteronomy chapter 6. from verse six to nine" put the whole of
+ * Deuteronomy 6 on the screens — twenty-five verses where four were read.
+ *
  * Only ever joins a number to a number: the words between them must be a
  * "verse" and nothing else, so a chapter followed by a real sentence that
  * happens to start with a number is untouched.
  */
 const joinSpokenVerse = (text: string): string =>
-  text.replace(/(\d{1,3})\s*[.,;:]\s*(?:and\s+)?vv?ss?\.?|(\d{1,3})\s*[.,;:]\s*(?:and\s+)?verses?\b\.?\s*(\d{1,3})/gi, (
-    whole,
-    _a,
-    chapter,
-    verse
-  ) => (chapter && verse ? `${chapter}:${verse}` : whole))
+  text.replace(
+    /(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
+    (whole, _a, chapter, verse) => (chapter && verse ? `${chapter}:${verse}` : whole)
+  )
 
 /**
  * "Luke 181" is Luke 18:1.
@@ -979,6 +999,71 @@ export const createDetector = (
     return [build('direct', formatRef(ref), verses, 100, text)]
   }
 
+  /**
+   * The verse a line names after it has already named the book and chapter.
+   *
+   * "John chapter 6, I'm reading it. I'm reading from verse 53. And Jesus said
+   * unto them" is one line of transcript and one reference, and neither half
+   * of the detector could read it: the parser wants the chapter and the verse
+   * next to each other, and `carriedVerse` refuses any line that names a book
+   * of its own — which this one does, three words before the verse. So John 6
+   * went up at its first verse while the preacher read 53.
+   *
+   * Narrow on purpose. Only when the line yielded exactly one reference and
+   * that reference is a bare chapter: a line that already found a verse has
+   * been understood, and a line naming two books gives no way to say which of
+   * them the loose verse belongs to. The chapter has to contain the verse,
+   * which is the same canon check `carriedVerse` makes.
+   */
+  const verseLaterInLine = (text: string, found: Detection[]): Detection[] => {
+    const bible = ctx.services.bible
+    if (!bible || found.length !== 1) return found
+    const [chapterOnly] = found
+    if (!isChapterOpener(chapterOnly)) return found
+    // The book off the reference itself, not off the verse behind it: what is
+    // wanted is what the line named, and that is what the label holds.
+    const named = /^(.+)\s+(\d{1,3}):/.exec(chapterOnly.ref)
+    const book = named ? findBook(named[1]) : undefined
+    if (!named || !book) return found
+
+    /*
+     * After the chapter, not anywhere in the line.
+     *
+     * Searching the whole line read the verse the speaker had just finished
+     * with. "We finished at verse 12 last week, open your Bibles to John
+     * chapter 6" put John 6:12 on the screens — verse 12 of the chapter
+     * before, stapled to the chapter he was opening.
+     */
+    const normalised = normaliseNumberWords(text)
+    const chapterAt = new RegExp(`\\b${named[2]}\\b`).exec(normalised)
+    if (!chapterAt) return found
+    const match = /\b(?:verses?|versus)\s+(\d{1,3})(?:\s*(?:[-–]|\s+(?:to|through|and)\s+)\s*(\d{1,3}))?/i.exec(
+      normalised.slice(chapterAt.index + chapterAt[0].length)
+    )
+    if (!match) return found
+    const verse = Number(match[1])
+    const endVerse = match[2] ? Number(match[2]) : undefined
+    if (!Number.isFinite(verse) || verse < 1) return found
+
+    const ref: VerseRef = {
+      book: book.name,
+      bookIndex: book.index,
+      chapter: Number(named[2]),
+      verse,
+      ...(endVerse && endVerse > verse ? { endVerse } : {})
+    }
+    const label = formatRef(ref)
+    if (label === chapterOnly.ref) return found
+    let verses: Verse[] = []
+    try {
+      verses = bible.verses(translation(), ref)
+    } catch {
+      return found
+    }
+    if (!verses.length) return found
+    return [build('direct', label, verses, 100, text)]
+  }
+
   const tier1 = (text: string): Detection[] => {
     const bible = ctx.services.bible
     if (!bible) return []
@@ -1058,6 +1143,9 @@ export const createDetector = (
     }
     return out
   }
+
+  /** Tier 1 over one line, including a verse it names away from its chapter. */
+  const readLine = (text: string): Detection[] => verseLaterInLine(text, preferVerses(tier1(text)))
 
   /**
    * Anything that reads as a scripture reference.
@@ -1304,7 +1392,7 @@ export const createDetector = (
         if (!completed) emit(held.detections)
       }
 
-      const parsed = preferVerses(tier1(line))
+      const parsed = readLine(line)
       /*
        * Nothing named here, but a verse number given on its own belongs to
        * whatever chapter was last named out loud.
@@ -1403,7 +1491,7 @@ export const createDetector = (
     async detectNow(text: string): Promise<Detection[]> {
       const line = text.trim()
       if (!line) return []
-      const direct = preferVerses(tier1(line))
+      const direct = readLine(line)
       const taken = new Set(direct.map((d) => dedupeKey(d.ref)))
       const paraphrase = await tier2([line], line)
       return [...direct, ...paraphrase.filter((d) => !taken.has(dedupeKey(d.ref)))]

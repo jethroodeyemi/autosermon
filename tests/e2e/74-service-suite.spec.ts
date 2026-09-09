@@ -26,11 +26,20 @@ import { join } from 'node:path'
 import { goTo, hasSecret, invoke, launch, storeState, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
+import { parseReferences } from '../../src/main/services/bible/parser'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
 import { printedSchedule, sheetFor } from './sheets'
 import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
-import type { DirectorState, Playlist, ProgramState, Schedule, ServiceItem, Session } from '../../src/shared/types'
+import type {
+  DirectorState,
+  Playlist,
+  ProgramState,
+  Schedule,
+  SegmentKind,
+  ServiceItem,
+  Session
+} from '../../src/shared/types'
 
 const SERVICE = process.env.SERVICE ?? 's01'
 /*
@@ -514,7 +523,7 @@ test('the app runs this whole service', async () => {
     lagMs?: number
     settled?: boolean
   }> = []
-  const segmentsSeen: Array<{ at: number; kind: string; name: string | null }> = []
+  const segmentsSeen: Array<{ at: number; kind: SegmentKind; name: string | null }> = []
   let lastShown = ''
   let lastSegment = ''
   let played = FROM
@@ -749,8 +758,103 @@ test('the app runs this whole service', async () => {
     return near.length > 0 && !near.some((song) => looksLike(s.what, song.title))
   })
 
-  const foundVerses = truth.scriptures.filter((ref) =>
-    verses.some((v) => v.at >= ref.at - 120 && v.at <= ref.at + 180 && sameRef(v.what, ref.reference))
+  /*
+   * The passages this run was actually asked about.
+   *
+   * Two things were being counted here that the morning never asked, and both
+   * of them made the score worse than the run.
+   *
+   * The ground truth is written five minutes at a time and names a passage
+   * again for every chunk that mentions it: s13's fifty-one entries are
+   * thirty-six passages, six of which are Zechariah 4:7 at the same second,
+   * 2564s. Six copies of a reference are still one reference the app either
+   * put up or did not, and s12's eighty-five come down to sixty-three the same
+   * way.
+   *
+   * And a replay that starts at FROM never hears what came before it. s13
+   * starts at 1229s and thirteen of its passages are read before that — a
+   * quarter of the question — and all ten rows of the missed list it printed
+   * were from them, so the list an operator reads said nothing at all about
+   * the run it was attached to.
+   */
+  const heardUntil = SECONDS ? FROM + SECONDS : Infinity
+  const counted = new Set<string>()
+  const spokenRefs = truth.scriptures
+    .filter((ref) => ref.at >= FROM && ref.at <= heardUntil)
+    .filter((ref) => {
+      const key = `${ref.at}|${ref.reference}`
+      if (counted.has(key)) return false
+      counted.add(key)
+      return true
+    })
+
+  /*
+   * The parts of the morning where the sheet had told the app to put nothing
+   * up by itself.
+   *
+   * Every singing item here is given `autoLive: []` above — the church's
+   * answer and the app's, because the screen through a praise session belongs
+   * to the words being sung. A passage read out inside one of those windows
+   * could not have reached the congregation however well it was heard, so
+   * counting it as a miss marks the detector down for obeying the running
+   * order. Six of s12's passages are in those windows and three of s13's, and
+   * one of them — John 15:8 at 497s — the detector parses cleanly.
+   *
+   * The windows are the segments the run actually entered, not the printed
+   * times, because on a slice the two are nowhere near each other: s13's sheet
+   * prints Praise & Worship from 0s to 1200s, before the replay even begins,
+   * while the director was in it from 1229s to 2549s. Scored off the paper,
+   * all three of s13's silenced passages go back to being misses.
+   */
+  const silentWindows = segmentsSeen
+    .map((seg, i) => ({ from: seg.at, to: segmentsSeen[i + 1]?.at ?? Infinity, sings: segmentSings(seg.kind) }))
+    .filter((w) => w.sings)
+
+  /*
+   * Near enough to be an answer to this passage: the app has three minutes
+   * after it was read to get it up, and the truth's own second can be two
+   * minutes late, since it is written a chunk at a time.
+   */
+  const inTime = (shownAt: number, readAt: number): boolean => shownAt >= readAt - 120 && shownAt <= readAt + 180
+
+  const foundVerses = spokenRefs.filter((ref) =>
+    verses.some((v) => inTime(v.at, ref.at) && sameRef(v.what, ref.reference))
+  )
+  /*
+   * Found before silenced, so a passage that got there late still counts.
+   *
+   * 2 Corinthians 10:3-5 is read at 1132s, inside s12's praise window, and
+   * went up at 1260s once the prayer session had started and the screen was
+   * the app's again. It reached the congregation, which is the only thing
+   * being asked.
+   */
+  const silencedVerses = spokenRefs.filter(
+    (ref) => !foundVerses.includes(ref) && silentWindows.some((w) => ref.at >= w.from && ref.at < w.to)
+  )
+  const missedVerses = spokenRefs.filter((ref) => !foundVerses.includes(ref) && !silencedVerses.includes(ref))
+  /*
+   * A passage on the screens that nobody was reading — what `wrongSlides` is
+   * for songs, and what nothing was for scripture.
+   *
+   * s13 put "1 Samuel 24:3-4" up and then "1 Samuel 24:4" while the preacher
+   * read Psalm 24:3-4: two wrong passages in front of a congregation, and all
+   * the report said was that Psalm 24 had been missed.
+   *
+   * Judged in the found-check's own window, read from the verse's side — the
+   * truth has to name that passage somewhere between three minutes before the
+   * verse went up and two minutes after — and against the whole ground truth
+   * rather than the passages inside the run, so a verse is only called wrong
+   * when nothing said all morning would explain it.
+   *
+   * That still charges a verse that arrives very late even when it names the
+   * right passage, and it should: s13 put Matthew 14:29-30 up 278 seconds
+   * after it was read, while the preacher was reading Isaiah 59. Four of
+   * s13's twelve are late like that, seven name a passage nobody read at any
+   * point, and John 11:40 went up thirteen minutes after its moment had
+   * passed.
+   */
+  const wrongVerses = verses.filter(
+    (v) => !truth.scriptures.some((ref) => inTime(v.at, ref.at) && sameRef(v.what, ref.reference))
   )
 
   const report = {
@@ -776,8 +880,32 @@ test('the app runs this whole service', async () => {
      * ended by one — against about eighty for the same audio locally.
      */
     paragraphs: heard.length,
-    scripturesSpoken: truth.scriptures.length,
+    /*
+     * CHANGED MEANING: the passages read aloud in the audio this run was
+     * played, counted once each.
+     *
+     * It used to be every row of the ground truth — which repeats a passage
+     * for every chunk that mentions it, and covers the whole recording however
+     * little of it was played. That is 85 for s12 where 63 were read, and 51
+     * for s13 where 23 were inside the run at all.
+     *
+     * Only tests/asr/report.mjs reads this key, as the denominator of the
+     * table's scripture column: that column printed 28/85 for s12 and 11/51
+     * for s13 where the run had done 26 of 63 and 8 of 23. Ten other files
+     * read these runs — rescore, service-report, segments, notes-phrasing and
+     * song-truth in tests/asr, the follower replay, and the song recall, verse
+     * recall, entry-rule and entry-tuning tests — and every one of them works
+     * off `shown`, `segments`, `heard`, `from` or the sheet rows.
+     * `scripturesSpoken` and `scripturesFound` appear nowhere but report.mjs.
+     */
+    scripturesSpoken: spokenRefs.length,
+    /* Of those, the ones the running order allowed the app to answer at all. */
+    scripturesAsked: spokenRefs.length - silencedVerses.length,
     scripturesFound: foundVerses.length,
+    /* Read during a singing item, where the sheet puts nothing up by itself. */
+    scripturesSilenced: silencedVerses.length,
+    /* On the screens with nothing near it in the truth that it could answer. */
+    scripturesWrong: wrongVerses.length,
     versesLive: verses.length,
     notesLive: notes.length,
     notesAsked: asked,
@@ -812,10 +940,9 @@ test('the app runs this whole service', async () => {
     /* Seconds of service by which the replay fell behind its own sheet. */
     driftSeconds,
     missedSongs: singable.filter((s) => !foundSongs.includes(s)).map((s) => `${s.at}s ${s.title}`).slice(0, 10),
-    missedScriptures: truth.scriptures
-      .filter((s) => !foundVerses.includes(s))
-      .map((s) => `${s.at}s ${s.reference}`)
-      .slice(0, 10),
+    missedScriptures: missedVerses.map((s) => `${s.at}s ${s.reference}`).slice(0, 10),
+    silencedScriptures: silencedVerses.map((s) => `${s.at}s ${s.reference}`).slice(0, 10),
+    wrongScriptures: wrongVerses.map((v) => `${v.at}s ${v.what}`).slice(0, 10),
     wrongSlides: wrongSlides.map((s) => `${s.at}s ${s.what}`).slice(0, 10)
   }
   mkdirSync('.cache/runs', { recursive: true })
@@ -853,8 +980,42 @@ test('the app runs this whole service', async () => {
   expect(shown.length, 'nothing ever reached the screens').toBeGreaterThan(0)
 })
 
-/** Whether two references name the same place, allowing for a range. */
+/**
+ * Whether two references name the same passage, through the app's own parser
+ * so the report cannot disagree with the app about what a reference is.
+ *
+ * Comparing the strings scored four of s12's passages as missed while they
+ * were on the screens: "Psalms 37:31" never matched "Psalm 37:31", because the
+ * app spells the book the way its canon does and Gemini spells it the way the
+ * preacher said it. It could not see that the "2 Corinthians 10:5" it settled
+ * on answers the "2 Corinthians 10:3-5" that was read, either — so overlapping
+ * is the test rather than equality. The app shows the verse it landed on; the
+ * truth writes down the range that was read out.
+ */
 function sameRef(a: string, b: string): boolean {
+  const x = passageOf(a)
+  const y = passageOf(b)
+  // Whatever the parser will not take is compared as words, which is all this
+  // ever did.
+  if (!x || !y) return sameWords(a, b)
+  return x.book === y.book && x.from <= y.to && y.from <= x.to
+}
+
+/**
+ * A reference as a book and a span, for overlap tests. Chapter and verse are
+ * folded into one number a thousand apart, which Psalm 119's 176 verses fit
+ * inside with room to spare.
+ */
+function passageOf(text: string): { book: number; from: number; to: number } | null {
+  const [ref] = parseReferences(text)
+  if (!ref) return null
+  const from = ref.chapter * 1000 + ref.verse
+  const to = (ref.endChapter ?? ref.chapter) * 1000 + (ref.endVerse ?? ref.verse)
+  return { book: ref.bookIndex, from, to: Math.max(from, to) }
+}
+
+/** The old string comparison, kept for anything the parser does not recognise. */
+function sameWords(a: string, b: string): boolean {
   const norm = (s: string): string =>
     s.toLowerCase().replace(/\s+/g, ' ').replace(/(\d+):(\d+)\s*-\s*\d+/, '$1:$2').trim()
   return norm(a) === norm(b) || norm(a).startsWith(norm(b)) || norm(b).startsWith(norm(a))

@@ -282,6 +282,12 @@
   letter-spacing: 0.04em;
 }
 
+/* The note-kind chip in amber: a limit on the note, not a second label for it. */
+.detHeld {
+  composes: noteType;
+  color: var(--warning);
+}
+
 .emptyCopy {
   margin: 0;
   max-width: 220px;

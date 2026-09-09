@@ -15,6 +15,7 @@ import {
   useToast,
   type MenuItemSpec
 } from '@/components/ui'
+import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { useStore, type DetFilter } from '@/store'
 import { OfflineFallback } from './OfflineFallback'
 import { preview, useVerseActions } from './VerseCard'
@@ -233,7 +234,7 @@ export const DetectedPanel: React.FC = () => {
 
   const noteMenu = (n: AiNote): MenuItemSpec[] => [
     { label: 'Go live', right: '⇧↵', onSelect: () => void actions.goLiveNote(n) },
-    { label: 'Add as slide', onSelect: () => void actions.addSlide(n.text) },
+    { label: 'Add as slide', onSelect: () => void actions.addNoteSlide(n) },
     { label: 'Copy text', onSelect: () => void actions.copyText(n.text) },
     { label: 'Star', checked: n.starred, onSelect: () => starNote(n.id) },
     { sep: true },
@@ -449,7 +450,7 @@ export const DetectedPanel: React.FC = () => {
                 live={liveNoteId === row.note.id}
                 onSelect={() => setSelected(row.id)}
                 onGoLive={() => void actions.goLiveNote(row.note)}
-                onAddSlide={() => void actions.addSlide(row.note.text)}
+                onAddSlide={() => void actions.addNoteSlide(row.note)}
                 onStar={() => starNote(row.note.id)}
                 onMenu={(e) => openAt(e, noteMenu(row.note))}
               />
@@ -633,6 +634,16 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
     <span className={s.detRule} style={{ background: 'var(--info)' }} aria-hidden />
     <div className={s.detHead}>
       <span className={s.noteType}>{noteTypeLabel[note.type]}</span>
+      {/*
+        Clicking a row sends it, and nothing in the feed separated a note the
+        app puts up by itself from one it has already refused to. The wording
+        is there to be read; this only has to name the state.
+      */}
+      {heldBack(note) && (
+        <span className={s.detHeld} title="Reads as raw transcript, so it does not go up on its own">
+          {HELD_BACK}
+        </span>
+      )}
       <span style={{ flex: 1 }} />
       <span className={s.detTime}>{new Date(note.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       <button

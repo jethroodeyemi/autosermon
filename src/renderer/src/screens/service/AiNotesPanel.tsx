@@ -9,6 +9,7 @@
 import React, { useCallback, useState } from 'react'
 import type { AiNote, Id } from '@shared/types'
 import { useStore } from '@/store'
+import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { Button, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
 
@@ -142,6 +143,16 @@ export const AiNotesPanel: React.FC = () => {
                   <p className={s.noteText}>{note.text}</p>
                   <div className={s.noteFoot}>
                     <span className={s.noteType}>{NOTE_LABEL[note.type]}</span>
+                    {/*
+                      Send to output is one click, and every note here offered
+                      it identically — including the ones the app has already
+                      refused to send itself.
+                    */}
+                    {heldBack(note) && (
+                      <span className={s.noteHeld} title="Reads as raw transcript, so it does not go up on its own">
+                        {HELD_BACK}
+                      </span>
+                    )}
                     <button
                       type="button"
                       className={cx(s.starBtn, isStarred && s.starOn)}

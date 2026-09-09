@@ -1,0 +1,145 @@
+/**
+ * The verse a line gave and the detector threw away.
+ *
+ * Every reference in two recorded services — a Bible study and a Sunday
+ * service — was classified against what the recogniser actually heard, and
+ * these are the lines where the book and the chapter were understood and the
+ * verse was not. None of them failed quietly: the chapter still parsed, so the
+ * congregation got the top of it instead of the passage that was read.
+ *
+ * Driven through the detector rather than the rewrites, because what went
+ * wrong is which rewrite reaches the parse and in what order.
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { beforeAll, describe, expect, it } from 'vitest'
+import type { BibleDocument, Verse, VerseRef } from '../../src/shared/types'
+import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
+import { parseReferences } from '../../src/main/services/bible/parser'
+import { createDetector, normaliseForDetection } from '../../src/main/services/transcription/detect'
+
+let text: Map<string, string>
+
+beforeAll(() => {
+  const kjv = JSON.parse(
+    readFileSync(resolve(__dirname, '../../resources/bibles/KJV.json'), 'utf8')
+  ) as BibleDocument
+  text = new Map(kjv.verses.map((v) => [`${v.b}|${v.c}|${v.v}`, v.t]))
+})
+
+/** The KJV, read the way the real BibleStore reads it. */
+const versesFor = (translation: string, ref: VerseRef): Verse[] => {
+  const book = bookByIndex(ref.bookIndex ?? 0) ?? findBook(ref.book)
+  if (!book || ref.chapter < 1 || ref.chapter > book.chapters) return []
+  const first = Math.max(1, ref.verse ?? 1)
+  const last = Math.min(ref.endVerse ?? first, verseCount(book.index, ref.chapter))
+  const out: Verse[] = []
+  for (let verse = first; verse <= last; verse += 1) {
+    const found = text.get(`${book.index}|${ref.chapter}|${verse}`)
+    if (found === undefined) continue
+    out.push({
+      ref: `${book.name} ${ref.chapter}:${verse}`,
+      bookIndex: book.index,
+      book: book.name,
+      chapter: ref.chapter,
+      verse,
+      text: found,
+      translation
+    })
+  }
+  return out
+}
+
+const detected = (...lines: string[]): string[] => {
+  const found: string[] = []
+  const detector = createDetector(
+    {
+      settings: () => ({
+        bible: {
+          defaultTranslation: 'KJV',
+          paraphrase: { enabled: false, priorChunks: 1, threshold: 70, minWords: 6, maxWords: 24 }
+        }
+      }),
+      services: { bible: { parse: parseReferences, verses: versesFor, semantic: undefined } }
+    } as never,
+    (d) => found.push(d.ref)
+  )
+  detector.reset()
+  for (const line of lines) detector.onFinalLine(line)
+  return found
+}
+
+describe('a full stop between the chapter and "from verse"', () => {
+  /*
+   * Verbatim from the Bible study. The speaker read Deuteronomy 6:6-9 and the
+   * screens showed Deuteronomy 6:1 — the whole chapter, twenty-five verses in
+   * place of four — because only "and" was allowed to stand between the
+   * chapter and its verse across a full stop.
+   */
+  const said =
+    'about today. Deuteronomy chapter 6. from verse six to nine. ' +
+    'The Bible said this commandment'
+
+  it('reads the four verses that were asked for', () => {
+    expect(detected(said)).toEqual(['Deuteronomy 6:6-9'])
+  })
+})
+
+describe('a verse named later in the same line as its book and chapter', () => {
+  /*
+   * Both verbatim from the Sunday service, and the one case neither path
+   * covered: the parser wants the chapter and the verse next to each other,
+   * and the carried-verse path refuses any line that names a book of its own.
+   * John 6 went up at its first verse while the preacher read 53.
+   */
+  it.each([
+    "John chapter 6, I'm reading it. I'm reading from verse 53.",
+    "John 6 I'm reading from verse 53. And Jesus said unto them"
+  ])('finds the verse in %s', (said) => {
+    expect(detected(said)).toEqual(['John 6:53'])
+  })
+
+  it('will not choose between two books named in one line', () => {
+    // Nothing says which of them the loose verse belongs to, so both stand as
+    // the chapters they are.
+    expect(detected('Genesis 1 and John 6, we are reading from verse 53 today')).toEqual([
+      'Genesis 1:1',
+      'John 6:1'
+    ])
+  })
+
+  it('will not place a verse the chapter does not have', () => {
+    // John 6 stops at 71.
+    expect(detected('John chapter 6, I am reading from verse 300 of it')).toEqual(['John 6:1'])
+  })
+
+  it('will not take a verse the speaker had already finished with', () => {
+    // Verse 12 belongs to the chapter he is leaving. Read off the whole line
+    // it became John 6:12, which is the passage nobody asked for.
+    expect(
+      detected('we finished at verse 12 last week, open your Bibles to John chapter 6 now')
+    ).toEqual(['John 6:1'])
+  })
+})
+
+describe('"versus", which is how the recogniser writes "verses"', () => {
+  it('reads it as the cue it is', () => {
+    expect(detected('Isaiah 49 versus 11 the Lord says')).toEqual(['Isaiah 49:11'])
+    expect(detected('Deuteronomy chapter 6 versus 6 to 9 he said')).toEqual(['Deuteronomy 6:6-9'])
+  })
+
+  it('does not make a reference on its own', () => {
+    expect(detected('it was Nigeria versus Ghana that afternoon')).toEqual([])
+  })
+
+  /*
+   * The line the spelling was found in, which is still not a detection.
+   * "I saw" is Isaiah, and "saw" reduces to the two consonants `sf`, which is
+   * shorter than the book repair will look at — so the numbers are read as a
+   * chapter and a verse and there is no book in front of them.
+   */
+  it('reads the numbers of a line whose book is beyond repair', () => {
+    expect(normaliseForDetection("Let's look at, I saw 49 versus 11")).toContain('49:11')
+    expect(detected("Let's look at, I saw 49 versus 11 he said")).toEqual([])
+  })
+})

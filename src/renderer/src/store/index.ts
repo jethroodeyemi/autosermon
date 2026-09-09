@@ -94,11 +94,12 @@ const REPEAT_DETECTION_MS = 120_000
  * going live outranks a song slide and holds for its whole clear time.
  *
  * Over a recorded service the preacher read Genesis 18:12, Matthew 13:58,
- * Isaiah 59:1 and John 10:10 in the space of a hundred seconds. The detector
- * also raised Matthew 14:29-30, which he never said, three times inside that
- * window, and each time it took the screen back from a verse that was right.
- * One wrong answer shown once is a mistake; shown three times it is the
- * loudest thing in the sermon.
+ * Isaiah 59:1 and John 10:10 in the space of a hundred seconds. Matthew
+ * 14:29-30 — which he had read four and a half minutes earlier, at 3811s —
+ * arrived in the middle of them and took the screen three times, each time
+ * from a passage he was actually on. A late verse shown once is a verse the
+ * congregation has to place; shown three times it is the loudest thing in the
+ * sermon.
  *
  * An operator may still show any of them by hand, and the detector's own
  * shorter window still decides what reaches the panel.
