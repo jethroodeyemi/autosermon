@@ -127,6 +127,8 @@ describe('reading a run sheet', () => {
   })
 })
 
+const LINE_BREAK = String.fromCharCode(10)
+
 describe('reading a choir sheet', () => {
   it('splits a numbered sheet at its numbers', () => {
     const songs = splitSongs(pdfText(read('thanksgiving-first-service.pdf')).text)
@@ -138,6 +140,56 @@ describe('reading a choir sheet', () => {
     expect(songs.some((s) => /1ST SERVICE THANKSGIVING/i.test(s.title))).toBe(false)
     // Every line of a song stays with it.
     expect(songs[0].lines.length).toBeGreaterThanOrEqual(4)
+  })
+
+  /*
+   * The shape the choir actually sends: a Worship song with no number, then
+   * the Praise songs numbered one upward, then Worship again at the bottom.
+   *
+   * That last heading arrives while the last numbered song is still being
+   * collected, and a heading was only dropped when nothing was being
+   * collected — true of the headings at the top of a sheet and false of every
+   * one after. On the list for the 6th of September the closing worship song
+   * was glued onto song six, nineteen lines in one item, with the word
+   * "Worship" sitting in the middle of it as line thirteen. An operator gets
+   * one item holding two songs and a slide with a section heading on it for a
+   * congregation to sing.
+   */
+  it('ends a song where a heading interrupts a numbered sheet', () => {
+    const sheet = [
+      'List for 1st Service 6th September, 2026',
+      '',
+      'Worship',
+      'the opening song first line',
+      'the opening song second line',
+      '',
+      'Praise',
+      '',
+      '1. the first praise song',
+      'and its second line',
+      '',
+      '2. the second praise song',
+      'and its second line',
+      '',
+      '3. the third praise song',
+      'and its second line',
+      '',
+      'Worship',
+      'the closing song first line',
+      'the closing song second line'
+    ].join(LINE_BREAK)
+
+    const songs = splitSongs(sheet)
+
+    expect(songs.map((s) => s.title)).toEqual([
+      'the opening song first line',
+      'the first praise song',
+      'the second praise song',
+      'the third praise song',
+      'the closing song first line'
+    ])
+    // No song carries a heading as one of its lyrics.
+    expect(songs.flatMap((s) => s.lines).some((l) => /^(?:worship|praise)$/i.test(l.trim()))).toBe(false)
   })
 
   it('splits an unnumbered sheet at its blank lines', () => {

@@ -127,7 +127,23 @@ export const splitSongs = (text: string): ParsedSong[] => {
         if (rest) current.push(rest)
         return
       }
-      if (isHeading(trimmed) && !current.length) return
+      /*
+       * A heading ends the song above it here too.
+       *
+       * It used to be dropped only when nothing was being collected, which is
+       * true of the headings at the top of a sheet and false of every one
+       * after that. The list the choir sent for the 6th of September runs
+       * Worship, then Praise numbered one to six, then Worship again — and
+       * that last heading arrived while song six was still collecting, so the
+       * closing worship song was glued onto the end of it and the word
+       * "Worship" itself became line thirteen of nineteen. An operator gets
+       * one item holding two songs, and a slide with a section heading on it
+       * for a congregation to sing.
+       */
+      if (isHeading(trimmed)) {
+        flush()
+        return
+      }
       if (trimmed) current.push(trimmed)
       return
     }
