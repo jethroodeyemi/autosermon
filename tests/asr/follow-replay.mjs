@@ -22,7 +22,7 @@
  *   AUTOSERMON_FOLLOW_LOG=.cache/runs/follow-s14.jsonl SERVICE=s14 ... (to capture)
  *   npx vite-node --config vitest.config.ts tests/asr/follow-replay.mjs s14
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
 import { RUNS, libraryOf, looksLike, slideTruth, sungRuns } from './song-truth.mjs'
 
@@ -59,10 +59,30 @@ const events = readFileSync(LOG, 'utf8')
   .filter(Boolean)
   .map((l) => JSON.parse(l))
 
-const runFile = [`${RUNS}/slice-${svc}.json`, `${RUNS}/suite-${svc}.json`, `${RUNS}/suite-${svc}-small.json`].find(
-  (p) => existsSync(p)
-)
-const run = runFile ? JSON.parse(readFileSync(runFile, 'utf8')) : null
+/**
+ * The run this log came out of, which is the newest one and not the first.
+ *
+ * Taking the first name that existed took a stale slice of s13 left over from
+ * the night before — `report.from` 2800 against the log's 1229 — and shifted
+ * every show event by twenty-six minutes. Scored against the songs the church
+ * actually sang, the run then read 0% right song of 792 moments; on its own
+ * clock the same run reads 61% of 1579. Nothing about the app was involved in
+ * the difference.
+ *
+ * So: the newest candidate, and it has to be at least as new as the log, since
+ * a file written before the log cannot be the run that wrote it.
+ */
+const runFile = [`${RUNS}/slice-${svc}.json`, `${RUNS}/suite-${svc}.json`, `${RUNS}/suite-${svc}-small.json`]
+  .filter((p) => existsSync(p))
+  .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
+if (!runFile || statSync(runFile).mtimeMs < statSync(LOG).mtimeMs - 60_000) {
+  console.error(
+    `no run report newer than ${LOG} — the offset from the replay clock to the recording is unknown, ` +
+      'and scoring against the wrong one is worse than not scoring'
+  )
+  process.exit(1)
+}
+const run = JSON.parse(readFileSync(runFile, 'utf8'))
 const from = typeof run?.report?.from === 'number' ? run.report.from : 0
 const truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
 const items = libraryOf(truth)
