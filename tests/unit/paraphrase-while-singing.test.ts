@@ -89,6 +89,48 @@ describe('paraphrase matching over singing', () => {
     await settle()
     expect(found.map((d) => d.ref)).toContain('Luke 1:50')
   })
+
+  /*
+   * And after it stops, for as long as the words are still in the window.
+   *
+   * Tier 2 does not match the sentence that has just arrived; it matches the
+   * last ninety seconds of them. So asking whether the room is singing NOW
+   * asks about the wrong words — a lyric heard a minute ago is still in the
+   * window the pass runs over, and on a recorded service that put "Psalms
+   * 47:6" and "Psalms 138:1" on the screens while the choir sang "how great
+   * is our God", forty and sixty seconds after the app had stopped following
+   * the song. The truth for that morning has no psalm anywhere near.
+   */
+  it('offers nothing for as long as the singing is still in the window', async () => {
+    const found: Detection[] = []
+    let singing = true
+    const ctx = contextSinging(true, alwaysMatches)
+    ;(ctx.services as { director: { state: () => { singingNow: boolean } } }).director = {
+      state: () => ({ singingNow: singing })
+    }
+    const detector = createDetector(ctx, (d) => found.push(d))
+    detector.reset()
+    detector.onFinalLine(lyric)
+    await settle()
+
+    // The choir stops, and the next thing heard is more of the same lyric.
+    singing = false
+    detector.onFinalLine(lyric)
+    await settle()
+    expect(found.map((d) => d.ref), 'a lyric still in the window was read as scripture').toHaveLength(0)
+  })
+
+  /*
+   * A service that never sang is not held back for a minute and a half.
+   */
+  it('offers one straight away when the room has not been singing at all', async () => {
+    const found: Detection[] = []
+    const detector = createDetector(contextSinging(false, alwaysMatches), (d) => found.push(d))
+    detector.reset()
+    detector.onFinalLine('there is nothing impossible for God to do this morning')
+    await settle()
+    expect(found.map((d) => d.ref)).toContain('Luke 1:50')
+  })
 })
 
 /**

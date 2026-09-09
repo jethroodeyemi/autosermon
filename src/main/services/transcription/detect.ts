@@ -818,6 +818,41 @@ const endsOnBookName = (line: string): boolean => {
 /** How long a chapter-only reference waits to see if a verse follows it. */
 const PENDING_MS = 2_500
 
+/**
+ * How long the paraphrase pass stays shut after the room was last singing.
+ *
+ * Tier 2 does not match the sentence that has just arrived. It matches a
+ * rolling window — the last three paragraphs, up to ninety seconds of them —
+ * so asking the director whether the room is singing *now* asks about the
+ * wrong words: the lyrics are still in the window long after the app has
+ * stopped believing anybody is singing.
+ *
+ * Both ways of stopping believing were caught on one recorded service. The
+ * choir sang "How Great Is Our God" from 2450s to 2611s. At 2521s the app
+ * heard "And my heart will sing how praise be to God" and its own follower had
+ * not put a slide up for two and a half minutes, so the twenty-second memory
+ * behind `singingNow` had long since lapsed. Then at about 2550s the printed
+ * times moved the service into the Prayer Session, which clears the follower's
+ * place and takes `singingNow` false outright — eleven seconds after the app
+ * had put a song slide on the screens. The pass ran over a window still full
+ * of that lyric and put "Psalms 47:6" — "Sing praises to God, sing praises" —
+ * in front of the congregation, and "Psalms 138:1" twenty seconds later.
+ * Nothing had been read: the truth for that morning has Isaiah 49:11 at 2524s
+ * and Zechariah 4:7 at 2564s, and no psalm at all.
+ *
+ * Ninety seconds because that is the window itself — `DETECT_WINDOW_MS` in the
+ * transcription service, which is what decides how long a heard paragraph is
+ * still handed to this. The guard covers the words it is guarding and not a
+ * second more, so a passage the preacher reads after the singing has stopped
+ * is still tier 2's to find.
+ *
+ * The director's own `singingNow` is left exactly as it is. The screens hold
+ * verses and notes back on it, and lengthening it there would keep the
+ * congregation from a reference the preacher genuinely read half a minute
+ * after the last chorus.
+ */
+const SUNG_WORDS_LINGER_MS = 90_000
+
 export const createDetector = (
   ctx: ServiceContext,
   onDetection: (detection: Detection) => void
@@ -865,6 +900,23 @@ export const createDetector = (
   let unresolved: Array<{ ref: VerseRef; label: string; text: string; at: number }> = []
   /** How long an unresolved reference is worth carrying. */
   const RESOLVE_WINDOW_MS = 90_000
+
+  /** When the director last said the room was singing, as a line came in. */
+  let sungAt = -Infinity
+
+  /**
+   * Whether the room is singing, as the director sees it.
+   *
+   * A church running without the service director, or with it stopped, has no
+   * answer to give and the guess stands on its own merits.
+   */
+  const roomIsSinging = (): boolean => {
+    try {
+      return ctx.services.director?.state().singingNow === true
+    } catch {
+      return false
+    }
+  }
 
   const seen = (ref: string): boolean => {
     const key = dedupeKey(ref)
@@ -1219,12 +1271,13 @@ export const createDetector = (
      * notes back while the choir sings. A passage genuinely read out during a
      * worship set still arrives: it is announced, and an announced reference
      * is tier 1's, not this one's.
+     *
+     * Asked here of the moment, because this is also the path the operator
+     * takes when he asks the app about a piece of text himself, and what he
+     * handed over is the only thing being matched. The rolling window needs
+     * the longer answer; see `SUNG_WORDS_LINGER_MS` where it is fed.
      */
-    try {
-      if (ctx.services.director?.state().singingNow) return []
-    } catch {
-      /* no director, or none running: the guess stands on its own merits */
-    }
+    if (roomIsSinging()) return []
 
     /*
      * Take the citations out before matching on wording.
@@ -1471,13 +1524,20 @@ export const createDetector = (
        */
       const announced = direct.length > 0 || provisional.length > 0
 
+      /*
+       * Read now, while the words are arriving, not when the pass gets round
+       * to them: the whole point is that the window outlives the singing.
+       */
+      if (roomIsSinging()) sungAt = Date.now()
+      const sung = Date.now() - sungAt < SUNG_WORDS_LINGER_MS
+
       const gen = ++generation
       const snapshot = [...window]
       queue = queue
         .then(async () => {
           // A newer line has already superseded this window — drop the work.
           if (gen !== generation) return
-          const found = announced ? [] : await tier2(snapshot, line)
+          const found = announced || sung ? [] : await tier2(snapshot, line)
           if (gen !== generation) return
           for (const detection of found) {
             if (seen(detection.ref)) continue
@@ -1506,6 +1566,7 @@ export const createDetector = (
       pending = null
       anchor = null
       unresolved = []
+      sungAt = -Infinity
     }
   }
 }

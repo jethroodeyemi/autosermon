@@ -779,11 +779,26 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     })
   )
 
+  /*
+   * A message with nothing in it is not a message.
+   *
+   * `str` only refuses the empty string, so a stray "text": " " from a script
+   * on the church wi-fi lit every screen on a space — and took whatever the
+   * congregation was reading down to do it, because a message asks for no
+   * rank and so is refused by nothing, not even a verse mid-reading. The
+   * program service refuses it now as well; refusing here is what turns that
+   * into a 400 the caller can read instead of a 500.
+   *
+   * Trimmed on the way through, because the two surfaces disagree about
+   * whitespace: the browser display turns each newline into a <br> and the
+   * projector collapses them, so the same padded message is laid out
+   * differently in the room and in a browser.
+   */
   api.post(
     '/output/message',
     guard(async (req, res) => {
-      const text = str(body(req).text)
-      if (text === undefined) return fail(res, 400, 'text is required')
+      const text = str(body(req).text)?.trim()
+      if (!text) return fail(res, 400, 'text is required')
       await controls.show({ type: 'message', text: text.slice(0, 2000) })
       json(res, 200, { ok: true })
     })

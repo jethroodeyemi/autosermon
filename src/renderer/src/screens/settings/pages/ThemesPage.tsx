@@ -23,6 +23,8 @@ import {
   useMenu,
   useToast
 } from '@/components/ui'
+import { SlideView } from '@/components/slide/SlideView'
+import { useAssetResolver } from '@/lib/assets'
 import { NoteRow, PageHead, Stack } from '../SettingsScreen'
 import c from '../settings.module.css'
 
@@ -56,11 +58,12 @@ export const ThemesPage: React.FC = () => {
   const deleteTheme = useStore((s) => s.deleteTheme)
   const openThemeEditor = useStore((s) => s.openThemeEditor)
   const refreshLibrary = useStore((s) => s.refreshLibrary)
-  const goLive = useStore((s) => s.goLive)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
+  const resolveAsset = useAssetResolver()
 
   const [filter, setFilter] = useState<Filter>('All')
+  const [previewing, setPreviewing] = useState<Theme | null>(null)
   const [renaming, setRenaming] = useState<Theme | null>(null)
   const [deleting, setDeleting] = useState<Theme | null>(null)
   const [networkOpen, setNetworkOpen] = useState(false)
@@ -92,15 +95,14 @@ export const ThemesPage: React.FC = () => {
     push('success', `Duplicated “${t.name}”.`)
   }
 
-  const preview = async (t: Theme): Promise<void> => {
+  /** The theme on a slide, the way an item carries it. */
+  const sampleSlide = (t: Theme): Slide => {
     const base = textSlide(t.sampleText || 'Sample text', { background: { ...t.background } })
     const layers: Layer[] = [
       ...base.layers.map((l) => (l.kind === 'text' ? { ...l, style: { ...t.textStyle } } : l)),
       ...t.layers
     ]
-    const slide: Slide = { ...base, layers }
-    await goLive({ type: 'slide', itemId: t.id, slideIndex: 0, slide })
-    push('info', `“${t.name}” is on the program output.`)
+    return { ...base, layers }
   }
 
   const exportTheme = async (t: Theme): Promise<void> => {
@@ -130,7 +132,7 @@ export const ThemesPage: React.FC = () => {
   }
 
   const themeMenu = (t: Theme): MenuItemSpec[] => [
-    { label: 'Preview', onSelect: () => void preview(t) },
+    { label: 'Preview', onSelect: () => setPreviewing(t) },
     { label: 'Edit theme', onSelect: () => openThemeEditor(t.id) },
     { label: 'Duplicate', onSelect: () => void duplicate(t) },
     { label: 'Rename', disabled: t.system, onSelect: () => setRenaming(t) },
@@ -204,8 +206,8 @@ export const ThemesPage: React.FC = () => {
                       <button
                         type="button"
                         className={c.circleBtn}
-                        title="Preview on program"
-                        onClick={() => void preview(t)}
+                        title="Preview this theme full size"
+                        onClick={() => setPreviewing(t)}
                       >
                         ◉
                       </button>
@@ -259,6 +261,34 @@ export const ThemesPage: React.FC = () => {
           ) : null}
         </Card>
       </Stack>
+
+      {/*
+        A preview stays out of the room.
+
+        This used to call goLive: clicking Preview mid-service put a card
+        reading "Sample text" on every congregation screen, over whatever was
+        there, and left the output holding a slide whose itemId was the
+        theme's — so the next arrow press did nothing and the LAN remote
+        answered "that presentation is no longer in the library". Rendered
+        here through SlideView, which is what the projector paints with, so
+        the operator still sees the real thing.
+      */}
+      <Modal
+        open={previewing !== null}
+        onClose={() => setPreviewing(null)}
+        title={previewing?.name}
+        width={880}
+        bodyPadding="0"
+        footer={
+          <Button variant="primary" onClick={() => setPreviewing(null)}>
+            Done
+          </Button>
+        }
+      >
+        {/* 878, not 880: the modal's own border takes the other two pixels, and a
+            slide one pixel wider than its body puts a scrollbar under it. */}
+        {previewing && <SlideView slide={sampleSlide(previewing)} width={878} resolveAsset={resolveAsset} />}
+      </Modal>
 
       <NetworkThemesModal open={networkOpen} onClose={() => setNetworkOpen(false)} />
 

@@ -600,6 +600,51 @@ const releaseHold = (): void => {
   holding = null
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null
+
+/**
+ * Whether a screen could actually paint this.
+ *
+ * The envelope used to be the whole test: an object with a string `type` was
+ * assigned and pushed to every window. The type says which renderer runs, and
+ * each of them then reads the payload with no doubt at all — so a card of the
+ * right shape and the wrong contents does not degrade, it takes the output
+ * out. `{ type: 'slide' }` with no slide reaches `slide.background` in
+ * SlideView and throws inside render; there is no error boundary in the
+ * projection window, so React unmounts the tree and that window paints
+ * nothing for the rest of the service, including the next slide and the next
+ * verse. `{ type: 'note' }` with no note is the same throw one component
+ * along. A type nobody knows falls through to the message branch and shows
+ * black. The browser display, which reads the same state over the LAN, only
+ * goes empty — so the two surfaces do not even fail the same way.
+ *
+ * This is reachable from the LAN API and from a sync peer as well as the
+ * renderer: a machine on the church wi-fi can post it. Refusing keeps what is
+ * already on the screens, which is always the better of the two.
+ */
+export const showable = (content: unknown): content is ProgramContent => {
+  if (!isRecord(content) || typeof content.type !== 'string') return false
+  if (content.type === 'slide') {
+    const slide = content.slide
+    // What SlideView dereferences on its first pass, before any layer.
+    return isRecord(slide) && isRecord(slide.background) && Array.isArray(slide.layers)
+  }
+  if (content.type === 'scripture') {
+    // A card with no verses is a reference on an empty screen.
+    return Array.isArray(content.verses) && content.verses.length > 0
+  }
+  if (content.type === 'note') {
+    const note = content.note
+    return isRecord(note) && typeof note.text === 'string' && note.text.trim().length > 0
+  }
+  if (content.type === 'message') {
+    // Spaces are not a message. They light a projector on nothing.
+    return typeof content.text === 'string' && content.text.trim().length > 0
+  }
+  return false
+}
+
 /**
  * Puts something on the screens, and says whether it got there.
  *
@@ -616,13 +661,12 @@ const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank
   /*
    * Refuse before touching what is on screen.
    *
-   * This is reachable from the LAN API and from a sync peer as well as the
-   * renderer. The assignment used to come first and the type read second, so a
-   * malformed payload nulled the live content and then threw — leaving main
-   * believing nothing was live while the audience still saw the old slide,
-   * until the next unrelated publish blanked it mid-service.
+   * The assignment used to come first and the type read second, so a malformed
+   * payload nulled the live content and then threw — leaving main believing
+   * nothing was live while the audience still saw the old slide, until the
+   * next unrelated publish blanked it mid-service.
    */
-  if (!content || typeof content !== 'object' || typeof content.type !== 'string') {
+  if (!showable(content)) {
     throw new Error('That is not something the audience display can show.')
   }
 
