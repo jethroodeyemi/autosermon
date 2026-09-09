@@ -331,11 +331,26 @@ export const canonicaliseRefs = (text: string): string =>
     )
     .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     .replace(/\bchapters?\s+(\d+)/gi, '$1')
+    /*
+     * And not onto a reference already built, which is how a preacher saying
+     * it twice lost it.
+     *
+     * "We can look at Psalm 24 verse 3 to 4. Verse 3 to 4." is one sentence
+     * off a recorded service, and saying it again is the most ordinary thing
+     * a preacher does. The first half became "Psalm 24:3-4" and then the
+     * second half attached itself to the "4" of that range — "Psalm
+     * 24:3-4:3 to 4" — and what the parser could still read out of it was
+     * Psalm 24:3. The repeat, which is the speaker being clearer, made the
+     * app less right.
+     *
+     * A digit that already sits behind a colon or a dash is part of a
+     * reference and is not a chapter number, so it cannot take a verse.
+     */
     .replace(
-      /(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
+      /(?<![:\-])(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi,
       '$1:$2-$3'
     )
-    .replace(/(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
+    .replace(/(?<![:\-])(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     // "John three sixteen" once the numbers are digits.
     .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
       BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
@@ -359,10 +374,23 @@ export const canonicaliseRefs = (text: string): string =>
  * Only ever joins a number to a number: the words between them must be a
  * "verse" and nothing else, so a chapter followed by a real sentence that
  * happens to start with a number is untouched.
+ *
+ * And never onto a reference already built, which is how a preacher saying it
+ * twice lost it. "We can look at Psalm 24 verse 3 to 4. Verse 3 to 4." is one
+ * sentence off a recorded service, and saying it again is the most ordinary
+ * thing a preacher does. By the time this ran the first half was already
+ * "Psalm 24:3-4", and the repeat glued itself onto the 4 of that range —
+ * "Psalm 24:3-4:3" — leaving the parser able to read only Psalm 24:3. The
+ * repeat, which is the speaker being clearer, made the app less right.
+ *
+ * The 4 it took is the far end of "verse 3 to 4", and the end of a range is
+ * never a chapter. So a digit standing behind "to", "through", "until", a dash
+ * or a colon cannot take a verse, and the second reading is left for the
+ * parser to read as the reference it already is.
  */
 const joinSpokenVerse = (text: string): string =>
   text.replace(
-    /(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
+    /(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
     (whole, _a, chapter, verse) => (chapter && verse ? `${chapter}:${verse}` : whole)
   )
 
