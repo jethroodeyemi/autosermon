@@ -216,14 +216,36 @@ test('the app runs this whole service', async () => {
         )
         return
       }
-      const words = said.replace(/\\[nrt]/g, ' ').split(/\s+/).filter(Boolean).slice(-12).join(' ')
+      /*
+       * A note written from the words, and every fourth one cut out of them.
+       *
+       * This used to return the last twelve words of the transcript verbatim,
+       * which was fine while nothing looked at how a note was made — and then
+       * the app learnt to hold back a note that lifts six of the transcript's
+       * own words in a row, because a real model quotes a mangled transcript
+       * faithfully and "His shot. Who not thank this barrier?" reached a
+       * congregation. Against a stub that only ever lifts, the app correctly
+       * refused all one hundred and ninety-seven of them and the suite
+       * reported no notes at all, which said nothing about either.
+       *
+       * So the stub does both now, and stays checkable against the moment:
+       * the written note carries a distinctive word from what was just said,
+       * and the lift is a lift. Three notes in four should reach the screens.
+       * None reaching them means the rule has stopped telling them apart.
+       */
+      const heardWords = said.replace(/\\[nrt]/g, ' ').split(/\s+/).filter(Boolean).slice(-12)
+      const subject = [...heardWords].reverse().find((w) => /^[a-z]{5,}$/i.test(w)) ?? 'this'
+      const text =
+        asked % 4 === 0
+          ? `Point: ${heardWords.join(' ')}`.slice(0, 150)
+          : `What was said turns on ${subject.toLowerCase()}.`
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(
         JSON.stringify({
           model: 'llama3.1',
           message: {
             role: 'assistant',
-            content: JSON.stringify({ notes: [{ text: `Point: ${words}`.slice(0, 150), type: 'point' }] })
+            content: JSON.stringify({ notes: [{ text, type: 'point' }] })
           }
         })
       )
