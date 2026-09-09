@@ -82,7 +82,7 @@ describe('a label the model wrote into the note', () => {
 
   it('keeps the type it was given, whatever the text said', () => {
     const got = readNotes({ notes: [{ text: 'Point: he is risen.', type: 'quote' }] })
-    expect(got[0]).toEqual({ text: 'He is risen.', type: 'quote' })
+    expect(got[0]).toMatchObject({ text: 'He is risen.', type: 'quote' })
   })
 })
 

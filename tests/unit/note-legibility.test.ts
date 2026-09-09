@@ -17,7 +17,14 @@
 import { describe, expect, it } from 'vitest'
 import { readNotes } from '../../src/main/services/transcription/notes'
 
+/** The notes that may go on the screens without an operator. */
 const notes = (texts: string[], transcript = ''): string[] =>
+  readNotes({ notes: texts.map((text) => ({ text, type: 'point' })) }, transcript)
+    .filter((n) => n.screenable)
+    .map((n) => n.text)
+
+/** Every note, screenable or not, as the operator's panel receives them. */
+const kept = (texts: string[], transcript = ''): string[] =>
   readNotes({ notes: texts.map((text) => ({ text, type: 'point' })) }, transcript).map((n) => n.text)
 
 describe('a note cut out of the transcript', () => {
@@ -47,6 +54,17 @@ describe('a note cut out of the transcript', () => {
 
   it('has nothing to compare against when the transcript is not given', () => {
     expect(notes(['His shot. Who not thank this barrier? Who made the It’s possible.'])).toHaveLength(1)
+  })
+
+  /*
+   * Dropping these outright was tried first and took a whole Bible study's
+   * notes with it: 193 asked for, none shown, and none in the panel either.
+   * The operator reads the transcript anyway and can tell a fragment from a
+   * thought; a congregation only gets the wall.
+   */
+  it('still reaches the operator', () => {
+    expect(kept(['His shot. Who not thank this barrier? Who made the It’s possible.'], said)).toHaveLength(1)
+    expect(kept(['Okay, he don’t have it. Okay? He said,'])).toHaveLength(1)
   })
 })
 

@@ -352,6 +352,18 @@ export interface AiNote {
   at: number
   starred: boolean
   shared: boolean
+  /**
+   * Whether this may go on the screens without an operator saying so.
+   *
+   * A note written out of a mangled transcript is worse than a blank wall —
+   * "His shot. Who not thank this barrier?" was projected to a congregation —
+   * but it is not worthless to the operator, who can read it beside the
+   * transcript and decide. So a note that reads as cut out of the transcript
+   * rather than written, or that stops mid-clause, still reaches the panel and
+   * no longer reaches the room on its own. Absent means yes, so nothing that
+   * was written before this decides differently.
+   */
+  screenable?: boolean
 }
 
 export interface SearchQuery {

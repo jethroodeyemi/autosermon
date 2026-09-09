@@ -853,7 +853,14 @@ export const useStore = create<Store>()(
            */
           const speaking =
             !running || (segmentSpeaks(get().director?.segmentKind) && get().director?.singingNow !== true)
-          if (get().autoLive && speaking && autoLives(get().settings, e.note.type, sessionAutoLive(get()))) {
+          if (
+            get().autoLive &&
+            speaking &&
+            // A note the app is not confident reads as a sentence stays in the
+            // panel for the operator. See `AiNote.screenable`.
+            e.note.screenable !== false &&
+            autoLives(get().settings, e.note.type, sessionAutoLive(get()))
+          ) {
             void get().goLive({ type: 'note', note: { ...e.note, shared: true } }, null, {
               holdMs: autoHoldMs(get().settings),
               rank: 'note'

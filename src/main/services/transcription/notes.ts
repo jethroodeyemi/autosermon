@@ -149,10 +149,10 @@ export const readNotes = (
   payload: Record<string, unknown>,
   /** What the notes were made from, for the lift test. Absent, nothing lifts. */
   transcript = ''
-): Array<{ text: string; type: AiNote['type'] }> => {
+): Array<{ text: string; type: AiNote['type']; screenable: boolean }> => {
   const raw = payload.notes
   if (!Array.isArray(raw)) return []
-  const out: Array<{ text: string; type: AiNote['type'] }> = []
+  const out: Array<{ text: string; type: AiNote['type']; screenable: boolean }> = []
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue
     const bag = entry as Record<string, unknown>
@@ -164,10 +164,17 @@ export const readNotes = (
     const cleaned = typeof bag.text === 'string' ? bag.text.replace(/\\/g, '').replace(LABEL, '') : ''
     const text = asSentence(cleaned)
     if (!text) continue
-    if (endsMidThought(text)) continue
-    if (transcript && liftedFrom(text, transcript)) continue
+    /*
+     * Kept, but not for the wall.
+     *
+     * Dropping these outright was tried first and took the whole Bible study's
+     * notes with them: 193 asked for, none shown, and none in the panel either.
+     * The operator is reading the transcript anyway and can tell a fragment
+     * from a thought; a congregation cannot, because all they get is the wall.
+     */
+    const screenable = !endsMidThought(text) && !(transcript && liftedFrom(text, transcript))
     const kind = typeof bag.type === 'string' ? (bag.type as AiNote['type']) : 'point'
-    out.push({ text, type: NOTE_TYPES.has(kind) ? kind : 'point' })
+    out.push({ text, type: NOTE_TYPES.has(kind) ? kind : 'point', screenable })
   }
   return out
 }
@@ -259,7 +266,8 @@ export const createNotes = (
           type: entry.type,
           at: Date.now(),
           starred: false,
-          shared: false
+          shared: false,
+          screenable: entry.screenable
         }
         recent.push(note.text)
         if (recent.length > 12) recent = recent.slice(-12)
