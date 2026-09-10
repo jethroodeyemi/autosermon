@@ -343,22 +343,154 @@ export const textOf = (node: XmlNode | null): string => {
 
 /* ------------------------------------------------------------------ RTF */
 
-const RTF_SKIP_GROUPS = /\{\\\*[^{}]*\}/g
+/**
+ * Groups holding the document's tables rather than its words.
+ *
+ * These are ordinary groups, not `{\*` destinations, so skipping only `{\*...}`
+ * prints them: 35,908 of the 35,970 slides in this church's library imported as
+ * "Montserrat-Regular;" then ";;;" and only then the line people were singing.
+ */
+const RTF_TABLE_GROUP = /\\(?:\*|(?:fonttbl|colortbl|stylesheet|listtable|listoverridetable|revtbl|rsidtbl|generator|info|latentstyles|datastore|themedata|colorschememapping|xmlnstbl)\b)/y
 
-/** Reduce an RTF fragment to the words a slide actually shows. */
+/** A control word and its optional parameter, plus the single space that ends it. */
+const RTF_CONTROL_WORD = /\\([a-zA-Z]+)(-?\d+)?[ ]?/y
+
+/**
+ * cp1252's high half. `\'hh` is a byte in the document's code page, and every
+ * file here declares `\ansicpg1252`; reading those bytes as latin-1 instead
+ * turns the curly apostrophe in "He's" (\'92) into an invisible control
+ * character. There are 1,585 such escapes in the library and they left 957
+ * slides with a hole where their punctuation should be.
+ */
+const CP1252_HIGH: Record<number, number> = {
+  0x80: 0x20ac, 0x82: 0x201a, 0x83: 0x0192, 0x84: 0x201e, 0x85: 0x2026,
+  0x86: 0x2020, 0x87: 0x2021, 0x88: 0x02c6, 0x89: 0x2030, 0x8a: 0x0160,
+  0x8b: 0x2039, 0x8c: 0x0152, 0x8e: 0x017d, 0x91: 0x2018, 0x92: 0x2019,
+  0x93: 0x201c, 0x94: 0x201d, 0x95: 0x2022, 0x96: 0x2013, 0x97: 0x2014,
+  0x98: 0x02dc, 0x99: 0x2122, 0x9a: 0x0161, 0x9b: 0x203a, 0x9c: 0x0153,
+  0x9e: 0x017e, 0x9f: 0x0178
+}
+
+/**
+ * Reduce an RTF fragment to the words a slide actually shows.
+ *
+ * A scanner rather than a stack of regular expressions, because the two things
+ * this library's RTF does are both about position. Its line break is a
+ * backslash followed by a literal newline — 28,428 of those, against not one
+ * `\par` or `\line` in the whole library — while the newlines that are only the
+ * writer wrapping its own source carry no backslash and mean nothing. And the
+ * tables that have to go are told apart from the words only by the group they
+ * sit in.
+ */
 export const stripRtf = (rtf: string): string => {
-  let s = rtf
-  for (let i = 0; i < 4; i += 1) s = s.replace(RTF_SKIP_GROUPS, '')
-  s = s.replace(/\\'([0-9a-f]{2})/gi, (_m, hex: string) => String.fromCharCode(parseInt(hex, 16)))
-  s = s.replace(/\\u(-?\d+)\s?\??/g, (_m, code: string) => {
-    const n = Number(code)
-    return String.fromCharCode(n < 0 ? n + 65536 : n)
-  })
-  s = s.replace(/\\(par|line|row)\b\s?/g, '\n')
-  s = s.replace(/\\(tab)\b\s?/g, '\t')
-  s = s.replace(/\\[a-z]+-?\d*\s?/gi, '')
-  s = s.replace(/[{}]/g, '')
-  return s
+  const out: string[] = []
+  // One entry per open group: the \uc fallback length and whether this group's
+  // text is being thrown away. Both are restored when the group closes.
+  const stack: Array<{ uc: number; drop: boolean }> = []
+  let uc = 1
+  let drop = false
+  // Characters still owed to the last \uN: its plain-text stand-in for readers
+  // that cannot show the character, which would otherwise print twice.
+  let skip = 0
+
+  const put = (s: string): void => {
+    if (skip > 0) {
+      skip -= 1
+      return
+    }
+    if (!drop) out.push(s)
+  }
+  const putCode = (code: number): void => {
+    // U+2028/U+2029 are the line breaks Cocoa writes inside a paragraph; the
+    // zero-width characters are invisible and only confuse a search later.
+    if (code === 0x2028 || code === 0x2029) put('\n')
+    else if (code === 0x200b || code === 0x200c || code === 0x200d || code === 0xfeff) put('')
+    else put(String.fromCharCode(code))
+  }
+
+  let i = 0
+  while (i < rtf.length) {
+    const ch = rtf[i]
+    if (ch === '{') {
+      stack.push({ uc, drop })
+      RTF_TABLE_GROUP.lastIndex = i + 1
+      if (RTF_TABLE_GROUP.test(rtf)) drop = true
+      skip = 0
+      i += 1
+      continue
+    }
+    if (ch === '}') {
+      const outer = stack.pop()
+      if (outer) {
+        uc = outer.uc
+        drop = outer.drop
+      }
+      skip = 0
+      i += 1
+      continue
+    }
+    if (ch !== '\\') {
+      // A bare newline is the writer wrapping its own source line, not a break.
+      // There are 285,995 of them; the 164 that land between two characters of
+      // text land inside a word Cocoa split where the formatting changed —
+      // "CHECK-" then "IN", "Post" then "ure" — so joining restores the word.
+      if (ch !== '\n' && ch !== '\r') put(ch)
+      i += 1
+      continue
+    }
+
+    const next = rtf[i + 1] ?? ''
+    if (next === '\n' || next === '\r') {
+      skip = 0
+      if (!drop) out.push('\n')
+      i += next === '\r' && rtf[i + 2] === '\n' ? 3 : 2
+      continue
+    }
+    if (next === '\\' || next === '{' || next === '}') {
+      put(next)
+      i += 2
+      continue
+    }
+    if (next === "'") {
+      const code = parseInt(rtf.slice(i + 2, i + 4), 16)
+      i += 4
+      if (!Number.isNaN(code)) putCode(CP1252_HIGH[code] ?? code)
+      continue
+    }
+    RTF_CONTROL_WORD.lastIndex = i
+    const word = RTF_CONTROL_WORD.exec(rtf)
+    if (!word) {
+      // \~ \- \_ and the like: spacing hints, never text.
+      i += 2
+      continue
+    }
+    i += word[0].length
+    const value = word[2] === undefined ? null : Number(word[2])
+    switch (word[1]) {
+      case 'uc':
+        if (value !== null) uc = Math.max(0, value)
+        break
+      case 'u':
+        if (value === null) break
+        putCode(value < 0 ? value + 65536 : value)
+        skip = uc
+        break
+      case 'par':
+      case 'line':
+      case 'row':
+        skip = 0
+        if (!drop) out.push('\n')
+        break
+      case 'tab':
+        put('\t')
+        break
+      default:
+        break
+    }
+  }
+
+  return out
+    .join('')
     .split('\n')
     .map((l) => l.replace(/\s+/g, ' ').trim())
     .join('\n')

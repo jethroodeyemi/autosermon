@@ -1128,6 +1128,34 @@ const openDialogFor = async (
   return result.canceled ? [] : result.filePaths
 }
 
+/** The second argument of `doc:openDialog`, as its schema should now read. */
+export type OpenDialogAsk = boolean | { multi?: boolean; directory?: boolean }
+
+/**
+ * What `doc:openDialog`'s second argument is asking the OS for.
+ *
+ * It started as "let them pick more than one", and every caller still passes a
+ * plain boolean. It now also takes `{ directory: true }`, because a
+ * ProPresenter workspace is a folder and the picker only ever offered files —
+ * so the Integrations and Recorder pages both had a "Choose folder" button that
+ * could not choose one. A dialog is files or folders, never both, so a folder
+ * request also drops the file filters: they would sit there greyed out.
+ *
+ * The argument is `unknown` rather than `OpenDialogAsk` because it arrives from
+ * the renderer over IPC and can be anything at all.
+ */
+export const openDialogRequest = (
+  ask: unknown
+): { properties: Array<'openFile' | 'openDirectory' | 'multiSelections'>; title: string; directory: boolean } => {
+  const options = isRecord(ask) ? ask : null
+  const directory = options?.directory === true
+  const properties: Array<'openFile' | 'openDirectory' | 'multiSelections'> = [
+    directory ? 'openDirectory' : 'openFile'
+  ]
+  if (ask === true || options?.multi === true) properties.push('multiSelections')
+  return { properties, title: directory ? 'Choose a folder' : 'Choose a file', directory }
+}
+
 /**
  * Ask where to save. Under E2E the OS dialog is replaced by a deterministic
  * temp path so the suite can drive exports end to end.
@@ -2368,13 +2396,15 @@ const mod: ServiceModule = {
                 : ['*']
             }))
         : []
-      const properties: Array<'openFile' | 'multiSelections'> = multi
-        ? ['openFile', 'multiSelections']
-        : ['openFile']
+      const ask = openDialogRequest(multi)
       const paths = await openDialogFor(ctx, {
-        title: 'Choose a file',
-        properties,
-        filters: safeFilters.length > 0 ? safeFilters : [{ name: 'All files', extensions: ['*'] }]
+        title: ask.title,
+        properties: ask.properties,
+        filters: ask.directory
+          ? []
+          : safeFilters.length > 0
+            ? safeFilters
+            : [{ name: 'All files', extensions: ['*'] }]
       })
       return { canceled: paths.length === 0, paths }
     })
