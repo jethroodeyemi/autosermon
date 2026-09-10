@@ -304,6 +304,16 @@ export interface VerseRef {
   /** Set when the reference spans a range, e.g. Romans 8:1-4. */
   endVerse?: number
   endChapter?: number
+  /**
+   * The verse given was past the end of the chapter, and `verse` is its last.
+   *
+   * Clamping is right for somebody typing "John 3:40". It is wrong for
+   * speech: the recogniser wrote "Psalms 107 107" for a preacher turning to
+   * Psalm 107, and on both GPU runs of s14 Psalm 107:43 went up while he read
+   * verse 29. The detector reads this and puts up nothing rather than a verse
+   * nobody said.
+   */
+  pastTheEnd?: boolean
 }
 
 export interface Verse {

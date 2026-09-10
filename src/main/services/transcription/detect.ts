@@ -904,9 +904,36 @@ const SUNG_WORDS_LINGER_MS = 90_000
 
 export const createDetector = (
   ctx: ServiceContext,
-  onDetection: (detection: Detection) => void
+  deliver: (detection: Detection) => void
 ): Detector => {
   const recent = new Map<string, number>()
+
+  /*
+   * Verses raised lately, by chapter, whichever path raised them.
+   *
+   * preferVerses drops the top of a chapter found in the same breath as one of
+   * its verses, but the two paths do not share a breath: on the second GPU run
+   * of s14 the unsettled words raised Matthew 19:26, then the settled words of
+   * the same stretch named "Matthew 19" on its own, which reads as the
+   * chapter's first verse, and Matthew 19:1 went up over the verse being read.
+   * A minute and a half, because a preacher coming back to a chapter much
+   * later may well mean its top.
+   */
+  const OPENER_AFTER_VERSE_MS = 90_000
+  let versesUp: Array<{ chapter: string; at: number }> = []
+  const chapterOf = (ref: string): string => ref.split(':')[0].trim().toLowerCase()
+  const verseOfChapterUp = (detection: Detection): boolean =>
+    versesUp.some((v) => v.chapter === chapterOf(detection.ref) && Date.now() - v.at < OPENER_AFTER_VERSE_MS)
+  const onDetection = (detection: Detection): void => {
+    if (!isChapterOpener(detection)) {
+      const now = Date.now()
+      versesUp = [
+        ...versesUp.filter((v) => now - v.at < OPENER_AFTER_VERSE_MS),
+        { chapter: chapterOf(detection.ref), at: now }
+      ].slice(-12)
+    }
+    deliver(detection)
+  }
   let window: string[] = []
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
@@ -1220,6 +1247,8 @@ export const createDetector = (
         continue
       }
       for (const raw of refs) {
+        // A verse the chapter does not have was misheard — see VerseRef.pastTheEnd.
+        if (raw.pastTheEnd) continue
         /*
          * A chapter opens at its first verse.
          *
@@ -1481,6 +1510,8 @@ export const createDetector = (
       const emit = (found: Detection[]): void => {
         for (const detection of found) {
           if (seen(detection.ref)) continue
+          // The top of a chapter one of whose verses is already up — see versesUp.
+          if (isChapterOpener(detection) && verseOfChapterUp(detection)) continue
           remember(detection.ref)
           const first = detection.verses[0]
           if (detection.kind === 'direct' && first) {
@@ -1673,6 +1704,7 @@ export const createDetector = (
       pending = null
       anchor = null
       unresolved = []
+      versesUp = []
       sungAt = -Infinity
     }
   }

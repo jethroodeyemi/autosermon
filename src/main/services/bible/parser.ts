@@ -206,6 +206,8 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     }
 
     const ref: VerseRef = { book: book.name, bookIndex: book.index, chapter, verse: v }
+    // Clamped, and said so — see VerseRef.pastTheEnd.
+    if (verse > max) ref.pastTheEnd = true
     if (ec !== undefined) {
       const endMax = verseCount(book.index, ec)
       ref.endChapter = ec

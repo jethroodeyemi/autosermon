@@ -141,6 +141,72 @@ describe('a chapter whose book was misheard', () => {
   })
 })
 
+/** An unsettled line, then a settled one, through the same detector. */
+const raisedAfter = (unsettled: string, settled: string): string[] => {
+  const found: string[] = []
+  const detector = createDetector(
+    {
+      settings: () => ({
+        bible: {
+          defaultTranslation: 'KJV',
+          paraphrase: { enabled: false, priorChunks: 1, threshold: 70, minWords: 6, maxWords: 24 }
+        }
+      }),
+      services: { bible: { parse: parseReferences, verses: versesFor, semantic: undefined } }
+    } as never,
+    (d) => found.push(d.ref)
+  )
+  detector.reset()
+  detector.onProvisionalLine(unsettled)
+  detector.onFinalLine(settled)
+  return found
+}
+
+describe('a chapter named after one of its verses went up', () => {
+  /*
+   * From the second GPU run of s14: the unsettled words raised Matthew 19:26,
+   * and the settled words of the same stretch then named "Matthew 19" on its
+   * own, which reads as the chapter's first verse, so Matthew 19:1 went up
+   * over the verse the preacher was reading.
+   */
+  it('does not put the top of the chapter over the verse', () => {
+    expect(
+      raisedAfter(
+        'in Matthew chapter 19 verse 26 Jesus said',
+        'with men this is impossible, Jesus said in Matthew 19, but with God'
+      )
+    ).toEqual(['Matthew 19:26'])
+  })
+
+  it('still opens a chapter nobody has read from', () => {
+    expect(detected('turn with me to Matthew 19 and let us read')).toEqual(['Matthew 19:1'])
+  })
+})
+
+describe('a verse the chapter does not have', () => {
+  /*
+   * From both GPU runs of s14: the recogniser wrote "Psalms 107 107" as the
+   * preacher turned to Psalm 107, the parser clamped verse 107 to the
+   * chapter's last, and Psalm 107:43 went up while he read verse 29.
+   */
+  it('is not read as the last verse of the chapter', () => {
+    expect(detected('call he will answer your prayers the book of Psalms 107 107')).not.toContain('Psalms 107:43')
+  })
+
+  it('leaves a verse the chapter has alone', () => {
+    expect(detected('the book of Psalms 107 verse 29 says he calms the storm')).toEqual(['Psalms 107:29'])
+  })
+
+  it('keeps the last verse of a chapter when it was said', () => {
+    // 2 Timothy 3 ends at 17. A first attempt at this rule took any "3:N" past
+    // 17 in the paragraph for a verse past the end, and on the replay of s14 it
+    // turned 2 Timothy 3:17 into the top of the chapter.
+    expect(detected('as John 3:36 tells us, and 2 Timothy 3:17 says all scripture is given')).toContain(
+      '2 Timothy 3:17'
+    )
+  })
+})
+
 describe('"versus", which is how the recogniser writes "verses"', () => {
   it('reads it as the cue it is', () => {
     expect(detected('Isaiah 49 versus 11 the Lord says')).toEqual(['Isaiah 49:11'])

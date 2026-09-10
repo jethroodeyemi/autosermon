@@ -93,6 +93,16 @@ describe('parseReferences — validation', () => {
   it('rejects a nonexistent book', () => {
     expect(parseReferences('Hezekiah 4:12')).toHaveLength(0)
   })
+
+  it('marks a verse past the end of its chapter instead of passing it off as the last', () => {
+    // "Psalms 107 107" is how the recogniser wrote a preacher turning to Psalm
+    // 107. Clamped, it is 107:43; the detector has to be able to tell that
+    // from a 107:43 somebody said.
+    const past = first('Psalms 107:107')
+    expect(past?.verse).toBe(43)
+    expect(past?.pastTheEnd).toBe(true)
+    expect(first('Psalms 107:43')?.pastTheEnd).toBeUndefined()
+  })
 })
 
 describe('formatRef', () => {
