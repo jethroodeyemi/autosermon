@@ -378,7 +378,26 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
   emitLine(line)
   store?.save(current)
 
-  if (!final) return
+  if (!final) {
+    /*
+     * A citation the preacher has finished saying does not wait to settle.
+     *
+     * He names the passage and then reads it, so the verse has to be up before
+     * he is a sentence in. Settling costs `COMMIT_LAG_SECONDS` on top of the
+     * pass, and over a measured worship set that is the whole gap between the
+     * two paths — a slide moved on unsettled words in 0.95 seconds and
+     * everything settled took 1.67.
+     *
+     * The paragraph so far, not the fragment this pass added, for the same
+     * reason the settled path reads the paragraph: "In Ezekiel 37" and "verse
+     * 1" arrive in different windows and neither is a reference on its own.
+     * `onProvisionalLine` raises only a reference carrying its own verse, and
+     * the dedupe ring means the settled reading of the same words a few
+     * seconds later says nothing new.
+     */
+    if (clean) detector?.onProvisionalLine(line.text)
+    return
+  }
   // Voice commands consume the line so a command is not treated as content.
   if (voice?.handle(clean)) return
   /*

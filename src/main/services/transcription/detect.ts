@@ -718,6 +718,22 @@ export const quoteChunks = (words: string[], min: number, max: number, from = 0)
 export interface Detector {
   /** Runs both tiers for a newly finalised transcript line. */
   onFinalLine: (text: string) => void
+  /**
+   * Tier 1 over words the recogniser has not settled on yet.
+   *
+   * A preacher names the passage and then reads it, so the verse has to be up
+   * before he is a sentence in — and until now the detector was never shown a
+   * word until it had settled, which costs `COMMIT_LAG_SECONDS`. Measured over
+   * a worship set, that is the whole difference between the two paths: slides
+   * moved on unsettled text in 0.95s and everything settled took 1.67s.
+   *
+   * Only a citation that is complete. "In Ezekiel 37" is what the middle of an
+   * utterance looks like, and acting on it would put a chapter up and then
+   * correct it; a reference carrying its own verse is one the speaker has
+   * finished saying. Tier 2 is not run at all here — a paraphrase is a guess
+   * about wording, and wording is exactly what is still changing.
+   */
+  onProvisionalLine: (text: string) => void
   /** On-demand run over arbitrary text; emits nothing. */
   detectNow: (text: string) => Promise<Detection[]>
   /** Clears the rolling window and the dedupe ring (new session). */
@@ -1395,6 +1411,36 @@ export const createDetector = (
   }
 
   return {
+    /*
+     * The same emit as the settled path, minus the anchor.
+     *
+     * A detection here is allowed to reach the screens and nothing else: it
+     * must not become the chapter that `carriedVerse` reads a bare "verse 4"
+     * against, because the book it names may still be revised, and one wrong
+     * book propagating into the next reference is how "1 Samuel 24:3-4" was
+     * followed by "1 Samuel 24:4" on a morning the preacher read Psalm 24.
+     */
+    onProvisionalLine(text: string): void {
+      const line = text.trim()
+      if (!line) return
+      /*
+       * Only where the speaker actually named a verse.
+       *
+       * Not `isChapterOpener`, which cannot tell them apart: it reads the
+       * reference, and "Romans 8:1" is what both "Romans chapter 8 verse 1"
+       * and a bare "Romans 8" come out as. Reading the words instead is exact
+       * — a colon appears in the normalised line only where a verse was said
+       * or written. A bare chapter cannot get past it, which is the whole
+       * point: that is what the middle of an utterance looks like.
+       */
+      if (!/\d{1,3}\s*:\s*\d{1,3}/.test(normaliseForDetection(line))) return
+      for (const detection of preferVerses(tier1(line))) {
+        if (seen(detection.ref)) continue
+        remember(detection.ref)
+        onDetection(detection)
+      }
+    },
+
     onFinalLine(text: string): void {
       const line = text.trim()
       if (!line) return
