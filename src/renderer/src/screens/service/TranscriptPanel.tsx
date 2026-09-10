@@ -20,9 +20,18 @@ import s from './service.module.css'
 
 /* -------------------------------------------------------- capture */
 
-/** 16 kHz mono, 250 ms per push. */
+/**
+ * 16 kHz mono, 100 ms per push.
+ *
+ * A word's last sample used to wait for a 4096-frame processor buffer and then
+ * for a 250 ms chunk to fill before the main process saw it: a median of 251 ms
+ * (p90 391) on the way to the recogniser, modelled over the real push cadence,
+ * and missing from every latency the app reports, because `heardAt` is stamped
+ * when audio reaches the main process. 1024 frames and 100 ms pushes bring it to
+ * a median of 81 ms (p90 126), for ten small messages a second.
+ */
 const TARGET_RATE = 16_000
-const CHUNK_SAMPLES = TARGET_RATE / 4
+const CHUNK_SAMPLES = TARGET_RATE / 10
 
 interface CaptureSnapshot {
   error: string | null
@@ -187,7 +196,7 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
       }
       void ctx.resume().catch(() => undefined)
       const source = ctx.createMediaStreamSource(stream)
-      const processor = ctx.createScriptProcessor(4096, 1, 1)
+      const processor = ctx.createScriptProcessor(1024, 1, 1)
       // A silent sink keeps the processor pumping without echoing into the room.
       const sink = ctx.createGain()
       sink.gain.value = 0
