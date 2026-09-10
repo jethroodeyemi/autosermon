@@ -2168,6 +2168,21 @@ const GATE_SLICE_SECONDS = 1
 const CONTEXT_CHARS = 200
 
 /**
+ * Whether the room was heard recently enough to ask the model again.
+ *
+ * The gate judges whole seconds and a pass may start every half second, so
+ * asking only once the gate had judged a new voiced second held the driver to
+ * one pass a second however fast the engine was: over fifty seconds of the s14
+ * choir on the GPU it ran 48 passes, each starting just after a gate verdict,
+ * and every word waited up to a second longer than the engine needed. A voiced
+ * second now covers the half second after it too, so passes keep coming while
+ * the singing does and stop one slice after it ends. Before anybody has been
+ * heard at all nothing is asked: room tone comes back invented.
+ */
+export const voicedSince = (lastVoiceAt: number, passedAt: number, slice = GATE_SLICE_SECONDS): boolean =>
+  lastVoiceAt >= 0 && lastVoiceAt > passedAt - slice
+
+/**
  * Local transcription that shows the model the whole sentence.
  *
  * The buffer grows as audio arrives and is transcribed again and again, back
@@ -2356,7 +2371,7 @@ class LocalDriver implements TranscriptionDriver {
       return
     }
     /*
-     * Nothing has been said since the last pass.
+     * Nothing has been said since just before the last pass — see voicedSince.
      *
      * Asked of the gate, which judges by the shape of the sound, rather than
      * of the level, which judges against how loud the speaker was lately and
@@ -2364,7 +2379,7 @@ class LocalDriver implements TranscriptionDriver {
      * the hum itself reads as speech, and the model was asked again and
      * rewrote the closing sentence of a service nobody was still speaking in.
      */
-    if (this.lastVoiceAt <= this.passedAt) {
+    if (!voicedSince(this.lastVoiceAt, this.passedAt)) {
       /*
        * Nobody is speaking. If they stopped mid-sentence, that sentence is
        * still provisional and nothing newer is coming to age it out, so it is
