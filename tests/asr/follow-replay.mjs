@@ -85,7 +85,7 @@ if (!runFile || statSync(runFile).mtimeMs < statSync(LOG).mtimeMs - 60_000) {
 const run = JSON.parse(readFileSync(runFile, 'utf8'))
 const from = typeof run?.report?.from === 'number' ? run.report.from : 0
 const truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
-const items = libraryOf(truth)
+const items = libraryOf(truth, svc)
 const index = new SongIndex(items)
 const capFile = `.cache/captions/${svc}.en.srt`
 const said = existsSync(capFile) ? readTranscript(capFile) : []

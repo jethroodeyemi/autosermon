@@ -18,7 +18,9 @@
  * for the order the file stores.
  */
 
-import { stripRtf } from '../importers'
+import { textSlide } from '@shared/defaults'
+import type { Slide } from '@shared/types'
+import { canonicalGroup, stripRtf } from '../importers'
 
 /** One field as it came off the wire. */
 interface WireField {
@@ -469,4 +471,35 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
     arrangement,
     slides
   }
+}
+
+/**
+ * The slides one presentation becomes.
+ *
+ * Empty slides go. The reader keeps them deliberately — it is reporting on a
+ * library, and a blank slide in the middle of a song is a fact about that song
+ * — but this is a lyrics importer, and 353 blank slides across the workspace's
+ * 34,952 would arrive as 353 black rectangles somebody has to delete by hand.
+ *
+ * A group name is only carried across when `canonicalGroup` recognises it.
+ * 5,130 slides name a group; canonicalGroup maps 4,777 of them. Of the 353 it
+ * turns down, 237 are labelled with a whole line of the song — 57 distinct
+ * labels over nine characters long, an operator using the group name as a note
+ * to themselves. The other 116 sit under twelve short labels, and only three of
+ * those are sections anybody sings: solo 62, Add-ons 20, Ad-Lib 7. Keeping the
+ * raw label would print a line of the song as a section heading on 237 slides
+ * to save typing three words on 89.
+ *
+ * Here rather than beside the sync that uses it, because the sync imports
+ * Electron and the corpus replays have to cut the church's songs into exactly
+ * these slides without it.
+ */
+export const slidesFrom = (parsed: ParsedPresentation): Slide[] => {
+  const slides: Slide[] = []
+  for (const slide of parsed.slides) {
+    if (slide.lines.length === 0) continue
+    const group = slide.group ? canonicalGroup(slide.group) : null
+    slides.push(textSlide(slide.lines.join('\n'), group ? { group } : {}))
+  }
+  return slides
 }

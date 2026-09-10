@@ -24,7 +24,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
-import { RUNS, libraryOf, looksLike, runFileFor, slideTruth, sungRuns } from './song-truth.mjs'
+import { RUNS, looksLike, playlistOf, runFileFor, slideTruth, sungRuns } from './song-truth.mjs'
 
 const { SongIndex, SongEntry, shouldFollow } = await import('../../src/main/services/director/songs.ts')
 const only = process.argv[2]
@@ -95,7 +95,10 @@ const services = readdirSync(RUNS)
   .filter((s) => runFileFor(s))
   .sort()
 
-const totals = { sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0 }
+const totals = {
+  sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0,
+  titles: 0, fromLibrary: 0, libraryItems: 0, kept: new Map()
+}
 console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide')
 
 for (const svc of services) {
@@ -118,8 +121,12 @@ for (const svc of services) {
   const heard = (run.heard ?? []).filter((h) => h && h.text).map((h) => ({ ...h, t: h.t + from }))
   if (!heard.length) continue
 
-  const items = libraryOf(truth)
+  const { items, fromLibrary, fromTranscript } = playlistOf(truth, svc)
   if (!items.length) continue
+  totals.titles += fromLibrary + fromTranscript.length
+  totals.fromLibrary += fromLibrary
+  totals.libraryItems += items.filter((i) => i.library).length
+  for (const { why } of fromTranscript) totals.kept.set(why, (totals.kept.get(why) ?? 0) + 1)
   const capFile = `.cache/captions/${svc}.en.srt`
   const said = existsSync(capFile) ? readTranscript(capFile) : []
   const index = new SongIndex(items)
@@ -312,3 +319,16 @@ console.log(
   `right line of the right song    : ${totals.slideSeen ? `${Math.round((totals.slideOk / totals.slideSeen) * 100)}%` : '—'}` +
     `   (of ${totals.slideSeen} moments the captions could settle)`
 )
+/*
+ * Where the playlists' words came from, beside the numbers they produced.
+ *
+ * A title the matcher could not settle keeps what Gemini heard of it, and a
+ * machine without the church's library runs the old playlist throughout. A
+ * reader comparing two runs has to see which one this was.
+ */
+const kept = [...totals.kept.entries()].sort((a, b) => b[1] - a[1]).map(([why, n]) => `${n} ${why}`)
+console.log(
+  `\nplaylists                       : ${totals.fromLibrary} of ${totals.titles} titles from the church's library, ` +
+    `in ${totals.libraryItems} presentations`
+)
+if (kept.length) console.log(`  kept their transcribed words  : ${kept.join(', ')}`)

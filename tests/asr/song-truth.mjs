@@ -4,35 +4,39 @@
  * Shared by the replays that score the follower — one over the settled lines a
  * run delivered, one over every line the follower saw. Both have to judge
  * against the same account of the morning or their numbers cannot be compared,
- * and the account is not obvious: the library is built out of the service
- * itself, and the truth about which slide was up comes from timed captions
- * rather than from anybody's notes.
+ * and the account is not obvious: the playlist comes out of the church's own
+ * library by way of a matcher, and the truth about which slide was up comes
+ * from timed captions rather than from anybody's notes.
  */
 import { existsSync } from 'node:fs'
 
 const { lyricKeys } = await import('../../src/main/services/director/songs.ts')
-const { songSlides } = await import('../../src/main/services/docs/songbook.ts')
+const { corpusSongs } = await import('./corpus-songs.ts')
 
 export const RUNS = '.cache/runs'
 
-/** The library the app was given: the songs the church sang, as they sang them. */
-export const libraryOf = (truth) => {
-  const byTitle = new Map()
-  for (const song of truth.songs ?? []) {
-    const lines = (song.lines ?? []).map((l) => l.trim()).filter(Boolean)
-    if (lines.length < 4) continue
-    const key = song.title.toLowerCase().trim()
-    const have = byTitle.get(key) ?? []
-    byTitle.set(key, have.length >= lines.length ? have : lines)
+const warned = new Set()
+
+/**
+ * The playlist the app was given, and where its words came from.
+ *
+ * `SONGS_FROM=transcript` builds the old one out of what Gemini heard, so the
+ * two can be compared on the same code. A service whose songs could not come
+ * from the library says so, once and on stderr, because every song number
+ * printed after it is on the playlist that made them all pessimistic.
+ */
+export const playlistOf = (truth, svc) => {
+  const playlist = corpusSongs(truth, svc, { from: process.env.SONGS_FROM })
+  if (playlist.fallback && !warned.has(playlist.fallback)) {
+    warned.add(playlist.fallback)
+    console.error(`SONGS FROM THE TRANSCRIPT: ${playlist.fallback}`)
   }
   let n = 0
-  return [...byTitle.entries()].map(([key, lines]) => ({
-    id: `i${(n += 1)}`,
-    kind: 'song',
-    name: truth.songs.find((s) => s.title.toLowerCase().trim() === key)?.title ?? key,
-    slides: songSlides(lines, 2)
-  }))
+  return { ...playlist, items: playlist.songs.map((song) => ({ id: `i${(n += 1)}`, kind: 'song', ...song })) }
 }
+
+/** The library the app was given: the church's own copy of each song it sang. */
+export const libraryOf = (truth, svc) => playlistOf(truth, svc).items
 
 /** When each song was sung, and until when. */
 export const sungRuns = (truth) => {

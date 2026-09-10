@@ -35,11 +35,10 @@ import {
   parseOriginTag,
   readPlaylists,
   scanWorkspace,
-  slidesFrom,
   syncWorkspace,
   type SyncDeps
 } from '../../src/main/services/propresenter-sync'
-import { readPresentation } from '../../src/main/services/docs/propresenter-read'
+import { readPresentation, slidesFrom } from '../../src/main/services/docs/propresenter-read'
 
 const FIXTURES = join(__dirname, 'fixtures', 'propresenter')
 

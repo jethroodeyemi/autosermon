@@ -9,12 +9,13 @@
  * instead would exercise the detector and skip the half of the system that
  * decides whether the detector ever hears anything.
  *
- * The library is built from the service itself: the songs Gemini heard become
- * items with the words as they were sung, and the parts it heard become the
- * running order, with times compressed to match the replay so the clock that
- * drives the service is the real one. That is what a church would have loaded
- * on the day, and it is the only way to ask whether the app finds a song that
- * is actually there rather than one it was handed.
+ * The playlist is the church's own: each song the service sang, as filed in its
+ * ProPresenter library — see tests/asr/corpus-songs.ts, which the replays in
+ * tests/asr share so both judge the same playlist. The parts Gemini heard
+ * become the running order, with times compressed to match the replay so the
+ * clock that drives the service is the real one. That is what the operator
+ * would have loaded on the day, and it is the only way to ask whether the app
+ * finds a song that is actually there rather than one it was handed.
  *
  *   SERVICE=s01 SPEED=3 npx playwright test tests/e2e/74-service-suite.spec.ts
  */
@@ -25,7 +26,7 @@ import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
 import { goTo, hasSecret, invoke, launch, storeState, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
-import { songSlides } from '../../src/main/services/docs/songbook'
+import { corpusSongs } from '../asr/corpus-songs'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
 import { printedSchedule, sheetFor } from './sheets'
@@ -287,20 +288,14 @@ test('the app runs this whole service', async () => {
 
   /* ---------------------------------------------------------- the library */
 
-  const byTitle = new Map<string, string[]>()
-  for (const song of truth.songs) {
-    const lines = (song.lines ?? []).map((l) => l.trim()).filter(Boolean)
-    if (lines.length < 4) continue
-    const key = song.title.toLowerCase().trim()
-    const have = byTitle.get(key) ?? []
-    byTitle.set(key, have.length >= lines.length ? have : lines)
-  }
-  const items: ServiceItem[] = [...byTitle.entries()].map(([key, lines]) => ({
+  const playlistSongs = corpusSongs(truth, SERVICE, { from: process.env.SONGS_FROM })
+  if (playlistSongs.fallback) console.warn(`SONGS FROM THE TRANSCRIPT: ${playlistSongs.fallback}`)
+  const items: ServiceItem[] = playlistSongs.songs.map((song) => ({
     id: makeId(),
     kind: 'song',
-    name: truth.songs.find((s) => s.title.toLowerCase().trim() === key)?.title ?? key,
+    name: song.name,
     color: '#e0407a',
-    slides: songSlides(lines, 2),
+    slides: song.slides,
     arrangement: null,
     folderId: null,
     themeId: null,
@@ -767,7 +762,7 @@ test('the app runs this whole service', async () => {
   const looksLike = (name: string, title: string): boolean =>
     name.toLowerCase().includes(title.toLowerCase().slice(0, Math.min(18, title.length)))
 
-  const singable = truth.songs.filter((s) => byTitle.has(s.title.toLowerCase().trim()))
+  const singable = truth.songs.filter((s) => playlistSongs.titles.has(s.title.toLowerCase().trim()))
   const foundSongs = singable.filter((song) => {
     const [from, to] = windowOf(song)
     return slides.some((s) => s.at >= from && s.at <= to && looksLike(s.what, song.title))
@@ -887,6 +882,14 @@ test('the app runs this whole service', async () => {
     speed: SPEED,
     songsSung: truth.songs.length,
     songsInLibrary: items.length,
+    /*
+     * Where the playlist's words came from. Titles the matcher could not settle
+     * keep what Gemini heard, and a machine without the church's library runs
+     * the old playlist throughout; two runs are only comparable if these agree.
+     */
+    songsFromLibrary: playlistSongs.fromLibrary,
+    songsFromTranscript: playlistSongs.fromTranscript.map((s) => `${s.title}: ${s.why}`),
+    songsFallback: playlistSongs.fallback,
     songsFound: foundSongs.length,
     songsSingable: singable.length,
     slidesShown: slides.length,
