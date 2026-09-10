@@ -869,6 +869,9 @@ export const AGREE_PAIRS = 3
  * than reading none, and cover cannot separate them — "Oh glorious God, we
  * praise Your name" covers three quarters of a slide it was never sung from.
  * What cover does do is halve the wrong-time entries at the cost of one song.
+ *
+ * Two pairs do take the screens from one song to another, under guards this
+ * bar never had — see `switchesSooner`.
  */
 export const AGREE_COVER = 0.2
 
@@ -976,3 +979,81 @@ export class SongEntry {
    */
   reset(): void {}
 }
+
+/**
+ * How long the song up must go without a settled line agreeing with it before
+ * a line naming another song may switch to it. See `switchesSooner`.
+ *
+ * Ten seconds was measured too: run A of s14 then went back and forth between
+ * Great Are You Lord and Great Mountains at 33:00-33:14, two songs the choir
+ * was moving between. Fifteen does not.
+ */
+export const SWITCH_AFTER_MS = 15_000
+/** The fresh word pairs a switch asks for, where `SongEntry` asks three. */
+export const SWITCH_PAIRS = 2
+/**
+ * The share of the voice gate's recent verdicts that must be voiced.
+ *
+ * The sheet alone is not enough: s12's opening prayer sits inside an item the
+ * sheet calls Praise, and at 16:22 it said a line of Shine, Jesus, Shine at two
+ * pairs. The gate called 0.36 of those ten seconds voiced. Sung lines with a
+ * quiet song up clear half on 36 of 41 (run A) and 39 of 42 (run B).
+ */
+export const SWITCH_VOICED_SHARE = 0.5
+/** Over how much of the gate's most recent verdicts that share is taken. */
+export const SWITCH_VOICED_WINDOW_MS = 10_000
+
+/**
+ * Whether a settled line may take the screens from a song that has gone quiet
+ * to the song it names, on less than `SongEntry` asks.
+ *
+ * A switch, never an entry. There must already be a song up and the line must
+ * name another; with nothing on the screens only `SongEntry` can put a song
+ * there, so this never puts words over a blank screen.
+ *
+ * When a worship set moves on, the settled lines name the next song within a
+ * few seconds and pass `shouldFollow`, but most carry two fresh word pairs, not
+ * three, and `SongEntry` holds them. On the GPU runs of s14 that third pair was
+ * 52 to 65% of the wait from the choir's first words to the song on the
+ * screens. Two pairs are enough here when all of these hold:
+ *
+ *   worthCounting   the line cleared the per-line bar
+ *   singingItem     the order of service says this part sings
+ *   sinceAgreedMs   no settled line has agreed with the song up for
+ *                   SWITCH_AFTER_MS; a song still being sung is agreed with
+ *                   every few seconds
+ *   voicedShare     the gate hears music, SWITCH_VOICED_SHARE of its last
+ *                   SWITCH_VOICED_WINDOW_MS
+ *   match.cover     the words are in the slide, AGREE_COVER as for an entry
+ *
+ * and only until `untilMs`, which the director passes as its SONG_STALE_MS.
+ * Forty-five seconds is where it already stops trusting the song up and asks
+ * the model which song this is, so the switch has fifteen to forty-five
+ * seconds, the model everything after, and they never both answer. Without
+ * that cap, with the sheet held at Praise for a whole service (the Sep 8
+ * condition), a five-second burst of music in a prayer lifted the voiced share
+ * to 0.55 and put a song from another service's list over one that had gone
+ * 396 s unagreed. It stayed seven minutes.
+ *
+ * The two-pair bar measured at AGREE_COVER and rejected there is a different
+ * rule. It was asked of every line in every part of the service, with or
+ * without a song up, and it put songs up during sermons. A sermon is not an
+ * item that sings, and preaching does not hold the gate at half voiced for ten
+ * seconds: over six recorded services this switched in no spoken part, and
+ * with the sheet held at Praise all service, in none once capped.
+ */
+export const switchesSooner = (
+  match: SongMatch,
+  worthCounting: boolean,
+  sinceAgreedMs: number,
+  untilMs: number,
+  singingItem: boolean,
+  voicedShare: number
+): boolean =>
+  worthCounting &&
+  singingItem &&
+  sinceAgreedMs >= SWITCH_AFTER_MS &&
+  sinceAgreedMs < untilMs &&
+  voicedShare >= SWITCH_VOICED_SHARE &&
+  match.fresh >= SWITCH_PAIRS &&
+  match.cover >= AGREE_COVER

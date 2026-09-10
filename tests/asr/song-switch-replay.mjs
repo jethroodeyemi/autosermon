@@ -1,0 +1,1032 @@
+/**
+ * The song follower's switch, replayed over a recorded service.
+ *
+ * `switchesSooner` (director/songs.ts) lets a settled line naming another song
+ * take the screens on two fresh word pairs where SongEntry asks three: only
+ * with a song up, inside an item the sheet calls singing, with the gate calling
+ * half of the last 10 s voiced, and while the song up has gone 15-45 s without
+ * a settled line agreeing. This replays a follower log with the switch and
+ * without it, and says what it changed: when each song change reached the
+ * screens, what the screens showed while the captions place a song, and every
+ * switch it made, where, and over what.
+ *
+ * It started as follow-replay.mjs, and differs from it in:
+ *   1. segments: the place is dropped at every segment change the run entered,
+ *      and the idle clear asks roomIsSinging with the run's own segment kind.
+ *      Its reconstruction agrees with all 182 of run B's entered flags.
+ *   2. the fast path is the one each log was recorded under (ORDER). Under the
+ *      words rule the settled path also has its stale-return block.
+ *   3. the voice gate's one-second verdicts come from the log's sound rows,
+ *      the same verdicts the director's voicedShare keeps.
+ *   4. the controls. OFF=<svc> plays against another service's playlist with
+ *      every song this service sang removed (by library file, title, or 30% of
+ *      slide words), so every entry is false. MIX=<svc> plays against this
+ *      service's playlist plus those foreign songs, so the real set keeps its
+ *      real context and any foreign switch is false. STUCK=<kind> holds the
+ *      sheet at one kind for the whole log, after the model path's answers are
+ *      found against the real segments; with a singing kind that is the Sep 8
+ *      condition: no segment change forgets the place, the idle clear sees a
+ *      singing item, and every line is looked at. EXPOSE (on unless 0) prints
+ *      the worst case: every settled line looked at, matched against nothing,
+ *      with the switch's context taken as given.
+ *
+ * It cannot see what the log does not hold: the model path's asks and refusals
+ * (its recorded answers are injected where the app would still take them, under
+ * the app's condition), shows the screens refused, and scripture readings.
+ *
+ * CHECK=1 pairs the replay's shows with the log's: the same move at the same
+ * moment, within 250 ms. For a log the app recorded with the switch in it (its
+ * show rows carry why:'switch', or CHECK_RULE=1 says so) the model path's shows
+ * are found, and the check is made, with the switch on; it also says how many
+ * of the app's switches the replay made and how far the logged voiced share at
+ * each is from the replay's.
+ *
+ * Measured on 10 Sep 2026 with QUIET=1 EXPOSE=0, before the switch shipped:
+ *
+ *   parity      A 22/22 unsettled moves, 146/146 settled shows; B 48/48, 134/134,
+ *               entered 182/182; T 26/26, 117/117; s13 4/4, 46/46; s15 25/25
+ *   A           5 of 9 song changes sooner by 31-82 s, none later; another song
+ *               up 12.3 -> 7.3%, words on the screens 13.2 -> 16.9%, back to the
+ *               slide before inside 5 s 3 -> 4
+ *   B           5 of 8 sooner by 5-83 s, none later; 10.9 -> 6.7%, 13.6 -> 17.4%,
+ *               6 -> 7
+ *   T           caption onset to song up median 27.0 -> 14.5 s, p90 74.2 -> 22.8 s
+ *   s12 s13 s15 no switch; every number as without it
+ *   speech      no switch in a spoken part of any of the six
+ *   STUCK=praise  A, B, s12 and s13 on their own lists, and A and B with each of
+ *               the 14 other services MIXed in: no switch in speech, and one
+ *               foreign switch, B with s01 at 28:08 for 15 s, in worship
+ *
+ *   LOG=A|B|T|s12|s13|s15 [SWITCH=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
+ *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
+ *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
+ *     [CHECK_RULE=1] ... tests/asr/song-switch-replay.mjs <svc>
+ */
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import { readTranscript } from './captions.mjs'
+import { HEARD_SHARE, RUNS, heardAround, libraryOf, looksLike, referenceOf, shareHeard, slideKeys, wordsUp } from './song-truth.mjs'
+
+const {
+  PROVISIONAL_STEPS,
+  SWITCH_AFTER_MS,
+  SWITCH_VOICED_SHARE,
+  SWITCH_VOICED_WINDOW_MS,
+  SongEntry,
+  SongIndex,
+  fastMove,
+  lyricKeys,
+  movesForward,
+  shouldFollow,
+  staleReturn,
+  switchesSooner
+} = await import('../../src/main/services/director/songs.ts')
+const { segmentSings } = await import('../../src/shared/types.ts')
+const { corpusSongs } = await import('./corpus-songs.ts')
+
+/* The director's own constants (director/index.ts). */
+const MATCH_WINDOW_MS = 30_000
+const KEEP_LINES = 6
+const PROVISIONAL_MOVE_WORDS = 2
+const SONG_STALE_MS = 45_000
+const SONG_IDLE_MS = 45_000
+const SINGING_MEMORY_MS = 20_000
+
+const PRESETS = {
+  A: {
+    svc: 's14',
+    file: `${RUNS}/old/follow-s14-gpu-0737.jsonl`,
+    from: 1229,
+    segments: `${RUNS}/old/suite-s14-gpu-0737.json`,
+    order: 'forward',
+    label: 'run A: GPU, full 74 min, old forward-only fast path'
+  },
+  B: {
+    svc: 's14',
+    file: `${RUNS}/follow-s14.jsonl`,
+    from: 1229,
+    segments: `${RUNS}/progress-s14.json`,
+    order: 'words',
+    label: 'run B: GPU, every fix of 10 Sep, cut short at 88:49'
+  },
+  T: {
+    svc: 's14',
+    file: `${RUNS}/old/follow-s14-transcript-playlist.jsonl`,
+    from: 1229,
+    songsFrom: 'transcript',
+    segments: null,
+    order: 'forward',
+    label: 'old machine, s14 worship set, transcript playlist'
+  },
+  s12: {
+    svc: 's12',
+    file: `${RUNS}/follow-s12.jsonl`,
+    from: 0,
+    songsFrom: 'transcript',
+    segments: `${RUNS}/suite-s12.json`,
+    order: 'forward',
+    label: 'old machine, s12: Bible study with the long opening prayer (the Sep 8 failure service)'
+  },
+  s13: {
+    svc: 's13',
+    file: `${RUNS}/follow-s13.jsonl`,
+    from: 1229,
+    songsFrom: 'transcript',
+    segments: `${RUNS}/suite-s13.json`,
+    order: 'forward',
+    label: 'old machine, s13'
+  },
+  s15: {
+    svc: 's15',
+    file: `${RUNS}/follow-s15.jsonl`,
+    from: 0,
+    songsFrom: 'transcript',
+    segments: `${RUNS}/suite-s15.json`,
+    order: 'forward',
+    label: 'old machine, s15'
+  }
+}
+const LOGKEY = process.env.FOLLOW_LOG ? 'X' : (process.env.LOG ?? 'A')
+const P = process.env.FOLLOW_LOG
+  ? {
+      svc: process.argv[2] ?? 's14',
+      file: process.env.FOLLOW_LOG,
+      from: Number(process.env.FROM),
+      songsFrom: process.env.SONGS_FROM,
+      segments: process.env.SEGMENTS ?? null,
+      order: process.env.ORDER ?? 'forward',
+      label: process.env.FOLLOW_LOG
+    }
+  : PRESETS[LOGKEY]
+if (!P || !existsSync(P.file) || !Number.isFinite(P.from)) {
+  console.error(`LOG is one of ${Object.keys(PRESETS).join(', ')}, or give FOLLOW_LOG and FROM`)
+  process.exit(1)
+}
+if (P.songsFrom) process.env.SONGS_FROM = P.songsFrom
+else delete process.env.SONGS_FROM
+const ORDER = process.env.ORDER ?? P.order
+const QUIET = process.env.QUIET === '1'
+const SWITCHING = process.env.SWITCH !== '0'
+const STUCK = process.env.STUCK ?? null
+let FORCE_LOOK = false
+const lookOf = (e) => FORCE_LOOK || Boolean(e.look)
+
+/* ------------------------------------------------------------ the inputs */
+
+const events = []
+for (const line of readFileSync(P.file, 'utf8').split('\n')) {
+  if (!line.trim()) continue
+  try {
+    events.push({ ...JSON.parse(line), seq: events.length })
+  } catch {
+    /* the last line of a log still being written */
+  }
+}
+/* The gate's one-second verdicts: the share of the switch's window called voiced, at any moment of the log. */
+const soundRows = events.filter((e) => e.k === 'sound')
+const voicedAt = (at) => {
+  let lo = 0
+  let hi = soundRows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (soundRows[mid].at <= at) lo = mid + 1
+    else hi = mid
+  }
+  let n = 0
+  let v = 0
+  for (let i = lo - 1; i >= 0 && at - soundRows[i].at <= SWITCH_VOICED_WINDOW_MS; i -= 1) {
+    n += 1
+    if (soundRows[i].voiced) v += 1
+  }
+  return n ? v / n : 0
+}
+
+const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
+const truth = truthOf(P.svc)
+const said = readTranscript(`.cache/captions/${P.svc}.en.srt`).sort((a, b) => a.at - b.at)
+const reference = referenceOf(truth, P.svc)
+const ownItems = libraryOf(truth, P.svc)
+
+/* Another service's songs, less every song this service sang. */
+const bothWays = (a, b) => {
+  if (!a.size || !b.size) return 0
+  let n = 0
+  for (const x of a) if (b.has(x)) n += 1
+  return n / Math.max(a.size, b.size)
+}
+const foreignOf = (o) => {
+  const ownFiles = new Set(
+    [...corpusSongs(truth, P.svc).songs, ...corpusSongs(truth, P.svc, { from: 'transcript' }).songs]
+      .map((s) => s.library)
+      .filter(Boolean)
+  )
+  const sungTitles = (truth.songs ?? []).map((s) => String(s.title))
+  const p = corpusSongs(truthOf(o), o, {})
+  const kept = []
+  const dropped = { file: 0, title: 0, words: 0 }
+  let n = 0
+  for (const song of p.songs) {
+    n += 1
+    if (song.library && ownFiles.has(song.library)) {
+      dropped.file += 1
+      continue
+    }
+    const names = song.sungAs ?? [song.name]
+    if (names.some((a) => sungTitles.some((b) => looksLike(a, b) || looksLike(b, a)))) {
+      dropped.title += 1
+      continue
+    }
+    const keys = song.slides.map(slideKeys).filter((k) => k.size >= 3)
+    const twin = keys.filter((k) => reference.some((r) => bothWays(k, r) >= 0.6)).length
+    if (keys.length && twin / keys.length >= 0.3) {
+      dropped.words += 1
+      continue
+    }
+    kept.push({ ...song, id: `${o}-i${n}`, kind: 'song', foreign: o })
+  }
+  return { kept, dropped, fallback: p.fallback, total: p.songs.length }
+}
+const OFF = process.env.OFF ?? null
+const MIX = OFF ? null : (process.env.MIX ?? null)
+const foreign = OFF || MIX ? foreignOf(OFF ?? MIX) : null
+const items = OFF ? foreign.kept : MIX ? [...ownItems, ...foreign.kept] : ownItems
+const listLabel = OFF
+  ? `off-sheet ${OFF} (${foreign.kept.length} of its ${foreign.total} songs; dropped as this service's: file ${foreign.dropped.file}, title ${foreign.dropped.title}, words ${foreign.dropped.words}${foreign.fallback ? `; ${foreign.fallback}` : ''})`
+  : MIX
+    ? `own ${ownItems.length} + ${foreign.kept.length} distractors from ${MIX} (of ${foreign.total}; dropped file ${foreign.dropped.file}, title ${foreign.dropped.title}, words ${foreign.dropped.words})`
+    : `own (${ownItems.length} songs${P.songsFrom ? `, from the ${P.songsFrom}` : ", the church's library"})`
+const isForeign = (id) => Boolean(foreign) && foreign.kept.some((i) => i.id === id)
+const index = new SongIndex(items)
+const ownIndex = OFF || MIX ? new SongIndex(ownItems) : index
+
+// The exact name first: "You Are Good" is also the start of "You Are Good and Your Mercy Is Forever".
+const byName = (name) =>
+  ownItems.find((i) => i.name.toLowerCase() === String(name).toLowerCase()) ??
+  ownItems.find((i) => looksLike(i.name, name) || looksLike(name, i.name)) ??
+  null
+const itemOf = (id) => items.find((i) => i.id === id) ?? null
+const short = (id, n = 24) => {
+  const s = itemOf(id)?.name ?? String(id)
+  return s.length > n ? `${s.slice(0, n - 2)}..` : s
+}
+const rec = (at) => P.from + at / 1000
+const clock = (sec) => (Number.isFinite(sec) ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}` : '-')
+
+let segs =
+  P.segments && existsSync(P.segments)
+    ? [...(JSON.parse(readFileSync(P.segments, 'utf8')).segments ?? [])].sort((a, b) => a.at - b.at)
+    : []
+// With no record of the run's segments the log is one singing segment (the transcript log is the worship set).
+const kindAt = (sec) => {
+  let k = segs.length ? 'unknown' : 'praise'
+  for (const s of segs) if (s.at <= sec) k = s.kind
+  return k
+}
+const tsegs = [...(truth.segments ?? [])].sort((a, b) => a.at - b.at)
+const truthKindAt = (sec) => {
+  let k = 'unknown'
+  for (const s of tsegs) if (s.at <= sec) k = s.kind
+  return k
+}
+/* Caption words within 15 s either side: speech runs about 70-80, singing about 35. */
+const firstAtOrAfter = (x) => {
+  let lo = 0
+  let hi = said.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (said[mid].at < x) lo = mid + 1
+    else hi = mid
+  }
+  return lo
+}
+const wordPrefix = [0]
+for (const c of said) wordPrefix.push(wordPrefix[wordPrefix.length - 1] + c.text.split(/\s+/).filter(Boolean).length)
+const capWords = (t) => wordPrefix[firstAtOrAfter(t + 15.0001)] - wordPrefix[firstAtOrAfter(t - 15)]
+/**
+ * A non-singing part of the service: the sheet or the ground truth calls it
+ * something other than singing, and the captions are as dense as speech.
+ */
+const spokenAt = (t) => (!segmentSings(truthKindAt(t)) || !segmentSings(kindAt(t))) && capWords(t) >= 40
+
+/* ------------------------------------------------------------- the replay */
+
+const entryRule = new SongEntry()
+
+const simulate = (switching, inject, idx) => {
+  let recent = []
+  let position = null
+  let left = null
+  let lastSongAt = -Infinity
+  let lastLyricAt = -Infinity
+  let lastAgreedAt = -Infinity
+  let lastFinalAt = -Infinity
+  let segIndex = null
+  const shows = []
+  /** Settled lines naming another song while the song up is inside the switch's window. */
+  const context = []
+  /** Every looked-at settled line with a song up unagreed SWITCH_AFTER_MS or more, by part of the service. */
+  const staleLines = { spoken: 0, sung: 0 }
+  const stopped = new Map()
+  const stop = (why) => stopped.set(why, (stopped.get(why) ?? 0) + 1)
+  let injected = 0
+
+  const show = (e, itemId, slideIndex, path, extra = {}) => {
+    const settled = path !== 'fast'
+    const before = position
+    if (position && (position.itemId !== itemId || position.slideIndex !== slideIndex)) {
+      left = { ...position, at: e.at, settled }
+    }
+    position = { itemId, slideIndex }
+    if (settled) lastSongAt = e.at
+    shows.push({ at: e.at, seq: e.seq, itemId, slideIndex, settled, path, entered: before?.itemId !== itemId, before, ...extra })
+  }
+  const forget = (e, why) => {
+    if (position) shows.push({ at: e.at, seq: e.seq, itemId: null, slideIndex: null, settled: true, path: why, before: position })
+    position = null
+    left = null
+  }
+
+  for (const e of events) {
+    const sec = rec(e.at)
+    // enterSegment drops the place.
+    let si = segIndex ?? -1
+    while (si + 1 < segs.length && segs[si + 1].at <= sec) si += 1
+    if (segIndex === null) segIndex = si
+    else if (si !== segIndex) {
+      segIndex = si
+      forget(e, 'segment')
+    }
+
+    if (e.k === 'show') {
+      // The model path's answer, as recorded, where the app would still take it.
+      if (!e.settled || !inject.has(e.seq)) continue
+      const item = byName(e.name)
+      if (!item) continue
+      const ask = lastFinalAt
+      if (position && (position.itemId === item.id || ask - lastAgreedAt <= SONG_STALE_MS)) continue
+      injected += 1
+      show(e, item.id, e.slide, 'model')
+      lastAgreedAt = ask
+      continue
+    }
+    if (e.k !== 'line') continue
+
+    if (e.final) {
+      /* onLine for a settled line: recentHeard, the match, lastLyricAt, takeSongLine, the idle clear. */
+      lastFinalAt = e.at
+      recent = [...recent.filter((l) => l.id !== e.id), { id: e.id, at: e.at, text: e.text }]
+        .filter((l) => e.at - l.at < MATCH_WINDOW_MS)
+        .slice(-KEEP_LINES)
+      const heardText = recent.map((l) => l.text).join(' ')
+      const m = lookOf(e) ? idx.match(heardText, position) : null
+      if (m && shouldFollow(m, m.itemId === position?.itemId, true)) lastLyricAt = e.at
+      const staleMs = position ? e.at - lastAgreedAt : Infinity
+      const voiced = voicedAt(e.at)
+      if (lookOf(e) && position && staleMs >= SWITCH_AFTER_MS) {
+        const part = spokenAt(sec) ? 'spoken' : 'sung'
+        staleLines[part] += 1
+        // Whether the gate would have kept it out: the 20 s singing memory, and the voiced share.
+        if (e.sing) staleLines[`${part}Sing`] = (staleLines[`${part}Sing`] ?? 0) + 1
+        if (voiced >= SWITCH_VOICED_SHARE) staleLines[`${part}Voiced`] = (staleLines[`${part}Voiced`] ?? 0) + 1
+      }
+      if (m) {
+        const same = m.itemId === position?.itemId
+        const good = shouldFollow(m, same, e.sing)
+        if (same) {
+          if (good) {
+            if (ORDER === 'words' && staleReturn(left, m, e.at)) lastAgreedAt = e.at
+            else {
+              show(e, m.itemId, m.slideIndex, 'settled')
+              lastAgreedAt = e.at
+            }
+          }
+        } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits)) {
+          show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
+          lastAgreedAt = e.at
+        } else if (switching) {
+          // takeSongLine: a switch, never an entry.
+          const inWindow = Boolean(position) && staleMs >= SWITCH_AFTER_MS && staleMs < SONG_STALE_MS
+          const pass = Boolean(position) && switchesSooner(m, good, staleMs, SONG_STALE_MS, segmentSings(kindAt(sec)), voiced)
+          const feats = { sing: Boolean(e.sing), voiced, logged: typeof e.voiced === 'number' ? e.voiced : null }
+          if (inWindow) context.push({ at: e.at, m, pass, spoken: spokenAt(sec), over: position.itemId, staleMs, ...feats })
+          if (pass) {
+            show(e, m.itemId, m.slideIndex, 'switch', { m, staleMs, ...feats })
+            lastAgreedAt = e.at
+          } else {
+            stop(
+              !position
+                ? 'switch: nothing up'
+                : staleMs < SWITCH_AFTER_MS
+                  ? 'switch: the song up agreed with lately'
+                  : staleMs >= SONG_STALE_MS
+                    ? "switch: the song up gone 45 s, the model path's"
+                    : 'switch: under its bar'
+            )
+          }
+        }
+      }
+      if (position) {
+        // roomIsSinging, with the run's own segment kind.
+        const stillSinging = segmentSings(kindAt(sec)) || Math.min(e.at - lastSongAt, e.at - lastLyricAt) < SINGING_MEMORY_MS
+        if (!stillSinging && e.at - lastSongAt > SONG_IDLE_MS) forget(e, 'idle')
+      }
+      continue
+    }
+
+    /* followProvisional, as the log was recorded under. */
+    if (!position) {
+      stop('fast: no song up')
+      continue
+    }
+    if (!lookOf(e) || !e.sing) {
+      stop('fast: not looking, or no singing heard')
+      continue
+    }
+    const heard = [...recent.filter((l) => l.id !== e.id).map((l) => l.text), e.text].join(' ')
+    const m = idx.match(heard, position)
+    if (!m) {
+      stop('fast: matched nothing')
+      continue
+    }
+    if (m.itemId !== position.itemId) {
+      stop('fast: matched another song')
+      continue
+    }
+    if (m.slideIndex === position.slideIndex) {
+      stop('fast: the slide already up')
+      continue
+    }
+    if (m.hits < PROVISIONAL_MOVE_WORDS) {
+      stop('fast: under 2 of the words')
+      continue
+    }
+    if (ORDER === 'words') {
+      const there = idx.pairsOnSlide(heard, m.itemId, m.slideIndex)
+      const here = idx.pairsOnSlide(heard, position.itemId, position.slideIndex)
+      if (!fastMove(position, m, left, e.at, there, here)) {
+        stop('fast: order and words do not decide')
+        continue
+      }
+    } else if (!movesForward(position, m, PROVISIONAL_STEPS)) {
+      stop('fast: not one slide forward')
+      continue
+    }
+    if (!shouldFollow(m, true, true)) {
+      stop('fast: too weak')
+      continue
+    }
+    show(e, m.itemId, m.slideIndex, 'fast')
+  }
+  return { shows, stopped, injected, context, staleLines }
+}
+
+/* ------------------------------------------------------- is it the app */
+
+const recorded = events.filter((e) => e.k === 'show')
+const pairUp = (rec_, mine) => {
+  const used = new Set()
+  const pairs = []
+  const unmatched = []
+  for (const r of rec_) {
+    const id = byName(r.name)?.id
+    const hit = mine.findIndex((m, i) => !used.has(i) && m.itemId === id && m.slideIndex === r.slide && Math.abs(m.at - r.at) <= 250)
+    if (hit >= 0) {
+      used.add(hit)
+      pairs.push([r, mine[hit]])
+    } else unmatched.push(r)
+  }
+  return { n: pairs.length, pairs, unmatched, extra: mine.filter((_, i) => !used.has(i)) }
+}
+/* Whether the app recorded this log with the switch in it. */
+const recordedSwitches = recorded.filter((r) => r.why === 'switch')
+const RECORDED_SWITCHING = process.env.CHECK_RULE === '1' || recordedSwitches.length > 0
+// The settled shows the recompute cannot explain are the model path's; always found on the run's own list.
+const pass0 = simulate(RECORDED_SWITCHING, new Set(), ownIndex)
+const inject = OFF
+  ? new Set()
+  : new Set(
+      pairUp(
+        recorded.filter((r) => r.settled),
+        pass0.shows.filter((s) => s.settled && s.itemId !== null)
+      ).unmatched.map((r) => r.seq)
+    )
+if (STUCK) {
+  segs = [{ at: 0, kind: STUCK }]
+  FORCE_LOOK = segmentSings(STUCK)
+  console.log(`   STUCK: the sheet held at ${STUCK} for the whole log (model answers found in the real world); every line looked at: ${FORCE_LOOK}`)
+}
+const base = simulate(false, inject, index)
+const variant = SWITCHING ? simulate(true, inject, index) : base
+
+const out = { log: LOGKEY, list: OFF ? `off:${OFF}` : MIX ? `mix:${MIX}` : 'own', stuck: STUCK, switching: SWITCHING }
+
+/* -------------------------------------------------------------- the score */
+
+const liveAtOf = (shows) => (when) => {
+  let seen = null
+  for (const s of shows) {
+    if (rec(s.at) <= when) seen = s
+    else break
+  }
+  return seen && seen.itemId !== null ? seen : null
+}
+const logStart = rec(events[0].at)
+const until = rec(events[events.length - 1].at)
+
+const heardCache = new Map()
+const heardAt = (t) => {
+  const k = Math.round(t)
+  if (!heardCache.has(k)) heardCache.set(k, heardAround(said, k))
+  return heardCache.get(k)
+}
+const keysOf = new Map(items.map((i) => [i.id, i.slides.map(slideKeys)]))
+const placesIds = (ids, t) => {
+  const h = heardAt(t)
+  return h.size >= 3 && ids.some((id) => (keysOf.get(id) ?? []).some((k) => k.size >= 3 && shareHeard(k, h) >= HEARD_SHARE))
+}
+const placedAny = (t) => {
+  const h = heardAt(t)
+  return h.size >= 3 && reference.some((k) => shareHeard(k, h) >= HEARD_SHARE)
+}
+
+/* Presentations that are the same song filed twice, word for word. */
+const twinShare = (a, b) => {
+  const mine = (keysOf.get(a) ?? []).filter((k) => k.size >= 3)
+  if (!mine.length) return 0
+  return mine.filter((k) => (keysOf.get(b) ?? []).some((o) => bothWays(k, o) >= 0.6)).length / mine.length
+}
+const group = new Map(items.map((i) => [i.id, new Set([i.id])]))
+for (const a of items) {
+  for (const b of items) {
+    if (a.id < b.id && Math.max(twinShare(a.id, b.id), twinShare(b.id, a.id)) >= 0.5) {
+      const merged = new Set([...group.get(a.id), ...group.get(b.id)])
+      for (const id of merged) group.set(id, merged)
+    }
+  }
+}
+const sameSong = (x, y) => x === y || Boolean(group.get(x)?.has(y))
+
+/* When the room began singing the song an entry put up. */
+const onsetOf = (ids, t, floor) => {
+  let near = null
+  for (let d = 0; d <= 12 && near === null; d += 1) {
+    if (placesIds(ids, t - d)) near = t - d
+    else if (placesIds(ids, t + d)) near = t + d
+  }
+  if (near === null) return null
+  let earliest = near
+  for (let u = near - 1; u > floor && near - u < 900; u -= 1) {
+    if (placesIds(ids, u)) earliest = u
+    else if (earliest - u > 10) break
+  }
+  for (const c of said.filter((x) => x.at >= earliest - 6 && x.at <= earliest + 6)) {
+    const fwd = new Set(
+      lyricKeys(
+        said
+          .filter((x) => x.at >= c.at && x.at <= c.at + 6)
+          .map((x) => x.text)
+          .join(' ')
+      )
+    )
+    if (ids.some((id) => (keysOf.get(id) ?? []).some((k) => k.size >= 3 && shareHeard(k, fwd) >= HEARD_SHARE))) return c.at
+  }
+  return earliest
+}
+
+const pct = (xs, p) => {
+  const s = [...xs].sort((a, b) => a - b)
+  return s.length ? s[Math.min(s.length - 1, Math.max(0, Math.ceil(p * s.length) - 1))] : NaN
+}
+const f1 = (x) => (Number.isFinite(x) ? x.toFixed(1) : '-')
+
+const judge = (itemId, t) => {
+  if (isForeign(itemId)) return 'FALSE: not on this service'
+  const near = [t - 6, t, t + 6]
+  if (near.some((w) => placesIds([...group.get(itemId)], w))) return 'right'
+  if (near.some((w) => placedAny(w))) return 'other song placed'
+  return 'nothing placed'
+}
+
+const entriesOf = (shows) => {
+  const found = []
+  let prevItem = null
+  let cleared = null
+  let floor = -Infinity
+  for (const s of shows) {
+    if (s.itemId === null) {
+      cleared = prevItem
+      prevItem = null
+      continue
+    }
+    if (!(prevItem !== null && sameSong(prevItem, s.itemId))) {
+      const t = rec(s.at)
+      const reentry = prevItem === null && cleared !== null && sameSong(cleared, s.itemId)
+      const onset = reentry ? null : onsetOf([...group.get(s.itemId)], t, floor)
+      found.push({
+        s,
+        t,
+        over: prevItem,
+        reentry,
+        verdict: judge(s.itemId, t),
+        spoken: spokenAt(t),
+        kind: kindAt(t),
+        tkind: truthKindAt(t),
+        words: capWords(t),
+        onset,
+        lat: onset !== null && onset >= logStart + 6 ? t - onset : null,
+        clipped: onset !== null && onset < logStart + 6
+      })
+      if (!reentry) floor = t
+    }
+    prevItem = s.itemId
+    cleared = null
+  }
+  return found
+}
+
+const score = (run) => {
+  const { shows } = run
+  const liveAt = liveAtOf(shows)
+  const real = shows.filter((s) => s.itemId !== null)
+  const vis = []
+  for (const s of shows) {
+    const last = vis[vis.length - 1]
+    if (last && last.itemId === s.itemId && last.slideIndex === s.slideIndex) continue
+    vis.push(s)
+  }
+  let backSoon = 0
+  let quick = 0
+  for (let i = 1; i < vis.length; i += 1) {
+    const gap = vis[i].at - vis[i - 1].at
+    if (i >= 2 && vis[i].itemId === vis[i - 2].itemId && vis[i].slideIndex === vis[i - 2].slideIndex && gap < 5000) backSoon += 1
+    if (gap < 3000) quick += 1
+  }
+  const judged = wordsUp(
+    said,
+    reference,
+    items,
+    (when) => {
+      const up = liveAt(when)
+      return up && { itemId: up.itemId, slide: up.slideIndex }
+    },
+    logStart,
+    until
+  )
+  // Seconds with a foreign song, or any song, on the screens in a spoken part.
+  let spokenUp = 0
+  let foreignUp = 0
+  for (let when = Math.ceil(logStart); when <= until; when += 1) {
+    const up = liveAt(when)
+    if (!up) continue
+    if (isForeign(up.itemId)) foreignUp += 1
+    if (spokenAt(when)) spokenUp += 1
+  }
+  return {
+    slides: real.length,
+    unsettled: real.filter((s) => s.path === 'fast').length,
+    visible: vis.filter((s) => s.itemId !== null).length,
+    backSoon,
+    quick,
+    words: judged.placed ? (judged.words / judged.placed) * 100 : NaN,
+    song: judged.placed ? (judged.song / judged.placed) * 100 : NaN,
+    blank: judged.placed ? (judged.blank / judged.placed) * 100 : NaN,
+    // A song up that is not the one the captions place, as a share of placed moments.
+    wrongUp: judged.placed ? ((judged.placed - judged.song - judged.blank) / judged.placed) * 100 : NaN,
+    placed: judged.placed,
+    spokenUp,
+    foreignUp,
+    entries: entriesOf(shows)
+  }
+}
+
+console.log(
+  `== ${LOGKEY}  ${P.label}\n   ${P.file}  from ${P.from}  covers ${clock(logStart)}-${clock(until)}  fast path ${ORDER}  playlist ${listLabel}\n` +
+    `   segments ${segs.length ? segs.map((s) => `${clock(s.at)} ${s.kind}`).join(', ') : 'none recorded: all taken as singing'}` +
+    `${RECORDED_SWITCHING ? `\n   recorded with the switch (${recordedSwitches.length} of its shows were switches): the model path's shows are found with it on` : ''}`
+)
+
+if (process.env.CHECK === '1' && !OFF && !MIX && !STUCK) {
+  const checked = RECORDED_SWITCHING ? variant : base
+  const prov = pairUp(
+    recorded.filter((r) => !r.settled),
+    checked.shows.filter((s) => s.path === 'fast')
+  )
+  const sett = pairUp(
+    recorded.filter((r) => r.settled),
+    checked.shows.filter((s) => s.settled && s.itemId !== null)
+  )
+  const flagged = [...prov.pairs, ...sett.pairs].filter(([r]) => typeof r.entered === 'boolean')
+  const flagBad = flagged.filter(([r, m]) => r.entered !== m.entered)
+  console.log(
+    `check, ${RECORDED_SWITCHING ? 'with' : 'without'} the switch: unsettled moves app ${recorded.filter((r) => !r.settled).length}, recomputed ${checked.shows.filter((s) => s.path === 'fast').length}, same move same moment ${prov.n}; ` +
+      `settled shows app ${recorded.filter((r) => r.settled).length}, recomputed ${checked.shows.filter((s) => s.settled && s.itemId !== null).length} ` +
+      `(${inject.size} model-path shows injected as recorded, ${checked.injected} taken), same ${sett.n}; made and not recorded ${sett.extra.length}` +
+      (flagged.length ? `; the app's entered flag agrees on ${flagged.length - flagBad.length} of ${flagged.length} paired shows` : '') +
+      `; ${f1(((prov.n + sett.n) / Math.max(1, recorded.length)) * 100)}% of the app's ${recorded.length} shows reproduced`
+  )
+  out.check = {
+    shows: recorded.length,
+    same: prov.n + sett.n,
+    fastApp: recorded.filter((r) => !r.settled).length,
+    fastSame: prov.n,
+    fastMade: checked.shows.filter((s) => s.path === 'fast').length,
+    settledApp: recorded.filter((r) => r.settled).length,
+    settledSame: sett.n,
+    settledMade: checked.shows.filter((s) => s.settled && s.itemId !== null).length,
+    injected: inject.size,
+    taken: checked.injected,
+    entered: flagged.length ? `${flagged.length - flagBad.length}/${flagged.length}` : null
+  }
+  if (sett.extra.length) {
+    console.log(`  made, not recorded: ${sett.extra.slice(0, 12).map((s) => `${clock(rec(s.at))} ${short(s.itemId, 16)}#${s.slideIndex}`).join(', ')}${sett.extra.length > 12 ? ' ...' : ''}`)
+  }
+  if (sett.unmatched.length) {
+    console.log(`  recorded, not made (model path): ${sett.unmatched.slice(0, 12).map((r) => `${clock(rec(r.at))} ${r.name.slice(0, 16)}#${r.slide}`).join(', ')}${sett.unmatched.length > 12 ? ' ...' : ''}`)
+  }
+  if (prov.unmatched.length || prov.extra.length) {
+    console.log(`  unsettled moves recorded, not made ${prov.unmatched.length}; made, not recorded ${prov.extra.length}`)
+  }
+  if (flagBad.length) console.log(`  entered flag differs at ${flagBad.slice(0, 8).map(([r]) => clock(rec(r.at))).join(', ')}`)
+  if (RECORDED_SWITCHING) {
+    const sw = pairUp(recordedSwitches, checked.shows.filter((s) => s.path === 'switch'))
+    const gaps = sw.pairs.filter(([, s]) => s.logged !== null).map(([, s]) => Math.abs(s.logged - s.voiced))
+    console.log(
+      `  switches: the app made ${recordedSwitches.length}, the replay ${checked.shows.filter((s) => s.path === 'switch').length}, the same ${sw.n}` +
+        `${sw.unmatched.length ? ` (not made: ${sw.unmatched.map((r) => `${clock(rec(r.at))} ${r.name.slice(0, 16)}#${r.slide}`).join(', ')})` : ''}` +
+        `; logged voiced share against the replay's: largest gap ${gaps.length ? Math.max(...gaps).toFixed(2) : '-'} over ${gaps.length}`
+    )
+    out.check.switches = { app: recordedSwitches.length, same: sw.n, voicedGap: gaps.length ? Math.max(...gaps) : null }
+  }
+}
+
+const b = score(base)
+const v = SWITCHING ? score(variant) : b
+
+const lines = events.filter((e) => e.k === 'line')
+const mins = (events[events.length - 1].at - events[0].at) / 60000
+console.log(
+  `   lines a minute: settled ${f1(lines.filter((e) => e.final).length / mins)}, unsettled ${f1(lines.filter((e) => !e.final).length / mins)}; ` +
+    `settled lines looked at in spoken parts ${lines.filter((e) => e.final && lookOf(e) && spokenAt(rec(e.at))).length}, in sung parts ${lines.filter((e) => e.final && lookOf(e) && !spokenAt(rec(e.at))).length}`
+)
+
+/* Second by second where the captions place a song: what the screens showed without the switch, and with it. */
+if (SWITCHING) {
+  const bl = liveAtOf(base.shows)
+  const vl = liveAtOf(variant.shows)
+  const cls = (liveAt, when) => {
+    const up = liveAt(when)
+    if (!up) return 'blank'
+    const h = heardAt(when)
+    return (keysOf.get(up.itemId) ?? []).some((k) => shareHeard(k, h) >= HEARD_SHARE) ? 'song' : 'other'
+  }
+  const tr = new Map()
+  const worse = []
+  for (let when = Math.ceil(logStart); when <= until; when += 1) {
+    if (!placedAny(when)) continue
+    const k = `${cls(bl, when)}->${cls(vl, when)}`
+    tr.set(k, (tr.get(k) ?? 0) + 1)
+    if (k === 'song->other' || k === 'blank->other') worse.push({ when, k, up: vl(when)?.itemId })
+  }
+  const runs = []
+  for (const w of worse) {
+    const last = runs[runs.length - 1]
+    if (last && w.when - last.to <= 3 && last.k === w.k) last.to = w.when
+    else runs.push({ from: w.when, to: w.when, k: w.k, up: w.up })
+  }
+  console.log(`   seconds the captions place a song, without -> with the switch: ${[...tr.entries()].sort().map(([k, n]) => `${k} ${n}`).join(', ')}`)
+  console.log(`   stretches the switch made worse (the song, or blank, -> another song): ${runs.map((r) => `${clock(r.from)}-${clock(r.to)} ${r.k} ${short(r.up, 18)}`).join('; ') || 'none'}`)
+  out.madeWorse = runs.map((r) => ({ from: r.from, to: r.to, k: r.k, song: itemOf(r.up)?.name ?? r.up }))
+}
+
+const latOf = (sc) => sc.entries.filter((x) => x.lat !== null).map((x) => x.lat)
+const describe = (label, sc) => {
+  const by = (p) => sc.entries.filter((x) => x.s.path === p).length
+  const tally = (xs) => {
+    const m = new Map()
+    for (const x of xs) m.set(x.verdict, (m.get(x.verdict) ?? 0) + 1)
+    return [...m.entries()].map(([k, n]) => `${n} ${k}`).join(', ') || 'none'
+  }
+  const lat = latOf(sc)
+  console.log(
+    `${label}\n` +
+      `  slides shown ${sc.slides} (${sc.unsettled} on unsettled text); visible changes ${sc.visible}, back to the one before inside 5 s ${sc.backSoon}, inside 3 s ${sc.quick}\n` +
+      `  words on the screens ${f1(sc.words)}% of ${sc.placed} moments the captions place a song (that song up ${f1(sc.song)}%, blank ${f1(sc.blank)}%, ANOTHER SONG UP ${f1(sc.wrongUp)}%); ` +
+      `seconds a song was up in a spoken part ${sc.spokenUp}${foreign ? `, a foreign song up ${sc.foreignUp} s` : ''}\n` +
+      `  song entries ${sc.entries.length}: settled bar ${by('settled')}, the switch ${by('switch')}, model ${by('model')}, re-entries ${sc.entries.filter((x) => x.reentry).length}; ` +
+      `by the captions: ${tally(sc.entries)}\n` +
+      `  caption onset to song up: median ${f1(pct(lat, 0.5))} s, p90 ${f1(pct(lat, 0.9))} s over ${lat.length} [${[...lat].sort((a, c) => a - c).map((x) => x.toFixed(0)).join(' ')}]`
+  )
+}
+describe('  without the switch', b)
+if (SWITCHING) describe('  with the switch', v)
+
+/* Per song change: the entries without the switch that have an onset, and when the switch put the same song up. */
+const perEntry = []
+if (SWITCHING) {
+  const bl = b.entries.filter((x) => !x.reentry)
+  // Re-entries too: a song the switch entered, lost to a clear, and entered again is still its entry.
+  const vl = v.entries
+  const used = new Set()
+  for (let i = 0; i < bl.length; i += 1) {
+    const x = bl[i]
+    // No further back than the previous entry, nor two minutes before this one's onset.
+    const lo = Math.max(i > 0 ? bl[i - 1].t - 1 : -Infinity, (x.onset ?? x.t) - 120)
+    const j = vl.findIndex((y, k) => !used.has(k) && sameSong(y.s.itemId, x.s.itemId) && y.t > lo && y.t <= x.t + 10)
+    const y = j >= 0 ? vl[j] : null
+    if (j >= 0) used.add(j)
+    perEntry.push({ x, y })
+  }
+  if (!QUIET) {
+    console.log('  per song change (without -> with the switch; seconds after the caption onset):')
+    for (const { x, y } of perEntry) {
+      const bl_ = x.onset !== null && !x.clipped ? x.t - x.onset : null
+      const vl_ = y && x.onset !== null && !x.clipped ? y.t - x.onset : null
+      console.log(
+        `    ${clock(x.t)} ${short(x.s.itemId).padEnd(24)} onset ${x.onset === null ? '-    ' : clock(x.onset)}${x.clipped ? '(before the log)' : ''} ` +
+          `without ${bl_ === null ? '-' : bl_.toFixed(1)} (${x.s.path}) -> with ${y ? `${vl_ === null ? clock(y.t) : vl_.toFixed(1)} (${y.s.path}${y.s.path === 'switch' ? ` f${y.s.m.fresh} p${y.s.m.pairs} c${y.s.m.cover.toFixed(2)} ${y.s.m.confidence}/${y.s.m.margin}, song up unagreed ${f1(y.s.staleMs / 1000)} s` : ''})` : 'not entered'}` +
+          `${bl_ !== null && vl_ !== null ? `  gain ${(bl_ - vl_).toFixed(1)} s` : ''}`
+      )
+    }
+  }
+  const gains = perEntry.filter(({ x, y }) => y && x.lat !== null).map(({ x, y }) => x.t - y.t)
+  console.log(
+    `  gain per song change with an onset: median ${f1(pct(gains, 0.5))} s, p90 ${f1(pct(gains, 0.9))} s over ${gains.length}; sooner ${gains.filter((g) => g > 0.5).length}, later ${gains.filter((g) => g < -0.5).length}; ` +
+      `entries without the switch it never made ${perEntry.filter(({ y }) => !y).length}`
+  )
+  out.gains = gains
+}
+
+/* Every entry that is not plainly right, and every entry the switch made: what went up, over what, where, why. */
+const listWrong = (label, sc) => {
+  const bad = sc.entries.filter((x) => x.verdict !== 'right' || x.spoken || x.s.path === 'switch')
+  console.log(`  ${label}: entries by the switch, or not right, or in a spoken part: ${bad.length}`)
+  for (const x of bad) {
+    const m = x.s.m
+    console.log(
+      `    ${clock(x.t)} ${x.s.path.padEnd(8)} ${short(x.s.itemId).padEnd(24)} #${String(x.s.slideIndex).padEnd(2)} over ${x.over ? short(x.over, 18) : x.reentry ? 'nothing (re-entry)' : 'nothing'}  ` +
+        `-> ${x.verdict}; sheet ${x.kind}, truth ${x.tkind}, caption words/30 s ${x.words}${x.spoken ? ' SPOKEN PART' : ''}` +
+        (m ? `; f${m.fresh} p${m.pairs} c${m.cover.toFixed(2)} h${m.hits} ${m.confidence}/${m.margin}` : '') +
+        (x.s.staleMs !== undefined && Number.isFinite(x.s.staleMs) ? `, song up unagreed ${f1(x.s.staleMs / 1000)} s` : '')
+    )
+  }
+}
+if (!QUIET) {
+  if (!SWITCHING || foreign) listWrong('without the switch', b)
+  if (SWITCHING) listWrong('with the switch', v)
+}
+
+/* The switch's context in the replay: settled lines with a song up gone quiet, and what the switch said. */
+if (SWITCHING) {
+  const cx = variant.context
+  const sp = cx.filter((c) => c.spoken)
+  const passSp = sp.filter((c) => c.pass)
+  console.log(
+    `  the switch's context: looked-at settled lines with a song up unagreed ${SWITCH_AFTER_MS / 1000} s or more: spoken parts ${variant.staleLines.spoken}, sung parts ${variant.staleLines.sung}; ` +
+      `naming another song inside its window: spoken ${sp.length} (switched ${passSp.length}), sung ${cx.length - sp.length} (switched ${cx.filter((c) => !c.spoken && c.pass).length})`
+  )
+  for (const c of passSp) {
+    console.log(
+      `    spoken: ${clock(rec(c.at))} ${short(c.m.itemId)} over ${c.over ? short(c.over, 18) : 'nothing'} f${c.m.fresh} c${c.m.cover.toFixed(2)} ${c.m.confidence}/${c.m.margin} sing ${c.sing ? 1 : 0} voiced ${c.voiced.toFixed(2)}`
+    )
+  }
+  const sl = variant.staleLines
+  const spokenAll = events.filter((e) => e.k === 'line' && e.final && lookOf(e) && spokenAt(rec(e.at)))
+  const gate = {
+    spokenLines: spokenAll.length,
+    flagOpen: spokenAll.filter((e) => e.sing).length,
+    voicedEnough: spokenAll.filter((e) => voicedAt(e.at) >= SWITCH_VOICED_SHARE).length,
+    staleSpoken: sl.spoken,
+    staleSpokenFlag: sl.spokenSing ?? 0,
+    staleSpokenVoiced: sl.spokenVoiced ?? 0
+  }
+  console.log(
+    `  the gate in spoken parts: of ${gate.spokenLines} looked-at settled lines, the 20 s singing flag open at ${gate.flagOpen}, ` +
+      `a voiced share of ${SWITCH_VOICED_SHARE} or more at ${gate.voicedEnough}; of the ${sl.spoken} with a song up gone quiet: flag open ${gate.staleSpokenFlag}, ` +
+      `voiced ${gate.staleSpokenVoiced} (sung parts: ${sl.sung}, flag ${sl.sungSing ?? 0}, voiced ${sl.sungVoiced ?? 0})`
+  )
+  // Every switch, a twin of the song up included: the entry list counts twins as one song.
+  const sw = variant.shows.filter((s) => s.path === 'switch')
+  console.log(`  every switch: ${sw.length}`)
+  for (const s of sw) {
+    const t = rec(s.at)
+    console.log(
+      `    ${clock(t)} ${short(s.itemId).padEnd(24)} #${String(s.slideIndex).padEnd(2)} over ${s.before ? short(s.before.itemId, 18) : 'nothing'}` +
+        `${s.before && sameSong(s.before.itemId, s.itemId) ? ' (a twin of it)' : ''} -> ${judge(s.itemId, t)}` +
+        `${s.before ? ` [song replaced ${[t - 6, t, t + 6].some((w) => placesIds([...group.get(s.before.itemId)], w)) ? 'WAS STILL PLACED' : 'not placed'}; new slide's words ${[t - 6, t, t + 6].some((w) => { const h = heardAt(w); const k = (keysOf.get(s.itemId) ?? [])[s.slideIndex]; return k && k.size >= 3 && h.size >= 3 && shareHeard(k, h) >= HEARD_SHARE }) ? 'heard' : 'not heard'}]` : ''}; ` +
+        `sheet ${kindAt(t)}, truth ${truthKindAt(t)}, caption words ${capWords(t)}${spokenAt(t) ? ' SPOKEN PART' : ''}; ` +
+        `f${s.m.fresh} p${s.m.pairs} c${s.m.cover.toFixed(2)} h${s.m.hits} ${s.m.confidence}/${s.m.margin}; unagreed ${f1(s.staleMs / 1000)} s, sing ${s.sing ? 1 : 0}, voiced ${s.voiced.toFixed(2)}` +
+        `${s.logged !== null ? ` (logged ${s.logged.toFixed(2)})` : ''}`
+    )
+  }
+  out.gate = gate
+  out.switches = sw.map((s) => ({
+    t: rec(s.at),
+    song: itemOf(s.itemId)?.name ?? s.itemId,
+    over: s.before ? (itemOf(s.before.itemId)?.name ?? s.before.itemId) : null,
+    twin: Boolean(s.before && sameSong(s.before.itemId, s.itemId)),
+    verdict: judge(s.itemId, rec(s.at)),
+    foreign: isForeign(s.itemId),
+    spoken: spokenAt(rec(s.at)),
+    kind: kindAt(rec(s.at)),
+    staleMs: s.staleMs,
+    sing: s.sing,
+    voiced: s.voiced,
+    logged: s.logged
+  }))
+}
+
+/*
+ * The worst case: every settled line looked at, matched against nothing, the
+ * switch's own bar with its context (a song up gone quiet) taken as given.
+ * Episodes: the same song (or its twin) again within 30 s is one opportunity.
+ */
+let exposure = null
+if (SWITCHING && process.env.EXPOSE !== '0') {
+  let recent = []
+  const hits = []
+  for (const e of events) {
+    if (e.k !== 'line' || !e.final) continue
+    recent = [...recent.filter((l) => l.id !== e.id), { id: e.id, at: e.at, text: e.text }]
+      .filter((l) => e.at - l.at < MATCH_WINDOW_MS)
+      .slice(-KEEP_LINES)
+    if (!lookOf(e)) continue
+    const m = index.match(recent.map((l) => l.text).join(' '), null)
+    const good = Boolean(m) && shouldFollow(m, false, true)
+    const t = rec(e.at)
+    if (m && switchesSooner(m, good, SWITCH_AFTER_MS, SONG_STALE_MS, segmentSings(kindAt(t)), voicedAt(e.at))) {
+      const full = entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits)
+      hits.push({ at: e.at, t, itemId: m.itemId, full, m })
+    }
+  }
+  const eps = []
+  for (const h of hits) {
+    const last = [...eps].reverse().find((x) => sameSong(x.itemId, h.itemId) && h.at - x.end <= 30_000)
+    if (last) {
+      last.end = h.at
+      last.n += 1
+      last.full ||= h.full
+    } else eps.push({ itemId: h.itemId, start: h.at, end: h.at, n: 1, full: h.full, m: h.m })
+  }
+  for (const x of eps) {
+    const t = rec(x.start)
+    x.verdict = judge(x.itemId, t)
+    x.spoken = spokenAt(t)
+  }
+  const spoken = eps.filter((x) => x.spoken)
+  const hours = lines.filter((e) => e.final && lookOf(e) && spokenAt(rec(e.at))).length
+  exposure = {
+    episodes: eps.length,
+    spoken: spoken.length,
+    spokenBelowBar: spoken.filter((x) => !x.full).length,
+    spokenNotRight: spoken.filter((x) => x.verdict !== 'right').length,
+    sungNotRight: eps.filter((x) => !x.spoken && x.verdict !== 'right').length,
+    sungNotRightBelowBar: eps.filter((x) => !x.spoken && x.verdict !== 'right' && !x.full).length
+  }
+  console.log(
+    `  worst case (every looked-at settled line, nothing up, the switch's context assumed): ${eps.length} episodes; in spoken parts ${spoken.length} ` +
+      `(${exposure.spokenBelowBar} below the settled bar, ${exposure.spokenNotRight} the captions do not place; over ${hours} spoken settled lines); ` +
+      `in sung parts not placed ${exposure.sungNotRight} (${exposure.sungNotRightBelowBar} below the settled bar)`
+  )
+  if (!QUIET) {
+    for (const x of eps.filter((y) => y.spoken || y.verdict !== 'right')) {
+      console.log(
+        `    ${clock(rec(x.start))}-${clock(rec(x.end))} ${short(x.itemId).padEnd(24)} ${x.n} line(s) ${x.full ? 'also at the settled bar' : 'below the settled bar'}  -> ${x.verdict}` +
+          `${x.spoken ? ' SPOKEN' : ''}; sheet ${kindAt(rec(x.start))}, truth ${truthKindAt(rec(x.start))}, caption words ${capWords(rec(x.start))}; first f${x.m.fresh} c${x.m.cover.toFixed(2)} ${x.m.confidence}/${x.m.margin}`
+      )
+    }
+  }
+}
+
+const held = [...variant.stopped.entries()].sort((a, c) => c[1] - a[1])
+if (!QUIET) console.log(`  lines that moved nothing (${SWITCHING ? 'with' : 'without'} the switch): ${held.map(([why, n]) => `${n} ${why}`).join(', ') || 'none'}`)
+
+if (process.env.OUT) {
+  const pack = (sc) => ({
+    slides: sc.slides,
+    visible: sc.visible,
+    backSoon: sc.backSoon,
+    quick: sc.quick,
+    words: sc.words,
+    song: sc.song,
+    wrongUp: sc.wrongUp,
+    placed: sc.placed,
+    spokenUp: sc.spokenUp,
+    foreignUp: sc.foreignUp,
+    entries: sc.entries.map((x) => ({
+      t: x.t,
+      song: itemOf(x.s.itemId)?.name ?? x.s.itemId,
+      path: x.s.path,
+      over: x.over ? (itemOf(x.over)?.name ?? x.over) : null,
+      reentry: x.reentry,
+      verdict: x.verdict,
+      spoken: x.spoken,
+      kind: x.kind,
+      lat: x.lat
+    })),
+    lat: latOf(sc)
+  })
+  out.base = pack(b)
+  out.variant = SWITCHING ? pack(v) : null
+  out.perEntry = perEntry.map(({ x, y }) => ({ song: itemOf(x.s.itemId)?.name, t: x.t, onset: x.onset, base: x.lat, switch: y && x.onset !== null && !x.clipped ? y.t - x.onset : null, path: y?.s.path ?? null }))
+  out.exposure = exposure
+  appendFileSync(process.env.OUT, `${JSON.stringify(out)}\n`)
+}

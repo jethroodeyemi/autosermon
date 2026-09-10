@@ -34,11 +34,13 @@ import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
 import { roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import {
+  SWITCH_VOICED_WINDOW_MS,
   SongEntry,
   SongIndex,
   fastMove,
   shouldFollow,
   staleReturn,
+  switchesSooner,
   type SongMatch,
   type SongPosition
 } from './songs'
@@ -260,6 +262,13 @@ const MATCH_WINDOW_MS = 30_000
 let singingAt = -Infinity
 let lastSungVoteAt = -Infinity
 let soundSeen = false
+/** The gate's verdicts of the last few seconds, voiced or not, for `switchesSooner`. */
+let gateSlices: Array<{ at: number; voiced: boolean }> = []
+/** The share of the gate's verdicts called voiced over the window a switch asks about. */
+const voicedShare = (at: number): number => {
+  const window = gateSlices.filter((s) => at - s.at <= SWITCH_VOICED_WINDOW_MS)
+  return window.length ? window.filter((s) => s.voiced).length / window.length : 0
+}
 /**
  * When the newest audio behind the line being acted on arrived, on the wall
  * clock.
@@ -544,13 +553,16 @@ const reload = async (): Promise<void> => {
 /** Puts a song slide on the screens. */
 /**
  * @param settled whether a line the recogniser has committed to put this up.
+ * @param why what put it up, when that is not the ordinary path: 'switch' for
+ *   `switchesSooner`. It goes on the follower log's show row, which is how a
+ *   replay tells the switch's shows from the rest.
  *
  * A slide moved on provisional text is shown and nothing more. It must not
  * touch `lastSongAt`, which is the clock behind "is the room still singing"
  * and behind a song going stale — those are judgements about the service, and
  * a guess that the next pass may withdraw has no business making them.
  */
-const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
+const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string): void => {
   const item = items.get(itemId)
   const slide = item?.slides[slideIndex]
   if (!item || !slide) return
@@ -592,6 +604,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
     slide: slideIndex,
     settled,
     entered,
+    why,
     lagMs: shownLagMs,
     wall: Date.now()
   })
@@ -706,6 +719,29 @@ const songsInPlay = (): SongIndex => {
  * is what left the follower entering 1.9 slides per song sung while the choir
  * sang on.
  *
+ * Switching from one song to the next is a third question, and
+ * `switchesSooner` asks it of a line `SongEntry` refused. A worship set moving
+ * on names its next song within seconds, but on two fresh word pairs where
+ * entry asks three, and waiting for the third was more than half the time from
+ * the choir's first words to the song on the screens. The two GPU runs of s14,
+ * replayed with the switch and without it:
+ *
+ *                                     run A           run B
+ *   song changes up sooner            5 of 9          5 of 8     by 5 to 83 s
+ *   song changes up later             none            none
+ *   another song up where the
+ *   captions place one               12.3 -> 7.3%    10.9 -> 6.7%
+ *   back to the slide before
+ *   inside five seconds                3 -> 4          6 -> 7
+ *
+ * It switched in no spoken part of six recordings of four services, nor with
+ * the sheet held at Praise for a whole service — the Sep 8 condition, an
+ * opening prayer inside a Praise item — once it stopped at SONG_STALE_MS. Before
+ * that cap, under the held sheet, a burst of music in a prayer switched to
+ * another service's song over one that had gone 396 s unagreed. Forty-five
+ * seconds is where a quiet song up already becomes the model path's question,
+ * so the switch has fifteen to forty-five seconds and the model the rest.
+ *
  * The slide is shown again even when it is the one already up. The program
  * clears a slide on its own after `display.autoClearSeconds` — two minutes by
  * default — and never tells the director, which goes on believing that slide
@@ -719,6 +755,7 @@ const songsInPlay = (): SongIndex => {
 const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): boolean => {
   const sameSong = match.itemId === position?.itemId
   const good = shouldFollow(match, sameSong, heardSinging)
+  let switched = false
   if (sameSong) {
     if (!good) return false
     /*
@@ -731,9 +768,14 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
       return true
     }
   } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
-    return false
+    // A switch, never an entry: with nothing up only SongEntry puts a song there.
+    const singingItem = segmentSings(tracker.state.kind)
+    if (!position || !switchesSooner(match, good, at - lastAgreedAt, SONG_STALE_MS, singingItem, voicedShare(at))) {
+      return false
+    }
+    switched = true
   }
-  showSlide(match.itemId, match.slideIndex)
+  showSlide(match.itemId, match.slideIndex, true, switched ? 'switch' : undefined)
   lastAgreedAt = at
   return true
 }
@@ -866,6 +908,7 @@ const onLine = (line: TranscriptLine): void => {
       final: line.final,
       look: shouldLookForSongs(at),
       sing: soundSeen && at - singingAt < SINGING_MEMORY_MS,
+      voiced: voicedShare(at),
       text: line.text,
       heardAt: line.heardAt ?? null,
       wall: Date.now()
@@ -1307,6 +1350,12 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
   markServiceTime(sound.atSeconds)
   trace('sound', { voiced: sound.voiced, at: sound.atSeconds })
   follow({ k: 'sound', at: now(), t: sound.atSeconds ?? null, voiced: sound.voiced })
+  // Every verdict, voiced or not: a switch asks what share of them were.
+  const sliceAt = now()
+  gateSlices = [
+    ...gateSlices.filter((s) => sliceAt - s.at <= SWITCH_VOICED_WINDOW_MS),
+    { at: sliceAt, voiced: sound.voiced }
+  ]
   if (!sound.voiced) return
   const at = now()
   singingAt = at
@@ -1404,6 +1453,7 @@ const start = async (): Promise<void> => {
   lastAskedAt = -Infinity
   naming = false
   soundSeen = false
+  gateSlices = []
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()
