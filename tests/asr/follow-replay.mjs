@@ -24,7 +24,7 @@
  */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
-import { RUNS, libraryOf, looksLike, slideTruth, sungRuns } from './song-truth.mjs'
+import { RUNS, libraryOf, looksLike, referenceOf, slideTruth, sungRuns, wordsUp } from './song-truth.mjs'
 
 const { PROVISIONAL_STEPS, SongIndex, movesForward, shouldFollow } = await import(
   '../../src/main/services/director/songs.ts'
@@ -75,15 +75,26 @@ const events = readFileSync(LOG, 'utf8')
 const runFile = [`${RUNS}/slice-${svc}.json`, `${RUNS}/suite-${svc}.json`, `${RUNS}/suite-${svc}-small.json`]
   .filter((p) => existsSync(p))
   .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0]
-if (!runFile || statSync(runFile).mtimeMs < statSync(LOG).mtimeMs - 60_000) {
+/*
+ * Or the offset given outright, as FROM, which is how a log is read while its
+ * run is still going: the report that carries `from` is written only at the
+ * end, and a run's FROM is known before it starts.
+ */
+const given = process.env.FROM
+if (given === undefined && (!runFile || statSync(runFile).mtimeMs < statSync(LOG).mtimeMs - 60_000)) {
   console.error(
     `no run report newer than ${LOG} — the offset from the replay clock to the recording is unknown, ` +
-      'and scoring against the wrong one is worse than not scoring'
+      'and scoring against the wrong one is worse than not scoring. Give it as FROM if the run is still going.'
   )
   process.exit(1)
 }
-const run = JSON.parse(readFileSync(runFile, 'utf8'))
-const from = typeof run?.report?.from === 'number' ? run.report.from : 0
+const from =
+  given !== undefined
+    ? Number(given)
+    : (() => {
+        const run = JSON.parse(readFileSync(runFile, 'utf8'))
+        return typeof run?.report?.from === 'number' ? run.report.from : 0
+      })()
 const truth = JSON.parse(readFileSync(`${RUNS}/truth-${svc}.json`, 'utf8'))
 const items = libraryOf(truth, svc)
 const index = new SongIndex(items)
@@ -111,6 +122,15 @@ const show = (at, itemId, slideIndex, settled) => {
   shows.push({ at, itemId, slideIndex, settled })
 }
 
+/*
+ * Why each unsettled line left the slide where it was, by the first gate that
+ * stopped it. On the GPU run of s14 five of the first fifty-nine moves came
+ * from unsettled text; the other fifty-four waited four seconds to settle, and
+ * which gate is spending the fast path is the question.
+ */
+const stopped = new Map()
+const stop = (why) => stopped.set(why, (stopped.get(why) ?? 0) + 1)
+
 for (const e of events) {
   if (e.k === 'show') {
     // The settled path as it ran. Provisional shows are recomputed below.
@@ -129,13 +149,32 @@ for (const e of events) {
   }
 
   /* Everything `followProvisional` asks, in the order it asks it. */
-  if (!position) continue
-  if (!e.look || !e.sing) continue
+  if (!position) {
+    stop('no song up')
+    continue
+  }
+  if (!e.look || !e.sing) {
+    stop('not looking, or no singing heard')
+    continue
+  }
   const heard = [...recent.filter((l) => l.id !== e.id).map((l) => l.text), e.text].join(' ')
   const match = index.match(heard, position)
-  if (!match || match.itemId !== position.itemId) continue
-  if (match.slideIndex === position.slideIndex) continue
-  if (match.hits < MOVE_WORDS) continue
+  if (!match) {
+    stop('matched nothing')
+    continue
+  }
+  if (match.itemId !== position.itemId) {
+    stop('matched another song')
+    continue
+  }
+  if (match.slideIndex === position.slideIndex) {
+    stop('the slide already up')
+    continue
+  }
+  if (match.hits < MOVE_WORDS) {
+    stop(`under ${MOVE_WORDS} of the song's words`)
+    continue
+  }
   if (
     RETURN_MS &&
     left &&
@@ -143,17 +182,28 @@ for (const e of events) {
     left.slideIndex === match.slideIndex &&
     e.at - left.at < RETURN_MS
   ) {
+    stop('back to the slide just left')
     continue
   }
-  if (DWELL_MS && e.at - lastMoveAt < DWELL_MS) continue
+  if (DWELL_MS && e.at - lastMoveAt < DWELL_MS) {
+    stop('inside the dwell')
+    continue
+  }
   /*
    * A choir sings forwards. A backward jump inside a song is either a chorus
    * coming round again — which the settled line behind this one will say in
    * three seconds — or the recogniser changing its mind, which is most of
    * them.
    */
-  if (FORWARD > 0 && !movesForward(position, match, FORWARD)) continue
-  if (!shouldFollow(match, true, true)) continue
+  if (FORWARD > 0 && !movesForward(position, match, FORWARD)) {
+    const step = match.slideIndex - position.slideIndex
+    stop(step < 0 ? 'backwards' : step > 3 ? '4+ slides ahead' : `${step} slides ahead`)
+    continue
+  }
+  if (!shouldFollow(match, true, true)) {
+    stop('too weak to follow')
+    continue
+  }
   show(e.at, match.itemId, match.slideIndex, false)
 }
 
@@ -240,6 +290,21 @@ if (process.env.CHECK === '1') {
  */
 const thin = ticks < 200
 
+/* The same stretch judged on the words alone — see `wordsUp` in song-truth.mjs. */
+const judged = said.length
+  ? wordsUp(
+      said,
+      referenceOf(truth, svc),
+      items,
+      (when) => {
+        const up = liveAt(when)
+        return up && { itemId: up.itemId, slide: up.slideIndex }
+      },
+      from + events[0].at / 1000,
+      until
+    )
+  : null
+
 console.log(
   `${svc}  rule ${RULE.join(',')}\n` +
     `  slides shown            ${shows.length}  (${provisional} from unsettled text)\n` +
@@ -254,5 +319,14 @@ console.log(
       slideSeen >= 20
         ? `${Math.round((slideOk / slideSeen) * 100)}%  of ${slideSeen} the captions could settle`
         : `— ${slideSeen} moments the captions could settle`
+    }\n` +
+    `  words on the screens    ${
+      judged?.placed
+        ? `${Math.round((judged.words / judged.placed) * 100)}%  of ${judged.placed} moments the captions place a song` +
+          `  (that song up ${Math.round((judged.song / judged.placed) * 100)}%)`
+        : '— no captions'
     }`
 )
+// And what held the fast path back, most first.
+const held = [...stopped.entries()].sort((a, b) => b[1] - a[1])
+console.log(`  unsettled lines that moved nothing: ${held.map(([why, n]) => `${n} ${why}`).join(', ') || 'none'}`)
