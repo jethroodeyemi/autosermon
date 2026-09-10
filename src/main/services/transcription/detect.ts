@@ -1075,6 +1075,15 @@ export const createDetector = (
      * it is only done when the speaker gave nothing but a verse.
      */
     if (/\bchapters?\s+\d{1,3}/i.test(normalised)) return []
+    /*
+     * Nor when a bare number stands in front of the verse: that is a chapter
+     * too, given with a book the recogniser misheard. On the GPU run of s14 the
+     * settled words read "Some's 23 verse 4" where the unsettled words a second
+     * earlier had "Psalms 23 verse 4", and carried onto the chapter last named
+     * it put Mark 10:4 on the screens while the congregation read Psalm 23.
+     * "Verse 4, verse 5" is a walk through the passage, not a chapter.
+     */
+    if (/(?<!verses?\s+)\b\d{1,3}\s*[,.]?\s*verses?\s+\d/i.test(normalised)) return []
     const chapter = held.chapter
 
     const ref: VerseRef = {
@@ -1438,8 +1447,20 @@ export const createDetector = (
        * or written. A bare chapter cannot get past it, which is the whole
        * point: that is what the middle of an utterance looks like.
        */
-      if (!/\d{1,3}\s*:\s*\d{1,3}/.test(normaliseForDetection(line))) return
+      const said = normaliseForDetection(line)
+      if (!/\d{1,3}\s*:\s*\d{1,3}/.test(said)) return
       for (const detection of preferVerses(tier1(line))) {
+        /*
+         * And the verse has to be this reference's own.
+         *
+         * The test above reads the whole paragraph, so a paragraph that had
+         * already cited a verse let every later chapter through with it. On
+         * the GPU run of s14 the preacher read Philippians 4:19 and went on
+         * "the book of Romans 10" — a bare chapter parses as its first verse —
+         * and Romans 10:1 went up a second before he said 13.
+         */
+        const first = detection.verses[0]
+        if (!first || !new RegExp(`\\b${first.chapter}\\s*:\\s*${first.verse}\\b`).test(said)) continue
         if (seen(detection.ref)) continue
         remember(detection.ref)
         onDetection({ ...detection, heardAt, settled: false })

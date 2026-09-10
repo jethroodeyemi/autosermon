@@ -122,6 +122,25 @@ describe('a verse named later in the same line as its book and chapter', () => {
   })
 })
 
+describe('a chapter whose book was misheard', () => {
+  /*
+   * Verbatim from the GPU run of s14. The settled words lost the book — "Some's
+   * 23 verse 4", where the unsettled words a second earlier had "Psalms 23
+   * verse 4" — and the verse was carried onto Mark 10, the chapter last named,
+   * so Mark 10:4 went up while the congregation read Psalm 23.
+   */
+  const mark = 'bring it to him and he shall move it whatever it may be mark 1027 Jesus says'
+
+  it('carries nothing when the speaker gave a chapter of their own', () => {
+    expect(detected(mark, "David said Some's 23 verse 4.")).toEqual(['Mark 10:27'])
+  })
+
+  it('still carries a verse given on its own', () => {
+    expect(detected(mark, 'and now look at verse 4 of that chapter')).toEqual(['Mark 10:27', 'Mark 10:4'])
+    expect(detected(mark, 'we read verse 4, verse 5 and on')).toEqual(['Mark 10:27', 'Mark 10:4'])
+  })
+})
+
 describe('"versus", which is how the recogniser writes "verses"', () => {
   it('reads it as the cue it is', () => {
     expect(detected('Isaiah 49 versus 11 the Lord says')).toEqual(['Isaiah 49:11'])

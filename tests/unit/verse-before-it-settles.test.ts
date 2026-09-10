@@ -73,6 +73,18 @@ describe('a reference in words that have not settled', () => {
     expect(raised((d) => d.onProvisionalLine('turn with me to Ezekiel 37'))).toEqual([])
   })
 
+  /*
+   * The verse has to belong to the reference being raised. A paragraph that
+   * had already cited Philippians 4:19 let "the book of Romans 10" through as
+   * Romans 10:1 on the GPU run of s14 — a bare chapter reads as its first
+   * verse — a second before the preacher said 13.
+   */
+  it('will not raise a bare chapter because the paragraph cited a verse earlier', () => {
+    const earlier = 'the book of Philippians 4:19 says everything that you need God can supply the book of Romans 10'
+    expect(raised((d) => d.onProvisionalLine(earlier))).toEqual(['Philippians 4:19'])
+    expect(raised((d) => d.onProvisionalLine(`${earlier} 13 says`))).toEqual(['Philippians 4:19', 'Romans 10:13'])
+  })
+
   it('says nothing about words with no reference in them', () => {
     expect(raised((d) => d.onProvisionalLine('and that is what the Lord has done for us'))).toEqual([])
   })
