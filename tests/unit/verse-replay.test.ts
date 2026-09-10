@@ -101,3 +101,72 @@ describe.skipIf(!process.env.VERSE_REPLAY)('the verse detector over recorded ser
     expect(Object.keys(out).length).toBeGreaterThan(0)
   }, 600_000)
 })
+
+/*
+ * The same, from a follower log: every line the director saw, unsettled lines
+ * to onProvisionalLine and settled paragraphs joined the way
+ * transcription/index.ts joins them. A run's `heard` keeps only settled lines,
+ * and on the GPU most verses go up from unsettled words — 19 of 25 on the
+ * second run of s14 — so a replay of `heard` misses the path that puts most of
+ * them up. On 10 Sep 2026 this checked two detector fixes against both GPU
+ * runs of s14, 273 detections, before they were committed.
+ *
+ *   VERSE_FOLLOW=.cache/runs/follow-s14.jsonl FROM=1229 npx vitest run verse-replay
+ */
+describe.skipIf(!process.env.VERSE_FOLLOW)('the verse detector over a follower log', () => {
+  it('prints every detection, with the path that raised it', () => {
+    const from = Number(process.env.FROM ?? '0')
+    const events = readFileSync(resolve(process.env.VERSE_FOLLOW as string), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => {
+        try {
+          return JSON.parse(l)
+        } catch {
+          return null
+        }
+      })
+      .filter((e) => e && e.k === 'line' && typeof e.text === 'string')
+
+    const found: Array<{ at: number; ref: string; settled: boolean | undefined }> = []
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const detector = createDetector(
+      {
+        settings: () => ({
+          bible: { defaultTranslation: 'KJV', paraphrase: { enabled: false, priorChunks: 1, threshold: 70, minChunkWords: 6, maxChunkWords: 0 } }
+        }),
+        services: { bible: { parse: parseReferences, verses: versesFor, semantic: undefined }, director: undefined }
+      } as never,
+      (d) => found.push({ at: Date.now(), ref: d.ref, settled: d.settled })
+    )
+    detector.reset()
+    let recent: Array<{ id: string; at: number; text: string }> = []
+    let now = 0
+    for (const e of events) {
+      if (e.at > now) {
+        vi.advanceTimersByTime(e.at - now)
+        now = e.at
+      }
+      const clean = e.text.replace(/\s+/g, ' ').trim()
+      if (!clean) continue
+      if (!e.final) {
+        detector.onProvisionalLine(e.text, e.at)
+        continue
+      }
+      recent = [...recent.filter((l) => l.id !== e.id), { id: e.id, at: e.at, text: clean }]
+        .filter((l) => e.at - l.at < DETECT_WINDOW_MS)
+        .slice(-DETECT_PARAGRAPHS)
+      detector.onFinalLine(recent.map((l) => l.text).join(' '), e.at)
+    }
+    vi.advanceTimersByTime(10_000)
+    vi.useRealTimers()
+
+    const mmss = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+    for (const d of found) {
+      // eslint-disable-next-line no-console
+      console.log(`${mmss(from + d.at / 1000).padStart(6)}  ${d.ref.padEnd(22)} ${d.settled === false ? 'unsettled' : 'settled'}`)
+    }
+    expect(events.length).toBeGreaterThan(0)
+  }, 300_000)
+})
