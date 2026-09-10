@@ -33,7 +33,15 @@ import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
 import { roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
-import { SongEntry, SongIndex, movesForward, shouldFollow, type SongMatch, type SongPosition } from './songs'
+import {
+  SongEntry,
+  SongIndex,
+  fastMove,
+  shouldFollow,
+  staleReturn,
+  type SongMatch,
+  type SongPosition
+} from './songs'
 import { prayerPoints } from './prayer'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
@@ -103,6 +111,16 @@ let lastSearched: SongIndex | null = null
 let tracker = new SegmentTracker([])
 
 let position: SongPosition | null = null
+/**
+ * The slide the screens last moved off, when, and whether settled words moved
+ * them — for the two return blocks in `fastMove` and `staleReturn`.
+ */
+let left: (SongPosition & { at: number; settled: boolean }) | null = null
+/** The place in the song is gone, and with it the slide just left. */
+const forgetPlace = (): void => {
+  position = null
+  left = null
+}
 /*
  * "Never happened" has to read as long ago, not as a moment ago.
  *
@@ -553,11 +571,30 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true): void => {
     { holdMs: holdMs(), rank: 'slide' }
   )
   if (shown === false) return
+  const entered = position?.itemId !== itemId
+  if (position && (position.itemId !== itemId || position.slideIndex !== slideIndex)) {
+    left = { ...position, at: now(), settled }
+  }
   position = { itemId, slideIndex }
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   shownSettled = settled
-  follow({ k: 'show', at: now(), name: item.name, slide: slideIndex, settled })
+  /*
+   * Its trip from the room, the wall clock, and whether it entered a song, on
+   * every row. The service clock steps once per one-second gate slice, and the
+   * suite samples the screens every two seconds, so neither can say how long
+   * one slide took; a replay reading these can.
+   */
+  follow({
+    k: 'show',
+    at: now(),
+    name: item.name,
+    slide: slideIndex,
+    settled,
+    entered,
+    lagMs: shownLagMs,
+    wall: Date.now()
+  })
   publish()
 }
 
@@ -603,7 +640,7 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
   if (reason !== 'clock') ctx().services.program?.releaseHold()
   ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
-  position = null
+  forgetPlace()
   // Lines that agreed about a song in the last part say nothing about this one.
   songEntry.reset()
 
@@ -647,7 +684,7 @@ const songsInPlay = (): SongIndex => {
   const searching = (named && songIndexes.get(named)) || songIndex
   if (searching !== lastSearched) {
     lastSearched = searching
-    position = null
+    forgetPlace()
     songEntry.reset()
   }
   return searching
@@ -684,6 +721,15 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
   const good = shouldFollow(match, sameSong, heardSinging)
   if (sameSong) {
     if (!good) return false
+    /*
+     * A settled line naming the slide an unsettled move just left is older
+     * audio than that move. It agrees with the song, so the song namer is not
+     * woken, but it does not pull the screens back.
+     */
+    if (staleReturn(left, match, at)) {
+      lastAgreedAt = at
+      return true
+    }
   } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
     return false
   }
@@ -790,8 +836,19 @@ const followProvisional = (line: TranscriptLine, at: number): void => {
    * choir having moved on from the recogniser having changed its mind.
    */
   if (match.hits < PROVISIONAL_MOVE_WORDS) return
-  // Forwards, and one slide at a time. See `PROVISIONAL_STEPS`.
-  if (!movesForward(position, match)) return
+  // One slide forward on order; anywhere else only when the words decide it. See `fastMove`.
+  if (
+    !fastMove(
+      position,
+      match,
+      left,
+      at,
+      searching.pairsOnSlide(heard, match.itemId, match.slideIndex),
+      searching.pairsOnSlide(heard, position.itemId, position.slideIndex)
+    )
+  ) {
+    return
+  }
   if (!shouldFollow(match, true, true)) return
   showSlide(match.itemId, match.slideIndex, false)
 }
@@ -809,7 +866,9 @@ const onLine = (line: TranscriptLine): void => {
       final: line.final,
       look: shouldLookForSongs(at),
       sing: soundSeen && at - singingAt < SINGING_MEMORY_MS,
-      text: line.text
+      text: line.text,
+      heardAt: line.heardAt ?? null,
+      wall: Date.now()
     })
   }
   if (!line.final) {
@@ -1200,7 +1259,7 @@ const onLine = (line: TranscriptLine): void => {
   )
   if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
     ctx().services.program?.clearSlide()
-    position = null
+    forgetPlace()
     publish()
   }
 }
@@ -1334,7 +1393,7 @@ const start = async (): Promise<void> => {
   startedWallAt = Date.now()
   tracker.watch(TRACE ? (mark) => trace('observe', mark) : null)
   tracker.reset()
-  position = null
+  forgetPlace()
   singingAt = -Infinity
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
@@ -1388,7 +1447,7 @@ const stop = (): void => {
   if (ticker) clearInterval(ticker)
   ticker = null
   enabled = false
-  position = null
+  forgetPlace()
   publish()
 }
 

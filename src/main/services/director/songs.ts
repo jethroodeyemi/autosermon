@@ -334,6 +334,21 @@ export class SongIndex {
     return this.slides.filter((s) => s.itemId === itemId && !s.spansJoin).length
   }
 
+  /**
+   * How many distinct consecutive word pairs of the newest heard words one
+   * slide's own words carry — see `fastMove`. The slide itself only, never a
+   * window laid across two: the question is which slide these words are.
+   */
+  pairsOnSlide(heard: string, itemId: Id, slideIndex: number, tail = PROVISIONAL_TAIL_KEYS): number {
+    const slide = this.slides.find((s) => s.itemId === itemId && s.slideIndex === slideIndex && !s.spansJoin)
+    if (!slide) return 0
+    let pairs = 0
+    for (const gram of gramsOf(lyricKeys(heard).slice(-tail))) {
+      if (gram.includes(PAIR) && slide.grams.has(gram)) pairs += 1
+    }
+    return pairs
+  }
+
   private weight(grams: Set<string>): number {
     let sum = 0
     for (const gram of grams) sum += (this.idf.get(gram) ?? Math.log(2)) ** 2
@@ -669,7 +684,8 @@ export const shouldFollow = (
 }
 
 /**
- * How far ahead an unsettled line may move the screens: to the next slide.
+ * How far ahead an unsettled line may move the screens on order alone: to the
+ * next slide. Any other move has to be decided by the words — see `fastMove`.
  *
  * A choir sings forwards. Allowed to move anywhere in the song, the fast path
  * put up slides 4, 3, 4, 13, 2 and 3 of the same hymn inside a minute, and 1,
@@ -697,13 +713,15 @@ export const shouldFollow = (
  * the captions could settle and the two recordings disagree about the sign. So
  * this is a rule about flicker, and it is not paid for in accuracy.
  *
- * A chorus genuinely coming round again is a backward jump, and the settled
- * line three seconds behind still makes it — this only says the screens will
- * not guess at one.
+ * So one slide forward stays the step order alone may take. As the only step,
+ * though, it was order standing in for words: on the GPU run of s14 it stopped
+ * every unsettled line that named a chorus coming round or a slide two ahead —
+ * 66 in the first nineteen minutes of worship — and left those moves to the
+ * settled path, 2.6 s behind the room at the median.
  */
 export const PROVISIONAL_STEPS = 1
 
-/** Whether an unsettled line may move from `from` to `to`. */
+/** Whether an unsettled line moves `from` to `to` on order alone. */
 export const movesForward = (
   from: SongPosition,
   to: { itemId: Id; slideIndex: number },
@@ -713,6 +731,71 @@ export const movesForward = (
   const step = to.slideIndex - from.slideIndex
   return step >= 1 && step <= steps
 }
+
+/** How many of the newest heard lyric keys a slide is judged on when order does not decide. */
+export const PROVISIONAL_TAIL_KEYS = 8
+/** A move back to the slide the screens left this recently is refused. */
+export const PROVISIONAL_RETURN_MS = 5_000
+/** A settled line naming the slide an unsettled move left this recently does not take the screens back. */
+export const SETTLED_RETURN_MS = 6_000
+
+/**
+ * Whether the words decide a move order does not: the target slide's own words
+ * carry more of the newest word pairs than the slide already up does. A tie is
+ * a line printed on both, and choosing between them is worse than staying.
+ */
+export const wordsDecide = (there: number, here: number): boolean => there > here
+
+/**
+ * Whether an unsettled line may move the screens within the song that is up.
+ *
+ * One slide forward on order, as before; anywhere else in the song when the
+ * words decide it; and never straight back to the slide just left. Replayed
+ * over the whole 74-minute GPU run of s14, with the app's own clear after
+ * forty-five seconds without a settled show, against one-forward alone:
+ *
+ *   in-song changes made earlier          19 of 83, median 3.0 s, p90 5.0 s; none later
+ *   share of changes on unsettled text    23% -> 41%
+ *   added moves the settled path made     18 of 19
+ *   captions at the added moves           6 right, 0 wrong, 9 undecided
+ *   straight back inside 5 s               3 -> 2
+ *
+ * Sent to a random other slide of the song instead, the settled path confirmed
+ * 1 of 22 of the same moves. All of the gain is from one service: s12, s13 and
+ * s15 add 0, 1 and 0 moves, so where a song is sung straight through this
+ * changes nothing.
+ */
+export const fastMove = (
+  from: SongPosition,
+  to: { itemId: Id; slideIndex: number },
+  left: (SongPosition & { at: number }) | null,
+  at: number,
+  there: number,
+  here: number
+): boolean => {
+  if (left && left.itemId === to.itemId && left.slideIndex === to.slideIndex && at - left.at < PROVISIONAL_RETURN_MS) {
+    return false
+  }
+  return movesForward(from, to) || wordsDecide(there, here)
+}
+
+/**
+ * Whether a settled line naming `to` is the past speaking rather than a
+ * correction: it names the slide an unsettled move left moments ago, and
+ * settled text is older audio than the move it would undo.
+ */
+export const staleReturn = (
+  left: (SongPosition & { at: number; settled: boolean }) | null,
+  to: { itemId: Id; slideIndex: number },
+  at: number
+): boolean =>
+  Boolean(
+    left &&
+      !left.settled &&
+      left.itemId === to.itemId &&
+      left.slideIndex === to.slideIndex &&
+      at - left.at < SETTLED_RETURN_MS
+  )
 
 /**
  * How many heard lines must agree before a new song reaches the screens, and

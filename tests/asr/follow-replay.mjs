@@ -26,9 +26,35 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
 import { RUNS, libraryOf, looksLike, referenceOf, slideTruth, sungRuns, wordsUp } from './song-truth.mjs'
 
-const { PROVISIONAL_STEPS, SongIndex, movesForward, shouldFollow } = await import(
+const { PROVISIONAL_STEPS, SongIndex, fastMove, movesForward, shouldFollow, staleReturn } = await import(
   '../../src/main/services/director/songs.ts'
 )
+/**
+ * Which rule the fast path is replayed under. `words` is the app's: one slide
+ * forward on order, anywhere else in the song when the slide's own words
+ * decide it, never straight back to the slide just left, and a settled line
+ * that names the slide an unsettled move just left held back (`fastMove`,
+ * `staleReturn`). `forward` is the one-slide-forward rule every log recorded
+ * before 10 September was made under, and so the default, because CHECK=1
+ * compares a log with the run that made it; a log recorded since needs
+ * ORDER=words.
+ */
+const ORDER = process.env.ORDER ?? 'forward'
+/**
+ * The director's idle clear: forty-five seconds after the last settled show
+ * the song comes down and the place with it (SONG_IDLE_MS in
+ * director/index.ts). Without it a replay keeps a song up through the sermon,
+ * and a rule that moves more freely earns words-on-the-screens credit for
+ * moves the app could never have made.
+ *
+ * The app also keeps a song up while the sheet's segment is one that sings or
+ * a lyric was confirmed lately (roomIsSinging), and the log records neither.
+ * Clearing at forty-five seconds regardless reproduces every recorded run's
+ * own moves exactly — s12 4 of 4, s13 4 of 4, s14 22 of 22, 19 of 19 and 26
+ * of 26, s15 0 of 0 — where waiting for the log's singing flag left s12 at 4
+ * of 6.
+ */
+const SONG_IDLE_MS = 45_000
 
 const svc = process.argv[2] ?? 's14'
 const LOG = process.env.FOLLOW_LOG ?? `${RUNS}/follow-${svc}.jsonl`
@@ -111,13 +137,17 @@ let left = null
 let lastMoveAt = -Infinity
 const shows = []
 let provisional = 0
+/** When the director's idle clear took the song down — see SONG_IDLE_MS. */
+const clears = []
+let lastSettledAt = -Infinity
 
 const show = (at, itemId, slideIndex, settled) => {
   if (position && (position.itemId !== itemId || position.slideIndex !== slideIndex)) {
-    left = { ...position, at }
+    left = { ...position, at, settled }
   }
   position = { itemId, slideIndex }
   lastMoveAt = at
+  if (settled) lastSettledAt = at
   if (!settled) provisional += 1
   shows.push({ at, itemId, slideIndex, settled })
 }
@@ -132,11 +162,21 @@ const stopped = new Map()
 const stop = (why) => stopped.set(why, (stopped.get(why) ?? 0) + 1)
 
 for (const e of events) {
+  // The director's idle clear — see SONG_IDLE_MS.
+  if (position && e.at - lastSettledAt > SONG_IDLE_MS) {
+    clears.push(lastSettledAt + SONG_IDLE_MS)
+    position = null
+    left = null
+  }
   if (e.k === 'show') {
     // The settled path as it ran. Provisional shows are recomputed below.
     if (!e.settled) continue
     const item = byName(e.name)
-    if (item) show(e.at, item.id, e.slide, true)
+    if (!item) continue
+    // What takeSongLine does with a settled line naming the slide an unsettled move just left.
+    const held =
+      ORDER === 'words' && position?.itemId === item.id && staleReturn(left, { itemId: item.id, slideIndex: e.slide }, e.at)
+    if (!held) show(e.at, item.id, e.slide, true)
     continue
   }
   if (e.k !== 'line') continue
@@ -195,9 +235,18 @@ for (const e of events) {
    * three seconds — or the recogniser changing its mind, which is most of
    * them.
    */
-  if (FORWARD > 0 && !movesForward(position, match, FORWARD)) {
-    const step = match.slideIndex - position.slideIndex
-    stop(step < 0 ? 'backwards' : step > 3 ? '4+ slides ahead' : `${step} slides ahead`)
+  const step = match.slideIndex - position.slideIndex
+  const where = step < 0 ? 'backwards' : step > 3 ? '4+ slides ahead' : `${step} slides ahead`
+  if (ORDER === 'words') {
+    const there = index.pairsOnSlide(heard, match.itemId, match.slideIndex)
+    const here = index.pairsOnSlide(heard, position.itemId, position.slideIndex)
+    if (!fastMove(position, match, left, e.at, there, here)) {
+      // Allowed with no slide just left means the return block is what stopped it.
+      stop(fastMove(position, match, null, e.at, there, here) ? 'back to the slide just left' : `${where}, words do not decide`)
+      continue
+    }
+  } else if (FORWARD > 0 && !movesForward(position, match, FORWARD)) {
+    stop(where)
     continue
   }
   if (!shouldFollow(match, true, true)) {
@@ -212,7 +261,10 @@ for (const e of events) {
 const liveAt = (when) => {
   let seen = null
   for (const s of shows) if (s.at / 1000 + from <= when) seen = s
-  return seen
+  // An idle clear after the last show took the song down.
+  let cleared = -Infinity
+  for (const c of clears) if (c / 1000 + from <= when) cleared = c
+  return seen && cleared >= seen.at ? null : seen
 }
 
 /*
@@ -330,3 +382,23 @@ console.log(
 // And what held the fast path back, most first.
 const held = [...stopped.entries()].sort((a, b) => b[1] - a[1])
 console.log(`  unsettled lines that moved nothing: ${held.map(([why, n]) => `${n} ${why}`).join(', ') || 'none'}`)
+
+/*
+ * Flicker on what the screens actually changed. A slide shown again while it is
+ * up changes nothing — the projection keys a slide by item and index — so the
+ * counts above include re-shows nobody sees. "Back within 5 s" is the one a
+ * congregation notices: A, then B for under five seconds, then A again.
+ */
+const visible = shows.filter(
+  (s, i) => i === 0 || s.itemId !== shows[i - 1].itemId || s.slideIndex !== shows[i - 1].slideIndex
+)
+let backSoon = 0
+let changeSoon = 0
+for (let i = 1; i < visible.length; i += 1) {
+  const gap = visible[i].at - visible[i - 1].at
+  const returned =
+    i >= 2 && visible[i].itemId === visible[i - 2].itemId && visible[i].slideIndex === visible[i - 2].slideIndex
+  if (returned && gap < 5000) backSoon += 1
+  if (gap < 3000) changeSoon += 1
+}
+console.log(`  visible changes: ${visible.length}, back within 5 s ${backSoon}, inside three seconds ${changeSoon}`)
