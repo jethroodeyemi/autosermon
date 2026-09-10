@@ -311,6 +311,20 @@ export class LocalServer {
     form.append('file', new Blob([bytes], { type: 'audio/wav' }), 'window.wav')
     form.append('response_format', 'verbose_json')
     form.append('temperature', '0')
+    /*
+     * And no temperature fallback, asked for in the request as well, because
+     * `-nf` on the command line does not stop it.
+     *
+     * The exact bytes of two passes over the s14 choir took 7547 and 7406 ms
+     * on a fresh server, for 13 and 17 tokens, and came back as different
+     * words each time — one of them "cosmos Fly high hundredар saints angels
+     * precious beings exploitation" — which only sampling at a raised
+     * temperature produces. With this field the same bytes took 1881 and 1914
+     * ms and said the same thing every time. Nothing reaches the screens while
+     * a pass runs, so those six seconds were six seconds of singing with the
+     * slide standing still, and the words that ended them were invented.
+     */
+    form.append('temperature_inc', '0')
     if (opts.beamSize) form.append('beam_size', String(opts.beamSize))
 
     const abort = new AbortController()
