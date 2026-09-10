@@ -521,10 +521,14 @@ export interface ApiSchema {
    * `rank` says what it is, so that scripture cannot be pushed off the screen
    * by a point written half a sentence later. Only another verse, an
    * operator, or the hold running out takes a verse down.
+   *
+   * `heardAt` is when the words that raised it were heard, for something the
+   * app put up from the room; the program measures its trip to the screens
+   * from there and reports it as `shownLagMs`.
    */
   'program:show': (
     content: ProgramContent,
-    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note' }
+    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean }
   ) => Promise<void>
   'program:clear': () => Promise<void>
   /** Puts a background on the media layer, or clears it when given null. */

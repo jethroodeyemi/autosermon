@@ -716,8 +716,13 @@ export const quoteChunks = (words: string[], min: number, max: number, from = 0)
 /* -------------------------------------------------------------- detector */
 
 export interface Detector {
-  /** Runs both tiers for a newly finalised transcript line. */
-  onFinalLine: (text: string) => void
+  /**
+   * Runs both tiers for a newly finalised transcript line.
+   *
+   * `heardAt` is when the newest audio behind the line arrived. Everything it
+   * raises carries it, which is where a verse's trip to the screens starts.
+   */
+  onFinalLine: (text: string, heardAt?: number) => void
   /**
    * Tier 1 over words the recogniser has not settled on yet.
    *
@@ -733,7 +738,7 @@ export interface Detector {
    * finished saying. Tier 2 is not run at all here — a paraphrase is a guess
    * about wording, and wording is exactly what is still changing.
    */
-  onProvisionalLine: (text: string) => void
+  onProvisionalLine: (text: string, heardAt?: number) => void
   /** On-demand run over arbitrary text; emits nothing. */
   detectNow: (text: string) => Promise<Detection[]>
   /** Clears the rolling window and the dedupe ring (new session). */
@@ -1420,7 +1425,7 @@ export const createDetector = (
      * book propagating into the next reference is how "1 Samuel 24:3-4" was
      * followed by "1 Samuel 24:4" on a morning the preacher read Psalm 24.
      */
-    onProvisionalLine(text: string): void {
+    onProvisionalLine(text: string, heardAt?: number): void {
       const line = text.trim()
       if (!line) return
       /*
@@ -1437,14 +1442,21 @@ export const createDetector = (
       for (const detection of preferVerses(tier1(line))) {
         if (seen(detection.ref)) continue
         remember(detection.ref)
-        onDetection(detection)
+        onDetection({ ...detection, heardAt, settled: false })
       }
     },
 
-    onFinalLine(text: string): void {
+    onFinalLine(text: string, heardAt?: number): void {
       const line = text.trim()
       if (!line) return
 
+      /*
+       * Everything raised from this line carries when it was heard. A chapter
+       * held back for its verse is measured from these words too, so its wait
+       * counts; one resolved only once the bible has loaded is measured from
+       * the line that let it through, which understates it, and happens only
+       * in the first seconds after the app starts.
+       */
       const emit = (found: Detection[]): void => {
         for (const detection of found) {
           if (seen(detection.ref)) continue
@@ -1458,7 +1470,7 @@ export const createDetector = (
               at: Date.now()
             }
           }
-          onDetection(detection)
+          onDetection({ ...detection, heardAt, settled: true })
         }
       }
 
@@ -1616,7 +1628,7 @@ export const createDetector = (
           for (const detection of found) {
             if (seen(detection.ref)) continue
             remember(detection.ref)
-            onDetection(detection)
+            onDetection({ ...detection, heardAt, settled: true })
           }
         })
         .catch(() => undefined)

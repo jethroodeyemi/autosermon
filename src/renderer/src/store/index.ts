@@ -450,7 +450,7 @@ export interface AppActions {
   goLive: (
     content: ProgramContent,
     key?: string | null,
-    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note' }
+    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean }
   ) => Promise<void>
   goLiveSlide: (itemId: Id, index: number) => Promise<void>
   clearLive: () => Promise<void>
@@ -861,7 +861,12 @@ export const useStore = create<Store>()(
                 translation: get().translation
               },
               null,
-              { holdMs: autoHoldMs(get().settings), rank: 'verse' }
+              {
+                holdMs: autoHoldMs(get().settings),
+                rank: 'verse',
+                heardAt: e.detection.heardAt,
+                settled: e.detection.settled
+              }
             )
           }
           break

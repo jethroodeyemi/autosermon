@@ -157,7 +157,7 @@ export interface Services {
      */
     show: (
       content: import('../shared/types').ProgramContent,
-      opts?: { holdMs?: number; rank?: import('./services/program').ShowRank }
+      opts?: { holdMs?: number; rank?: import('./services/program').ShowRank; heardAt?: number; settled?: boolean }
     ) => boolean
     clear: () => void
     /** The media layer beneath the slide: set it, or clear either half. */

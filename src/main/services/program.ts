@@ -657,7 +657,10 @@ export const showable = (content: unknown): content is ProgramContent => {
  * screens. Forty-five seconds later its idle-clear took down the verse the
  * congregation actually was reading.
  */
-const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank }): boolean => {
+const show = (
+  content: ProgramContent,
+  opts?: { holdMs?: number; rank?: ShowRank; heardAt?: number; settled?: boolean }
+): boolean => {
   /*
    * Refuse before touching what is on screen.
    *
@@ -681,6 +684,13 @@ const show = (content: ProgramContent, opts?: { holdMs?: number; rank?: ShowRank
   if (outranked(holding, rank)) return false
 
   state.content = content
+  /*
+   * Its trip from the room, when the app put it up from something it heard.
+   * Anything else — an operator's click, a sync peer — has no such trip, and a
+   * figure left over from the verse before would be read as this one's.
+   */
+  state.shownLagMs = typeof opts?.heardAt === 'number' ? Date.now() - opts.heardAt : null
+  state.shownSettled = typeof opts?.settled === 'boolean' ? opts.settled : null
   if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
   }

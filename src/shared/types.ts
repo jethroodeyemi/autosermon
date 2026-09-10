@@ -334,6 +334,17 @@ export interface Detection {
   /** Set once the detection has been pushed to the program output. */
   wentLive: boolean
   /**
+   * When the newest audio behind the words that raised it arrived, on the wall
+   * clock: where a verse's trip from the room to the screens starts.
+   *
+   * The director stamps song slides this way. A verse put up on its own went
+   * up carrying whatever the last song slide had measured, so the number the
+   * preacher asked for — up within a second of saying it — was never measured.
+   */
+  heardAt?: number
+  /** False when it was raised from words the recogniser had not yet settled. */
+  settled?: boolean
+  /**
    * The operator starred this verse from a search; the transcript never
    * raised it.
    *
@@ -838,6 +849,16 @@ export interface ProgramState {
   blackout: boolean
   showTimer: boolean
   transition: Transition
+  /**
+   * How long what is up now took to reach the screens from the room, in ms,
+   * when the app put it up from something it heard; null for anything else.
+   *
+   * The director reports its own song slides. A verse goes up from the
+   * renderer, so this is the only place its trip can be read.
+   */
+  shownLagMs?: number | null
+  /** Whether it came from settled words, when it came from any. */
+  shownSettled?: boolean | null
 }
 
 /* ------------------------------------------------- autonomous direction */

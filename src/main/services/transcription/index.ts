@@ -241,7 +241,7 @@ const emitLine = (line: TranscriptLine): void => {
  * three copies of the same one — the window it was given to find a citation
  * split across a pause was spent on the sentence it already had.
  */
-const scanParagraph = (id: string, paragraph: string, added: string): void => {
+const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: number): void => {
   const text = paragraph.replace(/\s+/g, ' ').trim()
   if (!text) return
   const at = Date.now()
@@ -251,7 +251,7 @@ const scanParagraph = (id: string, paragraph: string, added: string): void => {
     .slice(-DETECT_PARAGRAPHS)
   const forDetector = recentFinals.map((l) => l.text).join(' ')
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
-  detector?.onFinalLine(forDetector)
+  detector?.onFinalLine(forDetector, heardAt)
   const fresh = added.replace(/\s+/g, ' ').trim()
   if (fresh) notes?.push(fresh)
 }
@@ -273,7 +273,7 @@ const finaliseActiveLine = (): void => {
   activeLine.final = true
   emitLine(activeLine)
   if (session) store?.save(session)
-  scanParagraph(activeLine.id, activeLine.text, activeLine.text.slice(committed.length))
+  scanParagraph(activeLine.id, activeLine.text, activeLine.text.slice(committed.length), activeLine.heardAt)
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
@@ -395,7 +395,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
      * the dedupe ring means the settled reading of the same words a few
      * seconds later says nothing new.
      */
-    if (clean) detector?.onProvisionalLine(line.text)
+    if (clean) detector?.onProvisionalLine(line.text, line.heardAt)
     return
   }
   // Voice commands consume the line so a command is not treated as content.
@@ -431,7 +431,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * overlap costs nothing. Half a minute is what a spoken citation and the
    * sentence carrying it fit inside.
    */
-  scanParagraph(line.id, committed || clean, clean)
+  scanParagraph(line.id, committed || clean, clean, line.heardAt)
 }
 
 const onDetection = (detection: Detection): void => {

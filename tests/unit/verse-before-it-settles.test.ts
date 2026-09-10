@@ -90,3 +90,21 @@ describe('a reference in words that have not settled', () => {
     expect(refs).toEqual(['Romans 8:1'])
   })
 })
+
+describe('when the words behind a verse were heard', () => {
+  /*
+   * A verse's trip to the screens is measured from this, so it has to be the
+   * time of the words that raised it, on whichever path raised it.
+   */
+  it('travels with the verse from either path', () => {
+    const found: Detection[] = []
+    const detector = createDetector(context(), (d) => found.push(d))
+    detector.reset()
+    detector.onProvisionalLine('open with me to Romans chapter 8 verse 1', 1_000)
+    detector.onFinalLine('and in John chapter 3 verse 16 he says', 2_000)
+    expect(found.map((d) => [d.ref, d.heardAt, d.settled])).toEqual([
+      ['Romans 8:1', 1_000, false],
+      ['John 3:16', 2_000, true]
+    ])
+  })
+})

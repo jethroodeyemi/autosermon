@@ -582,9 +582,26 @@ test('the app runs this whole service', async () => {
          * to infer it instead — from a caption track, from a paragraph's first
          * word, from the replay's own clock — gave a different answer.
          */
-        ...(typeof d.shownLagMs === 'number' ? { lagMs: d.shownLagMs } : {}),
+        /*
+         * A verse's own, read off the program: verses go up from the renderer,
+         * and stamping them with the director's figure recorded whatever the
+         * last song slide had measured.
+         */
+        ...(c?.type === 'scripture'
+          ? typeof p.shownLagMs === 'number'
+            ? { lagMs: p.shownLagMs }
+            : {}
+          : typeof d.shownLagMs === 'number'
+            ? { lagMs: d.shownLagMs }
+            : {}),
         // Which path put it there, so the two can be read apart.
-        ...(typeof d.shownSettled === 'boolean' ? { settled: d.shownSettled } : {})
+        ...(c?.type === 'scripture'
+          ? typeof p.shownSettled === 'boolean'
+            ? { settled: p.shownSettled }
+            : {}
+          : typeof d.shownSettled === 'boolean'
+            ? { settled: d.shownSettled }
+            : {})
       })
       lastShown = key
     }
@@ -745,6 +762,20 @@ test('the app runs this whole service', async () => {
   const slides = shown.filter((s) => s.type === 'slide')
   const verses = shown.filter((s) => s.type === 'scripture')
   const notes = shown.filter((s) => s.type === 'note')
+
+  /*
+   * Room to screens, as the app measured it, for a list of things it showed.
+   * The median is what a congregation usually waits; the ninetieth percentile
+   * is the wait somebody notices.
+   */
+  const lagOf = (list: typeof shown): { n: number; median: number | null; p90: number | null; max: number | null } => {
+    const ms = list
+      .map((s) => s.lagMs)
+      .filter((n): n is number => typeof n === 'number')
+      .sort((a, b) => a - b)
+    const at = (q: number): number | null => (ms.length ? ms[Math.min(ms.length - 1, Math.floor(q * ms.length))] : null)
+    return { n: ms.length, median: at(0.5), p90: at(0.9), max: ms.length ? ms[ms.length - 1] : null }
+  }
 
   /*
    * When a song was sung, to the nearest five minutes.
@@ -932,6 +963,16 @@ test('the app runs this whole service', async () => {
     /* On the screens with nothing near it in the truth that it could answer. */
     scripturesWrong: wrongVerses.length,
     versesLive: verses.length,
+    /*
+     * Room to screens in ms, by kind and by path. A verse has to be up within
+     * a second of being said; this is the only place a run says whether it was.
+     */
+    lagMs: {
+      slides: lagOf(slides),
+      slidesUnsettled: lagOf(slides.filter((s) => s.settled === false)),
+      verses: lagOf(verses),
+      versesUnsettled: lagOf(verses.filter((s) => s.settled === false))
+    },
     notesLive: notes.length,
     notesAsked: asked,
     sheet: sheet.name,
