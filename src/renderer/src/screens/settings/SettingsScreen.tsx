@@ -96,7 +96,19 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
   { id: 'songs', label: 'Songs & lyrics', sub: 'Configure song colors, labels, and keyboard shortcuts.' },
   { id: 'recovery', label: 'Recovery', sub: 'Choose how long deleted items are kept and restore them when needed.' },
   { id: 'templates', label: 'Text import templates', sub: 'Build repeatable layouts for imported sermon notes and text.' },
-  { id: 'integrations', label: 'Integrations', sub: 'Connect AutoSermon with services used by your church team.' },
+  {
+    id: 'integrations',
+    label: 'Integrations',
+    sub: 'Connect AutoSermon with services used by your church team.',
+    /*
+     * Two tabs because the two halves point opposite ways: Services is what
+     * AutoSermon sends out to ProPresenter and the rest, and ProPresenter
+     * import is a whole workspace coming the other way. Sharing one column of
+     * switches with a folder picker, three lists and a progress bar buried the
+     * switches.
+     */
+    tabs: ['Services', 'ProPresenter import']
+  },
   { id: 'recorder', label: 'Recorder', sub: 'Choose how services are recorded and where files are saved.' },
   { id: 'network', label: 'Network', sub: 'Local server, sync between machines, and the HTTP API.' },
   { id: 'features', label: 'Features', sub: 'Turn major AutoSermon workspaces on or off.' },

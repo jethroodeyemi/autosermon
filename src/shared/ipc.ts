@@ -180,6 +180,100 @@ export interface LibrarySnapshot {
   deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
 }
 
+/* ------------------------------------------------- ProPresenter import */
+
+/** One library folder in a ProPresenter workspace. */
+export interface ProPresenterLibraryScan {
+  name: string
+  presentations: number
+}
+
+/**
+ * One media folder, counted twice on purpose.
+ *
+ * `files`/`bytes` is everything under it; `media`/`mediaBytes` is the subset
+ * AutoSermon can actually show. The church's Media folder is 3,534 files and
+ * 19,399,703,893 bytes, so the number that decides whether somebody clicks
+ * import has to be on screen before they do.
+ */
+export interface ProPresenterMediaScan {
+  name: string
+  files: number
+  bytes: number
+  media: number
+  mediaBytes: number
+}
+
+export interface ProPresenterPlaylistScan {
+  name: string
+  items: number
+}
+
+/**
+ * What a folder turned out to hold.
+ *
+ * `ok` false with a `reason` is the answer for a folder that is not a
+ * ProPresenter workspace — including the two wrong folders people pick, which
+ * are named in the reason rather than being reported as an empty workspace.
+ */
+export interface ProPresenterScan {
+  path: string
+  ok: boolean
+  reason: string | null
+  libraries: ProPresenterLibraryScan[]
+  mediaFolders: ProPresenterMediaScan[]
+  playlists: ProPresenterPlaylistScan[]
+}
+
+/** What to bring in. Names match `ProPresenterScan`; anything unnamed is left. */
+export interface ProPresenterSelection {
+  libraries: string[]
+  mediaFolders: string[]
+  playlists: boolean
+}
+
+export interface ProPresenterSyncResult {
+  ok: boolean
+  /** The caller pressed stop; what had been imported by then is kept. */
+  cancelled: boolean
+  /** Why nothing happened, when nothing did. */
+  reason: string | null
+  itemsCreated: number
+  itemsUpdated: number
+  /** Already in the library, same words: not written. */
+  itemsUnchanged: number
+  /**
+   * What was read, not what was written.
+   *
+   * `slides`, `lines`, `emptyItems` and `unreadable` describe the workspace as
+   * it stands, so a second sync of the church's library still reports its
+   * 34,599 slides and 35 empty songs while reporting nothing created or
+   * updated. Which of those were actually written is the created/updated count
+   * above it.
+   */
+  slides: number
+  lines: number
+  /**
+   * Items that came out with no slides at all — a song whose words are inside
+   * an imported picture. They are created rather than skipped so they show in
+   * the library as needing attention instead of quietly not being there.
+   */
+  emptyItems: number
+  /** Files that did not read as a presentation. */
+  unreadable: number
+  foldersCreated: number
+  mediaImported: number
+  mediaBytes: number
+  /** Already in the media library, by name and size. */
+  mediaSkipped: number
+  playlistsCreated: number
+  playlistsUpdated: number
+  playlistsUnchanged: number
+  /** Playlist entries whose presentation was not among the imported ones. */
+  playlistItemsMissing: number
+  elapsedMs: number
+}
+
 /**
  * Every entry is `(...args) => Promise<result>`. Keys use `domain:action`.
  */
@@ -293,6 +387,24 @@ export interface ApiSchema {
   'doc:backup': () => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
   'doc:restore': (path?: string) => Promise<ImportResult>
+
+  /* ----- ProPresenter import ----- */
+  /** What is in a workspace folder, without opening a presentation. */
+  'propresenter:scan': (path: string) => Promise<ProPresenterScan>
+  /** Folder picker plus a scan of whatever came back; null if cancelled. */
+  'propresenter:pickWorkspace': () => Promise<ProPresenterScan | null>
+  /**
+   * Imports the chosen libraries, media folders and playlists.
+   *
+   * Reports progress as `propresenter:progress` while it runs. Safe to run
+   * again: a presentation already imported and unchanged is not written.
+   */
+  'propresenter:sync': (
+    path: string,
+    selection: ProPresenterSelection
+  ) => Promise<ProPresenterSyncResult>
+  /** Stops the running import; what it has already imported stays. */
+  'propresenter:cancelSync': () => Promise<void>
 
   /* ----- media ----- */
   'media:list': () => Promise<MediaAsset[]>
@@ -594,6 +706,7 @@ export const API_KEYS: ApiKey[] = [
   'library:deleteLayout', 'library:search',
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
+  'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
   'media:list', 'media:import', 'media:delete', 'media:url', 'media:reveal',
   'media:update', 'media:reorder', 'media:saveFolder', 'media:deleteFolder',
   'stock:search', 'stock:save',

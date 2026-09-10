@@ -74,6 +74,19 @@ export interface Services {
     snapshot: () => Promise<import('../shared/ipc').LibrarySnapshot>
     getItem: (id: string) => import('../shared/types').ServiceItem | undefined
     saveItem: (item: import('../shared/types').ServiceItem) => Promise<import('../shared/types').ServiceItem>
+    /**
+     * Folders and playlists, for a service that files what it imports.
+     *
+     * The ProPresenter import needs both: one folder per ProPresenter library
+     * and one playlist per ProPresenter playlist. Without these it could only
+     * add items, which land in whatever folder `settleFolders` picks for their
+     * kind — 3,219 songs in one heap, and the church's eight service orders
+     * left behind.
+     */
+    saveFolder: (folder: import('../shared/types').Folder) => Promise<import('../shared/types').Folder>
+    savePlaylist: (
+      playlist: import('../shared/types').Playlist
+    ) => Promise<import('../shared/types').Playlist>
     getTheme: (id: string) => import('../shared/types').Theme | undefined
     getTemplate: (id: string) => import('../shared/types').TextTemplate | undefined
     getLayout: (id: string) => import('../shared/types').DisplayLayout | undefined
@@ -125,6 +138,8 @@ export interface Services {
   media?: {
     /** The same importer the file picker uses: hashing, dedupe and thumbnails. */
     importPaths: (paths: string[]) => Promise<import('../shared/types').MediaAsset[]>
+    /** Creates or renames a shelf, so an importer can file what it brings in. */
+    saveFolder: (folder: import('../shared/types').Folder) => import('../shared/types').Folder
     update: (
       id: import('../shared/types').Id,
       patch: Partial<import('../shared/types').MediaAsset>

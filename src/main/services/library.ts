@@ -1403,6 +1403,8 @@ const mod: ServiceModule = {
       snapshot: async () => library.snapshot(),
       getItem: (id) => library.getItem(id),
       saveItem: async (item) => saveItem(item),
+      saveFolder: async (folder) => saveFolder(folder),
+      savePlaylist: async (playlist) => savePlaylist(playlist),
       getTheme: (id) => library.getTheme(id),
       getTemplate: (id) => library.getTemplate(id),
       getLayout: (id) => library.getLayout(id),
@@ -1522,8 +1524,8 @@ const mod: ServiceModule = {
 
     /* -------------------------------------------------------- playlists */
 
-    ctx.handle('library:savePlaylist', async (playlist) => {
-      const incoming = coercePlaylist(playlist)
+    function savePlaylist(raw: Playlist): Playlist {
+      const incoming = coercePlaylist(raw)
       if (!incoming) throw new Error('That service could not be saved because its data was unreadable.')
       const existing = library.getPlaylist(incoming.id)
       const saved: Playlist = {
@@ -1534,7 +1536,9 @@ const mod: ServiceModule = {
       upsert(library.playlists, saved)
       library.markDirty('playlists')
       return saved
-    })
+    }
+
+    ctx.handle('library:savePlaylist', async (playlist) => savePlaylist(playlist))
 
     ctx.handle('library:deletePlaylist', async (id) => {
       if (!removeById(library.playlists, id)) return
@@ -1543,8 +1547,8 @@ const mod: ServiceModule = {
 
     /* ---------------------------------------------------------- folders */
 
-    ctx.handle('library:saveFolder', async (folder) => {
-      const incoming = coerceFolder(folder)
+    function saveFolder(raw: Folder): Folder {
+      const incoming = coerceFolder(raw)
       if (!incoming) throw new Error('That folder could not be saved.')
       // A folder may not become its own ancestor, or the sidebar loops forever.
       if (incoming.parentId === incoming.id) incoming.parentId = null
@@ -1561,7 +1565,9 @@ const mod: ServiceModule = {
       upsert(library.folders, incoming)
       library.markDirty('folders')
       return incoming
-    })
+    }
+
+    ctx.handle('library:saveFolder', async (folder) => saveFolder(folder))
 
     ctx.handle('library:deleteFolder', async (id) => {
       const folder = removeById(library.folders, id)

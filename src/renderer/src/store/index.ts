@@ -26,6 +26,7 @@ import type {
   Playlist,
   ProgramContent,
   ProgramState,
+  ProPresenterProgress,
   RecorderStatus,
   UpdateStatus,
   Schedule,
@@ -43,7 +44,12 @@ import type {
   TranscriptionStatus,
   Verse
 } from '@shared/types'
-import type { DeepPartial, ServerStatus } from '@shared/ipc'
+import type {
+  DeepPartial,
+  ProPresenterSelection,
+  ProPresenterSyncResult,
+  ServerStatus
+} from '@shared/ipc'
 import { newId } from '@/lib/id'
 
 const api = (): Window['autosermon'] => window.autosermon
@@ -224,6 +230,20 @@ export interface AssistantMessage {
   actions?: Array<{ name: string; summary: string }>
 }
 
+export interface ProPresenterRun {
+  running: boolean
+  /**
+   * The workspace `result` came out of.
+   *
+   * Kept so a result is only ever shown beside the folder that produced it:
+   * pointing the page at a second workspace must not leave the first one's
+   * counts sitting under it.
+   */
+  path: string | null
+  progress: ProPresenterProgress | null
+  result: ProPresenterSyncResult | null
+}
+
 export interface AppState {
   /* ---------------------------------------------------------- boot */
   ready: boolean
@@ -300,6 +320,18 @@ export interface AppState {
 
   /* --------------------------------------------------------- account */
   account: AccountState
+
+  /* --------------------------------------------- ProPresenter import */
+  /**
+   * A ProPresenter import in flight, and what the last one did.
+   *
+   * Here rather than on the Integrations page for two reasons. The progress
+   * arrives as a MainEvent, which only the store receives; and the import
+   * outlives the page — the church's 3,262 presentations take about three
+   * seconds, long enough to click onto Network and back, and page-local state
+   * would lose both the bar and the result on the way.
+   */
+  proPresenter: ProPresenterRun
 
   /* --------------------------------------------------------- updates */
   update: UpdateStatus
@@ -470,6 +502,10 @@ export interface AppActions {
   sendAssistant: (prompt: string) => Promise<void>
   clearAssistant: () => void
 
+  /* ProPresenter import */
+  runProPresenterSync: (path: string, selection: ProPresenterSelection) => Promise<void>
+  cancelProPresenterSync: () => Promise<void>
+
   /* infra */
   refreshServer: () => Promise<void>
   refreshProviders: () => Promise<void>
@@ -511,6 +547,29 @@ const emptyRecorder: RecorderStatus = {
   audio: { state: 'idle', elapsed: 0, file: null },
   diskFree: 0,
   diskTotal: 0
+}
+
+/** Every count zero, for an import that never got as far as counting. */
+const emptyProPresenterResult: ProPresenterSyncResult = {
+  ok: false,
+  cancelled: false,
+  reason: null,
+  itemsCreated: 0,
+  itemsUpdated: 0,
+  itemsUnchanged: 0,
+  slides: 0,
+  lines: 0,
+  emptyItems: 0,
+  unreadable: 0,
+  foldersCreated: 0,
+  mediaImported: 0,
+  mediaBytes: 0,
+  mediaSkipped: 0,
+  playlistsCreated: 0,
+  playlistsUpdated: 0,
+  playlistsUnchanged: 0,
+  playlistItemsMissing: 0,
+  elapsedMs: 0
 }
 
 const emptyServer: ServerStatus = {
@@ -586,6 +645,8 @@ export const useStore = create<Store>()(
     recorder: emptyRecorder,
 
     account: signedOutAccount(),
+
+    proPresenter: { running: false, path: null, progress: null, result: null },
 
     update: { state: 'idle' },
     updateDismissed: null,
@@ -909,6 +970,18 @@ export const useStore = create<Store>()(
           break
         case 'recorder:status':
           set({ recorder: e.status })
+          break
+        case 'propresenter:progress':
+          /*
+           * Only while an import this window started is still running.
+           *
+           * The sync pushes its closing `done` event and then returns, and
+           * nothing orders an event push against an invoke reply — so the
+           * last event can land after the result is already on screen. Without
+           * the guard the bar comes back under the finished counts and stays
+           * there.
+           */
+          set((st) => (st.proPresenter.running ? { proPresenter: { ...st.proPresenter, progress: e.progress } } : {}))
           break
         case 'update:status':
           set({ update: e.status })
@@ -1511,6 +1584,38 @@ export const useStore = create<Store>()(
     },
 
     clearAssistant: () => set({ assistantMessages: [], assistantConversationId: newId() }),
+
+    /* ------------------------------------------- ProPresenter import */
+
+    async runProPresenterSync(path, selection) {
+      // A second Import while one is running would leave two syncs writing the
+      // same library and one Stop button between them.
+      if (get().proPresenter.running) return
+      // The previous run's bar and counts go first. The sync coalesces its
+      // progress to about eight events a second, so without this the page
+      // shows the last import's totals for the first 120 ms of this one.
+      set({ proPresenter: { running: true, path, progress: null, result: null } })
+      try {
+        const result = await api()['propresenter:sync'](path, selection)
+        set({ proPresenter: { running: false, path, progress: null, result } })
+      } catch (err) {
+        set({
+          proPresenter: {
+            running: false,
+            path,
+            progress: null,
+            result: {
+              ...emptyProPresenterResult,
+              reason: err instanceof Error ? err.message : String(err)
+            }
+          }
+        })
+      }
+    },
+
+    async cancelProPresenterSync() {
+      await api()['propresenter:cancelSync']()
+    },
 
     /* -------------------------------------------------------- infra */
 

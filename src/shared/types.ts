@@ -1350,6 +1350,29 @@ export interface AiReach {
   at: number
 }
 
+/* ------------------------------------------------- ProPresenter import */
+
+export type ProPresenterPhase = 'presentations' | 'media' | 'playlists' | 'done'
+
+/**
+ * How far a ProPresenter import has got.
+ *
+ * The church's workspace holds 3,262 presentations and 3,534 media files, and
+ * an import of it is long enough that a window with nothing moving in it looks
+ * hung. `name` is what is being worked on right now — a presentation, a media
+ * file, a service — and is empty at the start and end of a phase.
+ *
+ * These do not arrive one per file. See PROGRESS_MS in propresenter-sync.ts:
+ * 3,262 events in the second it takes to read the songs would be a frozen
+ * window, so they are coalesced to about eight a second.
+ */
+export interface ProPresenterProgress {
+  phase: ProPresenterPhase
+  done: number
+  total: number
+  name: string
+}
+
 /* ----------------------------------------------------------- app events */
 
 /** Events pushed from the main process to renderers. */
@@ -1367,6 +1390,7 @@ export type MainEvent =
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
   | { type: 'update:status'; status: UpdateStatus }
+  | { type: 'propresenter:progress'; progress: ProPresenterProgress }
   | { type: 'account:changed'; account: import('./entitlements').AccountState }
   /** Device-code sign-in finished, one way or the other. */
   | { type: 'account:signInResult'; ok: boolean; message?: string }

@@ -775,6 +775,7 @@ const mod: ServiceModule = {
      */
     ctx.services.media = {
       importPaths: (paths) => store.importPaths(paths),
+      saveFolder: (folder) => store.saveFolder(folder),
       update: (id, patch) => store.update(id, patch),
       flush: () => store.flush()
     }

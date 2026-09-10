@@ -27,6 +27,7 @@ import appModule from './services/app'
 import accountModule from './services/account'
 import libraryModule from './services/library'
 import mediaModule from './services/media'
+import proPresenterSyncModule from './services/propresenter-sync'
 import stockModule from './services/stock'
 import bibleModule from './services/bible'
 import aiModule from './services/ai'
@@ -50,6 +51,8 @@ const MODULES: ServiceModule[] = [
   accountModule,
   libraryModule,
   mediaModule,
+  // After both: it writes everything it imports through them.
+  proPresenterSyncModule,
   stockModule,
   bibleModule,
   aiModule,
