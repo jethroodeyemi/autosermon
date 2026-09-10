@@ -106,5 +106,86 @@ export const slideTruth = (said, item, when, showing) => {
   return overlap(showing) >= best - 0.05
 }
 
+/* ----------------------------------------------------- judged on the words */
+
+/** A slide's words, as the follower's keys. */
+export const slideKeys = (slide) =>
+  new Set(lyricKeys(slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join(' ')))
+
+/** What the captions heard within six seconds of a moment, as the same keys. */
+export const heardAround = (said, when) =>
+  new Set(
+    lyricKeys(
+      said
+        .filter((c) => c.at >= when - 6 && c.at <= when + 6)
+        .map((c) => c.text)
+        .join(' ')
+    )
+  )
+
+/** The share of a slide's own words that were heard. */
+export const shareHeard = (keys, heard) => {
+  if (!keys.size) return 0
+  let shared = 0
+  for (const k of keys) if (heard.has(k)) shared += 1
+  return shared / keys.size
+}
+
+/**
+ * Every slide either playlist could have shown, as keys, for placing a moment.
+ *
+ * Both playlists, so two runs on different playlists are judged over the same
+ * moments. Slides of fewer than three words go: "Oh oh oh" is in every chorus
+ * of every song and would place one anywhere.
+ */
+export const referenceOf = (truth, svc) =>
+  [...corpusSongs(truth, svc).songs, ...corpusSongs(truth, svc, { from: 'transcript' }).songs]
+    .flatMap((song) => song.slides)
+    .map(slideKeys)
+    .filter((keys) => keys.size >= 3)
+
+/** How much of a slide has to be heard for it to be the words being sung. */
+export const HEARD_SHARE = Number(process.env.HEARD_SHARE ?? '0.4')
+
+/**
+ * Whether the words on the screens were the words being sung, on the words alone.
+ *
+ * "Right song" asks whether the name on the screens contains Gemini's title
+ * for a stretch Gemini timed, and on the church's playlists that ruler breaks:
+ * the library files a medley as one presentation and names songs its own way,
+ * and Gemini's stretches are five-minute guesses. Over s07 it scored one false
+ * entry RIGHT on the old playlist and WRONG on the new — the room was singing
+ * "Celebrate him", which is in neither file, inside a 47-minute stretch Gemini
+ * called "The Lord Reigneth" that is mostly sermon.
+ *
+ * So a moment counts only where the captions place a song — some slide of
+ * either playlist had HEARD_SHARE of its words heard within six seconds — and
+ * the screens are right when the slide up had that much of its own words heard
+ * too. `song` is the looser question: some slide of what is up was being sung.
+ */
+export const wordsUp = (said, reference, items, liveAt, from, to) => {
+  const counts = { placed: 0, words: 0, song: 0, blank: 0 }
+  const keysOf = new Map()
+  const slidesOf = (item) => {
+    if (!keysOf.has(item.id)) keysOf.set(item.id, item.slides.map(slideKeys))
+    return keysOf.get(item.id)
+  }
+  for (let when = from; when <= to; when += 5) {
+    const heard = heardAround(said, when)
+    if (heard.size < 3 || !reference.some((keys) => shareHeard(keys, heard) >= HEARD_SHARE)) continue
+    counts.placed += 1
+    const up = liveAt(when)
+    const item = up?.itemId ? items.find((i) => i.id === up.itemId) : null
+    if (!item) {
+      counts.blank += 1
+      continue
+    }
+    const slides = slidesOf(item)
+    if (shareHeard(slides[up.slide] ?? new Set(), heard) >= HEARD_SHARE) counts.words += 1
+    if (slides.some((keys) => shareHeard(keys, heard) >= HEARD_SHARE)) counts.song += 1
+  }
+  return counts
+}
+
 /** Whether a name from one source is the same song as a title from another. */
 export const looksLike = (a, b) => String(a).toLowerCase().includes(String(b).toLowerCase().slice(0, 18))

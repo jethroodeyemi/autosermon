@@ -24,7 +24,7 @@
  */
 import { readFileSync, readdirSync, existsSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
-import { RUNS, looksLike, playlistOf, runFileFor, slideTruth, sungRuns } from './song-truth.mjs'
+import { RUNS, looksLike, playlistOf, referenceOf, runFileFor, slideTruth, sungRuns, wordsUp } from './song-truth.mjs'
 
 const { SongIndex, SongEntry, shouldFollow } = await import('../../src/main/services/director/songs.ts')
 const only = process.argv[2]
@@ -95,11 +95,21 @@ const services = readdirSync(RUNS)
   .filter((s) => runFileFor(s))
   .sort()
 
+/**
+ * Seconds to move every screen change later by, as a control on the rulers.
+ *
+ * A screen that shows exactly the right slides three minutes late is wrong at
+ * almost every moment, so a ruler that still passes it is not measuring the
+ * screens. 0 scores the run as it happened.
+ */
+const SHIFT = Number(process.env.SHIFT ?? '0')
+
 const totals = {
   sung: 0, found: 0, changes: 0, wrong: 0, right: 0, other: 0, blank: 0, slideOk: 0, slideSeen: 0,
-  titles: 0, fromLibrary: 0, libraryItems: 0, kept: new Map()
+  titles: 0, fromLibrary: 0, libraryItems: 0, kept: new Map(),
+  placed: 0, words: 0, song: 0, wordsBlank: 0
 }
-console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide')
+console.log('svc    sung  found  slides/song  entries  at wrong time   right song   right slide   words up')
 
 for (const svc of services) {
   const run = JSON.parse(readFileSync(runFileFor(svc), 'utf8'))
@@ -244,6 +254,8 @@ for (const svc of services) {
     }
   }
 
+  for (const e of events) e.at += SHIFT
+
   /* Was that song being sung when it went up? */
   const entries = events.filter((e, i) => i === 0 || events[i - 1].itemId !== e.itemId)
   const wrongTime = entries.filter(
@@ -288,6 +300,15 @@ for (const svc of services) {
     }
   }
 
+  /* And the same question asked of the words alone, over the span the app listened. */
+  const judged = said.length
+    ? wordsUp(said, referenceOf(truth, svc), items, liveAt, heard[0].t, heard[heard.length - 1].t)
+    : { placed: 0, words: 0, song: 0, blank: 0 }
+  totals.placed += judged.placed
+  totals.words += judged.words
+  totals.song += judged.song
+  totals.wordsBlank += judged.blank
+
   totals.sung += runs.length
   totals.found += found
   totals.changes += changes
@@ -303,7 +324,8 @@ for (const svc of services) {
     `${svc.padEnd(6)} ${String(runs.length).padStart(4)} ${String(found).padStart(6)}  ` +
       `${(changes / Math.max(1, found)).toFixed(1).padStart(10)}  ${String(entries.length).padStart(7)} ` +
       `${String(wrongTime).padStart(14)}   ${`${Math.round((right / ticks) * 100)}%`.padStart(10)}` +
-      `${(slideSeen ? `${Math.round((slideOk / slideSeen) * 100)}%` : '—').padStart(13)}`
+      `${(slideSeen ? `${Math.round((slideOk / slideSeen) * 100)}%` : '—').padStart(13)}` +
+      `${(judged.placed ? `${Math.round((judged.words / judged.placed) * 100)}%` : '—').padStart(11)}`
   )
 }
 
@@ -319,6 +341,14 @@ console.log(
   `right line of the right song    : ${totals.slideSeen ? `${Math.round((totals.slideOk / totals.slideSeen) * 100)}%` : '—'}` +
     `   (of ${totals.slideSeen} moments the captions could settle)`
 )
+// The same singing judged on the words alone — see `wordsUp` in song-truth.mjs.
+const placed = totals.placed || 1
+console.log(
+  `\nwords on the screens being sung : ${Math.round((totals.words / placed) * 100)}%` +
+    `   (of ${totals.placed} moments the captions place a song)`
+)
+console.log(`  a slide of that song up       : ${Math.round((totals.song / placed) * 100)}%`)
+console.log(`  nothing up                    : ${Math.round((totals.wordsBlank / placed) * 100)}%`)
 /*
  * Where the playlists' words came from, beside the numbers they produced.
  *
