@@ -57,7 +57,17 @@
  *               the 14 other services MIXed in: no switch in speech, and one
  *               foreign switch, B with s01 at 28:08 for 15 s, in worship
  *
- *   LOG=A|B|T|s12|s13|s15 [SWITCH=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
+ * And on run C, the app's own run of s14 with the switch in (10 Sep, 20:30-93:58),
+ * CHECK=1: the replay made all 215 of its shows and all 7 of its switches at the
+ * same moment, the logged voiced share at every switch exactly its own. Against
+ * the same log without the switch, another song up 15.3 -> 12.9%, words on the
+ * screens 13.1 -> 15.1%, caption onset to song up median 26.5 -> 13.1 s, 4 song
+ * changes 6-61 s sooner and none later, back inside 5 s 2 -> 2. Every switch was
+ * in Praise, over a song, 15-41 s unagreed and voiced 0.64-1.00; none in speech.
+ * STUCK=praise with the 14 MIXes: 108 switches, none in speech, one foreign for
+ * 3 s. The 14 OFF lists: none.
+ *
+ *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
  *     [CHECK_RULE=1] ... tests/asr/song-switch-replay.mjs <svc>
@@ -104,9 +114,18 @@ const PRESETS = {
     svc: 's14',
     file: `${RUNS}/follow-s14.jsonl`,
     from: 1229,
-    segments: `${RUNS}/progress-s14.json`,
+    // Its progress-s14.json was overwritten by run C; see the note in this file.
+    segments: `${RUNS}/old/segments-s14-runB.json`,
     order: 'words',
     label: 'run B: GPU, every fix of 10 Sep, cut short at 88:49'
+  },
+  C: {
+    svc: 's14',
+    file: `${RUNS}/follow-s14-switch.jsonl`,
+    from: 1229,
+    segments: `${RUNS}/old/suite-s14-switch.json`,
+    order: 'words',
+    label: 'run C: GPU with the switch in, the whole service'
   },
   T: {
     svc: 's14',
@@ -122,7 +141,8 @@ const PRESETS = {
     file: `${RUNS}/follow-s12.jsonl`,
     from: 0,
     songsFrom: 'transcript',
-    segments: `${RUNS}/suite-s12.json`,
+    // The old machine's report, kept before the GPU run of s12 wrote suite-s12.json.
+    segments: `${RUNS}/old/suite-s12-0908.json`,
     order: 'forward',
     label: 'old machine, s12: Bible study with the long opening prayer (the Sep 8 failure service)'
   },
