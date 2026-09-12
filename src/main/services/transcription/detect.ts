@@ -924,12 +924,38 @@ export const createDetector = (
   const chapterOf = (ref: string): string => ref.split(':')[0].trim().toLowerCase()
   const verseOfChapterUp = (detection: Detection): boolean =>
     versesUp.some((v) => v.chapter === chapterOf(detection.ref) && Date.now() - v.at < OPENER_AFTER_VERSE_MS)
+  /*
+   * The passages tier 1 raised lately, with their words, so tier 2 can tell a
+   * reading of one of them from another verse that happens to share its words.
+   * See where tier 2 asks.
+   */
+  const READ_AFTER_ANNOUNCED_MS = 90_000
+  let announcedTexts: Array<{ ref: string; refs: string[]; text: string; at: number }> = []
+  /** Whether every word the chunk shares with a verse is also the announced passage's: the verse adds nothing the reading does not explain. */
+  const explainedBy = (chunk: string, verseText: string, announcedText: string): boolean => {
+    const verse = contentTokens(verseText)
+    const announced = contentTokens(announcedText)
+    const why = [...contentTokens(chunk)].filter((w) => verse.has(w))
+    return why.length > 0 && why.every((w) => announced.has(w))
+  }
   const onDetection = (detection: Detection): void => {
     if (!isChapterOpener(detection)) {
       const now = Date.now()
       versesUp = [
         ...versesUp.filter((v) => now - v.at < OPENER_AFTER_VERSE_MS),
         { chapter: chapterOf(detection.ref), at: now }
+      ].slice(-12)
+    }
+    if (detection.kind === 'direct') {
+      const now = Date.now()
+      announcedTexts = [
+        ...announcedTexts.filter((a) => now - a.at < READ_AFTER_ANNOUNCED_MS && a.ref !== detection.ref),
+        {
+          ref: detection.ref,
+          refs: detection.verses.map((v) => v.ref),
+          text: detection.verses.map((v) => v.text).join(' '),
+          at: now
+        }
       ].slice(-12)
     }
     deliver(detection)
@@ -1441,6 +1467,45 @@ export const createDetector = (
       const runnerUp = ranked[1]
       if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
       if (para.strict && overlapScore(chunk, best.hit.verse.text) < 0.25) continue
+      /*
+       * Not another verse that only restates a passage just announced.
+       *
+       * Tier 2 is skipped while the window holds a reference tier 1 raised, but
+       * the window is three paragraphs, and a preacher goes on reading after the
+       * paragraph that named the passage has left it. On two GPU runs of s14,
+       * "Matthew 17:20 ... nothing will be impossible for you" came round again
+       * once the "Matthew 1720" paragraph had gone, and Luke 1:37, "for with God
+       * nothing shall be impossible", scored 86 against Luke 18:27's 81: past
+       * the margin, past the auto-live bar, on the screens while Matthew was read.
+       *
+       * So a verse is dropped when every word it shares with the chunk is also a
+       * word of a passage announced in the last ninety seconds: it adds nothing
+       * the reading does not already explain. A verse of the announced passage
+       * itself is never dropped, and neither is one whose words go beyond it,
+       * which is what the next verse read, or one in an announced range, does.
+       *
+       * Measured over 45 inputs (7 follower logs, 23 services' settled lines, 15
+       * services' captions) in two independent harnesses, against the detector
+       * without it: 48 detections removed, every one a verse renamed from the
+       * passage being read — Luke 1:37, Exodus 16:30 at up to 93 over Genesis
+       * 2:2, Job 24:17 over Psalm 23:4, Psalms 1:2 over Joshua 1:8, John 8:34 at
+       * 87 — none added, and every verse being read kept: 2 Kings 7:2-6 and 7:18,
+       * Exodus 23:25-27, Psalm 23:4-6, John 6:54-55, John 11:41-44. Dropping
+       * every overlap with the announced passage instead lost 24 true verses and
+       * lifted unquoted ones over the bar (Ephesians 5:22 to 91); exempting only
+       * the announced chapter lost Psalm 95:6 at 88, which was being quoted.
+       */
+      if (
+        announcedTexts.some(
+          (a) =>
+            Date.now() - a.at < READ_AFTER_ANNOUNCED_MS &&
+            a.ref !== best.hit.verse.ref &&
+            !a.refs.includes(best.hit.verse.ref) &&
+            overlapScore(chunk, a.text) > 0 &&
+            explainedBy(chunk, best.hit.verse.text, a.text)
+        )
+      )
+        continue
 
 
       const label =
@@ -1705,6 +1770,7 @@ export const createDetector = (
       anchor = null
       unresolved = []
       versesUp = []
+      announcedTexts = []
       sungAt = -Infinity
     }
   }
