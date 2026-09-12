@@ -8,10 +8,10 @@
  * has moved on.
  *
  * A recorded service is what asked for this. The preacher read Genesis 18:12,
- * Matthew 13:58, Isaiah 59:1 and John 10:10 inside a hundred seconds, and
- * Matthew 14:29-30 — read four and a half minutes before, at 3811s — arrived
- * among them and took the screen three times, each time from a passage he was
- * actually on.
+ * Matthew 14:29-30, Isaiah 59:1 and John 10:10 inside a hundred seconds.
+ * Matthew 14:29-30 went up as he read it, at 4094s; its words stayed in the
+ * window, the detector kept raising it for another minute and a half, and it
+ * took the screen twice more, from the passages he had moved on to.
  */
 import { describe, expect, it } from 'vitest'
 import { AUTO_LIVE_AGAIN_MS, autoLiveIsNew } from '../../src/renderer/src/store'

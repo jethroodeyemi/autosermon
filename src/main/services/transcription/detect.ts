@@ -886,8 +886,8 @@ const PENDING_MS = 2_500
  * had put a song slide on the screens. The pass ran over a window still full
  * of that lyric and put "Psalms 47:6" — "Sing praises to God, sing praises" —
  * in front of the congregation, and "Psalms 138:1" twenty seconds later.
- * Nothing had been read: the truth for that morning has Isaiah 49:11 at 2524s
- * and Zechariah 4:7 at 2564s, and no psalm at all.
+ * Nothing had been read: the truth for that morning has Isaiah 49:11 at 2556s
+ * and Zechariah 4:7 at 2614s, and no psalm at all.
  *
  * Ninety seconds because that is the window itself — `DETECT_WINDOW_MS` in the
  * transcription service, which is what decides how long a heard paragraph is

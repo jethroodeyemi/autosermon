@@ -236,10 +236,10 @@ export const roomIsSinging = (
  * the screens right now": a printed twenty-minute praise row covers the prayer
  * that opens it and the gaps between songs, and through all of it scripture
  * was held back for a screen with nothing on it. Measured over fourteen
- * recorded services, twenty-five of four hundred and ninety-six references —
- * one in twenty — were read inside a segment the truth calls praise, and they
- * are ordinary announced ones: "Exodus 33 verse 12 to verse 14", "Ephesians
- * chapter 1 verse 18", "Psalm 126 verse 2". A midweek service made it total
+ * recorded services, eighteen of four hundred and ninety-six references were
+ * read inside a segment the truth calls praise, placed at the line that names
+ * each one, and they are ordinary announced ones: "Psalm 114 verse 4", "Psalm
+ * 100 verse 4". A midweek service made it total
  * rather than partial: its sheet opens on a twenty-minute praise row, the room
  * prays through the first fourteen, and every reference read in that prayer
  * was found and none reached the congregation.

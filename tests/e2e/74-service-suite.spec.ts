@@ -815,9 +815,15 @@ test('the app runs this whole service', async () => {
    * The ground truth is written five minutes at a time and names a passage
    * again for every chunk that mentions it: s13's fifty-one entries are
    * thirty-six passages, six of which are Zechariah 4:7 at the same second,
-   * 2564s. Six copies of a reference are still one reference the app either
-   * put up or did not, and s12's eighty-five come down to sixty-three the same
-   * way.
+   * 2614s. Six copies of a reference are still one reference the app either
+   * put up or did not, and s12's eighty-five come down to sixty the same way.
+   *
+   * Copies are one reading when they name the same reference within a minute
+   * of the first of them. They used to share a second, because the truth's
+   * times were the start of the window that first named the book; now that
+   * they are the line where it was said, s12's John 6:53 lands at 4579, 4589
+   * and 4594s, and matching on the second counted one reading three times. A
+   * reading is found if the verse came in time for any of its copies.
    *
    * And a replay that starts at FROM never hears what came before it. s13
    * starts at 1229s and thirteen of its passages are read before that — a
@@ -826,15 +832,20 @@ test('the app runs this whole service', async () => {
    * the run it was attached to.
    */
   const heardUntil = SECONDS ? FROM + SECONDS : Infinity
-  const counted = new Set<string>()
-  const spokenRefs = truth.scriptures
-    .filter((ref) => ref.at >= FROM && ref.at <= heardUntil)
-    .filter((ref) => {
-      const key = `${ref.at}|${ref.reference}`
-      if (counted.has(key)) return false
-      counted.add(key)
-      return true
-    })
+  const SAME_READING_S = 60
+  const sameReference = (a: string, b: string): boolean =>
+    a.toLowerCase().replace(/\s+/g, ' ').trim() === b.toLowerCase().replace(/\s+/g, ' ').trim()
+  /** Every reading's rows, under the first of them. */
+  const copiesOf = new Map<(typeof truth.scriptures)[number], number[]>()
+  const spokenRefs: typeof truth.scriptures = []
+  for (const ref of truth.scriptures.filter((r) => r.at >= FROM && r.at <= heardUntil).sort((a, b) => a.at - b.at)) {
+    const first = spokenRefs.find((r) => sameReference(r.reference, ref.reference) && ref.at - r.at <= SAME_READING_S)
+    if (first) copiesOf.get(first)?.push(ref.at)
+    else {
+      spokenRefs.push(ref)
+      copiesOf.set(ref, [ref.at])
+    }
+  }
 
   /*
    * The parts of the morning where the sheet had told the app to put nothing
@@ -845,14 +856,14 @@ test('the app runs this whole service', async () => {
    * to the words being sung. A passage read out inside one of those windows
    * could not have reached the congregation however well it was heard, so
    * counting it as a miss marks the detector down for obeying the running
-   * order. Six of s12's passages are in those windows and three of s13's, and
-   * one of them — John 15:8 at 497s — the detector parses cleanly.
+   * order. Six of s12's passages are in those windows and two of s13's, and
+   * one of them — John 15:8 at 539s — the detector parses cleanly.
    *
    * The windows are the segments the run actually entered, not the printed
    * times, because on a slice the two are nowhere near each other: s13's sheet
    * prints Praise & Worship from 0s to 1200s, before the replay even begins,
    * while the director was in it from 1229s to 2549s. Scored off the paper,
-   * all three of s13's silenced passages go back to being misses.
+   * both of s13's silenced passages go back to being misses.
    */
   const silentWindows = segmentsSeen
     .map((seg, i) => ({ from: seg.at, to: segmentsSeen[i + 1]?.at ?? Infinity, sings: segmentSings(seg.kind) }))
@@ -860,18 +871,20 @@ test('the app runs this whole service', async () => {
 
   /*
    * Near enough to be an answer to this passage: the app has three minutes
-   * after it was read to get it up, and the truth's own second can be two
-   * minutes late, since it is written a chunk at a time.
+   * after it was read to get it up. The two minutes before were for a truth
+   * written a chunk at a time, whose second could be that late; placed at the
+   * line that names the chapter it is not, but the window stays, so every
+   * saved report is scored the same way.
    */
   const inTime = (shownAt: number, readAt: number): boolean => shownAt >= readAt - 120 && shownAt <= readAt + 180
 
   const foundVerses = spokenRefs.filter((ref) =>
-    verses.some((v) => inTime(v.at, ref.at) && sameRef(v.what, ref.reference))
+    verses.some((v) => (copiesOf.get(ref) ?? [ref.at]).some((at) => inTime(v.at, at)) && sameRef(v.what, ref.reference))
   )
   /*
    * Found before silenced, so a passage that got there late still counts.
    *
-   * 2 Corinthians 10:3-5 is read at 1132s, inside s12's praise window, and
+   * 2 Corinthians 10:3-5 is read at 1174s, inside s12's praise window, and
    * went up at 1260s once the prayer session had started and the screen was
    * the app's again. It reached the congregation, which is the only thing
    * being asked.
@@ -895,11 +908,9 @@ test('the app runs this whole service', async () => {
    * when nothing said all morning would explain it.
    *
    * That still charges a verse that arrives very late even when it names the
-   * right passage, and it should: s13 put Matthew 14:29-30 up 278 seconds
-   * after it was read, while the preacher was reading Isaiah 59. Four of
-   * s13's twelve are late like that, seven name a passage nobody read at any
-   * point, and John 11:40 went up thirteen minutes after its moment had
-   * passed.
+   * right passage, and it should: s13 put John 11:40 up at 4429s, twelve and a
+   * half minutes after the preacher read John 11:39-44. The other nine of
+   * s13's ten wrong verses name a passage nobody read that morning at all.
    */
   const wrongVerses = verses.filter(
     (v) => !truth.scriptures.some((ref) => inTime(v.at, ref.at) && sameRef(v.what, ref.reference))

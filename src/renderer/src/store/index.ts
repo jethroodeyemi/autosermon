@@ -99,13 +99,13 @@ const REPEAT_DETECTION_MS = 120_000
  * hold and the sermon has moved on. What it does cost is the screen — a verse
  * going live outranks a song slide and holds for its whole clear time.
  *
- * Over a recorded service the preacher read Genesis 18:12, Matthew 13:58,
+ * Over a recorded service the preacher read Genesis 18:12, Matthew 14:29-30,
  * Isaiah 59:1 and John 10:10 in the space of a hundred seconds. Matthew
- * 14:29-30 — which he had read four and a half minutes earlier, at 3811s —
- * arrived in the middle of them and took the screen three times, each time
- * from a passage he was actually on. A late verse shown once is a verse the
- * congregation has to place; shown three times it is the loudest thing in the
- * sermon.
+ * 14:29-30 went up as he read it, at 4094s, and its words stayed in the
+ * window: the detector raised it again every ten to fifteen seconds for the
+ * next minute and a half, and it took the screen twice more, from the passages
+ * he had moved on to. A verse shown once is a verse the congregation reads;
+ * shown three times it is the loudest thing in the sermon.
  *
  * An operator may still show any of them by hand, and the detector's own
  * shorter window still decides what reaches the panel.
