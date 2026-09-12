@@ -691,8 +691,22 @@ const show = (
    */
   state.shownLagMs = typeof opts?.heardAt === 'number' ? Date.now() - opts.heardAt : null
   state.shownSettled = typeof opts?.settled === 'boolean' ? opts.settled : null
-  if (content.type === 'slide' && content.slide?.transition) {
+  if (rank !== undefined) {
+    /*
+     * What the app decides by itself cuts rather than fades.
+     *
+     * A song slide or a verse the app puts up from what it heard is judged by
+     * how soon the congregation can read it after the words were said, and the
+     * target is under a second. A 220 ms fade spends a fifth of that before the
+     * text is even fully there, on every slide of every song. An operator's own
+     * show still gets the transition its slide, or the program, is set to.
+     */
+    state.transition = { kind: 'none', duration: 0 }
+  } else if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
+  } else {
+    // Not whatever the app's last cut left behind.
+    state.transition = { ...DEFAULT_TRANSITION }
   }
   holdFor(opts?.holdMs, rank)
   publish()
