@@ -85,6 +85,41 @@ describe('a verse that only restates the passage being read', () => {
     expect(found.map((d) => d.ref), 'the reading of Matthew was offered as another verse').not.toContain('Luke 1:37')
   })
 
+  /*
+   * The chunk is cut from paragraphs joined together, and on the GPU run of
+   * s14 of 11 September it caught the end of the sentence before the reading:
+   * "a God from here to there and it will move. Nothing will be impossible".
+   * Luke 1:37 has "God" and Matthew 17:20 has not, so the verse looked like
+   * more than the reading, and went up at 88.
+   */
+  it('is not offered when a name of God from the next sentence is caught in the words', async () => {
+    const found: Detection[] = []
+    const detector = detectorWith(MATTHEW_17_20, 'Matthew 17', lukeIndex, found)
+    detector.reset()
+    detector.onFinalLine('In the NIV version Matthew 17:20 because you have so little faith')
+    await settle()
+    detector.onFinalLine('know that we have a God from here to there and it will move nothing will be impossible for you')
+    await settle()
+    expect(found.map((d) => d.ref), 'a name of God made the reading look like another verse').not.toContain('Luke 1:37')
+  })
+
+  it('is not offered when a name of God is all it shares with the words', async () => {
+    const found: Detection[] = []
+    const exodus: Announced = {
+      ref: { book: 'Exodus', bookIndex: 1, chapter: 23, verse: 25 },
+      verses: [{ ref: 'Exodus 23:25', text: 'And ye shall serve the LORD your God, and he shall bless thy bread, and thy water; and I will take sickness away from the midst of thee.' }]
+    }
+    const numbers = hit('Numbers', 3, 15, 41, 'I am the LORD your God, which brought you out of the land of Egypt, to be your God: I am the LORD your God.', 86)
+    const index = (query: string): Hit[] => (/lord your god/i.test(query) ? [numbers, hit('Deuteronomy', 4, 6, 13, 'Thou shalt fear the LORD thy God', 70)] : [])
+    const detector = detectorWith(exodus, 'Exodus 23', index, found)
+    detector.reset()
+    detector.onFinalLine('Exodus 23 verse 25 says so you shall serve')
+    await settle()
+    detector.onFinalLine('so you shall serve the Lord your God and he will bless your bread')
+    await settle()
+    expect(found.map((d) => d.ref)).not.toContain('Numbers 15:41')
+  })
+
   it('is still offered when nothing was announced', async () => {
     const found: Detection[] = []
     const detector = detectorWith(MATTHEW_17_20, 'no reference here', lukeIndex, found)

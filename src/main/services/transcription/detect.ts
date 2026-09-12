@@ -931,12 +931,30 @@ export const createDetector = (
    */
   const READ_AFTER_ANNOUNCED_MS = 90_000
   let announcedTexts: Array<{ ref: string; refs: string[]; text: string; at: number }> = []
-  /** Whether every word the chunk shares with a verse is also the announced passage's: the verse adds nothing the reading does not explain. */
+  /*
+   * Words that cannot, on their own, make a verse more than the reading.
+   *
+   * A chunk is cut from three paragraphs joined together, so it can carry a
+   * word from the sentence beside the reading. On the GPU run of s14 of 11
+   * September, "a God from here to there and it will move. Nothing will be
+   * impossible" put Luke 1:37 up at 88 while Matthew 17:20 was being read: the
+   * "God" was the end of "we have a God that is in the mountain moving
+   * business", Matthew 17:20 has no "God" in it, and so the verse looked like
+   * it said more than the reading. The names of God are in a sermon's every
+   * other sentence and in a great many verses, and say nothing about which
+   * verse this is. Left out of the test over 8 follower logs, 24 runs' settled
+   * lines and 15 services' captions, they removed that Luke 1:37 and another
+   * at 77, and changed nothing else. A verse sharing nothing but a name of God
+   * with the words is still one the reading explains.
+   */
+  const NAMES_OF_GOD = new Set(['god', 'lord', 'jesus', 'christ'])
+  /** Whether every telling word the chunk shares with a verse is also the announced passage's: the verse adds nothing the reading does not explain. */
   const explainedBy = (chunk: string, verseText: string, announcedText: string): boolean => {
     const verse = contentTokens(verseText)
     const announced = contentTokens(announcedText)
     const why = [...contentTokens(chunk)].filter((w) => verse.has(w))
-    return why.length > 0 && why.every((w) => announced.has(w))
+    const telling = why.filter((w) => !NAMES_OF_GOD.has(w))
+    return why.length > 0 && telling.every((w) => announced.has(w))
   }
   const onDetection = (detection: Detection): void => {
     if (!isChapterOpener(detection)) {
@@ -1478,9 +1496,10 @@ export const createDetector = (
        * nothing shall be impossible", scored 86 against Luke 18:27's 81: past
        * the margin, past the auto-live bar, on the screens while Matthew was read.
        *
-       * So a verse is dropped when every word it shares with the chunk is also a
-       * word of a passage announced in the last ninety seconds: it adds nothing
-       * the reading does not already explain. A verse of the announced passage
+       * So a verse is dropped when every word it shares with the chunk, the
+       * names of God aside (see NAMES_OF_GOD), is also a word of a passage
+       * announced in the last ninety seconds: it adds nothing the reading does
+       * not already explain. A verse of the announced passage
        * itself is never dropped, and neither is one whose words go beyond it,
        * which is what the next verse read, or one in an announced range, does.
        *
