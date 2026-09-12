@@ -954,7 +954,12 @@ export class SongEntry {
     worthCounting: boolean,
     fresh: number,
     cover: number,
-    hits = 0
+    hits = 0,
+    /**
+     * The share of the voice gate's recent verdicts called voiced, or
+     * undefined when no gate is reporting (a recogniser that has none).
+     */
+    voicedShare?: number
   ): boolean {
     if (!worthCounting) return false
     if (fresh >= AGREE_PAIRS && cover >= AGREE_COVER) return true
@@ -968,7 +973,20 @@ export class SongEntry {
      * so a preacher who says two of them covers most of the slide and enters
      * a song nobody was singing — which is what the recorded negative controls
      * caught when this had no floor on the count.
+     *
+     * And only while the room is heard making music, the question the switch
+     * puts to the gate for its own two pairs. Two pairs of a song's words are
+     * what a prayer quoting it produces too: on the GPU run of s12 the close
+     * of the opening prayer, "his light will shine, shine upon the world",
+     * entered Shine, Jesus, Shine over a blank screen at 13:45 with the gate
+     * calling nothing voiced, nineteen seconds before the choir began it. Asked
+     * the gate, the song entered at 14:04 on the choir's first line, through
+     * three pairs. Over eight recorded services and 55 lists of other
+     * services' songs it removed three false entries in speech and cost one
+     * real song five seconds; every whole-line entry in all of them came at a
+     * voiced share of 0.27 or less, or at 1.00.
      */
+    if (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE) return false
     return fresh >= 2 && cover >= WHOLE_LINE_COVER && hits >= WHOLE_LINE_WORDS
   }
 
@@ -1057,3 +1075,37 @@ export const switchesSooner = (
   voicedShare >= SWITCH_VOICED_SHARE &&
   match.fresh >= SWITCH_PAIRS &&
   match.cover >= AGREE_COVER
+
+/** Word pairs a settled line naming the song up must carry while the gate hears speech. */
+export const SPOKEN_FOLLOW_PAIRS = 1
+
+/**
+ * Whether a settled line naming the song already up may move its slide and
+ * count as agreeing with it.
+ *
+ * `shouldFollow` asks such a line for no word order, because singing destroys
+ * it. Speech does not, and a prayer after a song agrees with it on vocabulary
+ * alone: on the GPU run of s12 the prayer and Bible-study recap after Shine,
+ * Jesus, Shine moved its slides every five to twenty seconds from 15:42 until
+ * the sheet moved on at 20:31 — "Bible study. So what did we talk about last
+ * week?" agreed with it on no word pair at all. Every one of those moves also
+ * re-showed the song, which kept the program's own hold from ever taking it
+ * down. So while the gate is reporting and calls under SWITCH_VOICED_SHARE of
+ * its last SWITCH_VOICED_WINDOW_MS voiced, the line needs a word pair. While
+ * the gate hears music, or is not reporting, nothing changes.
+ *
+ * Replayed over eight recorded services:
+ *
+ *   s12 GPU, 15:42-20:31      settled moves 37 -> 4, visible moves 25 -> 4
+ *   song up in spoken parts   2839 -> 2451 s, before the program's hold takes
+ *                             off a song no longer shown again
+ *   entries                   none removed, delayed or added
+ *   a gate that mis-hears     with half of every minute's verdicts called
+ *   the choir                 speech, no sung line refused on three recordings
+ *                             of s14 and one same-slide agreement on a fourth
+ *
+ * It does not take a song down: inside an item the sheet calls singing the
+ * director still holds its place until the sheet moves on.
+ */
+export const followsSongUp = (match: SongMatch, gateReporting: boolean, voicedShare: number): boolean =>
+  !gateReporting || voicedShare >= SWITCH_VOICED_SHARE || match.pairs >= SPOKEN_FOLLOW_PAIRS

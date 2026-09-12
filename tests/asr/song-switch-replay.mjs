@@ -41,6 +41,32 @@
  * of the app's switches the replay made and how far the logged voiced share at
  * each is from the replay's.
  *
+ * Since the switch the follower has two more rules that read the gate, and the
+ * replay runs them as shipped: while the gate hears speech a settled line naming
+ * the song up needs a word pair to move it (followsSongUp), and a whole-line
+ * entry needs the gate hearing music (SongEntry.observe). SPOKEN=0 and
+ * WHOLE_GATE=0 turn them off, to measure them. A log the app has written since
+ * says in its 'start' row which rules it ran, and CHECK replays it under those;
+ * a log from before has no start row and is checked without them.
+ *
+ * Measured on 11 Sep 2026, both rules on against both off, the switch on in
+ * both (QUIET=1 EXPOSE=0; the s12 GPU log with its report's segments). With
+ * them off every log reproduces its earlier output line for line.
+ *
+ *            visible slide changes   song up in spoken parts   words on screens
+ *   A           117 -> 107                507 -> 507 s            16.9 -> 17.4%
+ *   B           111 -> 96                 408 -> 355 s            17.4 -> 18.9%
+ *   C           111 -> 91                 621 -> 517 s            15.1 -> 14.2%
+ *   s12          52 -> 25                 697 -> 493 s             4.3 -> 1.0%
+ *   s12 GPU      74 -> 34                 677 -> 510 s             4.8 -> 5.3%
+ *   s15          13 -> 4                    0 -> 0 s               2.2 -> 0.0%
+ *   T, s13     unchanged
+ *
+ * No entry is lost: B's whole-line entry at 85:27 becomes the three-pair one
+ * at 85:32. The s12 GPU log gains one switch, at 15:44, to the church's second
+ * file of Shine, Jesus, Shine. The words lost on C, s12 and s15 are prayer and
+ * talk that share a lyric's words, not seconds anyone sang.
+ *
  * Measured on 10 Sep 2026 with QUIET=1 EXPOSE=0, before the switch shipped:
  *
  *   parity      A 22/22 unsettled moves, 146/146 settled shows; B 48/48, 134/134,
@@ -84,6 +110,7 @@ const {
   SongEntry,
   SongIndex,
   fastMove,
+  followsSongUp,
   lyricKeys,
   movesForward,
   shouldFollow,
@@ -186,6 +213,13 @@ else delete process.env.SONGS_FROM
 const ORDER = process.env.ORDER ?? P.order
 const QUIET = process.env.QUIET === '1'
 const SWITCHING = process.env.SWITCH !== '0'
+/*
+ * The follower's two gate rules since the switch (director/songs.ts): while the gate hears speech a
+ * settled line naming the song up needs a word pair (followsSongUp), and a whole-line entry needs the
+ * gate hearing music (SongEntry.observe). On as shipped; SPOKEN=0 or WHOLE_GATE=0 turns one off, to
+ * measure it. A log records which were on in its 'start' row; CHECK replays a log with its own.
+ */
+const RULES = { spoken: process.env.SPOKEN !== '0', wholeGate: process.env.WHOLE_GATE !== '0' }
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
 const lookOf = (e) => FORCE_LOOK || Boolean(e.look)
@@ -219,6 +253,23 @@ const voicedAt = (at) => {
   }
   return n ? v / n : 0
 }
+/* The director's gateReporting: the gate gave a verdict within the last 3 s. */
+const GATE_REPORTING_MS = 3_000
+const reportingAt = (at) => {
+  let lo = 0
+  let hi = soundRows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (soundRows[mid].at <= at) lo = mid + 1
+    else hi = mid
+  }
+  return lo > 0 && at - soundRows[lo - 1].at <= GATE_REPORTING_MS
+}
+/* The rules the app ran when it recorded this log: its 'start' row says, and a log from before them has none. */
+const startRow = events.find((e) => e.k === 'start' && e.rules)
+const RECORDED_RULES = startRow
+  ? { spoken: Boolean(startRow.rules.spokenFollow), wholeGate: Boolean(startRow.rules.wholeLineGate) }
+  : { spoken: false, wholeGate: false }
 
 const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
 const truth = truthOf(P.svc)
@@ -331,7 +382,7 @@ const spokenAt = (t) => (!segmentSings(truthKindAt(t)) || !segmentSings(kindAt(t
 
 const entryRule = new SongEntry()
 
-const simulate = (switching, inject, idx) => {
+const simulate = (switching, inject, idx, rules = RULES) => {
   let recent = []
   let position = null
   let left = null
@@ -411,15 +462,18 @@ const simulate = (switching, inject, idx) => {
       if (m) {
         const same = m.itemId === position?.itemId
         const good = shouldFollow(m, same, e.sing)
+        const reporting = reportingAt(e.at)
         if (same) {
-          if (good) {
+          // followsSongUp: while the gate hears speech, only word order moves the song up or agrees with it.
+          if (good && rules.spoken && !followsSongUp(m, reporting, voiced)) stop('spoken: no word pair')
+          else if (good) {
             if (ORDER === 'words' && staleReturn(left, m, e.at)) lastAgreedAt = e.at
             else {
               show(e, m.itemId, m.slideIndex, 'settled')
               lastAgreedAt = e.at
             }
           }
-        } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits)) {
+        } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)) {
           show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
           lastAgreedAt = e.at
         } else if (switching) {
@@ -520,7 +574,7 @@ const pairUp = (rec_, mine) => {
 const recordedSwitches = recorded.filter((r) => r.why === 'switch')
 const RECORDED_SWITCHING = process.env.CHECK_RULE === '1' || recordedSwitches.length > 0
 // The settled shows the recompute cannot explain are the model path's; always found on the run's own list.
-const pass0 = simulate(RECORDED_SWITCHING, new Set(), ownIndex)
+const pass0 = simulate(RECORDED_SWITCHING, new Set(), ownIndex, RECORDED_RULES)
 const inject = OFF
   ? new Set()
   : new Set(
@@ -721,11 +775,14 @@ const score = (run) => {
 console.log(
   `== ${LOGKEY}  ${P.label}\n   ${P.file}  from ${P.from}  covers ${clock(logStart)}-${clock(until)}  fast path ${ORDER}  playlist ${listLabel}\n` +
     `   segments ${segs.length ? segs.map((s) => `${clock(s.at)} ${s.kind}`).join(', ') : 'none recorded: all taken as singing'}` +
-    `${RECORDED_SWITCHING ? `\n   recorded with the switch (${recordedSwitches.length} of its shows were switches): the model path's shows are found with it on` : ''}`
+    `${RECORDED_SWITCHING ? `\n   recorded with the switch (${recordedSwitches.length} of its shows were switches): the model path's shows are found with it on` : ''}` +
+    `\n   gate rules: same-song bar in speech ${RULES.spoken ? 'on' : 'off'}, whole-line gate ${RULES.wholeGate ? 'on' : 'off'}; ` +
+    `the log was recorded with ${startRow ? `the bar ${RECORDED_RULES.spoken ? 'on' : 'off'} and the gate ${RECORDED_RULES.wholeGate ? 'on' : 'off'}` : 'neither (it has no start row)'}`
 )
 
 if (process.env.CHECK === '1' && !OFF && !MIX && !STUCK) {
-  const checked = RECORDED_SWITCHING ? variant : base
+  // The app as it recorded this log: its switch, and its gate rules.
+  const checked = simulate(RECORDED_SWITCHING, inject, index, RECORDED_RULES)
   const prov = pairUp(
     recorded.filter((r) => !r.settled),
     checked.shows.filter((s) => s.path === 'fast')

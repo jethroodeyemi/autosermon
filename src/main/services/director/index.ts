@@ -38,6 +38,7 @@ import {
   SongEntry,
   SongIndex,
   fastMove,
+  followsSongUp,
   shouldFollow,
   staleReturn,
   switchesSooner,
@@ -269,6 +270,17 @@ const voicedShare = (at: number): number => {
   const window = gateSlices.filter((s) => at - s.at <= SWITCH_VOICED_WINDOW_MS)
   return window.length ? window.filter((s) => s.voiced).length / window.length : 0
 }
+/** How recently the gate must have given a verdict to count as reporting. It gives one a second. */
+const GATE_REPORTING_MS = 3_000
+/**
+ * Whether the voice gate is reporting now.
+ *
+ * `soundSeen` says only that it ever did. A service that falls back mid-way to
+ * a recogniser with no gate stops the verdicts, and the rules that read the
+ * gate's silence as speech must not go on reading it that way.
+ */
+const gateReporting = (at: number): boolean =>
+  gateSlices.length > 0 && at - gateSlices[gateSlices.length - 1].at <= GATE_REPORTING_MS
 /**
  * When the newest audio behind the line being acted on arrived, on the wall
  * clock.
@@ -755,9 +767,12 @@ const songsInPlay = (): SongIndex => {
 const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): boolean => {
   const sameSong = match.itemId === position?.itemId
   const good = shouldFollow(match, sameSong, heardSinging)
+  const reporting = gateReporting(at)
   let switched = false
   if (sameSong) {
     if (!good) return false
+    // While the gate hears speech, only word order moves the song up or agrees with it. See `followsSongUp`.
+    if (!followsSongUp(match, reporting, voicedShare(at))) return false
     /*
      * A settled line naming the slide an unsettled move just left is older
      * audio than that move. It agrees with the song, so the song namer is not
@@ -767,7 +782,7 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
       lastAgreedAt = at
       return true
     }
-  } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits)) {
+  } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits, reporting ? voicedShare(at) : undefined)) {
     // A switch, never an entry: with nothing up only SongEntry puts a song there.
     const singingItem = segmentSings(tracker.state.kind)
     if (!position || !switchesSooner(match, good, at - lastAgreedAt, SONG_STALE_MS, singingItem, voicedShare(at))) {
@@ -1454,6 +1469,8 @@ const start = async (): Promise<void> => {
   naming = false
   soundSeen = false
   gateSlices = []
+  // Which rules this run follows, so a replay of its log can check it under the same ones.
+  follow({ k: 'start', at: 0, rules: { switch: true, spokenFollow: true, wholeLineGate: true }, wall: Date.now() })
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()
