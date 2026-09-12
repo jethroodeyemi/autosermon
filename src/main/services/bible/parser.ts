@@ -116,28 +116,67 @@ const readNumber = (words: string[], i: number): ReadNumber | null => {
   return { value, next: j }
 }
 
+/** The words after a number run that make an ordinal a number: "the fourteenth verse". */
+const MARKS_A_NUMBER = /^[ \t]*(?:verses?|versus|chapters?)\b/i
+
 /**
- * Folds spoken numbers into digits: "first John four eight" -> "1 John 4 8",
+ * Folds spoken numbers into digits: "first John four eight" -> "first John 4 8",
  * "chapter one hundred and nineteen" -> "chapter 119". Words that only look
  * like part of a number ("and") are passed through untouched.
+ *
+ * An ordinal is folded only when the word after it is "verse" or "chapter"
+ * ("Ephesians 5 fourteenth verse", "twenty first verse"). Anywhere else it is
+ * left as the word: after a chapter it was being read as the verse —
+ * "Jeremiah 33 first time" parsed as Jeremiah 33:1, which went up on the GPU
+ * run of s14 while 33:3 was read — and in front of a book the book table
+ * already knows it ("first John", "second Timothy").
  */
 export function normaliseNumberWords(s: string): string {
   if (!s) return s
-  return s.replace(NUMBER_RUN, (run) => {
+  return s.replace(NUMBER_RUN, (run: string, offset: number, whole: string) => {
     const tokens = run.split(/[\s-]+/).filter(Boolean)
     const lower = tokens.map((t) => t.toLowerCase())
+    const marked = MARKS_A_NUMBER.test(whole.slice(offset + run.length))
     const out: string[] = []
-    let i = 0
-    while (i < tokens.length) {
-      const num = readNumber(lower, i)
-      if (num) {
-        out.push(String(num.value))
-        i = num.next
-      } else {
-        out.push(tokens[i])
-        i += 1
+    /** Folds tokens [from, to) as one stretch; `readNumber` cannot see past `to`. */
+    const fold = (from: number, to: number): void => {
+      const words = lower.slice(0, to)
+      let i = from
+      while (i < to) {
+        const num = readNumber(words, i)
+        if (num) {
+          out.push(String(num.value))
+          i = num.next
+        } else {
+          out.push(tokens[i])
+          i += 1
+        }
       }
     }
+    let start = 0
+    for (let i = 0; i < tokens.length; i += 1) {
+      if (ORDINALS[lower[i]] === undefined) continue
+      // The run ends on an ordinal that "verse" or "chapter" follows: fold it with the rest.
+      if (i === tokens.length - 1 && marked) break
+      // A unit ordinal after a tens word finishes it: "twenty eighth" is 28, not "20 eighth".
+      const unit = ORDINALS[lower[i]] ?? 0
+      const afterTens = i > start && TENS[lower[i - 1]] !== undefined && unit >= 1 && unit <= 9
+      // And "one hundred and fifth" is 105.
+      const afterHundred =
+        i > start &&
+        unit >= 1 &&
+        unit < 100 &&
+        (lower[i - 1] === 'hundred' || (lower[i - 1] === 'and' && i - 1 > start && lower[i - 2] === 'hundred'))
+      if (afterTens || afterHundred) {
+        fold(start, i + 1)
+        start = i + 1
+        continue
+      }
+      fold(start, i)
+      out.push(tokens[i])
+      start = i + 1
+    }
+    fold(start, tokens.length)
     return out.join(' ')
   })
 }

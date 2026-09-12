@@ -10,7 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { repairHeardBooks } from './books-heard'
-import { findBook, verseCount } from '../bible/books'
+import { AMBIGUOUS_ALIASES, findBook, normaliseBookKey, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -36,7 +36,34 @@ const ONES: Record<string, number> = {
   sixteen: 16,
   seventeen: 17,
   eighteen: 18,
-  nineteen: 19,
+  nineteen: 19
+}
+
+const TENS: Record<string, number> = {
+  twenty: 20,
+  thirty: 30,
+  forty: 40,
+  fourty: 40, // common ASR spelling
+  fifty: 50,
+  sixty: 60,
+  seventy: 70,
+  eighty: 80,
+  ninety: 90
+}
+
+/**
+ * Ordinals, which are a number only where the speaker marked them as one.
+ *
+ * They used to sit in the tables above, so after a book and chapter "first"
+ * was a verse: "every single prayer Jeremiah 33 first time" became Jeremiah
+ * 33:1 on the GPU run of s14 and stayed on the screens for ninety seconds
+ * while the preacher read 33:3. What sermons actually say is "the 14th verse",
+ * "Psalm 102, 13th verse", "the 60th chapter" — an ordinal is a chapter or a
+ * verse when the next word says so, and otherwise it is an English word
+ * ("first time", "first of all") or the front of a book ("first
+ * Corinthians"), which the book table reads as a word.
+ */
+const ORDINALS: Record<string, number> = {
   first: 1,
   second: 2,
   third: 3,
@@ -55,19 +82,7 @@ const ONES: Record<string, number> = {
   sixteenth: 16,
   seventeenth: 17,
   eighteenth: 18,
-  nineteenth: 19
-}
-
-const TENS: Record<string, number> = {
-  twenty: 20,
-  thirty: 30,
-  forty: 40,
-  fourty: 40, // common ASR spelling
-  fifty: 50,
-  sixty: 60,
-  seventy: 70,
-  eighty: 80,
-  ninety: 90,
+  nineteenth: 19,
   twentieth: 20,
   thirtieth: 30,
   fortieth: 40,
@@ -77,6 +92,9 @@ const TENS: Record<string, number> = {
   eightieth: 80,
   ninetieth: 90
 }
+
+/** The cardinal number words, as a regex alternation. */
+const CARDINAL_WORDS = [...Object.keys(ONES), ...Object.keys(TENS)].filter((w) => w !== 'zero').join('|')
 
 /**
  * Book words that arm number-word conversion. Deliberately excludes book names
@@ -256,9 +274,21 @@ export const normaliseNumberWords = (text: string): string => {
     runTail = ''
   }
 
-  for (const token of tokens) {
+  for (let index = 0; index < tokens.length; index += 1) {
+    const token = tokens[index]
     const lower = token.word.toLowerCase()
-    const numeric = ONES[lower] ?? TENS[lower] ?? (lower === 'hundred' ? 100 : undefined)
+    // An ordinal counts only where the next word marks it: "Ephesians 5 fourteenth verse". See ORDINALS.
+    const next = tokens[index + 1]?.word.toLowerCase() ?? ''
+    // Or where it finishes a tens word: "twenty eighth" is 28 whatever follows it, never "20 eighth".
+    // And "one hundred and fifth" is 105.
+    const before = run.length > 0 ? run[run.length - 1] : 0
+    const value = ORDINALS[lower] ?? 0
+    const completesTens =
+      armed &&
+      ((value >= 1 && value <= 9 && before >= 20 && before < 100 && before % 10 === 0) ||
+        (value >= 1 && value < 100 && before === 100))
+    const ordinal = (!BREAKS_CONTEXT.test(token.tail) && CUE_WORDS.has(next)) || completesTens ? ORDINALS[lower] : undefined
+    const numeric = ONES[lower] ?? TENS[lower] ?? (lower === 'hundred' ? 100 : undefined) ?? ordinal
     const isDigits = /^\d+$/.test(lower)
 
     if (armed && numeric !== undefined) {
@@ -479,7 +509,8 @@ const repairRefSeparators = (text: string): string =>
  */
 const versesBeforeBook = (text: string): string =>
   text.replace(
-    /\b(?:from\s+)?(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\s*,?\s+((?:[1-3]\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\b/gi,
+    // The book's ordinal may be a word: an ordinal is no longer folded to a digit in front of a book.
+    /\b(?:from\s+)?(\d{1,3})\s*(?:-|–|to)\s*(\d{1,3})\s*,?\s+((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\b/gi,
     (whole: string, fromText: string, toText: string, name: string, chapterText: string) => {
       const book = findBook(name.trim())
       if (!book) return whole
@@ -510,7 +541,63 @@ const versesBeforeBook = (text: string): string =>
 const ordinalVerses = (text: string): string =>
   text.replace(/\b(\d{1,3})(?:st|nd|rd|th)\s+verse\b/gi, 'verse $1')
 
-export const normaliseForDetection = (text: string): string =>
+/**
+ * "Jeremiah 33 first three says" is Jeremiah 33:3.
+ *
+ * The recogniser writes "verse" as "first" often enough to matter. The
+ * preacher on s14 said "Jeremiah 33:3" and all four GPU runs wrote "Jeremiah
+ * 33 first three" or "Jeremiah 33, first 3"; an older run of s04 wrote "Psalm
+ * 126, first two" for Psalm 126:2. Once an ordinal stopped being a verse on
+ * its own (see ORDINALS) these would fall back to the chapter, so a "first"
+ * standing between a chapter and a number is read as the word it was.
+ *
+ * Kept honest the way `repairRefSeparators` is: the book has to exist, the
+ * chapter has to be in it and the verse in the chapter. And never before
+ * "verses" or "chapters", which is a count: "Genesis 1, first three verses".
+ */
+const MISHEARD_VERSE = new RegExp(
+  String.raw`\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)(\s+(?:chapters?\s+)?)(\d{1,3})(\s*,?\s+)first\s+(?=(\d{1,3}|(?:${CARDINAL_WORDS})(?:[\s-]+(?:${CARDINAL_WORDS}))*)\b)`,
+  'gi'
+)
+const misheardVerse = (text: string, provisional = false): string =>
+  text.replace(
+    MISHEARD_VERSE,
+    (
+      whole: string,
+      name: string,
+      gap: string,
+      chapterText: string,
+      separator: string,
+      numberText: string,
+      offset: number,
+      all: string
+    ) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      // Not an alias that is also an English word: "Is 5 first 3 better than one?"
+      if (AMBIGUOUS_ALIASES.has(normaliseBookKey(name.trim()))) return whole
+      const chapter = Number(chapterText)
+      if (chapter < 1 || chapter > book.chapters) return whole
+      const rest = all.slice(offset + whole.length + numberText.length)
+      // Not at the tail: the word after the number is not heard yet, and it may be "verses".
+      // Unsettled words only: a settled paragraph that ends there has been heard to its end.
+      if (provisional && /^[\s.,;:!?"'”’)\]]*$/.test(rest)) return whole
+      // Nor before what it counts: "first three verses", "first three days", "first four commandments".
+      if (
+        /^\s*,?\s*(?:verses?|versus|chapters?|days?|things?|words?|times?|years?|months?|weeks?|hours?|people|men|women|points?|commandments?|thousand|million|of)\b/i.test(
+          rest
+        )
+      )
+        return whole
+      const verse = /^\d/.test(numberText)
+        ? Number(numberText)
+        : Number(/\d+/.exec(normaliseNumberWords(`verse ${numberText}`))?.[0] ?? Number.NaN)
+      if (!(verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+      return `${name}${gap}${chapterText}${separator}verse `
+    }
+  )
+
+export const normaliseForDetection = (text: string, provisional = false): string =>
   splitRunTogetherRefs(
     /*
      * Read for a reversed reference twice: once on the words as they arrived,
@@ -523,7 +610,9 @@ export const normaliseForDetection = (text: string): string =>
      * match its own output, so running it twice changes nothing else.
      */
     canonicaliseRefs(
-      repairRefSeparators(versesBeforeBook(ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(text))))))
+      repairRefSeparators(
+        versesBeforeBook(ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(text, provisional))))))
+      )
     )
   )
 
@@ -1245,7 +1334,7 @@ export const createDetector = (
     return [build('direct', label, verses, 100, text)]
   }
 
-  const tier1 = (text: string): Detection[] => {
+  const tier1 = (text: string, provisional = false): Detection[] => {
     const bible = ctx.services.bible
     if (!bible) return []
     const out: Detection[] = []
@@ -1274,12 +1363,12 @@ export const createDetector = (
      * are otherwise identical — nothing new appears, because a line the repair
      * leaves alone never reaches this at all.
      */
-    const candidates = new Set([text, normaliseForDetection(text)])
+    const candidates = new Set([text, normaliseForDetection(text, provisional)])
     for (const seed of [...candidates]) {
       const repaired = repairHeardBooks(seed)
       if (repaired === seed) continue
       candidates.add(repaired)
-      candidates.add(normaliseForDetection(repaired))
+      candidates.add(normaliseForDetection(repaired, provisional))
     }
     const t = translation()
 
@@ -1560,9 +1649,9 @@ export const createDetector = (
        * or written. A bare chapter cannot get past it, which is the whole
        * point: that is what the middle of an utterance looks like.
        */
-      const said = normaliseForDetection(line)
+      const said = normaliseForDetection(line, true)
       if (!/\d{1,3}\s*:\s*\d{1,3}/.test(said)) return
-      for (const detection of preferVerses(tier1(line))) {
+      for (const detection of preferVerses(tier1(line, true))) {
         /*
          * And the verse has to be this reference's own.
          *

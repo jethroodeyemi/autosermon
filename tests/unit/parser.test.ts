@@ -13,6 +13,15 @@ describe('normaliseNumberWords', () => {
     expect(normaliseNumberWords('verse twenty eight')).toContain('28')
     expect(normaliseNumberWords('one hundred and nineteen')).toContain('119')
   })
+
+  // See tests/unit/ordinal-is-not-a-verse.test.ts.
+  it('folds an ordinal only where it is marked as a number or finishes one', () => {
+    expect(normaliseNumberWords('Jeremiah 33 first three')).toBe('Jeremiah 33 first 3')
+    expect(normaliseNumberWords('twenty first verse')).toBe('21 verse')
+    expect(formatRef(first('Jeremiah 33 first time')!)).toBe('Jeremiah 33')
+    expect(first('Romans 8 twenty eighth')).toMatchObject({ book: 'Romans', chapter: 8, verse: 28 })
+    expect(first('first John four eight')).toMatchObject({ book: '1 John', chapter: 4, verse: 8 })
+  })
 })
 
 describe('parseReferences — written forms', () => {
