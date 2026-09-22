@@ -207,6 +207,10 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       installed,
       defaultTranslation: ctx.settings().bible.defaultTranslation,
       chapterHas: (ref) => versesFor(ctx.settings().bible.defaultTranslation, ref).length > 0,
+      verseText: (ref) =>
+        versesFor(ctx.settings().bible.defaultTranslation, { ...ref, endVerse: undefined })
+          .map((v) => v.text)
+          .join(' '),
       singing: ctx.services.director?.state().singingNow === true,
       now: Date.now(),
       settings: settings()

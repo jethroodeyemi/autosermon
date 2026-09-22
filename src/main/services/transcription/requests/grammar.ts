@@ -33,7 +33,7 @@
  *    a request waits for the settled line, a median of nought seconds later
  *    and 1.3 s on average, on an utterance where the room is already waiting.
  */
-import { normaliseForDetection, normaliseNumberWords } from '../detect'
+import { normaliseForDetection, normaliseNumberWords, overlapScore } from '../detect'
 import { parseReferences } from '../../bible/parser'
 import type { Id, ProgramContent, RequestSettings, Verse, VerseRef } from '../../../../shared/types'
 
@@ -55,6 +55,8 @@ export interface World {
   defaultTranslation: string
   /** Whether this passage exists in the bible that is loaded. */
   chapterHas: (ref: VerseRef) => boolean
+  /** The words of one verse, for a request that can be checked against them. */
+  verseText: (ref: VerseRef) => string
   singing: boolean
   now: number
   settings: RequestSettings
@@ -242,6 +244,21 @@ const isFresh = (span: string, fresh: string): boolean => {
   if (!fresh) return false
   const head = words(span).slice(0, 3).join(' ')
   return head ? fresh.includes(head) : false
+}
+
+/**
+ * The trigger among the words that have just arrived, not the first one in
+ * the window.
+ *
+ * "...from verse 6. I think we should start from verse 9 because of our
+ * time." is two cues of one service, and the window holds both numbers. The
+ * rule took the first, found it was not new, and said nothing — so a man
+ * moving his own reading from verse 6 to verse 9 was heard as nothing at all.
+ */
+const freshHit = (pattern: RegExp, window: string, fresh: string): RegExpExecArray | null => {
+  const all = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`)
+  for (let found = all.exec(window); found; found = all.exec(window)) if (isFresh(found[0], fresh)) return found
+  return null
 }
 
 interface Ctx {
@@ -469,10 +486,18 @@ const NUMBER_IS_READ = /\bverse\s+\d{1,3}\s+(?:says|said|reads|tells|is|was|talk
  */
 const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   if (!world.settings.scripture) return null
-  const hit = /\b(?:from\s+)?verse\s+(\d{1,3})\b/.exec(window) ?? /\bfrom the first verse\b/.exec(window)
-  if (!hit || !isFresh(hit[0], fresh)) return null
+  const hit = freshHit(/\b(?:from\s+)?verse\s+(\d{1,3})\b/, window, fresh)
+  if (!hit) return null
   if (NUMBER_IS_READ.test(window)) return null
-  if (refsOf(window).length) return null
+  /*
+   * A reference in the words that have just arrived belongs to rule A, which
+   * reads the book with it. One said earlier does not: "we're reading Joshua
+   * 14 verse 6 to 14" and then, a breath later, "I think we should start from
+   * verse 9 because of our time" is a man moving inside the passage that is
+   * already up, and the reference behind him in the window was taking the
+   * number away from both rules.
+   */
+  if (refsOf(fresh).length) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   const at = clause.indexOf(hit[0])
@@ -521,6 +546,105 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
     }
   }
   return { intent: { do: 'verse-goto', verse }, rule: 'verse-goto', span: hit[0], heard: clause }
+}
+
+/**
+ * The last verse of a chapter, asked of the bible that is loaded rather than
+ * kept in a table: eight questions, and no second list of verse counts to go
+ * stale. 176 is Psalm 119, the longest chapter in the canon.
+ */
+const lastVerseOf = (world: World, ref: VerseRef): number | null => {
+  const has = (verse: number): boolean => world.chapterHas({ ...ref, verse, endVerse: undefined })
+  if (!has(1)) return null
+  let low = 1
+  let high = 176
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2)
+    if (has(mid)) low = mid
+    else high = mid - 1
+  }
+  return low
+}
+
+/**
+ * E. A verse by where it sits rather than by its number: "from the first
+ * verse", "show the last verse".
+ *
+ * Two of these are in the corpus, both of them the same ask — "and technical
+ * if you can help us from the first verse quickly", "from the first verse." —
+ * and the user asked for the other end of it. What keeps it off a sermon is
+ * the shape rule B is held to: the phrase has to finish the clause, or be
+ * asked for in the four words in front of it. "The last verse in the book of
+ * Psalms" is a sermon, and it finishes nothing.
+ */
+const POSITION_TAIL = /^(?:please|sir|ma|ma'am|quickly|now|for us|media|technical|of it|of that|there)?$/
+const versePosition: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const hit = freshHit(/\b(?:the\s+)?(?:first|last|final)\s+verse\b/, window, fresh)
+  if (!hit) return null
+  if (refsOf(fresh).length) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  const at = clause.indexOf(hit[0])
+  const before = words(clause.slice(0, at)).slice(-4).join(' ')
+  const after = clause.slice(at + hit[0].length).trim()
+  /*
+   * Not MARKERS, which carries "read": "we read from the first verse last
+   * week" is the commonest thing a preacher says about a passage, and it is
+   * about last week. What is left is the words that only ask.
+   */
+  const asked =
+    POSITION_TAIL.test(after) ||
+    /\b(?:please|sir|ma'am|ma|let'?s|let us|we should|start from|go to|back to)\b/.test(before) ||
+    Boolean(deskIn(before, world.settings.deskWords)) ||
+    ASKS.some((ask) => ask.test(clause))
+  if (!asked) return null
+  if (world.live?.kind !== 'scripture') {
+    return { intent: { do: 'notice', why: 'no passage is up to find that verse in' }, rule: 'verse-position', span: hit[0], heard: clause }
+  }
+  const first = /first/.test(hit[0])
+  const verse = first ? 1 : lastVerseOf(world, world.live.ref)
+  if (!verse) return null
+  if (world.live.verses.length === 1 && world.live.verses[0]?.verse === verse) return null
+  return { intent: { do: 'verse-goto', verse }, rule: 'verse-position', span: hit[0], heard: clause }
+}
+
+/**
+ * D. A verse number with that verse's own words behind it.
+ *
+ * "Verse three, the Lord has done great things for us whereof we are glad"
+ * is the hardest shape in the corpus and the safest to act on: the
+ * instruction is two words wide, nothing in it addresses the desk, and the
+ * rest of the utterance is the verse. Rule C cannot have it, because there is
+ * no marker to find; nothing here is guessed either, because the words that
+ * follow either are that verse or they are not, and the bible that is loaded
+ * settles it. Where a reader reads on, this follows them.
+ *
+ * Inside the chapter that is up, never onto the verse already standing there
+ * by itself — a congregation reading along with the screen has asked for
+ * nothing — and never where the newly arrived words name a reference, which
+ * belongs to rule A.
+ */
+const READ_ALONG = 0.5
+const READ_ALONG_WORDS = 4
+const verseRead: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const hit = freshHit(/\bverse\s+(\d{1,3})\b/, window, fresh)
+  if (!hit) return null
+  if (refsOf(fresh).length) return null
+  const live = world.live
+  if (live?.kind !== 'scripture') return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  const verse = Number(hit[1])
+  if (!Number.isFinite(verse) || verse < 1) return null
+  if (live.verses.length === 1 && live.verses[0]?.verse === verse) return null
+  const said = words(window.slice(window.indexOf(hit[0]) + hit[0].length)).slice(0, 14).join(' ')
+  if (words(said).length < READ_ALONG_WORDS) return null
+  const text = world.verseText({ ...live.ref, verse, endVerse: undefined })
+  if (!text) return null
+  if (overlapScore(said, text) < READ_ALONG) return null
+  return { intent: { do: 'verse-goto', verse }, rule: 'verse-read', span: hit[0], heard: clause }
 }
 
 /**
@@ -641,7 +765,7 @@ const song: Rule = ({ window, fresh, clauses, world }) => {
  * thing it corrects; a named reference beats a bare number; a deictic with
  * nothing in it is read last, and shows nothing by itself.
  */
-const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseStep, verseGoto, hold, release, takeDown, standBy, song]
+const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseStep, verseGoto, versePosition, verseRead, hold, release, takeDown, standBy, song]
 
 /**
  * Reads one settled window. `fresh` is the words that have just arrived, and

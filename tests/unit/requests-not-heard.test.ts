@@ -53,6 +53,11 @@ const world = (over: Partial<World> = {}): World => ({
   ],
   defaultTranslation: 'KJV',
   chapterHas,
+  /** The words of the verse a rule may check what was read against. */
+  verseText: (ref: VerseRef): string =>
+    ref.book === 'Psalms' && ref.chapter === 24 && ref.verse === 4
+      ? 'He that hath clean hands, and a pure heart; who hath not lifted up his soul unto vanity, nor sworn deceitfully.'
+      : 'the words of that verse',
   singing: false,
   now: 1_000_000,
   settings: { ...defaultSettings().voice.requests, mode: 'act', takeDown: true },
@@ -90,6 +95,28 @@ describe('a verse number read aloud is not a request', () => {
   ]) {
     it(said.slice(0, 54), () => quiet(said))
   }
+})
+
+/*
+ * The two rules that read a verse without being addressed — a number the
+ * reader then reads out, and a verse named by where it sits — are the loosest
+ * in the file, so these are the sentences they must sit still through.
+ */
+describe('reading about a verse is not asking for one', () => {
+  for (const said of [
+    'We read from the first verse last week and it changed me.',
+    'The first verse of that psalm is where I live.',
+    'He said in verse 4, he who has clean hands.',
+    'Verse 4 and then we all went home and slept well.',
+    'In the last verse of his life he was still praising.'
+  ]) {
+    it(said.slice(0, 54), () => quiet(said))
+  }
+
+  it('a verse number with words that are not that verse', () => {
+    // Psalm 24 is up; verse 4 is about clean hands, and this is not.
+    quiet('verse 4 is where the money changers came into the temple')
+  })
 })
 
 describe('counting points is not moving slides', () => {

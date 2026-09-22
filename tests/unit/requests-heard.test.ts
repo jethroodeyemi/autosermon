@@ -31,6 +31,13 @@ const verse = (book: string, bookIndex: number, chapter: number, n: number): Ver
   translation: 'KJV'
 })
 
+/** The words of the verses these cases read out, as the KJV has them. */
+const WORDS: Record<string, string> = {
+  'Psalms 126:3': 'The LORD hath done great things for us; whereof we are glad.',
+  'Psalms 24:4': 'He that hath clean hands, and a pure heart; who hath not lifted up his soul unto vanity, nor sworn deceitfully.'
+}
+const verseText = (ref: VerseRef): string => WORDS[`${ref.book} ${ref.chapter}:${ref.verse ?? 1}`] ?? 'the words of that verse'
+
 const world = (over: Partial<World> = {}): World => ({
   live: null,
   liveIsOurs: false,
@@ -40,6 +47,7 @@ const world = (over: Partial<World> = {}): World => ({
   installed: [{ id: 'KJV', name: 'King James Version' }],
   defaultTranslation: 'KJV',
   chapterHas,
+  verseText,
   singing: false,
   now: 1_000_000,
   settings: { ...defaultSettings().voice.requests, mode: 'act' },
@@ -147,6 +155,51 @@ describe('moving inside the passage that is up', () => {
 
   it('will not move when nothing is up', () => {
     expect(heard('the next verse')?.intent.do).toBe('notice')
+  })
+
+  /*
+   * s04 at 17:56, thirteen seconds after "Psalm 126 verse two please": the
+   * instruction is two words wide, nothing in it addresses the desk, and what
+   * follows it is the verse. The bible that is loaded is what says so.
+   */
+  it('follows a reader who gives the number and then reads it', () => {
+    const live: World['live'] = {
+      kind: 'scripture',
+      ref: { book: 'Psalms', bookIndex: 19, chapter: 126, verse: 2 },
+      verses: [verse('Psalms', 19, 126, 2)],
+      translation: 'KJV'
+    }
+    const reading = heard('Verse three, the Lord has done great things for us whereof we are glad.', { live, liveIsOurs: true })
+    expect(reading?.rule).toBe('verse-read')
+    expect(reading?.intent.do === 'verse-goto' && reading.intent.verse).toBe(3)
+  })
+
+  it('reads a verse by where it sits', () => {
+    // s04 at 67:09 and s05 at 60:16, both of them asking for the top of a chapter.
+    expect(heard('from the first verse.', { live: psalm24(3, 4), liveIsOurs: true })?.intent.do === 'verse-goto').toBe(true)
+    const team = heard('and technical if you can help us from the first verse quickly.', { live: psalm24(3, 4), liveIsOurs: true })
+    expect(team?.intent.do === 'verse-goto' && team.intent.verse).toBe(1)
+    // And the other end of it, which the user asked for. Psalm 24 has ten verses.
+    const last = heard('show the last verse', { live: psalm24(3, 4), liveIsOurs: true })
+    expect(last?.rule).toBe('verse-position')
+    expect(last?.intent.do === 'verse-goto' && last.intent.verse).toBe(10)
+  })
+
+  /*
+   * s04 at 38:53. The reference was two breaths back — "Joshua chapter 14
+   * verse 6 to 14" — so the number is a move inside the passage that is up,
+   * not a reference for rule A to read.
+   */
+  it('moves inside the passage when the reference was named a breath ago', () => {
+    const live: World['live'] = {
+      kind: 'scripture',
+      ref: { book: 'Joshua', bookIndex: 6, chapter: 14, verse: 6 },
+      verses: [verse('Joshua', 6, 14, 6)],
+      translation: 'KJV'
+    }
+    const window = "we're going to read Joshua chapter 14 verse 6 to 14 but not from verse 6. I think we should start from verse 9 because of our time."
+    const reading = read(window, 'I think we should start from verse 9 because of our time.', world({ live, liveIsOurs: true }))
+    expect(reading?.intent.do === 'verse-goto' && reading.intent.verse).toBe(9)
   })
 })
 
