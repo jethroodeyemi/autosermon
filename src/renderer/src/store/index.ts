@@ -14,6 +14,7 @@ import type {
   AiProviderInfo,
   AiReach,
   Background,
+  HeardRequest,
   Detection,
   DirectorState,
   DisplayInfo,
@@ -289,6 +290,8 @@ export interface AppState {
   transcript: TranscriptLine[]
   detections: Detection[]
   aiNotes: AiNote[]
+  /** What the room asked the desk for, and what the app did about it. */
+  requests: HeardRequest[]
   detFilter: DetFilter
   autoLive: boolean
   /**
@@ -624,6 +627,7 @@ export const useStore = create<Store>()(
     transcript: [],
     detections: [],
     aiNotes: [],
+    requests: [],
     detFilter: 'All',
     autoLive: false,
     director: null,
@@ -869,6 +873,15 @@ export const useStore = create<Store>()(
               }
             )
           }
+          break
+        case 'transcription:request':
+          /*
+           * Every request writes a line, including the ones that changed
+           * nothing. Six acknowledgements in fifteen recorded services are
+           * the only sign anybody ever knew a request had landed; this rail
+           * is the feedback the room and the desk otherwise do without.
+           */
+          set((st) => ({ requests: [e.request, ...st.requests].slice(0, 60) }))
           break
         case 'transcription:note':
           set((st) => ({ aiNotes: [e.note, ...st.aiNotes].slice(0, 300) }))
@@ -1410,7 +1423,7 @@ export const useStore = create<Store>()(
 
     async newTranscriptSession() {
       await api()['transcribe:newSession']()
-      set({ transcript: [], detections: [], aiNotes: [] })
+      set({ transcript: [], detections: [], aiNotes: [], requests: [] })
     },
 
     setDetFilter: (detFilter) => set({ detFilter }),

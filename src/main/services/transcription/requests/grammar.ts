@@ -1,0 +1,661 @@
+/**
+ * What the room asked the desk for, read out of settled words.
+ *
+ * A congregation's screens are driven by an operator who is being spoken to:
+ * "media, can you please give us Zechariah chapter 4", "next verse please",
+ * "bring it back, please". Fifteen recorded services were read end to end to
+ * find out what that really sounds like — 83 requests among 23,288
+ * utterances, about one every sixteen minutes, 59 of them aimed at the desk.
+ * This module turns such a window of words into one intent, or into nothing.
+ *
+ * It is pure, and separate from the wiring beside it, for the reason
+ * `screen-rank.ts` is separate from `program.ts`: the part a congregation
+ * experiences has to be testable without Electron.
+ *
+ * Three findings shape every rule here, each of them measured rather than
+ * imagined:
+ *
+ * 1. The dangerous rules are the ones that name nothing. "Verse 7." is an
+ *    instruction in one service and the middle of a sermon in another — the
+ *    same words. So a number only moves the screens when something else in
+ *    the same breath addresses the desk, and only inside the passage already
+ *    up. What cannot be resolved against real state is refused, never
+ *    guessed.
+ * 2. The app re-reads a settled paragraph as it grows, so a phrase that
+ *    matched once is offered again and again. One "the next verse" walked a
+ *    congregation from Psalm 24:3 to 24:10 in seventeen seconds in a replay
+ *    of a real service. Every trigger must therefore begin in the words that
+ *    have just arrived, and the caller consumes it (see `index.ts`).
+ * 3. Unsettled words are not read at all. Every wrong screen found in the
+ *    replays came from a half-heard pass: Psalm 13:6 for a Psalm 138:8
+ *    request, Mark 11:20 for Mark 11:23. A citation still reaches the
+ *    screens in under a second through the detector's own provisional path;
+ *    a request waits for the settled line, a median of nought seconds later
+ *    and 1.3 s on average, on an utterance where the room is already waiting.
+ */
+import { normaliseForDetection, normaliseNumberWords } from '../detect'
+import { parseReferences } from '../../bible/parser'
+import type { Id, ProgramContent, RequestSettings, Verse, VerseRef } from '../../../../shared/types'
+
+/** What is on the screens, and everything else a rule may resolve against. */
+export interface World {
+  live:
+    | { kind: 'scripture'; ref: VerseRef; verses: Verse[]; translation: string }
+    | { kind: 'slide'; itemId: Id; index: number; count: number }
+    | { kind: 'other' }
+    | null
+  /** The app is holding the screen, rather than an operator's own choice. */
+  liveIsOurs: boolean
+  liveAt: number
+  /** The last few things the app put up, newest first. */
+  history: Array<{ content: ProgramContent; at: number }>
+  /** Every reference parsed lately, whether or not it reached a screen. */
+  recentRefs: Array<{ ref: VerseRef; at: number }>
+  installed: Array<{ id: string; name: string }>
+  defaultTranslation: string
+  /** Whether this passage exists in the bible that is loaded. */
+  chapterHas: (ref: VerseRef) => boolean
+  singing: boolean
+  now: number
+  settings: RequestSettings
+}
+
+export type Intent =
+  | { do: 'show-ref'; ref: VerseRef; translation?: string }
+  | { do: 'verse-step'; delta: 1 | -1; from: number }
+  | { do: 'verse-goto'; verse: number }
+  | { do: 'chapter-step'; delta: 1 | -1 }
+  | { do: 'slide-step'; delta: 1 | -1 }
+  | { do: 'slide-goto'; index: number }
+  | { do: 'restore' }
+  | { do: 'hold' }
+  | { do: 'release' }
+  | { do: 'take-down' }
+  | { do: 'translation'; id: string; sticky: boolean }
+  | { do: 'stand-by'; book?: string }
+  | { do: 'song'; title: string }
+  | { do: 'notice'; why: string }
+
+export interface Reading {
+  intent: Intent
+  /** Which rule read it, for the operator's strip and for support. */
+  rule: string
+  /** The words that triggered it, so the caller can consume exactly them. */
+  span: string
+  /** The clause it was heard in, verbatim enough to show an operator. */
+  heard: string
+}
+
+/* ------------------------------------------------------------- the words */
+
+/**
+ * The window as the rules read it: spoken numbers as digits, lower case, and
+ * only the punctuation a reference needs. A colon belongs to "4:7"; an
+ * apostrophe to "ma'am"; everything else is a word boundary.
+ */
+const clean = (text: string): string =>
+  normaliseNumberWords(text)
+    .toLowerCase()
+    .replace(/[^\w\s:']/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+/**
+ * Sentences, not comma-separated fragments.
+ *
+ * A comma is where a request and its politeness get separated ("Bring it
+ * back, please") and where preaching pretends to finish an instruction ("And
+ * the next verse, we see that the Lord is good"). Cutting there makes the
+ * first two words of a sentence look like a whole utterance, and it lets a
+ * quotation escape the words that introduced it: "Last Sunday I told them,
+ * media, can you give us Isaiah 60 verse 1?" is one sentence and not a
+ * request. Full stops, question marks and semicolons only.
+ */
+const clausesOf = (raw: string): string[] =>
+  normaliseNumberWords(raw)
+    .split(/[.;!?]+/)
+    .map((part) => clean(part))
+    .filter(Boolean)
+
+const words = (text: string): string[] => text.split(' ').filter(Boolean)
+
+/* ------------------------------------------------- who is being spoken to */
+
+/**
+ * The desk, by the names this church calls it — and not by the two that are
+ * about something else entirely. "That is social media" is not a request,
+ * and neither is "our media page".
+ */
+const deskIn = (clause: string, deskWords: string[]): string | null => {
+  if (/\bsocial media\b|\bmedia (page|platform|handle|post|house|team is)\b/.test(clause)) return null
+  for (const word of deskWords) {
+    const at = new RegExp(`\\b${word}\\b`).exec(clause)
+    if (at) return at[0]
+  }
+  return /\bthe booth\b|\bprojectionist\b/.exec(clause)?.[0] ?? null
+}
+
+/** The verbs a request is made with, as they were actually said. */
+const ASK_VERBS = 'give|have|get|put|show|help|open|move|go|bring|project|read|look|find|pull|take'
+
+const ASKS: RegExp[] = [
+  // "can you please give us", "could we get", "can the technical please"
+  new RegExp(`\\b(?:can|could|would|will|shall|may)\\s+(?:you|we|i|somebody|someone|anyone|the\\s+\\w+)\\b[^.]{0,24}?\\b(?:${ASK_VERBS})\\b`),
+  // "if anyone can open", "if you could give"
+  new RegExp(`\\bif\\s+(?:you|they|anyone|somebody|someone|we)\\s+(?:can|could|finds?)\\b[^.]{0,24}?\\b(?:${ASK_VERBS})\\b`),
+  // "give me", "show us", "get me"
+  new RegExp(`\\b(?:${ASK_VERBS})\\s+(?:me|us)\\b`),
+  // "help me with Psalm 125"
+  /\bhelp\s+(?:me|us)\b/,
+  /\bdo\s+we\s+have\b/,
+  new RegExp(`\\bcan\\s+the\\s+\\w+\\s+please\\b`)
+]
+
+/**
+ * A prayer is not an instruction, however much it sounds like one.
+ *
+ * Scoped to the head and the tail of the clause, plus the phrase every prayer
+ * here ends with. Anything looser reads "the Lord has done great things for
+ * us" — Psalm 126:3, which a preacher was asking for — as prayer, and
+ * switches the layer off through half a sermon.
+ */
+const PRAYER =
+  /^(?:oh\s+)?(?:father|lord|god|jesus|holy spirit|almighty|my father)\b|\b(?:father|lord|jesus|holy spirit)\s*$|\bin (?:the (?:mighty )?name of jesus|jesus'? (?:mighty )?name)\b|\bwe (?:pray|ask|thank you)\b/
+
+/** Somebody else's words, quoted. The desk is not being addressed. */
+const REPORTED = /\b(?:he|she|they|i|we|you)\s+(?:said|says|told|asked|whispers?|whispered|replied)\b|\bsaying\b/
+
+/** The object of the ask is God, so the ask is a prayer. */
+const ASKS_GOD = /\b(?:give|show|ask|bring|say)\w*\s+(?:it\s+)?(?:to\s+)?(?:god|the lord|him|jesus|the father)\b/
+
+const framed = (clause: string, world: World): string | null => {
+  if (PRAYER.test(clause) || REPORTED.test(clause) || ASKS_GOD.test(clause)) return null
+  const desk = deskIn(clause, world.settings.deskWords)
+  if (desk) return desk
+  for (const ask of ASKS) {
+    const hit = ask.exec(clause)
+    if (hit) return hit[0]
+  }
+  return null
+}
+
+/** "…very quickly please", "…sir" — the desk addressed by manner alone. */
+const POLITE_END = /\b(?:please|quickly|sir|ma'am|ma)\s*$/
+
+/**
+ * Politeness travels with the request even when the recogniser puts a comma
+ * in front of it: "Bring it back, please." is two clauses and one request.
+ */
+/** "please" within four words of the numbers, either side of them. */
+const politeNear = (clause: string, refText: string): boolean => {
+  const at = clause.indexOf(refText)
+  if (at < 0) return false
+  const before = words(clause.slice(0, at)).slice(-4).join(' ')
+  const after = words(clause.slice(at + refText.length)).slice(0, 4).join(' ')
+  return /\b(?:please|quickly|sir|ma'am)\b/.test(`${before} ${after}`)
+}
+
+const politeAfter = (window: string, span: string): boolean => {
+  const at = window.indexOf(span)
+  if (at < 0) return false
+  const after = words(window.slice(at + span.length)).slice(0, 3).join(' ')
+  return /\b(?:please|quickly|sir|ma'am|ma)\b/.test(after)
+}
+
+/* ----------------------------------------------------------- the targets */
+
+const refsOf = (text: string): VerseRef[] => {
+  try {
+    return parseReferences(normaliseForDetection(text))
+  } catch {
+    return []
+  }
+}
+
+const sameRef = (a: VerseRef, b: VerseRef): boolean =>
+  a.bookIndex === b.bookIndex && a.chapter === b.chapter && (a.verse ?? 0) === (b.verse ?? 0)
+
+/** The spoken forms of one translation: "kjv", "k j v", "king james". */
+export const spokenForms = (id: string, name: string): string[] => {
+  const lower = id.toLowerCase()
+  const forms = new Set<string>([lower, name.toLowerCase()])
+  forms.add(lower.split('').join(' '))
+  const said: Record<string, string> = { k: 'kay', j: 'jay', v: 'vee', w: 'double u' }
+  forms.add(
+    lower
+      .split('')
+      .map((c) => said[c] ?? c)
+      .join(' ')
+  )
+  const trimmed = name.toLowerCase().replace(/\s+(version|bible|translation|testament)$/i, '').trim()
+  if (trimmed) {
+    forms.add(trimmed)
+    forms.add(trimmed.replace(/'s\b/g, ''))
+  }
+  return [...forms].filter(Boolean)
+}
+
+/* --------------------------------------------------------- the rules */
+
+/** Whether a trigger begins in the words that have just arrived. */
+const isFresh = (span: string, fresh: string): boolean => {
+  if (!fresh) return false
+  const head = words(span).slice(0, 3).join(' ')
+  return head ? fresh.includes(head) : false
+}
+
+interface Ctx {
+  window: string
+  fresh: string
+  clauses: string[]
+  world: World
+}
+
+type Rule = (ctx: Ctx) => Reading | null
+
+/**
+ * K. A correction, which is said in a hurry and must overtake what it
+ * corrects: "Jeremiah 23:29, 23:29, not 6". No frame is required — nobody
+ * says "media" twice — and the wiring lets it past the rate limit.
+ */
+const correction: Rule = ({ window, fresh, world }) => {
+  const hit = /\b(?:not\s+(?:that one|\d{1,3})|wrong\s+(?:verse|slide|chapter|scripture|one))\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  if (!world.liveIsOurs || world.live?.kind !== 'scripture') return null
+  const wrong = /not\s+(\d{1,3})/.exec(hit[0])?.[1]
+  const candidates = refsOf(window).filter(
+    (ref) => !sameRef(ref, (world.live as { ref: VerseRef }).ref) && String(ref.verse ?? '') !== wrong
+  )
+  const ref = candidates[candidates.length - 1]
+  if (!ref) return null
+  if (!world.chapterHas(ref)) return { intent: { do: 'notice', why: `that passage is not in ${world.defaultTranslation}` }, rule: 'correction', span: hit[0], heard: window }
+  return { intent: { do: 'show-ref', ref }, rule: 'correction', span: hit[0], heard: window }
+}
+
+/**
+ * A. A reference wrapped in a request. The commonest thing anybody asks for:
+ * sixteen of the eighty-three, and never once a bare citation — the frame is
+ * always there, or the clause ends in "please".
+ */
+const showRef: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const refs = refsOf(window)
+  if (!refs.length) return null
+  const ref = refs[refs.length - 1]
+  const asked = clauses.find((clause) => framed(clause, world))
+  const refText = new RegExp(`\\b${ref.chapter}\\b`).exec(window)?.[0] ?? String(ref.chapter)
+  /*
+   * Politeness beside the reference is a request too: "Psalm 126 verse two
+   * please", "Song of Solomon chapter 3 please let's start from verse one",
+   * "Mark 11:23 very quickly please". It has to be near the numbers — a
+   * "please" at the other end of a sermon sentence is not an instruction.
+   */
+  /*
+   * And on the politeness path the citation has to be a citation: a verse
+   * said out loud, or a colon. "Letters that Jesus wrote to the church in
+   * Revelation chapter 1, 2, 3, please take note" is a preacher listing
+   * chapters, and it was the one sermon sentence this path put on a screen
+   * across fifteen services.
+   */
+  const cites = /\bverse\b/.test(window) || /\d\s*:\s*\d/.test(window)
+  const polite = cites
+    ? clauses.find((clause) => /\d/.test(clause) && (POLITE_END.test(clause) || politeNear(clause, refText)))
+    : undefined
+  const frame = asked ? framed(asked, world) : null
+  const span = frame ?? (polite ? refText : '')
+  if (!span) return null
+  // The frame and the reference must be one request, not two thoughts.
+  if (!isFresh(span, fresh) && !isFresh(refText, fresh)) return null
+  const heard = asked ?? polite ?? window
+  if (!world.chapterHas(ref)) {
+    return { intent: { do: 'notice', why: 'that passage is not in this bible' }, rule: 'show-ref', span, heard }
+  }
+  /*
+   * Never re-show what is already up.
+   *
+   * A request is discussed after it is carried out — "I can run it through
+   * here if we don't have it", "thank you my dear", "you don't have it okay"
+   * — and each of those breaths still holds the reference. Showing it again
+   * restarts the card the congregation is reading; giving it more time is
+   * what the room actually wants.
+   */
+  if (world.live?.kind === 'scripture' && sameRef(world.live.ref, ref) && world.liveIsOurs) {
+    return { intent: { do: 'hold' }, rule: 'already-up', span, heard }
+  }
+  const named = world.settings.translation ? translationNamed(window, world) : null
+  return { intent: { do: 'show-ref', ref, translation: named?.id }, rule: 'show-ref', span, heard }
+}
+
+/** A version named where a version is named: "in the Amplified", "GNT please". */
+const translationNamed = (window: string, world: World): { id: string; name: string } | null => {
+  for (const t of world.installed) {
+    for (const form of spokenForms(t.id, t.name)) {
+      const naming = new RegExp(
+        `\\b(?:in|into|using|to|give me|give us|have|want|read|the)\\s+(?:the\\s+)?${form}\\b|\\b${form}\\s+(?:version|translation|testament|bible)\\b`
+      )
+      if (naming.test(window)) return t
+    }
+  }
+  return null
+}
+
+/** Any version name at all, installed or not, for the "not installed" notice. */
+const OTHER_VERSIONS: Array<[string, RegExp]> = [
+  ['GNT', /\bgood news\s+(?:bible|translation|testament|version)?\b|\bg n t\b|\bgnt\b/],
+  ['NLT', /\bnew living\s+(?:translation|bible)?\b|\bn l t\b|\bnlt\b/],
+  ['AMP', /\bamplified\b/],
+  ['NIV', /\bnew international\b|\bn i v\b|\bniv\b/],
+  ['ESV', /\benglish standard\b|\be s v\b|\besv\b/],
+  ['MSG', /\bthe message\b/]
+]
+
+/**
+ * G. The same passage in another version. Twice in these recordings the desk
+ * answered out loud that it did not have the one asked for, so "not
+ * installed" is a real outcome and it must reach the operator rather than a
+ * screen.
+ */
+const translation: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.translation) return null
+  const asked = clauses.find(
+    (clause) => framed(clause, world) || /\bhow does the\b|\b(?:switch|change|use)\b/.test(clause)
+  )
+  if (!asked) return null
+  const named = translationNamed(window, world)
+  if (named) {
+    const span = named.name.toLowerCase()
+    if (!isFresh(span, fresh) && !isFresh(named.id.toLowerCase(), fresh)) return null
+    if (named.id.toLowerCase() === world.defaultTranslation.toLowerCase() && !refsOf(window).length) return null
+    // A reference in the same breath is rule A's, and the version is for that
+    // reading only — the regression that once kept a version for a morning.
+    if (refsOf(window).length) return null
+    if (world.live?.kind !== 'scripture') {
+      return { intent: { do: 'notice', why: 'no verse is up to change the version of' }, rule: 'translation', span, heard: asked }
+    }
+    return { intent: { do: 'translation', id: named.id, sticky: true }, rule: 'translation', span, heard: asked }
+  }
+  for (const [id, pattern] of OTHER_VERSIONS) {
+    const hit = pattern.exec(window)
+    if (!hit) continue
+    if (world.installed.some((t) => t.id.toLowerCase() === id.toLowerCase())) continue
+    if (!isFresh(hit[0], fresh)) continue
+    return { intent: { do: 'notice', why: `${id} is not installed` }, rule: 'translation', span: hit[0], heard: asked }
+  }
+  return null
+}
+
+/**
+ * E. The deck. The noun is what makes this safe: "the next one" is how a
+ * preacher counts points, and it appears twenty-four times in the negatives.
+ */
+const deck: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.deck) return null
+  const hit =
+    /\b(?:next|previous|last|first)\s+slide\b/.exec(window) ??
+    /\bmove on to the (?:next|first) slide\b/.exec(window) ??
+    /\bgo back to (?:that|the) slide\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  if (world.live?.kind !== 'slide') {
+    return { intent: { do: 'notice', why: 'no deck is loaded' }, rule: 'deck', span: hit[0], heard: clause }
+  }
+  if (/\bfirst slide\b/.test(hit[0])) return { intent: { do: 'slide-goto', index: 0 }, rule: 'deck', span: hit[0], heard: clause }
+  const back = /\bprevious|last\b/.test(hit[0]) || hit[0].startsWith('go back')
+  return { intent: { do: 'slide-step', delta: back ? -1 : 1 }, rule: 'deck', span: hit[0], heard: clause }
+}
+
+/**
+ * F. Putting back what the screens moved off. The only restore language in
+ * fifteen services is "bring it back, please" and "project it again" — and
+ * what comes back is the whole card, in the version it was in.
+ */
+const RESTORE_MS = 180_000
+const restore: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const hit =
+    /\b(?:bring|put|pull)\s+(?:it|that|them)\s+back\b/.exec(window) ??
+    /\b(?:project|show|put|display)\s+(?:it|that)\s+(?:up\s+)?again\b/.exec(window) ??
+    /\bgo back to (?:that|the)\s+(?:slide|verse|scripture|passage|one|screen)\b/.exec(window) ??
+    /\b(?:show|give)\s+(?:me|us)\s+the\s+(?:last|previous)\s+(?:verse|slide|one|scripture)\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  const screenNoun = /\b(?:slide|verse|scripture|passage|screen)\b/.test(hit[0])
+  if (!framed(clause, world) && !POLITE_END.test(clause) && !politeAfter(window, hit[0]) && !screenNoun) return null
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  if (/\bslide\b/.test(hit[0]) && world.live?.kind === 'slide') {
+    return { intent: { do: 'slide-step', delta: -1 }, rule: 'restore', span: hit[0], heard: clause }
+  }
+  const fresher = world.history.filter((h) => world.now - h.at < RESTORE_MS)
+  if (!fresher.length) {
+    return { intent: { do: 'notice', why: 'nothing to put back' }, rule: 'restore', span: hit[0], heard: clause }
+  }
+  return { intent: { do: 'restore' }, rule: 'restore', span: hit[0], heard: clause }
+}
+
+/**
+ * B. "The next verse", which names nothing and so may only step inside the
+ * passage that is up. The phrase has to end its clause: "the next verse says
+ * you can't receive anything from God" is preaching, and it is the one false
+ * fire the looser reading makes in fifteen services.
+ */
+const verseStep: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const hit = /\b(?:the\s+)?(?:next|previous|preceding|following)\s+verse\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? ''
+  const after = clause.slice(clause.indexOf(hit[0]) + hit[0].length).trim()
+  const ends = after === '' || /^(?:please|sir|ma|ma'am|quickly|now|for us|media|technical|\d{1,3})$/.test(after)
+  if (!ends) return null
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  if (world.live?.kind !== 'scripture') {
+    return { intent: { do: 'notice', why: 'no verse is up to move from' }, rule: 'verse-step', span: hit[0], heard: clause }
+  }
+  const back = /previous|preceding/.test(hit[0])
+  const verses = world.live.verses
+  const from = back ? (verses[0]?.verse ?? 1) : (verses[verses.length - 1]?.verse ?? 1)
+  return { intent: { do: 'verse-step', delta: back ? -1 : 1, from }, rule: 'verse-step', span: hit[0], heard: clause }
+}
+
+/** The words that make a bare number an instruction rather than a reading. */
+const MARKERS = /\b(?:please|sir|ma'am|ma|brother|let'?s|let us|we should|start|go to|take|read)\b/
+const NUMBER_IS_READ = /\bverse\s+\d{1,3}\s+(?:says|said|reads|tells|is|was|talks|there)\b/
+
+/**
+ * C. "Verse 24, sir" — a number with somebody addressed within four words of
+ * it. Thirty-one of the negatives are a preacher reading a verse number out
+ * loud, so the marker is the whole rule, and a full reference anywhere in the
+ * window hands the number back to rule A.
+ */
+const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  const hit = /\b(?:from\s+)?verse\s+(\d{1,3})\b/.exec(window) ?? /\bfrom the first verse\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  if (NUMBER_IS_READ.test(window)) return null
+  if (refsOf(window).length) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  const at = clause.indexOf(hit[0])
+  const before = words(clause.slice(0, at)).slice(-4).join(' ')
+  const after = words(clause.slice(at + hit[0].length)).slice(0, 4).join(' ')
+  /*
+   * The marker has to be beside the number, not merely somewhere in the
+   * clause. "How can you get rid of all this world is reading in verse 32"
+   * carries an ask ten words away and is a sermon; "Verse 24, sir" is an
+   * instruction. Four words either side is what separates them.
+   */
+  const marked =
+    MARKERS.test(before) ||
+    MARKERS.test(after) ||
+    Boolean(deskIn(before, world.settings.deskWords)) ||
+    Boolean(deskIn(after, world.settings.deskWords)) ||
+    ASKS.some((ask) => ask.test(`${before} verse ${hit[1] ?? ''} ${after}`))
+  if (!marked && !world.settings.followReader) return null
+  if (world.live?.kind !== 'scripture') {
+    return { intent: { do: 'notice', why: 'no passage is up to find that verse in' }, rule: 'verse-goto', span: hit[0], heard: clause }
+  }
+  const verse = hit[1] ? Number(hit[1]) : 1
+  if (!Number.isFinite(verse) || verse < 1) return null
+  /*
+   * Inside the passage being read, or just past it. A number outside that
+   * belongs to something else entirely — and when somebody plainly asked for
+   * it, saying so is better than moving the screens or staying silent.
+   */
+  const first = world.live.verses[0]?.verse ?? 1
+  const last = world.live.verses[world.live.verses.length - 1]?.verse ?? first
+  const chapter = world.live.ref.chapter
+  if (verse < first - 3 || verse > last + 6) {
+    return {
+      intent: { do: 'notice', why: `verse ${verse} is outside ${world.live.ref.book} ${chapter} as it is up` },
+      rule: 'verse-goto',
+      span: hit[0],
+      heard: clause
+    }
+  }
+  if (!world.chapterHas({ ...world.live.ref, verse, endVerse: undefined })) {
+    return {
+      intent: { do: 'notice', why: `${world.live.ref.book} ${chapter} has no verse ${verse}` },
+      rule: 'verse-goto',
+      span: hit[0],
+      heard: clause
+    }
+  }
+  return { intent: { do: 'verse-goto', verse }, rule: 'verse-goto', span: hit[0], heard: clause }
+}
+
+/**
+ * H. Keeping a verse up. Nobody says this in fifteen services, and the user
+ * asked for it, so it ships with the particle mandatory: "don't take it for
+ * granted" fired a hold in an earlier design, and it is preaching.
+ */
+const hold: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.holdTimer) return null
+  const object = '(?:it|that|this|the verse|the scripture|that scripture|the passage|the word|the screen)'
+  const hit =
+    new RegExp(`\\b(?:keep|leave|hold)\\s+${object}\\s+(?:on|up|there|where it is|on the screen|up there)\\b`).exec(window) ??
+    new RegExp(`\\blet\\s+${object}\\s+(?:stay|remain|sit)\\b`).exec(window) ??
+    new RegExp(`\\bdon'?t\\s+(?:take|clear|remove|pull)\\s+${object}\\s+(?:off|down|away)\\b`).exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  if (!world.liveIsOurs || !world.live) {
+    return { intent: { do: 'notice', why: 'nothing of ours is up to hold' }, rule: 'hold', span: hit[0], heard: clause }
+  }
+  return { intent: { do: 'hold' }, rule: 'hold', span: hit[0], heard: clause }
+}
+
+const release: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.holdTimer) return null
+  const hit =
+    /\byou can take (?:it|that) (?:off|down) now\b/.exec(window) ?? /\bwe'?re done with (?:it|that)\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (REPORTED.test(clause)) return null
+  return { intent: { do: 'release' }, rule: 'release', span: hit[0], heard: clause }
+}
+
+/**
+ * I. Clearing the screens, which is off by default. It is the one action a
+ * whole congregation sees fail, and in fifteen services nobody asked for it.
+ */
+const takeDown: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.takeDown) return null
+  const object = '(?:it|that|the verse|the scripture|the slide)'
+  const hit =
+    new RegExp(`\\b(?:take|put|pull)\\s+${object}\\s+(?:off|down|away)\\b`).exec(window) ??
+    /\b(?:clear|blank|kill)\s+the\s+(?:screen|display|output)\b/.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (/\bdon'?t\b|\bnot\b|\bnever\b/.test(clause)) return null
+  if (/\boff (?:from )?(?:you|your|me|my|us|our|him|her|them)\b/.test(clause)) return null
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  const screenNoun = /\b(?:verse|scripture|slide|screen|display|output)\b/.test(hit[0])
+  if (!framed(clause, world) && !POLITE_END.test(clause) && !screenNoun) return null
+  if (!world.liveIsOurs || !world.live) return null
+  return { intent: { do: 'take-down' }, rule: 'take-down', span: hit[0], heard: clause }
+}
+
+/**
+ * J. A request with nothing in it: "Can we have that scripture?", with the
+ * reference arriving twenty-five seconds later. It shows what was named
+ * recently, or it shows nothing and waits — it is the most dangerous rule
+ * here and it is built so that by itself it cannot put anything on a screen.
+ */
+const STAND_BY_MS = 20_000
+const SCREEN_NOUNS = /\b(?:scripture|passage|verse|reference|slide|screen|deck|one|word|text|reading|chapter)\b/
+const standBy: Rule = ({ window, fresh, clauses, world }) => {
+  if (!world.settings.scripture) return null
+  if (refsOf(window).length) return null
+  // A divine vocative anywhere in the window, not just the clause it sits in:
+  // a prayer two breaths earlier was supplying the frame in an earlier
+  // design, and "lift your voice and say, Father, I thank you" is a prayer
+  // the congregation is being led in, not a request to the desk.
+  if (clauses.some((c) => PRAYER.test(c))) return null
+  const clause = clauses.find((c) => {
+    if (words(c).length > 14) return false
+    if (!framed(c, world)) return false
+    return isFresh(c, fresh) || isFresh(words(c).slice(-4).join(' '), fresh)
+  })
+  if (!clause) return null
+  const verb = new RegExp(`\\b(?:${ASK_VERBS})\\b(?!.*\\b(?:${ASK_VERBS})\\b)`).exec(clause)
+  if (!verb) return null
+  const rest = words(clause.slice(clause.indexOf(verb[0]) + verb[0].length))
+    .filter((w) => !/^(?:me|us|them|to|the|media|technical|graphics|please|just|quickly)$/.test(w))
+    .slice(0, 4)
+  const object = rest.find((w) => SCREEN_NOUNS.test(w) || /^(?:it|that|this|them|these|those)$/.test(w))
+  if (!object) return null
+  // A bare pronoun only: "help me push this car" names a car.
+  if (/^(?:it|that|this|them|these|those)$/.test(object)) {
+    const next = rest[rest.indexOf(object) + 1]
+    if (next && !SCREEN_NOUNS.test(next)) return null
+  }
+  const recent = world.recentRefs.filter((r) => world.now - r.at < STAND_BY_MS)
+  const named = recent[recent.length - 1]
+  if (named && !(world.live?.kind === 'scripture' && sameRef(world.live.ref, named.ref))) {
+    if (world.chapterHas(named.ref)) {
+      return { intent: { do: 'show-ref', ref: named.ref }, rule: 'stand-by', span: clause, heard: clause }
+    }
+  }
+  return { intent: { do: 'stand-by' }, rule: 'stand-by', span: clause, heard: clause }
+}
+
+/**
+ * A song is the band's to start. This only ever reaches the operator's strip,
+ * in any mode: a song acting on its own wiped a live verse three times in a
+ * rebuild of an earlier design.
+ */
+const MUSICIANS = /\b(?:choir|band|singers|worship team|minstrels)\b/
+const song: Rule = ({ window, fresh, clauses, world }) => {
+  if (world.settings.song === 'off') return null
+  const hit = MUSICIANS.exec(window)
+  if (!hit || !isFresh(hit[0], fresh)) return null
+  const clause = clauses.find((c) => c.includes(hit[0])) ?? window
+  if (!framed(clause, world)) return null
+  const title = clause.replace(MUSICIANS, ' ').replace(/\s+/g, ' ').trim()
+  if (!title) return null
+  return { intent: { do: 'song', title }, rule: 'song', span: hit[0], heard: clause }
+}
+
+/*
+ * Order matters, and it is the order of certainty. A correction overtakes the
+ * thing it corrects; a named reference beats a bare number; a deictic with
+ * nothing in it is read last, and shows nothing by itself.
+ */
+const RULES: Rule[] = [correction, showRef, translation, deck, restore, verseStep, verseGoto, hold, release, takeDown, standBy, song]
+
+/**
+ * Reads one settled window. `fresh` is the words that have just arrived, and
+ * every trigger must begin inside it — the caller re-reads a growing
+ * paragraph on every pass, and a phrase must not fire twice.
+ */
+export const read = (window: string, fresh: string, world: World): Reading | null => {
+  if (world.settings.mode === 'off') return null
+  const cleaned = clean(window)
+  if (!cleaned) return null
+  const ctx: Ctx = { window: cleaned, fresh: clean(fresh), clauses: clausesOf(window), world }
+  for (const rule of RULES) {
+    const reading = rule(ctx)
+    if (reading) return reading
+  }
+  return null
+}

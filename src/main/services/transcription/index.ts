@@ -12,6 +12,7 @@ import { createDetector, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
+import { createRequests, type Requests } from './requests'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -37,6 +38,9 @@ let store: SessionStore | null = null
 let detector: Detector | null = null
 let notes: NotesEngine | null = null
 let voice: VoiceCommands | null = null
+let requests: Requests | null = null
+/** The paragraph the request layer answered, so voice.ts leaves it alone. */
+let requestLine: string | null = null
 
 let driver: TranscriptionDriver | null = null
 let session: TranscriptSession | null = null
@@ -106,6 +110,8 @@ const ensureSession = (): TranscriptSession => {
     detector?.reset()
   recentFinals = []
     notes?.reset()
+    requests?.reset()
+    requestLine = null
     resetLineState()
     store?.save(session)
   }
@@ -253,6 +259,14 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(forDetector, heardAt)
   const fresh = added.replace(/\s+/g, ' ').trim()
+  /*
+   * And what the room asked the desk for, out of the same window.
+   *
+   * Settled words only, and only the ones that have just arrived: the
+   * paragraph is handed over again every time it grows, and a request read
+   * twice moves the screens twice. See requests/grammar.ts.
+   */
+  if (requests?.observe(id, forDetector, fresh, heardAt)) requestLine = id
   if (fresh) notes?.push(fresh)
 }
 
@@ -398,8 +412,12 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
     if (clean) detector?.onProvisionalLine(line.text, line.heardAt)
     return
   }
-  // Voice commands consume the line so a command is not treated as content.
-  if (voice?.handle(clean)) return
+  /*
+   * Voice commands consume the line so a command is not treated as content —
+   * unless the request layer has already acted on this paragraph, in which
+   * case the room has been answered once and must not be answered twice.
+   */
+  if (requestLine !== line.id && voice?.handle(clean)) return
   /*
    * The paragraph so far, not the words this pass happened to add.
    *
@@ -556,6 +574,7 @@ const mod: ServiceModule = {
     detector = createDetector(ctx, onDetection)
     notes = createNotes(ctx, onNote)
     voice = createVoiceCommands(ctx)
+    requests = createRequests(ctx)
     status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }
 
     ctx.handle('transcribe:start', async (mode?: TranscriptionMode): Promise<void> => {
@@ -565,6 +584,10 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:stop', async (): Promise<void> => {
       await stop()
     })
+
+    ctx.handle('transcribe:requestUndo', async (id: Id): Promise<boolean> => requests?.undo(id) === true)
+
+    ctx.handle('transcribe:requestAccept', async (id: Id): Promise<boolean> => requests?.accept(id) === true)
 
     ctx.handle('transcribe:pushAudio', async (chunk: ArrayBuffer, final: boolean): Promise<void> => {
       const pcm = toBuffer(chunk as unknown)

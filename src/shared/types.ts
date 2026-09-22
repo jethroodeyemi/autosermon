@@ -1135,6 +1135,66 @@ export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string;
   { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes — usually too long for a screen' }
 ]
 
+/**
+ * How far the app may go when the room asks it for something.
+ *
+ * `off` never listens. `suggest` decides and writes what it would have done,
+ * and touches nothing. `act` carries it out, with every act undoable for a
+ * minute and the whole layer dropping back to `suggest` after three undos in
+ * two minutes.
+ */
+export type RequestMode = 'off' | 'suggest' | 'act'
+
+export interface RequestSettings {
+  mode: RequestMode
+  /** Showing a passage, moving inside it, correcting it, putting it back. */
+  scripture: boolean
+  /** Moving inside the deck that is live. It never loads another item. */
+  deck: boolean
+  /** "In the Amplified" — for one reading, or as the working translation. */
+  translation: boolean
+  /** Keeping a verse up past its clear time, and letting it go again. */
+  holdTimer: boolean
+  /**
+   * Clearing the screens on request. Off by default: it is the one action a
+   * whole congregation sees fail, and nobody asked for it in fifteen
+   * recorded services.
+   */
+  takeDown: boolean
+  /**
+   * Following a reader who says a bare "verse 7" with nothing else.
+   *
+   * Off by default because the recordings cannot tell it from preaching:
+   * "Verse 7." is an instruction in one service and a sermon in another. On,
+   * it may only step inside the passage already on the screens.
+   */
+  followReader: boolean
+  /** A song asked for is only ever offered to the operator, never started. */
+  song: 'off' | 'suggest'
+  /** What this church calls the desk: "media, can you give us…". */
+  deskWords: string[]
+  /** How many times one verse may have its clear time extended. */
+  holdRenewals: number
+}
+
+/** A request the app heard, and what it did about it. For the operator. */
+export interface HeardRequest {
+  id: Id
+  at: number
+  /** The words that asked, verbatim. */
+  heard: string
+  /** Which rule read it, for the operator and for support. */
+  rule: string
+  decision: 'acted' | 'offered' | 'declined'
+  /** What it did, or would do: "Zechariah 4:7", "next slide", "GNT". */
+  action: string
+  target: string
+  /** Why nothing happened, when nothing did. */
+  why?: string
+  /** Wall-clock deadline for undoing it, when it acted. */
+  undoUntil?: number
+}
+
 export interface Settings {
   version: number
   /**
@@ -1288,6 +1348,22 @@ export interface Settings {
     onlyWhenLyricDeck: boolean
     groups: Array<{ name: string; color: string; key: string; enabled: boolean }>
   }
+  voice: {
+    /**
+     * What the app does when the room asks it for something.
+     *
+     * Fifteen recorded services were read end to end for this: 83 requests
+     * among 23,288 utterances, about one every sixteen minutes, and almost
+     * all of them aimed at the desk — "media, can you please give us
+     * Zechariah chapter 4", "next verse please", "bring it back, please".
+     *
+     * `suggest` is the default because nothing in those recordings says what
+     * the operator actually did about each one. The app writes what it would
+     * have done and changes nothing, so a church can watch a month of
+     * Sundays before letting it touch the screens.
+     */
+    requests: RequestSettings
+  }
   recovery: { retentionDays: number }
   integrations: {
     testimonies: boolean
@@ -1412,6 +1488,8 @@ export type MainEvent =
   | { type: 'transcription:line'; line: TranscriptLine }
   | { type: 'transcription:detection'; detection: Detection }
   | { type: 'transcription:note'; note: AiNote }
+  /** Something the room asked the desk for, and what the app did about it. */
+  | { type: 'transcription:request'; request: HeardRequest }
   | { type: 'program:state'; state: ProgramState }
   | { type: 'director:state'; state: DirectorState }
   | { type: 'timer:state'; state: TimerState }

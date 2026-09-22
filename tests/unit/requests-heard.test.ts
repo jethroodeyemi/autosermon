@@ -1,0 +1,252 @@
+/**
+ * What the room asks the desk for, and what the app makes of it.
+ *
+ * Every line quoted here was said in one of the fifteen recorded services
+ * that this feature was built from, except the holds: nobody in those
+ * recordings asks for a verse to be kept up, and the phrasings were asked
+ * for, so they are written down here instead of measured.
+ *
+ * The grammar is pure, so these call it directly with a hand-built world.
+ */
+import { describe, expect, it } from 'vitest'
+import { read, type World } from '../../src/main/services/transcription/requests/grammar'
+import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
+import { defaultSettings } from '../../src/shared/defaults'
+import type { Verse, VerseRef } from '../../src/shared/types'
+
+/** The canon decides what exists; nothing here needs a bible on disk. */
+const chapterHas = (ref: VerseRef): boolean => {
+  const book = bookByIndex(ref.bookIndex ?? -1) ?? findBook(ref.book)
+  if (!book || ref.chapter < 1 || ref.chapter > book.chapters) return false
+  return !ref.verse || (ref.verse >= 1 && ref.verse <= verseCount(book.index, ref.chapter))
+}
+
+const verse = (book: string, bookIndex: number, chapter: number, n: number): Verse => ({
+  ref: `${book} ${chapter}:${n}`,
+  bookIndex,
+  book,
+  chapter,
+  verse: n,
+  text: 'the words of that verse',
+  translation: 'KJV'
+})
+
+const world = (over: Partial<World> = {}): World => ({
+  live: null,
+  liveIsOurs: false,
+  liveAt: 0,
+  history: [],
+  recentRefs: [],
+  installed: [{ id: 'KJV', name: 'King James Version' }],
+  defaultTranslation: 'KJV',
+  chapterHas,
+  singing: false,
+  now: 1_000_000,
+  settings: { ...defaultSettings().voice.requests, mode: 'act' },
+  ...over
+})
+
+/** A passage of Psalm 24 on the screens, put there by the app. */
+const psalm24 = (first = 3, last = 4): World['live'] => ({
+  kind: 'scripture',
+  ref: { book: 'Psalms', bookIndex: 19, chapter: 24, verse: first },
+  verses: Array.from({ length: last - first + 1 }, (_, i) => verse('Psalms', 19, 24, first + i)),
+  translation: 'KJV'
+})
+
+/** The whole window is new, which is what a first hearing looks like. */
+const heard = (text: string, over: Partial<World> = {}) => read(text, text, world(over))
+
+describe('a reference wrapped in a request', () => {
+  it('shows what the desk was asked for', () => {
+    const cases: Array<[string, string]> = [
+      ['Media, can you please give us uh Zechariah chapter 4 6-9?', 'Zechariah'],
+      ['Psalm 126 verse two please.', 'Psalms'],
+      ['>> Please can you help me with Psalm 125 as these ones remain standing.', 'Psalms'],
+      ['say Zechariah 4:7 can you get this quickly Zechariah', 'Zechariah'],
+      ['Song of Solomon chapter 3 please let us start from verse one.', 'Song of Solomon']
+    ]
+    for (const [said, book] of cases) {
+      const reading = heard(said)
+      expect(reading?.intent.do, said).toBe('show-ref')
+      if (reading?.intent.do === 'show-ref') expect(reading.intent.ref.book, said).toContain(book)
+    }
+  })
+
+  /*
+   * The frame and the reference arrive in different breaths more often than
+   * not — six of the sixteen plainest requests do this — which is why the
+   * window is a join of settled paragraphs rather than one utterance.
+   */
+  it('joins a request to a reference said in the next breath', () => {
+    const window = 'can we open the Book of Mark 11:23 Mark 11:23 very quickly please'
+    const reading = read(window, '11:23 Mark 11:23 very quickly please', world())
+    expect(reading?.intent.do).toBe('show-ref')
+    if (reading?.intent.do === 'show-ref') {
+      expect(reading.intent.ref.chapter).toBe(11)
+      expect(reading.intent.ref.verse).toBe(23)
+    }
+  })
+
+  it('says so when the passage is not in the bible', () => {
+    const reading = heard('media can you give us Psalm 155 verse 2 please')
+    expect(reading?.intent.do).toBe('notice')
+  })
+
+  it('gives more time instead of showing the same card again', () => {
+    const reading = heard('thank you my dear can you put Psalm 24 verse 3 up please', {
+      live: psalm24(3, 3),
+      liveIsOurs: true
+    })
+    expect(reading?.rule).toBe('already-up')
+    expect(reading?.intent.do).toBe('hold')
+  })
+})
+
+describe('moving inside the passage that is up', () => {
+  it('steps from the end of the range', () => {
+    const reading = heard('the next verse', { live: psalm24(3, 4), liveIsOurs: true })
+    expect(reading?.intent.do).toBe('verse-step')
+    if (reading?.intent.do === 'verse-step') {
+      expect(reading.intent.from).toBe(4)
+      expect(reading.intent.delta).toBe(1)
+    }
+  })
+
+  it('takes a number when somebody is addressed beside it', () => {
+    const reading = heard('verse 24 sir knowing that of the Lord ye shall receive', {
+      live: {
+        kind: 'scripture',
+        ref: { book: 'Ephesians', bookIndex: 49, chapter: 6, verse: 22 },
+        verses: [verse('Ephesians', 49, 6, 22)],
+        translation: 'KJV'
+      },
+      liveIsOurs: true
+    })
+    expect(reading?.intent.do).toBe('verse-goto')
+    if (reading?.intent.do === 'verse-goto') expect(reading.intent.verse).toBe(24)
+  })
+
+  it('says so rather than jumping when the number is outside the passage', () => {
+    const reading = heard('let us read verse 40 please', { live: psalm24(3, 4), liveIsOurs: true })
+    expect(reading?.intent.do).toBe('notice')
+  })
+
+  it('says so when the chapter has no such verse', () => {
+    // Psalm 125 has five verses; two earlier designs put 125:6 and 125:7 up.
+    const live: World['live'] = {
+      kind: 'scripture',
+      ref: { book: 'Psalms', bookIndex: 19, chapter: 125, verse: 2 },
+      verses: [verse('Psalms', 19, 125, 2)],
+      translation: 'KJV'
+    }
+    const reading = heard('verse 7 please', { live, liveIsOurs: true })
+    expect(reading?.intent.do).toBe('notice')
+    expect(reading?.intent.do === 'notice' && reading.intent.why).toContain('no verse 7')
+  })
+
+  it('will not move when nothing is up', () => {
+    expect(heard('the next verse')?.intent.do).toBe('notice')
+  })
+})
+
+describe('the deck, the version and what was on before', () => {
+  it('moves a live deck and refuses when there is none', () => {
+    const live: World['live'] = { kind: 'slide', itemId: 'i1', index: 2, count: 7 }
+    expect(heard('Next slide please.', { live, liveIsOurs: true })?.intent.do).toBe('slide-step')
+    expect(heard('Please can we move on to the first slide please?', { live, liveIsOurs: true })?.intent.do).toBe('slide-goto')
+    expect(heard('Next slide please.')?.intent.do).toBe('notice')
+  })
+
+  it('reports a version nobody has installed rather than guessing', () => {
+    const reading = heard('can you give me good news testament GNT', { live: psalm24(), liveIsOurs: true })
+    expect(reading?.intent.do).toBe('notice')
+    expect(reading?.intent.do === 'notice' && reading.intent.why).toContain('GNT')
+  })
+
+  it('re-reads the verse that is up in a version that is installed', () => {
+    const reading = heard('how does the Amplified Bible put it', {
+      live: psalm24(),
+      liveIsOurs: true,
+      installed: [
+        { id: 'KJV', name: 'King James Version' },
+        { id: 'AMP', name: 'Amplified Bible' }
+      ]
+    })
+    expect(reading?.intent.do).toBe('translation')
+    if (reading?.intent.do === 'translation') {
+      expect(reading.intent.id).toBe('AMP')
+      expect(reading.intent.sticky).toBe(true)
+    }
+  })
+
+  it('puts back what the screens moved off, and says when there is nothing', () => {
+    const content = { type: 'scripture' as const, ref: 'Isaiah 60:1', translation: 'AMP', verses: [verse('Isaiah', 23, 60, 1)] }
+    const put = heard('Bring it back, please.', { history: [{ content, at: 999_990 }] })
+    expect(put?.intent.do).toBe('restore')
+    expect(heard('Bring it back, please.')?.intent.do).toBe('notice')
+  })
+})
+
+describe('keeping a verse up', () => {
+  const up = { live: psalm24(), liveIsOurs: true }
+
+  it('holds on the phrasings a preacher would use', () => {
+    for (const said of [
+      'media, keep that there please',
+      'keep the verse on the screen please',
+      'leave it up there',
+      'let it stay',
+      "don't take it off"
+    ]) {
+      expect(heard(said, up)?.intent.do, said).toBe('hold')
+    }
+  })
+
+  it('does not hold when there is nothing of ours on the screens', () => {
+    expect(heard('keep the verse on the screen please')?.intent.do).toBe('notice')
+  })
+})
+
+describe('a request that names nothing', () => {
+  it('waits, rather than guessing, when nothing has been named', () => {
+    const reading = heard('Can I Can we have that scripture?')
+    expect(reading?.intent.do).toBe('stand-by')
+  })
+
+  it('shows what was named a moment ago', () => {
+    const reading = heard('media can you get that scripture', {
+      recentRefs: [{ ref: { book: '2 Corinthians', bookIndex: 47, chapter: 10, verse: 4 }, at: 999_990 }]
+    })
+    expect(reading?.intent.do).toBe('show-ref')
+  })
+})
+
+describe('reading the same paragraph again', () => {
+  /*
+   * The app hands the layer a settled paragraph every time it grows. One
+   * spoken "the next verse" walked a congregation from Psalm 24:3 to 24:10
+   * in seventeen seconds in a replay of a real service, because the phrase
+   * was still in the window on every pass.
+   */
+  it('only fires on the words that have just arrived', () => {
+    const window = 'we thank God for that word the next verse'
+    const first = read(window, 'the next verse', world({ live: psalm24(3, 4), liveIsOurs: true }))
+    expect(first?.intent.do).toBe('verse-step')
+    const again = read(`${window} he who has clean hands`, 'he who has clean hands', world({ live: psalm24(4, 4), liveIsOurs: true }))
+    expect(again).toBeNull()
+  })
+})
+
+describe('the switches', () => {
+  it('does nothing at all when requests are off', () => {
+    expect(heard('Media, can you please give us Zechariah chapter 4 verse 7?', { settings: { ...defaultSettings().voice.requests, mode: 'off' } })).toBeNull()
+  })
+
+  it('leaves clearing the screen alone unless it is switched on', () => {
+    const up = { live: psalm24(), liveIsOurs: true }
+    expect(heard('media please take it down', up)).toBeNull()
+    const on = { ...up, settings: { ...defaultSettings().voice.requests, mode: 'act' as const, takeDown: true } }
+    expect(heard('media please take it down', on)?.intent.do).toBe('take-down')
+  })
+})

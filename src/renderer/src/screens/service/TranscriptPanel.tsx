@@ -16,6 +16,7 @@ import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useStore } from '@/store'
 import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { HeardRail } from './HeardRail'
 import s from './service.module.css'
 
 /* -------------------------------------------------------- capture */
@@ -700,6 +701,8 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           Auto-scroll
         </label>
       </div>
+
+      <HeardRail />
 
       <div className={s.trBody} ref={bodyRef}>
         {!showTranscript ? (

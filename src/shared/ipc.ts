@@ -448,6 +448,10 @@ export interface ApiSchema {
   /** Text or PCM pushed up from the renderer, for drivers that capture there. */
   'transcribe:pushAudio': (chunk: ArrayBuffer, final: boolean) => Promise<void>
   'transcribe:pushText': (text: string, final: boolean) => Promise<void>
+  /** Put back what a request from the room replaced, while it is undoable. */
+  'transcribe:requestUndo': (id: Id) => Promise<boolean>
+  /** Carry out a request the app only offered. */
+  'transcribe:requestAccept': (id: Id) => Promise<boolean>
   'transcribe:newSession': () => Promise<TranscriptSession>
   'transcribe:sessions': () => Promise<Array<{ id: Id; title: string; startedAt: number; lines: number }>>
   'transcribe:session': (id: Id) => Promise<TranscriptSession | null>
@@ -717,6 +721,7 @@ export const API_KEYS: ApiKey[] = [
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
+  'transcribe:requestUndo', 'transcribe:requestAccept',
   'transcribe:sessions', 'transcribe:session', 'transcribe:deleteSession', 'transcribe:exportSession',
   'transcribe:detect', 'transcribe:devices', 'transcribe:localModels', 'transcribe:installLocalModel',
   'transcribe:benchmarkModel',

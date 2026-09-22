@@ -645,6 +645,30 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     onlyWhenLyricDeck: true,
     groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   },
+  voice: {
+    /*
+     * Suggest, until a church has watched it.
+     *
+     * The rules were written against fifteen recorded services and measured
+     * on all of them, but no recording says what the operator did about any
+     * request — so the app writes what it would have done and leaves the
+     * screens alone until somebody turns it up. Take-down and following a
+     * bare "verse 7" stay off even then; both are measured as unsafe or
+     * unevidenced, and both are listed in Settings with the reason.
+     */
+    requests: {
+      mode: 'suggest',
+      scripture: true,
+      deck: true,
+      translation: true,
+      holdTimer: true,
+      takeDown: false,
+      followReader: false,
+      song: 'suggest',
+      deskWords: ['media', 'technical', 'graphics'],
+      holdRenewals: 3
+    }
+  },
   recovery: { retentionDays: 60 },
   integrations: { testimonies: false, proPresenter: false, liveVerses: false, proPresenterFolder: '' },
   recorder: {

@@ -826,8 +826,80 @@ const AdvancedTab: React.FC = () => {
   if (!settings) return <PageBusy />
   const t = settings.transcription
 
+  const r = settings.voice.requests
+  const patchRequests = (next: Partial<typeof r>): void => void patchSettings({ voice: { requests: next } })
+
   return (
     <Stack>
+      {/*
+       * Suggest is the default, and the copy says why: fifteen recorded
+       * services show what the room asks for but never what the operator did
+       * about it, so a church watches the rail before it lets the app act.
+       */}
+      <Card title="Requests from the room">
+        <SegRow
+          label="When someone asks the desk for something"
+          desc="“Media, can you give us Zechariah 4:7”, “next verse please”, “bring it back”. Heard from settled words only, so a verse the preacher simply cites still goes up in under a second either way."
+          value={r.mode}
+          options={[
+            { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
+            { value: 'suggest', label: 'Suggest', title: 'Write what it would do on the transcript rail, and change nothing' },
+            { value: 'act', label: 'Act', title: 'Carry them out, with an undo for a minute afterwards' }
+          ]}
+          onChange={(mode) => patchRequests({ mode: mode as typeof r.mode })}
+        />
+        <SwitchRow
+          label="Scripture"
+          desc="Show a passage asked for, move inside it, put back what was replaced."
+          checked={r.scripture}
+          disabled={r.mode === 'off'}
+          onChange={(scripture) => patchRequests({ scripture })}
+        />
+        <SwitchRow
+          label="Slides"
+          desc="“Next slide please” moves inside the deck that is live. It never loads another item."
+          checked={r.deck}
+          disabled={r.mode === 'off'}
+          onChange={(deck) => patchRequests({ deck })}
+        />
+        <SwitchRow
+          label="Translations"
+          desc="“In the Amplified” re-reads the verse that is up. A version that is not installed is reported, not guessed at."
+          checked={r.translation}
+          disabled={r.mode === 'off'}
+          onChange={(translation) => patchRequests({ translation })}
+        />
+        <SwitchRow
+          label="Keep a verse up when asked"
+          desc="“Leave it up”, and while the passage is still being read aloud, extends the clear time instead of letting it time out."
+          checked={r.holdTimer}
+          disabled={r.mode === 'off'}
+          onChange={(holdTimer) => patchRequests({ holdTimer })}
+        />
+        <NumberRow
+          label="Times one verse may be held"
+          desc="Each hold adds another clear time. Three at two minutes is six minutes, and then it clears."
+          value={r.holdRenewals}
+          min={1}
+          max={10}
+          disabled={r.mode === 'off' || !r.holdTimer}
+          onCommit={(holdRenewals) => patchRequests({ holdRenewals })}
+        />
+        <SwitchRow
+          label="Clear the screen when asked"
+          desc="Off by design: nobody asked for it in fifteen recorded services, and a blank screen is the one mistake a whole congregation sees."
+          checked={r.takeDown}
+          disabled={r.mode === 'off'}
+          onChange={(takeDown) => patchRequests({ takeDown })}
+        />
+        <SwitchRow
+          label="Follow a reader who says a bare verse number"
+          desc="Off by design: “Verse 7.” is an instruction in one service and preaching in another. On, it may only step inside the passage already up."
+          checked={r.followReader}
+          disabled={r.mode === 'off' || !r.scripture}
+          onChange={(followReader) => patchRequests({ followReader })}
+        />
+      </Card>
       <Card title="Advanced">
         <SwitchRow
           label="Keep sermon history"
