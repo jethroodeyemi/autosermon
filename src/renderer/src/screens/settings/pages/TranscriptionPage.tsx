@@ -522,12 +522,20 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                   Recommended
                 </Badge>
               ) : null}
-              {m.id === current && m.installed && engine?.path ? (
+              {m.id === current && m.installed && (engine?.path || m.id.startsWith('moonshine-')) ? (
                 <Badge title="Used for local transcription">In use</Badge>
               ) : null}
             </span>
             <span className={c.listSub}>
               {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
+              {/*
+                Moonshine is a different engine in the same list: it brings its
+                own library, so it needs no whisper.cpp — and it has no
+                graphics path, so it runs on the processor whatever the machine
+                has. Both facts change what an operator should expect, so both
+                are on the row rather than in a help page.
+              */}
+              {m.id.startsWith('moonshine-') ? ' · brings its own engine, runs on the processor' : null}
               {m.installed && speeds[m.id] ? (
                 <>
                   {' · '}
@@ -538,7 +546,8 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
               ) : null}
             </span>
           </span>
-          {m.installed && !speeds[m.id] ? (
+          {/* The speed check drives whisper's own engine, so it cannot time Moonshine. */}
+          {m.installed && !speeds[m.id] && !m.id.startsWith('moonshine-') ? (
             <Button
               disabled={timing !== null || !engine?.path}
               onClick={() => void measure(m.id)}
@@ -594,6 +603,16 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
       ) : null}
       {engine?.path ? (
         <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
+      ) : current.startsWith('moonshine-') ? (
+        /*
+         * A Moonshine model carries its own engine, so the whisper warning
+         * below is not true of it: it would tell an operator their working
+         * setup is about to fall back to Cloud.
+         */
+        <NoteRow>
+          Moonshine brings its own engine, so whisper.cpp is not needed for it. Local models run entirely on this
+          computer.
+        </NoteRow>
       ) : (
         <NoteRow tone="warn">
           {canInstallEngine

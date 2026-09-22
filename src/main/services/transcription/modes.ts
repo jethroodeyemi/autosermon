@@ -14,6 +14,13 @@ import { existsSync } from 'node:fs'
 import { examineWindow, looksInvented } from './voice-gate'
 import { AUDIO_CONTEXT_FRAMES, AUDIO_CONTEXT_SECONDS, LocalServer, serverBesideCli, type Hypothesis } from './local-server'
 import { provenBackend } from './gpu'
+import {
+  MOONSHINE_MODELS,
+  installMoonshineModel,
+  isMoonshine as isMoonshineModel,
+  modelBytes as moonshineBytes,
+  modelInstalled as moonshineInstalled
+} from './moonshine/install'
 import { log } from '../../log'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
@@ -1133,7 +1140,7 @@ export const REPLACED_MODELS: Record<string, string> = {
 
 /** The id to actually use, following a rename if the settings hold an old one. */
 export const resolveModelId = (id: string): string =>
-  LOCAL_MODELS.some((m) => m.id === id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
+  LOCAL_MODELS.some((m) => m.id === id) || isMoonshineModel(id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
 
 /**
  * The model this computer can hold and keep up with.
@@ -1215,7 +1222,7 @@ export const listLocalModels = async (
     ctx.settings().transcription.modelSpeed,
     Boolean(engine?.path) && engine?.backend !== 'cpu'
   )
-  return Promise.all(
+  const whisper = await Promise.all(
     LOCAL_MODELS.map(async (def) => ({
       id: def.id,
       name: def.name,
@@ -1225,6 +1232,24 @@ export const listLocalModels = async (
       recommended: def.id === recommended
     }))
   )
+  /*
+   * And Moonshine, which is a different engine in the same list.
+   *
+   * It runs on the processor rather than the graphics chip, so nothing about
+   * the machine's graphics recommends it; it is offered, never recommended,
+   * and the page says what it trades.
+   */
+  const moonshine = await Promise.all(
+    MOONSHINE_MODELS.map(async (def) => ({
+      id: def.id,
+      name: def.name,
+      tag: def.tag,
+      size: moonshineBytes(def),
+      installed: await moonshineInstalled(ctx, def),
+      recommended: false
+    }))
+  )
+  return [...whisper, ...moonshine]
 }
 
 /** How long one window of audio takes this model, on this computer. */
@@ -1447,6 +1472,16 @@ export const installLocalModel = async (
   ctx: ServiceContext,
   id: string
 ): Promise<{ ok: boolean; error?: string }> => {
+  if (isMoonshineModel(id)) {
+    if (installing) return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
+    installing = id
+    try {
+      // Its own installer: the engine comes out of a zip, the weights off a CDN.
+      return await installMoonshineModel(ctx, id)
+    } finally {
+      installing = null
+    }
+  }
   const def = LOCAL_MODELS.find((m) => m.id === id)
   if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
   if (installing) {
@@ -2873,6 +2908,22 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
 
 const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver> => {
   const ctx = host.ctx
+
+  /*
+   * A Moonshine model is a different engine entirely.
+   *
+   * It is a streaming recogniser with its own native library, so it needs
+   * neither whisper.cpp nor a graphics chip, and it says for itself which
+   * lines have settled instead of the driver inferring it from word times.
+   * Imported here rather than at the top of the file because it binds a
+   * native library on load, and a church running whisper should never pay
+   * for that.
+   */
+  const wantedModel = ctx.settings().transcription.localModel
+  if (isMoonshineModel(wantedModel)) {
+    const { MoonshineDriver } = await import('./moonshine/driver')
+    return new MoonshineDriver(host, wantedModel)
+  }
 
   /*
    * The engine first, then the model.
