@@ -20,7 +20,7 @@
  *   SERVICE=s01 SPEED=3 npx playwright test tests/e2e/74-service-suite.spec.ts
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, copyFileSync, cpSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -29,6 +29,7 @@ import { makeId } from '../../src/shared/defaults'
 import { corpusSongs } from '../asr/corpus-songs'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
+import { MOONSHINE_MODELS } from '../../src/main/services/transcription/moonshine/install'
 import { printedSchedule, sheetFor } from './sheets'
 import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
@@ -264,11 +265,28 @@ test('the app runs this whole service', async () => {
       ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
       : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
   const engineDir = join(root, ENGINE)
+  /*
+   * Moonshine is a second local engine, and nothing about it is a .bin beside
+   * a whisper-cli: it is a native library and a directory of weights, both
+   * under models/moonshine. ASR_MODEL=moonshine-small runs the service
+   * through it instead, which is the only way to measure it the way a church
+   * would meet it.
+   */
+  const MOONSHINE = MODEL_WANTED.startsWith('moonshine-')
+  const moonshineDir = join(root, 'moonshine')
+  const moonshineModel = MOONSHINE_MODELS.find((m) => m.id === MODEL_WANTED)
+  test.skip(
+    !ONLINE && MOONSHINE && (!moonshineModel || !existsSync(join(moonshineDir, moonshineModel.remote))),
+    `${MODEL_WANTED} is not installed on this machine`
+  )
+
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
-  const modelFile = readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
+  const modelFile = MOONSHINE
+    ? undefined
+    : readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
   // A hosted recogniser needs neither, and a machine without them can still
   // run this measurement.
-  test.skip(!ONLINE && (!binary || !modelFile), 'no whisper engine and model on this machine')
+  test.skip(!ONLINE && !MOONSHINE && (!binary || !modelFile), 'no whisper engine and model on this machine')
   test.skip(ONLINE && !hasSecret('GEMINI_API_KEY'), 'no GEMINI_API_KEY for an online run')
   /*
    * And tell the app to use the one that was copied.
@@ -276,14 +294,18 @@ test('the app runs this whole service', async () => {
    * Naming a model in the settings that is not on the profile is how the suite
    * ran an hour and a half of a service against an engine that never started.
    */
-  const modelId = LOCAL_MODELS.find((m) => m.file === modelFile)?.id
-  test.skip(!ONLINE && !modelId, `${modelFile} is not a model the app knows`)
+  const modelId = MOONSHINE ? MODEL_WANTED : LOCAL_MODELS.find((m) => m.file === modelFile)?.id
+  test.skip(!ONLINE && !modelId, `${modelFile ?? MODEL_WANTED} is not a model the app knows`)
 
   if (!ONLINE) {
     const profileModels = join(h.userData, 'models')
     mkdirSync(join(profileModels, 'bin'), { recursive: true })
-    copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
-    for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
+    if (MOONSHINE) {
+      cpSync(moonshineDir, join(profileModels, 'moonshine'), { recursive: true })
+    } else {
+      copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
+      for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
+    }
   }
 
   /* ---------------------------------------------------------- the library */

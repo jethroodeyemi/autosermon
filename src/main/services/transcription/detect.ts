@@ -10,7 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { repairHeardBooks } from './books-heard'
-import { AMBIGUOUS_ALIASES, findBook, normaliseBookKey, verseCount } from '../bible/books'
+import { AMBIGUOUS_ALIASES, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -95,6 +95,10 @@ const ORDINALS: Record<string, number> = {
 
 /** The cardinal number words, as a regex alternation. */
 const CARDINAL_WORDS = [...Object.keys(ONES), ...Object.keys(TENS)].filter((w) => w !== 'zero').join('|')
+/** The ordinals, longest first so the alternation cannot stop at "eight" inside "eighteenth". */
+const ORDINAL_WORDS = Object.keys(ORDINALS)
+  .sort((a, b) => b.length - a.length)
+  .join('|')
 
 /**
  * Book words that arm number-word conversion. Deliberately excludes book names
@@ -418,6 +422,95 @@ export const canonicaliseRefs = (text: string): string =>
  * or a colon cannot take a verse, and the second reading is left for the
  * parser to read as the reference it already is.
  */
+/**
+ * "in the book of Mark, nine, twenty three" is Mark 9:23.
+ *
+ * A recogniser that punctuates breaks a spoken reference into pieces the
+ * number-word pass cannot cross, because a comma closes the scripture context
+ * that lets "nineteen" become 19. Whisper writes "Revelation 1911" and never
+ * trips this; Moonshine, which punctuates and spells its numbers out, tripped
+ * it five times in fifteen minutes of one recorded sermon — Revelation 19:11
+ * arrived as 19:1, Mark 11:24 as 11:1, and Mark 9:23, the verse the whole
+ * sermon was built on, as the top of the chapter.
+ *
+ * Names that are also everyday English — Acts, Numbers, Job, Mark, James,
+ * Song, Kings, Judges, Ruth, Titus — are kept out of the number-word pass on
+ * purpose, or "he acts three times" would mint a reference. So they are only
+ * read here behind a phrase that can mean nothing else: nobody says "the book
+ * of" about anything but a book.
+ *
+ * Held to the same canon veto the other separator repairs answer to, and it
+ * only ever writes a reference it can complete. A chapter with no verse after
+ * it is left in the words it arrived in — "the book of Mark eleven," is how a
+ * line that was cut mid-reference ends, and the rest of it is a second away.
+ */
+/**
+ * A number as a reference gives it: 9, "twenty three", "one hundred and five",
+ * "twenty eighth". An ordinal only ever ends one — "first two" is a count, and
+ * the run is what the number pass would read, so that it reads the same value.
+ */
+const NUMBER_TOKEN = String.raw`${CARDINAL_WORDS}|hundred`
+const WORD_RUN = String.raw`(?:${NUMBER_TOKEN})(?:(?<=\bhundred)[\s-]+and|[\s-]+(?:${NUMBER_TOKEN}))*(?:[\s-]+(?:${ORDINAL_WORDS}))?`
+const NUMBER_RUN = String.raw`(?:\d{1,3}|${WORD_RUN})\b`
+/** The numbers in a run, read with a cue word in front so the number pass is armed for them. */
+const spokenNumbers = (words: string): number[] =>
+  (normaliseNumberWords(`verse ${words}`).match(/\d+/g) ?? []).map(Number)
+const spokenNumber = (words: string): number => spokenNumbers(words)[0] ?? Number.NaN
+/** What a number can be counting instead of naming: "first three verses", "two thousand years ago". */
+const COUNTED_NOUNS = String.raw`verses?|versus|chapters?|days?|things?|words?|times?|years?|months?|weeks?|hours?|people|men|women|points?|commandments?|thousand|million|of`
+const SPOKEN_REF = new RegExp(
+  String.raw`((?:the\s+)?(?:book|gospel|letter|epistle)\s+of\s+)?\b(${bookNamePattern()})\b[,\s]+(?:chapters?[,\s]+)?(${NUMBER_RUN})([,\s]+(?:verses?[,\s]+|first\s+)?)(${NUMBER_RUN})(?!\s*(?:${COUNTED_NOUNS}|${NUMBER_TOKEN}|${ORDINAL_WORDS}|\d)\b)`,
+  'gi'
+)
+const spokenRefInWords = (text: string, provisional = false): string =>
+  text.replace(
+    SPOKEN_REF,
+    (
+      whole: string,
+      lead: string | undefined,
+      name: string,
+      chapterText: string,
+      gap: string,
+      verseText: string,
+      offset: number,
+      all: string
+    ) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      // An everyday word for a name needs the phrase in front of it.
+      if (!BOOK_WORDS.has(normaliseBookKey(name.trim())) && !lead) return whole
+      /*
+       * Never off the end of words still arriving.
+       *
+       * The number at the tail is the one the recogniser is still revising,
+       * and it is not always a verse: "Romans 12 first two" is the front of
+       * "the first two verses". Whisper, which writes its numbers as digits,
+       * put "the book of Mark 11 21" up for a fifth of a second on the way to
+       * Mark 11:24. One more word decides it, and it is a pass away.
+       */
+      if (provisional && /^[\s.,;:!?"'”’)\]]*$/.test(all.slice(offset + whole.length))) return whole
+      const chapter = spokenNumber(chapterText)
+      const verse = spokenNumber(verseText)
+      /*
+       * "Jeremiah, thirty three," is chapter 33, not chapter 30 verse 3.
+       *
+       * Where the speaker put nothing between the two numbers — no comma, no
+       * "verse" — the only thing that separates them is this reading, and a
+       * tens word and the ones word after it are one number in every other
+       * part of the app. So a split the number pass would not make is not
+       * made here either. "Philippians four, four nineteen" still divides,
+       * because a four cannot swallow a nineteen.
+       */
+      if (!/[,;:]|verses?|first/i.test(gap)) {
+        const last = spokenNumbers(chapterText).slice(-1)[0] ?? Number.NaN
+        if ((last % 10 === 0 && last < 100 && verse < 10) || (last % 100 === 0 && verse < 100)) return whole
+      }
+      if (!(chapter >= 1 && chapter <= book.chapters)) return whole
+      if (!(verse >= 1 && verse <= verseCount(book.index, chapter))) return whole
+      return `${lead ?? ''}${name} ${chapter}:${verse}`
+    }
+  )
+
 const joinSpokenVerse = (text: string): string =>
   text.replace(
     /(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?vv?ss?\.?|(?<!(?:to|through|thru|until|[-–:])\s*)(\d{1,3})\s*[.,;:]\s*(?:and\s+|from\s+)?(?:verses?|versus)\b\.?\s*(\d{1,3})/gi,
@@ -611,7 +704,9 @@ export const normaliseForDetection = (text: string, provisional = false): string
      */
     canonicaliseRefs(
       repairRefSeparators(
-        versesBeforeBook(ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(text, provisional))))))
+        versesBeforeBook(
+          ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(spokenRefInWords(text, provisional), provisional)))))
+        )
       )
     )
   )
