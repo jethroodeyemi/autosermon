@@ -99,6 +99,13 @@ describe('the sermon as Moonshine wrote it', () => {
     expect(raised((d) => d.onFinalLine('God answers every single prayer. Jeremiah, thirty three,'))).not.toContain('Jeremiah 30:3')
   })
 
+  it('reads a chapter given a digit at a time, when "verse" follows it', () => {
+    // NVIDIA's streaming model on s14's prayer, word for word; this put up Psalm 1:3.
+    expect(raised((d) => d.onFinalLine('Can we open the book of Psalm chapter one three eight verse eight'))).toEqual(['Psalms 138:8'])
+    // Not a run that is anything but digits: nineteen twenty is no chapter.
+    expect(raised((d) => d.onFinalLine('Turn to Matthew chapter nineteen twenty verse six.'))).not.toContain('Matthew 1920:6')
+  })
+
   it('reads a chapter and verse said either side of a comma', () => {
     expect(raised((d) => d.onFinalLine('and we see that in Revelation nineteen, eleven the heavens open.'))).toEqual(['Revelation 19:11'])
     expect(raised((d) => d.onFinalLine('Turn with me to Psalm one hundred and nineteen, one hundred and five.'))).toEqual(['Psalms 119:105'])

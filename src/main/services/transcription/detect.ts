@@ -489,8 +489,26 @@ const spokenRefInWords = (text: string, provisional = false): string =>
        * Mark 11:24. One more word decides it, and it is a pass away.
        */
       if (provisional && /^[\s.,;:!?"'”’)\]]*$/.test(all.slice(offset + whole.length))) return whole
-      const chapter = spokenNumber(chapterText)
+      let chapter = spokenNumber(chapterText)
       const verse = spokenNumber(verseText)
+      /*
+       * "Psalm chapter one three eight verse eight" is Psalm 138:8.
+       *
+       * A chapter over a hundred is often read out a digit at a time, and
+       * where the speaker then says "verse", everything before it is the
+       * chapter — so the run is not a chapter followed by stray numbers. It
+       * was read as its first digit: NVIDIA's streaming model heard this
+       * request on s14 word for word and the app put up Psalm 1:3. Digits
+       * only; any other run that says "verse" after it is not a chapter this
+       * can read, and is left alone.
+       */
+      if (/verses?/i.test(gap)) {
+        const run = spokenNumbers(chapterText)
+        if (run.length > 1) {
+          if (!run.every((n) => n >= 0 && n <= 9)) return whole
+          chapter = Number(run.join(''))
+        }
+      }
       /*
        * "Jeremiah, thirty three," is chapter 33, not chapter 30 verse 3.
        *
@@ -1458,16 +1476,33 @@ export const createDetector = (
      * are otherwise identical — nothing new appears, because a line the repair
      * leaves alone never reaches this at all.
      */
-    const candidates = new Set([text, normaliseForDetection(text, provisional)])
-    for (const seed of [...candidates]) {
+    const normalised = new Set([normaliseForDetection(text, provisional)])
+    const verbatim = new Set([text])
+    for (const seed of [text, ...normalised]) {
       const repaired = repairHeardBooks(seed)
       if (repaired === seed) continue
-      candidates.add(repaired)
-      candidates.add(normaliseForDetection(repaired, provisional))
+      verbatim.add(repaired)
+      normalised.add(normaliseForDetection(repaired, provisional))
     }
     const t = translation()
+    /*
+     * The normalised words first, and where they read a verse of a book, the
+     * words as they arrived do not get to read that book differently.
+     *
+     * The verbatim pass is there for the forms normalisation leaves alone, and
+     * the parser reads spoken numbers its own way: "Psalm chapter one three
+     * eight verse eight" is Psalm 138:8 once normalised and Psalm 1:3 to the
+     * parser, and both went up. A recogniser that spells its numbers out —
+     * NVIDIA's, Moonshine — says every reference in a form the two can
+     * disagree about; the normalised reading is the one built for it.
+     */
+    const readVerse = new Map<string, string>()
+    const passes: Array<[string, boolean]> = [
+      ...[...normalised].map((c): [string, boolean] => [c, true]),
+      ...[...verbatim].filter((c) => !normalised.has(c)).map((c): [string, boolean] => [c, false])
+    ]
 
-    for (const candidate of candidates) {
+    for (const [candidate, isNormalised] of passes) {
       let refs: VerseRef[] = []
       try {
         refs = bible.parse(candidate)
@@ -1477,6 +1512,12 @@ export const createDetector = (
       for (const raw of refs) {
         // A verse the chapter does not have was misheard — see VerseRef.pastTheEnd.
         if (raw.pastTheEnd) continue
+        const where = `${raw.chapter}:${raw.verse ?? ''}`
+        if (isNormalised) {
+          if (raw.verse && !readVerse.has(raw.book)) readVerse.set(raw.book, where)
+        } else if (readVerse.has(raw.book) && readVerse.get(raw.book) !== where) {
+          continue
+        }
         /*
          * A chapter opens at its first verse.
          *
