@@ -18,6 +18,7 @@ import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { log } from '../../log'
+import { endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   AiNote,
@@ -291,7 +292,7 @@ const finaliseActiveLine = (): void => {
 }
 
 /** Everything a driver recognises lands here — interim and final alike. */
-const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?: number): void => {
+const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead = false): void => {
   const ctx = ctxRef
   if (!ctx) return
   const clean = text.replace(/\s+/g, ' ').trim()
@@ -339,9 +340,28 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    */
   const overlong =
     activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > MAX_PARAGRAPH_SECONDS
-  const breaking =
-    !activeLine || overlong || (gap > silence && (at !== undefined || lastActivityAt))
+  /*
+   * Unless the provisional text runs ahead of the finals (see DriverHost).
+   *
+   * Then it holds sentences whose settled reading has not arrived yet, so it
+   * may not end a paragraph, and a final may not end one before anything has
+   * been committed to it — the provisional words in it are that final's own.
+   * When a final does end one, the provisional words are dropped rather than
+   * written down: every one of them is still to come as a final, and would
+   * otherwise be in the transcript twice, once on each side of the break.
+   */
+  const breaking = endsParagraph({
+    open: activeLine !== null,
+    final,
+    ahead,
+    committed,
+    overlong,
+    gap,
+    silence,
+    measured: at !== undefined || Boolean(lastActivityAt)
+  })
   if (breaking) {
+    if (ahead && activeLine && !activeLine.final) activeLine.text = committed
     finaliseActiveLine()
     activeLine = {
       id: makeId(),

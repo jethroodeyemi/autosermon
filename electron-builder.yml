@@ -29,6 +29,8 @@ extraResources:
 
 asarUnpack:
   - resources/**
+  # A worker thread cannot be started from inside the archive.
+  - out/main/nvidia-worker.js
 
 # ---------------------------------------------------------------- macOS
 mac:

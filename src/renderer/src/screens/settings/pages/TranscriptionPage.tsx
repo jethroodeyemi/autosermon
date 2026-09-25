@@ -243,6 +243,12 @@ const speedVerdict = (
   return { text: `Too slow here — ${(1 / ratio).toFixed(1)}× slower than real time`, tone: 'bad' }
 }
 
+/**
+ * Moonshine and NVIDIA's pair are different engines in the same list: each
+ * brings its own library, needs no whisper.cpp, and runs on the processor.
+ */
+const ownEngine = (id: string): boolean => id.startsWith('moonshine-') || id.startsWith('nvidia-')
+
 const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   const patchSettings = useStore((s) => s.patchSettings)
   const settings = useStore((s) => s.settings)
@@ -522,7 +528,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                   Recommended
                 </Badge>
               ) : null}
-              {m.id === current && m.installed && (engine?.path || m.id.startsWith('moonshine-')) ? (
+              {m.id === current && m.installed && (engine?.path || ownEngine(m.id)) ? (
                 <Badge title="Used for local transcription">In use</Badge>
               ) : null}
             </span>
@@ -535,7 +541,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                 has. Both facts change what an operator should expect, so both
                 are on the row rather than in a help page.
               */}
-              {m.id.startsWith('moonshine-') ? ' · brings its own engine, runs on the processor' : null}
+              {ownEngine(m.id) ? ' · brings its own engine, runs on the processor' : null}
               {m.installed && speeds[m.id] ? (
                 <>
                   {' · '}
@@ -546,8 +552,8 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
               ) : null}
             </span>
           </span>
-          {/* The speed check drives whisper's own engine, so it cannot time Moonshine. */}
-          {m.installed && !speeds[m.id] && !m.id.startsWith('moonshine-') ? (
+          {/* The speed check drives whisper's own engine, so it cannot time the others. */}
+          {m.installed && !speeds[m.id] && !ownEngine(m.id) ? (
             <Button
               disabled={timing !== null || !engine?.path}
               onClick={() => void measure(m.id)}
@@ -603,15 +609,15 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
       ) : null}
       {engine?.path ? (
         <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
-      ) : current.startsWith('moonshine-') ? (
+      ) : ownEngine(current) ? (
         /*
-         * A Moonshine model carries its own engine, so the whisper warning
-         * below is not true of it: it would tell an operator their working
-         * setup is about to fall back to Cloud.
+         * A Moonshine or NVIDIA model carries its own engine, so the whisper
+         * warning below is not true of it: it would tell an operator their
+         * working setup is about to fall back to Cloud.
          */
         <NoteRow>
-          Moonshine brings its own engine, so whisper.cpp is not needed for it. Local models run entirely on this
-          computer.
+          {current.startsWith('nvidia-') ? "NVIDIA's models bring their" : 'Moonshine brings its'} own engine, so
+          whisper.cpp is not needed. Local models run entirely on this computer.
         </NoteRow>
       ) : (
         <NoteRow tone="warn">

@@ -21,6 +21,13 @@ import {
   modelBytes as moonshineBytes,
   modelInstalled as moonshineInstalled
 } from './moonshine/install'
+import {
+  NVIDIA_MODELS,
+  installNvidiaModel,
+  isNvidia as isNvidiaModel,
+  modelBytes as nvidiaBytes,
+  modelInstalled as nvidiaInstalled
+} from './nvidia/install'
 import { log } from '../../log'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
@@ -265,7 +272,14 @@ export interface DriverHost {
    * clock ran up to nineteen seconds ahead of the harness's and the
    * subtraction came out negative.
    */
-  emitLine: (text: string, final: boolean, atSeconds?: number, heardAt?: number) => void
+  /**
+   * @param ahead the provisional text runs ahead of finals still to come: a
+   * driver that settles a sentence after the next one has started (see
+   * nvidia/driver.ts) shows the unsettled sentence provisionally, and the
+   * final that replaces it arrives later. Such text never ends a paragraph and
+   * is never written down when one ends, or it would be there twice.
+   */
+  emitLine: (text: string, final: boolean, atSeconds?: number, heardAt?: number, ahead?: boolean) => void
   /** Driver-level lifecycle changes (connected, dropped, failed). */
   setState: (state: TranscriptionState, message?: string) => void
   /**
@@ -1140,7 +1154,7 @@ export const REPLACED_MODELS: Record<string, string> = {
 
 /** The id to actually use, following a rename if the settings hold an old one. */
 export const resolveModelId = (id: string): string =>
-  LOCAL_MODELS.some((m) => m.id === id) || isMoonshineModel(id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
+  LOCAL_MODELS.some((m) => m.id === id) || isMoonshineModel(id) || isNvidiaModel(id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
 
 /**
  * The model this computer can hold and keep up with.
@@ -1249,7 +1263,21 @@ export const listLocalModels = async (
       recommended: false
     }))
   )
-  return [...whisper, ...moonshine]
+  /*
+   * And NVIDIA's pair, the same way: a different engine on the processor,
+   * offered and never recommended by the graphics chip it does not use.
+   */
+  const nvidia = await Promise.all(
+    NVIDIA_MODELS.map(async (def) => ({
+      id: def.id,
+      name: def.name,
+      tag: def.tag,
+      size: nvidiaBytes(def),
+      installed: await nvidiaInstalled(ctx, def),
+      recommended: false
+    }))
+  )
+  return [...whisper, ...moonshine, ...nvidia]
 }
 
 /** How long one window of audio takes this model, on this computer. */
@@ -1472,6 +1500,16 @@ export const installLocalModel = async (
   ctx: ServiceContext,
   id: string
 ): Promise<{ ok: boolean; error?: string }> => {
+  if (isNvidiaModel(id)) {
+    if (installing) return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
+    installing = id
+    try {
+      // Its own installer: the engine off npm, the weights off Hugging Face.
+      return await installNvidiaModel(ctx, id)
+    } finally {
+      installing = null
+    }
+  }
   if (isMoonshineModel(id)) {
     if (installing) return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
     installing = id
@@ -2923,6 +2961,11 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   if (isMoonshineModel(wantedModel)) {
     const { MoonshineDriver } = await import('./moonshine/driver')
     return new MoonshineDriver(host, wantedModel)
+  }
+  /* NVIDIA's pair: its own engine too, in a worker thread (see nvidia/driver.ts). */
+  if (isNvidiaModel(wantedModel)) {
+    const { NvidiaDriver } = await import('./nvidia/driver')
+    return new NvidiaDriver(host, wantedModel)
   }
 
   /*

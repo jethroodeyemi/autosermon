@@ -30,6 +30,7 @@ import { corpusSongs } from '../asr/corpus-songs'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
 import { MOONSHINE_MODELS } from '../../src/main/services/transcription/moonshine/install'
+import { NVIDIA_MODELS } from '../../src/main/services/transcription/nvidia/install'
 import { printedSchedule, sheetFor } from './sheets'
 import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
@@ -279,14 +280,24 @@ test('the app runs this whole service', async () => {
     !ONLINE && MOONSHINE && (!moonshineModel || !existsSync(join(moonshineDir, moonshineModel.remote))),
     `${MODEL_WANTED} is not installed on this machine`
   )
+  /* NVIDIA's pair the same way: an engine and two model directories under models/nvidia. */
+  const nvidiaModel = NVIDIA_MODELS.find((m) => m.id === MODEL_WANTED)
+  const NVIDIA = Boolean(nvidiaModel)
+  const nvidiaDir = join(root, 'nvidia')
+  const nvidiaParts = nvidiaModel ? ['engine', nvidiaModel.stream.dir, nvidiaModel.settle.dir] : []
+  test.skip(
+    !ONLINE && MODEL_WANTED.startsWith('nvidia-') && (!NVIDIA || nvidiaParts.some((p) => !existsSync(join(nvidiaDir, p)))),
+    `${MODEL_WANTED} is not installed on this machine`
+  )
+  const OWN_ENGINE = MOONSHINE || NVIDIA
 
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
-  const modelFile = MOONSHINE
+  const modelFile = OWN_ENGINE
     ? undefined
     : readdirSync(root).find((f) => f.endsWith('.bin') && f.includes(MODEL_WANTED))
   // A hosted recogniser needs neither, and a machine without them can still
   // run this measurement.
-  test.skip(!ONLINE && !MOONSHINE && (!binary || !modelFile), 'no whisper engine and model on this machine')
+  test.skip(!ONLINE && !OWN_ENGINE && (!binary || !modelFile), 'no whisper engine and model on this machine')
   test.skip(ONLINE && !hasSecret('GEMINI_API_KEY'), 'no GEMINI_API_KEY for an online run')
   /*
    * And tell the app to use the one that was copied.
@@ -294,7 +305,7 @@ test('the app runs this whole service', async () => {
    * Naming a model in the settings that is not on the profile is how the suite
    * ran an hour and a half of a service against an engine that never started.
    */
-  const modelId = MOONSHINE ? MODEL_WANTED : LOCAL_MODELS.find((m) => m.file === modelFile)?.id
+  const modelId = OWN_ENGINE ? MODEL_WANTED : LOCAL_MODELS.find((m) => m.file === modelFile)?.id
   test.skip(!ONLINE && !modelId, `${modelFile ?? MODEL_WANTED} is not a model the app knows`)
 
   if (!ONLINE) {
@@ -302,6 +313,8 @@ test('the app runs this whole service', async () => {
     mkdirSync(join(profileModels, 'bin'), { recursive: true })
     if (MOONSHINE) {
       cpSync(moonshineDir, join(profileModels, 'moonshine'), { recursive: true })
+    } else if (NVIDIA) {
+      for (const part of nvidiaParts) cpSync(join(nvidiaDir, part), join(profileModels, 'nvidia', part), { recursive: true })
     } else {
       copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
       for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))

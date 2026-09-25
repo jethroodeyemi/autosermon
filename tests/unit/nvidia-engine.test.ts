@@ -1,0 +1,171 @@
+/**
+ * NVIDIA's pair, without a model: what is installed, what the worker keeps of
+ * a sentence read again with context, the order settled sentences reach the
+ * transcript in, and when a paragraph ends.
+ *
+ * Each of these fails quietly in a church. A wrong size in the catalogue
+ * leaves an install that loads a truncated model; a settled sentence out of
+ * order puts the sermon's words in the wrong order on the operator's screen;
+ * a paragraph broken on provisional text writes a sentence down twice.
+ */
+import { describe, expect, it } from 'vitest'
+import { gzipSync } from 'fflate'
+import { NVIDIA_MODELS, PARAKEET_V2, isNvidia, modelBytes, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
+import { withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
+import { endsParagraph, type BreakFacts } from '../../src/main/services/transcription/paragraphs'
+
+describe('the NVIDIA catalogue', () => {
+  it('pairs a streaming model with the one that settles, and names every file with its size', () => {
+    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160'])
+    for (const def of NVIDIA_MODELS) {
+      expect(def.settle).toBe(PARAKEET_V2)
+      for (const c of [def.stream, def.settle]) {
+        const names = c.files.map(([name]) => name)
+        for (const needed of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) expect(names, `${c.dir}`).toContain(needed)
+        for (const [name, size] of c.files) expect(size, `${c.dir} ${name}`).toBeGreaterThan(0)
+        expect(c.repo.endsWith(c.dir), c.repo).toBe(true)
+      }
+      // Two 0.6B models in int8: over a gigabyte between them, and worth knowing before it is offered.
+      expect(modelBytes(def)).toBeGreaterThan(1_300_000_000)
+    }
+  })
+
+  it('knows its own ids apart from the other engines', () => {
+    expect(isNvidia('nvidia-nemotron-parakeet')).toBe(true)
+    expect(isNvidia('moonshine-small')).toBe(false)
+    expect(isNvidia('whisper-small')).toBe(false)
+    expect(nvidiaModel('nvidia-nemotron-parakeet')?.chunkSeconds).toBe(0.56)
+    expect(nvidiaModel('whisper-small')).toBeUndefined()
+  })
+})
+
+/** A one-file npm tarball: a ustar header, the body padded to 512, two empty blocks. */
+const npmTarball = (name: string, body: string): Uint8Array => {
+  const header = Buffer.alloc(512)
+  header.write(`package/${name}`, 0, 'utf8')
+  header.write('0000644\0', 100)
+  header.write('0000000\0', 108)
+  header.write('0000000\0', 116)
+  header.write(`${Buffer.byteLength(body).toString(8).padStart(11, '0')}\0`, 124)
+  header.write('00000000000\0', 136)
+  header.write('        ', 148)
+  header.write('0', 156)
+  header.write('ustar\0', 257)
+  header.write('00', 263)
+  let sum = 0
+  for (const byte of header) sum += byte
+  header.write(`${sum.toString(8).padStart(6, '0')}\0 `, 148)
+  const padded = Buffer.alloc(Math.ceil(Buffer.byteLength(body) / 512) * 512)
+  padded.write(body)
+  return gzipSync(new Uint8Array(Buffer.concat([header, padded, Buffer.alloc(1024)])))
+}
+
+describe('unpacking the engine', () => {
+  it('reads an npm tarball and drops the package/ prefix', () => {
+    const files = untar(npmTarball('lib/index.js', 'module.exports = 42\n'))
+    expect([...files.keys()]).toEqual(['lib/index.js'])
+    expect(Buffer.from(files.get('lib/index.js')!).toString('utf8')).toBe('module.exports = 42\n')
+  })
+})
+
+describe('a sentence read again with the seconds before it', () => {
+  it('keeps only the words that start inside the sentence', () => {
+    const result = {
+      text: 'said in the book of Mark 9:23, if you believe',
+      tokens: [' said', ' in', ' the', ' book', ' of', ' M', 'ark', ' 9', ':', '2', '3', ',', ' if', ' you', ' believe'],
+      timestamps: [0.2, 0.5, 0.7, 0.9, 1.1, 1.3, 1.3, 4.1, 4.2, 4.3, 4.4, 4.4, 4.6, 4.8, 5.0]
+    }
+    expect(wordsFrom(result, 4.0)).toBe('9:23, if you believe')
+    expect(wordsFrom(result, 0)).toBe('said in the book of Mark 9:23, if you believe')
+  })
+
+  it('falls back to the text when there are no timings', () => {
+    expect(wordsFrom({ text: ' Amen. ' }, 3)).toBe('Amen.')
+  })
+
+  it('drops the last word of the sentence before when it is heard again', () => {
+    // Live on s14: "First Kings." then "Kings 8:56 says", which lost 1 Kings 8:56.
+    expect(withoutRepeat('church God. First Kings.', 'Kings 8:56 says')).toBe('8:56 says')
+    expect(withoutRepeat('he said', 'Holy, holy, holy')).toBe('Holy, holy, holy')
+    expect(withoutRepeat('Amen.', 'Amen')).toBe('Amen')
+  })
+})
+
+describe('what the transcript is told', () => {
+  const record = (): { said: Array<[string, boolean, number]>; lines: TwoPassLines } => {
+    const said: Array<[string, boolean, number]> = []
+    return { said, lines: new TwoPassLines((text, final, from) => said.push([text, final, from])) }
+  }
+
+  it('shows a finished sentence until its settled reading replaces it', () => {
+    const { said, lines } = record()
+    lines.onPartial(0, 'Jesus said in the book of Mark', 10)
+    lines.onPartial(0, 'Jesus said in the book of Mark nine twenty three', 10)
+    lines.onClosed(0, 'Jesus said in the book of Mark nine twenty three', 10)
+    lines.onPartial(1, 'If you believe', 14)
+    lines.onSettled(0, 'Jesus said in the book of Mark 9:23.')
+    expect(said).toEqual([
+      ['Jesus said in the book of Mark', false, 10],
+      ['Jesus said in the book of Mark nine twenty three', false, 10],
+      ['Jesus said in the book of Mark nine twenty three If you believe', false, 10],
+      ['Jesus said in the book of Mark 9:23.', true, 10],
+      ['If you believe', false, 14]
+    ])
+    expect(lines.idle).toBe(true)
+  })
+
+  it('commits in the order the sentences were said, whichever settles first', () => {
+    const { said, lines } = record()
+    lines.onClosed(0, 'first sentence', 0)
+    lines.onClosed(1, 'second sentence', 3)
+    lines.onSettled(1, 'Second sentence.')
+    expect(said.filter(([, final]) => final)).toEqual([])
+    lines.onSettled(0, 'First sentence.')
+    expect(said.filter(([, final]) => final)).toEqual([
+      ['First sentence.', true, 0],
+      ['Second sentence.', true, 3]
+    ])
+  })
+
+  it('keeps the streamed words when the second reading hears nothing', () => {
+    const { said, lines } = record()
+    lines.onClosed(0, 'Amen', 0)
+    lines.onSettled(0, '   ')
+    expect(said[said.length - 1]).toEqual(['Amen', true, 0])
+  })
+})
+
+describe('when a paragraph ends', () => {
+  const facts = (over: Partial<BreakFacts>): BreakFacts => ({
+    open: true,
+    final: false,
+    ahead: false,
+    committed: 'earlier words',
+    overlong: false,
+    gap: 1,
+    silence: 8,
+    measured: true,
+    ...over
+  })
+
+  it('is unchanged for drivers whose provisional text trails their finals', () => {
+    expect(endsParagraph(facts({ open: false }))).toBe(true)
+    expect(endsParagraph(facts({ gap: 9 }))).toBe(true)
+    expect(endsParagraph(facts({ gap: 9, measured: false }))).toBe(false)
+    expect(endsParagraph(facts({ overlong: true }))).toBe(true)
+    expect(endsParagraph(facts({}))).toBe(false)
+  })
+
+  it('never ends on provisional text that runs ahead of its finals', () => {
+    expect(endsParagraph(facts({ ahead: true, gap: 30 }))).toBe(false)
+    expect(endsParagraph(facts({ ahead: true, overlong: true }))).toBe(false)
+  })
+
+  it('ends on a final after a pause, but not before anything was committed', () => {
+    expect(endsParagraph(facts({ ahead: true, final: true, gap: 9 }))).toBe(true)
+    expect(endsParagraph(facts({ ahead: true, final: true, overlong: true }))).toBe(true)
+    expect(endsParagraph(facts({ ahead: true, final: true, gap: 9, committed: '' }))).toBe(false)
+    expect(endsParagraph(facts({ ahead: true, final: true, open: false }))).toBe(true)
+  })
+})

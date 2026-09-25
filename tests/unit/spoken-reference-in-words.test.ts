@@ -99,6 +99,13 @@ describe('the sermon as Moonshine wrote it', () => {
     expect(raised((d) => d.onFinalLine('God answers every single prayer. Jeremiah, thirty three,'))).not.toContain('Jeremiah 30:3')
   })
 
+  it('reads the numbers after a breath the recogniser wrote as a full stop', () => {
+    // NVIDIA's streaming model on s14 at 4289 s; the preacher paused after the book.
+    expect(raised((d) => d.onFinalLine('There are hundreds and hundreds of promises in the Bible, church God. First Kings. Eight fifty six says'))).toEqual([
+      '1 Kings 8:56'
+    ])
+  })
+
   it('reads a chapter given a digit at a time, when "verse" follows it', () => {
     // NVIDIA's streaming model on s14's prayer, word for word; this put up Psalm 1:3.
     expect(raised((d) => d.onFinalLine('Can we open the book of Psalm chapter one three eight verse eight'))).toEqual(['Psalms 138:8'])

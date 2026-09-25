@@ -14,7 +14,15 @@ export default defineConfig({
      * the backups and the crash reports that AutoSermon was version 33.
      */
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
-    build: { rollupOptions: { input: { index: resolve('src/main/index.ts') } } }
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          // The NVIDIA engine's thread: its own file, started by path (see nvidia/driver.ts).
+          'nvidia-worker': resolve('src/main/services/transcription/nvidia/worker.ts')
+        }
+      }
+    }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
