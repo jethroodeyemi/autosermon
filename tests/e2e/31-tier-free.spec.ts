@@ -573,7 +573,7 @@ test.describe('the UI blocks what Free cannot start', () => {
 
     const row = page
       .locator('button,div')
-      .filter({ hasText: 'Text file output and slide triggers for Live Slides and Live Testimonies' })
+      .filter({ hasText: 'Text file output and slide triggers for Live Slides' })
       .last()
     await expect(row).toHaveAttribute('title', 'ProPresenter output needs an AutoSermon account on Standard.')
     expect(await row.evaluate((el) => el.tagName)).toBe('DIV')

@@ -556,7 +556,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     lastChapter: 'Genesis 1',
     searchMode: 'offline',
     updateHistory: true,
-    textFirst: true,
     threshold: 80,
     paraphrase: {
       enabled: true,
@@ -602,11 +601,9 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
       followNewDetections: false,
       addDetectedToHistory: true,
       addDetectedToChatOnGoLive: true,
-      followAlong: true,
       followLiveInBibleTab: true,
       openBibleOnGoLive: true,
       goLiveOnEnter: true,
-      versePredictions: true,
       hoverPreview: true,
       directColor: '#22c55e',
       paraphraseColor: '#f97316',
@@ -670,7 +667,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     }
   },
   recovery: { retentionDays: 60 },
-  integrations: { testimonies: false, proPresenter: false, liveVerses: false, proPresenterFolder: '' },
+  integrations: { proPresenter: false, proPresenterFolder: '' },
   recorder: {
     cameraId: 'default',
     videoAudioId: 'default',

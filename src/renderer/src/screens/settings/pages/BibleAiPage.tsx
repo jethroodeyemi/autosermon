@@ -88,12 +88,6 @@ const DetectionTab: React.FC = () => {
             void patchSettings({ bible: { searchMode } })
           }}
         />
-        <SwitchRow
-          label="Try Bible text search first"
-          desc="Looks for direct phrase matches before using local or cloud AI search"
-          checked={b.textFirst}
-          onChange={(textFirst) => void patchSettings({ bible: { textFirst } })}
-        />
         <RangeRow
           label="Offline match confidence"
           desc="Results below this score are dropped."
@@ -402,11 +396,9 @@ const GeneralTab: React.FC = () => {
           'Add detections to the search history when sent live',
           'Detected verses only. Clicking a verse in Chat or the chapter browser never adds a section.'
         )}
-        {toggle('followAlong', 'Follow along', 'Keeps the Bible reader on the verse being preached.')}
         {toggle('followLiveInBibleTab', 'Follow live verse in Bible tab')}
         {toggle('openBibleOnGoLive', 'Open Bible tab on go live')}
         {toggle('goLiveOnEnter', 'Go live on Enter key')}
-        {toggle('versePredictions', 'Verse predictions while listening')}
         {toggle('hoverPreview', 'Hover preview on verse buttons')}
         <ColorRow
           label="Direct reference color"

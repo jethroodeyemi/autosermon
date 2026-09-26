@@ -704,6 +704,8 @@ const show = (
     state.transition = { kind: 'none', duration: 0 }
   } else if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
+  } else if (content.type === 'scripture' && !fadesScripture()) {
+    state.transition = { kind: 'none', duration: 0 }
   } else {
     // Not whatever the app's last cut left behind.
     state.transition = { ...DEFAULT_TRANSITION }
@@ -722,11 +724,25 @@ const show = (
  */
 const clear = (): void => {
   releaseHold()
+  state.transition = clearing()
   state.content = null
   state.media = null
-  state.transition = { ...DEFAULT_TRANSITION }
   publish()
 }
+
+/*
+ * "Fade scripture transition" in Settings → Display.
+ *
+ * The switch was on the page and sent to every screen, and nothing on any of
+ * them read it: scripture faded whichever way it was set. It decides here,
+ * where every transition is chosen, for what an operator puts up and for
+ * clearing it again; what the app puts up by itself already cuts (see show).
+ */
+const fadesScripture = (): boolean => ctx?.settings().display.fadeScripture !== false
+
+/** How the slide layer goes: a verse without fades is cut away, everything else fades. */
+const clearing = (): Transition =>
+  state.content?.type === 'scripture' && !fadesScripture() ? { kind: 'none', duration: 0 } : { ...DEFAULT_TRANSITION }
 
 /** Puts a background on the media layer, under whatever slide is up. */
 const showMedia = (raw: unknown): void => {
@@ -753,8 +769,8 @@ const clearMedia = (): void => {
  */
 const clearSlide = (): void => {
   if (holdTimer) releaseHold()
+  state.transition = clearing()
   state.content = null
-  state.transition = { ...DEFAULT_TRANSITION }
   publish()
 }
 

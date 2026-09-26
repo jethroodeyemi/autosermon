@@ -19,7 +19,6 @@ import {
   PageHead,
   PageTabs,
   Stack,
-  StatusRow,
   SwitchRow,
   useSettings,
   useSettingsTab
@@ -58,9 +57,6 @@ const ServicesTab: React.FC = () => {
   const proGate = useEntitlement('proPresenter')
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
-  const server = useStore((s) => s.server)
-  const refreshServer = useStore((s) => s.refreshServer)
-  const setSettingsPage = useStore((s) => s.setSettingsPage)
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
 
@@ -89,55 +85,14 @@ const ServicesTab: React.FC = () => {
     }
   }
 
-  const startServer = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      const started = await window.autosermon['server:start']()
-      await refreshServer()
-      // The main handler returns the real state rather than throwing, so a
-      // refused port arrives here as `running: false`.
-      if (!started.running) {
-        push('error', 'The local server could not start. Check the port in Settings → Network.')
-        return
-      }
-      push('success', 'Local server started.')
-    } catch (err) {
-      push('error', `Could not start the server. ${err instanceof Error ? err.message : String(err)}`)
-    } finally {
-      setBusy(false)
-    }
-  }
 
   return (
     <Stack>
       <Card title="Services">
-        <SwitchRow
-          label="Live Testimonies"
-          desc="Display and manage live testimonies from the congregation"
-          checked={integrations.testimonies}
-          onChange={(testimonies) => void patchSettings({ integrations: { testimonies } })}
-        />
-        {integrations.testimonies ? (
-          <StatusRow
-            label="Testimony intake"
-            desc={
-              server.running
-                ? `Reachable through the local server on port ${server.port}.`
-                : 'The local server is stopped, so nobody can submit a testimony.'
-            }
-            status={server.running ? 'Ready' : 'Server stopped'}
-            tone={server.running ? 'ok' : 'warn'}
-            busy={busy}
-            button={server.running ? 'Network settings' : 'Start server'}
-            onClick={() => (server.running ? setSettingsPage('network') : void startServer())}
-            title={server.running ? 'Open network settings' : 'Start the local server'}
-          />
-        ) : null}
-
         {!proGate.allowed && <LockNote gate={proGate} />}
         <SwitchRow
           label="ProPresenter"
-          desc="Text file output and slide triggers for Live Slides and Live Testimonies"
+          desc="Text file output and slide triggers for Live Slides"
           checked={integrations.proPresenter}
           disabled={!proGate.allowed}
           title={proGate.allowed ? undefined : proGate.message}
@@ -178,29 +133,6 @@ const ServicesTab: React.FC = () => {
               </NoteRow>
             ) : null}
           </>
-        ) : null}
-
-        <SwitchRow
-          label="LiveVerses"
-          desc="Push the verse currently on the program output to a LiveVerses receiver."
-          checked={integrations.liveVerses}
-          onChange={(liveVerses) => void patchSettings({ integrations: { liveVerses } })}
-        />
-        {integrations.liveVerses ? (
-          <StatusRow
-            label="LiveVerses feed"
-            desc={
-              server.running
-                ? 'Verses are published on the local server alongside the web display.'
-                : 'Start the local server for receivers to connect.'
-            }
-            status={server.running ? 'Publishing' : 'Server stopped'}
-            tone={server.running ? 'ok' : 'warn'}
-            busy={busy}
-            button={server.running ? undefined : 'Start server'}
-            onClick={() => void startServer()}
-            title="Start the local server"
-          />
         ) : null}
       </Card>
     </Stack>

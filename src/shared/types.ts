@@ -1257,7 +1257,6 @@ export interface Settings {
     searchMode: 'online' | 'offline'
     /** Keep past searches in the Chat tab rather than only the latest. */
     updateHistory: boolean
-    textFirst: boolean
     threshold: number
     paraphrase: {
       enabled: boolean
@@ -1274,11 +1273,9 @@ export interface Settings {
       followNewDetections: boolean
       addDetectedToHistory: boolean
       addDetectedToChatOnGoLive: boolean
-      followAlong: boolean
       followLiveInBibleTab: boolean
       openBibleOnGoLive: boolean
       goLiveOnEnter: boolean
-      versePredictions: boolean
       hoverPreview: boolean
       directColor: string
       paraphraseColor: string
@@ -1366,9 +1363,7 @@ export interface Settings {
   }
   recovery: { retentionDays: number }
   integrations: {
-    testimonies: boolean
     proPresenter: boolean
-    liveVerses: boolean
     /**
      * The folder ProPresenter watches for AutoSermon's text output.
      *
