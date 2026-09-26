@@ -204,3 +204,26 @@ describe('book names that are also ordinary English words', () => {
     }
   })
 })
+
+/*
+ * The detector reads whole paragraphs, so a chapter at the end of one sentence
+ * and a count at the start of the next reach the parser as one string.
+ */
+describe('a full stop between a chapter and a number', () => {
+  it('is not the colon of a verse when a sentence carries on from the number', () => {
+    expect(parseReferences('he spoke about this in Genesis 3. 16 people were there that evening.').map(formatRef)).toEqual([
+      'Genesis 3'
+    ])
+  })
+
+  it('still is when the number stands alone, or opens a capitalised sentence', () => {
+    for (const [text, expected] of [
+      ['Judges 4. 1. 1. 1.', 'Judges 4:1'],
+      ['Romans 8. 28', 'Romans 8:28'],
+      ['John 3.16', 'John 3:16'],
+      ['John 3. 16 For God so loved the world', 'John 3:16']
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual([expected])
+    }
+  })
+})

@@ -213,6 +213,22 @@ const intAt = (s: string, pos: number): number => {
   return m === null ? -1 : Number(m[0])
 }
 
+/**
+ * Whether the number after a full stop starts the next sentence.
+ *
+ * "3.16" and "3. 16" are how chapter and verse are written, and a recogniser
+ * cutting "Judges 4." from "1." is still the verse. But the detector reads
+ * whole paragraphs now, so "…in Genesis chapter 3. 16 people were there that
+ * evening." arrives as one string, and the full stop was reading as the colon
+ * of a Genesis 3:16 nobody said. A number that the sentence carries on from
+ * is a new sentence; one that stands alone is the verse.
+ *
+ * Lower case only: a recogniser capitalises the word that opens a sentence,
+ * so "John 3. 16 For God so loved the world" is still the verse read out.
+ */
+const opensSentence = (s: string, sepStart: number, numberStart: number, numberEnd: number): boolean =>
+  /^[ \t]*\.[ \t]+$/.test(s.slice(sepStart, numberStart)) && /^[ \t]+[a-z]/.test(s.slice(numberEnd))
+
 const MAX_REFS = 64
 
 interface Body {
@@ -362,7 +378,7 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     const colonEnd = at(COLON, s, i)
     if (colonEnd >= 0) {
       const v = intAt(s, colonEnd)
-      if (v >= 0) {
+      if (v >= 0 && !opensSentence(s, i, colonEnd, INT.lastIndex)) {
         verse = v
         i = INT.lastIndex
         strict = true
