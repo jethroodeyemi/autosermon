@@ -3,6 +3,9 @@ import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import pkg from './package.json'
 
+/** Source maps only for a coverage build, so scripts/e2e-coverage-report.mjs can map the run back onto src. */
+const sourcemap = Boolean(process.env.COVERAGE)
+
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
@@ -15,6 +18,7 @@ export default defineConfig({
      */
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: {
+      sourcemap,
       rollupOptions: {
         input: {
           index: resolve('src/main/index.ts'),
@@ -27,7 +31,7 @@ export default defineConfig({
   preload: {
     plugins: [externalizeDepsPlugin()],
     resolve: { alias: { '@shared': resolve('src/shared') } },
-    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts') } } }
+    build: { sourcemap, rollupOptions: { input: { index: resolve('src/preload/index.ts') } } }
   },
   renderer: {
     root: 'src/renderer',
@@ -40,6 +44,7 @@ export default defineConfig({
     plugins: [react()],
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: {
+      sourcemap,
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),

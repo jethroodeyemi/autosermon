@@ -5,8 +5,8 @@
  * userData directory, so tests exercise the real main process, the real IPC
  * layer and the real on-disk library — not a mocked renderer.
  */
-import { _electron as electron, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { _electron as electron, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -114,12 +114,15 @@ export async function launch(
       AUTOSERMON_USER_DATA: userData,
       // Skip the first-run walkthrough unless a spec asks for it.
       AUTOSERMON_SKIP_ONBOARDING: options.seed === false ? '0' : '1',
+      ...(process.env.COVERAGE_DIR ? { NODE_V8_COVERAGE: process.env.COVERAGE_DIR } : {}),
       ...options.env
     },
     timeout: 60_000
   })
 
   const page = await app.firstWindow()
+  // As early as there is a window, so the boot is counted too.
+  const coverage = await startRendererCoverage(app, page)
   await page.waitForLoadState('domcontentloaded')
   // The shell renders a boot spinner until the library snapshot resolves.
   await page.waitForSelector('header', { timeout: 30_000 })
@@ -129,10 +132,74 @@ export async function launch(
     page,
     userData,
     async close() {
+      await coverage?.save().catch(() => undefined)
       await app.close().catch(() => undefined)
       rmSync(userData, { recursive: true, force: true })
     }
   }
+}
+
+/*
+ * Coverage, when COVERAGE_DIR is set (reported by scripts/e2e-coverage-report.mjs).
+ *
+ * The main process writes its own V8 coverage through NODE_V8_COVERAGE when it
+ * exits; the renderer has no such switch, so its precise coverage is taken over
+ * the DevTools protocol from the first window until the spec closes
+ * the app. Both land as V8 JSON in one directory, mapped onto src afterwards.
+ */
+const COVERAGE_DIR = process.env.COVERAGE_DIR
+
+/*
+ * Every window, not only the first: the audience outputs and the web display
+ * are renderers of their own. And saved however the app is closed — a spec
+ * that restarts the app calls `h.app.close()` itself, and those runs used to
+ * leave no renderer coverage at all (the MIDI page read 4.5% after a spec
+ * that drives it end to end).
+ */
+async function startRendererCoverage(
+  app: ElectronApplication,
+  first: Page
+): Promise<{ save: () => Promise<void> } | null> {
+  if (!COVERAGE_DIR) return null
+  const dir = COVERAGE_DIR
+  const sessions: CDPSession[] = []
+  const attach = async (page: Page): Promise<void> => {
+    try {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Profiler.enable')
+      await cdp.send('Profiler.startPreciseCoverage', { callCount: true, detailed: true })
+      sessions.push(cdp)
+    } catch {
+      // A window that closed as it opened has nothing to give.
+    }
+  }
+  await attach(first)
+  app.on('window', (page) => void attach(page))
+
+  let saved = false
+  const save = async (): Promise<void> => {
+    if (saved) return
+    saved = true
+    mkdirSync(dir, { recursive: true })
+    for (const cdp of sessions) {
+      try {
+        const taken = (await cdp.send('Profiler.takePreciseCoverage')) as { result: Array<{ url: string }> }
+        const ours = taken.result.filter((s) => s.url.startsWith('file://') && /\/out\/(renderer|preload)\//.test(s.url))
+        writeFileSync(
+          join(dir, `coverage-renderer-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.json`),
+          JSON.stringify({ result: ours })
+        )
+      } catch {
+        // That window has already gone.
+      }
+    }
+  }
+  const close = app.close.bind(app)
+  app.close = async () => {
+    await save()
+    return close()
+  }
+  return { save }
 }
 
 /** Calls an IPC handler exactly as the renderer would. */
