@@ -214,6 +214,10 @@ const SPOKEN_NUMBER_WORDS: readonly string[] = [
 ]
 const JOIN_WORDS = new Set(['and', 'through', 'thru', 'to', 'until'])
 
+/** A number as the comparison stems it: "nineteen", "twenties", "fourscore", "40". */
+const NUMBER_WORD =
+  /^(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|score|fourscore|threescore|twenti|thirti|forti|fifti|sixti|seventi|eighti|nineti)$/
+
 interface Token {
   word: string
   /** Punctuation that followed the word, e.g. "," or "." */
@@ -762,13 +766,78 @@ const stem = (word: string): string => {
   return w
 }
 
+/**
+ * One word as the comparison sees it, or '' for a word it ignores.
+ *
+ * The default translation is the King James, and preachers quote it in the
+ * English they speak. "My help comes from the Lord" and "my help cometh from
+ * the LORD" share only "help" and "Lord" as the stemmer left them — under the
+ * three-word floor, and "help come" is not "help cometh" — so Psalm 121:2, the
+ * best match by a clear eleven points, scored an overlap of nought and was
+ * thrown away. So the old endings go ("cometh", "lovest") and so does a final
+ * e, which is what makes "comes" and "cometh" one word. Only after the
+ * stopword test, or "there" and "have" would stop being stopwords.
+ */
+const comparable = (raw: string): string => {
+  let word = stem(raw)
+  if (word.length <= 2 || STOPWORDS.has(word)) return ''
+  /*
+   * Nor a number. In preaching they are ages, counts and dates, and the verses
+   * made of them are genealogies and reigns: "I was twenty eight when I came
+   * to faith, and that was nineteen years ago" matched Genesis 11:25 at half
+   * its words on "nineteen years", and 2 Kings 10:36 on "twenty eight". A
+   * number that names scripture is a reference, and that is tier 1's.
+   */
+  if (NUMBER_WORD.test(word)) return ''
+  if (word.length > 5 && (word.endsWith('eth') || word.endsWith('est'))) word = word.slice(0, -3)
+  if (word.length > 3 && word.endsWith('e')) word = word.slice(0, -1)
+  return word
+}
+
 const contentTokens = (text: string): Set<string> => {
   const out = new Set<string>()
   for (const raw of text.split(/\s+/)) {
-    const word = stem(raw)
-    if (word.length > 2 && !STOPWORDS.has(word)) out.add(word)
+    const word = comparable(raw)
+    if (word) out.add(word)
   }
   return out
+}
+
+/**
+ * The pulpit's own vocabulary: words a church says whatever is being preached.
+ *
+ * Measured over 9,349 six-second caption paragraphs from 15 services, the
+ * names and titles of God and the words of worship lead every list — "God" is
+ * in 19% of them, "Lord" 11%, "Jesus" 10.5%, "name" 8.7%, "pray" 5%, "thank"
+ * 4.9% — and so do "this morning" and "the word of God says". A great many
+ * verses are made of the same words, so a sentence of prayer or welcome
+ * matched one: "church, listen to what the word of God says here this
+ * morning" raised Ezekiel 12:8 ("in the morning came the word of the LORD unto
+ * me, saying") at 80; "we bless you Jesus, we glorify you" raised Ephesians
+ * 1:3; the offering prayer, Colossians 1:3.
+ *
+ * Only formula, not every frequent word: "life", "way", "heart", "love",
+ * "thing" and "through" are frequent too, and they are what John 14:6 and
+ * Philippians 4:13 are recognised by. Folded as `comparable` folds the words
+ * they are compared with.
+ */
+const PULPIT_WORDS = new Set(
+  [
+    'god', 'lord', 'jesus', 'christ', 'father', 'spirit', 'holy', 'ghost', 'name',
+    'pray', 'prayer', 'praise', 'glory', 'glorify', 'glorified', 'bless', 'blessing',
+    'thank', 'hallelujah', 'amen', 'mighty', 'church', 'word', 'say', 'saying', 'morning', 'today', 'grace'
+  ].map(comparable)
+)
+
+/**
+ * Whether a verse shares with the words at least one that is not the pulpit's
+ * own — something that says which verse this is. A quotation always does:
+ * Romans 10:9 by "confess" and "mouth", Psalm 23:6 by "goodness" and "mercy".
+ */
+const tells = (chunk: string, verseText: string): boolean => {
+  const verse = contentTokens(verseText)
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) return true
+  return false
 }
 
 /**
@@ -823,8 +892,8 @@ export const overlapScore = (chunk: string, verseText: string): number => {
 const contentSequence = (text: string): string[] =>
   text
     .split(/\s+/)
-    .map(stem)
-    .filter((word) => word.length > 2 && !STOPWORDS.has(word))
+    .map(comparable)
+    .filter(Boolean)
 
 /** Whether two texts share an adjacent pair of content words, in order. */
 const sharesPhrase = (chunk: string, verseText: string): boolean => {
@@ -913,6 +982,47 @@ export const quoteChunks = (words: string[], min: number, max: number, from = 0)
     }
   }
   return [...out]
+}
+
+/**
+ * The words `line` adds to `previous`.
+ *
+ * The longest run that ends `previous` and begins `line` is what the two
+ * share: all of `previous` when a paragraph grew, its later paragraphs when the
+ * oldest one left the window. What follows that run is new. Lines that share
+ * nothing — a recogniser handing over one window at a time — are new whole.
+ * Compared without case or punctuation, because a settled paragraph can differ
+ * from its provisional reading by a capital or a comma; the words returned are
+ * the line's own.
+ */
+export const newWordsOf = (previous: string, line: string): string => {
+  const next = line.split(/\s+/).filter(Boolean)
+  if (!previous) return next.join(' ')
+  const key = (w: string): string => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const before = previous.split(/\s+/).filter(Boolean).map(key)
+  const after = next.map(key)
+  for (let k = Math.min(before.length, after.length); k > 0; k--) {
+    let same = true
+    for (let i = 0; i < k && same; i++) same = before[before.length - k + i] === after[i]
+    if (same) return next.slice(k).join(' ')
+  }
+  return next.join(' ')
+}
+
+/**
+ * The references in `now` that `before` did not already hold, counted: a
+ * reference `now` holds twice and `before` once was said again, and is new.
+ */
+export const newlySaid = <T extends { ref: string }>(now: T[], before: Array<{ ref: string }>): T[] => {
+  const held = new Map<string, number>()
+  for (const d of before) held.set(d.ref, (held.get(d.ref) ?? 0) + 1)
+  const out: T[] = []
+  for (const d of now) {
+    const left = held.get(d.ref) ?? 0
+    if (left > 0) held.set(d.ref, left - 1)
+    else out.push(d)
+  }
+  return out
 }
 
 /* -------------------------------------------------------------- detector */
@@ -1070,6 +1180,12 @@ const endsOnBookName = (line: string): boolean => {
 const PENDING_MS = 2_500
 
 /**
+ * How much of a verse's wording the new words must share for it to be the
+ * verse being read — the requests layer's bar for the same question.
+ */
+const READ_ALONG = 0.5
+
+/**
  * How long the paraphrase pass stays shut after the room was last singing.
  *
  * Tier 2 does not match the sentence that has just arrived. It matches a
@@ -1180,7 +1296,10 @@ export const createDetector = (
     }
     deliver(detection)
   }
+  /** Arrivals: what each line added to the one before it. */
   let window: string[] = []
+  /** The last line whole, to tell what the next one adds. */
+  let lastLine = ''
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
   /*
@@ -1707,9 +1826,33 @@ export const createDetector = (
 
       const best = ranked[0]
       if (!best || best.percent < para.threshold) continue
-      const runnerUp = ranked[1]
+      /*
+       * A rival is a verse that could have been offered instead. Under strict
+       * matching one that shares no wording with what was said never could:
+       * "fear not, for I am with you, I will strengthen you and help you" is
+       * Isaiah 41:10 at 77 with every word in it, and it was held back as a
+       * near-tie with Daniel 10:19 at 76, which shares none of them.
+       */
+      const plausible = (h: (typeof ranked)[number]): boolean =>
+        !para.strict || overlapScore(chunk, h.hit.verse.text) >= 0.25
+      /*
+       * Only for a clear quotation, though — half its words or more. "I was
+       * twenty eight when I came to faith, and that was nineteen years ago"
+       * passes the gate against Genesis 11:25 on "nineteen years" alone, at
+       * 0.29, and the genealogies beside it are exactly the family of verses
+       * the margin is for.
+       */
+      const clear = para.strict && overlapScore(chunk, best.hit.verse.text) >= 0.5
+      const runnerUp = clear ? ranked.slice(1).find(plausible) : ranked[1]
       if (runnerUp && best.percent - runnerUp.percent < DECISIVE_MARGIN) continue
-      if (para.strict && overlapScore(chunk, best.hit.verse.text) < 0.25) continue
+      if (!plausible(best)) continue
+      /*
+       * And not on the pulpit's own words alone (see PULPIT_WORDS). The whole
+       * chunk goes, not the hit: dropping only the best let its runner-up
+       * through unopposed, which over two services added more wrong verses
+       * than it removed.
+       */
+      if (!tells(chunk, best.hit.verse.text)) continue
       /*
        * Not another verse that only restates a passage just announced.
        *
@@ -1892,12 +2035,61 @@ export const createDetector = (
         if (!completed) emit(held.detections)
       }
 
-      const parsed = readLine(line)
       /*
-       * Nothing named here, but a verse number given on its own belongs to
-       * whatever chapter was last named out loud.
+       * Only what the new words said.
+       *
+       * The line is the last three paragraphs, so it holds every reference of
+       * the last minute and a half, and the echo guard forgets one after ten
+       * seconds. So a paragraph arriving later raised them all again: "and
+       * back to Genesis 1 verse 1" brought Exodus 1:1, said eleven seconds
+       * before it, up after Genesis — the last card, and with Auto live on the
+       * verse left on the screens. A reference is new when the words that just
+       * arrived name it — read as the window reads it, which has the book a
+       * bare number belongs to — or when the window holds it and the line
+       * before did not, which is a reference the cut had split in two.
        */
-      const direct = parsed.length ? parsed : carriedVerse(line)
+      const arrived = newWordsOf(lastLine, line)
+      const inWindow = readLine(line)
+      const before = lastLine ? readLine(lastLine) : []
+      const namedNow = new Set(arrived ? readLine(arrived).map((d) => d.ref) : [])
+      const saidNow = [
+        ...newlySaid(inWindow, before),
+        ...inWindow.filter((d) => namedNow.has(d.ref) && before.some((b) => b.ref === d.ref))
+      ]
+      /*
+       * Or it is being read out now.
+       *
+       * The reference an earlier paragraph named comes round again when the
+       * words arriving are its verse: "can we have that scripture, 2
+       * Corinthians chapter 10, verse five" said while a song still held the
+       * screens, and then "bringing every thought into captivity to the
+       * obedience of Christ" once it had gone. That is the moment the verse
+       * belongs on the screens, and the only thing that ever put it there was
+       * the stale re-raise above, which put up anything in the window —
+       * Mark 11:2 and 11:23 by turns, every few seconds, while Mark 11:23 was
+       * read. Now only the one whose words are being spoken.
+       */
+      const beingRead = arrived
+        ? inWindow.filter(
+            (d) =>
+              !saidNow.some((s) => s.ref === d.ref) &&
+              d.verses.length > 0 &&
+              overlapScore(arrived, d.verses.map((v) => v.text).join(' ')) >= READ_ALONG
+          )
+        : []
+      const parsed = [...beingRead, ...saidNow]
+      /*
+       * Nothing named in the words that just arrived, but a verse number given
+       * on its own belongs to whatever chapter was last named out loud.
+       *
+       * Asked of those words and not of the line, because the line is the last
+       * three paragraphs: it always holds the chapter that was named, so the
+       * carry never ran, and its first "verse five" would have been read
+       * before the "verse six" just said. Walking Romans 8 verse by verse
+       * stopped at the first verse. Per arrival it is the rule it always was.
+       */
+      const carried = arrived && !readLine(arrived).length ? carriedVerse(arrived) : []
+      const direct = [...parsed, ...carried.filter((c) => !parsed.some((p) => p.ref === c.ref))]
       /*
        * A chapter-only reference at the very end of a line is provisional; one
        * in the middle is not, because the speaker moved on without giving a
@@ -1933,7 +2125,7 @@ export const createDetector = (
        * of those is how "…in chapter 3." and "16 people were there" would
        * become a phantom 3:16.
        */
-      const previous = window.length ? window[window.length - 1] : ''
+      const previous = lastLine
       /*
        * Joining across the cut.
        *
@@ -1946,12 +2138,25 @@ export const createDetector = (
        */
       const unfinished = previous ? endsOnBookName(previous) : false
       if (previous && (unfinished || !/[.!?]["')\]]*\s*$/.test(previous))) {
-        emit(preferVerses(tier1(`${previous} ${line}`)))
+        emit(newlySaid(preferVerses(tier1(`${previous} ${line}`)), before))
       }
 
 
+      /*
+       * Only what is new in this line joins the window.
+       *
+       * The app hands over the last three paragraphs joined, again each time
+       * one grows, so consecutive lines are mostly the same words. Kept whole,
+       * the window held each sentence three and four times over, the pass
+       * asked about stale text, and the start of "what is new" landed in the
+       * wrong place — so reading more earlier chunks made a quotation split by
+       * a pause score lower, John 3:16 at 80 where the newest line alone gave
+       * 96. Reduced to what each line added, the window is a list of arrivals
+       * again and `priorChunks` is how many of them go along for context.
+       */
       const priors = Math.max(0, ctx.settings().bible.paraphrase.priorChunks)
-      window.push(line)
+      lastLine = line
+      if (arrived) window.push(arrived)
       if (window.length > priors + 1) window = window.slice(-(priors + 1))
 
       /*
@@ -1969,7 +2174,7 @@ export const createDetector = (
        * Per line, not per service: a passage read on after its announcement
        * arrives in later lines, and those are still tier 2's to find.
        */
-      const announced = direct.length > 0 || provisional.length > 0
+      const announced = inWindow.length > 0 || direct.length > 0 || provisional.length > 0
 
       /*
        * Read now, while the words are arriving, not when the pass gets round
@@ -1977,6 +2182,10 @@ export const createDetector = (
        */
       if (roomIsSinging()) sungAt = Date.now()
       const sung = Date.now() - sungAt < SUNG_WORDS_LINGER_MS
+
+      // The same paragraph handed over again adds nothing to ask about, and must
+      // not supersede the pass that is already asking about it.
+      if (!arrived) return
 
       const gen = ++generation
       const snapshot = [...window]
@@ -2007,6 +2216,7 @@ export const createDetector = (
     reset(): void {
       recent.clear()
       window = []
+      lastLine = ''
       generation++
       if (pendingTimer) clearTimeout(pendingTimer)
       pendingTimer = null

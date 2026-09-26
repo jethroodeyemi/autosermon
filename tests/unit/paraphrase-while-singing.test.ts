@@ -127,7 +127,8 @@ describe('paraphrase matching over singing', () => {
     const found: Detection[] = []
     const detector = createDetector(contextSinging(false, alwaysMatches), (d) => found.push(d))
     detector.reset()
-    detector.onFinalLine('there is nothing impossible for God to do this morning')
+    // Words the stub's verse shares, so it is told by more than the pulpit's own.
+    detector.onFinalLine('his mercy is on them that fear him from generation to generation')
     await settle()
     expect(found.map((d) => d.ref)).toContain('Luke 1:50')
   })

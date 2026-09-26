@@ -10,16 +10,26 @@
  * and had nothing for the translation.
  */
 import { expect, test } from '@playwright/test'
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import type { BibleTranslation, Detection, Settings } from '../../src/shared/types'
 
 let h: Harness
+let listening = false
 
+/*
+ * Listening starts here rather than in the first test: after a failure the
+ * rest of the file runs in a new worker, whose app would otherwise be deaf and
+ * fail every case after it for that reason alone.
+ */
 test.beforeAll(async () => {
   h = await launch()
+  listening = await startListening()
+})
+test.beforeEach(() => {
+  test.skip(!listening, 'no whisper.cpp engine and model on this machine')
 })
 test.afterAll(async () => {
   await invoke(h?.page, 'transcribe:stop').catch(() => undefined)
@@ -37,7 +47,8 @@ function borrowedEngine(): { binary: string; model: string } | null {
   const binary = [join(root, 'bin'), root]
     .flatMap((dir) => names.map((n) => join(dir, n)))
     .find((p) => existsSync(p))
-  const model = readdirSync(root).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+  // Only a model the app still offers; the profile may keep files it no longer lists.
+  const model = ['ggml-small.bin', 'ggml-base.bin'].find((f) => existsSync(join(root, f)))
   return binary && model ? { binary, model: join(root, model) } : null
 }
 
@@ -95,7 +106,6 @@ async function say(line: string): Promise<void> {
 }
 
 test('a reference split across two recogniser windows is still detected', async () => {
-  test.skip(!(await startListening()), 'no whisper.cpp engine and model on this machine')
 
   // Exactly how it came out of the recogniser: the cut fell between the
   // chapter and the verse.
@@ -131,20 +141,37 @@ test('a full stop between the windows is not joined across', async () => {
   )
 })
 
+/**
+ * A version asked for out loud is a request to the desk, read by the request
+ * layer (requests/grammar.ts): it needs a verse on the screens to change, and
+ * it acts when the layer is set to act rather than suggest. Each phrasing is
+ * its own session, because one paragraph asking twice is one request.
+ */
+async function askForVersion(phrase: string, mode: 'act' | 'suggest' = 'act'): Promise<void> {
+  await freshSession()
+  await invoke(h.page, 'settings:patch', {
+    voice: { requests: { mode, translation: true } },
+    bible: { defaultTranslation: 'ZZZ' }
+  })
+  const verses = (await invoke<Array<{ verse: number }>>(h.page, 'bible:chapter', 'KJV', 'John', 3)).filter(
+    (v) => v.verse === 16
+  )
+  await invoke(h.page, 'program:show', { type: 'scripture', verses, ref: 'John 3:16', translation: 'KJV' })
+  await say(phrase)
+}
+
 test('asking out loud for another translation changes the one in use', async () => {
   const installed = await invoke<BibleTranslation[]>(h.page, 'bible:translations')
   const usable = installed.filter((t) => t.installed).map((t) => t.id)
   expect(usable.length, 'no translation is installed to switch to').toBeGreaterThan(0)
   const target = usable[0]
 
-  // Somewhere else to start from, so the change is visible.
-  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'ZZZ' } })
-  expect((await settings()).bible.defaultTranslation).toBe('ZZZ')
-
-  await say(`I want it in ${target}`)
+  await askForVersion(`can you give us that in ${target} please`)
   await expect
     .poll(async () => (await settings()).bible.defaultTranslation, { timeout: 5000 })
     .toBe(target)
+  // The verse on the screens is re-read in it.
+  expect(((await program()).content as { translation?: string } | null)?.translation).toBe(target)
 
   // And the Bible screen's own selector follows, rather than showing the
   // translation it was opened with.
@@ -155,16 +182,25 @@ test('the same request in the other phrasings a preacher uses', async () => {
   const target = (await invoke<BibleTranslation[]>(h.page, 'bible:translations')).find((t) => t.installed)!
   for (const phrase of [
     `switch to ${target.id}`,
-    `read that in the ${target.name}`,
-    `let us read that in ${target.id}`,
-    `put that in ${target.id}`
+    `change it to the ${target.name}`,
+    `media, give us that in the ${target.name}`,
+    `could we have it in ${target.id} please`
   ]) {
-    await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'ZZZ' } })
-    await say(phrase)
+    await askForVersion(phrase)
     await expect
-      .poll(async () => (await settings()).bible.defaultTranslation, { timeout: 5000 })
+      .poll(async () => (await settings()).bible.defaultTranslation, { timeout: 5000, message: phrase })
       .toBe(target.id)
   }
+})
+
+test('with requests only suggested, asking offers the change and leaves the version alone', async () => {
+  const target = (await invoke<BibleTranslation[]>(h.page, 'bible:translations')).find((t) => t.installed)!
+  await askForVersion(`switch to ${target.id}`, 'suggest')
+  await expect
+    .poll(async () => (await storeState<Array<{ rule: string; decision: string }>>(h.page, 'requests')).find((r) => r.rule === 'translation')?.decision, { timeout: 5000 })
+    .toBe('offered')
+  expect((await settings()).bible.defaultTranslation).toBe('ZZZ')
+  await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: target.id } })
 })
 
 test('a sentence that merely mentions a translation is left alone', async () => {
@@ -307,11 +343,16 @@ test('a passage recalled later in the service is detected again', async () => {
 
   // Past the echo window, which is the only thing suppression is for.
   await h.page.waitForTimeout(11_000)
-  const before = (await detections()).filter((d) => d.ref === 'Genesis 1:1').length
+  const genesis = async (): Promise<Detection | undefined> => (await detections()).find((d) => d.ref === 'Genesis 1:1')
+  const before = (await genesis())!.at
+  expect((await detections())[0]?.ref, 'Exodus came after it').toBe('Exodus 1:1')
   await say('And back to the book of Genesis 1 verse 1.')
-  await expect
-    .poll(async () => (await detections()).filter((d) => d.ref === 'Genesis 1:1').length, { timeout: 10_000 })
-    .toBeGreaterThan(before)
+  /*
+   * Detected again, and within two minutes the panel shows that on the card it
+   * already has — refreshed and back on top — rather than stacking a copy.
+   */
+  await expect.poll(async () => (await genesis())?.at ?? 0, { timeout: 10_000 }).toBeGreaterThan(before)
+  expect((await detections())[0]?.ref, 'the card comes back to the top').toBe('Genesis 1:1')
 })
 
 test('a passage is a passage, and a chapter is its first verse', async () => {
