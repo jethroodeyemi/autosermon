@@ -21,6 +21,8 @@ import path from 'node:path'
 const RATE = 16000
 /** Audio kept for the settling pass: a sentence at its longest, and the context before it. */
 const KEEP_SECONDS = 90
+/** The shortest stretch heard as nothing that is still worth reading for words. */
+const SILENT_READ_MIN_SECONDS = 1
 
 export interface WorkerConfig {
   addonDir: string
@@ -181,8 +183,19 @@ const main = async (): Promise<void> => {
     if (finishing && !queue.length) post({ type: 'finished' })
   }
 
+  /*
+   * A stretch the streaming model heard nothing in is read anyway.
+   *
+   * Nemotron is quiet over singing — over a clean lead vocal it left 29% of
+   * seven-second windows empty — and Parakeet only ever read what Nemotron had
+   * closed, so the lyrics were lost with it: 45% of the caption words against
+   * whisper's 57.5%. It closes an empty stretch by itself after 2.4 seconds of
+   * hearing nothing, so that stretch goes to Parakeet too: 60.4%, and no window
+   * empty. Over real silence Parakeet says nothing, and it costs a fraction of
+   * a second to find that out.
+   */
   const close = (text: string): void => {
-    if (text) {
+    if (text || fed - lineFrom >= SILENT_READ_MIN_SECONDS) {
       post({ type: 'closed', seq, text, from: lineFrom, to: fed })
       queue.push({ seq, text, from: lineFrom, to: fed })
       seq += 1

@@ -515,7 +515,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   transcription: {
     mode: 'cloud',
     cloudProvider: 'autosermon',
-    localModel: 'whisper-small',
+    localModel: 'nvidia-nemotron-parakeet',
     modelSpeed: {},
     localBinary: '',
     remoteUrl: '',

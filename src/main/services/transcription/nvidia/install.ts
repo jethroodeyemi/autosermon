@@ -18,6 +18,7 @@ import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { once } from 'node:events'
+import os from 'node:os'
 import { gunzipSync } from 'fflate'
 import type { ServiceContext } from '../../../context'
 
@@ -120,6 +121,16 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
     settle: PARAKEET_V2
   }
 ]
+
+/** The app's default speech model. */
+export const NVIDIA_DEFAULT = 'nvidia-nemotron-parakeet'
+
+/**
+ * Whether this computer can carry the pair: both models in memory are about
+ * 1.4 GB, and two threads each keep up at 0.3 of real time on a 2019 six-core
+ * laptop. Below this the whisper models, which scale down, are recommended.
+ */
+export const fitsNvidia = (): boolean => os.totalmem() >= 6 * 1024 ** 3 && os.cpus().length >= 4
 
 export const isNvidia = (id: string): boolean => id.startsWith('nvidia-')
 export const nvidiaModel = (id: string): NvidiaModelDef | undefined => NVIDIA_MODELS.find((m) => m.id === id)

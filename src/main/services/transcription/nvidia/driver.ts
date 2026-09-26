@@ -17,7 +17,7 @@
  *   references right, of 14               9           12
  *   a word on screen after it is said     –      0.45 s median
  *   settled text, after the newest audio  3.4–4.2 s   0.5 s
- *   processor                       (graphics)    ~2.5 cores
+ *   processor                       (graphics)    ~1.1 cores
  *
  * The graphics chip is not used at all — on this laptop's GTX 1650 the
  * models either ran slower than on the processor or returned nothing — so
@@ -75,7 +75,9 @@ export class TwoPassLines {
     // In order: a sentence read again quickly waits for the one before it.
     while (this.pending.length && this.pending[0].settled !== undefined) {
       const done = this.pending.shift()!
-      this.emit(done.settled!, true, done.from)
+      // A stretch nobody said anything in: read, and nothing there.
+      if (!done.settled) continue
+      this.emit(done.settled, true, done.from)
       this.shown = ''
     }
     this.flush()
@@ -154,8 +156,13 @@ export class NvidiaDriver implements TranscriptionDriver {
       addonDir: addonDir(ctx),
       stream: { dir: componentDir(ctx, def.stream) },
       settle: { dir: componentDir(ctx, def.settle) },
-      threads: 4,
-      settleThreads: 4,
+      /*
+       * Two threads each. Four ran at 0.27 of real time on 2.5 cores; two at
+       * 0.30 on 1.1, with the same words — and the processor is shared with
+       * the projector and everything else the booth has open.
+       */
+      threads: 2,
+      settleThreads: 2,
       trailing: 0.8,
       maxLine: 20,
       /*

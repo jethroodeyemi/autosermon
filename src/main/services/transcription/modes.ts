@@ -22,7 +22,9 @@ import {
   modelInstalled as moonshineInstalled
 } from './moonshine/install'
 import {
+  NVIDIA_DEFAULT,
   NVIDIA_MODELS,
+  fitsNvidia,
   installNvidiaModel,
   isNvidia as isNvidiaModel,
   modelBytes as nvidiaBytes,
@@ -1188,6 +1190,15 @@ export const recommendedLocalModel = (
   accelerated = false
 ): string => {
   /*
+   * NVIDIA's pair wherever it fits (see nvidia/driver.ts).
+   *
+   * Live on the church's own recordings it found every reference whisper Small
+   * found and one more, put verses up in a third of the time, settled text
+   * seven times sooner, and needs no graphics chip. Whisper is recommended
+   * only where the pair will not fit, because whisper's models scale down.
+   */
+  if (fitsNvidia()) return NVIDIA_DEFAULT
+  /*
    * A measurement beats a guess.
    *
    * Once the operator has timed a model on this computer there is no need to
@@ -1263,10 +1274,7 @@ export const listLocalModels = async (
       recommended: false
     }))
   )
-  /*
-   * And NVIDIA's pair, the same way: a different engine on the processor,
-   * offered and never recommended by the graphics chip it does not use.
-   */
+  /* And NVIDIA's pair: a different engine, on the processor, and the recommended one where it fits. */
   const nvidia = await Promise.all(
     NVIDIA_MODELS.map(async (def) => ({
       id: def.id,
@@ -1274,7 +1282,7 @@ export const listLocalModels = async (
       tag: def.tag,
       size: nvidiaBytes(def),
       installed: await nvidiaInstalled(ctx, def),
-      recommended: false
+      recommended: def.id === recommended
     }))
   )
   return [...whisper, ...moonshine, ...nvidia]

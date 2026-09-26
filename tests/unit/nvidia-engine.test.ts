@@ -10,7 +10,9 @@
  */
 import { describe, expect, it } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NVIDIA_MODELS, PARAKEET_V2, isNvidia, modelBytes, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, fitsNvidia, isNvidia, modelBytes, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { recommendedLocalModel } from '../../src/main/services/transcription/modes'
+import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
 import { withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
 import { endsParagraph, type BreakFacts } from '../../src/main/services/transcription/paragraphs'
@@ -29,6 +31,13 @@ describe('the NVIDIA catalogue', () => {
       // Two 0.6B models in int8: over a gigabyte between them, and worth knowing before it is offered.
       expect(modelBytes(def)).toBeGreaterThan(1_300_000_000)
     }
+  })
+
+  it('is the default, and what the app recommends wherever it fits', () => {
+    expect(defaultSettings().transcription.localModel).toBe(NVIDIA_DEFAULT)
+    expect(nvidiaModel(NVIDIA_DEFAULT)?.stream.dir).toContain('560ms')
+    if (fitsNvidia()) expect(recommendedLocalModel()).toBe(NVIDIA_DEFAULT)
+    else expect(recommendedLocalModel()).toMatch(/^whisper-/)
   })
 
   it('knows its own ids apart from the other engines', () => {
@@ -126,6 +135,16 @@ describe('what the transcript is told', () => {
       ['First sentence.', true, 0],
       ['Second sentence.', true, 3]
     ])
+  })
+
+  it('commits lyrics read out of a stretch the stream heard nothing in, and nothing out of silence', () => {
+    const { said, lines } = record()
+    lines.onClosed(0, '', 0)
+    lines.onClosed(1, '', 2.8)
+    lines.onSettled(0, '')
+    lines.onSettled(1, 'You do mighty things, you move my way.')
+    expect(said).toEqual([['You do mighty things, you move my way.', true, 2.8]])
+    expect(lines.idle).toBe(true)
   })
 
   it('keeps the streamed words when the second reading hears nothing', () => {
