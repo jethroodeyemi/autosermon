@@ -29,8 +29,7 @@ import { makeId } from '../../src/shared/defaults'
 import { corpusSongs } from '../asr/corpus-songs'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import { LOCAL_MODELS } from '../../src/main/services/transcription/modes'
-import { MOONSHINE_MODELS } from '../../src/main/services/transcription/moonshine/install'
-import { NVIDIA_MODELS } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, NVIDIA_MODELS } from '../../src/main/services/transcription/nvidia/install'
 import { printedSchedule, sheetFor } from './sheets'
 import { timedBlocks } from './blocks'
 import { segmentSings } from '../../src/shared/types'
@@ -65,8 +64,11 @@ const SERVICE = process.env.SERVICE ?? 's01'
  * hides the fixed per-pass cost and answers the wrong question entirely: not
  * how much audio an hour the machine can get through, but how soon the next
  * answer reaches the screens.
+ *
+ * Turbo is no longer offered, and the default is NVIDIA's pair, which is what
+ * a church meets out of the box; ASR_MODEL=small runs whisper Small instead.
  */
-const MODEL_WANTED = process.env.ASR_MODEL ?? 'turbo'
+const MODEL_WANTED = process.env.ASR_MODEL ?? NVIDIA_DEFAULT
 const ENGINE = process.env.ENGINE ?? 'bin'
 /**
  * Which recogniser is being measured: the local engine, or a hosted one.
@@ -267,20 +269,10 @@ test('the app runs this whole service', async () => {
       : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
   const engineDir = join(root, ENGINE)
   /*
-   * Moonshine is a second local engine, and nothing about it is a .bin beside
-   * a whisper-cli: it is a native library and a directory of weights, both
-   * under models/moonshine. ASR_MODEL=moonshine-small runs the service
-   * through it instead, which is the only way to measure it the way a church
-   * would meet it.
+   * NVIDIA's pair is a second local engine, and nothing about it is a .bin
+   * beside a whisper-cli: an engine and two model directories under
+   * models/nvidia, all of which are copied onto the profile.
    */
-  const MOONSHINE = MODEL_WANTED.startsWith('moonshine-')
-  const moonshineDir = join(root, 'moonshine')
-  const moonshineModel = MOONSHINE_MODELS.find((m) => m.id === MODEL_WANTED)
-  test.skip(
-    !ONLINE && MOONSHINE && (!moonshineModel || !existsSync(join(moonshineDir, moonshineModel.remote))),
-    `${MODEL_WANTED} is not installed on this machine`
-  )
-  /* NVIDIA's pair the same way: an engine and two model directories under models/nvidia. */
   const nvidiaModel = NVIDIA_MODELS.find((m) => m.id === MODEL_WANTED)
   const NVIDIA = Boolean(nvidiaModel)
   const nvidiaDir = join(root, 'nvidia')
@@ -289,7 +281,7 @@ test('the app runs this whole service', async () => {
     !ONLINE && MODEL_WANTED.startsWith('nvidia-') && (!NVIDIA || nvidiaParts.some((p) => !existsSync(join(nvidiaDir, p)))),
     `${MODEL_WANTED} is not installed on this machine`
   )
-  const OWN_ENGINE = MOONSHINE || NVIDIA
+  const OWN_ENGINE = NVIDIA
 
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))
   const modelFile = OWN_ENGINE
@@ -311,9 +303,7 @@ test('the app runs this whole service', async () => {
   if (!ONLINE) {
     const profileModels = join(h.userData, 'models')
     mkdirSync(join(profileModels, 'bin'), { recursive: true })
-    if (MOONSHINE) {
-      cpSync(moonshineDir, join(profileModels, 'moonshine'), { recursive: true })
-    } else if (NVIDIA) {
+    if (NVIDIA) {
       for (const part of nvidiaParts) cpSync(join(nvidiaDir, part), join(profileModels, 'nvidia', part), { recursive: true })
     } else {
       copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))

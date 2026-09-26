@@ -19,7 +19,7 @@ import type { LocalEngineInfo } from '../../src/shared/ipc'
 let h: Harness
 
 /** The smallest model the app offers, because this test pays for the bytes. */
-const MODEL = 'whisper-tiny'
+const MODEL = 'whisper-base'
 
 test.describe.configure({ mode: 'serial', timeout: 15 * 60_000 })
 

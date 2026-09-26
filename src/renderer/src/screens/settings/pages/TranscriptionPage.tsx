@@ -244,10 +244,10 @@ const speedVerdict = (
 }
 
 /**
- * Moonshine and NVIDIA's pair are different engines in the same list: each
- * brings its own library, needs no whisper.cpp, and runs on the processor.
+ * NVIDIA's pair is a different engine in the same list: it brings its own
+ * library, needs no whisper.cpp, and runs on the processor.
  */
-const ownEngine = (id: string): boolean => id.startsWith('moonshine-') || id.startsWith('nvidia-')
+const ownEngine = (id: string): boolean => id.startsWith('nvidia-')
 
 const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   const patchSettings = useStore((s) => s.patchSettings)
@@ -412,7 +412,8 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
     <div className={c.listRow}>
       <span className={c.listMain}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          Speech engine
+          {/* Named for what it runs: NVIDIA's pair brings its own and never uses it. */}
+          Whisper engine
           {engine?.path ? (
             /*
              * What it is actually running on, asked of the engine rather than
@@ -439,6 +440,8 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                 Ready · slow
               </Badge>
             )
+          ) : ownEngine(current) ? (
+            <Badge title="Only the whisper models run on it">For Base and Small</Badge>
           ) : (
             <Badge color="var(--warn)" title="Local transcription cannot start without it">
               Needed
@@ -456,7 +459,9 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                   : `${engine.path} · shipped with this build`
             : engine?.missingChosen
               ? 'The program you chose is no longer there. Locate it again, or clear it.'
-              : canInstallEngine
+              : ownEngine(current)
+                ? 'Runs Base and Small, and is downloaded with either of them.'
+                : canInstallEngine
                 ? 'A whisper.cpp program runs the model. It is downloaded with your first model, or get it now.'
                 : 'A whisper.cpp program runs the model, and none is published for this computer. Install one yourself, then locate it.'}
         </span>
@@ -535,11 +540,11 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
             <span className={c.listSub}>
               {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
               {/*
-                Moonshine is a different engine in the same list: it brings its
-                own library, so it needs no whisper.cpp — and it has no
-                graphics path, so it runs on the processor whatever the machine
-                has. Both facts change what an operator should expect, so both
-                are on the row rather than in a help page.
+                NVIDIA's pair brings its own library, so it needs no
+                whisper.cpp — and it does not use the graphics chip, so it runs
+                on the processor whatever the machine has. Both facts change
+                what an operator should expect, so both are on the row rather
+                than in a help page.
               */}
               {ownEngine(m.id) ? ' · brings its own engine, runs on the processor' : null}
               {m.installed && speeds[m.id] ? (
@@ -611,13 +616,13 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
         <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
       ) : ownEngine(current) ? (
         /*
-         * A Moonshine or NVIDIA model carries its own engine, so the whisper
-         * warning below is not true of it: it would tell an operator their
-         * working setup is about to fall back to Cloud.
+         * NVIDIA's pair carries its own engine, so the whisper warning below is
+         * not true of it: it would tell an operator their working setup is
+         * about to fall back to Cloud.
          */
         <NoteRow>
-          {current.startsWith('nvidia-') ? "NVIDIA's models bring their" : 'Moonshine brings its'} own engine, so
-          whisper.cpp is not needed. Local models run entirely on this computer.
+          NVIDIA's models bring their own engine, so whisper.cpp is not needed. Local models run entirely on this
+          computer.
         </NoteRow>
       ) : (
         <NoteRow tone="warn">

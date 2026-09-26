@@ -45,7 +45,7 @@ let requestLine: string | null = null
 
 let driver: TranscriptionDriver | null = null
 let session: TranscriptSession | null = null
-let status: TranscriptionStatus = { state: 'idle', mode: 'cloud', elapsed: 0, level: 0 }
+let status: TranscriptionStatus = { state: 'idle', mode: 'local', elapsed: 0, level: 0 }
 
 let ticker: NodeJS.Timeout | null = null
 let activeLine: TranscriptLine | null = null

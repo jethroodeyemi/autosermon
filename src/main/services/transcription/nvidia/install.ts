@@ -64,16 +64,6 @@ export const NEMOTRON_560: NvidiaComponent = {
     ['tokens.txt', 8_952]
   ]
 }
-export const NEMOTRON_160: NvidiaComponent = {
-  dir: 'sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25',
-  repo: 'csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-160ms-int8-2026-04-25',
-  files: [
-    ['encoder.int8.onnx', 652_916_849],
-    ['decoder.int8.onnx', 7_257_753],
-    ['joiner.int8.onnx', 1_735_862],
-    ['tokens.txt', 8_952]
-  ]
-}
 export const PARAKEET_V2: NvidiaComponent = {
   dir: 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
   repo: 'csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8',
@@ -98,10 +88,11 @@ export interface NvidiaModelDef {
 }
 
 /**
- * Two ways to pair them, measured on 17 slices of this church's recordings
- * against whisper Small as the app heard it (see driver.ts). The 560 ms
- * stream is the one to run: words a median 0.45 s after they are said on
- * about two and a half cores. The 160 ms stream halves that and costs six.
+ * One pairing, measured on 17 slices of this church's recordings against
+ * whisper Small as the app heard it (see driver.ts): the 560 ms stream, words
+ * a median 0.45 s after they are said on about a core. The 160 ms stream
+ * halved that and read one more reference of fourteen, for two and a half
+ * times the processor and another 660 MB to download; it is not offered.
  */
 export const NVIDIA_MODELS: NvidiaModelDef[] = [
   {
@@ -110,14 +101,6 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
     tag: 'accurate, settles fast',
     stream: NEMOTRON_560,
     chunkSeconds: 0.56,
-    settle: PARAKEET_V2
-  },
-  {
-    id: 'nvidia-nemotron-parakeet-160',
-    name: 'NVIDIA Nemotron 160 ms + Parakeet',
-    tag: 'quickest words',
-    stream: NEMOTRON_160,
-    chunkSeconds: 0.16,
     settle: PARAKEET_V2
   }
 ]

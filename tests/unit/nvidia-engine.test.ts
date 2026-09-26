@@ -11,7 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import { gzipSync } from 'fflate'
 import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, fitsNvidia, isNvidia, modelBytes, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
-import { recommendedLocalModel } from '../../src/main/services/transcription/modes'
+import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
 import { withoutRepeat, wordsFrom } from '../../src/main/services/transcription/nvidia/worker'
@@ -19,7 +19,7 @@ import { endsParagraph, type BreakFacts } from '../../src/main/services/transcri
 
 describe('the NVIDIA catalogue', () => {
   it('pairs a streaming model with the one that settles, and names every file with its size', () => {
-    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet', 'nvidia-nemotron-parakeet-160'])
+    expect(NVIDIA_MODELS.map((m) => m.id)).toEqual(['nvidia-nemotron-parakeet'])
     for (const def of NVIDIA_MODELS) {
       expect(def.settle).toBe(PARAKEET_V2)
       for (const c of [def.stream, def.settle]) {
@@ -34,10 +34,23 @@ describe('the NVIDIA catalogue', () => {
   })
 
   it('is the default, and what the app recommends wherever it fits', () => {
+    expect(defaultSettings().transcription.mode).toBe('local')
     expect(defaultSettings().transcription.localModel).toBe(NVIDIA_DEFAULT)
     expect(nvidiaModel(NVIDIA_DEFAULT)?.stream.dir).toContain('560ms')
     if (fitsNvidia()) expect(recommendedLocalModel()).toBe(NVIDIA_DEFAULT)
     else expect(recommendedLocalModel()).toMatch(/^whisper-/)
+  })
+
+  it('offers three models, and moves anyone on a model it no longer offers to the nearest one kept', () => {
+    expect(LOCAL_MODELS.map((m) => m.id)).toEqual(['whisper-base', 'whisper-small'])
+    for (const id of ['nvidia-nemotron-parakeet', 'whisper-base', 'whisper-small']) expect(resolveModelId(id)).toBe(id)
+    expect(resolveModelId('whisper-tiny')).toBe('whisper-base')
+    expect(resolveModelId('whisper-tiny.en')).toBe('whisper-base')
+    expect(resolveModelId('whisper-large-v3-turbo')).toBe('whisper-small')
+    expect(resolveModelId('whisper-medium.en')).toBe('whisper-small')
+    for (const id of ['moonshine-tiny', 'moonshine-small', 'moonshine-medium', 'nvidia-nemotron-parakeet-160', 'something-else']) {
+      expect(resolveModelId(id), id).toBe(NVIDIA_DEFAULT)
+    }
   })
 
   it('knows its own ids apart from the other engines', () => {

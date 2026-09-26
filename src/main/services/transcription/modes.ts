@@ -15,13 +15,6 @@ import { examineWindow, looksInvented } from './voice-gate'
 import { AUDIO_CONTEXT_FRAMES, AUDIO_CONTEXT_SECONDS, LocalServer, serverBesideCli, type Hypothesis } from './local-server'
 import { provenBackend } from './gpu'
 import {
-  MOONSHINE_MODELS,
-  installMoonshineModel,
-  isMoonshine as isMoonshineModel,
-  modelBytes as moonshineBytes,
-  modelInstalled as moonshineInstalled
-} from './moonshine/install'
-import {
   NVIDIA_DEFAULT,
   NVIDIA_MODELS,
   fitsNvidia,
@@ -1071,14 +1064,14 @@ export const remoteWsUrl = (raw: string): string => {
 /**
  * How good a model is, in the operator's words.
  *
- * A fixed property of the model, not of the computer: Turbo is the most
- * accurate one there is whether or not this machine can run it. Whether it
- * can is the separate "Recommended" badge, and keeping the two apart is what
- * stops the list contradicting itself.
+ * A fixed property of the model, not of the computer: Small is more accurate
+ * than Base whether or not this machine can run it. Whether it can is the
+ * separate "Recommended" badge, and keeping the two apart is what stops the
+ * list contradicting itself.
  */
 const MB = 1024 * 1024
 
-export type LocalModelTag = 'fastest' | 'fast' | 'accurate' | 'most accurate'
+export type LocalModelTag = 'fast' | 'accurate'
 
 interface LocalModelDef {
   id: string
@@ -1102,19 +1095,14 @@ interface LocalModelDef {
  * place. Multilingual Small also beat small.en on plain speech and ran faster
  * (29.1% word error at 0.18 of real time against 30.7% at 0.28).
  *
- * There is no Medium. Its English-only build was the only one there was, and
- * its replacement is Turbo rather than a 1.4 GB multilingual Medium that has
- * never been measured here and would be recommended to nobody.
+ * And only two, beside NVIDIA's pair, which is the default. Small is the one
+ * for a computer with a graphics chip and the better ear for a full band
+ * until the pair is given a clean vocal; Base is for a computer the pair does
+ * not fit. Tiny was too inaccurate to be worth offering once Base fitted
+ * everywhere it did, and Large v3 Turbo took 0.97 s a window on the church's
+ * graphics chip, which is the whole of the verse budget.
  */
 export const LOCAL_MODELS: LocalModelDef[] = [
-  {
-    id: 'whisper-tiny',
-    name: 'Tiny',
-    tag: 'fastest',
-    file: 'ggml-tiny.bin',
-    size: 77_691_713,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.bin'
-  },
   {
     id: 'whisper-base',
     name: 'Base',
@@ -1130,33 +1118,33 @@ export const LOCAL_MODELS: LocalModelDef[] = [
     file: 'ggml-small.bin',
     size: 487_601_967,
     url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.bin'
-  },
-  {
-    id: 'whisper-large-v3-turbo',
-    name: 'Large v3 Turbo',
-    tag: 'most accurate',
-    file: 'ggml-large-v3-turbo-q5_0.bin',
-    size: 574_041_195,
-    url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin'
   }
 ]
 
 /**
  * What an install that predates this list should use instead.
  *
- * An operator sitting on small.en must not find Local mode broken on a Sunday
- * because the id in their settings no longer exists.
+ * An operator sitting on a model that is no longer offered must not find Local
+ * mode broken on a Sunday because the id in their settings no longer exists.
+ * Each goes to the nearest thing kept: a small whisper to Base, a large one to
+ * Small, and anything on the processor's other engines to NVIDIA's pair.
  */
 export const REPLACED_MODELS: Record<string, string> = {
-  'whisper-tiny.en': 'whisper-tiny',
+  'whisper-tiny.en': 'whisper-base',
   'whisper-base.en': 'whisper-base',
   'whisper-small.en': 'whisper-small',
-  'whisper-medium.en': 'whisper-large-v3-turbo'
+  'whisper-medium.en': 'whisper-small',
+  'whisper-tiny': 'whisper-base',
+  'whisper-large-v3-turbo': 'whisper-small',
+  'moonshine-tiny': NVIDIA_DEFAULT,
+  'moonshine-small': NVIDIA_DEFAULT,
+  'moonshine-medium': NVIDIA_DEFAULT,
+  'nvidia-nemotron-parakeet-160': NVIDIA_DEFAULT
 }
 
 /** The id to actually use, following a rename if the settings hold an old one. */
 export const resolveModelId = (id: string): string =>
-  LOCAL_MODELS.some((m) => m.id === id) || isMoonshineModel(id) || isNvidiaModel(id) ? id : (REPLACED_MODELS[id] ?? 'whisper-small')
+  LOCAL_MODELS.some((m) => m.id === id) || NVIDIA_MODELS.some((m) => m.id === id) ? id : (REPLACED_MODELS[id] ?? NVIDIA_DEFAULT)
 
 /**
  * The model this computer can hold and keep up with.
@@ -1171,21 +1159,18 @@ export const resolveModelId = (id: string): string =>
  * which is close enough to the sheet's "Oh be lifted, above all other gods,
  * we lay our crowns and worship you" for the song follower to place it.
  *
- * Turbo hears it better still (27.2%) and cannot be run here: 1.8 times real
- * time inside the app, so it falls behind and drops audio. It becomes the
- * right answer on a machine with a usable graphics chip, which is why it is
- * offered.
+ * All of that is below NVIDIA's pair, which is recommended wherever it fits;
+ * this ladder is for the computers it does not.
  */
 export const recommendedLocalModel = (
   measured?: Record<string, ModelSpeed>,
   /**
    * Whether the engine is running on a graphics chip.
    *
-   * It changes the answer outright rather than by a margin. Measured on the
-   * church's own laptop, Large v3 Turbo takes 12.2 seconds to transcribe
-   * twenty on the processor and 3.0 on the same machine's integrated graphics
-   * — from far too slow to comfortably real time. So an accelerated engine
-   * gets the most accurate model straight away, before anything is timed.
+   * It changes the answer outright rather than by a margin: a model several
+   * times too slow on the processor runs comfortably inside real time on a
+   * graphics chip the engine can use. So an accelerated engine gets the most
+   * accurate whisper model straight away, before anything is timed.
    */
   accelerated = false
 ): string => {
@@ -1203,9 +1188,8 @@ export const recommendedLocalModel = (
    *
    * Once the operator has timed a model on this computer there is no need to
    * infer anything: the most accurate model that came in comfortably faster
-   * than real time is the right one. Turbo is 1.8 times real time on the
-   * church's laptop and a fraction of it on a machine with a graphics chip the
-   * engine can use, and no rule about memory and cores can tell those apart.
+   * than real time is the right one. No rule about memory and cores can tell
+   * a machine with a graphics chip the engine can use from one without.
    */
   const ladder = [...LOCAL_MODELS].reverse()
   const fastEnough = ladder.find((m) => (measured?.[m.id]?.ratio ?? 0) >= 1.5)
@@ -1215,8 +1199,7 @@ export const recommendedLocalModel = (
   const gb = os.totalmem() / 1024 ** 3
   const cores = os.cpus().length
   if (gb >= 6 && cores >= 4) return 'whisper-small'
-  if (gb >= 3) return 'whisper-base'
-  return 'whisper-tiny'
+  return 'whisper-base'
 }
 
 const modelPath = (ctx: ServiceContext, def: LocalModelDef): string =>
@@ -1257,24 +1240,7 @@ export const listLocalModels = async (
       recommended: def.id === recommended
     }))
   )
-  /*
-   * And Moonshine, which is a different engine in the same list.
-   *
-   * It runs on the processor rather than the graphics chip, so nothing about
-   * the machine's graphics recommends it; it is offered, never recommended,
-   * and the page says what it trades.
-   */
-  const moonshine = await Promise.all(
-    MOONSHINE_MODELS.map(async (def) => ({
-      id: def.id,
-      name: def.name,
-      tag: def.tag,
-      size: moonshineBytes(def),
-      installed: await moonshineInstalled(ctx, def),
-      recommended: false
-    }))
-  )
-  /* And NVIDIA's pair: a different engine, on the processor, and the recommended one where it fits. */
+  /* And NVIDIA's pair: a different engine, on the processor, and the default. */
   const nvidia = await Promise.all(
     NVIDIA_MODELS.map(async (def) => ({
       id: def.id,
@@ -1285,7 +1251,8 @@ export const listLocalModels = async (
       recommended: def.id === recommended
     }))
   )
-  return [...whisper, ...moonshine, ...nvidia]
+  // The default first, then the whisper models for the computers it does not fit.
+  return [...nvidia, ...whisper]
 }
 
 /** How long one window of audio takes this model, on this computer. */
@@ -1514,16 +1481,6 @@ export const installLocalModel = async (
     try {
       // Its own installer: the engine off npm, the weights off Hugging Face.
       return await installNvidiaModel(ctx, id)
-    } finally {
-      installing = null
-    }
-  }
-  if (isMoonshineModel(id)) {
-    if (installing) return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
-    installing = id
-    try {
-      // Its own installer: the engine comes out of a zip, the weights off a CDN.
-      return await installMoonshineModel(ctx, id)
     } finally {
       installing = null
     }
@@ -2956,21 +2913,14 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   const ctx = host.ctx
 
   /*
-   * A Moonshine model is a different engine entirely.
+   * NVIDIA's pair is a different engine entirely.
    *
-   * It is a streaming recogniser with its own native library, so it needs
-   * neither whisper.cpp nor a graphics chip, and it says for itself which
-   * lines have settled instead of the driver inferring it from word times.
-   * Imported here rather than at the top of the file because it binds a
-   * native library on load, and a church running whisper should never pay
-   * for that.
+   * Streaming recognition with its own library, in a worker thread (see
+   * nvidia/driver.ts), so it needs neither whisper.cpp nor a graphics chip.
+   * Imported here rather than at the top of the file because it loads a
+   * native addon, and a church running whisper should never pay for that.
    */
-  const wantedModel = ctx.settings().transcription.localModel
-  if (isMoonshineModel(wantedModel)) {
-    const { MoonshineDriver } = await import('./moonshine/driver')
-    return new MoonshineDriver(host, wantedModel)
-  }
-  /* NVIDIA's pair: its own engine too, in a worker thread (see nvidia/driver.ts). */
+  const wantedModel = resolveModelId(ctx.settings().transcription.localModel)
   if (isNvidiaModel(wantedModel)) {
     const { NvidiaDriver } = await import('./nvidia/driver')
     return new NvidiaDriver(host, wantedModel)

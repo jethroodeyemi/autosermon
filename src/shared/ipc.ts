@@ -463,7 +463,7 @@ export interface ApiSchema {
     Array<{
       id: string
       name: string
-      /** How good it is, fixed: 'fastest' … 'most accurate'. */
+      /** What it is good at, fixed: 'fast', 'accurate', 'accurate, settles fast'. */
       tag: string
       size: number
       installed: boolean

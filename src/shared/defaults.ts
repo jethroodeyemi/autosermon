@@ -513,7 +513,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     deviceId: makeId()
   },
   transcription: {
-    mode: 'cloud',
+    mode: 'local',
     cloudProvider: 'autosermon',
     localModel: 'nvidia-nemotron-parakeet',
     modelSpeed: {},

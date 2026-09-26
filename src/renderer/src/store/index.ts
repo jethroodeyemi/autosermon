@@ -623,7 +623,7 @@ export const useStore = create<Store>()(
     displays: [],
     liveKey: null,
 
-    transcription: { state: 'idle', mode: 'cloud', elapsed: 0, level: 0 },
+    transcription: { state: 'idle', mode: 'local', elapsed: 0, level: 0 },
     transcript: [],
     detections: [],
     aiNotes: [],
