@@ -351,7 +351,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
       const res = await window.autosermon['transcribe:installLocalModel'](id)
       // Timed as soon as it lands, so the picker can say whether it will run
       // here before the operator finds out mid-service.
-      if (res.ok) void measure(id, true)
+      if (res.ok && !ownEngine(id)) void measure(id, true)
       if (res.ok) {
         push('success', 'Model installed.')
         await patchSettings({ transcription: { localModel: id } })

@@ -37,7 +37,8 @@ test('with no engine anywhere, Local reports that it is missing rather than clai
 
 test('starting Local without an engine names the control that can fix it', async () => {
   test.skip((await engine()).path !== null, 'an engine is present on this machine')
-  await invoke(h.page, 'settings:patch', { transcription: { mode: 'local' } })
+  // A whisper model: the NVIDIA default brings its own engine and never asks for this one.
+  await invoke(h.page, 'settings:patch', { transcription: { mode: 'local', localModel: 'whisper-small' } })
 
   const message = await h.page.evaluate(async () => {
     const api = (window as unknown as {

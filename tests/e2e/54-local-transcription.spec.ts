@@ -13,7 +13,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
@@ -130,7 +130,8 @@ function borrowedEngine(): { binary: string; model: string } | null {
   const binary = [join(root, 'bin'), root]
     .flatMap((dir) => names.map((n) => join(dir, n)))
     .find((p) => existsSync(p))
-  const model = readdirSync(root).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+  // Only a model the app still offers; the profile may keep files it no longer lists.
+  const model = ['ggml-small.bin', 'ggml-base.bin'].find((f) => existsSync(join(root, f)))
   return binary && model ? { binary, model: join(root, model) } : null
 }
 

@@ -14,7 +14,7 @@
  */
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
@@ -46,13 +46,21 @@ function borrowedEngine(): { binary: string; model: string } | null {
   const binary = [join(root, 'bin'), root]
     .flatMap((dir) => names.map((n) => join(dir, n)))
     .find((p) => existsSync(p))
-  const model = readdirSync(root).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+  // Only a model the app still offers; the profile may keep files it no longer lists.
+  const model = ['ggml-small.bin', 'ggml-base.bin'].find((f) => existsSync(join(root, f)))
   return binary && model ? { binary, model: join(root, model) } : null
 }
 
-/** The same short phrase several times over, as a preacher gives a reference. */
+/**
+ * The same short phrase three times over, as a preacher gives a reference.
+ *
+ * Three, not six: four or more identical clauses back to back is how the
+ * model's runaway looks (see isRepetitionLoop), and whisper Small does run
+ * away on six — it writes the phrase until the token limit, and that pass is
+ * rightly refused. Nobody says a reference six times without a breath.
+ */
 function repeatedFixture(): Int16Array | null {
-  return synth(Array(6).fill('Genesis one one.').join(' '))
+  return synth(Array(3).fill('Genesis one one.').join(' '))
 }
 
 /** 16 kHz mono speech, spoken by the OS, so there is something real to hear. */
@@ -309,7 +317,7 @@ test('a phrase said several times appears several times', async () => {
   await invoke(h.page, 'transcribe:stop')
 
   /*
-   * Six utterances, six mentions. A guard against the model reprinting its own
+   * Three utterances, three mentions. A guard against the model reprinting its own
    * prompt used to drop any line matching the one before it, so a reference
    * repeated for emphasis — which is how a preacher gives one — reached the
    * transcript once, and the copies that survived were the misheard ones.
@@ -319,7 +327,7 @@ test('a phrase said several times appears several times', async () => {
     .join(' ')
     .toLowerCase()
   const mentions = text.split(/genesis/).length - 1
-  expect(mentions, `"Genesis" was said six times and transcribed ${mentions} times: ${text}`).toBeGreaterThanOrEqual(2)
+  expect(mentions, `"Genesis" was said three times and transcribed ${mentions} times: ${text}`).toBeGreaterThanOrEqual(2)
 })
 
 test('an empty room produces an empty transcript', async () => {

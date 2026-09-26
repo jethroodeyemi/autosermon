@@ -33,7 +33,8 @@ function borrowed(): { binary: string; models: string[] } | null {
     .flatMap((dir) => names.map((n) => join(dir, n)))
     .find((p) => existsSync(p))
   const models = readdirSync(root)
-    .filter((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+    // Only models the app still offers; the profile may keep files it no longer lists.
+    .filter((f) => f === 'ggml-small.bin' || f === 'ggml-base.bin')
     .map((f) => join(root, f))
   return binary && models.length ? { binary, models } : null
 }

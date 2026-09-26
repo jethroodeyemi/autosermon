@@ -47,7 +47,8 @@ test('replay every recorded transcript through the detector', async () => {
       ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
       : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
   const binary = [join(root, 'bin', 'whisper-cli.exe'), join(root, 'whisper-cli')].find((p) => existsSync(p))
-  const model = readdirSync(root).find((f) => f.startsWith('ggml-') && f.endsWith('.bin'))
+  // Only a model the app still offers; the profile may keep files it no longer lists.
+  const model = ['ggml-small.bin', 'ggml-base.bin'].find((f) => existsSync(join(root, f)))
   test.skip(!binary || !model, 'no whisper engine and model on this machine')
   const profileModels = join(h.userData, 'models')
   mkdirSync(profileModels, { recursive: true })

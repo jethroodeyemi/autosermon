@@ -17,6 +17,7 @@ import { provenBackend } from './gpu'
 import {
   NVIDIA_DEFAULT,
   NVIDIA_MODELS,
+  engineInstalled as nvidiaEngineInstalled,
   fitsNvidia,
   installNvidiaModel,
   isNvidia as isNvidiaModel,
@@ -1300,6 +1301,15 @@ const benchmarkPcm = (): Buffer => {
 }
 
 /**
+ * The beam whisper searches with, from the settings file (no page offers it).
+ *
+ * One answer for the driver and for the speed check: the check is meant to time
+ * the model the way the driver runs it, and it used to skip the upper clamp.
+ */
+export const beamSizeFor = (settings: { transcription: { beamSize?: number } }): number =>
+  Math.max(1, Math.min(8, settings.transcription.beamSize || 5))
+
+/**
  * How fast a model runs here, measured rather than guessed.
  *
  * The picker offers Medium as "most accurate" with nothing to say that it
@@ -1312,6 +1322,13 @@ export const benchmarkLocalModel = async (
   ctx: ServiceContext,
   id: string
 ): Promise<{ ok: true; speed: ModelSpeed } | { ok: false; error: string }> => {
+  const nvidia = NVIDIA_MODELS.find((m) => m.id === id)
+  if (nvidia) {
+    // The picker offers it, so "not one AutoSermon offers" would be false.
+    return (await nvidiaEngineInstalled(ctx)) && (await nvidiaInstalled(ctx, nvidia))
+      ? { ok: false, error: `The speed check times whisper.cpp; ${nvidia.name} runs in its own engine.` }
+      : { ok: false, error: 'Install the model before checking its speed.' }
+  }
   const def = LOCAL_MODELS.find((m) => m.id === id)
   if (!def) return { ok: false, error: 'That model is not one AutoSermon offers.' }
   const model = modelPath(ctx, def)
@@ -1342,7 +1359,7 @@ export const benchmarkLocalModel = async (
     try {
       if (await server.start()) {
         const wav = wavFromPcm16(benchmarkPcm())
-        const opts = { beamSize: Math.max(1, ctx.settings().transcription.beamSize || 5) }
+        const opts = { beamSize: beamSizeFor(ctx.settings()) }
         // Once to warm anything lazy, then the measurement.
         await server.transcribe(wav, opts)
         const started = Date.now()
@@ -1375,7 +1392,7 @@ export const benchmarkLocalModel = async (
       '-t',
       String(threads),
       '-bs',
-      String(Math.max(1, ctx.settings().transcription.beamSize || 5)),
+      String(beamSizeFor(ctx.settings())),
       // The same encoder context the resident server runs with, or this
       // measures a model the app will never actually run that way.
       '-ac',
@@ -1653,11 +1670,18 @@ const engineRuns = async (binary: string): Promise<boolean> =>
       clearTimeout(timer)
       resolve(ok)
     }
+    let child: ReturnType<typeof spawn>
     const timer = setTimeout(() => {
       child.kill()
       done(false)
     }, 15_000)
-    const child = spawn(binary, ['--help'], { windowsHide: true })
+    try {
+      child = spawn(binary, ['--help'], { windowsHide: true })
+    } catch {
+      // Windows throws here, not on 'error', for a file that is not a program.
+      done(false)
+      return
+    }
     let out = ''
     child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
     child.stderr?.on('data', (d: Buffer) => (out += d.toString()))
@@ -1915,6 +1939,7 @@ const engineBackend = async (binary: string): Promise<EngineBackend> => {
       clearTimeout(timer)
       resolve(value)
     }
+    let child: ReturnType<typeof spawn>
     const timer = setTimeout(() => {
       try {
         child.kill()
@@ -1929,7 +1954,14 @@ const engineBackend = async (binary: string): Promise<EngineBackend> => {
      * no audio device is touched, and a build with no accelerated backend
      * simply prints its usage and nothing else — which is the answer.
      */
-    const child = spawn(binary, ['--help'], { windowsHide: true })
+    try {
+      child = spawn(binary, ['--help'], { windowsHide: true })
+    } catch {
+      // Windows throws here, not on 'error', for a file that is not a program
+      // (spawn UNKNOWN) — and the lookup that called this must still answer.
+      done('cpu')
+      return
+    }
     let out = ''
     child.stdout?.on('data', (d: Buffer) => (out += d.toString()))
     child.stderr?.on('data', (d: Buffer) => (out += d.toString()))
@@ -2300,7 +2332,7 @@ class LocalDriver implements TranscriptionDriver {
   ) {}
 
   private get beamSize(): number {
-    return Math.max(1, Math.min(8, this.host.ctx.settings().transcription.beamSize || 5))
+    return beamSizeFor(this.host.ctx.settings())
   }
 
   private get threads(): number {
@@ -2549,7 +2581,12 @@ class LocalDriver implements TranscriptionDriver {
      * ending is repeated until the token limit. Neither reaches the operator.
      */
     const whole = cleanWhisperLine(heard.text)
-    if (!whole || looksInvented(whole) || isRepetitionLoop(whole)) return
+    if (!whole || looksInvented(whole) || isRepetitionLoop(whole)) {
+      if (process.env.AUTOSERMON_ASR_TRACE) {
+        log.info(`asr pass refused (${!whole ? 'empty' : looksInvented(whole) ? 'invented' : 'runaway'}): ${heard.text.slice(0, 200)}`)
+      }
+      return
+    }
 
     /*
      * Sentences old enough to have stopped changing become the transcript;
@@ -2567,6 +2604,9 @@ class LocalDriver implements TranscriptionDriver {
     for (const seg of heard.segments) {
       const { from, to } = segmentSpan(start, head, seg)
       const text = cleanWhisperLine(seg.text)
+      if (process.env.AUTOSERMON_ASR_TRACE) {
+        log.info(`asr segment ${from.toFixed(2)}-${to.toFixed(2)}${flush ? ' (last pass)' : ''} committed-to ${this.committedUntil.toFixed(2)} voice-to ${this.lastVoiceAt.toFixed(2)}: ${text}`)
+      }
       if (!text) continue
       if (from < this.committedUntil - 0.05) continue
       /*
@@ -2922,6 +2962,21 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    */
   const wantedModel = resolveModelId(ctx.settings().transcription.localModel)
   if (isNvidiaModel(wantedModel)) {
+    /*
+     * Refused here, not when it starts, exactly as whisper's engine and model
+     * are below. The fallback ladder only sees what fails while a driver is
+     * being made: a refused Cloud start fell back to this driver, which was
+     * made without complaint and then failed to start, and its "not installed"
+     * replaced the reason the operator needed — no minutes left, or not signed
+     * in.
+     */
+    const def = NVIDIA_MODELS.find((m) => m.id === wantedModel)
+    if (!def || !(await nvidiaEngineInstalled(ctx)) || !(await nvidiaInstalled(ctx, def))) {
+      throw new DriverStartError(
+        `Local speech needs ${def?.name ?? wantedModel}, which is not installed yet. Install it in Settings → Transcription.`,
+        true
+      )
+    }
     const { NvidiaDriver } = await import('./nvidia/driver')
     return new NvidiaDriver(host, wantedModel)
   }
