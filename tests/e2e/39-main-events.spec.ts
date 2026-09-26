@@ -23,12 +23,15 @@
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { writeWorkspace } from './propresenter-fixture'
 import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type {
   AiNote,
   Detection,
+  HeardRequest,
   DisplayInfo,
   MainEvent,
   RecorderStatus,
@@ -52,6 +55,8 @@ interface FakeBackend {
   deviceToken: { mode: 'refused' | 'granted' }
   /** Replies the chat endpoint hands out, in order, before falling back. */
   chatQueue: Array<Record<string, unknown>>
+  /** Every chat request the app sent, as it sent it. */
+  chatBodies: Array<{ messages?: Array<{ role: string; content: string }> }>
   close: () => Promise<void>
 }
 
@@ -65,6 +70,7 @@ interface FakeBackend {
 async function startBackend(): Promise<FakeBackend> {
   const deviceToken: FakeBackend['deviceToken'] = { mode: 'refused' }
   const chatQueue: Array<Record<string, unknown>> = []
+  const chatBodies: FakeBackend['chatBodies'] = []
 
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -114,6 +120,11 @@ async function startBackend(): Promise<FakeBackend> {
         return
       }
       if (path.endsWith('/chat/completions')) {
+        try {
+          chatBodies.push(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+        } catch {
+          chatBodies.push({})
+        }
         const next = chatQueue.shift()
         json(200, {
           model: 'spec39-model',
@@ -135,6 +146,7 @@ async function startBackend(): Promise<FakeBackend> {
     url: `http://127.0.0.1:${port}`,
     deviceToken,
     chatQueue,
+    chatBodies,
     close: () => new Promise<void>((done) => server.close(() => done()))
   }
 }
@@ -255,6 +267,8 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'transcription:line',
   'transcription:detection',
   'transcription:note',
+  'transcription:request',
+  'propresenter:progress',
   'program:state',
   'timer:state',
   'displays:changed',
@@ -598,8 +612,12 @@ test.describe('transcription events over a real socket', () => {
   })
 
   test('transcription:note arrives once the provider summarises the window', async () => {
+    // The operator's own guidance for the notes, which has to reach the model.
+    const guidance = 'SPEC39 GUIDANCE: write each note as a question the congregation can take home.'
+    await invoke(h.page, 'settings:patch', { bible: { aiNotes: { enabled: true, guidance } } })
     await freshSession(h.page)
     await clearEvents(h.page)
+    backend.chatBodies.length = 0
     backend.chatQueue.push({
       role: 'assistant',
       content: JSON.stringify({
@@ -625,6 +643,48 @@ test.describe('transcription events over a real socket', () => {
 
     const notes = await storeState<AiNote[]>(h.page, 'aiNotes')
     expect(notes[0]?.id, 'the newest note is the one the panel shows first').toBe(event.note.id)
+
+    const system = backend.chatBodies.map((b) => b.messages?.find((m) => m.role === 'system')?.content ?? '')
+    expect(
+      system.some((c) => c.startsWith(guidance)),
+      'the notes guidance in Settings is what the model was told first'
+    ).toBe(true)
+  })
+
+  test('transcription:request says what the room asked for and what was done about it', async () => {
+    await invoke(h.page, 'settings:patch', { voice: { requests: { mode: 'suggest', scripture: true } } })
+    await freshSession(h.page)
+    await clearEvents(h.page)
+    asr.say('Media, can you please give us John chapter 3 verse 16 to 17.')
+
+    const event = await waitFor(h.page, 'transcription:request', (e) => /John 3:16/.test(e.request.target))
+    expect(event.request.decision, 'suggest offers; it does not act').toBe('offered')
+    expect(event.request.heard).toMatch(/give us John/i)
+    expect(event.request.rule).toBeTruthy()
+
+    const strip = await storeState<HeardRequest[]>(h.page, 'requests')
+    expect(strip.some((r) => r.id === event.request.id), 'the strip shows what the event carried').toBe(true)
+  })
+})
+
+/* ============================================================ propresenter */
+
+test.describe('propresenter:progress', () => {
+  test('an import reports each phase, and closes on done', async () => {
+    const ws = writeWorkspace(mkdtempSync(join(tmpdir(), 'spec39-pp-')))
+    await clearEvents(h.page)
+    const result = await invoke<{ ok: boolean; itemsCreated: number }>(h.page, 'propresenter:sync', ws, {
+      libraries: ['Songs'],
+      mediaFolders: [],
+      playlists: true
+    })
+    expect(result.ok).toBe(true)
+
+    const reading = await waitFor(h.page, 'propresenter:progress', (e) => e.progress.phase === 'presentations')
+    expect(reading.progress.total, 'the total is the chosen library, counted before reading').toBe(4)
+    const frames = await seen(h.page, 'propresenter:progress')
+    expect(frames.some((e) => e.progress.phase === 'playlists')).toBe(true)
+    expect(frames[frames.length - 1]?.progress).toEqual({ phase: 'done', done: 1, total: 1, name: '' })
   })
 })
 

@@ -521,18 +521,24 @@ test.describe('detection from live speech', () => {
     expect(await romans(), 'a repeat must be deduplicated').toBe(1)
   })
 
-  test('an interim line does not detect; only the final one does', async () => {
+  /*
+   * Since 7b3e97b a called verse does not wait for the words to settle: the
+   * verse budget is under a second, and settling costs more than that. What a
+   * half-heard line still may not do is put up a bare chapter — that is what
+   * the middle of an utterance looks like, and the verse is a word away.
+   */
+  test('an interim line raises a verse it names, and nothing for a bare chapter', async () => {
     await freshSession(h.page)
     const before = (await detections(h.page)).length
 
-    asr.say('open your bibles to psalm one hundred and nineteen verse eleven', false)
+    asr.say('open your bibles to psalm one hundred and nineteen', false)
     await h.page.waitForTimeout(900)
     expect(
       (await detections(h.page)).length,
-      'a half-heard sentence must not push a verse at the operator'
+      'a half-heard chapter must not push its first verse at the operator'
     ).toBe(before)
 
-    asr.say('open your bibles to psalm one hundred and nineteen verse eleven', true)
+    asr.say('open your bibles to psalm one hundred and nineteen verse eleven', false)
     await expect
       .poll(async () => (await detections(h.page)).map((d) => d.ref), { timeout: 8000 })
       .toContain('Psalms 119:11')
@@ -633,17 +639,23 @@ test.describe('voice commands', () => {
     })
   }
 
-  test('scripture navigation runs with slide control off and moves the view', async () => {
+  test('scripture navigation obeys slide control, and moves the view when it is on', async () => {
+    const ref = async (): Promise<string> => ((await program()).content as { ref?: string } | null)?.ref ?? ''
     await invoke(h.page, 'settings:patch', { hotkeys: { voiceSlideControl: { key: '', enabled: false } } })
     await showVerse('John', 3, 16)
     await h.page.waitForTimeout(200)
 
+    // "Next verse" changes the live output, the same call every other path
+    // uses, so with the switch off speech must not drive the screens.
     asr.say('next verse')
-    // The command only changes what the operator sees, so it is never gated —
-    // and it must actually move, not merely be accepted.
-    await expect
-      .poll(async () => ((await program()).content as { ref?: string } | null)?.ref ?? '', { timeout: 6000 })
-      .toBe('John 3:17')
+    await h.page.waitForTimeout(900)
+    expect(await ref(), 'slide control is off; the verse must stay').toBe('John 3:16')
+
+    await invoke(h.page, 'settings:patch', { hotkeys: { voiceSlideControl: { key: '', enabled: true } } })
+    await h.page.waitForTimeout(250)
+    asr.say('next verse')
+    // It must actually move, not merely be accepted.
+    await expect.poll(ref, { timeout: 6000 }).toBe('John 3:17')
 
     asr.say('previous verse')
     await expect
@@ -692,7 +704,7 @@ test.describe('voice commands', () => {
   test('a spoken command is consumed rather than passed on as content', async () => {
     // "go to verse 16" moves the view; it must not also be handed to the
     // detector, or every navigation command would mint a detection.
-    await invoke(h.page, 'settings:patch', { hotkeys: { voiceSlideControl: { key: '', enabled: false } } })
+    await invoke(h.page, 'settings:patch', { hotkeys: { voiceSlideControl: { key: '', enabled: true } } })
     await showVerse('Romans', 8, 1)
     await freshSession(h.page)
     await h.page.waitForTimeout(200)

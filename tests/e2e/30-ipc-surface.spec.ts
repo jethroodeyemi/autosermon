@@ -431,7 +431,7 @@ test.describe('invalid input is refused, not absorbed', () => {
     // payload clears the audience content inside the main process and then
     // throws before publish() can tell anyone. Every renderer keeps showing the
     // old slide while main believes nothing is live.
-    await invoke(h.page, 'program:show', { type: 'text', text: '30-ipc-live-content' })
+    await invoke(h.page, 'program:show', { type: 'message', text: '30-ipc-live-content' })
     const live = await invoke<ProgramState>(h.page, 'program:state')
     expect(JSON.stringify(live.content)).toContain('30-ipc-live-content')
 
@@ -494,6 +494,8 @@ const NEVER_CALLED: Partial<Record<ApiKey, string>> = {
   'recorder:openFolder': 'opens a file-manager window on the operator desktop',
   'transcribe:chooseLocalEngine':
     'opens a modal file picker for the whisper.cpp program and waits for the operator to answer it',
+  'propresenter:pickWorkspace':
+    'opens a modal folder picker for the ProPresenter workspace and waits for the operator to answer it',
   'transcribe:installLocalEngine':
     'downloads the whisper.cpp release archive from GitHub — a sweep is not a reason to pull megabytes'
 }

@@ -542,8 +542,11 @@ test('the settings card adds, renames, configures and removes a placeholder', as
     (n) => n === before,
     'the Remove button never removed the output'
   )
-  if ((await program()).outputs.length === 1) {
-    await expect(card.getByRole('button', { name: /^remove$/i })).toBeDisabled()
+  // Only a placeholder offers Remove: a monitor's output exists because the
+  // monitor does, so the last one — a monitor — has no Remove to press.
+  const left = (await program()).outputs
+  if (left.length === 1 && !left[0]!.windowed) {
+    await expect(card.getByRole('button', { name: /^remove$/i })).toHaveCount(0)
   }
 })
 

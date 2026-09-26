@@ -280,6 +280,20 @@ test('the store is what the mapping drives, not a settings-only value', async ()
   await expect.poll(async () => (await program()).blackout, { timeout: 5000 }).toBe(was)
 })
 
+test('the test note goes out on the device, channel, note and velocity the settings name', async () => {
+  await invoke(h.page, 'settings:patch', { midi: { deviceId: 'out-1', channel: 3, note: 64, velocity: 100 } })
+  await openMidiPage()
+  const sent = (): Promise<number[][]> =>
+    h.page.evaluate(() => (window as unknown as { __FAKE_MIDI__: { sent: () => number[][] } }).__FAKE_MIDI__.sent())
+  const before = (await sent()).length
+  await h.page.getByRole('button', { name: 'Send test note' }).click()
+  // Note on, channel 3 (status 0x92), then note off 400 ms later.
+  await expect.poll(async () => (await sent()).slice(before), { timeout: 3000 }).toEqual([
+    [0x92, 64, 100],
+    [0x82, 64, 0]
+  ])
+})
+
 test('bindings survive a restart', async () => {
   await invoke(h.page, 'settings:patch', {
     midi: { inputId: 'pad-2', bindings: [{ id: 'survivor', kind: 'cc', channel: 7, number: 33, action: 'blackout' }] }
