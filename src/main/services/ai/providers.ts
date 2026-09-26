@@ -79,6 +79,20 @@ export const DEFAULT_MODELS: Record<AiProviderId, string> = {
   ollama: 'llama3.1'
 }
 
+/**
+ * The quickest model each vendor offers, for calls made while somebody is
+ * speaking. Measured on 25 Sep 2026 for Gemini: the Flash alias (now 3.8
+ * Flash) took 7–13 s to re-rank one paraphrase, Flash-Lite 0.4–0.7 s. A
+ * provider missing here uses its default: AutoSermon Cloud picks for itself,
+ * and an Ollama model is whatever the operator pulled.
+ */
+export const FAST_MODELS: Partial<Record<AiProviderId, string>> = {
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-haiku-4-5',
+  gemini: 'gemini-flash-lite-latest',
+  groq: 'llama-3.1-8b-instant'
+}
+
 /** Providers that work with no API key at all. */
 export const KEYLESS_PROVIDERS: ReadonlySet<AiProviderId> = new Set<AiProviderId>(['ollama'])
 

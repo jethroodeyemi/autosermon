@@ -19,6 +19,7 @@
 import type { SearchResult, Verse } from '../../../shared/types'
 import type { ServiceContext } from '../../context'
 import { log } from '../../log'
+import { FAST_MODELS, cancelSignal } from '../ai/providers'
 
 /** Candidates handed to the model. Beyond this the prompt costs more than it earns. */
 const MAX_CANDIDATES = 40
@@ -78,18 +79,31 @@ export async function rerankParaphrase(
     .map((hit, i) => `${i + 1}. ${hit.verse.ref} — ${hit.verse.text}`)
     .join('\n')
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  /*
+   * The timeout cancels the call itself. It used to abort a controller that
+   * nothing was listening to, so a provider taking thirteen seconds held the
+   * re-rank for all thirteen.
+   */
+  const signalId = `bible-rerank:${Date.now()}`
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    cancelSignal(signalId)
+  }, TIMEOUT_MS)
 
   try {
-    const { provider, model } = ai.defaults()
+    const { provider, model: chosen } = ai.defaults()
+    // This runs while the preacher is speaking, so it asks the provider's
+    // quickest model unless the operator chose theirs.
+    const quick = deps.ctx.settings().bible.paraphrase.model !== 'default'
+    const model = (quick && FAST_MODELS[provider]) || chosen
     const res = await ai.complete({
       provider,
       model,
       temperature: 0,
       maxTokens: 1200,
       json: SCHEMA,
-      signalId: `bible-rerank:${Date.now()}`,
+      signalId,
       messages: [
         { role: 'system', content: SYSTEM },
         { role: 'user', content: `Spoken words:\n"""${spoken.trim()}"""\n\nCandidates:\n${listing}` }
@@ -113,7 +127,7 @@ export async function rerankParaphrase(
     }
     return out.sort((a, b) => b.score - a.score)
   } catch (err) {
-    if (!controller.signal.aborted) {
+    if (!timedOut) {
       log.warn('bible: paraphrase re-rank failed; keeping the local match', err)
     }
     return null

@@ -563,7 +563,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
       // real paraphrase. With no provider configured this degrades to the
       // local match rather than failing.
       mode: 'online',
-      model: 'default',
+      model: 'fast',
       strict: true,
       /*
        * Measured, not chosen. At 60 a forty-minute exposition of Psalm 119

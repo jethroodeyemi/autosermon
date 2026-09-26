@@ -117,14 +117,18 @@ const DetectionTab: React.FC = () => {
           ]}
           onChange={(mode) => void patchSettings({ bible: { paraphrase: { mode } } })}
         />
+        {/*
+          The online check runs while the preacher is speaking. With Gemini the
+          provider's usual model took 7–13 s to answer it and Flash-Lite under
+          one, so the quickest is the default.
+        */}
         <SelectRow
           label="Paraphrase model"
-          value={p.model}
-          disabled={!p.enabled}
+          value={p.model === 'default' ? 'default' : 'fast'}
+          disabled={!p.enabled || p.mode !== 'online'}
           options={[
-            { value: 'default', label: 'Use backend default' },
-            { value: 'fast', label: 'Fast' },
-            { value: 'accurate', label: 'Accurate' }
+            { value: 'fast', label: 'Fastest for the provider' },
+            { value: 'default', label: 'The model in AI providers' }
           ]}
           onChange={(model) => void patchSettings({ bible: { paraphrase: { model } } })}
         />

@@ -162,6 +162,22 @@ const readReply = (res: WireResponse): { text: string; toolCalls: AiToolCall[] }
   return { text: texts.join('\n').trim(), toolCalls }
 }
 
+/**
+ * Deliberation off, in the dialect the model speaks.
+ *
+ * Measured against the API on 25 Sep 2026: the 2.5 models take
+ * `thinkingBudget: 0` and refuse `thinkingLevel` outright ("Thinking level is
+ * not supported for this model"), while gemini-3.5-flash-lite refuses
+ * `thinkingBudget: 0` with a bare 400 — so sending the 2.5 form everywhere
+ * failed every structured call to a 3.x model. The -latest aliases resolve to
+ * 3.x now, which is why anything not named 2.x goes the 3.x way.
+ */
+const thinkingOff = (model: string): Record<string, unknown> =>
+  /^(?:models\/)?gemini-(?:1|2)\./i.test(model) ? { thinkingBudget: 0 } : { thinkingLevel: 'minimal' }
+
+/** Models that refused both forms, asked without from then on. */
+const noThinkingConfig = new Set<string>()
+
 export const geminiProvider: Provider = {
   id: 'gemini',
   name: 'Gemini',
@@ -214,7 +230,7 @@ export const geminiProvider: Provider = {
       // mid-object and parses to nothing. Structured extraction does not need
       // deliberation, and turning it off also cuts a second or more of latency
       // off every call — which matters when the operator is live.
-      generationConfig.thinkingConfig = { thinkingBudget: 0 }
+      if (!noThinkingConfig.has(req.model)) generationConfig.thinkingConfig = thinkingOff(req.model)
       // Hand the schema over properly rather than only asking in prose.
       if (typeof req.json === 'object') generationConfig.responseSchema = sanitizeSchema(req.json)
     }
@@ -234,13 +250,25 @@ export const geminiProvider: Provider = {
       ]
     }
 
-    const res = await httpJson<WireResponse>({
-      provider: 'gemini',
-      url: `${base}/models/${encodeURIComponent(req.model)}:generateContent?key=${encodeURIComponent(key)}`,
-      method: 'POST',
-      body,
-      signal
-    })
+    const send = (): Promise<WireResponse> =>
+      httpJson<WireResponse>({
+        provider: 'gemini',
+        url: `${base}/models/${encodeURIComponent(req.model)}:generateContent?key=${encodeURIComponent(key)}`,
+        method: 'POST',
+        body,
+        signal
+      })
+    let res: WireResponse
+    try {
+      res = await send()
+    } catch (err) {
+      // A model that takes neither dialect (Gemma, a Pro with a floor on its
+      // thinking) refuses the whole request; it is asked again without, once.
+      if (!(err instanceof AiError) || err.status !== 400 || !generationConfig.thinkingConfig) throw err
+      delete generationConfig.thinkingConfig
+      noThinkingConfig.add(req.model)
+      res = await send()
+    }
 
     const blocked = res.promptFeedback?.blockReason
     if (blocked && !res.candidates?.length) {

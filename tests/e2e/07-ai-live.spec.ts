@@ -27,6 +27,13 @@ function testKey(): string | undefined {
 
 const KEY = testKey()
 
+/*
+ * Flash-Lite by default: it is the Gemini 3.x model that refused the 2.5 way of
+ * turning thinking off, so it is the one that proves the dialect is right, and
+ * it answers in under a second. GEMINI_TEST_MODEL picks another.
+ */
+const MODEL = process.env.GEMINI_TEST_MODEL || 'gemini-flash-lite-latest'
+
 test.describe('live AI (Gemini)', () => {
   test.skip(!KEY, 'Set GEMINI_API_KEY or .secrets/test.env to run the live AI tests.')
 
@@ -37,7 +44,7 @@ test.describe('live AI (Gemini)', () => {
     h = await launch()
     // Point the app at Gemini for everything AI.
     await invoke(h.page, 'settings:patch', {
-      ai: { defaultProvider: 'gemini', defaultModel: 'gemini-flash-latest', assistantEnabled: true }
+      ai: { defaultProvider: 'gemini', defaultModel: MODEL, assistantEnabled: true }
     })
   })
 
@@ -68,7 +75,7 @@ test.describe('live AI (Gemini)', () => {
   test('completes a prompt and reports token usage', async () => {
     const res = await invoke<AiCompletionResponse>(h.page, 'ai:complete', {
       provider: 'gemini',
-      model: 'gemini-flash-latest',
+      model: MODEL,
       messages: [{ role: 'user', content: 'Reply with exactly one word: Amen' }]
     })
     expect(res.text.toLowerCase()).toContain('amen')
@@ -122,14 +129,18 @@ test.describe('live AI (Gemini)', () => {
   })
 
   test('proofreads text and reports what it changed', async () => {
+    // Not scripture: the proofreader is told to leave quoted scripture exactly
+    // as written, and "the lord is my sheperd" is Psalm 23:1.
     const res = await invoke<{ text: string; changes: string[] }>(
       h.page,
       'ai:proofread',
-      'the lord is my sheperd i shall not want'
+      'we will recieve the offering after the anouncements'
     )
     expect(res.text.length).toBeGreaterThan(10)
-    // A real proofread fixes "sheperd".
-    expect(res.text.toLowerCase()).toContain('shepherd')
+    // A real proofread fixes both misspellings.
+    expect(res.text.toLowerCase()).toContain('receive')
+    expect(res.text.toLowerCase()).toContain('announcements')
+    expect(res.changes.length, 'and says what it changed').toBeGreaterThan(0)
   })
 
   test('the assistant answers and its reply reaches the store', async () => {
@@ -200,20 +211,21 @@ test.describe('live AI (Gemini)', () => {
   test('cancelling an in-flight completion actually aborts it', async () => {
     const { page } = h
     const signalId = 'e2e-cancel-1'
+    // Handed in: the callback runs in the page, which cannot see this file's MODEL.
     const started = page.evaluate(
-      (id) =>
+      ([id, model]) =>
         (window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }).autosermon[
           'ai:complete'
         ]({
           provider: 'gemini',
-          model: 'gemini-flash-latest',
+          model,
           signalId: id,
           messages: [{ role: 'user', content: 'Write a 900 word essay about hymnody.' }]
         }).then(
           () => 'resolved',
           (e: Error) => `rejected:${e.message}`
         ),
-      signalId
+      [signalId, MODEL] as const
     )
 
     await page.waitForTimeout(300)
