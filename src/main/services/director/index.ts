@@ -32,7 +32,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
-import { roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
+import { minutesSince, roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
 import {
   SWITCH_VOICED_WINDOW_MS,
   SongEntry,
@@ -643,7 +643,8 @@ const goneFrom = (start: string | undefined): number => {
   const [h, m] = start.split(':').map(Number)
   if (!Number.isFinite(h) || !Number.isFinite(m)) return 0
   const clock = serviceClock()
-  const gone = (clock.getHours() * 60 + clock.getMinutes() - (h * 60 + m)) * 60 + clock.getSeconds()
+  // Across midnight too: a watchnight item printed 23:50 is ten minutes gone at 00:00.
+  const gone = minutesSince(clock, start) * 60 + clock.getSeconds()
   return gone > 0 ? gone : 0
 }
 

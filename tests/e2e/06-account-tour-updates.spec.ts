@@ -251,7 +251,8 @@ test.describe('feature gating', () => {
 
     const composer = page.getByLabel('Message the assistant')
     await expect(composer).toBeDisabled()
-    await expect(page.getByRole('status')).toContainText('Standard')
+    // The assistant's own banner: a toast is a status too, and one may be up.
+    await expect(page.getByRole('complementary', { name: 'Assistant' }).getByRole('status')).toContainText('Standard')
 
     await asPlan('standard')
     await expect(composer).toBeEnabled()

@@ -188,6 +188,41 @@ const minutesOfDay = (clock: string): number => {
   return h * 60 + m
 }
 
+/*
+ * The sheet's times on one line, for a service that runs past midnight.
+ *
+ * A watchnight service prints 22:00, 23:30 and 00:05; read as times of day,
+ * the last came before the first, and at a quarter past midnight the service
+ * had not begun. So a printed time earlier than the one before it is the next
+ * day, and the clock more than twelve hours before the first time is past
+ * midnight within the service rather than the morning before it.
+ */
+export const onSheet = (sessions: Session[]): Array<number | null> => {
+  let previous = -Infinity
+  let days = 0
+  return sessions.map((session) => {
+    if (!session.start) return null
+    let minutes = minutesOfDay(session.start) + days
+    if (minutes < previous) {
+      days += 1440
+      minutes += 1440
+    }
+    previous = minutes
+    return minutes
+  })
+}
+
+export const nowOnSheet = (wallClock: Date, first: number): number => {
+  const now = wallClock.getHours() * 60 + wallClock.getMinutes()
+  return now < first - 720 ? now + 1440 : now
+}
+
+/** Minutes from `start` to `wallClock`, across midnight either way. */
+export const minutesSince = (wallClock: Date, start: string): number => {
+  const gone = wallClock.getHours() * 60 + wallClock.getMinutes() - minutesOfDay(start)
+  return gone < -720 ? gone + 1440 : gone > 720 ? gone - 1440 : gone
+}
+
 /**
  * Follows a schedule through a live service.
  *
@@ -635,11 +670,12 @@ export class SegmentTracker {
   }
 
   private clockApplies(wallClock: Date): boolean {
-    const first = this.sessions.find((s) => s.start)?.start
-    const last = [...this.sessions].reverse().find((s) => s.start)?.start
-    if (!first || !last) return false
-    const now = wallClock.getHours() * 60 + wallClock.getMinutes()
-    return now >= minutesOfDay(first) - 60 && now <= minutesOfDay(last) + 90
+    const times = onSheet(this.sessions).filter((t): t is number => t !== null)
+    if (!times.length) return false
+    const first = times[0]
+    const last = times[times.length - 1]
+    const now = nowOnSheet(wallClock, first)
+    return now >= first - 60 && now <= last + 90
   }
 
   /**
@@ -695,17 +731,19 @@ export class SegmentTracker {
 
   /** Which segment the printed times say should be running now. */
   private dueIndex(wallClock: Date): number {
-    const nowMinutes = wallClock.getHours() * 60 + wallClock.getMinutes()
+    const times = onSheet(this.sessions)
+    const first = times.find((t): t is number => t !== null)
+    if (first === undefined) return -1
+    const now = nowOnSheet(wallClock, first)
     let due = -1
-    this.sessions.forEach((session, index) => {
-      if (session.start && minutesOfDay(session.start) <= nowMinutes) due = index
+    times.forEach((at, index) => {
+      if (at !== null && at <= now) due = index
     })
     return due
   }
 
   private msPastStart(wallClock: Date, start: string): number {
-    const nowMinutes = wallClock.getHours() * 60 + wallClock.getMinutes()
-    return (nowMinutes - minutesOfDay(start)) * 60_000
+    return minutesSince(wallClock, start) * 60_000
   }
 
   /** Wipes the service back to before it began. */
