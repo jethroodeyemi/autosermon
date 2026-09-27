@@ -135,6 +135,17 @@ describe('a chapter whose book was misheard', () => {
     expect(detected(mark, "David said Some's 23 verse 4.")).toEqual(['Mark 10:27'])
   })
 
+  /*
+   * From s12: "One One Nine verse 11" is Psalm 119 with the book left out, and
+   * a number the reader leaves in words. Carried, it put up Deuteronomy 6:11.
+   * It settled in two pieces, so the number can be in the words before.
+   */
+  it('carries nothing when the chapter was given in words', () => {
+    expect(detected(mark, 'Someone want One One Nine verse 11 said, I have hidden your word')).toEqual(['Mark 10:27'])
+    const before = `${mark} the word of God. Someone want One One Nine`
+    expect(detected(before, `${before} verse 11 said, I have hidden your word`)).toEqual(['Mark 10:27'])
+  })
+
   it('still carries a verse given on its own', () => {
     expect(detected(mark, 'and now look at verse 4 of that chapter')).toEqual(['Mark 10:27', 'Mark 10:4'])
     expect(detected(mark, 'we read verse 4, verse 5 and on')).toEqual(['Mark 10:27', 'Mark 10:4'])

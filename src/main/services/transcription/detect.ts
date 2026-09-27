@@ -1010,6 +1010,30 @@ export const newWordsOf = (previous: string, line: string): string => {
 }
 
 /**
+ * What an unsettled line adds to the one before it.
+ *
+ * An unsettled line is the paragraph so far, and the recogniser revises its
+ * last words as it goes — "a white stall" becomes "a white stallion". To
+ * `newWordsOf` a changed last word means the two lines share no run at all, so
+ * the whole paragraph came back as new and every verse in it was named again:
+ * on a replay of s14 that put Revelation 19:11 up a second time fifteen
+ * seconds after it was read. Whatever follows the longest opening the two
+ * share is what changed; the shorter of that and `newWordsOf` is right both
+ * for a paragraph that grew and for a window that moved on.
+ */
+export const arrivedWords = (previous: string, line: string): string => {
+  const grown = newWordsOf(previous, line)
+  if (!previous) return grown
+  const key = (w: string): string => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+  const before = previous.split(/\s+/).filter(Boolean).map(key)
+  const next = line.split(/\s+/).filter(Boolean)
+  let shared = 0
+  while (shared < before.length && shared < next.length && before[shared] === key(next[shared] as string)) shared++
+  const revised = next.slice(shared).join(' ')
+  return revised.length < grown.length ? revised : grown
+}
+
+/**
  * The references in `now` that `before` did not already hold, counted: a
  * reference `now` holds twice and `before` once was said again, and is new.
  */
@@ -1074,6 +1098,8 @@ const RECENT_LIMIT = 20
  * 1:1 got nothing the second time.
  */
 const RECENT_MS = 10_000
+/** How long unsettled words that raised a verse may take to settle. */
+const SETTLE_MS = 30_000
 /**
  * How long a chapter stays the one a bare verse belongs to.
  *
@@ -1300,6 +1326,17 @@ export const createDetector = (
   let window: string[] = []
   /** The last line whole, to tell what the next one adds. */
   let lastLine = ''
+  /** The last provisional line, and what it named, for the same question there. */
+  let lastProvisional: { line: string; found: Detection[] } = { line: '', found: [] }
+  /**
+   * References raised from unsettled words, until those words settle.
+   *
+   * The settled reading of a paragraph can arrive well after the echo guard
+   * has forgotten the verse it raised — a long paragraph settles as a whole,
+   * thirteen seconds later on a replay of s14 — and it named the verse again:
+   * Jeremiah 33:3 went up at 3:24 and again at 3:37, over whatever followed.
+   */
+  const awaitingSettle = new Map<string, number>()
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
   /*
@@ -1432,7 +1469,7 @@ export const createDetector = (
    * three ways: the line must name no book of its own, the chapter must have
    * been given recently, and the verse must exist in it.
    */
-  const carriedVerse = (text: string): Detection[] => {
+  const carriedVerse = (text: string, lead = ''): Detection[] => {
     const bible = ctx.services.bible
     const held = anchor
     if (!bible || !held) return []
@@ -1476,6 +1513,24 @@ export const createDetector = (
      * "Verse 4, verse 5" is a walk through the passage, not a chapter.
      */
     if (/(?<!verses?\s+)\b\d{1,3}\s*[,.]?\s*verses?\s+\d/i.test(normalised)) return []
+    /*
+     * The same, when the number is still in words, or came in the words
+     * before these. On s12 "One One Nine verse 11" — Psalm 119, the book not
+     * said — is not a scripture context to the number reader, so it stayed in
+     * words, and carried onto Deuteronomy 6, named two minutes earlier, it put
+     * up Deuteronomy 6:11. A number after "verse", "to" or "and" is a walk
+     * through the passage, and one a full stop closed in the words before
+     * belongs to that sentence.
+     */
+    {
+      const words = `${lead} ${normalised.slice(0, match.index)}`.split(/\s+/).filter(Boolean)
+      const last = words[words.length - 1] ?? ''
+      const plain = (w: string): string => w.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const before = plain(words[words.length - 2] ?? '')
+      if (!/[.!?;:]/.test(last) && NUMBER_WORD.test(plain(last)) && !CUE_WORDS.has(before) && !JOIN_WORDS.has(before)) {
+        return []
+      }
+    }
     const chapter = held.chapter
 
     const ref: VerseRef = {
@@ -1929,21 +1984,49 @@ export const createDetector = (
        * point: that is what the middle of an utterance looks like.
        */
       const said = normaliseForDetection(line, true)
-      if (!/\d{1,3}\s*:\s*\d{1,3}/.test(said)) return
-      for (const detection of preferVerses(tier1(line, true))) {
-        /*
-         * And the verse has to be this reference's own.
-         *
-         * The test above reads the whole paragraph, so a paragraph that had
-         * already cited a verse let every later chapter through with it. On
-         * the GPU run of s14 the preacher read Philippians 4:19 and went on
-         * "the book of Romans 10" — a bare chapter parses as its first verse —
-         * and Romans 10:1 went up a second before he said 13.
-         */
+      /*
+       * Only what the newest words said, as on the settled path.
+       *
+       * The provisional line is the whole paragraph so far, again on every
+       * update, so a reference from its first sentence came round once the
+       * echo guard lapsed: on 27 Sep "Isaiah 60 verse 1" opened a paragraph
+       * that went on to "Matthew 5:14 says, you are the light", and Isaiah
+       * was raised again eleven and twenty-one seconds later — over the verse
+       * being read. The previous update's references are what this one is
+       * measured against.
+       */
+      /*
+       * And the verse has to be each reference's own.
+       *
+       * The test above reads the whole paragraph, so a paragraph that had
+       * already cited a verse let every later chapter through with it. On
+       * the GPU run of s14 the preacher read Philippians 4:19 and went on
+       * "the book of Romans 10" — a bare chapter parses as its first verse —
+       * and Romans 10:1 went up a second before he said 13.
+       */
+      const ownVerse = (detection: Detection): boolean => {
         const first = detection.verses[0]
-        if (!first || !new RegExp(`\\b${first.chapter}\\s*:\\s*${first.verse}\\b`).test(said)) continue
+        return !!first && new RegExp(`\\b${first.chapter}\\s*:\\s*${first.verse}\\b`).test(said)
+      }
+      const before = lastProvisional
+      const arrived = arrivedWords(before.line, line)
+      /*
+       * Held only once it could have gone up. A reference whose verse has not
+       * arrived yet is not one this line said, so it is new on the update that
+       * completes it.
+       */
+      const inLine = /\d{1,3}\s*:\s*\d{1,3}/.test(said) ? preferVerses(tier1(line, true)).filter(ownVerse) : []
+      lastProvisional = { line, found: inLine }
+      if (!inLine.length) return
+      const namedNow = new Set(arrived ? preferVerses(tier1(arrived, true)).map((d) => d.ref) : [])
+      const fresh = [
+        ...newlySaid(inLine, before.found),
+        ...inLine.filter((d) => namedNow.has(d.ref) && before.found.some((b) => b.ref === d.ref))
+      ]
+      for (const detection of fresh) {
         if (seen(detection.ref)) continue
         remember(detection.ref)
+        awaitingSettle.set(dedupeKey(detection.ref), Date.now())
         onDetection({ ...detection, heardAt, settled: false })
       }
     },
@@ -1959,21 +2042,24 @@ export const createDetector = (
        * the line that let it through, which understates it, and happens only
        * in the first seconds after the app starts.
        */
+      const anchorOn = (detection: Detection): void => {
+        const first = detection.verses[0]
+        if (detection.kind === 'direct' && first) {
+          anchor = {
+            book: first.book,
+            bookIndex: first.bookIndex,
+            chapter: first.chapter,
+            at: Date.now()
+          }
+        }
+      }
       const emit = (found: Detection[]): void => {
         for (const detection of found) {
           if (seen(detection.ref)) continue
           // The top of a chapter one of whose verses is already up — see versesUp.
           if (isChapterOpener(detection) && verseOfChapterUp(detection)) continue
           remember(detection.ref)
-          const first = detection.verses[0]
-          if (detection.kind === 'direct' && first) {
-            anchor = {
-              book: first.book,
-              bookIndex: first.bookIndex,
-              chapter: first.chapter,
-              at: Date.now()
-            }
-          }
+          anchorOn(detection)
           onDetection({ ...detection, heardAt, settled: true })
         }
       }
@@ -2077,7 +2163,20 @@ export const createDetector = (
               overlapScore(arrived, d.verses.map((v) => v.text).join(' ')) >= READ_ALONG
           )
         : []
-      const parsed = [...beingRead, ...saidNow]
+      /*
+       * The settled reading of words already acted on is not the verse said
+       * again. It is what the chapter a bare "verse 5" belongs to is taken
+       * from, which the unsettled path deliberately leaves alone.
+       */
+      const settling = saidNow.filter((d) => {
+        const key = dedupeKey(d.ref)
+        const at = awaitingSettle.get(key)
+        if (at === undefined) return false
+        awaitingSettle.delete(key)
+        return Date.now() - at < SETTLE_MS
+      })
+      for (const detection of settling) anchorOn(detection)
+      const parsed = [...beingRead, ...saidNow.filter((d) => !settling.includes(d))]
       /*
        * Nothing named in the words that just arrived, but a verse number given
        * on its own belongs to whatever chapter was last named out loud.
@@ -2088,7 +2187,10 @@ export const createDetector = (
        * before the "verse six" just said. Walking Romans 8 verse by verse
        * stopped at the first verse. Per arrival it is the rule it always was.
        */
-      const carried = arrived && !readLine(arrived).length ? carriedVerse(arrived) : []
+      const lineWords = line.split(/\s+/).filter(Boolean)
+      const fresh = arrived.split(/\s+/).filter(Boolean).length
+      const lead = lineWords.slice(Math.max(0, lineWords.length - fresh - 3), lineWords.length - fresh).join(' ')
+      const carried = arrived && !readLine(arrived).length ? carriedVerse(arrived, lead) : []
       const direct = [...parsed, ...carried.filter((c) => !parsed.some((p) => p.ref === c.ref))]
       /*
        * A chapter-only reference at the very end of a line is provisional; one
@@ -2217,6 +2319,8 @@ export const createDetector = (
       recent.clear()
       window = []
       lastLine = ''
+      lastProvisional = { line: '', found: [] }
+      awaitingSettle.clear()
       generation++
       if (pendingTimer) clearTimeout(pendingTimer)
       pendingTimer = null

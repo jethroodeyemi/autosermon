@@ -13,7 +13,7 @@
  * all: a paraphrase is a guess about wording, and wording is exactly what is
  * still changing.
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createDetector } from '../../src/main/services/transcription/detect'
 import { parseReferences } from '../../src/main/services/bible/parser'
 import type { Detection } from '../../src/shared/types'
@@ -100,6 +100,78 @@ describe('a reference in words that have not settled', () => {
       d.onFinalLine('open with me to Romans chapter 8 verse 1')
     })
     expect(refs).toEqual(['Romans 8:1'])
+  })
+})
+
+describe('a paragraph that goes on growing', () => {
+  afterEach(() => vi.useRealTimers())
+
+  /*
+   * The unsettled line is the whole paragraph so far, every time. On 27 Sep
+   * "Isaiah 60 verse 1" opened a paragraph that went on to Matthew 5:14, and
+   * once the ten-second echo guard lapsed Isaiah went up again, twice, over
+   * the verse being read.
+   */
+  it('raises a reference once, however long the paragraph runs on', () => {
+    vi.useFakeTimers()
+    const refs = raised((d) => {
+      const opening = 'we read on in that Isaiah 60 verse 1 arise shine for thy light is come'
+      d.onProvisionalLine(opening)
+      vi.advanceTimersByTime(6_000)
+      const more = `${opening} and Matthew 5:14 says`
+      d.onProvisionalLine(more)
+      vi.advanceTimersByTime(6_000)
+      d.onProvisionalLine(`${more} you are the light of the world`)
+      vi.advanceTimersByTime(10_000)
+      d.onProvisionalLine(`${more} you are the light of the world a city set on a hill`)
+    })
+    expect(refs).toEqual(['Isaiah 60:1', 'Matthew 5:14'])
+  })
+
+  /*
+   * The recogniser revises the last words as it goes. A changed last word
+   * left the two lines sharing no run at the seam, and the whole paragraph
+   * came back as new — Revelation 19:11 again, fifteen seconds on.
+   */
+  it('reads a revised last word as a revision, not a new paragraph', () => {
+    vi.useFakeTimers()
+    const refs = raised((d) => {
+      const opening = 'we see that in Revelation 19:11 God is going to split the skies riding on a white'
+      d.onProvisionalLine(opening)
+      vi.advanceTimersByTime(11_000)
+      d.onProvisionalLine(`${opening} stall`)
+      d.onProvisionalLine(`${opening} stallion`)
+    })
+    expect(refs).toEqual(['Revelation 19:11'])
+  })
+
+  /*
+   * A long paragraph settles as a whole, after the echo guard has let the
+   * verse go. Its settled reading is the same words, not the verse said again.
+   */
+  it('does not raise it again when the words take long to settle', () => {
+    vi.useFakeTimers()
+    const refs = raised((d) => {
+      d.onProvisionalLine('God answers every single prayer Jeremiah 33 verse 3 says call unto me')
+      vi.advanceTimersByTime(13_000)
+      d.onFinalLine('God answers every single prayer Jeremiah 33 verse 3 says call unto me and I will answer thee')
+    })
+    expect(refs).toEqual(['Jeremiah 33:3'])
+  })
+
+  /*
+   * Said again is new again: the speaker who goes back to the verse wants it
+   * back, and that is the newest words naming it, not the oldest.
+   */
+  it('raises it again when the speaker names it again', () => {
+    vi.useFakeTimers()
+    const refs = raised((d) => {
+      const opening = 'Isaiah 60 verse 1 arise shine and Matthew 5:14 you are the light'
+      d.onProvisionalLine(opening)
+      vi.advanceTimersByTime(12_000)
+      d.onProvisionalLine(`${opening} so back to Isaiah 60:1`)
+    })
+    expect(refs).toEqual(['Isaiah 60:1', 'Matthew 5:14', 'Isaiah 60:1'])
   })
 })
 
