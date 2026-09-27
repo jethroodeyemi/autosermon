@@ -227,3 +227,35 @@ describe('a full stop between a chapter and a number', () => {
     }
   })
 })
+
+describe('two verses joined by "and"', () => {
+  /*
+   * On 27 Sep "Psalm 103 verse 1 and 2" went up as the pair from the unsettled
+   * words and fell back to 103:1 when they settled.
+   */
+  it('reads the next verse as the pair', () => {
+    for (const [text, expected] of [
+      ['Psalm 103 verse 1 and 2.', ['Psalms 103:1-2']],
+      ['Psalm 103 verse one and two', ['Psalms 103:1-2']],
+      ['It is written in Ephesians chapter 4 verse 31 and 32. Again', ['Ephesians 4:31-32']],
+      ['Psalm 103 verse 1 and 2 and 3', ['Psalms 103:1-3']],
+      ['Jude 3 and 4', ['Jude 3-4']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('reads a later verse as a verse of its own, as after a comma', () => {
+    expect(parseReferences('Matthew 5:14 and 16').map(formatRef)).toEqual(['Matthew 5:14', 'Matthew 5:16'])
+  })
+
+  it('leaves the sentence alone when it goes on', () => {
+    for (const [text, expected] of [
+      ['Genesis 1:1 and 2 Timothy 3:16', ['Genesis 1:1', '2 Timothy 3:16']],
+      ['John 3:16 and 3 things to remember', ['John 3:16']],
+      ['John 3:16 and 200 people came', ['John 3:16']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+})

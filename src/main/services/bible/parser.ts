@@ -198,6 +198,16 @@ const VERSE_WORD = /(?:verses|verse|vss|vs|vv|v)\b\.?/iy
 const COLON = /[ \t]*[:.][ \t]*/y
 const DASH = /[ \t]*(?:-|through\b|thru\b|to\b)[ \t]*/iy
 const COMMA = /[ \t]*,[ \t]*/y
+const AND = /[ \t]*,?[ \t]*and\b[ \t]*/iy
+
+/** A book name starting exactly here — its own regex, so the scan's position is left alone. */
+let bookHereRe: RegExp | null = null
+const bookStartsAt = (s: string, pos: number): boolean => {
+  if (!bookHereRe) bookHereRe = new RegExp(`(${bookNamePattern()})\\b`, 'iy')
+  bookHereRe.lastIndex = pos
+  const m = bookHereRe.exec(s)
+  return m !== null && findBook(m[1] ?? '') !== undefined
+}
 const SEMI = /[ \t]*;[ \t]*/y
 
 /** Sticky match at exactly `pos`; returns the end offset, or -1 for no match. */
@@ -282,9 +292,12 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
   const verseSequence = (startChapter: number, startVerse: number): void => {
     let chapter = startChapter
     let verse = startVerse
+    /** The end of a range an "and" has just joined onto the verse before. */
+    let joined: number | undefined
     for (;;) {
       let endChapter: number | undefined
-      let endVerse: number | undefined
+      let endVerse: number | undefined = joined
+      joined = undefined
 
       const dashEnd = at(DASH, s, i)
       if (dashEnd >= 0) {
@@ -312,9 +325,40 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
       if (refs.length >= MAX_REFS) return
 
       const commaEnd = at(COMMA, s, i)
-      if (commaEnd < 0) return
-      const next = intAt(s, commaEnd)
-      if (next < 0) return
+      const next = commaEnd < 0 ? -1 : intAt(s, commaEnd)
+      if (next < 0) {
+        /*
+         * "Verse 1 and 2" is the pair, and it is how a preacher says it far
+         * more often than "1 to 2": on 27 Sep "Psalm 103 verse 1 and 2" went up
+         * as 103:1-2 from the unsettled words and then fell back to 103:1 when
+         * they settled, because the settled reading stopped at "and".
+         *
+         * The next verse joins the range. A later one is a verse of its own, as
+         * after a comma. Anything else is the sentence going on — "verse 16 and
+         * 3 things", "Genesis 1:1 and 2 Timothy" — and ends the list.
+         */
+        const andEnd = at(AND, s, i)
+        if (andEnd < 0 || bookStartsAt(s, andEnd)) return
+        const also = intAt(s, andEnd)
+        if (also < 0) return
+        const afterAlso = INT.lastIndex
+        const last = refs[refs.length - 1]
+        if (!last || last.chapter !== chapter || last.endChapter !== undefined) return
+        // "and 4:2" is another chapter; "and 2." is only the end of the sentence.
+        const colonAfter = at(COLON, s, afterAlso)
+        if (colonAfter >= 0 && intAt(s, colonAfter) >= 0) return
+        const upTo = last.endVerse ?? last.verse
+        if (also <= upTo || also > verseCount(book.index, chapter)) return
+        i = afterAlso
+        if (also === upTo + 1) {
+          refs.pop()
+          verse = last.verse
+          joined = also
+        } else {
+          verse = also
+        }
+        continue
+      }
       const afterNext = INT.lastIndex
 
       const colonEnd = at(COLON, s, afterNext)
