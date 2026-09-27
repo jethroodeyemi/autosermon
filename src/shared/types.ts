@@ -677,6 +677,14 @@ export interface Session {
    * list wants.
    */
   playlistId?: Id | null
+  /**
+   * The presentation this part of the service is preached from.
+   *
+   * Followed the way the songs are: the director moves through its slides as
+   * the speaker says "next slide" or "go back", or goes on to preach what the
+   * next slide says. Its slides' notes are what that is recognised by.
+   */
+  presentationId?: Id | null
 }
 
 export interface Schedule {
@@ -918,6 +926,11 @@ export interface DirectorState {
    * clock nor what is heard moves it until they move it again or hand it back.
    */
   heldByOperator: boolean
+  /**
+   * The presentation this part of the service is followed through, and where
+   * in it the follower is; null when the item names none.
+   */
+  presentation: { itemId: Id; name: string; slide: number | null; slides: number } | null
   /**
    * The running order as the director resolved it, in order.
    *

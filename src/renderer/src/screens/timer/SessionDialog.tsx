@@ -44,6 +44,8 @@ interface Draft {
   kind: SegmentKind | ''
   /** The song list this part of the service sings from; '' means the service's own. */
   playlistId: string
+  /** The presentation this part is preached from; '' means none. */
+  presentationId: string
   /**
    * What may go live by itself here, or null to leave it to the church's
    * setting. An empty list is a real answer and not the same as null.
@@ -61,6 +63,7 @@ const emptyDraft = (): Draft => ({
   name: '',
   kind: '',
   playlistId: '',
+  presentationId: '',
   autoLive: null,
   start: '',
   durationMin: '5',
@@ -76,6 +79,7 @@ const toDraft = (s: Session | null): Draft =>
         name: s.name,
         kind: s.kind ?? '',
         playlistId: s.playlistId ?? '',
+        presentationId: s.presentationId ?? '',
         autoLive: s.autoLive ?? null,
         start: s.start ?? '',
         durationMin: String(Math.max(1, Math.round(s.duration / 60))),
@@ -117,6 +121,8 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
 
   const patch = (p: Partial<Draft>): void => setDraft((d) => ({ ...d, ...p }))
 
+  const presentations = useMemo(() => items.filter((i) => i.kind === 'presentation'), [items])
+
   const triggerItem = useMemo(
     () => items.find((i) => i.id === draft.triggerItemId) ?? null,
     [items, draft.triggerItemId]
@@ -147,6 +153,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
       // whatever the setting happened to be the day it was edited.
       ...(draft.autoLive ? { autoLive: draft.autoLive } : {}),
       playlistId: draft.playlistId || null,
+      presentationId: draft.presentationId || null,
       start: draft.start.trim() ? draft.start.trim() : undefined,
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
@@ -356,6 +363,32 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </Select>
             <span className={css.formHint}>
               The follower searches only these, and moves between them as the choir does.
+            </span>
+          </label>
+
+          {/*
+            The presentation this part of the service is preached from, followed
+            the way the songs are: by what the speaker says.
+          */}
+          <label className={css.formField}>
+            <span className={css.formLabel}>Presentation</span>
+            <Select
+              size="md"
+              title="The presentation to follow while this session runs"
+              value={draft.presentationId}
+              onChange={(e) => patch({ presentationId: e.target.value })}
+            >
+              <option value="">None</option>
+              {presentations.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </Select>
+            <span className={css.formHint}>
+              {presentations.length === 0
+                ? 'No presentations in the library yet — import a PowerPoint from Add content on the Service screen.'
+                : 'Moves on when the speaker says “next slide” or goes back, and when they preach what the next slide says.'}
             </span>
           </label>
 

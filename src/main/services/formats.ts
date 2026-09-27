@@ -445,6 +445,9 @@ const coerceSession = (v: unknown): Session | null => {
   if (typeof v.playlistId === 'string' || v.playlistId === null) {
     s.playlistId = nullableStr(v.playlistId)
   }
+  if (typeof v.presentationId === 'string' || v.presentationId === null) {
+    s.presentationId = nullableStr(v.presentationId)
+  }
   if (Array.isArray(v.autoLive)) {
     s.autoLive = v.autoLive.filter((k): k is AutoLiveKind =>
       AUTO_LIVE_KINDS.some((known) => known.kind === k)

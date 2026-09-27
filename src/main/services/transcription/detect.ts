@@ -778,7 +778,7 @@ const stem = (word: string): string => {
  * e, which is what makes "comes" and "cometh" one word. Only after the
  * stopword test, or "there" and "have" would stop being stopwords.
  */
-const comparable = (raw: string): string => {
+export const comparable = (raw: string): string => {
   let word = stem(raw)
   if (word.length <= 2 || STOPWORDS.has(word)) return ''
   /*

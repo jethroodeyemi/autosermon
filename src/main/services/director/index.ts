@@ -46,6 +46,7 @@ import {
   type SongPosition
 } from './songs'
 import { prayerPoints } from './prayer'
+import { DeckFollower } from './deck'
 import { ASK_EVERY_MS, nameSong } from './name-song'
 
 /**
@@ -112,6 +113,8 @@ let songIndexes = new Map<Id, SongIndex>()
 /** The list the follower searched last, so a change of list clears its place. */
 let lastSearched: SongIndex | null = null
 let tracker = new SegmentTracker([])
+/** The presentation the current item is preached from, followed; see deck.ts. */
+let deck: DeckFollower | null = null
 
 let position: SongPosition | null = null
 /**
@@ -428,6 +431,14 @@ const state = (): DirectorState => {
      */
     autoLiveKinds: session?.autoLive ?? null,
     heldByOperator: tracker.heldByOperator,
+    presentation: deck
+      ? {
+          itemId: deck.itemId,
+          name: items.get(deck.itemId)?.name ?? '',
+          slide: deck.slide,
+          slides: items.get(deck.itemId)?.slides.length ?? 0
+        }
+      : null,
     sessionNames: sessions.map((s) => s.name),
     /*
      * Not the voice gate's verdict, and not the printed sheet either; see
@@ -558,6 +569,12 @@ const reload = async (): Promise<void> => {
     const list = snapshot.playlists.find((p) => p.id === id)
     if (list) songIndexes.set(id, new SongIndex(songsOf(list)))
   }
+
+  // The item's presentation may have been edited, or a different one named.
+  const fresh = enabled ? deckFor(tracker.state.index) : null
+  const place = fresh && deck?.itemId === fresh.itemId ? deck.slide : null
+  deck = fresh
+  if (deck && place !== null) deck.sync(place, now())
   publish()
 }
 
@@ -622,6 +639,55 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
     wall: Date.now()
   })
   publish()
+}
+
+/* ----------------------------------------------------------- presentations */
+
+/** A follower for the presentation item `index` names, or null. */
+const deckFor = (index: number): DeckFollower | null => {
+  const id = sessions[index]?.presentationId
+  const item = id ? items.get(id) : undefined
+  return item && item.slides.length ? new DeckFollower(item) : null
+}
+
+/**
+ * Puts a slide of the followed presentation on the screens.
+ *
+ * Ranked as a slide, like a song's: a verse the preacher reads outranks it and
+ * keeps the screens while it is held, and a refusal changes nothing here.
+ */
+const showDeckSlide = (to: number, why: string): void => {
+  if (!deck) return
+  const item = items.get(deck.itemId)
+  const slide = item?.slides[to]
+  if (!item || !slide) return
+  const shown = ctx().services.program?.show(
+    { type: 'slide', itemId: item.id, slideIndex: to, slide },
+    { holdMs: holdMs(), rank: 'slide' }
+  )
+  if (shown === false) return
+  deck.moved(to, now())
+  shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
+  trace('deck', { name: item.name, to, why })
+  follow({ k: 'deck', at: now(), name: item.name, slide: to, why, lagMs: shownLagMs, wall: Date.now() })
+  publish()
+}
+
+/**
+ * Follows the presentation through one line: what the speaker asked for at
+ * once, and — from settled words only, and never over singing — what they
+ * have gone on to preach.
+ */
+const followDeck = (line: TranscriptLine, at: number, settledWords: string | null): void => {
+  if (!deck) return
+  // Wherever the operator, or anything else, has put it since.
+  const content = ctx().services.program?.state().content
+  if (content?.type === 'slide' && content.itemId === deck.itemId) deck.sync(content.slideIndex, at)
+  for (const move of deck.requests(line.id, line.text)) showDeckSlide(move.to, move.why)
+  const singing = soundSeen && at - singingAt < SINGING_MEMORY_MS
+  if (settledWords === null || singing) return
+  const move = deck.hear(settledWords, at)
+  if (move) showDeckSlide(move.to, move.why)
 }
 
 /**
@@ -705,6 +771,15 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
   const singing = kind === 'praise' || kind === 'thanksgiving'
   const songUp = ctx().services.program?.state().content?.type === 'slide'
   if (!singing || !songUp) ctx().services.program?.clearSlide()
+
+  /*
+   * The item's presentation, followed from here. Its first slide goes up only
+   * when the operator moved the service here: the clock, or a cue heard early,
+   * can reach the sermon while the choir is still singing, and the title slide
+   * over the last chorus is worse than waiting for the preacher to begin.
+   */
+  deck = deckFor(index)
+  if (deck && reason === 'operator') showDeckSlide(0, 'operator')
   publish()
 }
 
@@ -944,6 +1019,7 @@ const onLine = (line: TranscriptLine): void => {
     })
   }
   if (!line.final) {
+    followDeck(line, now(), null)
     followProvisional(line, now())
     return
   }
@@ -964,6 +1040,7 @@ const onLine = (line: TranscriptLine): void => {
   const previous = votedText.get(line.id) ?? ''
   const fresh = line.text.startsWith(previous) ? line.text.slice(previous.length) : line.text
   votedText.set(line.id, line.text)
+  followDeck(line, at, fresh)
   if (votedText.size > 200) {
     for (const key of [...votedText.keys()].slice(0, 100)) votedText.delete(key)
   }
@@ -1530,6 +1607,7 @@ const stop = (): void => {
   ticker = null
   enabled = false
   forgetPlace()
+  deck = null
   publish()
 }
 

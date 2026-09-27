@@ -210,6 +210,19 @@ export const AutoService: React.FC = () => {
             { label: 'Follow the order of service again', onSelect: () => void resume() }
           ]
         : []),
+      ...(at.presentation
+        ? [
+            { sep: true },
+            {
+              label:
+                at.presentation.slide === null
+                  ? `Following ${at.presentation.name} — waiting for the first slide`
+                  : `Following ${at.presentation.name} — slide ${at.presentation.slide + 1} of ${at.presentation.slides}`,
+              disabled: true,
+              onSelect: () => undefined
+            }
+          ]
+        : []),
       ...(elsewhere
         ? [
             { sep: true },
