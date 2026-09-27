@@ -56,6 +56,7 @@ import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import s from './editor/editor.module.css'
+import { NOTES_MAX_HEIGHT, NOTES_MIN_HEIGHT, SlideNotes } from './editor/SlideNotes'
 
 /* ------------------------------------------------------------ constants */
 
@@ -111,12 +112,14 @@ interface Prefs {
   safeArea: boolean
   snap: boolean
   rulers: boolean
+  /** Height of the notes under the canvas, in pixels. */
+  notesHeight: number
 }
 
 const PREFS_KEY = 'autosermon.editor.prefs'
 
 const readPrefs = (): Prefs => {
-  const fallback: Prefs = { surface: 'hd', safeArea: true, snap: true, rulers: false }
+  const fallback: Prefs = { surface: 'hd', safeArea: true, snap: true, rulers: false, notesHeight: 120 }
   try {
     const raw = window.localStorage.getItem(PREFS_KEY)
     if (!raw) return fallback
@@ -125,7 +128,11 @@ const readPrefs = (): Prefs => {
       surface: SURFACES.some((x) => x.id === parsed.surface) ? (parsed.surface as SurfaceId) : fallback.surface,
       safeArea: parsed.safeArea ?? fallback.safeArea,
       snap: parsed.snap ?? fallback.snap,
-      rulers: parsed.rulers ?? fallback.rulers
+      rulers: parsed.rulers ?? fallback.rulers,
+      notesHeight:
+        typeof parsed.notesHeight === 'number' && Number.isFinite(parsed.notesHeight)
+          ? Math.min(NOTES_MAX_HEIGHT, Math.max(NOTES_MIN_HEIGHT, parsed.notesHeight))
+          : fallback.notesHeight
     }
   } catch {
     return fallback
@@ -1515,6 +1522,21 @@ const EditorShell: React.FC = () => {
               onZoomPercent={setZoomPercent}
               onAddSlide={addSlide}
             />
+
+            {!themeMode && (
+              <SlideNotes
+                value={slide ? (slide.notes ?? '') : null}
+                height={prefs.notesHeight}
+                onHeight={(notesHeight) => setPrefs({ notesHeight })}
+                onChange={(text) =>
+                  updateSlideAt(
+                    slideIndex,
+                    (sl) => ({ ...sl, notes: text === '' ? undefined : text }),
+                    `notes:${slide?.id ?? ''}`
+                  )
+                }
+              />
+            )}
 
             <div className={s.footer}>
               <span>Zoom</span>

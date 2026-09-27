@@ -953,3 +953,62 @@
   text-align: center;
   align-items: center;
 }
+
+/* ------------------------------------------------------ slide notes */
+
+.notesPane {
+  position: relative;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+.notesGrip {
+  position: absolute;
+  top: -3px;
+  left: 0;
+  right: 0;
+  height: 6px;
+  cursor: row-resize;
+  z-index: 1;
+}
+.notesGrip:hover {
+  background: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+.notesHead {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 16px 4px;
+}
+.notesLabel {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-muted);
+}
+.notesHint {
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+.notesText {
+  flex: 1;
+  min-height: 0;
+  margin: 0 16px 10px;
+  padding: 8px 10px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--sunken);
+  color: var(--fg);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.notesText:focus {
+  outline: none;
+  border-color: var(--border-strong);
+}
