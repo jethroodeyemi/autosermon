@@ -80,9 +80,17 @@ test.describe('scripture always fits the output', () => {
         const inner = box.firstElementChild as HTMLElement | null
         const clip = box.getBoundingClientRect()
         if (!inner || clip.height < 2) return []
+        // Words: the space a pre-wrap line breaks at hangs past it and paints nothing.
         const range = document.createRange()
-        range.selectNodeContents(inner)
-        const rects = Array.from(range.getClientRects()).filter((r) => r.width || r.height)
+        const rects: DOMRect[] = []
+        const walk = document.createTreeWalker(inner, NodeFilter.SHOW_TEXT)
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          for (const word of (n.nodeValue ?? '').matchAll(/\S+/g)) {
+            range.setStart(n, word.index ?? 0)
+            range.setEnd(n, (word.index ?? 0) + word[0].length)
+            rects.push(...Array.from(range.getClientRects()).filter((r) => r.width || r.height))
+          }
+        }
         if (!rects.length) return []
         const over = Math.max(
           clip.top - Math.min(...rects.map((r) => r.top)),

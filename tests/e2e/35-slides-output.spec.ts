@@ -183,14 +183,18 @@ async function clipOverflow(page: Page): Promise<ClipReport[]> {
       const walk = document.createTreeWalker(clip, NodeFilter.SHOW_TEXT)
       for (let n = walk.nextNode(); n; n = walk.nextNode()) {
         if (!n.nodeValue || !n.nodeValue.trim()) continue
-        range.selectNodeContents(n)
-        for (const r of Array.from(range.getClientRects())) {
-          if (!r.width && !r.height) continue
-          seen += 1
-          top = Math.max(top, box.top - r.top)
-          left = Math.max(left, box.left - r.left)
-          right = Math.max(right, r.right - box.right)
-          bottom = Math.max(bottom, r.bottom - box.bottom)
+        // Words: the space a pre-wrap line breaks at hangs past it and paints nothing.
+        for (const word of n.nodeValue.matchAll(/\S+/g)) {
+          range.setStart(n, word.index ?? 0)
+          range.setEnd(n, (word.index ?? 0) + word[0].length)
+          for (const r of Array.from(range.getClientRects())) {
+            if (!r.width && !r.height) continue
+            seen += 1
+            top = Math.max(top, box.top - r.top)
+            left = Math.max(left, box.left - r.left)
+            right = Math.max(right, r.right - box.right)
+            bottom = Math.max(bottom, r.bottom - box.bottom)
+          }
         }
       }
       if (!seen) continue
@@ -540,9 +544,15 @@ test.describe('the autofit modes the editor offers', () => {
       const hit = divs.find(
         (el) => el.children.length === 0 && (el.textContent ?? '').startsWith('Fixed line 1')
       )
+      /*
+       * The canvas as painted, not the window: the output fits a 16:9 canvas
+       * inside whatever window it has, so on a screen of any other shape the
+       * canvas is narrower than the window and this read 76 for 80.
+       */
+      const canvas = document.querySelector('[data-program-content]')?.getBoundingClientRect().width ?? 0
       return {
         size: hit ? parseFloat(getComputedStyle(hit).fontSize) : 0,
-        scale: window.innerWidth / 1920
+        scale: canvas / 1920
       }
     })
     expect(scale, 'the audience window has no width to scale by').toBeGreaterThan(0)

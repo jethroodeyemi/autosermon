@@ -51,14 +51,32 @@ const inkBounds = (el: HTMLElement): { top: number; bottom: number; left: number
   let bottom = -Infinity
   let left = Infinity
   let right = -Infinity
+  /*
+   * Words, not the spaces between them.
+   *
+   * Text is laid out `pre-wrap`, and there the space a line breaks at hangs
+   * past the end of the line. It paints nothing, but a range over the whole
+   * text measures it — a quarter of an em beyond the box on every line that
+   * runs to the edge. Justified lines always do, so justified text failed the
+   * fit at every size and was searched down to the one-pixel floor; any other
+   * line that happened to fill its box lost a little size to it too.
+   */
   const range = document.createRange()
-  range.selectNodeContents(el)
-  for (const r of range.getClientRects()) {
-    if (!r.width && !r.height) continue
-    top = Math.min(top, r.top)
-    bottom = Math.max(bottom, r.bottom)
-    left = Math.min(left, r.left)
-    right = Math.max(right, r.right)
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const text = node.nodeValue ?? ''
+    for (const word of text.matchAll(/\S+/g)) {
+      const at = word.index ?? 0
+      range.setStart(node, at)
+      range.setEnd(node, at + word[0].length)
+      for (const r of range.getClientRects()) {
+        if (!r.width && !r.height) continue
+        top = Math.min(top, r.top)
+        bottom = Math.max(bottom, r.bottom)
+        left = Math.min(left, r.left)
+        right = Math.max(right, r.right)
+      }
+    }
   }
   if (top === Infinity) {
     const box = el.getBoundingClientRect()

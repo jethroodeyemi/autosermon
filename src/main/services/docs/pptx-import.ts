@@ -147,12 +147,7 @@ const textLayer = (shape: Extract<PptxShape, { kind: 'text' }>, deck: PptxDeck, 
       italic: first?.italic ?? false,
       underline: first?.underline ?? false,
       color: first?.color ?? '#000000',
-      /*
-       * Justified text is set flush left. A justified line runs to the very
-       * edge of its box, and the fit reads the last glyph's sub-pixel overhang
-       * as overflow at every size — so it shrank a justified paragraph to specks.
-       */
-      align: aligned === 'justify' ? 'left' : (aligned ?? (shape.placeholder === 'ctrTitle' ? 'center' : 'left')),
+      align: aligned ?? (shape.placeholder === 'ctrTitle' ? 'center' : 'left'),
       verticalAlign: shape.anchor,
       list: bullets ? 'bullet' : 'none',
       autofit: 'shrink',
