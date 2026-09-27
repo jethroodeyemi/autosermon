@@ -12,10 +12,11 @@ import vm from 'node:vm'
 import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
 import type { Schedule, ServiceItem, Session, Slide, TextTemplate } from '@shared/types'
-import { coerceItem, coerceSchedule, coerceSlide, isRecord } from './formats'
+import { coerceItem, coerceSchedule, coerceSlide, isRecord, PRESENTATION_EXTENSIONS } from './formats'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { looksLikeServicePlan, planToSessions, readServicePlans } from './docs/service-plan'
+import { importPresentation } from './docs/pptx-import'
 import { DEFAULT_LINES_PER_SLIDE, looksLikeSongSheet, songbookFromText } from './docs/songbook'
 
 export interface TextChunk {
@@ -1048,6 +1049,20 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
 export const importForeignFile = async (file: string): Promise<ForeignImport> => {
   const name = basename(file)
   const ext = extname(file).replace(/^\./, '').toLowerCase()
+  /*
+   * A presentation is pictures as much as words, and one with a video in it
+   * is well past the size a text import stops at — so it is read on its own.
+   */
+  if (PRESENTATION_EXTENSIONS.includes(ext)) {
+    try {
+      const deck = await importPresentation(file)
+      return { items: deck.item ? [deck.item] : [], schedules: [], warnings: deck.warnings }
+    } catch (err) {
+      const failed = empty()
+      failed.warnings.push(`${name}: import failed (${(err as Error).message}).`)
+      return failed
+    }
+  }
   let buf: Buffer
   try {
     buf = await readFile(file)

@@ -53,6 +53,7 @@ import {
   DOC_LABELS,
   DocumentError,
   FOREIGN_EXTENSIONS,
+  PRESENTATION_EXTENSIONS,
   type AssetBundleSource,
   type BackupPayload,
   type DocumentAsset,
@@ -1181,6 +1182,7 @@ const DOC_FILTERS = [
   { name: 'ProPresenter', extensions: ['pro', 'pro6', 'pro5'] },
   { name: 'Data', extensions: ['xml', 'json', 'csv'] },
   { name: 'Run sheets and song sheets', extensions: ['pdf', 'docx'] },
+  { name: 'PowerPoint', extensions: PRESENTATION_EXTENSIONS },
   { name: 'All files', extensions: ['*'] }
 ]
 
@@ -2025,6 +2027,8 @@ const mod: ServiceModule = {
             await absorbDocument(document, created)
             lastKind = document.manifest.kind
           } else if (FOREIGN_EXTENSIONS.includes(extOf(file))) {
+            // PowerPoint takes some seconds to open a deck and draw it; say it has started.
+            if (PRESENTATION_EXTENSIONS.includes(extOf(file))) ctx.toast('info', `Importing ${basename(file)}…`)
             const foreign = await importForeignFile(file)
             for (const item of foreign.items) {
               upsert(library.items, item)

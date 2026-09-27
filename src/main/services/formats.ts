@@ -83,7 +83,12 @@ const KIND_BY_EXT = Object.entries(DOC_EXTENSIONS).reduce<Record<string, AutoSer
 export const ALL_DOC_EXTENSIONS: string[] = Object.values(DOC_EXTENSIONS)
 
 /** Foreign formats `doc:import` understands, handled by `importers.ts`. */
-export const FOREIGN_EXTENSIONS = ['txt', 'md', 'pro', 'pro6', 'pro5', 'xml', 'json', 'csv', 'pdf', 'docx']
+/** PowerPoint: the current format and its slide-show form, and the old binary ones. */
+export const PRESENTATION_EXTENSIONS = ['pptx', 'ppsx', 'ppt', 'pps']
+
+export const FOREIGN_EXTENSIONS = [
+  'txt', 'md', 'pro', 'pro6', 'pro5', 'xml', 'json', 'csv', 'pdf', 'docx', ...PRESENTATION_EXTENSIONS
+]
 
 export const extOf = (file: string): string => extname(file).replace(/^\./, '').toLowerCase()
 

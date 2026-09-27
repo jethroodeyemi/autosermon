@@ -503,9 +503,16 @@ export const ServiceScreen: React.FC = () => {
    * to whatever the import produced.
    */
   const importDocuments = useCallback(
-    async (destination?: Destination): Promise<void> => {
+    async (destination?: Destination, only?: { name: string; extensions: string[] }): Promise<void> => {
       try {
-        const res = await window.autosermon['doc:import']()
+        // A kind of file asked for by name gets a picker showing only that kind.
+        let paths: string[] | undefined
+        if (only) {
+          const picked = await window.autosermon['doc:openDialog']([only], true)
+          if (picked.canceled || picked.paths.length === 0) return
+          paths = picked.paths
+        }
+        const res = await window.autosermon['doc:import'](paths)
         if (!res.ok) {
           if (res.error) push('error', res.error)
           return
@@ -559,12 +566,12 @@ export const ServiceScreen: React.FC = () => {
 
   /** Asks where imported files go, then runs the import. */
   const askThenImport = useCallback(
-    (kind: ItemKind) =>
+    (kind: ItemKind, only?: { name: string; extensions: string[] }) =>
       setPlacing({
         title: 'Import into',
         what: 'Imported',
         kind,
-        run: (destination) => importDocuments(destination)
+        run: (destination) => importDocuments(destination, only)
       }),
     [importDocuments]
   )
@@ -630,6 +637,11 @@ export const ServiceScreen: React.FC = () => {
       {
         label: 'Import a service…',
         onSelect: () => void importService()
+      },
+      {
+        label: 'PowerPoint…',
+        onSelect: () =>
+          askThenImport('presentation', { name: 'PowerPoint', extensions: ['pptx', 'ppsx', 'ppt', 'pps'] })
       },
       { label: 'Import from text', onSelect: () => setOverlay({ quickImportOpen: true }) },
       {
