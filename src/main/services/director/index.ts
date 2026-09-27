@@ -427,6 +427,7 @@ const state = (): DirectorState => {
      * is there, not what is in it.
      */
     autoLiveKinds: session?.autoLive ?? null,
+    heldByOperator: tracker.heldByOperator,
     sessionNames: sessions.map((s) => s.name),
     /*
      * Not the voice gate's verdict, and not the printed sheet either; see
@@ -646,6 +647,18 @@ const goneFrom = (start: string | undefined): number => {
   // Across midnight too: a watchnight item printed 23:50 is ten minutes gone at 00:00.
   const gone = minutesSince(clock, start) * 60 + clock.getSeconds()
   return gone > 0 ? gone : 0
+}
+
+/**
+ * The operator moving the service, from the header menu or the Timer's Start.
+ *
+ * The strongest evidence there is, and a trace that says 'cue' for it cannot be
+ * read. It also holds: see SegmentTracker.held.
+ */
+const goToSegment = (index: number): void => {
+  const move = tracker.moveTo(index, now(), 'operator')
+  if (move) enterSegment(move.to, 0, 'operator')
+  publish()
 }
 
 const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['reason']): void => {
@@ -1046,6 +1059,7 @@ const onLine = (line: TranscriptLine): void => {
   const saidSomethingElse =
     petitions.length > 0 || cues.some((c) => c.kind !== 'praise' && c.kind !== 'thanksgiving')
   if (!soundSeen && !saidSomethingElse && match && shouldFollow(match, match.itemId === position?.itemId, false)) {
+    tracker.observeLyrics(at)
     const kind = tracker.singingKind()
     if (kind) tracker.observe(kind, 0.6, at)
     /*
@@ -1548,16 +1562,27 @@ const mod: ServiceModule = {
 
     /** Lets the operator take over: jump to a segment by hand. */
     context.handle('director:goToSegment', async (index: number) => {
-      // The operator correcting the app is its own reason: it is the strongest
-      // evidence there is, and a trace that says 'cue' for it cannot be read.
-      const move = tracker.moveTo(index, now(), 'operator')
-      if (move) enterSegment(move.to, 0, 'operator')
+      goToSegment(index)
+      return state()
+    })
+
+    context.handle('director:resume', async () => {
+      tracker.resume()
+      const move = tracker.advance(now(), serviceClock())
+      if (move) enterSegment(move.to, goneFrom(sessions[move.to]?.start), move.reason)
+      publish()
       return state()
     })
 
     context.services.director = {
       state,
       enabled: () => enabled,
+      goToSession: (sessionId: Id) => {
+        const index = sessions.findIndex((s) => s.id === sessionId)
+        if (!enabled || index < 0) return false
+        goToSegment(index)
+        return true
+      },
       onLine,
       onDetection,
       onSound

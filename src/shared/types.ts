@@ -914,6 +914,11 @@ export interface DirectorState {
    */
   autoLiveKinds: AutoLiveKind[] | null
   /**
+   * The operator moved the service by hand and it is staying there: neither the
+   * clock nor what is heard moves it until they move it again or hand it back.
+   */
+  heldByOperator: boolean
+  /**
    * The running order as the director resolved it, in order.
    *
    * The renderer has its own copy of a schedule and the two can be different

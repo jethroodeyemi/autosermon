@@ -542,6 +542,13 @@ const mod: ServiceModule = {
     })
 
     context.handle('timer:startSession', async (sessionId) => {
+      /*
+       * While a service is running, Start on a row is the operator moving the
+       * service, the same as choosing the item in the header — and the
+       * director starts this timer when it enters the item. Only restarting the
+       * countdown left the two disagreeing about where the service was.
+       */
+      if (context.services.director?.goToSession(sessionId)) return
       startSession(sessionId)
     })
 

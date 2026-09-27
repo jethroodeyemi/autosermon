@@ -209,6 +209,8 @@ export interface Services {
   director?: {
     state: () => import('../shared/types').DirectorState
     enabled: () => boolean
+    /** Moves a running service to this item as the operator would; false when none is running. */
+    goToSession: (sessionId: string) => boolean
     onLine: (line: import('../shared/types').TranscriptLine) => void
     onDetection: (detection: import('../shared/types').Detection) => void
     /** Whether the last window of audio was sung or spoken, from the voice gate. */

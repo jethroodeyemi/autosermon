@@ -581,6 +581,8 @@ export interface ApiSchema {
   ) => Promise<import('./types').DirectorState>
   /** The operator overriding where in the service the app thinks it is. */
   'director:goToSegment': (index: number) => Promise<import('./types').DirectorState>
+  /** Hands a service the operator moved by hand back to the clock and the room. */
+  'director:resume': () => Promise<import('./types').DirectorState>
 
   /* ----- timer ----- */
   /**
@@ -730,7 +732,7 @@ export const API_KEYS: ApiKey[] = [
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
-  'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment',
+  'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment', 'director:resume',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',

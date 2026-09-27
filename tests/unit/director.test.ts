@@ -276,11 +276,55 @@ describe('SegmentTracker', () => {
     tracker.moveTo(5, now, 'clock') // The WORD, printed 08:50 to 09:20
 
     for (let i = 0; i < 6; i += 1) tracker.observeSinging((now += 20_000))
-    // 09:05 — a quarter of an hour before the sheet hands over.
-    const move = tracker.advance(now, at('09:05'))
+    // 09:16 — four minutes before the sheet hands over, as the measured choir was.
+    const move = tracker.advance(now, at('09:16'))
 
     expect(move?.to, 'a choir singing through the sermon was ignored').toBe(6)
     expect(tracker.state.kind).toBe('thanksgiving')
+  })
+
+  it('does not take music a quarter of an hour early for the next item', () => {
+    /*
+     * 27 Sep: a video's soundtrack six minutes before the choir, a keyboard
+     * under the blessing seven minutes before Thanksgiving. Singing may bring
+     * the next item forward by five minutes, not more.
+     */
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(5, now, 'clock') // The WORD, printed 08:50 to 09:20
+    for (let i = 0; i < 6; i += 1) tracker.observeSinging((now += 20_000))
+    expect(tracker.advance(now, at('09:05'))).toBeNull()
+    expect(tracker.state.index).toBe(5)
+  })
+
+  it('does follow a choir a quarter of an hour early when the words are the songs', () => {
+    // A soundtrack cannot sing the lines of a song on the list; a choir can.
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(5, now, 'clock')
+    for (let i = 0; i < 6; i += 1) {
+      now += 20_000
+      tracker.observeSinging(now)
+      tracker.observeLyrics(now)
+    }
+    expect(tracker.advance(now, at('09:05'))?.to).toBe(6)
+  })
+
+  it('stays where the operator put it, whatever the clock and the room say', () => {
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(5, now, 'operator') // The WORD, held by the desk
+    // Past the sermon's printed end, with the choir singing: neither moves it.
+    for (let i = 0; i < 6; i += 1) tracker.observeSinging((now += 20_000))
+    expect(tracker.advance(now, at('09:30'))).toBeNull()
+    expect(tracker.heldByOperator).toBe(true)
+    expect(tracker.state.index).toBe(5)
+
+    // Handed back, it moves on to where the sheet and the room say.
+    tracker.resume()
+    const move = tracker.advance(now, at('09:30'))
+    expect(move, 'a resumed service did not move on').not.toBeNull()
+    expect(tracker.state.index).toBeGreaterThan(5)
   })
 
   it('stays in the family specials while a choir ministers in them', () => {

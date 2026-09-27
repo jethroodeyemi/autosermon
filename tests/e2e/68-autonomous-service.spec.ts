@@ -589,6 +589,55 @@ test.describe('joining a service already under way', () => {
 })
 
 /*
+ * The desk's choice stays chosen.
+ *
+ * 27 Sep: the operator moved the service back to the workers' prayer, to the
+ * AMCA update, and to Father's Blessing while a sermon overran, and each time
+ * it was gone again in seconds — the clock took it on once an item's time had
+ * passed, and music read as singing took it into the next song item. And Start
+ * on a Timer row restarted the countdown without moving the service at all.
+ */
+test.describe("what the operator chooses stays chosen", () => {
+  test('an item chosen by hand holds against the clock, until it is handed back', async () => {
+    await invoke(h.page, 'director:stop')
+    // Seventy minutes in: the clock says The WORD.
+    const moved = await loadSchedule(shifted(firstService, 70))
+    await invoke(h.page, 'director:use', null, null)
+    await invoke(h.page, 'director:start')
+    const word = moved.sessions.findIndex((s) => s.name === 'The WORD')
+    expect((await director()).segmentIndex).toBe(word)
+
+    let state = await invoke<DirectorState>(h.page, 'director:goToSegment', word - 1)
+    expect(state.heldByOperator).toBe(true)
+    // Two of the director's clock ticks: the clock still says The WORD.
+    await h.page.waitForTimeout(11_000)
+    state = await director()
+    expect(state.segmentIndex, 'the clock took the service off the item the operator chose').toBe(word - 1)
+
+    // The header says so, and hands it back.
+    await h.page.locator('[data-tour="auto"]').click()
+    await expect(h.page.getByText(`Held on ${moved.sessions[word - 1].name} by you`)).toBeVisible()
+    await h.page.getByText('Follow the order of service again').click()
+    await expect.poll(async () => (await director()).segmentIndex, { timeout: 8000 }).toBe(word)
+    expect((await director()).heldByOperator).toBe(false)
+  })
+
+  test('Start on a Timer row moves the running service there, and holds it', async () => {
+    const schedule = (await invoke<{ items: ServiceItem[]; schedules: Schedule[] }>(h.page, 'library:snapshot')).schedules.find(
+      (s) => s.id === (firstService as Schedule).id
+    )!
+    const word = schedule.sessions.findIndex((s) => s.name === 'The WORD')
+    const target = schedule.sessions[word + 1]
+    await invoke(h.page, 'timer:startSession', target.id)
+
+    await expect.poll(async () => (await director()).segmentIndex, { timeout: 8000 }).toBe(word + 1)
+    expect((await director()).heldByOperator).toBe(true)
+    const timer = await invoke<{ currentSessionId: string | null }>(h.page, 'timer:state')
+    expect(timer.currentSessionId, 'the timer and the service disagree').toBe(target.id)
+  })
+})
+
+/*
  * Taking things down again.
  *
  * A verse the app put up by itself stayed on every screen until something

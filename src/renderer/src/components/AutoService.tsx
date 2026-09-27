@@ -151,6 +151,14 @@ export const AutoService: React.FC = () => {
     }
   }, [push])
 
+  const resume = useCallback(async (): Promise<void> => {
+    try {
+      setState(await window.autosermon['director:resume']())
+    } catch {
+      /* the next state push corrects this */
+    }
+  }, [])
+
   const goTo = useCallback(async (index: number): Promise<void> => {
     try {
       setState(await window.autosermon['director:goToSegment'](index))
@@ -190,6 +198,18 @@ export const AutoService: React.FC = () => {
     const elsewhere = loadedSchedule && at.scheduleId && loadedSchedule.id !== at.scheduleId
     return [
       { label: 'Stop running the service', onSelect: () => void stop() },
+      /*
+       * A service moved by hand stays there, so the menu says so and offers the
+       * way back — otherwise an operator who moved it once at 10:40 would find
+       * it still on that item at noon and not know why.
+       */
+      ...(at.heldByOperator
+        ? [
+            { sep: true },
+            { label: `Held on ${at.segmentName ?? 'this item'} by you`, disabled: true, onSelect: () => undefined },
+            { label: 'Follow the order of service again', onSelect: () => void resume() }
+          ]
+        : []),
       ...(elsewhere
         ? [
             { sep: true },

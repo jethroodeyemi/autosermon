@@ -104,6 +104,9 @@ const SINGING_GAP_MS = 40_000
  */
 const SINGING_HOLDS_MS = 1_200_000
 
+/** How far ahead of its printed start an item may be entered on what is heard. See startsSoon. */
+const EARLY_ENTRY_MINUTES = 5
+
 /**
  * How long a singing item may go unsung before the service has moved on.
  *
@@ -448,6 +451,23 @@ export class SegmentTracker {
 
   private singingSince = 0
   private lastSinging = 0
+  /**
+   * When the words last matched a song.
+   *
+   * The one kind of singing evidence a soundtrack or a keyboard cannot fake: the
+   * waveform says "voiced" for both, but only a choir sings the lines of a song
+   * on the list. Lyrics lift the five-minute limit on entering early.
+   */
+  private lastLyrics = 0
+
+  /** A heard line matched a song on the list. */
+  observeLyrics(now: number): void {
+    this.lastLyrics = now
+  }
+
+  private lyricsNow(now: number): boolean {
+    return this.lastLyrics > 0 && now - this.lastLyrics < SINGING_GAP_MS
+  }
 
   /**
    * Records that the room sounded like a part of the service.
@@ -487,7 +507,30 @@ export class SegmentTracker {
   }
 
   /** Moves to a segment by index, as the operator or a cue demands. */
+  /**
+   * The operator put the service here, and it stays until they move it again.
+   *
+   * On 27 Sep the desk moved the service back to the workers' prayer, to the
+   * AMCA update and to Father's Blessing, and each time it was gone again in
+   * seconds: a video's soundtrack and a keyboard under a prayer read as
+   * singing, and once an item's printed time had passed the clock took it
+   * straight back. The person at the desk can see the room; the clock and the
+   * waveform cannot. Nothing automatic moves a held service — "Follow the
+   * order of service" in the same menu hands it back.
+   */
+  private held = false
+
+  get heldByOperator(): boolean {
+    return this.held
+  }
+
+  /** Hands a held service back to the clock and the room. */
+  resume(): void {
+    this.held = false
+  }
+
   moveTo(index: number, now: number, reason: SegmentMove['reason']): SegmentMove | null {
+    if (reason === 'operator') this.held = index >= 0
     if (index === this.index || index < -1 || index >= this.sessions.length) return null
     const move: SegmentMove = { from: this.index, to: index, reason }
     this.index = index
@@ -515,6 +558,9 @@ export class SegmentTracker {
     // Nothing has started yet: the first thing that sounds like the service
     // beginning starts it.
     if (this.index === -1) return this.placeAtStart(now, wallClock)
+
+    // Where the operator put it.
+    if (this.held) return null
 
     /*
      * When the sheet has times, the times decide. Nothing else does.
@@ -559,7 +605,13 @@ export class SegmentTracker {
     const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
     const nextSings = segmentSings(this.kindAt(this.index + 1))
 
-    if (singingNow && !hereSings && nextSings && now - this.singingSince >= SINGING_ENTERS_MS) {
+    if (
+      singingNow &&
+      !hereSings &&
+      nextSings &&
+      now - this.singingSince >= SINGING_ENTERS_MS &&
+      (this.startsSoon(this.index + 1, wallClock) || this.lyricsNow(now))
+    ) {
       return this.moveTo(this.index + 1, now, 'cue')
     }
 
@@ -712,7 +764,9 @@ export class SegmentTracker {
     }
 
     // What has been said outranks the rest: it is about this minute.
-    const said = nearest((index) => this.support(this.kindAt(index), now).weight >= 0.6)
+    const said = nearest(
+      (index) => this.support(this.kindAt(index), now).weight >= 0.6 && this.startsSoon(index, wallClock)
+    )
     if (said >= 0) return this.moveTo(said, now, 'start')
 
     // Then what is being sung, which says the kind but not which one of it.
@@ -720,13 +774,32 @@ export class SegmentTracker {
     if (singingNow) {
       const sung = nearest((index) => {
         const kind = this.kindAt(index)
-        return segmentSings(kind)
+        return segmentSings(kind) && (this.startsSoon(index, wallClock) || this.lyricsNow(now))
       })
       if (sung >= 0) return this.moveTo(sung, now, 'start')
     }
 
     // And failing both, the sheet alone: at nine o'clock a service is preaching.
     return due >= 0 ? this.moveTo(due, now, 'start') : null
+  }
+
+  /**
+   * Whether an item may be entered ahead of its printed time.
+   *
+   * Always, on a sheet without times. On a timed one, only in the last five
+   * minutes before it: the early entry exists for a choir starting a few
+   * minutes before the sheet says, and on 27 Sep it fired six, seven and
+   * sixteen minutes early — a video's soundtrack before the choir, a keyboard
+   * under the blessing before Thanksgiving, and the prayer before Praise &
+   * Worship.
+   */
+  private startsSoon(index: number, wallClock: Date): boolean {
+    if (!this.timed(wallClock)) return true
+    const times = onSheet(this.sessions)
+    const at = times[index]
+    const first = times.find((t): t is number => t !== null)
+    if (at === null || at === undefined || first === undefined) return true
+    return at - nowOnSheet(wallClock, first) <= EARLY_ENTRY_MINUTES
   }
 
   /** Which segment the printed times say should be running now. */
@@ -755,6 +828,8 @@ export class SegmentTracker {
     this.singingSince = 0
     this.lastSinging = 0
     this.heldSince = 0
+    this.held = false
+    this.lastLyrics = 0
   }
 
   /** Exposed so the director can report how sure it is. */
