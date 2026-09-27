@@ -645,9 +645,13 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
 
 /** A follower for the presentation item `index` names, or null. */
 const deckFor = (index: number): DeckFollower | null => {
-  const id = sessions[index]?.presentationId
+  const session = sessions[index]
+  const id = session?.presentationId
   const item = id ? items.get(id) : undefined
-  return item && item.slides.length ? new DeckFollower(item) : null
+  if (!item || !item.slides.length) return null
+  // Announcements are taken in any order; a sermon, a reading or a testimony is preached through.
+  const anyOrder = session?.kind === 'welcome' || session?.kind === 'offering'
+  return new DeckFollower(item, { inOrder: !anyOrder })
 }
 
 /**
