@@ -585,7 +585,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
       {leftTab === 'playlist' && (
         <div
-          className={s.tabBody}
+          className={cx(s.tabBody, s.tabBodySplit)}
           data-tour="playlist"
           onContextMenu={(e) => {
             // Only the blank space: a row's own menu wins where there is one.
@@ -593,7 +593,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
             openAt(e, blankMenu('playlist'))
           }}
         >
-          <section>
+          <section className={cx(s.pane, s.panePlaylists)}>
             <div className={s.sectionHead}>
               <span className="label">Playlists</span>
               <button
@@ -616,7 +616,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 </Button>
               </div>
             ) : (
-              <div className={s.rowList}>
+              <div className={cx(s.rowList, s.paneScroll)}>
                 {playlists.map((p) => (
                   <button
                     key={p.id}
@@ -635,7 +635,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
             )}
           </section>
 
-          <section>
+          <section className={cx(s.pane, s.paneItems)}>
             <div className={s.sectionHead}>
               <div className={s.sectionTitles}>
                 <span className="label truncate">{playlist?.name ?? 'All items'}</span>
@@ -689,7 +689,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
               </div>
             ) : (
               <div
-                className={cx(s.rowList, libDragActive && s.dropZone)}
+                className={cx(s.rowList, s.paneScroll, libDragActive && s.dropZone)}
                 onDragOver={(e) => {
                   if (libDragActive || dragItem) e.preventDefault()
                 }}

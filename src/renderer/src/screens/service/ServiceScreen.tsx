@@ -15,7 +15,7 @@ import { LockBadge } from '@/components/Locked'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { minutes, timeRange } from '@/lib/format'
-import { liveSlideIndex } from '@/lib/live'
+import { liveSlideIndex, programSlideIndex } from '@/lib/live'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
 import {
   Button,
@@ -203,6 +203,12 @@ export const ServiceScreen: React.FC = () => {
    * not see.
    */
   const liveIndex = useMemo(() => liveSlideIndex(program, item?.id ?? null), [program, item?.id])
+  // In the program but not on the wall: the output is off, or blacked out.
+  const heldIndex = useMemo(
+    () => (liveIndex === null ? programSlideIndex(program, item?.id ?? null) : null),
+    [liveIndex, program, item?.id]
+  )
+  const heldWhy = program.blackout ? 'blacked out' : 'the output is off'
 
 
   const groupColorOf = useCallback(
@@ -984,6 +990,8 @@ export const ServiceScreen: React.FC = () => {
           thumbWidth={thumbWidth}
           selection={selection}
           liveIndex={liveIndex}
+          heldIndex={heldIndex}
+          heldWhy={heldWhy}
           filtering={slideFilter.trim().length > 0}
           timerSeconds={timer.remaining}
           timerActive={timer.running}

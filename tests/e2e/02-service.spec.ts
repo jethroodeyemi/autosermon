@@ -107,6 +107,36 @@ test('sends a slide live and clears it again', async () => {
   expect(cleared.content).toBeNull()
 })
 
+/*
+ * On 27 Sep the output switch was off and the grid marked nothing, so the
+ * operator could not find the slide being projected. Green still means the
+ * wall; the program's slide gets a mark of its own while nobody can see it.
+ */
+test('marks the program slide while the output is off', async () => {
+  const { page } = h
+  const wasLive = (await invoke<{ live: boolean }>(page, 'program:state')).live
+
+  await page.evaluate(async () => {
+    const s = (window as unknown as { __STORE__: { getState: () => Record<string, never> } }).__STORE__.getState() as unknown as {
+      activeItemId: string
+      goLiveSlide: (id: string, i: number) => Promise<void>
+    }
+    await s.goLiveSlide(s.activeItemId, 1)
+  })
+  await invoke(page, 'program:setLive', true)
+  await expect(page.locator('[data-slide-index="1"][data-slide-live]')).toHaveCount(1)
+  await expect(page.locator('[data-slide-held]')).toHaveCount(0)
+
+  await invoke(page, 'program:setLive', false)
+  await expect(page.locator('[data-slide-live]')).toHaveCount(0)
+  await expect(page.locator('[data-slide-index="1"][data-slide-held]')).toHaveCount(1)
+  await expect(page.locator('[data-slide-index="1"]')).toHaveAttribute('title', /in the program, but the output is off/)
+
+  await invoke(page, 'program:setLive', true)
+  await expect(page.locator('[data-slide-held]')).toHaveCount(0)
+  await invoke(page, 'program:setLive', wasLive)
+})
+
 test('advances through slides with the keyboard', async () => {
   const { page } = h
 

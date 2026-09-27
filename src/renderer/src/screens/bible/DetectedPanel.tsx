@@ -82,6 +82,13 @@ export const DetectedPanel: React.FC = () => {
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const transcription = useStore((st) => st.transcription)
   const program = useStore((st) => st.program)
+  /*
+   * Whether anything can write the notes. They come from an AI provider — a
+   * local Ollama counts — and with none the switch turned on and nothing ever
+   * arrived, which is what an operator running everything locally met on
+   * 27 Sep. Unknown until the providers have been read, and then not said.
+   */
+  const noNoteWriter = useStore((st) => st.aiProviders.length > 0 && !st.aiProviders.some((p) => p.configured))
 
   const actions = useVerseActions()
   const { menu, openAt, openUnder } = useMenu()
@@ -403,6 +410,16 @@ export const DetectedPanel: React.FC = () => {
           >
             AI notes
           </button>
+          {noNoteWriter && (
+            <button
+              type="button"
+              className={s.fallbackChip}
+              title="AI notes are written by an AI provider, and none is set up — a local Ollama works offline. Click to open AI provider settings."
+              onClick={() => setSettingsPage('ai')}
+            >
+              Needs an AI provider
+            </button>
+          )}
         </div>
       </div>
 

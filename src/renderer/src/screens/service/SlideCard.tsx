@@ -52,6 +52,8 @@ export interface SlideCardProps {
   width: number
   selected: boolean
   live: boolean
+  /** Why the program's slide is not on the screens, when this is it. */
+  held?: string | null
   groupColor?: string
   draggable: boolean
   dropSide: 'left' | 'right' | null
@@ -74,6 +76,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
   width,
   selected,
   live,
+  held = null,
   groupColor,
   draggable,
   dropSide,
@@ -91,7 +94,9 @@ export const SlideCard: React.FC<SlideCardProps> = ({
 }) => {
   const timerLabel = useStore((st) => st.schedule?.sessions.find((x) => x.id === slide.timerSessionId)?.name)
   const num = String(index + 1).padStart(2, '0')
-  const tip = `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · click to go live · right-click for options`
+  const tip = held
+    ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · in the program, but ${held}`
+    : `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · click to go live · right-click for options`
 
   return (
     <div
@@ -100,6 +105,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       title={tip}
       data-slide-index={index}
       data-slide-live={live || undefined}
+      data-slide-held={held ? true : undefined}
       tabIndex={0}
       aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}`}
       aria-current={live ? true : undefined}
@@ -128,7 +134,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       }}
       onContextMenu={(e) => onContext(index, e)}
     >
-      <div className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive)}>
+      <div className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}>
         <SlideView
           slide={slide}
           width={width - 2}

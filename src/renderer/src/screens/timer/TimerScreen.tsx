@@ -998,6 +998,7 @@ export const TimerScreen: React.FC = () => {
         >
           <div className={css.controls}>
             <Segmented<TimerMode>
+              fill
               value={timer.mode}
               onChange={setMode}
               options={[

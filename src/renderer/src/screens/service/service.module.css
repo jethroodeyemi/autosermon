@@ -74,6 +74,40 @@
   gap: 12px;
 }
 
+/*
+ * The Playlist tab scrolls in two places, not one.
+ *
+ * With the church's twelve playlists above a sixteen-song service, one scroll
+ * bar for both pushed the end of the running order off the bottom, and
+ * scrolling down to it took the playlists away. Each list now scrolls under
+ * its own heading; the playlists take what they need up to two fifths of the
+ * height, and the running order has the rest.
+ */
+.tabBodySplit {
+  overflow: hidden;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panePlaylists {
+  flex: 0 1 auto;
+  max-height: 40%;
+}
+
+.paneItems {
+  flex: 1 1 0;
+}
+
+.paneScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .sectionHead {
   display: flex;
   align-items: center;
@@ -514,6 +548,12 @@
   box-shadow: 0 0 0 1px var(--danger);
 }
 
+.thumbHeld,
+.card:hover .thumbHeld {
+  border-style: dashed;
+  border-color: var(--danger);
+}
+
 .cardMeta {
   display: flex;
   align-items: center;
@@ -607,6 +647,11 @@
 }
 .listRowLive {
   box-shadow: inset 2px 0 0 var(--danger);
+}
+
+/* In the program, not on the wall: the live colour, dimmed (and dashed on a card). */
+.listRowHeld {
+  box-shadow: inset 2px 0 0 color-mix(in srgb, var(--danger) 45%, transparent);
 }
 
 .listText {

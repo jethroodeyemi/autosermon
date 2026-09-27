@@ -31,3 +31,16 @@ export const liveSlideIndex = (program: ProgramState, itemId: string | null): nu
   if (content?.type !== 'slide' || !itemId || content.itemId !== itemId) return null
   return content.slideIndex
 }
+
+/**
+ * The slide of `itemId` the program holds, whether or not anyone can see it.
+ *
+ * Not green: that still means the wall. But with the output switched off the
+ * grid showed no mark at all, and on 27 Sep an operator projecting a slide
+ * could not find it in the grid. This is the one the output would show.
+ */
+export const programSlideIndex = (program: ProgramState, itemId: string | null): number | null => {
+  const content = program.content
+  if (content?.type !== 'slide' || !itemId || content.itemId !== itemId) return null
+  return content.slideIndex
+}

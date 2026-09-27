@@ -28,6 +28,9 @@ export interface SlideGridProps {
   thumbWidth: number
   selection: number[]
   liveIndex: number | null
+  /** The slide the program holds while nobody can see it, and why they cannot. */
+  heldIndex?: number | null
+  heldWhy?: string
   /** True while a filter is active — reordering is disabled to avoid surprises. */
   filtering: boolean
   timerSeconds: number
@@ -54,6 +57,8 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   thumbWidth,
   selection,
   liveIndex,
+  heldIndex = null,
+  heldWhy = '',
   filtering,
   timerSeconds,
   timerActive,
@@ -228,11 +233,17 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 // the same way whichever view is showing it.
                 data-slide-index={index}
                 data-slide-live={liveIndex === index || undefined}
-                title={`Slide ${index + 1} · double-click to go live · right-click for options`}
+                data-slide-held={heldIndex === index || undefined}
+                title={
+                  heldIndex === index
+                    ? `Slide ${index + 1} · in the program, but ${heldWhy}`
+                    : `Slide ${index + 1} · double-click to go live · right-click for options`
+                }
                 className={cx(
                   s.listRow,
                   selection.includes(index) && s.listRowOn,
                   liveIndex === index && s.listRowLive,
+                  heldIndex === index && s.listRowHeld,
                   dragFrom === index && s.dragging,
                   drop && (dropAt?.after ? s.listDropBelow : s.listDropAbove)
                 )}
@@ -320,6 +331,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
             width={thumbWidth}
             selected={selection.includes(index)}
             live={liveIndex === index}
+            held={heldIndex === index ? heldWhy : null}
             groupColor={groupColorOf(slide.group)}
             draggable={!filtering}
             dropSide={sideFor(index)}
