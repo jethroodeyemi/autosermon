@@ -90,6 +90,42 @@ const contentBox = (el: HTMLElement): { top: number; bottom: number; left: numbe
 }
 
 /**
+ * Which edge the text is held against, top to bottom, by the box holding it.
+ *
+ * Read from the layout rather than passed in, because the three callers hold
+ * text three ways: a slide's box is a column (its vertical anchor is
+ * `justify-content`), a layout region is a row (`align-items`).
+ */
+const verticalAnchor = (outer: HTMLElement): 'top' | 'bottom' | 'middle' => {
+  const css = getComputedStyle(outer)
+  const axis = css.flexDirection.startsWith('column') ? css.justifyContent : css.alignItems
+  if (axis === 'center') return 'middle'
+  return /end$/.test(axis) ? 'bottom' : 'top'
+}
+
+/**
+ * How far text anchored to an edge has to move so its ink starts at that edge.
+ *
+ * A font's ascent reaches above its line box whenever the line height is under
+ * about 1.3, so the ink of a top-anchored line starts above the box whatever
+ * size it is — by a pixel on the canvas, a fraction of one in a thumbnail. The
+ * fit measured that as overflow, and shrinking cannot cure an overflow that
+ * does not depend on size: every top-anchored text box searched down to the
+ * one-pixel floor. Every PowerPoint body placeholder is top-anchored, so an
+ * imported deck rendered as specks. Moving the ink onto its edge is what the
+ * anchor means; the fit then asks whether the rest of it fits below.
+ */
+const anchorShift = (
+  anchor: 'top' | 'bottom' | 'middle',
+  ink: { top: number; bottom: number },
+  box: { top: number; bottom: number }
+): number => {
+  if (anchor === 'top' && ink.top < box.top) return box.top - ink.top
+  if (anchor === 'bottom' && ink.bottom > box.bottom) return box.bottom - ink.bottom
+  return 0
+}
+
+/**
  * The largest font size at which `inner` still fits inside `outer`.
  *
  * Binary search over real layout: each candidate is applied and measured, so
@@ -109,6 +145,12 @@ export const fitFontSize = (
   base: number,
   options: { grow?: boolean } = {}
 ): number => {
+  const anchor = verticalAnchor(outer)
+  // Measured where the layout puts the text; the shift is applied afterwards.
+  inner.style.position = 'relative'
+  inner.style.top = '0px'
+  let shift = 0
+
   const fitsAt = (px: number): boolean => {
     inner.style.fontSize = `${px}px`
     // Reading geometry forces the reflow this measurement depends on.
@@ -129,12 +171,19 @@ export const fitFontSize = (
      */
     const sides = inner.getBoundingClientRect()
     const ink = inkBounds(inner)
+    shift = anchorShift(anchor, ink, box)
     return (
-      ink.top >= box.top - FIT_EPSILON &&
-      ink.bottom <= box.bottom + FIT_EPSILON &&
+      ink.top + shift >= box.top - FIT_EPSILON &&
+      ink.bottom + shift <= box.bottom + FIT_EPSILON &&
       ink.left >= sides.left - FIT_EPSILON &&
       ink.right <= sides.right + FIT_EPSILON
     )
+  }
+  /** Sizes the text, and puts its ink on the edge it is anchored to. */
+  const settle = (px: number): number => {
+    fitsAt(px)
+    inner.style.top = `${shift}px`
+    return px
   }
 
   const room = contentBox(outer)
@@ -157,10 +206,7 @@ export const fitFontSize = (
   const ceiling = options.grow ? Math.max(base, room.bottom - room.top) : base
 
   // The common case, and the only one that costs a single measurement.
-  if (fitsAt(ceiling)) {
-    inner.style.fontSize = `${ceiling}px`
-    return ceiling
-  }
+  if (fitsAt(ceiling)) return settle(ceiling)
 
   let lo = FIT_MIN_PX
   let hi = ceiling
@@ -175,8 +221,7 @@ export const fitFontSize = (
     }
   }
   // Leave the element at a size known to fit, never at the last probe.
-  inner.style.fontSize = `${best}px`
-  return best
+  return settle(best)
 }
 
 /**

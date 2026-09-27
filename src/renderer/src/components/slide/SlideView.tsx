@@ -146,6 +146,8 @@ function useAutofit(
     if (!outer || !inner) return
     if (mode === 'off') {
       inner.style.fontSize = `${base}px`
+      // Painted as authored: no anchor shift left behind by an earlier fit.
+      inner.style.top = '0px'
       setSize(base)
       return
     }
