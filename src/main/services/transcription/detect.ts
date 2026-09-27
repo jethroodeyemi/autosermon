@@ -9,7 +9,7 @@
  * a newer line arrives, so it can never delay a direct hit.
  */
 import { makeId } from '../../../shared/defaults'
-import { repairHeardBooks } from './books-heard'
+import { booksHeardAs, repairHeardBooks } from './books-heard'
 import { AMBIGUOUS_ALIASES, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
@@ -1100,6 +1100,8 @@ const RECENT_LIMIT = 20
 const RECENT_MS = 10_000
 /** How long unsettled words that raised a verse may take to settle. */
 const SETTLE_MS = 30_000
+/** How long a citation whose book could not be read waits for its reading. */
+const HEARD_CITATION_MS = 45_000
 /**
  * How long a chapter stays the one a bare verse belongs to.
  *
@@ -1337,6 +1339,25 @@ export const createDetector = (
    * Jeremiah 33:3 went up at 3:24 and again at 3:37, over whatever followed.
    */
   const awaitingSettle = new Map<string, number>()
+  /**
+   * Citations whose chapter and verse were heard and whose book was not.
+   *
+   * On 27 Sep the preacher put Genesis 33:7 up, then said "No — Deuteronomy
+   * 33 verse 7", and it arrived as "No, did not Ditalomita 3 verse 7". No
+   * repair can take that word to Deuteronomy without taking half the sermon
+   * with it, and the chapter lost a digit on the way. But he then read the
+   * verse — "he said to Judah … Lord, hear the voice of Judah" — and the
+   * reading is what names it: of every verse 7 in a chapter carrying a 3 in a
+   * book that sounds like "Ditalomita", only Deuteronomy 33:7 says that.
+   *
+   * So each one keeps its candidates and the words said since, and the first
+   * candidate the reading clearly matches goes up as the citation it was.
+   * The paraphrase matcher found the same verse a minute later at 75 — which
+   * is under the bar for the screens, and would have needed it to be on.
+   */
+  let heardCitations: Array<{ at: number; candidates: Verse[]; reading: string }> = []
+  /** When each unreadable citation was last taken up, by its words and numbers. */
+  const citationsHeard = new Map<string, number>()
   let generation = 0
   let queue: Promise<void> = Promise.resolve()
   /*
@@ -1960,6 +1981,72 @@ export const createDetector = (
     return out
   }
 
+  /**
+   * Remembers each citation in the words that just arrived whose book was not
+   * understood, and puts one up once the words read after it clearly match
+   * one of its candidates — see `heardCitations`.
+   *
+   * A candidate is a verse of the number heard, in a chapter sharing the
+   * heard chapter's digits ("3" for 33 lost one), of a book that sounds like
+   * the word. Two candidates that both fit are no answer, and the citation
+   * waits for more of the reading or runs out.
+   */
+  const readHeardCitations = (arrived: string, understood: Detection[], emit: (found: Detection[]) => void): void => {
+    const now = Date.now()
+    heardCitations = heardCitations.filter((c) => now - c.at < HEARD_CITATION_MS)
+    for (const c of heardCitations) c.reading = `${c.reading} ${arrived}`
+
+    const bible = ctx.services.bible
+    const said = normaliseForDetection(arrived)
+    if (bible) {
+      for (const m of said.matchAll(/\b([A-Za-z][A-Za-z']{3,})\s+(\d{1,3}):(\d{1,3})\b/g)) {
+        const word = m[1] ?? ''
+        const chapter = Number(m[2])
+        const verse = Number(m[3])
+        const books = booksHeardAs(word)
+        /*
+         * Read after all, if a reference in the window has these numbers and a
+         * book the word could be. Not any book: "No — Deuteronomy 33:7" said
+         * over Genesis 33:7 has the numbers of the verse it is correcting.
+         */
+        const read = (v: Verse): boolean =>
+          v.chapter === chapter &&
+          v.verse === verse &&
+          (books.some((b) => b.index === v.bookIndex) || v.book.toLowerCase().includes(word.toLowerCase()))
+        if (understood.some((d) => d.verses.some(read))) continue
+        const candidates: Verse[] = []
+        for (const book of books) {
+          for (let c = 1; c <= book.chapters; c += 1) {
+            if (!String(c).includes(String(chapter)) && !String(chapter).includes(String(c))) continue
+            if (verse > verseCount(book.index, c)) continue
+            try {
+              candidates.push(...bible.verses(translation(), { book: book.name, bookIndex: book.index, chapter: c, verse }))
+            } catch {
+              /* the bible has not loaded; nothing to compare against */
+            }
+          }
+        }
+        // Once each: the same words handed over again are not a second citation.
+        const key = `${word.toLowerCase()} ${chapter}:${verse}`
+        const lastHeard = citationsHeard.get(key)
+        if (candidates.length && (lastHeard === undefined || now - lastHeard >= HEARD_CITATION_MS)) {
+          citationsHeard.set(key, now)
+          heardCitations.push({ at: now, candidates, reading: said.slice((m.index ?? 0) + m[0].length) })
+        }
+      }
+    }
+
+    heardCitations = heardCitations.filter((c) => {
+      const scored = c.candidates
+        .map((v) => ({ v, score: overlapScore(c.reading, v.text) }))
+        .sort((a, b) => b.score - a.score)
+      const best = scored[0]
+      if (!best || best.score < READ_ALONG || (scored[1]?.score ?? 0) >= READ_ALONG) return true
+      emit([build('direct', best.v.ref, [best.v], 100, c.reading.trim())])
+      return false
+    })
+  }
+
   return {
     /*
      * The same emit as the settled path, minus the anchor.
@@ -2201,6 +2288,7 @@ export const createDetector = (
       const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(normaliseNumberWords(line))
       const provisional = trailing ? direct.filter(isChapterOpener) : []
       emit(direct.filter((d) => !provisional.includes(d)))
+      if (arrived) readHeardCitations(arrived, [...inWindow, ...direct], emit)
 
       if (provisional.length) {
         pending = { detections: provisional, line }
@@ -2321,6 +2409,8 @@ export const createDetector = (
       lastLine = ''
       lastProvisional = { line: '', found: [] }
       awaitingSettle.clear()
+      heardCitations = []
+      citationsHeard.clear()
       generation++
       if (pendingTimer) clearTimeout(pendingTimer)
       pendingTimer = null

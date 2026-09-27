@@ -20,6 +20,7 @@
  *
  * A name the parser already knows is never touched.
  */
+import type { BibleBook } from '../../../shared/types'
 import { BOOKS, findBook, verseCount } from '../bible/books'
 
 /**
@@ -351,3 +352,32 @@ export const repairHeardBooks = (text: string): string =>
     else rebuilt.splice(at - 1, 2, chosen)
     return `${ordinal ?? ''}${rebuilt.join(' ')}${tail}`
   })
+
+/**
+ * Every book a word the recogniser mangled could have been, loosely.
+ *
+ * Far looser than `repairHeardBooks`, which rewrites the words and so has to be
+ * sure: on 27 Sep "Deuteronomy 33 verse 7" arrived as "Ditalomita 3 verse 7",
+ * whose skeleton is two edits from Deuteronomy's — past anything a repair can
+ * allow, since at two edits a word is near half the canon. This only names
+ * candidates. What decides between them, and whether any of them was meant,
+ * is the passage the speaker goes on to read (see the detector's
+ * `heardCitations`).
+ *
+ * The same first sound, and two edits at most. Numbered books come back once
+ * per number, since the number is what the recogniser keeps.
+ */
+export const booksHeardAs = (word: string): BibleBook[] => {
+  const key = heardKey(word)
+  if (key.length < 3 || findBook(word) || CUE_WORD.test(word)) return []
+  // "Corinthians" is a book read correctly, its number in the words before.
+  const plain = word.toLowerCase()
+  if (BOOKS.some((b) => b.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim().toLowerCase() === plain)) return []
+  const out: BibleBook[] = []
+  for (const book of BOOKS) {
+    const bare = heardKey(book.name.replace(/^\s*(?:[123]|I{1,3})\s+/i, '').trim())
+    if (bare.length < 3 || bare[0] !== key[0]) continue
+    if (distance(key, bare) <= 2) out.push(book)
+  }
+  return out
+}

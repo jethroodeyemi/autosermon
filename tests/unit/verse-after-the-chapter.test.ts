@@ -239,3 +239,58 @@ describe('"versus", which is how the recogniser writes "verses"', () => {
     expect(detected("Let's look at, I saw 49 versus 11 he said")).toEqual([])
   })
 })
+
+describe('a book nobody could read, and the verse read after it', () => {
+  /*
+   * Verbatim from 27 Sep. The preacher put Genesis 33:7 up, then corrected
+   * himself to Deuteronomy 33:7, which arrived as "Ditalomita 3 verse 7" — the
+   * book past repair and a digit of the chapter gone — and read it.
+   */
+  const genesis = '33 verse 7 on the screen. Genesis chapter 33, verse 7. I want to pray for you today. Genesis, amen. Amen.'
+  const correction =
+    'No, did not Ditalomita 3 verse 7 You say This he said to Judah, You have You have the tribe of Judah today. ' +
+    'And these are the blessings. He says, Oh Lord, hear the voice of Judah.'
+  const after =
+    'I decree and I declare by the unction of the Holy Spirit. But the power that creates the heavens and the earth, ' +
+    'as from today, heaven will hear your voice.'
+
+  it('is named by the reading', () => {
+    expect(detected(genesis, `${genesis} ${correction}`, `${genesis} ${correction} ${after}`)).toEqual([
+      'Genesis 33:7',
+      'Deuteronomy 33:7'
+    ])
+  })
+
+  it('is named even when the numbers are the ones being corrected', () => {
+    const whole = correction.replace('Ditalomita 3 verse 7', 'Ditalomita 33 verse 7')
+    expect(detected(genesis, `${genesis} ${whole}`)).toEqual(['Genesis 33:7', 'Deuteronomy 33:7'])
+  })
+
+  it('is named once, however often the words are handed over', () => {
+    expect(detected(genesis, `${genesis} ${correction}`, correction, `${correction} ${after}`)).toEqual([
+      'Genesis 33:7',
+      'Deuteronomy 33:7'
+    ])
+  })
+
+  /*
+   * "Corinthians" is not a book on its own — the number is — so a line that
+   * split "1" from "Corinthians 2:12" looked like a book nobody could read,
+   * and raised 1 Corinthians 2:12 over the 2:12-14 the preacher gave.
+   */
+  it('leaves a book read correctly to the reading of it', () => {
+    const said = 'the book of 1 Corinthians chapter 2 verse 12 to 14 says now we have received, not the spirit of the world'
+    const more = 'but the spirit which is of God; that we might know the things that are freely given to us of God'
+    expect(detected(said, `${said} Corinthians 2:12 ${more}`)).toEqual(['1 Corinthians 2:12-14'])
+  })
+
+  it('names nothing when nothing read matches', () => {
+    const unread = 'No, did not Ditalomita 3 verse 7 I want you to lift your hands and pray with me this morning.'
+    expect(detected(genesis, `${genesis} ${unread}`, `${genesis} ${unread} ${after}`)).toEqual(['Genesis 33:7'])
+  })
+
+  it('names nothing from a word that sounds like no book', () => {
+    const noBook = 'Wednesday 3 verse 7 he said to Judah, hear, Lord, the voice of Judah, and bring him unto his people.'
+    expect(detected(noBook)).toEqual([])
+  })
+})
