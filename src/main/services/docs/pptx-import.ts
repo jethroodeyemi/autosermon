@@ -2,7 +2,7 @@
  * A PowerPoint file, as a presentation in the library.
  *
  * Each slide the deck shows becomes a slide here, and its notes are its words
- * and its speaker notes — see `notesFor`. The notes are what matters most:
+ * and its speaker notes — see `readSlides`. The notes are what matters most:
  * they are how the service follows the presentation as it is preached.
  *
  * How a slide looks comes from PowerPoint when it is installed: each slide is
@@ -14,13 +14,14 @@
  *
  * Hidden slides are left out, as PowerPoint leaves them out of a slide show.
  */
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
 import type { Background, Layer, MediaAsset, ServiceItem, Slide, TextLayer } from '@shared/types'
 import { mediaStore, type MediaStore } from '../media'
-import { EMU_PER_POINT, notesFor, readPptx, type PptxDeck, type PptxRun, type PptxShape, type PptxSlide } from './pptx'
+import { EMU_PER_POINT, readPptx, type PptxDeck, type PptxRun, type PptxShape, type PptxSlide } from './pptx'
+import { readPictures } from './ocr'
 import { renderWithPowerPoint } from './pptx-office'
 
 export interface PresentationImport {
@@ -164,7 +165,8 @@ const buildSlide = async (
   source: PptxSlide,
   store: MediaStore,
   shelf: string,
-  deckName: string
+  deckName: string,
+  said: { title: string; notes: string }
 ): Promise<Slide> => {
   const at = placementFor(deck)
   let background: Background = { type: 'solid', value: source.background?.color ?? '#ffffff' }
@@ -209,11 +211,75 @@ const buildSlide = async (
   return {
     id: makeId(),
     kind: 'text',
-    title: labelFor(source) || undefined,
+    title: said.title || undefined,
     background,
     layers,
     transition: FADE,
-    notes: notesFor(source) || undefined
+    notes: said.notes || undefined
+  }
+}
+
+/* ------------------------------------------------------------ what each slide says */
+
+/** Fewer words than this and a slide is taken to be a picture of its words. */
+const THIN_WORDS = 8
+
+const wordsIn = (text: string): number => text.split(/\s+/).filter(Boolean).length
+
+/**
+ * The title and notes each slide gets: its words, then the speaker's notes.
+ *
+ * Its words are the text in the file, unless there is next to none — a deck
+ * made of pictures — in which case they are read off the slide itself: the
+ * picture PowerPoint drew of it, or without PowerPoint the large pictures on
+ * it. Whichever has more to say is used; a slide PowerPoint drew is read
+ * whole, its own text boxes included.
+ */
+const readSlides = async (
+  deck: PptxDeck,
+  drawn: string[] | null,
+  work: string
+): Promise<(index: number, slide: PptxSlide) => { title: string; notes: string }> => {
+  const toRead = new Map<number, string[]>()
+  for (const [i, source] of deck.slides.entries()) {
+    if (source.hidden || wordsIn(source.text) >= THIN_WORDS) continue
+    const image = drawn?.[i]
+    if (image) {
+      toRead.set(i, [image])
+      continue
+    }
+    const area = deck.width * deck.height
+    const big = source.shapes.filter(
+      (s): s is Extract<PptxShape, { kind: 'picture' }> =>
+        s.kind === 'picture' && !!s.box && SHOWABLE.test(s.media) && s.box.w * s.box.h >= area * 0.15
+    )
+    const media = [...big.map((s) => s.media), ...(source.background?.media ? [source.background.media] : [])]
+    const paths: string[] = []
+    for (const [k, part] of media.entries()) {
+      const bytes = deck.part(part)
+      if (!bytes || !SHOWABLE.test(part)) continue
+      const path = join(work, `picture-${i}-${k}${extname(part)}`)
+      await writeFile(path, bytes)
+      paths.push(path)
+    }
+    if (paths.length) toRead.set(i, paths)
+  }
+  const read = toRead.size ? await readPictures([...toRead.values()].flat(), work) : null
+
+  return (index, slide) => {
+    const pictures = (toRead.get(index) ?? []).map((p) => read?.get(p)).filter((w) => w !== undefined)
+    const seen = pictures.map((w) => w.text).join('\n')
+    const flat = (t: string): string => t.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+    let words = seen && wordsIn(seen) > wordsIn(slide.text) ? seen : slide.text
+    // Small print the reader missed — a speaker's name under the title — is still the slide's.
+    if (words === seen && slide.text && !flat(seen).includes(flat(slide.text))) words = `${slide.text}\n${seen}`
+    // A picture has no title placeholder: its largest line is what it is headed.
+    let title = labelFor(slide)
+    if (!title && pictures[0]) {
+      title = pictures[0].headline
+      if (title.length > 60) title = `${title.slice(0, 59)}…`
+    }
+    return { title, notes: [words, slide.notes].filter(Boolean).join('\n\n') }
   }
 }
 
@@ -264,6 +330,13 @@ export const importPresentation = async (
 
     const warnings: string[] = []
     const shelf = shelfFor(store, deckName)
+    const saidOn = await readSlides(deck, pictures?.images ?? null, work)
+    const wordless = deck.slides.filter((s, i) => !s.hidden && !pictures?.hidden[i] && !saidOn(i, s).notes).length
+    if (wordless) {
+      warnings.push(
+        `${name}: ${wordless} slide${wordless === 1 ? ' has' : 's have'} no words to follow by — add notes to ${wordless === 1 ? 'it' : 'them'} in the slide editor.`
+      )
+    }
     const slides: Slide[] = []
     let hidden = 0
     for (const [i, source] of deck.slides.entries()) {
@@ -271,20 +344,21 @@ export const importPresentation = async (
         hidden += 1
         continue
       }
+      const said = saidOn(i, source)
       const image = pictures?.images[i]
       if (image) {
         const asset = await file(store, `${deckName} — slide ${source.number}.png`, new Uint8Array(await readFile(image)), shelf)
         slides.push({
           id: makeId(),
           kind: 'image',
-          title: labelFor(source) || undefined,
+          title: said.title || undefined,
           background: { type: 'image', value: '', assetId: asset.id, fit: 'contain' },
           layers: [],
           transition: FADE,
-          notes: notesFor(source) || undefined
+          notes: said.notes || undefined
         })
       } else {
-        slides.push(await buildSlide(deck, source, store, shelf, deckName))
+        slides.push(await buildSlide(deck, source, store, shelf, deckName, said))
       }
     }
 
