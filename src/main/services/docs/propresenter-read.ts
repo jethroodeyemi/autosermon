@@ -203,6 +203,12 @@ export interface ProSlide {
   colour: string | null
   /** ProPresenter's own label for the cue. Often a bare slide number. */
   label: string | null
+  /**
+   * The pictures and videos the cue shows, as the paths it names them by —
+   * the Mac or Windows path of the machine that last saved it. An announcement
+   * is often nothing else: a flyer, with no words in the file at all.
+   */
+  media: string[]
 }
 
 export interface ParsedPresentation {
@@ -344,6 +350,30 @@ const linesOf = (cue: Message): string[] => {
 }
 
 /**
+ * The media files a cue names, in the order it names them, once each.
+ *
+ * Read off the bytes rather than out of the schema: a media action nests its
+ * URL several messages down, the nesting differs between a background, a fill
+ * and a media cue, and the one thing they share is the file:// URL itself.
+ */
+const MEDIA_URL = /file:\/\/(\/[^\x00-\x1f"<>]+?\.(?:png|jpe?g|gif|webp|bmp|heic|mp4|m4v|mov|webm))/gi
+
+export const mediaIn = (bytes: Uint8Array | undefined): string[] => {
+  if (!bytes) return []
+  const out: string[] = []
+  for (const m of Buffer.from(bytes).toString('latin1').matchAll(MEDIA_URL)) {
+    let path = m[1] ?? ''
+    try {
+      path = decodeURIComponent(path)
+    } catch {
+      /* a stray percent sign: the path as written */
+    }
+    if (!out.includes(path)) out.push(path)
+  }
+  return out
+}
+
+/**
  * Reads a .pro file into the slides it holds, in playing order.
  *
  * Returns null for bytes that are not a presentation: anything that does not
@@ -380,6 +410,7 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
   }
 
   const cues = new Map<string, Message>()
+  const cueBytes = new Map<string, Uint8Array>()
   const fileOrder: string[] = []
   for (const entry of fieldsOf(top, 13)) {
     const cue = decodeMessage(entry.bytes)
@@ -387,6 +418,7 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
     const uuid = uuidAt(cue, 1)
     if (!uuid || cues.has(uuid)) continue
     cues.set(uuid, cue)
+    cueBytes.set(uuid, entry.bytes)
     fileOrder.push(uuid)
   }
 
@@ -436,7 +468,8 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
         // Field 2 is a label ProPresenter maintains itself, not the group's
         // name. It is usually the slide's number, which is what makes it worth
         // keeping: it is the only in-file evidence of the intended order.
-        label: stringAt(cue, 2).trim() || null
+        label: stringAt(cue, 2).trim() || null,
+        media: mediaIn(cueBytes.get(uuid))
       })
     }
   }
@@ -459,7 +492,8 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
       lines: linesOf(cue),
       group: null,
       colour: null,
-      label: stringAt(cue, 2).trim() || null
+      label: stringAt(cue, 2).trim() || null,
+      media: mediaIn(cueBytes.get(uuid))
     })
   }
 

@@ -568,6 +568,7 @@ const emptyProPresenterResult: ProPresenterSyncResult = {
   mediaImported: 0,
   mediaBytes: 0,
   mediaSkipped: 0,
+  mediaMissing: 0,
   playlistsCreated: 0,
   playlistsUpdated: 0,
   playlistsUnchanged: 0,

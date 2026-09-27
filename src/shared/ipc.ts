@@ -266,6 +266,8 @@ export interface ProPresenterSyncResult {
   mediaBytes: number
   /** Already in the media library, by name and size. */
   mediaSkipped: number
+  /** Pictures a non-song presentation names that are not in the workspace. */
+  mediaMissing: number
   playlistsCreated: number
   playlistsUpdated: number
   playlistsUnchanged: number

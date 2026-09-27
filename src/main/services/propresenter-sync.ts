@@ -48,6 +48,7 @@ import type {
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { decodeMessage, readPresentation, slidesFrom, type ParsedPresentation } from './docs/propresenter-read'
+import { slidesWithMedia } from './docs/propresenter-slides'
 import { openDialogRequest } from './library'
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from './media'
 
@@ -176,6 +177,15 @@ const revOf = (name: string, arrangement: string | null, slides: Slide[]): strin
     hash.update(slide.group ?? '')
     hash.update('\0')
     hash.update(slideText(slide))
+    /*
+     * A flyer's picture, by its content: a new poster for the same announcement
+     * is a change. Only where there is one, so a song's revision — every song
+     * the church has, synced already — reads exactly as it always has.
+     */
+    if (slide.background.assetId) {
+      hash.update('\0')
+      hash.update(slide.background.assetId)
+    }
   }
   return hash.digest('hex').slice(0, 12)
 }
@@ -439,6 +449,7 @@ export const emptyResult = (): ProPresenterSyncResult => ({
   mediaImported: 0,
   mediaBytes: 0,
   mediaSkipped: 0,
+  mediaMissing: 0,
   playlistsCreated: 0,
   playlistsUpdated: 0,
   playlistsUnchanged: 0,
@@ -479,6 +490,19 @@ export const syncWorkspace = async (
   /* --------------------------------------------------------- read phase */
 
   const plan: Planned[] = []
+
+  /** The shelf a library's slide pictures are filed on, named after it. */
+  let shelves: Map<string, Folder> | null = null
+  const shelfFor = async (library: string): Promise<Id> => {
+    if (!shelves) shelves = new Map((await deps.snapshot()).mediaFolders.map((f) => [f.name.trim().toLowerCase(), f]))
+    const key = library.trim().toLowerCase()
+    let shelf = shelves.get(key)
+    if (!shelf) {
+      shelf = deps.saveMediaFolder({ id: makeId(), name: library, parentId: null })
+      shelves.set(key, shelf)
+    }
+    return shelf.id
+  }
   let read = 0
   if (chosen.length > 0) progress.tick('presentations', 0, totalPresentations, '', true)
 
@@ -505,7 +529,23 @@ export const syncWorkspace = async (
         progress.tick('presentations', read, totalPresentations, entry.name)
         continue
       }
-      const slides = slidesFrom(parsed)
+      /*
+       * A song is its words. Anything else keeps the pictures its cues name —
+       * an announcement is often nothing but a flyer — see propresenter-slides.
+       */
+      let slides: Slide[]
+      if (kind === 'song') {
+        slides = slidesFrom(parsed)
+      } else {
+        const withMedia = await slidesWithMedia(parsed, scan.path, async (paths) => {
+          const assets = await deps.importMedia(paths)
+          const shelf = await shelfFor(library.name)
+          for (const asset of assets) if (asset.folderId !== shelf) deps.updateMedia(asset.id, { folderId: shelf })
+          return assets
+        })
+        slides = withMedia.slides
+        result.mediaMissing += withMedia.missing.length
+      }
       plan.push({
         key: parsed.uuid || relative(library.name, entry.name),
         rev: revOf(parsed.name, parsed.arrangement, slides),

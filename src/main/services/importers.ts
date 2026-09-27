@@ -6,8 +6,8 @@
  * to `importForeignFile` by extension; the template splitters are also used by
  * `doc:importText`.
  */
-import { readFile } from 'node:fs/promises'
-import { basename, extname } from 'node:path'
+import { readFile, stat } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
 import vm from 'node:vm'
 import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
@@ -17,6 +17,9 @@ import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { looksLikeServicePlan, planToSessions, readServicePlans } from './docs/service-plan'
 import { importPresentation } from './docs/pptx-import'
+import { readPresentation, slidesFrom } from './docs/propresenter-read'
+import { slidesWithMedia } from './docs/propresenter-slides'
+import { mediaStore } from './media'
 import { DEFAULT_LINES_PER_SLIDE, looksLikeSongSheet, songbookFromText } from './docs/songbook'
 
 export interface TextChunk {
@@ -1046,6 +1049,51 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
 /* -------------------------------------------------------------- dispatch */
 
 /** Read one foreign file. Warnings explain anything that could not be parsed. */
+/** The ProPresenter workspace a file sits in: the folder holding both Libraries and Media. */
+const workspaceOf = async (file: string): Promise<string | null> => {
+  let dir = dirname(file)
+  for (let up = 0; up < 4; up += 1) {
+    try {
+      if ((await stat(join(dir, 'Libraries'))).isDirectory() && (await stat(join(dir, 'Media'))).isDirectory()) return dir
+    } catch {
+      /* not this one */
+    }
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  return null
+}
+
+/** A ProPresenter 7 file through the proper reader; null when it is not one. */
+const readProPresenter7 = async (file: string): Promise<ForeignImport | null> => {
+  let parsed: ReturnType<typeof readPresentation> = null
+  try {
+    parsed = readPresentation(new Uint8Array(await readFile(file)))
+  } catch {
+    return null
+  }
+  if (!parsed || parsed.slides.length === 0) return null
+  const result = empty()
+  const song = basename(dirname(file)).toLowerCase() === 'songs'
+  let slides: Slide[]
+  if (song) {
+    slides = slidesFrom(parsed)
+  } else {
+    const store = mediaStore()
+    const withMedia = await slidesWithMedia(parsed, await workspaceOf(file), async (paths) => store?.importPaths(paths) ?? [])
+    slides = withMedia.slides
+    if (withMedia.missing.length) {
+      result.warnings.push(
+        `${basename(file)}: ${withMedia.missing.length} picture${withMedia.missing.length === 1 ? '' : 's'} it shows could not be found (${withMedia.missing.slice(0, 3).join(', ')}).`
+      )
+    }
+  }
+  if (slides.length === 0) return null
+  result.items.push(makeItem(parsed.name, song ? 'song' : 'presentation', slides))
+  return result
+}
+
 export const importForeignFile = async (file: string): Promise<ForeignImport> => {
   const name = basename(file)
   const ext = extname(file).replace(/^\./, '').toLowerCase()
@@ -1053,6 +1101,17 @@ export const importForeignFile = async (file: string): Promise<ForeignImport> =>
    * A presentation is pictures as much as words, and one with a video in it
    * is well past the size a text import stops at — so it is read on its own.
    */
+  /*
+   * A ProPresenter 7 presentation, read as the workspace sync reads one: in
+   * playing order, a slide's text boxes together, and — outside a Songs
+   * library — with the pictures its cues show, which is most of an
+   * announcement. Reading RTF blocks out of the bytes instead split every
+   * two-box announcement into two slides and lost every flyer.
+   */
+  if (ext === 'pro') {
+    const read = await readProPresenter7(file)
+    if (read) return read
+  }
   if (PRESENTATION_EXTENSIONS.includes(ext)) {
     try {
       const deck = await importPresentation(file)

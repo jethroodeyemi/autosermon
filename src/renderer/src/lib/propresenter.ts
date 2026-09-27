@@ -200,6 +200,9 @@ export const outcomeWarnings = (r: ProPresenterSyncResult): string[] => {
       `${plural(r.emptyItems, 'item')} came in with no slides. What they show in ProPresenter is a picture or a video rather than text.`
     )
   }
+  if (r.mediaMissing) {
+    out.push(`${plural(r.mediaMissing, 'picture')} a presentation shows ${r.mediaMissing === 1 ? 'is' : 'are'} not in the workspace's Media folder.`)
+  }
   if (r.playlistItemsMissing) {
     const entries = r.playlistItemsMissing === 1 ? 'entry points' : 'entries point'
     out.push(`${n(r.playlistItemsMissing)} playlist ${entries} at a presentation that was not imported.`)
