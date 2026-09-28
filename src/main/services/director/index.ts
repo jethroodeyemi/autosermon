@@ -489,11 +489,17 @@ const state = (): DirectorState => {
      */
     shownLagMs,
     shownSettled,
-    singingNow: songIsOnTheScreens(
-      position !== null,
-      Math.min(now() - lastSongAt, now() - lastLyricAt),
-      SINGING_MEMORY_MS
-    )
+    /*
+     * Or the room sustaining singing, with nothing of it up. On 27 Sep the
+     * thanksgiving set was sung with the app still in the sermon, no song on
+     * the screens to protect, and "glory be to the Lord in the highest" went
+     * up as Luke 19:38 — the gate had called 51 of that minute's 60 seconds
+     * sung. No minute of the sermon reached 45, and the readings the app got
+     * right that morning were said over 17 to 30.
+     */
+    singingNow:
+      songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS) ||
+      sustainsSinging(minuteSlices, now())
   }
 }
 
