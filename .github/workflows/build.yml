@@ -6,8 +6,9 @@ name: Build
 # A version tag (v1.2.3, matching package.json) builds the installer, publishes
 # it to the autosermon-releases bucket and records it for the site, so
 # /download offers it and installed copies update to it. A tag with a suffix
-# (v1.2.3-ci.1) or a manual run builds and keeps the files as an artifact, and
-# publishes nothing: that is how to try the pipeline.
+# (v1.2.3-ci.1) or a manual run builds and keeps the files as an artifact,
+# checks the secrets reach the bucket and the database, and publishes nothing:
+# that is how to try the pipeline.
 #
 # Repository secrets: DO_KEY_ID and DO_SECRET_KEY (the bucket's own key) and
 # DATABASE_URL (the site's database), for the publishing step only.
@@ -50,6 +51,23 @@ jobs:
       - name: Build the installer
         if: env.RELEASE != 'true'
         run: npx electron-builder --win --x64 --publish never
+
+      # A trial reaches the bucket and the database with the release's own
+      # secrets, reading only, so a real tag does not fail on them halfway.
+      - name: Reach the release bucket and the site's database
+        if: env.RELEASE != 'true'
+        shell: bash
+        env:
+          DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
+          DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          curl -sSf -o /dev/null --aws-sigv4 "aws:amz:nyc3:s3" --user "$DO_KEY_ID:$DO_SECRET_KEY" \
+            "https://autosermon-releases.nyc3.digitaloceanspaces.com/?list-type=2&prefix=updates/&max-keys=1"
+          echo "the release bucket takes the key"
+          npm ci --prefix web --no-audit --no-fund
+          (cd web && npx prisma generate)
+          node scripts/publish-release.mjs "release/$(node -p "require('./package.json').version")" --dry-run
 
       - name: Build the installer and publish it to the release bucket
         if: env.RELEASE == 'true'

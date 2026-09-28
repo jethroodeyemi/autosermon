@@ -9,7 +9,10 @@
  * release notes it carries, and upserts one Release row per platform and
  * architecture. Run it again for the same version and nothing is duplicated.
  *
- *   DATABASE_URL=... node scripts/publish-release.mjs release/1.0.0 [--channel main]
+ *   DATABASE_URL=... node scripts/publish-release.mjs release/1.0.0 [--channel main] [--dry-run]
+ *
+ * --dry-run reads the feed and the database and says what it would record,
+ * writing nothing: what a trial run of the release workflow does.
  */
 import { readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -19,9 +22,10 @@ const require = createRequire(resolve('web/package.json'))
 const { PrismaClient } = require('@prisma/client')
 
 const dir = process.argv[2]
-if (!dir) throw new Error('usage: node scripts/publish-release.mjs <release dir> [--channel main]')
+if (!dir) throw new Error('usage: node scripts/publish-release.mjs <release dir> [--channel main] [--dry-run]')
 const at = process.argv.indexOf('--channel')
 const channel = at > 0 ? process.argv[at + 1] : 'main'
+const dryRun = process.argv.includes('--dry-run')
 
 /** The few keys of electron-builder's feed files this needs; they are flat YAML. */
 const feed = (text) => {
@@ -74,12 +78,15 @@ try {
         notes: notes || null,
         publishedAt: date ? new Date(date) : new Date()
       }
-      await prisma.release.upsert({
-        where: { version_platform_arch_channel: { version, platform, arch, channel } },
-        create: row,
-        update: row
-      })
-      console.log(`recorded ${platform.toLowerCase()} ${arch} ${version} (${channel}): ${row.fileKey}, ${(file.size / 1048576).toFixed(1)} MB`)
+      const where = { version_platform_arch_channel: { version, platform, arch, channel } }
+      const what = `${platform.toLowerCase()} ${arch} ${version} (${channel}): ${row.fileKey}, ${(file.size / 1048576).toFixed(1)} MB`
+      if (dryRun) {
+        const there = await prisma.release.findUnique({ where })
+        console.log(`would record ${what}${there ? ', over the row already there' : ''}`)
+        continue
+      }
+      await prisma.release.upsert({ where, create: row, update: row })
+      console.log(`recorded ${what}`)
     }
   }
 } finally {
