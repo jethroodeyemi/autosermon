@@ -76,6 +76,21 @@ const autoLives = (
   session: AutoLiveKind[] | null
 ): boolean => (session ?? settings?.bible.general.autoLiveKinds ?? ['verse']).includes(kind)
 
+/**
+ * Whether the presentation the service is following quotes this verse.
+ *
+ * A preacher reading the verse on his own slide wants the slide: the director
+ * moves the deck to it, and the verse is not put up over it. On 27 Sep the
+ * operator did exactly that for every verse the sermon's slides carried, and
+ * the app put each one up as scripture on top of the sermon.
+ */
+const quotedByDeck = (director: DirectorState | null, detection: Detection): boolean => {
+  const quoted = director?.enabled ? director.presentation?.verses : undefined
+  if (!quoted?.length) return false
+  const keys = new Set(quoted)
+  return detection.verses.some((v) => keys.has(`${v.bookIndex}|${v.chapter}|${v.verse}`))
+}
+
 const autoHoldMs = (settings: Settings | null): number | undefined => {
   const seconds = settings?.display.autoClearSeconds
   return seconds && seconds > 0 ? seconds * 1000 : undefined
@@ -849,6 +864,8 @@ export const useStore = create<Store>()(
             !singingNow &&
             e.detection.verses.length &&
             autoLives(get().settings, 'verse', sessionAutoLive(get())) &&
+            // Nor one the presentation being followed quotes: that goes up as its slide.
+            !quotedByDeck(get().director, e.detection) &&
             // And not one the app has already put up on its own. See above.
             autoLiveIsNew(e.detection.ref, e.detection.at)
           ) {

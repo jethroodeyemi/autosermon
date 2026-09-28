@@ -25,11 +25,12 @@
  */
 import type { ServiceItem, Slide } from '@shared/types'
 import { comparable } from '../transcription/detect'
+import { formatRef, parseReferences } from '../bible/parser'
 import SPEECH from './speech-words.json'
 
 export interface DeckMove {
   to: number
-  why: 'next' | 'back' | 'goto' | 'point' | 'words'
+  why: 'next' | 'back' | 'goto' | 'point' | 'words' | 'verse'
 }
 
 interface Known {
@@ -60,6 +61,15 @@ const FAR_LEAD = 0.25
 const PAIR_RARITY = 0.45
 /** How many slides on a spoken point number may reach. */
 const POINT_REACH = 4
+
+/*
+ * A slide's chapter and verse, however its designer, or the reader of its
+ * picture, separated them. The 27 Sep sermon's fifth slide ends "Psalm
+ * 103.•1-2": a full stop, as British style writes it, and a speck the reader
+ * took for a bullet. Read as a chapter it quotes nothing, and when the
+ * preacher read it the verse went up over the very slide that carries it.
+ */
+const verseSeparators = (text: string): string => text.replace(/(\b\d{1,3})\s*[.•·]+\s*(?=\d{1,3}\b)/g, '$1:')
 
 const slideText = (slide: Slide): string =>
   slide.notes?.trim() ||
@@ -240,6 +250,8 @@ export class DeckFollower {
   private readonly count: number
   /** Point number to the slide headed with it. */
   private readonly points = new Map<number, number>()
+  /** Each verse a slide quotes, as "book|chapter|verse", to the slides quoting it. */
+  private readonly carries = new Map<string, number[]>()
   private place: number | null = null
   private heard: Array<{ at: number; words: string[] }> = []
   private movedAt = -Infinity
@@ -251,6 +263,22 @@ export class DeckFollower {
     this.inOrder = options.inOrder ?? true
     this.count = item.slides.length
     this.known = item.slides.map(know)
+    /*
+     * The verses the slides quote, by reference. A chapter named without a
+     * verse ("Isaiah 60") is a pointer, not a quotation, and quotes nothing.
+     */
+    item.slides.forEach((slide, i) => {
+      for (const ref of parseReferences(verseSeparators(slideText(slide)))) {
+        if (!formatRef(ref).includes(':') || ref.endChapter !== undefined) continue
+        const last = Math.min(ref.endVerse ?? ref.verse, ref.verse + 40)
+        for (let v = ref.verse; v <= last; v += 1) {
+          const key = `${ref.bookIndex}|${ref.chapter}|${v}`
+          const on = this.carries.get(key) ?? []
+          if (!on.includes(i)) on.push(i)
+          this.carries.set(key, on)
+        }
+      }
+    })
     // The slides headed with a point's number, "2. Shift from Park to Drive": the first of each.
     item.slides.forEach((slide, i) => {
       const heading = (slide.title || slideText(slide).split('\n')[0] || '').trim()
@@ -290,6 +318,38 @@ export class DeckFollower {
     let pairs = 0
     for (const p of k.pairs) if (saidPairs.has(p)) pairs += 1
     return { share: all ? got / all : 0, hits, evidence, pairs }
+  }
+
+  /** Every verse the deck's slides quote, as "book|chapter|verse". */
+  get verses(): string[] {
+    return [...this.carries.keys()]
+  }
+
+  /**
+   * The slide quoting any of these verses: the nearest one onward from where
+   * the deck is, or failing that the nearest one before it. Null when the
+   * deck quotes none of them.
+   *
+   * A preacher reading a verse his own slide carries wants that slide, which
+   * is what the operator put up on 27 Sep every time: Leviticus 6, Psalm 103,
+   * 2 Timothy 1, Acts 1 and Genesis 49 were all read, and all shown as the
+   * sermon's slides, never as scripture.
+   */
+  slideQuoting(verses: Array<{ bookIndex: number; chapter: number; verse: number }>): number | null {
+    const on = new Set<number>()
+    for (const v of verses) for (const i of this.carries.get(`${v.bookIndex}|${v.chapter}|${v.verse}`) ?? []) on.add(i)
+    if (!on.size) return null
+    if (this.place !== null && on.has(this.place)) return this.place
+    const from = this.place ?? -1
+    const ahead = [...on].filter((i) => i > from).sort((a, b) => a - b)
+    /*
+     * A deck preached in order goes onward, and not far: its title slide
+     * lists the sermon's text ("Mark 11:22-24"), and reading verse 23 an hour
+     * later is not a return to the title.
+     */
+    if (this.inOrder) return ahead[0] !== undefined && ahead[0] - from <= POINT_REACH ? ahead[0] : null
+    if (ahead.length) return ahead[0]!
+    return [...on].sort((a, b) => b - a)[0]!
   }
 
   get slide(): number | null {

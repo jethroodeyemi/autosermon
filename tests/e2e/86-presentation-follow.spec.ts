@@ -108,6 +108,36 @@ test('the operator moving to the sermon puts its first slide up', async () => {
   await expect.poll(shownSlide).toBe(0)
 })
 
+/** Auto live, as the switch in the header turns it on. */
+const autoLive = (on: boolean): Promise<void> =>
+  h.page.evaluate((v) => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(v)
+  }, on)
+
+/*
+ * A verse the preacher's own slide carries is the slide's. On 27 Sep the
+ * operator never put one of the sermon's verses up as scripture; they read
+ * it off the slide. The app put each one up over the sermon.
+ */
+test('a verse its slide carries stays the slide, even with Auto live on', async () => {
+  await autoLive(true)
+  asr.say('Turn with me to Mark chapter 11 verse 23.')
+  // Heard, and found: this is not a verse the detector missed.
+  const found = (): Promise<string[]> =>
+    h.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { detections: Array<{ ref: string }> } } }).__STORE__
+        .getState()
+        .detections.map((d) => d.ref)
+    )
+  await expect.poll(found, { timeout: 6_000 }).toContain('Mark 11:23')
+  await h.page.waitForTimeout(1_500)
+  expect((await program()).content?.type, 'the verse went up over the slide that carries it').toBe('slide')
+  expect(await shownSlide()).toBe(0)
+  await autoLive(false)
+})
+
 test('preaching what the next slide says moves the deck there', async () => {
   // The words before a move belong to the slide it left; give them time to go.
   await h.page.waitForTimeout(6_500)
@@ -142,4 +172,42 @@ test('carries on from wherever the operator puts it, and says where it is', asyn
   await h.page.locator('[data-tour="auto"]').click()
   await expect(h.page.getByText('Following faith-sermon — slide 3 of 4')).toBeVisible()
   await h.page.keyboard.press('Escape')
+})
+
+/*
+ * The operator has the next point up as it is begun; a paragraph can run
+ * twenty seconds before the recogniser settles it.
+ */
+test('preached words move the deck as they are heard, before their paragraph settles', async () => {
+  await h.page.waitForTimeout(6_500)
+  asr.say('What things soever ye desire, when ye pray, believe that ye receive them', false)
+  await expect.poll(shownSlide, { timeout: 5_000 }).toBe(3)
+  asr.say('What things soever ye desire, when ye pray, believe that ye receive them, and ye shall have them.', true)
+})
+
+test('a slide stays up while it is being preached, and goes when the room is quiet', async () => {
+  await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 4 } })
+  try {
+    // Put up under the short hold: a slide already up keeps the hold it went up with.
+    asr.say('Go back one slide.')
+    await expect.poll(shownSlide, { timeout: 5_000 }).toBe(2)
+    // Twice the hold, talking all the way through it.
+    const until = Date.now() + 8_000
+    while (Date.now() < until) {
+      asr.say('Speak to the mountain, and say be thou removed.', true)
+      await h.page.waitForTimeout(1_000)
+    }
+    expect(await shownSlide(), 'the slide came down while it was still being preached').toBe(2)
+    await expect.poll(shownSlide, { timeout: 8_000 }).toBeNull()
+  } finally {
+    await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
+  }
+})
+
+// Last, because a verse up outranks the deck and would hold the screens from the tests after it.
+test('a verse the deck does not carry still goes up with Auto live on', async () => {
+  await autoLive(true)
+  asr.say('John chapter 3 verse 16, for God so loved the world.')
+  await expect.poll(async () => (await program()).content?.type, { timeout: 6_000 }).toBe('scripture')
+  await autoLive(false)
 })

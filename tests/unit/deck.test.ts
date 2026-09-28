@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { textSlide } from '../../src/shared/defaults'
 import type { ServiceItem } from '../../src/shared/types'
 import { DeckFollower, slideRequests } from '../../src/main/services/director/deck'
+import { findBook } from '../../src/main/services/bible/books'
 
 const sermon = (): ServiceItem => {
   const notes = [
@@ -128,5 +129,68 @@ describe('following what is preached', () => {
     deck.moved(2, 10_500)
     // Right after moving, the same words must not carry it further.
     expect(deck.hear('whosoever shall say unto this mountain', 12_000)).toBeNull()
+  })
+})
+
+describe('a verse the deck quotes', () => {
+  const bookIndex = (name: string): number => findBook(name)!.index
+  const deckOf = (texts: string[]): ServiceItem => ({
+    id: 'quotes',
+    kind: 'presentation',
+    name: 'quotes',
+    color: '#d97706',
+    slides: texts.map((t) => textSlide(t, { notes: t })),
+    tags: [],
+    createdAt: 0,
+    updatedAt: 0
+  })
+  const sermon = deckOf([
+    'Faith That Moves Mountains\nMark 11:22-24',
+    'Leviticus 6:12-13 (NKJV)\nAnd the fire on the altar shall be kept burning',
+    'Speak to the mountain',
+    'Bless the LORD, O my soul — Psalm 103:1-2',
+    'Isaiah 60 is the chapter we are in'
+  ])
+
+  it('knows every verse its slides quote, and not a chapter merely named', () => {
+    const deck = new DeckFollower(sermon)
+    const lev = bookIndex('Leviticus')
+    expect(deck.verses).toContain(`${lev}|6|12`)
+    expect(deck.verses).toContain(`${lev}|6|13`)
+    expect(deck.verses.some((v) => v.startsWith(`${bookIndex('Isaiah')}|60|`))).toBe(false)
+  })
+
+  it('goes onward to the slide quoting a verse read, in a deck preached in order', () => {
+    const deck = new DeckFollower(sermon)
+    deck.sync(0, 0)
+    expect(deck.slideQuoting([{ bookIndex: bookIndex('Leviticus'), chapter: 6, verse: 13 }])).toBe(1)
+    expect(deck.slideQuoting([{ bookIndex: bookIndex('Psalms'), chapter: 103, verse: 2 }])).toBe(3)
+    expect(deck.slideQuoting([{ bookIndex: bookIndex('John'), chapter: 3, verse: 16 }])).toBeNull()
+  })
+
+  it('does not go back to the title for a verse it lists', () => {
+    const deck = new DeckFollower(sermon)
+    deck.sync(2, 0)
+    expect(deck.slideQuoting([{ bookIndex: bookIndex('Mark'), chapter: 11, verse: 23 }])).toBeNull()
+  })
+
+  it('reads a chapter and verse the slide separated with a stop, or the reader with a speck', () => {
+    const deck = new DeckFollower(
+      deckOf([
+        'Thank God for the Ignition — Psalm 103.•1-2',
+        'Stir up the gift — 2 Timothy 1.6',
+        'First Service @ 7.45am, Second Service @ 9.45am'
+      ])
+    )
+    const ps = bookIndex('Psalms')
+    expect(deck.verses).toEqual(expect.arrayContaining([`${ps}|103|1`, `${ps}|103|2`, `${bookIndex('2 Timothy')}|1|6`]))
+    // A time on a slide is not a verse of anything.
+    expect(deck.verses).toHaveLength(3)
+  })
+
+  it('takes an announcement quoting it, wherever it is in a deck shown in any order', () => {
+    const deck = new DeckFollower(deckOf(['Our Year of Abundance', 'Born to shine (Isaiah 60: 1)', 'Bible Study']), { inOrder: false })
+    deck.sync(2, 0)
+    expect(deck.slideQuoting([{ bookIndex: bookIndex('Isaiah'), chapter: 60, verse: 1 }])).toBe(1)
   })
 })

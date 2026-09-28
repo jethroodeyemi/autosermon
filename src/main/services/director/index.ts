@@ -394,6 +394,30 @@ const follow = (row: Record<string, unknown>): void => {
   }
 }
 
+/*
+ * What the screens actually show, each time it changes, to the second.
+ *
+ * The app's own moves are not what the congregation saw: a hold runs out, a
+ * verse covers a slide, the operator clears. Scored from the moves alone, a
+ * deck slide the screens had dropped a minute before was counted as the app
+ * showing the wrong slide.
+ */
+let followedProgram = ''
+const followProgram = (): void => {
+  const up = ctx().services.program?.state().content ?? null
+  const slide = up?.type === 'slide' ? up : null
+  const key = `${up?.type ?? 'none'}|${slide?.itemId ?? ''}|${slide?.slideIndex ?? ''}|${up?.type === 'scripture' ? up.ref : ''}`
+  if (key === followedProgram) return
+  followedProgram = key
+  follow({
+    k: 'program',
+    at: now(),
+    type: up?.type ?? 'none',
+    ...(slide ? { name: items.get(slide.itemId)?.name ?? slide.itemId, slide: slide.slideIndex } : {}),
+    ...(up?.type === 'scripture' ? { ref: up.ref } : {})
+  })
+}
+
 const trace = (what: string, detail: unknown): void => {
   if (!TRACE) return
   try {
@@ -436,7 +460,8 @@ const state = (): DirectorState => {
           itemId: deck.itemId,
           name: items.get(deck.itemId)?.name ?? '',
           slide: deck.slide,
-          slides: items.get(deck.itemId)?.slides.length ?? 0
+          slides: items.get(deck.itemId)?.slides.length ?? 0,
+          verses: deck.verses
         }
       : null,
     sessionNames: sessions.map((s) => s.name),
@@ -649,8 +674,16 @@ const deckFor = (index: number): DeckFollower | null => {
   const id = session?.presentationId
   const item = id ? items.get(id) : undefined
   if (!item || !item.slides.length) return null
-  // Announcements are taken in any order; a sermon, a reading or a testimony is preached through.
-  const anyOrder = session?.kind === 'welcome' || session?.kind === 'offering'
+  /*
+   * Announcements are taken in any order; a sermon, a reading or a testimony
+   * is preached through. By the item's kind, or by name: the 27 Sep sheet
+   * called it "Welcoming, Announcement & Offerings, Testimony", which reads
+   * as a testimony, and the presentation itself was called Announcements.
+   */
+  const anyOrder =
+    session?.kind === 'welcome' ||
+    session?.kind === 'offering' ||
+    /\bannouncements?\b|\bnotices\b/i.test(`${session?.name ?? ''} ${item.name}`)
   return new DeckFollower(item, { inOrder: !anyOrder })
 }
 
@@ -671,27 +704,77 @@ const showDeckSlide = (to: number, why: string): void => {
   )
   if (shown === false) return
   deck.moved(to, now())
+  deckKeptAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   trace('deck', { name: item.name, to, why })
   follow({ k: 'deck', at: now(), name: item.name, slide: to, why, lagMs: shownLagMs, wall: Date.now() })
   publish()
 }
 
-/**
- * Follows the presentation through one line: what the speaker asked for at
- * once, and — from settled words only, and never over singing — what they
- * have gone on to preach.
+/** How often a deck slide still being talked over has its time on the screens renewed. */
+const DECK_KEEP_MS = 20_000
+let deckKeptAt = -Infinity
+
+/*
+ * A deck slide stays up while the speaker is still talking.
+ *
+ * Everything the app puts up by itself comes down after "Clear after", two
+ * minutes by default, as a backstop for a room that has gone quiet. A slide
+ * of the sermon is not that: on 27 Sep the operator kept the fifth point up
+ * from 11:23 to 11:27 while it was preached, and the app, having put the
+ * same slide up, blanked the screens two minutes in. Showing it again renews
+ * the hold, as a song slide's is renewed while it is sung; silence still
+ * takes it down.
  */
-const followDeck = (line: TranscriptLine, at: number, settledWords: string | null): void => {
+const keepDeckSlide = (at: number): void => {
+  const hold = holdMs()
+  // Renewed well inside the hold, whatever the church set it to; never, when nothing is ever cleared.
+  if (!deck || deck.slide === null || hold === undefined || at - deckKeptAt < Math.min(DECK_KEEP_MS, hold / 2)) return
+  const content = ctx().services.program?.state().content
+  if (content?.type !== 'slide' || content.itemId !== deck.itemId || content.slideIndex !== deck.slide) return
+  if (ctx().services.program?.show(content, { holdMs: holdMs(), rank: 'slide' }) !== false) deckKeptAt = at
+}
+
+/** How many words of each paragraph the follower has already heard. */
+const deckHeard = new Map<string, number>()
+
+/**
+ * Follows the presentation through one line: what the speaker asked for, and
+ * — never over singing — what they have gone on to preach.
+ *
+ * Words are heard as they arrive, not when their paragraph settles. A
+ * paragraph can run twenty seconds before it settles, and the operator has
+ * the next announcement up as soon as it is begun: over the 27 Sep
+ * announcements, replayed from the same recognition, settled words alone put
+ * six slides up a median 12 s after the operator and none on time; arriving
+ * words put four on time and the others 6-8 s after, with the same four
+ * missed and no slide put up that the settled words had not. Each word is
+ * heard once, from whichever version of its paragraph first carried it.
+ */
+const followDeck = (line: TranscriptLine, at: number): void => {
   if (!deck) return
   // Wherever the operator, or anything else, has put it since.
   const content = ctx().services.program?.state().content
   if (content?.type === 'slide' && content.itemId === deck.itemId) deck.sync(content.slideIndex, at)
   for (const move of deck.requests(line.id, line.text)) showDeckSlide(move.to, move.why)
-  const singing = soundSeen && at - singingAt < SINGING_MEMORY_MS
-  if (settledWords === null || singing) return
-  const move = deck.hear(settledWords, at)
+  const words = line.text.split(/\s+/).filter(Boolean)
+  const before = deckHeard.get(line.id) ?? 0
+  deckHeard.set(line.id, Math.max(before, words.length))
+  if (deckHeard.size > 200) for (const key of [...deckHeard.keys()].slice(0, 100)) deckHeard.delete(key)
+  const fresh = words.slice(before).join(' ')
+  /*
+   * Not while a song is on the screens: lyrics are not preaching. The room's
+   * sound is not the test — on 27 Sep the announcements had music under
+   * them, the voice gate heard singing through 81 of their 83 lines, and the
+   * follower, told to ignore singing, heard nothing of the announcements at
+   * all.
+   */
+  const up = ctx().services.program?.state().content
+  const songUp = up?.type === 'slide' && items.get(up.itemId)?.kind === 'song'
+  if (!fresh || songUp) return
+  const move = deck.hear(fresh, at)
   if (move) showDeckSlide(move.to, move.why)
+  else keepDeckSlide(at)
 }
 
 /**
@@ -1023,7 +1106,7 @@ const onLine = (line: TranscriptLine): void => {
     })
   }
   if (!line.final) {
-    followDeck(line, now(), null)
+    followDeck(line, now())
     followProvisional(line, now())
     return
   }
@@ -1044,7 +1127,7 @@ const onLine = (line: TranscriptLine): void => {
   const previous = votedText.get(line.id) ?? ''
   const fresh = line.text.startsWith(previous) ? line.text.slice(previous.length) : line.text
   votedText.set(line.id, line.text)
-  followDeck(line, at, fresh)
+  followDeck(line, at)
   if (votedText.size > 200) {
     for (const key of [...votedText.keys()].slice(0, 100)) votedText.delete(key)
   }
@@ -1437,6 +1520,13 @@ const onDetection = (detection: Detection): void => {
   // namer off a passage of scripture; see where it is used.
   if (detection.kind === 'direct') lastReadingAt = now()
   if (detection.kind !== 'direct') return
+  /*
+   * A verse the followed deck quotes is shown as the deck's slide: it is the
+   * slide the preacher made for that moment. The renderer leaves the verse
+   * itself off the screens for the same reason; see DirectorState.presentation.
+   */
+  const quoting = deck?.slideQuoting(detection.verses)
+  if (quoting !== undefined && quoting !== null && quoting !== deck?.slide) showDeckSlide(quoting, 'verse')
   tracker.observe('word', 1, now())
 }
 
@@ -1461,6 +1551,7 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
   markServiceTime(sound.atSeconds)
   trace('sound', { voiced: sound.voiced, at: sound.atSeconds })
   follow({ k: 'sound', at: now(), t: sound.atSeconds ?? null, voiced: sound.voiced })
+  if (FOLLOW_LOG) followProgram()
   // Every verdict, voiced or not: a switch asks what share of them were.
   const sliceAt = now()
   gateSlices = [

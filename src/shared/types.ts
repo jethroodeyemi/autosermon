@@ -930,7 +930,14 @@ export interface DirectorState {
    * The presentation this part of the service is followed through, and where
    * in it the follower is; null when the item names none.
    */
-  presentation: { itemId: Id; name: string; slide: number | null; slides: number } | null
+  presentation: {
+    itemId: Id
+    name: string
+    slide: number | null
+    slides: number
+    /** The verses its slides quote, as "book|chapter|verse": read out, they are shown as its slide. */
+    verses: string[]
+  } | null
   /**
    * The running order as the director resolved it, in order.
    *
