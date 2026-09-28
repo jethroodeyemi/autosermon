@@ -109,7 +109,8 @@ const TIMED = timedBlocks(process.env.SERVICE ?? 's01')
 const FROM = Number(process.env.FROM ?? TIMED?.from ?? 0)
 const SECONDS = Number(process.env.SECONDS ?? '0')
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
-const WAV = `.cache/services/${SERVICE}.wav`
+/** The audio played, when an experiment swaps it for another take of the same service: WAV=<file>. */
+const WAV = process.env.WAV ?? `.cache/services/${SERVICE}.wav`
 
 /*
  * A Sunday the app ran live replays against what it ran.
