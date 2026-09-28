@@ -290,6 +290,13 @@ export const repairHeardBooks = (text: string): string =>
       // citation. A single number after a word is a quantity.
       /^\s*[:.,-]?\s*\d{1,3}\b/.test(after)
     if (!announced) return whole
+    /*
+     * A clock time is not a chapter and verse, though it carries the colon
+     * that licenses the looser repairs below. On the 27 Sep announcements
+     * "the men will be meeting at 8:30 p.m. as well to 9:30 p.m." became "as
+     * Philemon 9:30", and Philemon 1:9 went up over the notices.
+     */
+    if (/^\s*[:.]\s*[0-5]\d\s*(?:[ap]\.?\s?m\b|o'?\s?clock\b)/i.test(after)) return whole
 
     /*
      * Said in so many words, or merely followed by a number.

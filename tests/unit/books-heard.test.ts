@@ -272,3 +272,27 @@ describe('the verse cue spelled as the Latin', () => {
     expect(repairHeardBooks(normaliseForDetection('zacchaeus 4 versus 7'))).toContain('Zechariah')
   })
 })
+
+describe('a clock time', () => {
+  /*
+   * A time carries a colon, and a colon licenses the looser repairs. On the
+   * 27 Sep announcements "the men will be meeting at 8:30 p.m. as well to
+   * 9:30 p.m." became "as Philemon 9:30", and Philemon 1:9 went up.
+   */
+  const times = [
+    'Tuesday, the men will be meeting at 8:30 p.m. as well to 9:30 p.m. and on Thursday, the prayer.',
+    'the women will be meeting at 8.30 p.m. as well to 9.30 p.m.',
+    'we meet as well to 9:30 pm',
+    'the service runs as well to 11:45 a.m.',
+    'prayer starts about 6:00 o clock'
+  ]
+  for (const said of times) {
+    it(`is not a chapter and verse: ${JSON.stringify(said)}`, () => {
+      expect(refs(said)).toEqual([])
+    })
+  }
+
+  it('still leaves a citation said with its colon to be repaired', () => {
+    expect(refs('turn to Filipinos 4:13')).toContain('Philippians 4:13')
+  })
+})
