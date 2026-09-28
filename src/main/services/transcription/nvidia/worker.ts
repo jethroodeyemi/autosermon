@@ -12,6 +12,7 @@
  * required from the install directory the driver passes in.
  *
  * Messages in:  { type: 'audio', samples: Float32Array } | { type: 'finish' }
+ *               | { type: 'vocals', from, samples } | { type: 'sung', from } | { type: 'spoken', from }
  * Messages out: ready | partial | closed | settled | finished | error
  * — see driver.ts for what each means to the transcript.
  */
@@ -23,6 +24,12 @@ const RATE = 16000
 const KEEP_SECONDS = 90
 /** The shortest stretch heard as nothing that is still worth reading for words. */
 const SILENT_READ_MIN_SECONDS = 1
+/**
+ * How long a sentence sung waits for the separator to have done its voices,
+ * before it is read from the room as before. The voices trail the room by the
+ * lookahead, up to a hop, and a run of the model: about two seconds.
+ */
+const VOICES_WAIT_MS = 4000
 
 export interface WorkerConfig {
   addonDir: string
@@ -44,7 +51,7 @@ export type WorkerOut =
   | { type: 'ready'; loadMs: number }
   | { type: 'partial'; seq: number; text: string; from: number; to: number }
   | { type: 'closed'; seq: number; text: string; from: number; to: number }
-  | { type: 'settled'; seq: number; text: string; from: number; to: number; ms: number }
+  | { type: 'settled'; seq: number; text: string; from: number; to: number; ms: number; voices: boolean; waitMs: number }
   | { type: 'finished' }
   | { type: 'error'; message: string; fatal: boolean }
 
@@ -146,6 +153,34 @@ const main = async (): Promise<void> => {
     return all.subarray(a, b)
   }
 
+  /*
+   * The voices the separator took from the band while the room sang: pieces in
+   * order, `from` a sample index on this timeline. And the stretches it sang,
+   * `to` open while it still is.
+   */
+  let voices: Array<{ from: number; samples: Float32Array }> = []
+  const sung: Array<{ from: number; to: number }> = []
+  const voicesEnd = (): number => {
+    const v = voices[voices.length - 1]
+    return v ? (v.from + v.samples.length) / RATE : 0
+  }
+  /** The voices for [from, to) seconds, when the separator has done all of it; null otherwise. */
+  const voicesBetween = (from: number, to: number): Float32Array | null => {
+    const a0 = Math.round(from * RATE)
+    const out = new Float32Array(Math.max(0, Math.round(to * RATE) - a0))
+    let covered = 0
+    for (const v of voices) {
+      const a = Math.max(a0, v.from)
+      const b = Math.min(a0 + out.length, v.from + v.samples.length)
+      if (b <= a) continue
+      out.set(v.samples.subarray(a - v.from, b - v.from), a - a0)
+      covered += b - a
+    }
+    return covered >= out.length ? out : null
+  }
+  const sungDuring = (from: number, to: number): boolean => sung.some((s) => s.from < to && s.to > from)
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
   /* Settling, one sentence at a time and in order, off this thread's own loop. */
   const queue: Array<{ seq: number; text: string; from: number; to: number }> = []
   /** What the sentence before settled as, for a word heard twice across the pause. */
@@ -161,9 +196,22 @@ const main = async (): Promise<void> => {
         const heardFrom = Math.max(bufferFrom, job.from - cfg.pad - cfg.context)
         const started = Date.now()
         let text = job.text
+        let fromVoices = false
+        let waitMs = 0
         try {
+          let samples = audioBetween(heardFrom, job.to)
+          // Sung: read from the voices without the band, once the separator has done them.
+          if (sungDuring(heardFrom, job.to)) {
+            while (voicesEnd() < job.to && Date.now() - started < VOICES_WAIT_MS && !finishing) await sleep(50)
+            waitMs = Date.now() - started
+            const separated = voicesBetween(heardFrom, job.to)
+            if (separated) {
+              samples = separated
+              fromVoices = true
+            }
+          }
           const s = offline.createStream()
-          s.acceptWaveform({ samples: audioBetween(heardFrom, job.to), sampleRate: RATE })
+          s.acceptWaveform({ samples, sampleRate: RATE })
           await offline.decodeAsync(s)
           const result = offline.getResult(s)
           let read = wordsFrom(result, job.from - cfg.pad - heardFrom)
@@ -175,7 +223,7 @@ const main = async (): Promise<void> => {
         }
         queue.shift()
         previous = text
-        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started })
+        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started, voices: fromVoices, waitMs })
       }
     } finally {
       settling = false
@@ -218,9 +266,19 @@ const main = async (): Promise<void> => {
     }
   }
 
-  port?.on('message', (m: { type: string; samples?: Float32Array }) => {
+  port?.on('message', (m: { type: string; samples?: Float32Array; from?: number }) => {
     try {
-      if (m.type === 'audio' && m.samples) {
+      if (m.type === 'vocals' && m.samples && m.from !== undefined) {
+        voices.push({ from: Math.round(m.from * RATE), samples: m.samples })
+        // Kept as long as the room's own audio is, and no longer.
+        const keepFrom = bufferFrom * RATE
+        while (voices.length > 1 && voices[0]!.from + voices[0]!.samples.length < keepFrom) voices = voices.slice(1)
+      } else if (m.type === 'sung' && m.from !== undefined) {
+        sung.push({ from: m.from, to: Infinity })
+      } else if (m.type === 'spoken' && m.from !== undefined) {
+        const open = sung[sung.length - 1]
+        if (open && open.to === Infinity) open.to = m.from
+      } else if (m.type === 'audio' && m.samples) {
         stream.acceptWaveform({ samples: m.samples, sampleRate: RATE })
         chunks.push(m.samples)
         fed += m.samples.length / RATE

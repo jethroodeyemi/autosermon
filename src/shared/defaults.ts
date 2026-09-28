@@ -522,6 +522,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     language: 'en',
     microphoneId: 'default',
     noiseReduction: false,
+    separateVoices: false,
     sampleRate: 48000,
     keepHistory: true,
     historyDays: 90,

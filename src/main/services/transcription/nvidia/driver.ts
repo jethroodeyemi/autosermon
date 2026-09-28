@@ -24,13 +24,14 @@
  * whisper keeps it.
  */
 import path from 'node:path'
-import { existsSync } from 'node:fs'
+import { appendFileSync, existsSync } from 'node:fs'
 import { Worker } from 'node:worker_threads'
 import { DriverStartError, TARGET_RATE, type DriverHost, type TranscriptionDriver } from '../modes'
 import { examineWindow } from '../voice-gate'
 import { log } from '../../../log'
 import { addonDir, componentDir, engineInstalled, modelInstalled, nvidiaModel } from './install'
 import type { WorkerConfig, WorkerOut } from './worker'
+import { VoiceSeparation } from '../separation/link'
 import type { TranscriptionMode } from '../../../../shared/types'
 
 /** One second of audio per gate verdict, as the whisper driver does it. */
@@ -39,6 +40,8 @@ const GATE_SLICE_SECONDS = 1
 const LOAD_TIMEOUT_MS = 60_000
 /** How long a stop waits for the last sentences to settle. */
 const FINISH_TIMEOUT_MS = 8_000
+/** A record of each sentence settled, whether from the separated voices and how long it waited; off unless named. */
+const SEPARATION_LOG = process.env.AUTOSERMON_SEPARATION_LOG ?? ''
 
 /**
  * What the transcript is told, from what the two models say.
@@ -131,6 +134,8 @@ export class NvidiaDriver implements TranscriptionDriver {
   private gated = 0
   private gateTail: Buffer = Buffer.alloc(0)
   private finished: (() => void) | null = null
+  /** The voice separator, while the church has it on and it is running. */
+  private separation: VoiceSeparation | null = null
 
   constructor(
     private readonly host: DriverHost,
@@ -207,6 +212,7 @@ export class NvidiaDriver implements TranscriptionDriver {
       throw new DriverStartError(`The NVIDIA engine could not start: ${err instanceof Error ? err.message : String(err)}`, true)
     }
     worker.on('message', (m: WorkerOut) => this.onWorker(m))
+    this.separation = await VoiceSeparation.open(ctx, (e, transfer) => this.worker?.postMessage(e, transfer ?? []))
     worker.on('error', (err) => {
       log.warn('nvidia: the engine stopped', err)
       if (this.running) this.host.setState('error', 'The NVIDIA speech engine stopped.')
@@ -231,6 +237,8 @@ export class NvidiaDriver implements TranscriptionDriver {
       this.finished = null
       await worker.terminate()
     }
+    await this.separation?.close()
+    this.separation = null
     this.worker = null
     this.gateTail = Buffer.alloc(0)
     this.host.setState('idle')
@@ -240,6 +248,8 @@ export class NvidiaDriver implements TranscriptionDriver {
     if (!this.running || !this.worker || !pcm.length) return
     this.heardAt = Date.now()
     const samples = toFloat32(pcm)
+    // A copy to the separator first: the engine's is handed over, not shared.
+    this.separation?.push(samples)
     this.worker.postMessage({ type: 'audio', samples }, [samples.buffer as ArrayBuffer])
     this.gate(pcm)
     void final
@@ -259,6 +269,14 @@ export class NvidiaDriver implements TranscriptionDriver {
         break
       case 'settled':
         this.lines.onSettled(m.seq, m.text)
+        if (SEPARATION_LOG) {
+          try {
+            appendFileSync(SEPARATION_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, voices: m.voices, waitMs: m.waitMs, wall: Date.now() })}
+`)
+          } catch {
+            // Diagnostics must never stop a service.
+          }
+        }
         break
       case 'finished':
         this.finished?.()
@@ -281,6 +299,7 @@ export class NvidiaDriver implements TranscriptionDriver {
       this.gateTail = this.gateTail.subarray(sliceBytes)
       const verdict = examineWindow(slice)
       this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds: this.gated })
+      this.separation?.verdict(verdict.reason === 'voiced', this.gated + GATE_SLICE_SECONDS)
       this.gated += GATE_SLICE_SECONDS
     }
   }

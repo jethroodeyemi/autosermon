@@ -8,6 +8,8 @@
  * asserting the button changed its label.
  */
 import { expect, test } from '@playwright/test'
+import { cpSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type { Settings } from '../../src/shared/types'
 
@@ -114,6 +116,29 @@ test('noise reduction, sample rate and device all reach the setting the capture 
   await expect
     .poll(async () => (await settings()).transcription.noiseReduction, { timeout: 5000 })
     .toBe(before.noiseReduction)
+})
+
+/*
+ * Taking the band out of the feed while the room sings. It is a download (a
+ * graphics-card runtime and a model), so until it is installed the row offers
+ * the install and no switch that would do nothing; once it is, the switch.
+ */
+test('separating voices is offered as an install, and then as a switch that is kept', async () => {
+  expect(await invoke(h.page, 'transcribe:separationStatus')).toEqual({ supported: true, installed: false })
+  await expect(row('Separate voices while singing').getByRole('button', { name: 'Install' })).toBeVisible()
+  expect((await settings()).transcription.separateVoices).toBe(false)
+
+  // Installed as the app's installer leaves it, without downloading it again here.
+  const installed = join(process.cwd(), '.cache/separation-install/models/separation')
+  test.skip(!existsSync(installed), 'no separator installed in .cache to copy')
+  cpSync(installed, join(h.userData, 'models', 'separation'), { recursive: true })
+  await open('microphone')
+  expect(await invoke(h.page, 'transcribe:separationStatus')).toEqual({ supported: true, installed: true })
+  await expect(row('Separate voices while singing').getByRole('button', { name: 'Install' })).toHaveCount(0)
+  await toggle('Separate voices while singing').click()
+  await expect.poll(async () => (await settings()).transcription.separateVoices).toBe(true)
+  await toggle('Separate voices while singing').click()
+  await expect.poll(async () => (await settings()).transcription.separateVoices).toBe(false)
 })
 
 test('every Advanced row writes the setting it names', async () => {

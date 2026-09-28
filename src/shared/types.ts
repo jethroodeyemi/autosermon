@@ -1258,6 +1258,12 @@ export interface Settings {
     language: string
     microphoneId: string
     noiseReduction: boolean
+    /**
+     * Take the band out of the room's feed while it sings, on the graphics card,
+     * so the settled lyrics are read from the voices alone. Needs the separator
+     * installed (Settings → Transcription); the NVIDIA engine only.
+     */
+    separateVoices: boolean
     sampleRate: 16000 | 44100 | 48000
     keepHistory: boolean
     historyDays: number

@@ -23,7 +23,9 @@ export default defineConfig({
         input: {
           index: resolve('src/main/index.ts'),
           // The NVIDIA engine's thread: its own file, started by path (see nvidia/driver.ts).
-          'nvidia-worker': resolve('src/main/services/transcription/nvidia/worker.ts')
+          'nvidia-worker': resolve('src/main/services/transcription/nvidia/worker.ts'),
+          // The voice separator's thread, likewise (see separation/worker.ts).
+          'separation-worker': resolve('src/main/services/transcription/separation/worker.ts')
         }
       }
     }

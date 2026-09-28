@@ -17,6 +17,7 @@ import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { installSeparation, separationInstalled, separationSupported } from './separation/install'
 import { log } from '../../log'
 import { endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -716,6 +717,11 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:gpu', async () => detectGpu())
 
     ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
+    ctx.handle('transcribe:separationStatus', async () => ({
+      supported: separationSupported(),
+      installed: await separationInstalled(ctx)
+    }))
+    ctx.handle('transcribe:installSeparation', async () => installSeparation(ctx))
 
     /*
      * Measured once and remembered, because it costs a few seconds of CPU and
