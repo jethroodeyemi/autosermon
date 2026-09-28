@@ -14,7 +14,7 @@
  *   ... --prod                               # the live account, from web/.env.production
  */
 import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -162,7 +162,7 @@ if (process.argv.includes('--webhook')) {
           ? text.replace(/STRIPE_WEBHOOK_SECRET=.*/, `STRIPE_WEBHOOK_SECRET="${hook.secret}"`)
           : `${text}${String.fromCharCode(10)}STRIPE_WEBHOOK_SECRET="${hook.secret}"${String.fromCharCode(10)}`
         writeFileSync(ENV, next)
-        console.log(`wrote STRIPE_WEBHOOK_SECRET into web/${ENV.split(/[\/]/).pop()}`)
+        console.log(`wrote STRIPE_WEBHOOK_SECRET into web/${basename(ENV)}`)
       }
     }
   }
