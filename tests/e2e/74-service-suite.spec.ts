@@ -111,6 +111,42 @@ const SECONDS = Number(process.env.SECONDS ?? '0')
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
 const WAV = `.cache/services/${SERVICE}.wav`
 
+/*
+ * A Sunday the app ran live replays against what it ran.
+ *
+ * PLAN=<file>, written by tests/asr/plan-from-profile.mjs from the church's
+ * own profile: that morning's order of service, the playlists its singing
+ * items named with every song in them, and the presentations its items
+ * followed. Without it the service is built from its recording as before.
+ */
+interface Plan {
+  service: string
+  /** The room's clock at the recording's first second. */
+  wallStart: string
+  name: string
+  sessions: Array<{
+    name: string
+    kind: string
+    start: string | null
+    minutes: number
+    playlist: string | null
+    presentation: string | null
+    /** The library folder the presentation is filed in, when the plan names one. */
+    presentationFolder?: string | null
+    autoLive?: string[]
+  }>
+  playlists: Array<{ name: string; items: ServiceItem[] }>
+}
+const PLAN: Plan | null = process.env.PLAN ? JSON.parse(readFileSync(process.env.PLAN, 'utf8')) : null
+/** Seconds into the recording of a time on the room's clock. */
+const onRecording = (clock: string): number => {
+  const secs = (t: string): number => {
+    const [h = 0, m = 0, s = 0] = t.split(':').map(Number)
+    return h * 3600 + m * 60 + s
+  }
+  return secs(clock) - secs(PLAN?.wallStart ?? '00:00:00')
+}
+
 interface Truth {
   duration: number
   segments: Array<{ at: number; kind: string; name: string }>
@@ -313,31 +349,90 @@ test('the app runs this whole service', async () => {
 
   /* ---------------------------------------------------------- the library */
 
-  const playlistSongs = corpusSongs(truth, SERVICE, { from: process.env.SONGS_FROM })
-  if (playlistSongs.fallback) console.warn(`SONGS FROM THE TRANSCRIPT: ${playlistSongs.fallback}`)
-  const items: ServiceItem[] = playlistSongs.songs.map((song) => ({
-    id: makeId(),
-    kind: 'song',
-    name: song.name,
-    color: '#e0407a',
-    slides: song.slides,
-    arrangement: null,
-    folderId: null,
-    themeId: null,
-    tags: ['Service'],
-    createdAt: Date.now(),
-    updatedAt: Date.now()
-  }))
-  for (const item of items) await invoke(h.page, 'library:saveItem', item)
+  let playlistSongs: ReturnType<typeof corpusSongs>
+  let items: ServiceItem[]
+  let playlist: Playlist
+  /** A plan's playlists and presentations, by name and by file, as saved in this profile. */
+  const planLists = new Map<string, string>()
+  const planDecks = new Map<string, string>()
+  if (PLAN) {
+    items = []
+    for (const list of PLAN.playlists) {
+      for (const item of list.items) {
+        await invoke(h.page, 'library:saveItem', { ...item, folderId: null })
+        if (!items.some((i) => i.id === item.id)) items.push(item)
+      }
+      const saved: Playlist = {
+        id: makeId(),
+        name: list.name,
+        itemIds: list.items.map((i) => i.id),
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      }
+      await invoke(h.page, 'library:savePlaylist', saved)
+      planLists.set(list.name, saved.id)
+    }
+    playlistSongs = {
+      songs: [],
+      titles: new Set(items.map((i) => i.name.toLowerCase().trim())),
+      fromLibrary: items.length,
+      fromTranscript: [],
+      fallback: null
+    }
+    // The decks the church's items followed, imported the way an operator would.
+    for (const file of new Set(PLAN.sessions.map((s) => s.presentation).filter((f): f is string => Boolean(f)))) {
+      const imported = await invoke<{ created: { items: string[] }; error?: string }>(h.page, 'doc:import', [file])
+      expect(imported.created.items, `${file} did not import: ${imported.error ?? ''}`).toHaveLength(1)
+      const id = imported.created.items[0]!
+      planDecks.set(file, id)
+      // Filed where the church keeps it, as an operator would: "Sermon Notes".
+      const folderName = PLAN.sessions.find((s) => s.presentation === file)?.presentationFolder
+      if (folderName) {
+        const snapshot = await invoke<{ items: ServiceItem[]; folders: Array<{ id: string; name: string }> }>(
+          h.page,
+          'library:snapshot'
+        )
+        const folder =
+          snapshot.folders.find((f) => f.name.toLowerCase() === folderName.toLowerCase()) ??
+          (await invoke<{ id: string; name: string }>(h.page, 'library:saveFolder', { id: makeId(), name: folderName, parentId: null }))
+        const item = snapshot.items.find((i) => i.id === id)!
+        await invoke(h.page, 'library:saveItem', { ...item, folderId: folder.id })
+      }
+    }
+    playlist = {
+      id: planLists.values().next().value ?? makeId(),
+      name: PLAN.playlists[0]?.name ?? `${SERVICE} songs`,
+      itemIds: PLAN.playlists[0]?.items.map((i) => i.id) ?? [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+  } else {
+    playlistSongs = corpusSongs(truth, SERVICE, { from: process.env.SONGS_FROM })
+    if (playlistSongs.fallback) console.warn(`SONGS FROM THE TRANSCRIPT: ${playlistSongs.fallback}`)
+    items = playlistSongs.songs.map((song) => ({
+      id: makeId(),
+      kind: 'song',
+      name: song.name,
+      color: '#e0407a',
+      slides: song.slides,
+      arrangement: null,
+      folderId: null,
+      themeId: null,
+      tags: ['Service'],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }))
+    for (const item of items) await invoke(h.page, 'library:saveItem', item)
 
-  const playlist: Playlist = {
-    id: makeId(),
-    name: `${SERVICE} songs`,
-    itemIds: items.map((i) => i.id),
-    createdAt: Date.now(),
-    updatedAt: Date.now()
+    playlist = {
+      id: makeId(),
+      name: `${SERVICE} songs`,
+      itemIds: items.map((i) => i.id),
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    await invoke(h.page, 'library:savePlaylist', playlist)
   }
-  await invoke(h.page, 'library:savePlaylist', playlist)
 
   /*
    * The order of service the church would have printed for this morning.
@@ -354,8 +449,12 @@ test('the app runs this whole service', async () => {
    * So the church's own sheet is used, with the times this recording actually
    * ran its parts at.
    */
-  const sheet = sheetFor(truth)
-  const parts = printedSchedule(sheet.rows)
+  const sheet = PLAN ? { name: PLAN.name } : sheetFor(truth)
+  const parts = PLAN
+    ? PLAN.sessions
+        .filter((s) => s.start)
+        .map((s) => ({ at: onRecording(`${s.start}:00`), kind: s.kind as SegmentKind, name: s.name, minutes: s.minutes }))
+    : printedSchedule(sheetFor(truth).rows)
   test.skip(parts.length < 2, `${SERVICE} has too little of an order of service to run`)
 
   /* --------------------------------------------------------- the settings */
@@ -506,11 +605,25 @@ test('the app runs this whole service', async () => {
      * That is the church's own answer for these items, and the app's default
      * — set explicitly here so the replay measures it rather than inheriting.
      */
-    ...(segmentSings(p.kind) ? { playlistId: playlist.id, autoLive: [] as [] } : {})
+    ...(segmentSings(p.kind) ? { playlistId: playlist.id, autoLive: [] as [] } : {}),
+    // A plan's item names its own list, its deck, and what it let go live.
+    ...(() => {
+      const planned = PLAN?.sessions.find((s) => s.name === p.name)
+      if (!planned) return {}
+      return {
+        playlistId: planned.playlist ? (planLists.get(planned.playlist) ?? null) : null,
+        presentationId: planned.presentation ? (planDecks.get(planned.presentation) ?? null) : null,
+        ...(planned.autoLive
+          ? { autoLive: planned.autoLive as Session['autoLive'] }
+          : segmentSings(p.kind)
+            ? { autoLive: [] as [] }
+            : {})
+      }
+    })()
   }))
   const schedule: Schedule = {
     id: makeId(),
-    name: `${SERVICE} order of service`,
+    name: PLAN ? PLAN.name : `${SERVICE} order of service`,
     sessions,
     createdAt: Date.now(),
     updatedAt: Date.now()

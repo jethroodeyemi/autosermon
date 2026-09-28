@@ -24,7 +24,8 @@ const CHUNK = Number(chunkArg)
 const env = readFileSync('.secrets/test.env', 'utf8')
 const KEY = /GEMINI_API_KEY\s*=\s*(.+)/.exec(env)?.[1]?.trim()
 if (!KEY) throw new Error('no GEMINI_API_KEY in .secrets/test.env')
-const MODEL = 'gemini-2.5-pro'
+// Pro by default; TRUTH_MODEL=gemini-2.5-flash when the key's Pro quota is spent for the day.
+const MODEL = process.env.TRUTH_MODEL ?? 'gemini-2.5-pro'
 
 const SCHEMA = {
   type: 'object',
