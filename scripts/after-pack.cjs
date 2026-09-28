@@ -1,0 +1,66 @@
+/**
+ * Refuses to let a packaged app out holding anything but the app.
+ *
+ * electron-builder's `files` used to be a list of exclusions, so everything it
+ * did not name went into app.asar: the first packaged build was a 12.7 GB
+ * archive carrying .cache (a church's recorded services and every analysis
+ * run), .secrets (API keys), the website's source, screenshots and test
+ * results. `files` is an allowlist now; this is what keeps it one. It runs
+ * after every pack (electron-builder.yml `afterPack`) and fails the build
+ * rather than the church:
+ *
+ *   - app.asar holds out/, node_modules/ and package.json at its top, nothing else
+ *   - no .env file, .secrets or .cache anywhere in it, or in the resources
+ *     copied beside it
+ *   - no recording (audio or video) anywhere in either
+ *   - the archive stays under MAX_ASAR_MB
+ */
+const { existsSync, readdirSync, statSync } = require('node:fs')
+const { join, relative, sep } = require('node:path')
+const asar = require('@electron/asar')
+
+/** The whole app is a few tens of MB; models and engines are downloaded after install. */
+const MAX_ASAR_MB = 300
+const TOP_LEVEL = new Set(['out', 'node_modules', 'package.json'])
+const SECRET = /(^|\/)(\.env(\.[^/]*)?|\.secrets|\.cache)(\/|$)/i
+const RECORDING = /\.(wav|mp3|m4a|flac|ogg|mp4|mov|mkv|webm)$/i
+
+const walk = (dir) =>
+  readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name)
+    return entry.isDirectory() ? walk(path) : [path]
+  })
+
+const resourcesDir = (context) =>
+  context.electronPlatformName === 'darwin'
+    ? join(context.appOutDir, `${context.packager.appInfo.productFilename}.app`, 'Contents', 'Resources')
+    : join(context.appOutDir, 'resources')
+
+exports.default = async function afterPack(context) {
+  const resources = resourcesDir(context)
+  const archive = join(resources, 'app.asar')
+  if (!existsSync(archive)) throw new Error(`after-pack: no app.asar at ${archive}`)
+
+  const problems = []
+  const mb = statSync(archive).size / 1048576
+  if (mb > MAX_ASAR_MB) problems.push(`app.asar is ${Math.round(mb)} MB, over ${MAX_ASAR_MB}`)
+
+  const inArchive = asar.listPackage(archive).map((p) => p.split(sep).join('/').replace(/^\/+/, ''))
+  for (const top of new Set(inArchive.map((p) => p.split('/')[0]))) {
+    if (!TOP_LEVEL.has(top)) problems.push(`app.asar holds /${top}, which is not the app`)
+  }
+  const beside = walk(resources)
+    .filter((file) => file !== archive)
+    .map((file) => relative(resources, file).split(sep).join('/'))
+  for (const path of [...inArchive, ...beside]) {
+    if (SECRET.test(path)) problems.push(`${path} is secrets or cache`)
+    else if (RECORDING.test(path)) problems.push(`${path} is a recording`)
+  }
+
+  if (problems.length) {
+    const shown = problems.slice(0, 20).map((p) => `  - ${p}`).join('\n')
+    const more = problems.length > 20 ? `\n  … and ${problems.length - 20} more` : ''
+    throw new Error(`after-pack: this build is not fit to ship:\n${shown}${more}`)
+  }
+  console.log(`  • after-pack: app.asar ${mb.toFixed(1)} MB, ${inArchive.length} entries, nothing but the app`)
+}

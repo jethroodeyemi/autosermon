@@ -6,18 +6,18 @@ directories:
   buildResources: build
   output: release/${version}
 
+# What goes into the app: the built code and its manifest, and nothing else.
+# The production dependencies are added from package.json on their own.
+#
+# This was a list of exclusions, and everything it did not name went in: the
+# first packaged build was a 12.7 GB archive holding .cache (the recorded
+# services and every analysis run), .secrets, the website's source, screenshots
+# and test results. scripts/after-pack.cjs refuses any archive that holds more.
 files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!_design/*'
-  - '!scripts/*'
-  - '!tests/*'
-  - '!docs/*'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!electron-builder.yml'
-  - '!playwright.config.ts'
-  - '!{.eslintrc,.prettierrc,tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml,package-lock.json}'
+  - out/**/*
+  - package.json
+
+afterPack: scripts/after-pack.cjs
 
 # Bible translations and other read-only payloads ride along unpacked so they can
 # be streamed from disk rather than unpacked out of the asar at runtime.
@@ -89,6 +89,20 @@ linux:
   icon: build/icon.png
   maintainer: AutoSermon
 
+# What an installed app checks for updates, and where a release is uploaded.
+#
+# The first entry is what goes into the app's app-update.yml: the bucket itself,
+# not its CDN, so a new latest.yml is never served stale. Channels are the feed's
+# own file names (latest.yml, beta.yml), all in one folder.
+#
+# The second is where `electron-builder --publish always` uploads, with
+# DO_KEY_ID and DO_SECRET_KEY set to the bucket's own key (.secrets/). Objects
+# go up public-read, which is how electron-updater and the site's download
+# links fetch them.
 publish:
-  provider: generic
-  url: https://updates.autosermon.app/${channel}
+  - provider: generic
+    url: https://autosermon-releases.nyc3.digitaloceanspaces.com/updates
+  - provider: spaces
+    name: autosermon-releases
+    region: nyc3
+    path: updates
