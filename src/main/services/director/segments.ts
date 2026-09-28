@@ -131,12 +131,13 @@ export const sustainsSinging = (verdicts: ReadonlyArray<{ at: number; voiced: bo
 }
 
 /**
- * How lately a presentation must have moved for its item to be still going.
- *
- * The longest a slide stayed up in the 27 Sep sermon was seven minutes, the
- * sixth point, preached from 11:27 to 11:34.
+ * The bounds on how lately a presentation must have moved for its item to be
+ * still going; within them, its own pace decides (see `preachingNow`). The
+ * longest a slide stayed up in the 27 Sep sermon was seven minutes, the sixth
+ * point, preached from 11:27 to 11:34.
  */
-const PREACHING_GAP_MS = 8 * 60_000
+const PREACHING_GAP_MIN_MS = 2 * 60_000
+const PREACHING_GAP_MAX_MS = 10 * 60_000
 
 /**
  * How long a sermon may outstay its printed end while its slides still move.
@@ -512,13 +513,26 @@ export class SegmentTracker {
    * Counted for the item it happened in only, like everything else here.
    */
   observePreaching(now: number): void {
+    if (this.lastPreached > 0) this.longestPreachGap = Math.max(this.longestPreachGap, now - this.lastPreached)
     this.lastPreached = now
   }
 
   private lastPreached = 0
+  /** The longest this item's presentation has gone without moving, which is its own pace. */
+  private longestPreachGap = 0
 
+  /*
+   * Still going: moved more lately than half as long again as it has ever
+   * gone without moving. A deck's own pace, because decks differ by an order
+   * of magnitude — the 27 Sep sermon held a point for seven minutes and the
+   * announcements changed slide every half minute, and a fixed eight minutes
+   * held the announcements open five minutes past their end, into the video
+   * and the start of the choir.
+   */
   private preachingNow(now: number): boolean {
-    return this.lastPreached > 0 && now - this.lastPreached < PREACHING_GAP_MS
+    if (this.lastPreached <= 0) return false
+    const gap = Math.min(PREACHING_GAP_MAX_MS, Math.max(PREACHING_GAP_MIN_MS, this.longestPreachGap * 1.5))
+    return now - this.lastPreached < gap
   }
 
   /** A heard line matched a song on the list. */
@@ -621,6 +635,7 @@ export class SegmentTracker {
     // Evidence belongs to the segment that produced it.
     this.marks = []
     this.lastPreached = 0
+    this.longestPreachGap = 0
     return move
   }
 
@@ -980,6 +995,7 @@ export class SegmentTracker {
     this.heldUntil = 0
     this.slipMs = 0
     this.lastPreached = 0
+    this.longestPreachGap = 0
   }
 
   /** Exposed so the director can report how sure it is. */

@@ -409,6 +409,21 @@ describe('SegmentTracker', () => {
       expect(tracker.advance(31 * minute, clockAt('09:21'))?.to).toBe(6)
     })
 
+    it('lets announcements go at their own pace, not a sermon’s', () => {
+      /*
+       * 27 Sep: slides every half minute, the last at 10:37, the video at
+       * 10:38. Eight quiet minutes, right for a sermon point, held the
+       * announcements to 10:45.
+       */
+      const tracker = new SegmentTracker(sessions())
+      tracker.moveTo(3, 0, 'clock') // Welcoming, printed 08:30 to 08:40
+      const s = 1_000
+      // A slide every thirty seconds from 08:32, the last at 08:37:30.
+      for (let at = 120; at <= 450; at += 30) tracker.observePreaching(at * s)
+      // At 08:40 the last slide is two and a half minutes old: past this deck's pace, so the clock moves it on.
+      expect(tracker.advance(600 * s, atSeconds('08:40:00'))?.to).toBe(4)
+    })
+
     it('does not carry a sermon slide over into the next item', () => {
       const tracker = new SegmentTracker(sessions())
       tracker.moveTo(5, 0, 'clock')
