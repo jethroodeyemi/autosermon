@@ -128,7 +128,7 @@ const componentBytes = (c: NvidiaComponent): number => c.files.reduce((sum, [, s
 /** Both halves; a pair shares the settling model, which is only fetched once. */
 export const modelBytes = (def: NvidiaModelDef): number => componentBytes(def.stream) + componentBytes(def.settle)
 
-export const sizeOf = async (file: string): Promise<number> => {
+const sizeOf = async (file: string): Promise<number> => {
   try {
     const stat = await fs.stat(file)
     return stat.isFile() ? stat.size : 0
@@ -156,7 +156,7 @@ const componentInstalled = async (ctx: ServiceContext, c: NvidiaComponent): Prom
 export const modelInstalled = async (ctx: ServiceContext, def: NvidiaModelDef): Promise<boolean> =>
   (await componentInstalled(ctx, def.stream)) && (await componentInstalled(ctx, def.settle))
 
-export const fetchTo = async (ctx: ServiceContext, what: { label: string; url: string; bytes: number }, dest: string): Promise<void> => {
+const fetchTo = async (ctx: ServiceContext, what: { label: string; url: string; bytes: number }, dest: string): Promise<void> => {
   const part = `${dest}.part`
   await fs.mkdir(path.dirname(dest), { recursive: true })
   const res = await fetch(what.url)

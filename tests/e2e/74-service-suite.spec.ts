@@ -111,13 +111,6 @@ const SECONDS = Number(process.env.SECONDS ?? '0')
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
 /** The audio played, when an experiment swaps it for another take of the same service: WAV=<file>. */
 const WAV = process.env.WAV ?? `.cache/services/${SERVICE}.wav`
-/**
- * The voice separator on: SEPARATE=1. Its install (runtime and model) is copied
- * from SEPARATION_DIR, or from .cache/separation-install/models/separation,
- * where the app's own installer put it.
- */
-const SEPARATE = process.env.SEPARATE === '1'
-const SEPARATION_DIR = process.env.SEPARATION_DIR ?? '.cache/separation-install/models/separation'
 
 /*
  * A Sunday the app ran live replays against what it ran.
@@ -349,10 +342,6 @@ test('the app runs this whole service', async () => {
     mkdirSync(join(profileModels, 'bin'), { recursive: true })
     if (NVIDIA) {
       for (const part of nvidiaParts) cpSync(join(nvidiaDir, part), join(profileModels, 'nvidia', part), { recursive: true })
-      if (SEPARATE) {
-        expect(existsSync(SEPARATION_DIR), `SEPARATE=1 but no separator at ${SEPARATION_DIR}`).toBe(true)
-        cpSync(SEPARATION_DIR, join(profileModels, 'separation'), { recursive: true })
-      }
     } else {
       copyFileSync(join(root, modelFile!), join(profileModels, modelFile!))
       for (const f of readdirSync(engineDir)) copyFileSync(join(engineDir, f), join(profileModels, 'bin', f))
@@ -484,8 +473,7 @@ test('the app runs this whole service', async () => {
           localBinary: binary!,
           localModel: modelId,
           microphoneId: 'no-such-microphone',
-          language: 'en',
-          separateVoices: SEPARATE
+          language: 'en'
         },
     ai: { defaultProvider: 'ollama', defaultModel: 'llama3.1', providers: { ollama: { baseUrl: modelUrl } } },
     bible: {

@@ -31,7 +31,6 @@ import { examineWindow } from '../voice-gate'
 import { log } from '../../../log'
 import { addonDir, componentDir, engineInstalled, modelInstalled, nvidiaModel } from './install'
 import type { WorkerConfig, WorkerOut } from './worker'
-import { VoiceSeparation } from '../separation/link'
 import { SINGING_BACKFILL, SingingSwitch } from '../singing-switch'
 import type { TranscriptionMode } from '../../../../shared/types'
 
@@ -41,8 +40,8 @@ const GATE_SLICE_SECONDS = 1
 const LOAD_TIMEOUT_MS = 60_000
 /** How long a stop waits for the last sentences to settle. */
 const FINISH_TIMEOUT_MS = 8_000
-/** A record of each sentence settled, whether from the separated voices and how long it waited; off unless named. */
-const SEPARATION_LOG = process.env.AUTOSERMON_SEPARATION_LOG ?? ''
+/** A record of each sentence settled, whether it was sung and how long its reading took; off unless named. */
+const SETTLE_LOG = process.env.AUTOSERMON_SETTLE_LOG ?? ''
 
 /**
  * What the transcript is told, from what the two models say.
@@ -135,8 +134,6 @@ export class NvidiaDriver implements TranscriptionDriver {
   private gated = 0
   private gateTail: Buffer = Buffer.alloc(0)
   private finished: (() => void) | null = null
-  /** The voice separator, while the church has it on and it is running. */
-  private separation: VoiceSeparation | null = null
   /** Whether the room is singing, from the gate's verdicts; a sung sentence is settled differently. */
   private singing = new SingingSwitch()
 
@@ -190,8 +187,8 @@ export class NvidiaDriver implements TranscriptionDriver {
        * seconds between the stream's endpoints — and read cold it loses a
        * full band: over ten windows of s14's worship set, Parakeet heard 44%
        * of the caption words and nothing at all in two; with a second before
-       * each, 64% and none empty. The voice separator took the band out for
-       * the same gain and a two-second wait. On the app's own sung lines, the
+       * each, 64% and none empty. Separating the voices from the band gave
+       * the same gain after a two-second wait. On the app's own sung lines, the
        * lines carrying two or more words of the song sheet went from 85 to 92.
        */
       singingContext: 1,
@@ -230,7 +227,6 @@ export class NvidiaDriver implements TranscriptionDriver {
       throw new DriverStartError(`The NVIDIA engine could not start: ${err instanceof Error ? err.message : String(err)}`, true)
     }
     worker.on('message', (m: WorkerOut) => this.onWorker(m))
-    this.separation = await VoiceSeparation.open(ctx, (e, transfer) => this.worker?.postMessage(e, transfer ?? []))
     worker.on('error', (err) => {
       log.warn('nvidia: the engine stopped', err)
       if (this.running) this.host.setState('error', 'The NVIDIA speech engine stopped.')
@@ -255,8 +251,6 @@ export class NvidiaDriver implements TranscriptionDriver {
       this.finished = null
       await worker.terminate()
     }
-    await this.separation?.close()
-    this.separation = null
     this.worker = null
     this.gateTail = Buffer.alloc(0)
     this.host.setState('idle')
@@ -266,8 +260,6 @@ export class NvidiaDriver implements TranscriptionDriver {
     if (!this.running || !this.worker || !pcm.length) return
     this.heardAt = Date.now()
     const samples = toFloat32(pcm)
-    // A copy to the separator first: the engine's is handed over, not shared.
-    this.separation?.push(samples)
     this.worker.postMessage({ type: 'audio', samples }, [samples.buffer as ArrayBuffer])
     this.gate(pcm)
     void final
@@ -287,9 +279,9 @@ export class NvidiaDriver implements TranscriptionDriver {
         break
       case 'settled':
         this.lines.onSettled(m.seq, m.text)
-        if (SEPARATION_LOG) {
+        if (SETTLE_LOG) {
           try {
-            appendFileSync(SEPARATION_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, sung: m.sung, voices: m.voices, waitMs: m.waitMs, wall: Date.now() })}
+            appendFileSync(SETTLE_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, sung: m.sung, wall: Date.now() })}
 `)
           } catch {
             // Diagnostics must never stop a service.
@@ -319,14 +311,8 @@ export class NvidiaDriver implements TranscriptionDriver {
       this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds: this.gated })
       const change = this.singing.observe(verdict.reason === 'voiced')
       const at = this.gated + GATE_SLICE_SECONDS
-      if (change === 'start') {
-        const from = Math.max(0, at - SINGING_BACKFILL)
-        this.worker?.postMessage({ type: 'sung', from })
-        this.separation?.start(from)
-      } else if (change === 'stop') {
-        this.worker?.postMessage({ type: 'spoken', from: at })
-        this.separation?.stop(at)
-      }
+      if (change === 'start') this.worker?.postMessage({ type: 'sung', from: Math.max(0, at - SINGING_BACKFILL) })
+      else if (change === 'stop') this.worker?.postMessage({ type: 'spoken', from: at })
       this.gated += GATE_SLICE_SECONDS
     }
   }

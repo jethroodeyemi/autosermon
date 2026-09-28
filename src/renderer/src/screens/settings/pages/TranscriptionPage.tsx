@@ -702,59 +702,6 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
 
 /* ------------------------------------------------------ microphone tab */
 
-/**
- * Taking the band out of the feed while the room sings.
- *
- * Installed on demand, like the NVIDIA models: a graphics-card runtime and a
- * model, 134 MB on disk. Only the NVIDIA engine reads from the voices.
- */
-const VoiceSeparationRow: React.FC<{ checked: boolean; nvidia: boolean; onChange: (on: boolean) => void }> = ({
-  checked,
-  nvidia,
-  onChange
-}) => {
-  const { push } = useToast()
-  const [status, setStatus] = useState<{ supported: boolean; installed: boolean } | null>(null)
-  const [busy, setBusy] = useState(false)
-  const refresh = useCallback(async () => setStatus(await window.autosermon['transcribe:separationStatus']()), [])
-  useEffect(() => {
-    void refresh()
-  }, [refresh])
-  const desc =
-    'While the room sings, takes the band out of the feed on the graphics card, so the lyrics that settle are read from the voices alone. Speech is left as it is.'
-  if (status && !status.supported) {
-    return <SwitchRow label="Separate voices while singing" desc="Needs Windows on a 64-bit processor." checked={false} disabled onChange={() => undefined} />
-  }
-  if (status && !status.installed) {
-    return (
-      <ActionRow
-        label="Separate voices while singing"
-        desc={`${desc} Installs a graphics-card runtime and a model, 134 MB.`}
-        button="Install"
-        busy={busy}
-        onClick={() => {
-          setBusy(true)
-          void window.autosermon['transcribe:installSeparation']()
-            .then(async (res) => {
-              if (!res.ok) push('error', res.error ?? 'The voice separator could not be installed.')
-              await refresh()
-            })
-            .finally(() => setBusy(false))
-        }}
-      />
-    )
-  }
-  return (
-    <SwitchRow
-      label="Separate voices while singing"
-      desc={nvidia ? desc : `${desc} Only the NVIDIA speech engine uses it.`}
-      checked={checked}
-      disabled={!status}
-      onChange={onChange}
-    />
-  )
-}
-
 const MicrophoneTab: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -866,11 +813,6 @@ const MicrophoneTab: React.FC = () => {
           desc="Filters steady background noise out of the microphone. Leave it off for a choir: it treats a held note as noise."
           checked={t.noiseReduction}
           onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
-        />
-        <VoiceSeparationRow
-          checked={t.separateVoices}
-          nvidia={t.localModel.startsWith('nvidia')}
-          onChange={(separateVoices) => void patchSettings({ transcription: { separateVoices } })}
         />
         <SegRow
           label="Sample rate"

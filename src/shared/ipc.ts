@@ -504,10 +504,6 @@ export interface ApiSchema {
   /** Whether this platform has a published build to download at all. */
   'transcribe:engineInstallable': () => Promise<boolean>
   'transcribe:installLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
-  /** Whether the voice separator can run here, and whether it is installed. */
-  'transcribe:separationStatus': () => Promise<{ supported: boolean; installed: boolean }>
-  /** Downloads the voice separator: onnxruntime's DirectML runtime and the model. */
-  'transcribe:installSeparation': () => Promise<{ ok: boolean; error?: string }>
   /**
    * Times a model over one window of audio on this computer.
    *
@@ -734,7 +730,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:detect', 'transcribe:devices', 'transcribe:localModels', 'transcribe:installLocalModel',
   'transcribe:benchmarkModel',
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
-  'transcribe:installLocalEngine', 'transcribe:engineInstallable', 'transcribe:separationStatus', 'transcribe:installSeparation',
+  'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',

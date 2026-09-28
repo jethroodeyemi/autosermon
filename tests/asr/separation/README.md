@@ -35,3 +35,13 @@ Traps, each met once:
 - The tool calls `ffmpeg`: put `.cache/tools` on PATH.
 - Roformers default to eight overlapping passes; on the 1650 that is minutes
   per seven-second window. `--overlap 2`, and even then they are far from live.
+
+## What came of it
+
+It worked offline (full-band singing 44 → 60% of caption words) and was built
+into the app, but live it made every sung line wait about two seconds for the
+separated voices. Read against the app's own sung lines, the gain was not the
+separation: it was the second of audio before each line that the separated
+copy happened to bring. The app now reads a sung line with a second of context
+from the room (`singingContext` in nvidia/driver.ts) and settles in ~0.45 s;
+the separator was taken out.
