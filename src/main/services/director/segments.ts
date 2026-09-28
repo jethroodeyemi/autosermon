@@ -104,6 +104,51 @@ const SINGING_GAP_MS = 40_000
  */
 const SINGING_HOLDS_MS = 1_200_000
 
+/*
+ * Singing, for the order of service, is most of a minute sung.
+ *
+ * The gate gives a verdict a second, and a single sung second used to count:
+ * the room was "singing" while any verdict in forty seconds said so. That is
+ * not a stuck gate but an ordinary one — through the 27 Sep prayer session
+ * and announcements, spoken over a keyboard, it called 13 to 38 seconds of
+ * every minute sung, where the choir and the worship set were 56 to 60. So
+ * the worship item was held open by its own singing rule through the whole
+ * prayer, twenty minutes, and the app went from Praise & Worship straight to
+ * the video, never entering the prayer or the announcements; an operator had
+ * to move it by hand. Replayed from the same run's verdicts, three quarters
+ * of the last minute moves it on at the printed times and still holds a set
+ * the choir is really singing.
+ */
+export const SUSTAINED_SINGING_SHARE = 0.75
+export const SUSTAINED_SINGING_WINDOW_MS = 60_000
+
+/** Whether the gate has called most of the last minute sung, given its verdicts. */
+export const sustainsSinging = (verdicts: ReadonlyArray<{ at: number; voiced: boolean }>, now: number): boolean => {
+  const minute = verdicts.filter((v) => now - v.at <= SUSTAINED_SINGING_WINDOW_MS && v.at <= now)
+  // Half a minute of verdicts at least: the first seconds of a service are not a minute.
+  if (minute.length < 30) return false
+  return minute.filter((v) => v.voiced).length / minute.length >= SUSTAINED_SINGING_SHARE
+}
+
+/**
+ * How lately a presentation must have moved for its item to be still going.
+ *
+ * The longest a slide stayed up in the 27 Sep sermon was seven minutes, the
+ * sixth point, preached from 11:27 to 11:34.
+ */
+const PREACHING_GAP_MS = 8 * 60_000
+
+/**
+ * How long a sermon may outstay its printed end while its slides still move.
+ *
+ * Longer than singing's twenty minutes, because the thing that cap guards
+ * against cannot happen here: a gate can stick reporting singing, but every
+ * slide the follower moves to needs that slide's own words heard. 27 Sep ran
+ * twenty minutes over, which is ordinary, and a cap of twenty would have taken
+ * the service off the sermon in its last minute.
+ */
+const PREACHING_HOLDS_MS = 45 * 60_000
+
 /** How far ahead of its printed start an item may be entered on what is heard. See startsSoon. */
 const EARLY_ENTRY_MINUTES = 5
 
@@ -442,6 +487,7 @@ export class SegmentTracker {
    * the sermon, because singing had to argue its case through the same
    * thresholds as a half-heard phrase.
    */
+  /** Called only while the room sustains it; see `sustainsSinging`. */
   observeSinging(now: number): void {
     if (!this.singingSince || now - this.lastSinging > SINGING_GAP_MS) this.singingSince = now
     this.lastSinging = now
@@ -459,6 +505,21 @@ export class SegmentTracker {
    * on the list. Lyrics lift the five-minute limit on entering early.
    */
   private lastLyrics = 0
+
+  /**
+   * The item's presentation moved on what was said: its preacher is still on it.
+   *
+   * Counted for the item it happened in only, like everything else here.
+   */
+  observePreaching(now: number): void {
+    this.lastPreached = now
+  }
+
+  private lastPreached = 0
+
+  private preachingNow(now: number): boolean {
+    return this.lastPreached > 0 && now - this.lastPreached < PREACHING_GAP_MS
+  }
 
   /** A heard line matched a song on the list. */
   observeLyrics(now: number): void {
@@ -506,31 +567,50 @@ export class SegmentTracker {
     }))
   }
 
-  /** Moves to a segment by index, as the operator or a cue demands. */
   /**
-   * The operator put the service here, and it stays until they move it again.
+   * The operator put the service here, and it stays for that item.
    *
    * On 27 Sep the desk moved the service back to the workers' prayer, to the
    * AMCA update and to Father's Blessing, and each time it was gone again in
    * seconds: a video's soundtrack and a keyboard under a prayer read as
    * singing, and once an item's printed time had passed the clock took it
    * straight back. The person at the desk can see the room; the clock and the
-   * waveform cannot. Nothing automatic moves a held service — "Follow the
-   * order of service" in the same menu hands it back.
+   * waveform cannot. Nothing automatic moves the item they chose.
+   *
+   * For that item. Held until "Follow the order of service" was chosen, one
+   * click meant clicking for the rest of the morning: replaying 27 Sep, the
+   * desk brought the prayer in a few minutes early and the app never moved on
+   * its own again — not into the announcements, the choir or the sermon. So
+   * the item chosen keeps the service for its printed length from the click,
+   * and the sheet then runs on from there: every later printed time moves by
+   * however far the desk moved this one. "Follow the order of service" goes
+   * back to the printed times as they stand.
    */
   private held = false
+  /** When, on the service's clock, the item the operator chose has had its printed length. */
+  private heldUntil = 0
+  /** How far the operator's last move put the sheet behind its printed times; negative when ahead. */
+  private slipMs = 0
 
   get heldByOperator(): boolean {
     return this.held
   }
 
-  /** Hands a held service back to the clock and the room. */
+  /** Hands a held service back to the clock and the room, on the times as printed. */
   resume(): void {
     this.held = false
+    this.heldUntil = 0
+    this.slipMs = 0
   }
 
-  moveTo(index: number, now: number, reason: SegmentMove['reason']): SegmentMove | null {
-    if (reason === 'operator') this.held = index >= 0
+  /** The time of day the printed times are read against: the clock, less the operator's last move. */
+  sheetClock(wallClock: Date): Date {
+    return new Date(wallClock.getTime() - this.slipMs)
+  }
+
+  /** Moves to a segment by index, as the operator or a cue demands. */
+  moveTo(index: number, now: number, reason: SegmentMove['reason'], wallClock?: Date): SegmentMove | null {
+    if (reason === 'operator') this.holdFor(index, now, wallClock)
     if (index === this.index || index < -1 || index >= this.sessions.length) return null
     const move: SegmentMove = { from: this.index, to: index, reason }
     this.index = index
@@ -540,7 +620,35 @@ export class SegmentTracker {
     this.heldSince = 0
     // Evidence belongs to the segment that produced it.
     this.marks = []
+    this.lastPreached = 0
     return move
+  }
+
+  /**
+   * Holds the item the operator chose for its printed length, and moves the
+   * rest of the sheet so the next item is due that long after the click.
+   *
+   * The length is what the Timer counts down for it; failing that, the gap to
+   * the next printed time; failing both, there is nothing to measure and the
+   * item is held until it is handed back, as before.
+   */
+  private holdFor(index: number, now: number, wallClock: Date | undefined): void {
+    this.held = index >= 0
+    if (!this.held) {
+      this.heldUntil = 0
+      return
+    }
+    const times = onSheet(this.sessions)
+    const here = times[index]
+    const later = times.slice(index + 1).find((t): t is number => t !== null)
+    const duration = this.sessions[index]?.duration ?? 0
+    const printed =
+      duration > 0 ? duration * 1000 : here !== null && here !== undefined && later !== undefined ? (later - here) * 60_000 : 0
+    this.heldUntil = printed > 0 ? now + printed : Infinity
+    const first = times.find((t): t is number => t !== null)
+    if (!wallClock || later === undefined || first === undefined || printed <= 0) return
+    const clockMs = (nowOnSheet(wallClock, first) * 60 + wallClock.getSeconds()) * 1000 + wallClock.getMilliseconds()
+    this.slipMs = clockMs + printed - later * 60_000
   }
 
   /**
@@ -550,17 +658,22 @@ export class SegmentTracker {
    * only ever changes when something new has been heard — and being driven by
    * the transcript keeps the service and the screen on the same clock.
    */
-  advance(now: number, wallClock: Date): SegmentMove | null {
+  advance(now: number, clock: Date): SegmentMove | null {
     if (!this.sessions.length) return null
 
     const next = this.nextIndex()
+    // The printed times, moved along with the operator's last move; see `held`.
+    const wallClock = this.sheetClock(clock)
 
     // Nothing has started yet: the first thing that sounds like the service
     // beginning starts it.
     if (this.index === -1) return this.placeAtStart(now, wallClock)
 
-    // Where the operator put it.
-    if (this.held) return null
+    // Where the operator put it, for as long as that item was printed to last.
+    if (this.held) {
+      if (now < this.heldUntil) return null
+      this.held = false
+    }
 
     /*
      * When the sheet has times, the times decide. Nothing else does.
@@ -647,11 +760,44 @@ export class SegmentTracker {
        * Bounded, because a sheet that is only a suggestion is no sheet at all.
        * A morning that sings through the sermon still reaches the sermon.
        */
-      if (hereSings && singingNow) {
+      /*
+       * Nor does a sermon while its slides are still being preached through.
+       *
+       * The same evidence for a spoken item: the presentation it follows
+       * moving on what is said. On 27 Sep the WORD was printed to end at
+       * 11:35 and was preached until 11:55, its slides moving every few
+       * minutes to the last; on the clock alone the app left it at 11:35 and
+       * followed nothing of the last twenty minutes.
+       */
+      const cap = Math.max(hereSings && singingNow ? SINGING_HOLDS_MS : 0, this.preachingNow(now) ? PREACHING_HOLDS_MS : 0)
+      if (cap) {
         if (!this.heldSince) this.heldSince = now
-        if (now - this.heldSince < SINGING_HOLDS_MS) return null
+        if (now - this.heldSince < cap) return null
       }
-      this.heldSince = 0
+      /*
+       * And an item held past its end makes the rest of the morning that late.
+       *
+       * Released twenty-six minutes after the WORD's printed end, the clock
+       * said Thanksgiving, then four minutes later the closing — so Father's
+       * Blessing was never entered, and the whole thanksgiving set was sung
+       * under the closing item, which follows no songs. What the room held
+       * open, the sheet waits for: the next item now, and every printed time
+       * after it moved by the overrun, as an operator's move moves them.
+       */
+      if (this.heldSince) {
+        this.heldSince = 0
+        const times = onSheet(this.sessions)
+        const first = times.find((t): t is number => t !== null)
+        const nextStart = times[this.index + 1]
+        if (first !== undefined && nextStart !== null && nextStart !== undefined) {
+          const clockMs = (nowOnSheet(wallClock, first) * 60 + wallClock.getSeconds()) * 1000 + wallClock.getMilliseconds()
+          const over = clockMs - nextStart * 60_000
+          if (over > 0) {
+            this.slipMs += over
+            return this.moveTo(this.index + 1, now, 'clock')
+          }
+        }
+      }
       return this.moveTo(due, now, 'clock')
     }
 
@@ -830,6 +976,10 @@ export class SegmentTracker {
     this.heldSince = 0
     this.held = false
     this.lastLyrics = 0
+    // A new service starts on its printed times, whatever the last one ran to.
+    this.heldUntil = 0
+    this.slipMs = 0
+    this.lastPreached = 0
   }
 
   /** Exposed so the director can report how sure it is. */

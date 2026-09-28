@@ -32,7 +32,16 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentSings } from '@shared/types'
-import { minutesSince, roomIsSinging, songIsOnTheScreens, SegmentTracker, cueKinds, type SegmentMove } from './segments'
+import {
+  SUSTAINED_SINGING_WINDOW_MS,
+  minutesSince,
+  roomIsSinging,
+  songIsOnTheScreens,
+  SegmentTracker,
+  cueKinds,
+  sustainsSinging,
+  type SegmentMove
+} from './segments'
 import {
   SWITCH_VOICED_WINDOW_MS,
   SongEntry,
@@ -268,6 +277,8 @@ let lastSungVoteAt = -Infinity
 let soundSeen = false
 /** The gate's verdicts of the last few seconds, voiced or not, for `switchesSooner`. */
 let gateSlices: Array<{ at: number; voiced: boolean }> = []
+/** The gate's verdicts over the last minute, for whether the room is really singing. */
+let minuteSlices: Array<{ at: number; voiced: boolean }> = []
 /** The share of the gate's verdicts called voiced over the window a switch asks about. */
 const voicedShare = (at: number): number => {
   const window = gateSlices.filter((s) => at - s.at <= SWITCH_VOICED_WINDOW_MS)
@@ -705,6 +716,8 @@ const showDeckSlide = (to: number, why: string): void => {
   if (shown === false) return
   deck.moved(to, now())
   deckKeptAt = now()
+  // A slide moved to on what was said, not the first one put up on entering: the item is still going.
+  if (why !== 'operator') tracker.observePreaching(now())
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   trace('deck', { name: item.name, to, why })
   follow({ k: 'deck', at: now(), name: item.name, slide: to, why, lagMs: shownLagMs, wall: Date.now() })
@@ -730,6 +743,8 @@ const keepDeckSlide = (at: number): void => {
   const hold = holdMs()
   // Renewed well inside the hold, whatever the church set it to; never, when nothing is ever cleared.
   if (!deck || deck.slide === null || hold === undefined || at - deckKeptAt < Math.min(DECK_KEEP_MS, hold / 2)) return
+  // Talk keeps it up; a choir singing after the announcements does not.
+  if (sustainsSinging(minuteSlices, at)) return
   const content = ctx().services.program?.state().content
   if (content?.type !== 'slide' || content.itemId !== deck.itemId || content.slideIndex !== deck.slide) return
   if (ctx().services.program?.show(content, { holdMs: holdMs(), rank: 'slide' }) !== false) deckKeptAt = at
@@ -796,7 +811,8 @@ const goneFrom = (start: string | undefined): number => {
   if (!start) return 0
   const [h, m] = start.split(':').map(Number)
   if (!Number.isFinite(h) || !Number.isFinite(m)) return 0
-  const clock = serviceClock()
+  // On the sheet's times as the operator last moved them, or an item entered on time reads as late.
+  const clock = tracker.sheetClock(serviceClock())
   // Across midnight too: a watchnight item printed 23:50 is ten minutes gone at 00:00.
   const gone = minutesSince(clock, start) * 60 + clock.getSeconds()
   return gone > 0 ? gone : 0
@@ -809,7 +825,7 @@ const goneFrom = (start: string | undefined): number => {
  * read. It also holds: see SegmentTracker.held.
  */
 const goToSegment = (index: number): void => {
-  const move = tracker.moveTo(index, now(), 'operator')
+  const move = tracker.moveTo(index, now(), 'operator', serviceClock())
   if (move) enterSegment(move.to, 0, 'operator')
   publish()
 }
@@ -1558,6 +1574,10 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
     ...gateSlices.filter((s) => sliceAt - s.at <= SWITCH_VOICED_WINDOW_MS),
     { at: sliceAt, voiced: sound.voiced }
   ]
+  minuteSlices = [
+    ...minuteSlices.filter((s) => sliceAt - s.at <= SUSTAINED_SINGING_WINDOW_MS),
+    { at: sliceAt, voiced: sound.voiced }
+  ]
   if (!sound.voiced) return
   const at = now()
   singingAt = at
@@ -1570,8 +1590,12 @@ const onSound = (sound: { voiced: boolean; speech: boolean; atSeconds?: number }
    * one kind of evidence drowning every other, including the handovers that
    * were trying to move the service on. Once every half minute says the same
    * thing without shouting it.
+   *
+   * And only for singing the room keeps up: a prayer over a keyboard is sung
+   * a second at a time, all morning. See `sustainsSinging`.
    */
   if (at - lastSungVoteAt < SUNG_VOTE_EVERY_MS) return
+  if (!sustainsSinging(minuteSlices, at)) return
   lastSungVoteAt = at
   tracker.observeSinging(at)
 }
@@ -1656,6 +1680,7 @@ const start = async (): Promise<void> => {
   naming = false
   soundSeen = false
   gateSlices = []
+  minuteSlices = []
   // Which rules this run follows, so a replay of its log can check it under the same ones.
   follow({ k: 'start', at: 0, rules: { switch: true, spokenFollow: true, wholeLineGate: true }, wall: Date.now() })
   serviceMs = 0

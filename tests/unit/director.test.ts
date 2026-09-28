@@ -17,7 +17,8 @@ import {
   SegmentTracker,
   cueKinds,
   roomIsSinging,
-  songIsOnTheScreens
+  songIsOnTheScreens,
+  sustainsSinging
 } from '../../src/main/services/director/segments'
 import { prayerPoints, readPoints, samePoint } from '../../src/main/services/director/prayer'
 
@@ -325,6 +326,164 @@ describe('SegmentTracker', () => {
     const move = tracker.advance(now, at('09:30'))
     expect(move, 'a resumed service did not move on').not.toBeNull()
     expect(tracker.state.index).toBeGreaterThan(5)
+  })
+
+  /*
+   * The worship item holds itself open while the room sings; what counts as
+   * singing decides whether a prayer over a keyboard is taken for it. On 27
+   * Sep the gate called about half of every prayer minute sung, the worship
+   * item stayed open twenty minutes, and the prayer and the announcements
+   * were never entered at all.
+   */
+  describe('singing, for the order of service', () => {
+    /** Past the worship's printed end, a verdict a second, `sung` of every sixty voiced. */
+    const playPast = (sung: number): { tracker: SegmentTracker; entered: Array<number | undefined> } => {
+      const tracker = new SegmentTracker(sessions())
+      const verdicts: Array<{ at: number; voiced: boolean }> = []
+      const entered: Array<number | undefined> = []
+      let lastVote = -Infinity
+      const start = new Date(2026, 8, 6, 8, 15, 0).getTime()
+      tracker.moveTo(1, 0, 'clock') // Praise & Worship, printed 08:00 to 08:20
+      for (let second = 0; second < 10 * 60; second += 1) {
+        const at = second * 1000
+        const voiced = second % 60 < sung
+        verdicts.push({ at, voiced })
+        // As the director sends them: one vote a half minute, and only while the minute is sung.
+        if (voiced && at - lastVote >= 30_000 && sustainsSinging(verdicts, at)) {
+          lastVote = at
+          tracker.observeSinging(at)
+        }
+        const move = tracker.advance(at, new Date(start + at))
+        if (move) entered.push(move.to)
+      }
+      return { tracker, entered }
+    }
+
+    it('does not take a prayer over a keyboard for the worship going on', () => {
+      // 08:15 to 08:25 with half of each minute sung: the prayer is entered at 08:20.
+      expect(playPast(30).entered).toEqual([2])
+    })
+
+    it('still holds the worship open while the choir really is singing', () => {
+      expect(playPast(57).entered).toEqual([])
+    })
+
+    it('needs half a minute of verdicts before it calls anything sustained', () => {
+      const few = Array.from({ length: 20 }, (_, i) => ({ at: i * 1000, voiced: true }))
+      expect(sustainsSinging(few, 19_000)).toBe(false)
+      const minute = Array.from({ length: 60 }, (_, i) => ({ at: i * 1000, voiced: i % 60 < 45 }))
+      expect(sustainsSinging(minute, 59_000)).toBe(true)
+      expect(sustainsSinging(minute.map((v, i) => ({ ...v, voiced: i < 38 })), 59_000)).toBe(false)
+    })
+  })
+
+  /*
+   * 27 Sep: the WORD printed to 11:35 and preached to 11:55, its slides
+   * moving every few minutes to the last.
+   */
+  describe('a sermon still being preached from its slides', () => {
+    const minute = 60_000
+    const clockAt = (hhmm: string): Date => at(hhmm)
+
+    it('stays open past its printed end while its slides are still moving', () => {
+      const tracker = new SegmentTracker(sessions())
+      tracker.moveTo(5, 0, 'clock') // The WORD, printed 08:50 to 09:20
+      // Slides moving every five minutes, to twenty-five minutes over.
+      for (let m = 20; m <= 55; m += 5) {
+        tracker.observePreaching(m * minute)
+        expect(tracker.advance(m * minute, clockAt(`09:${String(m - 10).padStart(2, '0')}`)), `left the sermon at 09:${m - 10}`).toBeNull()
+      }
+      // Eight minutes after the last slide, the sermon is over: into Thanksgiving, not past it.
+      const move = tracker.advance(64 * minute, clockAt('09:54'))
+      expect(move, 'held the sermon after its slides had stopped').not.toBeNull()
+      expect(move!.to, 'the overrun skipped the item after the sermon').toBe(6)
+      // Which then has its printed fifteen minutes before the closing.
+      expect(tracker.advance(78 * minute, clockAt('10:08'))).toBeNull()
+      expect(tracker.advance(79 * minute + 1_000, clockAt('10:09')), 'the sheet did not move with the overrun').not.toBeNull()
+    })
+
+    it('does not hold a sermon whose slides stopped long before its printed end', () => {
+      const tracker = new SegmentTracker(sessions())
+      tracker.moveTo(5, 0, 'clock')
+      tracker.observePreaching(10 * minute) // 09:00
+      expect(tracker.advance(31 * minute, clockAt('09:21'))?.to).toBe(6)
+    })
+
+    it('does not carry a sermon slide over into the next item', () => {
+      const tracker = new SegmentTracker(sessions())
+      tracker.moveTo(5, 0, 'clock')
+      tracker.observePreaching(29 * minute)
+      tracker.moveTo(6, 30 * minute, 'clock') // Thanksgiving, printed 09:20 to 09:35
+      expect(tracker.advance(46 * minute, clockAt('09:36'))?.to).toBe(7)
+    })
+  })
+
+  /** A time of day with seconds, for a hold that ends mid-minute. */
+  const atSeconds = (clock: string): Date => {
+    const [h, m, s] = clock.split(':').map(Number)
+    return new Date(2026, 8, 6, h, m, s)
+  }
+
+  /*
+   * 27 Sep, replayed: the desk brought the prayer in early and the app never
+   * moved on its own again. The item chosen keeps its printed length from the
+   * click, and the sheet goes on from there without another.
+   */
+  it('keeps an item chosen early for its printed length, then goes on by itself', () => {
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(1, now, 'clock') // Praise & Worship, printed 08:00 to 08:20
+    const clicked = now
+    // At 08:17 the desk takes the service into the Prayer Session, printed for ten minutes.
+    tracker.moveTo(2, now, 'operator', atSeconds('08:17:00'))
+    expect(tracker.heldByOperator).toBe(true)
+
+    now = clicked + 9 * 60_000 + 59_000
+    expect(tracker.advance(now, atSeconds('08:26:59')), 'left the item chosen before its ten minutes').toBeNull()
+
+    // Ten minutes on, the welcome: at 08:27, three minutes before the paper said, because the prayer was.
+    now = clicked + 10 * 60_000 + 1_000
+    expect(tracker.advance(now, atSeconds('08:27:01'))?.to).toBe(3)
+    expect(tracker.heldByOperator).toBe(false)
+    // And the rest of the sheet keeps that step: the family specials ten minutes after that.
+    now += 9 * 60_000
+    expect(tracker.advance(now, atSeconds('08:36:01'))).toBeNull()
+    now += 60_000
+    expect(tracker.advance(now, atSeconds('08:37:01'))?.to).toBe(4)
+  })
+
+  it('keeps an item gone back to, and then goes on from it rather than jumping to the clock', () => {
+    const tracker = new SegmentTracker(sessions())
+    let now = 1_000_000
+    tracker.moveTo(6, now, 'clock') // Thanksgiving, printed 09:20
+    const clicked = now
+    // The sermon overran: at 09:25 the desk goes back to The WORD, printed for thirty minutes.
+    tracker.moveTo(5, now, 'operator', atSeconds('09:25:00'))
+    now = clicked + 20 * 60_000
+    expect(tracker.advance(now, atSeconds('09:45:00'))).toBeNull()
+    // Thirty minutes after the click, Thanksgiving — not the closing the printed 09:55 would say.
+    now = clicked + 30 * 60_000 + 1_000
+    expect(tracker.advance(now, atSeconds('09:55:01'))?.to).toBe(6)
+  })
+
+  it('starts a service again on its printed times, whatever the last one ran to', () => {
+    const tracker = new SegmentTracker(sessions())
+    tracker.moveTo(1, 0, 'clock')
+    tracker.moveTo(2, 0, 'operator', atSeconds('08:17:00'))
+    tracker.reset()
+    // 08:28 on the paper is the prayer, not the welcome the desk's early move would make it.
+    expect(tracker.advance(1_000, atSeconds('08:28:00'))?.to).toBe(2)
+  })
+
+  it('goes back to the times as printed when the service is handed back', () => {
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'clock')
+    tracker.moveTo(2, now, 'operator', atSeconds('08:17:00'))
+    tracker.resume()
+    // 08:28 is still the prayer on the paper, whatever the desk did earlier.
+    expect(tracker.advance(now + 60_000, atSeconds('08:28:00'))).toBeNull()
+    expect(tracker.advance(now + 180_000, atSeconds('08:30:01'))?.to).toBe(3)
   })
 
   it('stays in the family specials while a choir ministers in them', () => {

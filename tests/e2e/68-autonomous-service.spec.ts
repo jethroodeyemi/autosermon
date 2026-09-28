@@ -635,6 +635,30 @@ test.describe("what the operator chooses stays chosen", () => {
     const timer = await invoke<{ currentSessionId: string | null }>(h.page, 'timer:state')
     expect(timer.currentSessionId, 'the timer and the service disagree').toBe(target.id)
   })
+
+  /*
+   * For that item, not the rest of the morning: replaying 27 Sep, one click
+   * held the service in the announcements through the choir and the sermon.
+   */
+  test('an item chosen by hand keeps its printed length, and the service then goes on by itself', async () => {
+    await invoke(h.page, 'director:stop')
+    // Seventy minutes in: the clock says The WORD, and the item before it is printed for a minute.
+    const base = shifted(firstService, 70)
+    const word = base.sessions.findIndex((s) => s.name === 'The WORD')
+    await loadSchedule({ ...base, sessions: base.sessions.map((s, i) => (i === word - 1 ? { ...s, duration: 60 } : s)) })
+    await invoke(h.page, 'director:use', null, null)
+    await invoke(h.page, 'director:start')
+    expect((await director()).segmentIndex).toBe(word)
+
+    const state = await invoke<DirectorState>(h.page, 'director:goToSegment', word - 1)
+    expect(state.heldByOperator).toBe(true)
+    await h.page.waitForTimeout(40_000)
+    expect((await director()).segmentIndex, 'left the item chosen before its minute was up').toBe(word - 1)
+
+    // Its minute up, the sermon again, with nobody touching anything.
+    await expect.poll(async () => (await director()).segmentIndex, { timeout: 40_000 }).toBe(word)
+    expect((await director()).heldByOperator).toBe(false)
+  })
 })
 
 /*
