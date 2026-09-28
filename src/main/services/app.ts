@@ -13,6 +13,7 @@ import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { appVersion } from '../version'
 import { notesOf } from './update-notes'
+import { reopenAfterInstall } from './reopen'
 
 const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
 
@@ -37,6 +38,8 @@ let updaterFailed = false
 let status: UpdateStatus = { state: 'idle' }
 /** The release on offer, carried through every state after it is found so the dialog never loses it. */
 let release: Pick<UpdateStatus, 'version' | 'notes' | 'releaseDate'> = {}
+/** Where the downloaded installer is, so the app can reopen itself once it has run. */
+let downloadedFile: string | null = null
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -147,6 +150,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     })
     instance.on('update-downloaded', (info: unknown) => {
       release = { ...release, ...releaseOf(info) }
+      if (isRecord(info) && typeof info.downloadedFile === 'string') downloadedFile = info.downloadedFile
       setStatus({ state: 'ready', ...release })
       ctx.toast('success', `AutoSermon ${release.version ?? 'update'} is ready to install.`)
     })
@@ -346,8 +350,18 @@ const mod: ServiceModule = {
         }
       }
       log.info('update: installing and restarting')
-      // Quit from a fresh tick so this invoke resolves first.
-      setImmediate(() => instance.quitAndInstall(false, true))
+      /*
+       * Silently, then reopened. Run with its window, the Windows installer
+       * came up as the full setup wizard — "Choose Installation Options",
+       * Next, Cancel — and waited there for someone to click through it, with
+       * the app already closed. Quit from a fresh tick so this invoke resolves
+       * first.
+       */
+      setImmediate(() => {
+        // The installer does not reliably open the new version itself; see reopen.ts.
+        if (downloadedFile) reopenAfterInstall(downloadedFile)
+        instance.quitAndInstall(true, true)
+      })
     })
 
     /* ----- window chrome ----- */
