@@ -65,22 +65,35 @@ const transducer = (dir: string): Record<string, string> => ({
   joiner: path.join(dir, 'joiner.int8.onnx')
 })
 
-/** Words of an offline result that start at or after `keepFrom` seconds into its audio. */
+/**
+ * Words of an offline result that reach `keepFrom` seconds into its audio.
+ *
+ * A word is kept whole when any piece of it is there. A sung word is held, and
+ * the one the stream closed on often began more than the pad before the pause:
+ * kept from its first piece alone, s16's choir lines opened on "ifest yourself"
+ * and "uming fire" — 15 of 122 — while the sentence before, read up to the
+ * pause, had mostly dropped the cut word.
+ */
 export const wordsFrom = (result: { text?: string; tokens?: string[]; timestamps?: number[] }, keepFrom: number): string => {
   const tokens = result.tokens ?? []
   const times = result.timestamps ?? []
   if (!tokens.length || tokens.length !== times.length) return (result.text ?? '').trim()
-  const words: string[] = []
-  let keeping = false
+  const words: Array<{ text: string; last: number }> = []
   tokens.forEach((token, i) => {
-    if (token.startsWith(' ') || !words.length) {
-      keeping = times[i] >= keepFrom
-      if (keeping) words.push(token.trim())
-    } else if (keeping && words.length) {
-      words[words.length - 1] += token
+    const word = words[words.length - 1]
+    if (token.startsWith(' ') || !word) {
+      words.push({ text: token.trim(), last: times[i] })
+    } else {
+      word.text += token
+      word.last = times[i]
     }
   })
-  return words.join(' ').replace(/\s+/g, ' ').trim()
+  return words
+    .filter((w) => w.last >= keepFrom)
+    .map((w) => w.text)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim()
 }
 
 /**

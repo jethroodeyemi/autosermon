@@ -111,6 +111,16 @@ const SECONDS = Number(process.env.SECONDS ?? '0')
 const TRUTH = `.cache/runs/truth-${SERVICE}.json`
 /** The audio played, when an experiment swaps it for another take of the same service: WAV=<file>. */
 const WAV = process.env.WAV ?? `.cache/services/${SERVICE}.wav`
+/**
+ * Seconds the service is running behind its sheet when a slice begins: SLIP=<n>.
+ *
+ * A whole replay finds out how late the morning is as it goes, and the sheet
+ * moves with it. A slice starts cold, so a sheet read at its own times puts
+ * s16's thanksgiving — sung twenty-one minutes after the sheet had it — in the
+ * closing prayers, with no list to sing from. Every printed time is moved this
+ * much later, as the paper would read by then.
+ */
+const SLIP = Number(process.env.SLIP ?? '0')
 
 /*
  * A Sunday the app ran live replays against what it ran.
@@ -567,7 +577,7 @@ test('the app runs this whole service', async () => {
      * sheet along.
      */
     const anchor = TIMED?.from ?? 0
-    const minutes = (startedAt + Math.round((at - (FROM - anchor)) / 60) + 1440) % 1440
+    const minutes = (startedAt + Math.round((at + SLIP - (FROM - anchor)) / 60) + 1440) % 1440
     const pad = (n: number): string => String(n).padStart(2, '0')
     return `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`
   }
@@ -1128,6 +1138,7 @@ test('the app runs this whole service', async () => {
     sheet: sheet.name,
     /* Where in the recording the replay began, so a report can line up. */
     from: FROM,
+    slip: SLIP,
     /*
      * The sheet the app was given, kept with the run.
      *

@@ -102,6 +102,17 @@ describe('a sentence read again with the seconds before it', () => {
     expect(wordsFrom(result, 0)).toBe('said in the book of Mark 9:23, if you believe')
   })
 
+  it('keeps a word whole when it runs on into the sentence', () => {
+    // s16's choir: a held "consuming" began before the pause, and the line opened on "uming fire".
+    const result = {
+      text: 'you are consuming fire',
+      tokens: [' you', ' are', ' cons', 'um', 'ing', ' fire'],
+      timestamps: [0.1, 0.4, 0.7, 1.2, 1.5, 1.9]
+    }
+    expect(wordsFrom(result, 1.3)).toBe('consuming fire')
+    expect(wordsFrom(result, 1.6)).toBe('fire')
+  })
+
   it('falls back to the text when there are no timings', () => {
     expect(wordsFrom({ text: ' Amen. ' }, 3)).toBe('Amen.')
   })
