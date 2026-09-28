@@ -733,12 +733,18 @@ export class SegmentTracker {
     const singingNow = this.singingSince > 0 && now - this.lastSinging < SINGING_GAP_MS
     const nextSings = segmentSings(this.kindAt(this.index + 1))
 
+    /*
+     * Soon on the sheet as it was printed counts as well as on the sheet as an
+     * overrun moved it. Released from the sermon at 12:04 on 27 Sep, the
+     * Thanksgiving was moved to 12:14, so a choir singing it from 12:06 could
+     * not bring it in until 12:09 — while the paper said it had begun at 11:45.
+     */
     if (
       singingNow &&
       !hereSings &&
       nextSings &&
       now - this.singingSince >= SINGING_ENTERS_MS &&
-      (this.startsSoon(this.index + 1, wallClock) || this.lyricsNow(now))
+      (this.startsSoon(this.index + 1, wallClock) || this.startsSoon(this.index + 1, clock) || this.lyricsNow(now))
     ) {
       return this.moveTo(this.index + 1, now, 'cue')
     }
@@ -784,7 +790,9 @@ export class SegmentTracker {
        * minutes to the last; on the clock alone the app left it at 11:35 and
        * followed nothing of the last twenty minutes.
        */
-      const cap = Math.max(hereSings && singingNow ? SINGING_HOLDS_MS : 0, this.preachingNow(now) ? PREACHING_HOLDS_MS : 0)
+      // A sermon is not still being preached while the room is singing: that is the next thing begun.
+      const preaching = this.preachingNow(now) && !singingNow
+      const cap = Math.max(hereSings && singingNow ? SINGING_HOLDS_MS : 0, preaching ? PREACHING_HOLDS_MS : 0)
       if (cap) {
         if (!this.heldSince) this.heldSince = now
         if (now - this.heldSince < cap) return null

@@ -59,7 +59,7 @@ for (const spec of args.flatMap((a, i) => (a === '--preached' ? [args[i + 1]] : 
   const item = sessions.findIndex((x) => x.name.toLowerCase().includes(spec.slice(0, cut).toLowerCase()))
   for (const l of readFileSync(spec.slice(cut + 1), 'utf8').split('\n').filter(Boolean)) {
     const r = JSON.parse(l)
-    if (r.k === 'deck' && r.why !== 'operator') preached.push({ at: r.at, item })
+    if (r.k === 'deck' && ['words', 'point', 'verse'].includes(r.why)) preached.push({ at: r.at, item })
   }
 }
 preached.sort((a, b) => a.at - b.at)

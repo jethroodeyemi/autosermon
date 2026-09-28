@@ -424,6 +424,38 @@ describe('SegmentTracker', () => {
       expect(tracker.advance(600 * s, atSeconds('08:40:00'))?.to).toBe(4)
     })
 
+    it('lets the singing that follows a sermon end it, and enters the singing it overran', () => {
+      /*
+       * 27 Sep: the last sermon slides moved at 11:54 and 11:56, during the
+       * blessing, and the thanksgiving choir began at 12:06 — still inside
+       * the sermon's hold, and with the overrun moving the Thanksgiving's
+       * time ten minutes later again.
+       */
+      // The shape of that morning: the sermon, a spoken item, then the singing.
+      const tracker = new SegmentTracker([
+        { id: 'w', name: 'The WORD', kind: 'word', start: '08:50', duration: 1800, triggered: false },
+        { id: 'b', name: "Father's Blessing", kind: 'other', start: '09:20', duration: 600, triggered: false },
+        { id: 't', name: 'Thanksgiving Celebration', kind: 'thanksgiving', start: '09:30', duration: 1200, triggered: false },
+        { id: 'c', name: 'Closing', kind: 'closing', start: '09:50', duration: 600, triggered: false }
+      ])
+      tracker.moveTo(0, 0, 'clock')
+      // Slides every six minutes to 09:26, past the sermon's printed end.
+      for (let m = 6; m <= 36; m += 6) tracker.observePreaching(m * minute)
+      expect(tracker.advance(37 * minute, clockAt('09:27')), 'did not hold a sermon still moving').toBeNull()
+      // At 09:28 a choir begins, and keeps on.
+      const start = 38 * minute
+      const entered: Array<{ to: number; at: number }> = []
+      for (let now = start; now < start + 12 * minute; now += 1_000) {
+        if ((now - start) % 30_000 === 0) tracker.observeSinging(now)
+        const move = tracker.advance(now, new Date(clockAt('09:28').getTime() + (now - start)))
+        if (move) entered.push({ to: move.to, at: now - start })
+      }
+      // Into the thanksgiving within two minutes of the singing: its printed 09:30 had come.
+      const thanksgiving = entered.find((e) => e.to === 2)
+      expect(thanksgiving, 'the singing did not take the service to the thanksgiving').toBeDefined()
+      expect(thanksgiving!.at, 'the thanksgiving waited for the overrun, not the singing').toBeLessThan(2 * minute)
+    })
+
     it('does not carry a sermon slide over into the next item', () => {
       const tracker = new SegmentTracker(sessions())
       tracker.moveTo(5, 0, 'clock')

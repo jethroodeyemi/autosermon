@@ -716,8 +716,13 @@ const showDeckSlide = (to: number, why: string): void => {
   if (shown === false) return
   deck.moved(to, now())
   deckKeptAt = now()
-  // A slide moved to on what was said, not the first one put up on entering: the item is still going.
-  if (why !== 'operator') tracker.observePreaching(now())
+  /*
+   * A slide moved to on what was preached — its words, its point, its verse
+   * — says the item is still going. Not a spoken "next" or "go back": on 27
+   * Sep a "go back" heard in the Father's Blessing held the sermon open eight
+   * more minutes, into the thanksgiving.
+   */
+  if (why === 'words' || why === 'point' || why === 'verse') tracker.observePreaching(now())
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   trace('deck', { name: item.name, to, why })
   follow({ k: 'deck', at: now(), name: item.name, slide: to, why, lagMs: shownLagMs, wall: Date.now() })
