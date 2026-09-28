@@ -37,7 +37,8 @@ describeIf('following the choir through a recorded service', () => {
     (n) => songbookFromText(sheet(n), n, 2, []).items
   )
   const index = new SongIndex(items)
-  const chunks: Chunk[] = JSON.parse(readFileSync(SWEEP, 'utf8')).chunks
+  // describe.skip still runs this body to collect the tests, so read only what is there.
+  const chunks: Chunk[] = run ? JSON.parse(readFileSync(SWEEP, 'utf8')).chunks : []
 
   /** Every slide the app would have put on the screens, in order. */
   const decisions = (): Array<{ at: number; song: string; slide: number }> => {
