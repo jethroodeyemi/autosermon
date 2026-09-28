@@ -1,9 +1,9 @@
 /**
- * When the voice separator runs: while the room sings, and not through a
+ * When the room counts as singing: while it sings, and not through a
  * sermon, from the gate's one-second verdicts.
  */
 import { describe, expect, it } from 'vitest'
-import { SingingSwitch } from '../../src/main/services/transcription/separation/link'
+import { SingingSwitch } from '../../src/main/services/transcription/singing-switch'
 
 const run = (pattern: boolean[]): Array<'start' | 'stop' | null> => {
   const s = new SingingSwitch()

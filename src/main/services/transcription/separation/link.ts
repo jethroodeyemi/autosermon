@@ -25,8 +25,6 @@ import type { SeparatorConfig, SeparatorOut } from './worker'
 /** Seconds of new audio each run of the model is for, and seconds of lookahead it hears after them. */
 export const SEPARATION_HOP = 1.5
 export const SEPARATION_LOOKAHEAD = 0.5
-/** A song is noticed some seconds in; its first lines, which name it, are separated too. */
-export const SEPARATION_BACKFILL = 10
 const LOAD_TIMEOUT_MS = 60_000
 /** The same record the driver keeps of settled sentences, when it is named: when separating started and stopped. */
 const SEPARATION_LOG = process.env.AUTOSERMON_SEPARATION_LOG ?? ''
@@ -37,46 +35,6 @@ const record = (row: Record<string, unknown>): void => {
 `)
   } catch {
     // Diagnostics must never stop a service.
-  }
-}
-
-/**
- * When the room is singing enough to separate, from the gate's verdicts.
- *
- * Replayed over two recorded services: on after 8 of the last 10 seconds sound
- * sung, off once 6 or fewer of the last 20 do. That was on for 95% of the
- * singing, 1% of a sermon, and about half of a prayer over a keyboard, which
- * the separator does no harm to.
- */
-export class SingingSwitch {
-  private recent: boolean[] = []
-  private on = false
-
-  constructor(
-    private readonly startWindow = 10,
-    private readonly startCount = 8,
-    private readonly stopWindow = 20,
-    private readonly stopCount = 6
-  ) {}
-
-  /** One verdict; says so when separating should start or stop. */
-  observe(voiced: boolean): 'start' | 'stop' | null {
-    this.recent.push(voiced)
-    if (this.recent.length > Math.max(this.startWindow, this.stopWindow)) this.recent.shift()
-    const sung = (w: number): number => this.recent.slice(-w).filter(Boolean).length
-    if (!this.on && sung(this.startWindow) >= this.startCount) {
-      this.on = true
-      return 'start'
-    }
-    if (this.on && this.recent.length >= this.stopWindow && sung(this.stopWindow) <= this.stopCount) {
-      this.on = false
-      return 'stop'
-    }
-    return null
-  }
-
-  get singing(): boolean {
-    return this.on
   }
 }
 
@@ -94,9 +52,8 @@ export interface VoicesEvent {
   samples?: Float32Array
 }
 
-/** The separator's process and the switch that runs it. */
+/** The separator's process, run while the driver's singing switch is on. */
 export class VoiceSeparation {
-  private readonly singing = new SingingSwitch()
   private runs = 0
   private runMs = 0
 
@@ -186,21 +143,17 @@ export class VoiceSeparation {
     this.worker.postMessage({ type: 'audio', samples })
   }
 
-  /** One of the gate's one-second verdicts, for the second that ends at `atSeconds`. */
-  verdict(voiced: boolean, atSeconds: number): void {
-    const change = this.singing.observe(voiced)
-    if (change === 'start') {
-      const from = Math.max(0, atSeconds - SEPARATION_BACKFILL)
-      this.worker.postMessage({ type: 'start', from: Math.round(from * 16_000) })
-      this.send({ type: 'sung', from })
-      log.info(`separation: the room is singing at ${atSeconds.toFixed(0)} s; separating from ${from.toFixed(0)} s`)
-      record({ k: 'start', at: atSeconds, from })
-    } else if (change === 'stop') {
-      this.worker.postMessage({ type: 'stop' })
-      this.send({ type: 'spoken', from: atSeconds })
-      log.info(`separation: stopped at ${atSeconds.toFixed(0)} s (${this.runs} runs, ${this.runs ? Math.round(this.runMs / this.runs) : 0} ms each)`)
-      record({ k: 'stop', at: atSeconds, runs: this.runs, runMs: this.runs ? Math.round(this.runMs / this.runs) : 0 })
-    }
+  /** The room has started singing; separate from `from` seconds, already heard. */
+  start(from: number): void {
+    this.worker.postMessage({ type: 'start', from: Math.round(from * 16_000) })
+    record({ k: 'start', from })
+  }
+
+  /** The room has stopped singing at `at` seconds. */
+  stop(at: number): void {
+    this.worker.postMessage({ type: 'stop' })
+    log.info(`separation: stopped at ${at.toFixed(0)} s (${this.runs} runs, ${this.runs ? Math.round(this.runMs / this.runs) : 0} ms each)`)
+    record({ k: 'stop', at, runs: this.runs, runMs: this.runs ? Math.round(this.runMs / this.runs) : 0 })
   }
 
   async close(): Promise<void> {

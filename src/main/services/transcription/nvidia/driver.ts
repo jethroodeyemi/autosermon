@@ -32,6 +32,7 @@ import { log } from '../../../log'
 import { addonDir, componentDir, engineInstalled, modelInstalled, nvidiaModel } from './install'
 import type { WorkerConfig, WorkerOut } from './worker'
 import { VoiceSeparation } from '../separation/link'
+import { SINGING_BACKFILL, SingingSwitch } from '../singing-switch'
 import type { TranscriptionMode } from '../../../../shared/types'
 
 /** One second of audio per gate verdict, as the whisper driver does it. */
@@ -136,6 +137,8 @@ export class NvidiaDriver implements TranscriptionDriver {
   private finished: (() => void) | null = null
   /** The voice separator, while the church has it on and it is running. */
   private separation: VoiceSeparation | null = null
+  /** Whether the room is singing, from the gate's verdicts; a sung sentence is settled differently. */
+  private singing = new SingingSwitch()
 
   constructor(
     private readonly host: DriverHost,
@@ -162,27 +165,42 @@ export class NvidiaDriver implements TranscriptionDriver {
       stream: { dir: componentDir(ctx, def.stream) },
       settle: { dir: componentDir(ctx, def.settle) },
       /*
-       * Two threads each. Four ran at 0.27 of real time on 2.5 cores; two at
-       * 0.30 on 1.1, with the same words — and the processor is shared with
-       * the projector and everything else the booth has open.
+       * Two threads for the stream. Four ran at 0.27 of real time on 2.5
+       * cores; two at 0.30 on 1.1, with the same words — and the processor is
+       * shared with the projector and everything else the booth has open.
+       *
+       * Four for the settling pass, which works in bursts, a sentence at a
+       * time, and whose speed is the settled text's delay: a sung line read
+       * with its second of context took 449 ms on two threads and 325 on
+       * four, and a spoken one 356 against 264 (s14's worship, this laptop).
        */
       threads: 2,
-      settleThreads: 2,
+      settleThreads: 4,
       trailing: 0.8,
       maxLine: 20,
       /*
-       * No context. Four seconds of it read words better (10.5% against
-       * 11.6% on the sermons) but cost two of the fourteen references: a
-       * book name said just before the line began was trimmed away with the
-       * context — Job 1:10 came back as "chapter one" — and the settled text
-       * took 0.77 s instead of 0.5.
+       * No context for speech. Four seconds of it read words better (10.5%
+       * against 11.6% on the sermons) but cost two of the fourteen
+       * references: a book name said just before the line began was trimmed
+       * away with the context — Job 1:10 came back as "chapter one".
        */
       context: 0,
+      /*
+       * A second of it for singing. A sung line is short — about three
+       * seconds between the stream's endpoints — and read cold it loses a
+       * full band: over ten windows of s14's worship set, Parakeet heard 44%
+       * of the caption words and nothing at all in two; with a second before
+       * each, 64% and none empty. The voice separator took the band out for
+       * the same gain and a two-second wait. On the app's own sung lines, the
+       * lines carrying two or more words of the song sheet went from 85 to 92.
+       */
+      singingContext: 1,
       pad: 0.3
     }
     this.lines = new TwoPassLines((text, final, from) => this.host.emitLine(text, final, from, this.heardAt, true))
     this.gated = 0
     this.gateTail = Buffer.alloc(0)
+    this.singing = new SingingSwitch()
 
     const worker = new Worker(file, { workerData: config })
     this.worker = worker
@@ -271,7 +289,7 @@ export class NvidiaDriver implements TranscriptionDriver {
         this.lines.onSettled(m.seq, m.text)
         if (SEPARATION_LOG) {
           try {
-            appendFileSync(SEPARATION_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, voices: m.voices, waitMs: m.waitMs, wall: Date.now() })}
+            appendFileSync(SEPARATION_LOG, `${JSON.stringify({ k: 'settled', seq: m.seq, from: m.from, to: m.to, ms: m.ms, sung: m.sung, voices: m.voices, waitMs: m.waitMs, wall: Date.now() })}
 `)
           } catch {
             // Diagnostics must never stop a service.
@@ -299,7 +317,16 @@ export class NvidiaDriver implements TranscriptionDriver {
       this.gateTail = this.gateTail.subarray(sliceBytes)
       const verdict = examineWindow(slice)
       this.host.onSound?.({ voiced: verdict.reason === 'voiced', speech: verdict.reason === 'speech', atSeconds: this.gated })
-      this.separation?.verdict(verdict.reason === 'voiced', this.gated + GATE_SLICE_SECONDS)
+      const change = this.singing.observe(verdict.reason === 'voiced')
+      const at = this.gated + GATE_SLICE_SECONDS
+      if (change === 'start') {
+        const from = Math.max(0, at - SINGING_BACKFILL)
+        this.worker?.postMessage({ type: 'sung', from })
+        this.separation?.start(from)
+      } else if (change === 'stop') {
+        this.worker?.postMessage({ type: 'spoken', from: at })
+        this.separation?.stop(at)
+      }
       this.gated += GATE_SLICE_SECONDS
     }
   }

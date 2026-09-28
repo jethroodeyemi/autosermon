@@ -43,6 +43,8 @@ export interface WorkerConfig {
   maxLine: number
   /** Seconds before a sentence the settling pass also hears, and then throws away. */
   context: number
+  /** The same, for a sentence the room sang. */
+  singingContext: number
   /** Seconds before a sentence the settling pass keeps, for a first word cut at the pause. */
   pad: number
 }
@@ -51,7 +53,7 @@ export type WorkerOut =
   | { type: 'ready'; loadMs: number }
   | { type: 'partial'; seq: number; text: string; from: number; to: number }
   | { type: 'closed'; seq: number; text: string; from: number; to: number }
-  | { type: 'settled'; seq: number; text: string; from: number; to: number; ms: number; voices: boolean; waitMs: number }
+  | { type: 'settled'; seq: number; text: string; from: number; to: number; ms: number; sung: boolean; voices: boolean; waitMs: number }
   | { type: 'finished' }
   | { type: 'error'; message: string; fatal: boolean }
 
@@ -179,6 +181,8 @@ const main = async (): Promise<void> => {
     return covered >= out.length ? out : null
   }
   const sungDuring = (from: number, to: number): boolean => sung.some((s) => s.from < to && s.to > from)
+  /** Whether the separator is sending voices at all: a church may have singing without it. */
+  let separating = false
   const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
   /* Settling, one sentence at a time and in order, off this thread's own loop. */
@@ -193,7 +197,8 @@ const main = async (): Promise<void> => {
     try {
       while (queue.length) {
         const job = queue[0]
-        const heardFrom = Math.max(bufferFrom, job.from - cfg.pad - cfg.context)
+        const sungLine = sungDuring(job.from, job.to)
+        const heardFrom = Math.max(bufferFrom, job.from - cfg.pad - (sungLine ? cfg.singingContext : cfg.context))
         const started = Date.now()
         let text = job.text
         let fromVoices = false
@@ -201,7 +206,7 @@ const main = async (): Promise<void> => {
         try {
           let samples = audioBetween(heardFrom, job.to)
           // Sung: read from the voices without the band, once the separator has done them.
-          if (sungDuring(heardFrom, job.to)) {
+          if (sungLine && separating) {
             while (voicesEnd() < job.to && Date.now() - started < VOICES_WAIT_MS && !finishing) await sleep(50)
             waitMs = Date.now() - started
             const separated = voicesBetween(heardFrom, job.to)
@@ -223,7 +228,7 @@ const main = async (): Promise<void> => {
         }
         queue.shift()
         previous = text
-        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started, voices: fromVoices, waitMs })
+        post({ type: 'settled', seq: job.seq, text, from: job.from, to: job.to, ms: Date.now() - started, sung: sungLine, voices: fromVoices, waitMs })
       }
     } finally {
       settling = false
@@ -269,6 +274,7 @@ const main = async (): Promise<void> => {
   port?.on('message', (m: { type: string; samples?: Float32Array; from?: number }) => {
     try {
       if (m.type === 'vocals' && m.samples && m.from !== undefined) {
+        separating = true
         voices.push({ from: Math.round(m.from * RATE), samples: m.samples })
         // Kept as long as the room's own audio is, and no longer.
         const keepFrom = bufferFrom * RATE
