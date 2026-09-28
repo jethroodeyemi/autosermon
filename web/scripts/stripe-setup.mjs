@@ -11,13 +11,14 @@
  *
  *   node scripts/stripe-setup.mjs            # create/verify, print the ids
  *   node scripts/stripe-setup.mjs --webhook  # also register the webhook endpoint
+ *   ... --prod                               # the live account, from web/.env.production
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const ENV = join(ROOT, '.env')
+const ENV = join(ROOT, process.argv.includes('--prod') ? '.env.production' : '.env')
 
 /** Reads .env without pulling in a dependency; values may be quoted. */
 function env() {
@@ -35,7 +36,7 @@ function env() {
 const cfg = env()
 const KEY = cfg.STRIPE_SECRET_KEY
 if (!KEY) {
-  console.error('STRIPE_SECRET_KEY is not set in web/.env')
+  console.error(`STRIPE_SECRET_KEY is not set in ${ENV}`)
   process.exit(1)
 }
 
@@ -149,7 +150,7 @@ if (process.argv.includes('--webhook')) {
     } else {
       const hook = await api('/webhook_endpoints', {
         url,
-        'enabled_events[]': 'checkout.session.completed',
+        'enabled_events[0]': 'checkout.session.completed',
         'enabled_events[1]': 'customer.subscription.updated',
         'enabled_events[2]': 'customer.subscription.deleted',
         description: 'AutoSermon subscription sync'
@@ -161,7 +162,7 @@ if (process.argv.includes('--webhook')) {
           ? text.replace(/STRIPE_WEBHOOK_SECRET=.*/, `STRIPE_WEBHOOK_SECRET="${hook.secret}"`)
           : `${text}${String.fromCharCode(10)}STRIPE_WEBHOOK_SECRET="${hook.secret}"${String.fromCharCode(10)}`
         writeFileSync(ENV, next)
-        console.log('wrote STRIPE_WEBHOOK_SECRET into web/.env')
+        console.log(`wrote STRIPE_WEBHOOK_SECRET into web/${ENV.split(/[\/]/).pop()}`)
       }
     }
   }
