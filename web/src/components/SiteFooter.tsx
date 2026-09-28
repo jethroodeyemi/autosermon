@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { APP_VERSION, FOOTER } from '@/lib/content'
 import s from './site.module.css'
+import { LogoMark } from '@/components/LogoMark'
 
 export function SiteFooter(): React.JSX.Element {
   return (
@@ -8,9 +9,7 @@ export function SiteFooter(): React.JSX.Element {
       <div className={`page ${s.footerInner}`}>
         <div className={s.footerBrand}>
           <span className={s.brand}>
-            <span className={s.mark} aria-hidden>
-              <span />
-            </span>
+            <LogoMark className={s.mark} />
             AutoSermon
           </span>
           <p className={s.footerBlurb}>

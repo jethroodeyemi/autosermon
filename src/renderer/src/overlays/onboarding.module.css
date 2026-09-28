@@ -280,20 +280,6 @@
   color: var(--fg-subtle);
   font-size: 12px;
 }
-.mark {
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: var(--inverted);
-  display: grid;
-  place-items: center;
-}
-.mark > span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--bg);
-}
 .artName {
   color: var(--fg-muted);
   font-weight: 500;

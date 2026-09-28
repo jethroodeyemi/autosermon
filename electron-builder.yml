@@ -40,7 +40,8 @@ mac:
       arch: [arm64, x64]
     - target: zip
       arch: [arm64, x64]
-  icon: build/icon.icns
+  # 1024 px with macOS's margin; electron-builder makes the .icns from it (scripts/brand-icons.cjs).
+  icon: build/icon-mac.png
   darkModeSupport: true
   hardenedRuntime: true
   gatekeeperAssess: false

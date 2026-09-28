@@ -5,6 +5,7 @@
 import React from 'react'
 import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
+import { LogoMark } from '@/components/LogoMark'
 import { useStore, type Screen } from '@/store'
 import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
@@ -75,18 +76,7 @@ export const AppHeader: React.FC = () => {
           height: 24
         }}
       >
-        <div
-          style={{
-            width: 18,
-            height: 18,
-            borderRadius: 5,
-            background: 'var(--fg)',
-            display: 'grid',
-            placeItems: 'center'
-          }}
-        >
-          <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--bg)' }} />
-        </div>
+        <LogoMark size={18} style={{ color: 'var(--fg)' }} />
         <span style={{ fontWeight: 600, fontSize: 13, letterSpacing: '-.01em' }}>AutoSermon</span>
       </div>
 

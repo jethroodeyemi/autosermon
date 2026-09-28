@@ -13,8 +13,8 @@ playwright-report/
 # Vendored by scripts/build-bible.mjs; regenerate rather than committing 5 MB.
 resources/bibles/*.json
 
-# Scratch screenshots from driving the app.
-shots/
+# Scratch screenshots from driving the app, at the root only: web/public/shots are the site's own.
+/shots/
 shot-*.png
 
 # Secrets. Never commit an API key.

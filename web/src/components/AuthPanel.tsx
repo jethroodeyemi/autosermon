@@ -17,6 +17,7 @@ import { safeNext } from '@/lib/next-url'
 import { ClerkAuthForm } from './ClerkAuthForm'
 import { DevSignIn } from './DevSignIn'
 import s from './auth.module.css'
+import { LogoMark } from '@/components/LogoMark'
 
 export async function AuthPanel({
   mode,
@@ -45,9 +46,7 @@ export async function AuthPanel({
   return (
     <main className={s.wrap}>
       <Link href="/" className={s.brand} aria-label="AutoSermon home">
-        <span className={s.mark} aria-hidden>
-          <span />
-        </span>
+        <LogoMark className={s.mark} />
         AutoSermon
       </Link>
 

@@ -5,7 +5,7 @@
  * media and recordings are served through a privileged custom scheme that is
  * jailed to two directories and supports byte ranges (video scrubbing).
  */
-import { BrowserWindow, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, protocol, screen, shell } from 'electron'
 import { createReadStream, existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
@@ -14,6 +14,16 @@ import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
 import type { AppPaths } from './context'
 import { log } from './log'
+
+/**
+ * The window's icon when running from the repository. A packaged build takes
+ * it from its own executable; `electron .` would otherwise show Electron's.
+ */
+const windowIcon = (): { icon?: string } => {
+  if (app.isPackaged) return {}
+  const icon = join(app.getAppPath(), 'build', 'icon.png')
+  return existsSync(icon) ? { icon } : {}
+}
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 
@@ -113,6 +123,7 @@ export function createMainWindow(): BrowserWindow {
 
   const isMac = process.platform === 'darwin'
   const win = new BrowserWindow({
+    ...windowIcon(),
     width: 1440,
     height: 900,
     minWidth: 1180,
@@ -205,6 +216,7 @@ export function createProjectionWindow(
     frame: windowed,
     show: false,
     title: 'AutoSermon Output',
+    ...windowIcon(),
     backgroundColor: '#000000',
     skipTaskbar: !windowed,
     resizable: windowed,

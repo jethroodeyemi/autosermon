@@ -33,6 +33,18 @@ const fill = (template: string, vars: Record<string, string>): string => {
 
 /* ------------------------------------------------------------ shared css */
 
+/** The AutoSermon mark (build/brand/mark.svg), drawn in the text colour around it. */
+const MARK =
+  '<svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path stroke-width="8" d="M10 56 32 9l22 47"/><path stroke-width="4" d="M18 42h4l3-6 4 10 4-14 4 12 3-4h6"/></g></svg>'
+
+/** Every page's tab icon: the app icon, the mark on its dark tile (build/brand/app-icon-dark.svg). */
+const ICON = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="15" fill="#000"/>' +
+    '<g fill="none" stroke="#ededed" stroke-linecap="round" stroke-linejoin="round" transform="translate(12.8 12.8) scale(.6)">' +
+    '<path stroke-width="8" d="M10 56 32 9l22 47"/><path stroke-width="4" d="M18 42h4l3-6 4 10 4-14 4 12 3-4h6"/></g></svg>'
+)}">`
+
 const SHELL_CSS = String.raw`
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 :root{color-scheme:dark;
@@ -51,8 +63,7 @@ input,select,button{font-family:inherit}
 input::placeholder{color:var(--fg3)}
 .head{display:flex;flex-direction:column;gap:6px}
 .brand{display:flex;align-items:center;gap:8px}
-.mark{width:18px;height:18px;flex:none;border-radius:4px;background:var(--fg);display:grid;place-items:center}
-.mark i{display:block;width:6px;height:6px;border-radius:50%;background:#000}
+.mark{display:block;width:18px;height:18px;flex:none;color:var(--fg)}
 .brand b{font-weight:600;font-size:16px}
 .status{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--fg2)}
 .status .em{color:var(--fg)}
@@ -102,11 +113,11 @@ export interface LandingVars {
 }
 
 const LANDING = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__</style></head><body>
 <div class="wrap">
 <div class="head">
-<div class="brand"><span class="mark"><i></i></span><b>AutoSermon</b></div>
+<div class="brand">${MARK}<b>AutoSermon</b></div>
 <div class="status"><span class="dot"></span>Served by <span class="em">__DEVICE__</span></div>
 </div>
 <div class="list">
@@ -156,7 +167,7 @@ export interface DisplayVars {
 }
 
 const DISPLAY = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>AutoSermon Display</title><style>
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:#000;overflow:hidden;cursor:none;
@@ -617,7 +628,7 @@ export interface RemoteVars {
 }
 
 const REMOTE = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon Remote</title><style>__CSS__
 body{padding:0}
 .wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
@@ -839,7 +850,7 @@ export interface MediaVars {
 }
 
 const MEDIA = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
 body{padding:0}
 .wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
@@ -988,7 +999,7 @@ export const mediaPage = (v: MediaVars): string =>
 /* ----------------------------------------------------------- media pin */
 
 const PIN = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:20px}
 .pinbox{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line-soft);border-radius:12px}
@@ -997,7 +1008,7 @@ const PIN = String.raw`<!doctype html><html lang="en"><head>
 </style></head><body>
 <div class="wrap">
 <div class="head">
-<div class="brand"><span class="mark"><i></i></span><b>Upload media</b></div>
+<div class="brand">${MARK}<b>Upload media</b></div>
 <div class="status"><span class="dot idle"></span>This device is not paired yet</div>
 </div>
 <form class="pinbox" method="post" action="/media/pin">
@@ -1015,14 +1026,14 @@ export const pinPage = (error?: string): string =>
 /* --------------------------------------------------------------- error */
 
 const ERROR = String.raw`<!doctype html><html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:16px;text-align:center;align-items:center}
 .code{font-family:var(--mono);font-size:38px;font-weight:500;letter-spacing:-.03em}
 .msg{font-size:12px;color:var(--fg3);line-height:1.5}
 </style></head><body>
 <div class="wrap">
-<div class="brand"><span class="mark"><i></i></span><b>AutoSermon</b></div>
+<div class="brand">${MARK}<b>AutoSermon</b></div>
 <div class="code">__CODE__</div>
 <div class="msg">__MESSAGE__</div>
 <a class="pill" href="/">Back to the start page</a>

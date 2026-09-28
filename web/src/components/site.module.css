@@ -30,19 +30,11 @@
   color: var(--fg);
 }
 .mark {
+  display: block;
   width: 20px;
   height: 20px;
   flex: none;
-  border-radius: 6px;
-  background: var(--inverted);
-  display: grid;
-  place-items: center;
-}
-.mark > span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--bg);
+  color: var(--fg);
 }
 
 .navLinks { display: flex; align-items: center; gap: 2px; }

@@ -26,18 +26,11 @@
   font-size: 14px;
 }
 .mark {
+  display: block;
   width: 20px;
   height: 20px;
-  border-radius: 6px;
-  background: var(--inverted);
-  display: grid;
-  place-items: center;
-}
-.mark > span {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--bg);
+  flex: none;
+  color: var(--fg);
 }
 
 .col {

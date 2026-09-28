@@ -12,8 +12,13 @@
 }
 
 .brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
-.mark { width: 20px; height: 20px; border-radius: 6px; background: var(--inverted); display: grid; place-items: center; }
-.mark > span { width: 7px; height: 7px; border-radius: 50%; background: var(--bg); }
+.mark {
+  display: block;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--fg);
+}
 
 .h1 { margin: 8px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
 .lede { margin: 0; color: var(--fg-muted); font-size: 13px; line-height: 1.6; }

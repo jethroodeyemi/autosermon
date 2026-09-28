@@ -35,6 +35,7 @@ import type { Plan } from '@shared/entitlements'
 import { CONTACT_EMAIL, FEATURE_LABELS, PLANS, effectivePlan, planAdds, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
 import { Button, Spinner, cx } from '@/components/ui'
+import { LogoMark } from '@/components/LogoMark'
 import s from './onboarding.module.css'
 
 const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready'] as const
@@ -138,9 +139,7 @@ const Illustration: React.FC = () => (
     </div>
 
     <div className={s.artFoot}>
-      <span className={s.mark}>
-        <span />
-      </span>
+      <LogoMark size={16} style={{ color: 'var(--fg)' }} />
       <span className={s.artName}>AutoSermon</span>
     </div>
   </div>

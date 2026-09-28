@@ -14,6 +14,7 @@ import { effectivePlanId } from '@/lib/gateway'
 import { WorkspaceNav } from '@/components/WorkspaceNav'
 import { AccountMenu } from '@/components/AccountMenu'
 import w from './workspace.module.css'
+import { LogoMark } from '@/components/LogoMark'
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }): Promise<React.JSX.Element> {
   const user = await currentUser()
@@ -43,9 +44,7 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
     <div className={w.shell}>
       <aside className={w.side}>
         <Link href="/" className={w.brand} aria-label="AutoSermon home">
-          <span className={w.mark} aria-hidden>
-            <span />
-          </span>
+          <LogoMark className={w.mark} />
           <span className={w.brandText}>
             AutoSermon
             <span className={w.brandSub}>Workspace</span>

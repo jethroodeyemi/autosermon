@@ -14,6 +14,7 @@ import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
 import { ActivateForm } from '@/components/ActivateForm'
 import a from './activate.module.css'
+import { LogoMark } from '@/components/LogoMark'
 
 export const dynamic = 'force-dynamic'
 
@@ -72,9 +73,7 @@ export default async function ActivatePage({
     <main className={a.wrap}>
       <div className={a.card}>
         <Link href="/" className={a.brand} aria-label="AutoSermon home">
-          <span className={a.mark} aria-hidden>
-            <span />
-          </span>
+          <LogoMark className={a.mark} />
           AutoSermon
         </Link>
 

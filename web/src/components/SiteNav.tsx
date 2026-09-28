@@ -8,6 +8,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { NAV } from '@/lib/content'
 import s from './site.module.css'
+import { LogoMark } from '@/components/LogoMark'
 
 export function SiteNav({ signedIn }: { signedIn: boolean }): React.JSX.Element {
   const path = usePathname()
@@ -16,9 +17,7 @@ export function SiteNav({ signedIn }: { signedIn: boolean }): React.JSX.Element 
     <header className={s.nav}>
       <div className={s.navInner}>
         <Link href="/" className={s.brand} aria-label="AutoSermon home">
-          <span className={s.mark} aria-hidden>
-            <span />
-          </span>
+          <LogoMark className={s.mark} />
           AutoSermon
         </Link>
 
