@@ -330,7 +330,7 @@ export class DeckFollower {
    * the deck is, or failing that the nearest one before it. Null when the
    * deck quotes none of them.
    *
-   * A preacher reading a verse his own slide carries wants that slide, which
+   * A preacher reading a verse their own slide carries wants that slide, which
    * is what the operator put up on 27 Sep every time: Leviticus 6, Psalm 103,
    * 2 Timothy 1, Acts 1 and Genesis 49 were all read, and all shown as the
    * sermon's slides, never as scripture.

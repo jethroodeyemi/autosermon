@@ -79,7 +79,7 @@ const autoLives = (
 /**
  * Whether the presentation the service is following quotes this verse.
  *
- * A preacher reading the verse on his own slide wants the slide: the director
+ * A preacher reading the verse on their own slide wants the slide: the director
  * moves the deck to it, and the verse is not put up over it. On 27 Sep the
  * operator did exactly that for every verse the sermon's slides carried, and
  * the app put each one up as scripture on top of the sermon.
