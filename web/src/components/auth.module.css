@@ -10,6 +10,12 @@
   flex: 1;
   min-height: 100vh;
   display: grid;
+  /*
+   * One column no wider than the page. Left to size itself it took the
+   * column's 380px, so max-width: 100% had nothing narrower to hold to and
+   * on a 390px phone the form ran 14px off the right edge.
+   */
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 48px 24px;
   position: relative;
