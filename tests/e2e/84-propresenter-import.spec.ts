@@ -10,7 +10,7 @@
  * library the import wrote.
  */
 import { expect, test } from '@playwright/test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
@@ -285,4 +285,39 @@ test('Stop ends an import where it stands, and a second import cannot start besi
   await expect(h.page.getByText(/^Stopped after .*What it had already imported is in the library\./)).toBeVisible({
     timeout: 15_000
   })
+})
+
+/*
+ * One presentation opened from a library, not the whole workspace: it goes in
+ * that library's folder, the way the sync files it, and not loose at the top
+ * of the library. Announcements opened this way on 27 Sep were found in the
+ * media dock and nowhere among the presentations.
+ */
+test('a presentation opened on its own goes in the folder of the library it came from', async () => {
+  mkdirSync(join(ws, 'Libraries', 'Notices'), { recursive: true })
+  const file = join(ws, 'Libraries', 'Notices', 'Harvest.pro')
+  writeFileSync(
+    file,
+    encodePresentation({
+      name: 'Harvest',
+      id: 'HV-0000-0001',
+      groups: [{ id: 'HV-G', name: 'Group', cues: ['HV-C-1'] }],
+      cues: [{ id: 'HV-C-1', lines: ['Harvest Thanksgiving', 'Sunday 5 October'] }]
+    })
+  )
+  const folders = async (name: string) => (await snapshot()).folders.filter((f) => f.name === name)
+  expect(await folders('Notices'), 'no such folder before the import').toHaveLength(0)
+
+  const first = await invoke<{ created: { items: string[] } }>(h.page, 'doc:import', [file])
+  const [notices] = await folders('Notices')
+  expect(notices, 'the library became a folder').toBeDefined()
+  const item = (await snapshot()).items.find((i) => i.id === first.created.items[0])
+  expect(item?.name).toBe('Harvest')
+  expect(item?.folderId).toBe(notices!.id)
+
+  // A library already a folder is used, not made again.
+  const again = await invoke<{ created: { items: string[] } }>(h.page, 'doc:import', [join(ws, 'Libraries', 'Announcements', 'Welcome.pro')])
+  const announcements = await folders('Announcements')
+  expect(announcements).toHaveLength(1)
+  expect((await snapshot()).items.find((i) => i.id === again.created.items[0])?.folderId).toBe(announcements[0]!.id)
 })

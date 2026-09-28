@@ -2030,8 +2030,20 @@ const mod: ServiceModule = {
             // PowerPoint takes some seconds to open a deck and draw it; say it has started.
             if (PRESENTATION_EXTENSIONS.includes(extOf(file))) ctx.toast('info', `Importing ${basename(file)}…`)
             const foreign = await importForeignFile(file)
+            // Into the folder the file names, made if the library has none of that name.
+            let folderId: Id | null = null
+            if (foreign.folder) {
+              const name = foreign.folder.trim()
+              let folder = library.folders.find((f) => f.parentId === null && f.name.toLowerCase() === name.toLowerCase())
+              if (!folder) {
+                folder = { id: makeId(), name, parentId: null }
+                upsert(library.folders, folder)
+                library.markDirty('folders')
+              }
+              folderId = folder.id
+            }
             for (const item of foreign.items) {
-              upsert(library.items, item)
+              upsert(library.items, folderId ? { ...item, folderId } : item)
               created.items.push(item.id)
             }
             for (const schedule of foreign.schedules) {

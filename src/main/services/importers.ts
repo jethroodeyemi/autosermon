@@ -32,6 +32,12 @@ export interface ForeignImport {
   items: ServiceItem[]
   schedules: Schedule[]
   warnings: string[]
+  /**
+   * The library folder the items belong in, when the file says: a
+   * presentation from a ProPresenter library goes in a folder of that
+   * library's name, as the workspace sync files it.
+   */
+  folder?: string
 }
 
 const empty = (): ForeignImport => ({ items: [], schedules: [], warnings: [] })
@@ -1076,12 +1082,26 @@ const readProPresenter7 = async (file: string): Promise<ForeignImport | null> =>
   if (!parsed || parsed.slides.length === 0) return null
   const result = empty()
   const song = basename(dirname(file)).toLowerCase() === 'songs'
+  const workspace = await workspaceOf(file)
+  // Inside a workspace, the folder it sits in is its ProPresenter library: "Announcements".
+  const library = workspace ? basename(dirname(file)) : null
+  if (library) result.folder = library
   let slides: Slide[]
   if (song) {
     slides = slidesFrom(parsed)
   } else {
     const store = mediaStore()
-    const withMedia = await slidesWithMedia(parsed, await workspaceOf(file), async (paths) => store?.importPaths(paths) ?? [])
+    const withMedia = await slidesWithMedia(parsed, workspace, async (paths) => {
+      const assets = (await store?.importPaths(paths)) ?? []
+      // Filed on a shelf of the library's name, as the sync files them, not loose in the dock.
+      if (store && library) {
+        const shelf =
+          store.folders().find((f) => f.parentId === null && f.name.toLowerCase() === library.toLowerCase()) ??
+          store.saveFolder({ id: makeId(), name: library, parentId: null })
+        for (const asset of assets) if (asset.folderId !== shelf.id) store.update(asset.id, { folderId: shelf.id })
+      }
+      return assets
+    })
     slides = withMedia.slides
     if (withMedia.missing.length) {
       result.warnings.push(
