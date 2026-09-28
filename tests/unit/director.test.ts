@@ -224,6 +224,42 @@ describe('SegmentTracker', () => {
     expect(tracker.state.kind).toBe('prayer')
   })
 
+  it('holds a singing item open while the song on the screens is still being sung', () => {
+    /*
+     * s16's choir closed on "consuming fire" chanted with gaps, which the gate
+     * called 40 of 60 seconds sung — not enough to hold the item — so at its
+     * printed end the app entered the sermon with the choir still going and
+     * took the song down. The follower was agreeing with it line after line.
+     */
+    const tracker = new SegmentTracker(sessions())
+    const now = 1_000_000
+    tracker.moveTo(1, now, 'start')
+    tracker.observeSongSung(now)
+    expect(tracker.advance(now + 20_000, at('08:25')), 'the last chorus was cut off by the clock').toBeNull()
+    expect(tracker.state.kind).toBe('praise')
+    // Forty seconds with no line of it sung, and the sheet has its way.
+    expect(tracker.advance(now + 60_000, at('08:25'))?.reason).toBe('clock')
+    expect(tracker.state.kind).toBe('prayer')
+  })
+
+  it('does not let a song sung bring the next singing item in early', () => {
+    /*
+     * The song hold is only a hold. A choir ministration singing a line of the
+     * thanksgiving list must not move the service into the thanksgiving.
+     */
+    const tracker = new SegmentTracker([
+      { id: 'a', name: 'Welcome', start: '08:00', duration: 1200, kind: 'welcome', triggerItemId: null, triggerSlideIndex: null, triggered: false },
+      { id: 'b', name: 'Thanksgiving', start: '08:40', duration: 1200, kind: 'thanksgiving', triggerItemId: null, triggerSlideIndex: null, triggered: false }
+    ] as ReturnType<typeof planToSessions>)
+    let now = 1_000_000
+    tracker.moveTo(0, now, 'start')
+    for (let i = 0; i < 8; i += 1) {
+      tracker.observeSongSung((now += 20_000))
+      expect(tracker.advance(now, at('08:10'))).toBeNull()
+    }
+    expect(tracker.state.kind).toBe('welcome')
+  })
+
   it('does not let a stuck gate freeze the morning', () => {
     /*
      * The hold is bounded. A gate that goes on reporting singing — a band

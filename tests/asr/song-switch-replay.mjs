@@ -93,6 +93,31 @@
  * STUCK=praise with the 14 MIXes: 108 switches, none in speech, one foreign for
  * 3 s. The 14 OFF lists: none.
  *
+ * Measured on 28 Sep 2026: the switch's 15 s counted from the last settled line
+ * whose own new words agreed (the director's lastSungAt), the 45 s cap from any
+ * line as before (SUNG_SWITCH=0 for the old rule). s16's thanksgiving has no
+ * captions and sang from a plan: SAID=.cache/services/s16-whisper-turbo.srt
+ * PLAN=.cache/runs/plan-s16.json PLAN_LISTS="Sept 27 · Thanksgiving Celebration",
+ * and SHOWS=<file> writes the screens for a scorer of its own (zz-screen-time).
+ *
+ *             another song up   words on the screens
+ *   A           7.3 -> 6.8%        17.4 -> 17.7%
+ *   B           6.5 -> 6.2%        18.9 -> 19.1%
+ *   C          12.1 -> 11.6%       14.2 -> 14.8%
+ *   T          21.6 -> 16.0%       46.3 -> 51.2%
+ *   s12 s13 s15 unchanged
+ *   s16 tg     27.4 -> 24.8%       37.2 -> 40.7%; against a timeline audited
+ *              from the recording, the right song up 450 -> 494 s of 790
+ *   STUCK=praise, A and B on their own lists and with each of 14 services MIXed
+ *   in: no switch in speech; three more switches to a foreign song, up 9, 14, 16 s
+ *
+ * Rejected on the same logs: counting every line's agreement from its new words
+ * (the cap then closes on switches the old agreement kept inside it: A 7.3 ->
+ * 10.4%); that with no cap (a foreign song switched in during a prayer under
+ * STUCK=praise, up 415 s); that with the cap lifted only while 3/4 of the last
+ * minute is sung (A and B worse); and a named song's pairs counted over the
+ * whole half minute rather than one window (a foreign song up 1800 s in B+s03).
+ *
  *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
@@ -113,6 +138,7 @@ const {
   followsSongUp,
   lyricKeys,
   movesForward,
+  newWordsAgree,
   shouldFollow,
   staleReturn,
   switchesSooner
@@ -219,7 +245,12 @@ const SWITCHING = process.env.SWITCH !== '0'
  * gate hearing music (SongEntry.observe). On as shipped; SPOKEN=0 or WHOLE_GATE=0 turns one off, to
  * measure it. A log records which were on in its 'start' row; CHECK replays a log with its own.
  */
-const RULES = { spoken: process.env.SPOKEN !== '0', wholeGate: process.env.WHOLE_GATE !== '0' }
+const RULES = {
+  spoken: process.env.SPOKEN !== '0',
+  wholeGate: process.env.WHOLE_GATE !== '0',
+  // The switch's 15 s counted from the last line whose own new words agreed (newWordsAgree); SUNG_SWITCH=0 for any line.
+  sungSwitch: process.env.SUNG_SWITCH !== '0'
+}
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
 const lookOf = (e) => FORCE_LOOK || Boolean(e.look)
@@ -268,14 +299,26 @@ const reportingAt = (at) => {
 /* The rules the app ran when it recorded this log: its 'start' row says, and a log from before them has none. */
 const startRow = events.find((e) => e.k === 'start' && e.rules)
 const RECORDED_RULES = startRow
-  ? { spoken: Boolean(startRow.rules.spokenFollow), wholeGate: Boolean(startRow.rules.wholeLineGate) }
-  : { spoken: false, wholeGate: false }
+  ? { spoken: Boolean(startRow.rules.spokenFollow), wholeGate: Boolean(startRow.rules.wholeLineGate), sungSwitch: Boolean(startRow.rules.sungSwitch) }
+  : { spoken: false, wholeGate: false, sungSwitch: false }
 
 const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
 const truth = truthOf(P.svc)
-const said = readTranscript(`.cache/captions/${P.svc}.en.srt`).sort((a, b) => a.at - b.at)
-const reference = referenceOf(truth, P.svc)
-const ownItems = libraryOf(truth, P.svc)
+/*
+ * A service with no caption track (s16) is placed from another transcript: SAID=<srt>. And a
+ * service the app ran from a plan sings from the plan's own lists: PLAN=<plan json>, with
+ * PLAN_LISTS=<name,name> to keep only some of them.
+ */
+const said = readTranscript(process.env.SAID ?? `.cache/captions/${P.svc}.en.srt`).sort((a, b) => a.at - b.at)
+const planItems = () => {
+  const plan = JSON.parse(readFileSync(process.env.PLAN, 'utf8'))
+  const keep = process.env.PLAN_LISTS ? process.env.PLAN_LISTS.split(',') : null
+  return plan.playlists.filter((l) => !keep || keep.includes(l.name)).flatMap((l) => l.items.filter((i) => i.kind === 'song'))
+}
+const ownItems = process.env.PLAN ? planItems() : libraryOf(truth, P.svc)
+const reference = process.env.PLAN
+  ? ownItems.flatMap((i) => i.slides).map(slideKeys).filter((keys) => keys.size >= 3)
+  : referenceOf(truth, P.svc)
 
 /* Another service's songs, less every song this service sang. */
 const bothWays = (a, b) => {
@@ -389,6 +432,8 @@ const simulate = (switching, inject, idx, rules = RULES) => {
   let lastSongAt = -Infinity
   let lastLyricAt = -Infinity
   let lastAgreedAt = -Infinity
+  /** The last settled line whose own new words agreed with the song up, or a song going up (the director's lastSungAt). */
+  let lastSungAt = -Infinity
   let lastFinalAt = -Infinity
   let segIndex = null
   const shows = []
@@ -399,6 +444,8 @@ const simulate = (switching, inject, idx, rules = RULES) => {
   const stopped = new Map()
   const stop = (why) => stopped.set(why, (stopped.get(why) ?? 0) + 1)
   let injected = 0
+  /** Each paragraph's text when last settled, so a line's new words are known (onLine's votedText). */
+  const settledText = new Map()
 
   const show = (e, itemId, slideIndex, path, extra = {}) => {
     const settled = path !== 'fast'
@@ -437,6 +484,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       injected += 1
       show(e, item.id, e.slide, 'model')
       lastAgreedAt = ask
+      lastSungAt = ask
       continue
     }
     if (e.k !== 'line') continue
@@ -448,6 +496,9 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         .filter((l) => e.at - l.at < MATCH_WINDOW_MS)
         .slice(-KEEP_LINES)
       const heardText = recent.map((l) => l.text).join(' ')
+      const before = settledText.get(e.id) ?? ''
+      const newWords = e.text.startsWith(before) ? e.text.slice(before.length) : e.text
+      settledText.set(e.id, e.text)
       const m = lookOf(e) ? idx.match(heardText, position) : null
       if (m && shouldFollow(m, m.itemId === position?.itemId, true)) lastLyricAt = e.at
       const staleMs = position ? e.at - lastAgreedAt : Infinity
@@ -467,6 +518,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
           // followsSongUp: while the gate hears speech, only word order moves the song up or agrees with it.
           if (good && rules.spoken && !followsSongUp(m, reporting, voiced)) stop('spoken: no word pair')
           else if (good) {
+            if (newWordsAgree(idx.match(newWords, position), position.itemId)) lastSungAt = e.at
             if (ORDER === 'words' && staleReturn(left, m, e.at)) lastAgreedAt = e.at
             else {
               show(e, m.itemId, m.slideIndex, 'settled')
@@ -476,15 +528,18 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)) {
           show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
           lastAgreedAt = e.at
+          lastSungAt = e.at
         } else if (switching) {
           // takeSongLine: a switch, never an entry.
           const inWindow = Boolean(position) && staleMs >= SWITCH_AFTER_MS && staleMs < SONG_STALE_MS
-          const pass = Boolean(position) && switchesSooner(m, good, staleMs, SONG_STALE_MS, segmentSings(kindAt(sec)), voiced)
+          const sinceSung = rules.sungSwitch ? e.at - lastSungAt : staleMs
+          const pass = Boolean(position) && switchesSooner(m, good, sinceSung, staleMs, SONG_STALE_MS, segmentSings(kindAt(sec)), voiced)
           const feats = { sing: Boolean(e.sing), voiced, logged: typeof e.voiced === 'number' ? e.voiced : null }
           if (inWindow) context.push({ at: e.at, m, pass, spoken: spokenAt(sec), over: position.itemId, staleMs, ...feats })
           if (pass) {
             show(e, m.itemId, m.slideIndex, 'switch', { m, staleMs, ...feats })
             lastAgreedAt = e.at
+            lastSungAt = e.at
           } else {
             stop(
               !position
@@ -590,6 +645,11 @@ if (STUCK) {
 }
 const base = simulate(false, inject, index)
 const variant = SWITCHING ? simulate(true, inject, index) : base
+// SHOWS=<file>: what the screens showed under the variant, on the recording's clock, for scorers of our own.
+if (process.env.SHOWS) {
+  const { writeFileSync } = await import('node:fs')
+  writeFileSync(process.env.SHOWS, JSON.stringify(variant.shows.map((x) => ({ t: rec(x.at), name: x.itemId === null ? '' : (itemOf(x.itemId)?.name ?? ''), path: x.path }))))
+}
 
 const out = { log: LOGKEY, list: OFF ? `off:${OFF}` : MIX ? `mix:${MIX}` : 'own', stuck: STUCK, switching: SWITCHING }
 
@@ -1029,7 +1089,7 @@ if (SWITCHING && process.env.EXPOSE !== '0') {
     const m = index.match(recent.map((l) => l.text).join(' '), null)
     const good = Boolean(m) && shouldFollow(m, false, true)
     const t = rec(e.at)
-    if (m && switchesSooner(m, good, SWITCH_AFTER_MS, SONG_STALE_MS, segmentSings(kindAt(t)), voicedAt(e.at))) {
+    if (m && switchesSooner(m, good, SWITCH_AFTER_MS, SWITCH_AFTER_MS, SONG_STALE_MS, segmentSings(kindAt(t)), voicedAt(e.at))) {
       const full = entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits)
       hits.push({ at: e.at, t, itemId: m.itemId, full, m })
     }

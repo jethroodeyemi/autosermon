@@ -545,6 +545,31 @@ export class SegmentTracker {
   }
 
   /**
+   * The room sang a line of the song on the screens: a settled line's own new
+   * words named it, or it went up.
+   *
+   * What holds a singing item open besides the gate. A choir's last chorus is
+   * not always most of a minute sung: s16's choir closed on "consuming fire"
+   * chanted with gaps, which the gate called 40 of 60 seconds sung, so at the
+   * printed end of the item the app entered the sermon with the choir still
+   * going, took the song down, and the last minute of it had a blank screen.
+   * The follower was agreeing with the song line after line the whole time.
+   *
+   * Only for the hold. Lyrics also lift the limit on entering the next item
+   * early (`observeLyrics`), and a choir ministration singing a line of the
+   * thanksgiving list must not bring the thanksgiving in half an hour early.
+   */
+  observeSongSung(now: number): void {
+    this.lastSongSung = now
+  }
+
+  private lastSongSung = 0
+
+  private songSungNow(now: number): boolean {
+    return this.lastSongSung > 0 && now - this.lastSongSung < SINGING_GAP_MS
+  }
+
+  /**
    * Records that the room sounded like a part of the service.
    *
    * `weight` lets a caller say how sure it is: a matched song is near-proof of
@@ -792,7 +817,10 @@ export class SegmentTracker {
        */
       // A sermon is not still being preached while the room is singing: that is the next thing begun.
       const preaching = this.preachingNow(now) && !singingNow
-      const cap = Math.max(hereSings && singingNow ? SINGING_HOLDS_MS : 0, preaching ? PREACHING_HOLDS_MS : 0)
+      const cap = Math.max(
+        hereSings && (singingNow || this.songSungNow(now)) ? SINGING_HOLDS_MS : 0,
+        preaching ? PREACHING_HOLDS_MS : 0
+      )
       if (cap) {
         if (!this.heldSince) this.heldSince = now
         if (now - this.heldSince < cap) return null
@@ -999,6 +1027,7 @@ export class SegmentTracker {
     this.heldSince = 0
     this.held = false
     this.lastLyrics = 0
+    this.lastSongSung = 0
     // A new service starts on its printed times, whatever the last one ran to.
     this.heldUntil = 0
     this.slipMs = 0

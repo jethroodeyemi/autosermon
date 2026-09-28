@@ -64,6 +64,14 @@ for (const spec of args.flatMap((a, i) => (a === '--preached' ? [args[i + 1]] : 
 }
 preached.sort((a, b) => a.at - b.at)
 
+/*
+ * --songs: the run's settled song shows, as the room singing the song on the screens
+ * (observeSongSung), which holds a singing item open. The app sends it for a settled line
+ * whose own new words agree with the song up, and for a song going up; a settled show row
+ * is the nearest a log has to either.
+ */
+const songsSung = args.includes('--songs') ? rows.filter((r) => r.k === 'show' && r.settled).map((r) => r.at) : []
+
 const SUNG_VOTE_EVERY_MS = 30_000
 const WINDOW_MS = 60_000
 let lastVote = -Infinity
@@ -80,6 +88,7 @@ for (const r of sounds) {
       tracker.observeSinging(at)
     }
   }
+  while (songsSung.length && songsSung[0] <= at) tracker.observeSongSung(songsSung.shift())
   while (preached.length && preached[0].at <= at) {
     const p = preached.shift()
     if (tracker.state.index === p.item) tracker.observePreaching(p.at)

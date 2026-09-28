@@ -48,6 +48,7 @@ import {
   SongIndex,
   fastMove,
   followsSongUp,
+  newWordsAgree,
   shouldFollow,
   staleReturn,
   switchesSooner,
@@ -150,6 +151,11 @@ let lastSongAt = -Infinity
 let lastLyricAt = -Infinity
 /** When a heard line last agreed with the song actually on the screens. */
 let lastAgreedAt = -Infinity
+/**
+ * When the room was last heard singing the song on the screens: a settled
+ * line's own new words agreed with it, or it went up. See `switchesSooner`.
+ */
+let lastSungAt = -Infinity
 /** When a reference was last read aloud, which is not singing. */
 let lastReadingAt = -Infinity
 
@@ -967,7 +973,7 @@ const songsInPlay = (): SongIndex => {
  * not. Showing it again is cheap, restores it if it went, and refreshes the
  * hold so it does not go while the choir is still singing it.
  */
-const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): boolean => {
+const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean, searching: SongIndex, newWords: string): boolean => {
   const sameSong = match.itemId === position?.itemId
   const good = shouldFollow(match, sameSong, heardSinging)
   const reporting = gateReporting(at)
@@ -976,6 +982,13 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
     if (!good) return false
     // While the gate hears speech, only word order moves the song up or agrees with it. See `followsSongUp`.
     if (!followsSongUp(match, reporting, voicedShare(at))) return false
+    /*
+     * Whether the room is still singing it is the new words' to say. The match
+     * is made over the last half minute, so it goes on naming a song the choir
+     * has left, from the lines before; the slide still follows it, which knows
+     * the line best, but only a line that is the song itself says it is sung.
+     */
+    if (newWordsAgree(searching.match(newWords, position), match.itemId)) sungNow(at)
     /*
      * A settled line naming the slide an unsettled move just left is older
      * audio than that move. It agrees with the song, so the song namer is not
@@ -988,14 +1001,24 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean): bool
   } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits, reporting ? voicedShare(at) : undefined)) {
     // A switch, never an entry: with nothing up only SongEntry puts a song there.
     const singingItem = segmentSings(tracker.state.kind)
-    if (!position || !switchesSooner(match, good, at - lastAgreedAt, SONG_STALE_MS, singingItem, voicedShare(at))) {
+    if (
+      !position ||
+      !switchesSooner(match, good, at - lastSungAt, at - lastAgreedAt, SONG_STALE_MS, singingItem, voicedShare(at))
+    ) {
       return false
     }
     switched = true
   }
   showSlide(match.itemId, match.slideIndex, true, switched ? 'switch' : undefined)
   lastAgreedAt = at
+  if (!sameSong) sungNow(at)
   return true
+}
+
+/** The room was heard singing the song on the screens; it also holds a singing item open. */
+const sungNow = (at: number): void => {
+  lastSungAt = at
+  tracker.observeSongSung(at)
 }
 
 /**
@@ -1148,7 +1171,7 @@ const onLine = (line: TranscriptLine): void => {
    * for everything in the paragraph once per growth. One sentence became two
    * votes and sometimes three, which is enough to clear any bar — over a real
    * service a preacher saying "live a life of thanksgiving" in the middle of
-   * his sermon moved the whole service to the Thanksgiving Celebration nine
+   * their sermon moved the whole service to the Thanksgiving Celebration nine
    * minutes early, on the strength of one phrase counted twice.
    */
   const previous = votedText.get(line.id) ?? ''
@@ -1299,7 +1322,7 @@ const onLine = (line: TranscriptLine): void => {
      * weak match that the entry rule quite correctly refused, and the second
      * opinion that exists for exactly that case was never asked for once.
      */
-    if (match && takeSongLine(match, at, heardSinging)) break followSong
+    if (match && takeSongLine(match, at, heardSinging, searching, fresh)) break followSong
 
     /*
      * Nothing matched, and the room is singing. Ask.
@@ -1462,6 +1485,7 @@ const onLine = (line: TranscriptLine): void => {
         }
         showSlide(named, best.slideIndex)
         lastAgreedAt = at
+        sungNow(at)
         publish()
       })
       .catch(() => {
@@ -1685,6 +1709,7 @@ const start = async (): Promise<void> => {
   lastSongAt = -Infinity
   lastLyricAt = -Infinity
   lastAgreedAt = -Infinity
+  lastSungAt = -Infinity
   lastReadingAt = -Infinity
   recentHeard = []
   lastAskedAt = -Infinity
@@ -1693,7 +1718,7 @@ const start = async (): Promise<void> => {
   gateSlices = []
   minuteSlices = []
   // Which rules this run follows, so a replay of its log can check it under the same ones.
-  follow({ k: 'start', at: 0, rules: { switch: true, spokenFollow: true, wholeLineGate: true }, wall: Date.now() })
+  follow({ k: 'start', at: 0, rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true }, wall: Date.now() })
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()

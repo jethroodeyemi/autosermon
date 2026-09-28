@@ -1037,14 +1037,35 @@ export const SWITCH_VOICED_WINDOW_MS = 10_000
  *
  *   worthCounting   the line cleared the per-line bar
  *   singingItem     the order of service says this part sings
- *   sinceAgreedMs   no settled line has agreed with the song up for
- *                   SWITCH_AFTER_MS; a song still being sung is agreed with
- *                   every few seconds
+ *   sinceSungMs     no settled line's own new words have agreed with the song
+ *                   up for SWITCH_AFTER_MS; a song still being sung is agreed
+ *                   with every few seconds (`newWordsAgree`)
  *   voicedShare     the gate hears music, SWITCH_VOICED_SHARE of its last
  *                   SWITCH_VOICED_WINDOW_MS
  *   match.cover     the words are in the slide, AGREE_COVER as for an entry
  *
- * and only until `untilMs`, which the director passes as its SONG_STALE_MS.
+ * The line's new words, because the match is made over the last half minute:
+ * once the choir moves on it goes on naming the song they left, from the lines
+ * before, and every such line used to count as agreeing. On s16's thanksgiving
+ * "is a mighty mighty God", a line old, kept My God Is a Good God agreed with
+ * while the room sang One Thing We Ask of You, and the switch came 41 s after
+ * the choir; a paragraph sent again with nothing added agreed with Miracle Papa
+ * and held You Are Good back 12 s. Replayed, with the cap below unchanged:
+ *
+ *                     right song up   another song up   words on the screens
+ *   s16 thanksgiving   450 -> 494 s     320 -> 276 s
+ *   s14 run A                           7.3 -> 6.8%        17.4 -> 17.7%
+ *   s14 run B                           6.5 -> 6.2%        18.9 -> 19.1%
+ *   s14 run C                          12.1 -> 11.6%       14.2 -> 14.8%
+ *   s14 old machine                    21.6 -> 16.0%       46.3 -> 51.2%
+ *   s12, s13, s15                       unchanged
+ *
+ * With the sheet held at Praise and another service's songs mixed in, 28
+ * lists: no switch in speech, and three more switches to a song nobody sang,
+ * up 9, 14 and 16 s.
+ *
+ * And only until `untilMs` of `sinceAgreedMs`, any line agreeing as before,
+ * which the director passes as its SONG_STALE_MS.
  * Forty-five seconds is where it already stops trusting the song up and asks
  * the model which song this is, so the switch has fifteen to forty-five
  * seconds, the model everything after, and they never both answer. Without
@@ -1052,6 +1073,13 @@ export const SWITCH_VOICED_WINDOW_MS = 10_000
  * condition), a five-second burst of music in a prayer lifted the voiced share
  * to 0.55 and put a song from another service's list over one that had gone
  * 396 s unagreed. It stayed seven minutes.
+ *
+ * Counting the cap from the new words too was measured, and it is the cap
+ * that stops that: songs go quiet sooner, so switches the old agreement kept
+ * inside the window fell out of it (s14 run A lost two), and lifting the cap
+ * to win them back switched to another service's song during a prayer, for
+ * 415 s. So the switch hears the choir stop on the new words and hands over to
+ * the model on the old clock.
  *
  * The two-pair bar measured at AGREE_COVER and rejected there is a different
  * rule. It was asked of every line in every part of the service, with or
@@ -1063,6 +1091,7 @@ export const SWITCH_VOICED_WINDOW_MS = 10_000
 export const switchesSooner = (
   match: SongMatch,
   worthCounting: boolean,
+  sinceSungMs: number,
   sinceAgreedMs: number,
   untilMs: number,
   singingItem: boolean,
@@ -1070,7 +1099,7 @@ export const switchesSooner = (
 ): boolean =>
   worthCounting &&
   singingItem &&
-  sinceAgreedMs >= SWITCH_AFTER_MS &&
+  sinceSungMs >= SWITCH_AFTER_MS &&
   sinceAgreedMs < untilMs &&
   voicedShare >= SWITCH_VOICED_SHARE &&
   match.fresh >= SWITCH_PAIRS &&
@@ -1109,3 +1138,10 @@ export const SPOKEN_FOLLOW_PAIRS = 1
  */
 export const followsSongUp = (match: SongMatch, gateReporting: boolean, voicedShare: number): boolean =>
   !gateReporting || voicedShare >= SWITCH_VOICED_SHARE || match.pairs >= SPOKEN_FOLLOW_PAIRS
+
+/**
+ * Whether a settled line's own new words agree with the song up: matched on
+ * their own, they name it, with a word pair or two of its words.
+ */
+export const newWordsAgree = (match: SongMatch | null, songUp: Id): boolean =>
+  Boolean(match) && match!.itemId === songUp && (match!.pairs >= 1 || match!.hits >= 2)
