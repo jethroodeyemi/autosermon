@@ -160,7 +160,7 @@ export const DOWNLOADS: Download[] = [
   {
     os: 'macOS',
     meta: `v${APP_VERSION} · .dmg`,
-    req: 'macOS 13 Ventura or later. Universal build for Apple silicon and Intel.',
+    req: 'macOS 13 Ventura or later, on Apple silicon or Intel.',
     cta: 'Download for Mac',
     primary: true
   },

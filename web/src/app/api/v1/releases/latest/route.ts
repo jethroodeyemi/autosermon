@@ -23,6 +23,8 @@ export async function GET(req: Request): Promise<Response> {
   const url = new URL(req.url)
   const platform = PLATFORMS[(url.searchParams.get('platform') ?? '').toLowerCase()]
   const channel = url.searchParams.get('channel') ?? 'main'
+  // A Mac release is two builds, Apple silicon and Intel: ?arch=arm64 or ?arch=x64 picks one.
+  const arch = url.searchParams.get('arch')
 
   if (!platform) {
     return Response.json(
@@ -32,7 +34,7 @@ export async function GET(req: Request): Promise<Response> {
   }
 
   const release = await prisma.release.findFirst({
-    where: { platform, channel },
+    where: { platform, channel, ...(arch ? { arch } : {}) },
     orderBy: { publishedAt: 'desc' }
   })
 

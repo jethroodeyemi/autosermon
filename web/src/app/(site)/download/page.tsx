@@ -12,19 +12,38 @@ export const metadata: Metadata = {
 
 export const dynamic = 'force-dynamic'
 
-/** Platforms the release pipeline has actually published a build for. */
-async function published(): Promise<Set<string>> {
+/** Platforms the release pipeline has actually published a build for, with the architectures of each. */
+async function published(): Promise<Map<string, Set<string>>> {
   try {
     const releases = await prisma.release.findMany({
       where: { channel: 'main' },
-      select: { platform: true }
+      select: { platform: true, arch: true }
     })
-    return new Set(releases.map((r) => r.platform.toLowerCase()))
+    const live = new Map<string, Set<string>>()
+    for (const r of releases) {
+      const os = r.platform.toLowerCase()
+      live.set(os, (live.get(os) ?? new Set()).add(r.arch))
+    }
+    return live
   } catch {
     // A database that is down must not take the page down with it; the
     // buttons then behave as they do before any build exists.
-    return new Set()
+    return new Map()
   }
+}
+
+/**
+ * The buttons for one platform. A Mac release is two builds, one per chip,
+ * so it gets one button for each that is published; every other platform
+ * gets the one.
+ */
+const buttons = (os: string, dl: { cta: string }, archs: Set<string>): Array<{ href: string; label: string }> => {
+  const base = `/api/v1/releases/latest?platform=${os}`
+  const chips = [
+    ...(archs.has('arm64') ? [{ href: `${base}&arch=arm64`, label: 'Download for Apple silicon' }] : []),
+    ...(archs.has('x64') ? [{ href: `${base}&arch=x64`, label: 'Download for Intel Mac' }] : [])
+  ]
+  return os === 'macos' && chips.length ? chips : [{ href: base, label: dl.cta }]
 }
 
 export default async function DownloadPage(): Promise<React.JSX.Element> {
@@ -56,13 +75,11 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
             <span className={`mono ${d.meta}`}>{dl.meta}</span>
             <p className={d.req}>{dl.req}</p>
             {live.has(dl.os.toLowerCase()) ? (
-              <Link
-                href={`/api/v1/releases/latest?platform=${dl.os.toLowerCase()}`}
-                className={dl.primary ? d.ctaOn : d.cta}
-                prefetch={false}
-              >
-                {dl.cta}
-              </Link>
+              buttons(dl.os.toLowerCase(), dl, live.get(dl.os.toLowerCase())!).map((b, i) => (
+                <Link key={b.href} href={b.href} className={dl.primary && i === 0 ? d.ctaOn : d.cta} prefetch={false}>
+                  {b.label}
+                </Link>
+              ))
             ) : (
               <span className={d.ctaPending} aria-disabled="true">
                 Not released yet
