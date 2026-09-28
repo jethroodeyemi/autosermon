@@ -14,6 +14,9 @@
  *     copied beside it
  *   - no recording (audio or video) anywhere in either
  *   - the archive stays under MAX_ASAR_MB
+ *   - the bundled KJV is beside it (resources/bibles/KJV.json): it is git-ignored,
+ *     so a fresh clone builds without it unless `npm run bible` ran, and the app
+ *     would then need the internet for its first scripture
  */
 const { existsSync, readdirSync, statSync } = require('node:fs')
 const { join, relative, sep } = require('node:path')
@@ -24,6 +27,7 @@ const MAX_ASAR_MB = 300
 const TOP_LEVEL = new Set(['out', 'node_modules', 'package.json'])
 const SECRET = /(^|\/)(\.env(\.[^/]*)?|\.secrets|\.cache)(\/|$)/i
 const RECORDING = /\.(wav|mp3|m4a|flac|ogg|mp4|mov|mkv|webm)$/i
+const BIBLE = 'resources/bibles/KJV.json'
 
 const walk = (dir) =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -52,6 +56,7 @@ exports.default = async function afterPack(context) {
   const beside = walk(resources)
     .filter((file) => file !== archive)
     .map((file) => relative(resources, file).split(sep).join('/'))
+  if (!beside.includes(BIBLE)) problems.push(`no bundled Bible at ${BIBLE}: run npm run bible`)
   for (const path of [...inArchive, ...beside]) {
     if (SECRET.test(path)) problems.push(`${path} is secrets or cache`)
     else if (RECORDING.test(path)) problems.push(`${path} is a recording`)

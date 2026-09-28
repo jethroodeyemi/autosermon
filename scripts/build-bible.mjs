@@ -19,6 +19,9 @@
  *   --source <url|path> single JSON file to convert
  *   --out <dir>        output directory                   (default resources/bibles)
  *   --pretty           write indented JSON (much larger)
+ *   --if-missing       do nothing when the file is already there: what a build
+ *                      runs, so a fresh clone or a CI machine has the Bible the
+ *                      installer must carry (it is git-ignored, 5 MB)
  *
  * Supported source layouts: {books:[{name,chapters:[{chapter,verses:[{verse,text}]}]}]},
  * one aruljohn book file, a flat array of {book,chapter,verse,text}, an existing
@@ -52,6 +55,10 @@ function parseArgs(argv) {
     const key = arg.slice(2)
     if (key === 'pretty') {
       out.pretty = true
+      continue
+    }
+    if (key === 'if-missing') {
+      out.ifMissing = true
       continue
     }
     if (key === 'help' || key === 'h') {
@@ -389,6 +396,14 @@ async function main() {
   }
 
   const id = String(args.id).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'KJV'
+  if (args.ifMissing) {
+    const existing = join(resolve(ROOT, args.out ?? join('resources', 'bibles')), `${id}.json`)
+    const found = await stat(existing).catch(() => null)
+    if (found && found.size > 0) {
+      console.log(`${id} is already at ${existing}`)
+      return
+    }
+  }
   const books = await loadCanon()
   const aliases = buildAliases(books)
 

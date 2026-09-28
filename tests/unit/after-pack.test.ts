@@ -60,6 +60,10 @@ describe('the packaged app', () => {
     await expect(afterPack(await packed({ ...app, 'out/renderer/service.wav': '' }))).rejects.toThrow('a recording')
   })
 
+  it('is refused without the bundled Bible', async () => {
+    await expect(afterPack(await packed(app))).rejects.toThrow('no bundled Bible')
+  })
+
   it('checks what is copied beside the archive too', async () => {
     await expect(afterPack(await packed(app, { 'resources/s16.wav': '' }))).rejects.toThrow('resources/s16.wav is a recording')
   })

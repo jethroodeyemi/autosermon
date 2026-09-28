@@ -1,21 +1,27 @@
 name: Build
 
+# Windows is built and released here. The Mac builds come from a Mac
+# (`npm run dist:mac` there, then scripts/publish-release.mjs).
+#
+# A version tag (v1.2.3, matching package.json) builds the installer, publishes
+# it to the autosermon-releases bucket and records it for the site, so
+# /download offers it and installed copies update to it. A tag with a suffix
+# (v1.2.3-ci.1) or a manual run builds and keeps the files as an artifact, and
+# publishes nothing: that is how to try the pipeline.
+#
+# Repository secrets: DO_KEY_ID and DO_SECRET_KEY (the bucket's own key) and
+# DATABASE_URL (the site's database), for the publishing step only.
+
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: macos-14      # Apple Silicon runner
-            script: dist:mac
-          - os: windows-latest
-            script: dist:win
-    runs-on: ${{ matrix.os }}
+  windows:
+    runs-on: windows-latest
+    env:
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -23,15 +29,49 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+
+      - name: The tag is the app's version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version=$(node -p "require('./package.json').version")
+          case "$tag" in
+            "$version"|"$version"-*) echo "building $version" ;;
+            *) echo "tag v$tag is not package.json's $version"; exit 1 ;;
+          esac
+
+      # The KJV the installer carries is git-ignored; this fetches it.
+      - run: npm run bible
       - run: npm run typecheck
       - run: npm test
-      - run: npm run ${{ matrix.script }}
+      - run: npm run build
+
+      - name: Build the installer
+        if: env.RELEASE != 'true'
+        run: npx electron-builder --win --x64 --publish never
+
+      - name: Build the installer and publish it to the release bucket
+        if: env.RELEASE == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
+          DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
+        run: npx electron-builder --win --x64 --publish always
+
+      - name: Record the release for the site
+        if: env.RELEASE == 'true'
+        shell: bash
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          npm ci --prefix web --no-audit --no-fund
+          (cd web && npx prisma generate)
+          node scripts/publish-release.mjs "release/$(node -p "require('./package.json').version")"
+
       - uses: actions/upload-artifact@v4
         with:
-          name: autosermon-${{ matrix.os }}
+          name: autosermon-windows
           path: |
-            release/**/*.dmg
-            release/**/*.zip
-            release/**/*.exe
+            release/*/*.exe
+            release/*/*.blockmap
+            release/*/latest.yml
