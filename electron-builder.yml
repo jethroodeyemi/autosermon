@@ -72,6 +72,11 @@ win:
   icon: build/icon.ico
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
 
+# The portable build's own name: win.artifactName ends in -setup, and the two
+# would otherwise write the same file.
+portable:
+  artifactName: ${productName}-${version}-${arch}-portable.${ext}
+
 nsis:
   oneClick: false
   perMachine: false

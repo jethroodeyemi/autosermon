@@ -1,7 +1,7 @@
-## Songs
-- Follows a medley from one song to the next sooner: a song the choir has left no longer holds the screens.
-- Keeps the choir's song up while it is still being sung, instead of moving on at the printed time.
-- Sung lines are read with a second of context, and a held word is no longer cut in half.
-
-## Updates
-- A new version now shows as a button in the header, with what's new and one click to update.
+## The first release
+- Transcribes the service on this computer, with no account and no internet.
+- Puts a verse on screen as it is read, whether the reference is said or the passage is quoted.
+- Follows the song the room is singing, line by line, from the service playlist.
+- Runs the order of service, holds a singing item while the room still sings, and follows the sermon's slides.
+- Slides, lyrics, media, timers and recording on every screen the church has.
+- Updates itself from the header when a new version is out.

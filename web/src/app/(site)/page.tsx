@@ -17,7 +17,7 @@ export default function HomePage(): React.JSX.Element {
       <section className={`page ${s.hero}`}>
         <Link href="/changelog" className={s.pill}>
           <span className={s.pillDot} aria-hidden />
-          AutoSermon 2.0 is out
+          AutoSermon 1.0 is out
           <span className={s.pillArrow} aria-hidden>
             →
           </span>

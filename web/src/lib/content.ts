@@ -146,7 +146,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '0.0.1'
+export const APP_VERSION = '1.0.0'
 
 export interface Download {
   os: string
@@ -331,7 +331,22 @@ export interface Release {
  * church received; filling it with fiction is the one thing it must never do.
  * The first real entry goes here when there is a first real release.
  */
-export const RELEASES: Release[] = []
+export const RELEASES: Release[] = [
+  {
+    v: '1.0.0',
+    date: 'September 28, 2026',
+    title: 'The first release',
+    items: [
+      { kind: 'NEW', text: 'Transcribes the service on the computer it runs on, with no account and no internet: NVIDIA Nemotron and Parakeet, or Whisper.' },
+      { kind: 'NEW', text: 'Puts a verse on screen as it is read: references said aloud, and passages quoted without one.' },
+      { kind: 'NEW', text: 'Follows the song the room is singing, line by line, from the service playlist.' },
+      { kind: 'NEW', text: 'Runs the order of service: each item on its printed time, a singing item held while the room still sings, and the sermon slides followed as they are preached.' },
+      { kind: 'NEW', text: 'Slides, lyrics, media, timers and recording, on every screen the church has.' },
+      { kind: 'NEW', text: 'Imports a ProPresenter library and PowerPoint presentations.' },
+      { kind: 'NEW', text: 'Updates itself: a new version shows in the header, with what is new and one click to install it.' }
+    ]
+  }
+]
 
 export const CONTACTS: Array<{ k: string; v: string }> = [
   { k: 'Support', v: CONTACT_EMAIL },
