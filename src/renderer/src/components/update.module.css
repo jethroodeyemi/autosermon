@@ -1,0 +1,126 @@
+/* The header's update button and the What's new dialog it opens. */
+
+.button {
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  animation: updateIn 0.18s ease;
+}
+
+.button:hover {
+  background: var(--hover);
+}
+
+@keyframes updateIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--inverted);
+}
+
+.notes {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--fg);
+}
+
+.notes h3 {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.notes h3:first-child {
+  margin-top: 0;
+}
+
+.notes p {
+  margin: 0 0 8px;
+}
+
+.notes ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+
+.notes li + li {
+  margin-top: 4px;
+}
+
+.warning {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--hover);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--fg);
+}
+
+.error {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.restart {
+  margin: 14px 0 0;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+
+/* Progress rail, only while a download is in flight. */
+.track {
+  display: block;
+  height: 4px;
+  margin-top: 14px;
+  border-radius: 2px;
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--inverted);
+  transition: width 0.2s ease;
+}
+
+.link {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.link:hover {
+  color: var(--fg);
+}

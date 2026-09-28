@@ -47,14 +47,14 @@ for (const pageId of ['account', 'bible', 'display', 'features', 'hotkeys', 'ver
   await shot(`settings-${pageId}`)
 }
 
-// --- update banner, each state
+// --- the header's update button, each state
 await store(() => window.__STORE__.getState().setScreen('service'))
 for (const [name, update] of [
   ['available', { state: 'available', version: '2.1.0' }],
   ['downloading', { state: 'downloading', version: '2.1.0', percent: 63 }],
   ['ready', { state: 'ready', version: '2.1.0' }]
 ]) {
-  await store((u) => window.__STORE__.setState({ update: u, updateDismissed: null }), update)
+  await store((u) => window.__STORE__.setState({ update: u }), update)
   await shot(`update-${name}`)
 }
 await store(() => window.__STORE__.setState({ update: { state: 'idle' } }))

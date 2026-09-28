@@ -24,7 +24,8 @@ export default function ChangelogPage(): React.JSX.Element {
       )}
 
       {RELEASES.map((release) => (
-        <article key={release.v} className={c.release}>
+        // Anchored by version: the desktop's What's new dialog links straight to its release.
+        <article key={release.v} id={`v${release.v}`} className={c.release}>
           <div className={c.meta}>
             <span className={`mono ${c.version}`}>{release.v}</span>
             <span className={c.date}>{release.date}</span>

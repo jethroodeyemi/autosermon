@@ -353,8 +353,6 @@ export interface AppState {
 
   /* --------------------------------------------------------- updates */
   update: UpdateStatus
-  /** Version the operator dismissed, so the banner stays gone until the next one. */
-  updateDismissed: string | null
 
   /* --------------------------------------------------------- overlays */
   searchOpen: boolean
@@ -389,6 +387,8 @@ export interface AppState {
   shortcutsOpen: boolean
   onboardingOpen: boolean
   tourOpen: boolean
+  /** The What's new dialog for the update on offer. */
+  updateOpen: boolean
 
   /* -------------------------------------------------------- assistant */
   assistantMessages: AssistantMessage[]
@@ -412,7 +412,6 @@ export interface AppState {
 export interface AppActions {
   boot: () => Promise<void>
   handleEvent: (e: MainEvent) => void
-  dismissUpdate: () => void
   refreshAccount: () => Promise<void>
 
   /* settings */
@@ -511,7 +510,7 @@ export interface AppActions {
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
-    | 'addSlideTo'>>) => void
+    | 'addSlideTo' | 'updateOpen'>>) => void
   closeOverlays: () => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
@@ -669,7 +668,6 @@ export const useStore = create<Store>()(
     proPresenter: { running: false, path: null, progress: null, result: null },
 
     update: { state: 'idle' },
-    updateDismissed: null,
 
     searchOpen: false,
     editorOpen: false,
@@ -688,6 +686,7 @@ export const useStore = create<Store>()(
     shortcutsOpen: false,
     onboardingOpen: false,
     tourOpen: false,
+    updateOpen: false,
 
     assistantMessages: [],
     assistantBusy: false,
@@ -1038,9 +1037,6 @@ export const useStore = create<Store>()(
         // place; the operator keeps the plan they had.
       }
     },
-
-    /** Hides the banner for this version only; a newer build brings it back. */
-    dismissUpdate: () => set((st) => ({ updateDismissed: st.update.version ?? 'unknown' })),
 
     /* ----------------------------------------------------- settings */
 
@@ -1564,6 +1560,7 @@ export const useStore = create<Store>()(
         compareOpen: null,
         quickEdit: null,
         shortcutsOpen: false,
+        updateOpen: false,
         editorThemeId: null
       }),
 

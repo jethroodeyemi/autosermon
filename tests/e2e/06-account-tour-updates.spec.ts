@@ -142,65 +142,103 @@ test.describe('interactive tour', () => {
   })
 })
 
-test.describe('update banner', () => {
+test.describe("update button and What's new", () => {
   /** Pushes an update status into the store exactly as main's event would. */
   const setUpdate = async (status: unknown): Promise<void> => {
     await h.page.evaluate((s) => {
       const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void } }).__STORE__
-      store.setState({ update: s, updateDismissed: null })
+      store.setState({ update: s })
     }, status)
     await h.page.waitForTimeout(120)
   }
+  const button = () => h.page.getByRole('banner').getByRole('button', { name: /Update available|Downloading|Restart to update/ })
+  const dialog = () => h.page.getByRole('dialog', { name: /^What's new in AutoSermon/ })
+  const notes = [
+    '## Songs',
+    '- Follows a medley from one song to the next sooner',
+    "- Keeps the choir's song up while it is sung",
+    '',
+    'Fixes for the ProPresenter import.'
+  ].join('\n')
 
-  test('stays hidden while there is no update', async () => {
+  test.afterAll(async () => {
     await setUpdate({ state: 'idle' })
-    await expect(h.page.getByRole('status').filter({ hasText: /AutoSermon .* available/ })).toBeHidden()
-  })
-
-  test('offers a download when one is available', async () => {
-    const { page } = h
-    await setUpdate({ state: 'available', version: '2.1.0' })
-
-    const banner = page.getByRole('status').filter({ hasText: '2.1.0' })
-    await expect(banner).toBeVisible()
-    await expect(banner).toContainText('AutoSermon 2.1.0 is available.')
-    await expect(banner.getByRole('button', { name: 'Download update' })).toBeVisible()
-  })
-
-  test('shows progress while downloading', async () => {
-    const { page } = h
-    await setUpdate({ state: 'downloading', version: '2.1.0', percent: 42 })
-
-    const banner = page.getByRole('status').filter({ hasText: '2.1.0' })
-    await expect(banner).toContainText('Downloading AutoSermon 2.1.0')
-    await expect(banner).toContainText('42%')
-  })
-
-  test('offers a restart once the download is ready', async () => {
-    const { page } = h
-    await setUpdate({ state: 'ready', version: '2.1.0' })
-
-    const banner = page.getByRole('status').filter({ hasText: '2.1.0' })
-    await expect(banner).toContainText('ready to install')
-    await expect(banner.getByRole('button', { name: 'Restart and install' })).toBeVisible()
-  })
-
-  test('dismissing hides it for that version only', async () => {
-    const { page } = h
-    await setUpdate({ state: 'available', version: '2.1.0' })
-
-    const banner = page.getByRole('status').filter({ hasText: '2.1.0' })
-    await banner.getByRole('button', { name: 'Hide this update notice' }).click()
-    await expect(banner).toBeHidden()
-
-    // A newer build must get through the dismissal.
-    await page.evaluate(() => {
-      const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void } }).__STORE__
-      store.setState({ update: { state: 'available', version: '2.2.0' } })
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }).__STORE__
+      store.getState().setOverlay({ updateOpen: false })
     })
-    await expect(page.getByRole('status').filter({ hasText: '2.2.0' })).toBeVisible()
+  })
 
+  test('is not there while there is no update', async () => {
     await setUpdate({ state: 'idle' })
+    await expect(button()).toHaveCount(0)
+    await setUpdate({ state: 'checking' })
+    await expect(button()).toHaveCount(0)
+  })
+
+  test('says an update is available, and opens its notes', async () => {
+    await setUpdate({ state: 'available', version: '2.1.0', notes, releaseDate: '2026-10-04T12:00:00.000Z' })
+    await expect(button()).toHaveText('Update available')
+    await button().click()
+
+    const d = dialog()
+    await expect(d).toBeVisible()
+    await expect(d).toContainText("What's new in AutoSermon 2.1.0")
+    await expect(d).toContainText('Released')
+    await expect(d.getByRole('heading', { name: 'Songs' })).toBeVisible()
+    await expect(d.getByRole('listitem')).toHaveCount(2)
+    await expect(d).toContainText("Keeps the choir's song up while it is sung")
+    await expect(d).toContainText('Fixes for the ProPresenter import.')
+    // Markdown's markers are formatting, not words.
+    await expect(d).not.toContainText('##')
+    await expect(d.getByRole('button', { name: 'Update and restart' })).toBeEnabled()
+    await expect(d.getByRole('button', { name: 'More on autosermon.app' })).toBeVisible()
+
+    await d.getByRole('button', { name: 'Later' }).click()
+    await expect(d).toBeHidden()
+    // Later is later: the button stays until the update is installed.
+    await expect(button()).toBeVisible()
+  })
+
+  test('counts the download in the header and in the dialog', async () => {
+    await setUpdate({ state: 'downloading', version: '2.1.0', notes, percent: 42 })
+    await expect(button()).toHaveText('Downloading 42%')
+    await button().click()
+    const d = dialog()
+    await expect(d.getByRole('button', { name: 'Downloading 42%' })).toBeDisabled()
+    await expect(d.getByLabel('Downloaded 42%')).toBeVisible()
+    await h.page.keyboard.press('Escape')
+    await expect(d).toBeHidden()
+  })
+
+  test('offers the restart once the download is ready', async () => {
+    await setUpdate({ state: 'ready', version: '2.1.0', notes })
+    await expect(button()).toHaveText('Restart to update')
+    await button().click()
+    await expect(dialog().getByRole('button', { name: 'Restart and update' })).toBeEnabled()
+    await h.page.keyboard.press('Escape')
+  })
+
+  test('says so when a service is on air before offering the restart', async () => {
+    await setUpdate({ state: 'available', version: '2.1.0', notes })
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void; getState: () => { program: object } } }).__STORE__
+      store.setState({ program: { ...store.getState().program, live: true } })
+    })
+    await button().click()
+    await expect(dialog().getByRole('note')).toContainText('The output is on air')
+    await h.page.keyboard.press('Escape')
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void; getState: () => { program: object } } }).__STORE__
+      store.setState({ program: { ...store.getState().program, live: false } })
+    })
+  })
+
+  test('a release with no notes points to the website instead of showing nothing', async () => {
+    await setUpdate({ state: 'available', version: '2.2.0' })
+    await button().click()
+    await expect(dialog()).toContainText('everything it changes is on autosermon.app')
+    await h.page.keyboard.press('Escape')
   })
 })
 

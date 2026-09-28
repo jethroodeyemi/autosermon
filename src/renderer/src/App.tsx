@@ -4,7 +4,6 @@
 import React, { useEffect } from 'react'
 import { useStore } from '@/store'
 import { AppHeader } from '@/components/AppHeader'
-import { UpdateBanner } from '@/components/UpdateBanner'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { TimerScreen } from '@/screens/timer/TimerScreen'
@@ -24,6 +23,7 @@ import { AddSlideDialog } from '@/overlays/AddSlideDialog'
 import { QuickEditModal } from '@/overlays/QuickEditModal'
 import { OnboardingModal } from '@/overlays/OnboardingModal'
 import { ProductTour } from '@/overlays/ProductTour'
+import { WhatsNewModal } from '@/overlays/WhatsNewModal'
 import { useHotkeys } from '@/hooks/useHotkeys'
 import { useMidi } from '@/hooks/useMidi'
 import { useMainEvents } from '@/hooks/useMainEvents'
@@ -165,7 +165,6 @@ const AppInner: React.FC = () => {
        */
       style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}
     >
-      <UpdateBanner />
       <AppHeader />
       <Screens />
 
@@ -183,6 +182,7 @@ const AppInner: React.FC = () => {
       <AddSlideDialog />
       <OnboardingModal />
       <ProductTour />
+      <WhatsNewModal />
     </div>
   )
 }

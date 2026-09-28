@@ -1540,6 +1540,10 @@ export interface UpdateStatus {
   version?: string
   percent?: number
   message?: string
+  /** What the release says is new, as plain text: one change a line. */
+  notes?: string
+  /** When the release was published, ISO 8601. */
+  releaseDate?: string
 }
 
 /* ------------------------------------------------------- file formats */

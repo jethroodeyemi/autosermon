@@ -12,6 +12,7 @@ import type { UpdateStatus } from '../../shared/types'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { appVersion } from '../version'
+import { notesOf } from './update-notes'
 
 const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
 
@@ -34,6 +35,8 @@ let ctxRef: ServiceContext | null = null
 let updater: UpdaterLike | null = null
 let updaterFailed = false
 let status: UpdateStatus = { state: 'idle' }
+/** The release on offer, carried through every state after it is found so the dialog never loses it. */
+let release: Pick<UpdateStatus, 'version' | 'notes' | 'releaseDate'> = {}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
@@ -86,6 +89,16 @@ function versionOf(info: unknown): string | undefined {
   return undefined
 }
 
+function releaseOf(info: unknown): typeof release {
+  const found: typeof release = {}
+  const version = versionOf(info)
+  if (version) found.version = version
+  const notes = notesOf(info)
+  if (notes) found.notes = notes
+  if (isRecord(info) && typeof info.releaseDate === 'string') found.releaseDate = info.releaseDate
+  return found
+}
+
 function percentOf(progress: unknown): number | undefined {
   if (isRecord(progress) && typeof progress.percent === 'number') {
     return Math.max(0, Math.min(100, Math.round(progress.percent)))
@@ -122,18 +135,20 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
 
     instance.on('checking-for-update', () => setStatus({ state: 'checking' }))
     instance.on('update-available', (info: unknown) => {
-      setStatus({ state: 'available', version: versionOf(info) })
+      release = releaseOf(info)
+      setStatus({ state: 'available', ...release })
     })
     instance.on('update-not-available', () => {
+      release = {}
       setStatus({ state: 'idle', message: 'AutoSermon is up to date.' })
     })
     instance.on('download-progress', (progress: unknown) => {
-      setStatus({ state: 'downloading', percent: percentOf(progress) })
+      setStatus({ state: 'downloading', ...release, percent: percentOf(progress) })
     })
     instance.on('update-downloaded', (info: unknown) => {
-      const version = versionOf(info)
-      setStatus({ state: 'ready', version })
-      ctx.toast('success', `AutoSermon ${version ?? 'update'} is ready to install.`)
+      release = { ...release, ...releaseOf(info) }
+      setStatus({ state: 'ready', ...release })
+      ctx.toast('success', `AutoSermon ${release.version ?? 'update'} is ready to install.`)
     })
     instance.on('error', (err: unknown) => {
       log.error('update: updater error', err)
@@ -307,7 +322,7 @@ const mod: ServiceModule = {
       if (!instance) return
       if (status.state === 'ready' || status.state === 'downloading') return
       try {
-        setStatus({ state: 'downloading', version: status.version, percent: 0 })
+        setStatus({ state: 'downloading', ...release, percent: 0 })
         await instance.downloadUpdate()
       } catch (err) {
         log.error('update: download failed', err)
@@ -321,7 +336,7 @@ const mod: ServiceModule = {
       if (!instance) return
       if (status.state !== 'ready') {
         try {
-          setStatus({ state: 'downloading', percent: status.percent })
+          setStatus({ state: 'downloading', ...release, percent: status.percent ?? 0 })
           await instance.downloadUpdate()
         } catch (err) {
           log.error('update: download failed', err)

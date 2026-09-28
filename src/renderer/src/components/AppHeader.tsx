@@ -4,6 +4,7 @@
  */
 import React from 'react'
 import { AutoService } from '@/components/AutoService'
+import { UpdateButton } from '@/components/UpdateButton'
 import { useStore, type Screen } from '@/store'
 import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
@@ -138,6 +139,8 @@ export const AppHeader: React.FC = () => {
       <AutoService />
 
       <div className="spacer" />
+
+      <UpdateButton />
 
       <button
         type="button"
