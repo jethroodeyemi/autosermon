@@ -154,6 +154,8 @@ export interface Download {
   req: string
   cta: string
   primary?: boolean
+  /** What the system says the first time the app opens, and the way past it. */
+  firstOpen?: string
 }
 
 export const DOWNLOADS: Download[] = [
@@ -162,19 +164,24 @@ export const DOWNLOADS: Download[] = [
     meta: `v${APP_VERSION} · .dmg`,
     req: 'macOS 13 Ventura or later, on Apple silicon or Intel.',
     cta: 'Download for Mac',
-    primary: true
+    primary: true,
+    firstOpen:
+      'The first time, macOS says it cannot check the developer. Open System Settings → Privacy & Security and choose Open Anyway.'
   },
   {
     os: 'Windows',
     meta: `v${APP_VERSION} · .exe`,
     req: 'Windows 10 (64-bit) or later.',
-    cta: 'Download for Windows'
+    cta: 'Download for Windows',
+    firstOpen: 'If Windows says it protected your PC, choose More info, then Run anyway.'
   },
   {
     os: 'Linux',
     meta: `v${APP_VERSION} · .AppImage`,
     req: 'Ubuntu 22.04+ or equivalent. Community supported.',
-    cta: 'Download AppImage'
+    cta: 'Download AppImage',
+    firstOpen:
+      'AppImages need FUSE 2, which Ubuntu 22.04 and later leave out: sudo apt install libfuse2t64 (libfuse2 on 22.04). Then allow the file to run as a program and open it.'
   }
 ]
 

@@ -15,6 +15,7 @@
 .os { margin: 0; font-size: 18px; font-weight: 600; letter-spacing: -0.02em; }
 .meta { font-size: 11px; color: var(--fg-subtle); }
 .req { margin: 0; flex: 1; color: var(--fg-muted); font-size: 13px; line-height: 1.55; text-wrap: pretty; }
+.firstOpen { margin: 0; color: var(--fg-subtle); font-size: 12px; line-height: 1.5; text-wrap: pretty; }
 
 .cta, .ctaOn {
   height: 36px;

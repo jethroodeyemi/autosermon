@@ -1,17 +1,22 @@
 name: Build
 
-# Windows is built and released here. The Mac builds come from a Mac
-# (`npm run dist:mac` there, then scripts/publish-release.mjs).
+# Windows, Linux and Mac, each built on its own kind of machine, and each
+# packaged app proven the way a church would first use it: installing NVIDIA's
+# speech engine into an empty profile and writing down a reading played into
+# it (tests/e2e/86-nvidia-fresh-install.spec.ts).
 #
-# A version tag (v1.2.3, matching package.json) builds the installer, publishes
-# it to the autosermon-releases bucket and records it for the site, so
-# /download offers it and installed copies update to it. A tag with a suffix
-# (v1.2.3-ci.1) or a manual run builds and keeps the files as an artifact,
-# checks the secrets reach the bucket and the database, and publishes nothing:
-# that is how to try the pipeline.
+# A version tag (v1.2.3, matching package.json) builds the installers,
+# publishes them to the autosermon-releases bucket and records them for the
+# site, so /download offers them and installed copies update to them. The Mac
+# build is published only once the repository variable PUBLISH_MAC is "true":
+# it is unsigned until there is an Apple Developer ID. A tag with a suffix
+# (v1.2.3-ci.1) or a manual run builds and tests everything, checks the
+# secrets reach the bucket and the database, keeps the installers as an
+# artifact for a few days, and publishes nothing: that is how to try the
+# pipeline.
 #
 # Repository secrets: DO_KEY_ID and DO_SECRET_KEY (the bucket's own key) and
-# DATABASE_URL (the site's database), for the publishing step only.
+# DATABASE_URL (the site's database), for the publishing steps only.
 
 on:
   push:
@@ -19,10 +24,28 @@ on:
   workflow_dispatch:
 
 jobs:
-  windows:
-    runs-on: windows-latest
+  build:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows
+            runner: windows-latest
+            targets: --win --x64
+          - os: linux
+            runner: ubuntu-24.04
+            targets: --linux --x64
+          - os: mac
+            runner: macos-latest
+            targets: --mac --arm64 --x64
+    runs-on: ${{ matrix.runner }}
     env:
-      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && (matrix.os != 'mac' || vars.PUBLISH_MAC == 'true') }}
+      TRIAL: ${{ !(startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,7 +56,6 @@ jobs:
 
       - name: The tag is the app's version
         if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
           version=$(node -p "require('./package.json').version")
@@ -42,21 +64,67 @@ jobs:
             *) echo "tag v$tag is not package.json's $version"; exit 1 ;;
           esac
 
+      - name: The version
+        run: echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+
       # The KJV the installer carries is git-ignored; this fetches it.
       - run: npm run bible
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
 
-      - name: Build the installer
-        if: env.RELEASE != 'true'
-        run: npx electron-builder --win --x64 --publish never
+      - name: Build the installers
+        if: env.PUBLISH != 'true'
+        run: npx electron-builder ${{ matrix.targets }} --publish never
+
+      - name: Build the installers and publish them to the release bucket
+        if: env.PUBLISH == 'true'
+        env:
+          DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
+          DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
+        run: npx electron-builder ${{ matrix.targets }} --publish always
+
+      # ---------------------------------------------- the packaged app, working
+
+      - name: Windows installs the engine and listens
+        if: matrix.os == 'windows'
+        env:
+          E2E_EXECUTABLE: ${{ github.workspace }}\release\${{ env.VERSION }}\win-unpacked\AutoSermon.exe
+        run: npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+
+      - name: Linux opens under Ubuntu 24.04's sandbox rules, installs the engine and listens
+        if: matrix.os == 'linux'
+        run: |
+          app=$(ls "$PWD/release/$VERSION/"*.AppImage)
+          chmod +x "$app"
+          sudo apt-get install -y -qq libfuse2t64 >/dev/null
+          # A desktop Ubuntu 24.04 keeps programs from making user namespaces; the runner may not by itself.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=1
+          unshare --user --map-root-user true && echo "user namespaces: allowed" || echo "user namespaces: refused"
+          # What Electron does there on its own, without the launcher in front of it:
+          (cd "$RUNNER_TEMP" && "$app" --appimage-extract >/dev/null && timeout 20 xvfb-run -a squashfs-root/autosermon-bin 2>&1 | grep -m1 -i sandbox) || true
+          E2E_EXECUTABLE="$app" NVIDIA_MODELS_KEEP="$RUNNER_TEMP/nvidia" xvfb-run -a npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+          # And where they are allowed, with the sandbox on.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          E2E_EXECUTABLE="$app" NVIDIA_MODELS_FROM="$RUNNER_TEMP/nvidia" xvfb-run -a npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+
+      - name: Mac installs the engine and listens, on Apple silicon and on Intel
+        if: matrix.os == 'mac'
+        run: |
+          codesign -dv --verbose=2 "release/$VERSION/mac-arm64/AutoSermon.app" 2>&1 | grep -E "Signature|Authority|Identifier"
+          E2E_EXECUTABLE="$PWD/release/$VERSION/mac-arm64/AutoSermon.app/Contents/MacOS/AutoSermon" \
+            NVIDIA_MODELS_KEEP="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+          # The Intel build, under Rosetta, with the weights the first run downloaded.
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          E2E_EXECUTABLE="$PWD/release/$VERSION/mac/AutoSermon.app/Contents/MacOS/AutoSermon" \
+            NVIDIA_MODELS_FROM="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+
+      # ------------------------------------------------------------ publishing
 
       # A trial reaches the bucket and the database with the release's own
       # secrets, reading only, so a real tag does not fail on them halfway.
       - name: Reach the release bucket and the site's database
-        if: env.RELEASE != 'true'
-        shell: bash
+        if: env.TRIAL == 'true'
         env:
           DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
           DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
@@ -67,29 +135,23 @@ jobs:
           echo "the release bucket takes the key"
           npm ci --prefix web --no-audit --no-fund
           (cd web && npx prisma generate)
-          node scripts/publish-release.mjs "release/$(node -p "require('./package.json').version")" --dry-run
-
-      - name: Build the installer and publish it to the release bucket
-        if: env.RELEASE == 'true'
-        env:
-          DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
-          DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
-        run: npx electron-builder --win --x64 --publish always
+          node scripts/publish-release.mjs "release/$VERSION" --dry-run
 
       - name: Record the release for the site
-        if: env.RELEASE == 'true'
-        shell: bash
+        if: env.PUBLISH == 'true'
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
         run: |
           npm ci --prefix web --no-audit --no-fund
           (cd web && npx prisma generate)
-          node scripts/publish-release.mjs "release/$(node -p "require('./package.json').version")"
+          node scripts/publish-release.mjs "release/$VERSION"
 
       - uses: actions/upload-artifact@v4
+        if: env.PUBLISH != 'true'
         with:
-          name: autosermon-windows
+          name: autosermon-${{ matrix.os }}
+          retention-days: 5
           path: |
             release/*/*.exe
-            release/*/*.blockmap
-            release/*/latest.yml
+            release/*/*.AppImage
+            release/*/*.dmg
