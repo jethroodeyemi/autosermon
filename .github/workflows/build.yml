@@ -89,9 +89,23 @@ jobs:
           if [ -z "$P12" ]; then echo "no Developer ID in the repository: the app is signed ad hoc"; exit 0; fi
           echo "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
           printf '%s' "$P8" > "$RUNNER_TEMP/notary-key.p8"
+          # A keychain of the job's own. electron-builder 25 makes one from CSC_LINK, and on
+          # this runner's macOS its own unlock fails ("SecKeychainUnlock: … not correct").
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pass=$(openssl rand -hex 16)
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/developer-id.p12" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          # electron-builder is given the identity's name without its "Developer ID Application: " prefix.
+          name=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"Developer ID Application: \(.*\)"/\1/p' | head -1)
+          if [ -z "$name" ]; then echo "the certificate did not import as a signing identity"; exit 1; fi
+          echo "signing as Developer ID Application: $name"
+          rm -f "$RUNNER_TEMP/developer-id.p12"
           {
-            echo "CSC_LINK=$RUNNER_TEMP/developer-id.p12"
-            echo "CSC_KEY_PASSWORD=$P12_PASSWORD"
+            echo "CSC_NAME=$name"
             echo "APPLE_API_KEY=$RUNNER_TEMP/notary-key.p8"
             echo "APPLE_API_KEY_ID=$KEY_ID"
             echo "APPLE_API_ISSUER=$ISSUER"
