@@ -158,11 +158,12 @@ export function buildMenu(ctx: ServiceContext): void {
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
-        { role: 'hide' },
+        // Named here: the roles' own labels use app.name, which is the package's lowercase "autosermon".
+        { role: 'hide', label: 'Hide AutoSermon' },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit' }
+        { role: 'quit', label: 'Quit AutoSermon' }
       ]
     })
   }

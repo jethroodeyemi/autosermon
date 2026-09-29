@@ -16,12 +16,14 @@ import type { AppPaths } from './context'
 import { log } from './log'
 
 /**
- * The window's icon when running from the repository. A packaged build takes
- * it from its own executable; `electron .` would otherwise show Electron's.
+ * The window's icon. A packaged Windows or Mac build takes it from its own
+ * executable; a Linux program carries none, so its build ships the PNG beside
+ * the app (electron-builder.yml). From the repository, `electron .` would
+ * otherwise show Electron's.
  */
 const windowIcon = (): { icon?: string } => {
-  if (app.isPackaged) return {}
-  const icon = join(app.getAppPath(), 'build', 'icon.png')
+  if (app.isPackaged && process.platform !== 'linux') return {}
+  const icon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(app.getAppPath(), 'build', 'icon.png')
   return existsSync(icon) ? { icon } : {}
 }
 
@@ -132,7 +134,8 @@ export function createMainWindow(): BrowserWindow {
     show: false,
     title: 'AutoSermon',
     titleBarStyle: isMac ? 'hiddenInset' : 'default',
-    ...(isMac ? { trafficLightPosition: { x: 16, y: 18 } } : {}),
+    // Centred on the renderer's 40-pixel header, which leaves them room (AppHeader.tsx).
+    ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
     webPreferences: {
       preload: preloadPath(),
       sandbox: false,
@@ -153,6 +156,14 @@ export function createMainWindow(): BrowserWindow {
   })
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
+    /*
+     * The operator's window is the app. Closing it left the outputs on the
+     * screens with nothing to drive them and the process running unseen (the
+     * offscreen thumbnail window alone keeps 'window-all-closed' from ever
+     * firing), so on Windows and Linux it quits. A Mac app stays in the Dock,
+     * and its icon brings the window back (index.ts).
+     */
+    if (process.platform !== 'darwin') app.quit()
   })
 
   hardenNavigation(win)
@@ -242,7 +253,8 @@ export function createProjectionWindow(
   // alone — pinning it above everything would make their own machine unusable.
   if (!windowed) {
     win.setAlwaysOnTop(true, 'screen-saver')
-    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
+    // skipTransformProcessType: otherwise a Mac hides the Dock icon and every window for a moment each time.
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   }
   win.setMenuBarVisibility(false)
 

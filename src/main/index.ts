@@ -6,7 +6,7 @@
  * order, then the IPC router, the window and the menu. Nothing is registered
  * lazily — by the time the renderer's first invoke lands, every key is live.
  */
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, dialog } from 'electron'
 import { optimizer } from '@electron-toolkit/utils'
 import type { ServiceContext, ServiceModule } from './context'
 import { createContext, installRouter, missingKeys, scopeContext } from './ipc'
@@ -228,8 +228,9 @@ if (!app.requestSingleInstanceLock()) {
     if (process.platform !== 'darwin') app.quit()
   })
 
+  // The Dock icon brings the operator's window back, even while outputs and the offscreen renderer are open.
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow()
+    if (app.isReady() && !getMainWindow()) createMainWindow()
   })
 
   app.on('browser-window-created', (_event, win) => {
