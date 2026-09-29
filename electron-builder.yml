@@ -83,10 +83,14 @@ portable:
 # The Store package (MSIX), built on its own (`--win appx`): Microsoft signs it
 # when the Store accepts it, and Windows keeps it up to date, so the app's own
 # updater stays off in it (services/app.ts). Its tiles are build/appx, drawn by
-# `npm run icons`. The identity is Partner Center's: identityName, publisher and
-# publisherDisplayName are set there when the name is reserved.
+# `npm run icons`. The identity is Partner Center's (Product management →
+# Product identity), fixed when the name was reserved; the Store refuses a
+# package whose identity differs.
 appx:
   applicationId: AutoSermon
+  identityName: AutoSermon.AutoSermon
+  publisher: CN=F8511267-3C6F-4535-B868-7AC73888E108
+  publisherDisplayName: AutoSermon
   displayName: AutoSermon
   backgroundColor: transparent
   languages: [en-US]
