@@ -7,7 +7,7 @@
  */
 import { Suspense } from 'react'
 import Link from 'next/link'
-import { clerkConfigured } from '@/lib/auth'
+import { clerkClientConfigured } from '@/lib/auth'
 import { SsoCallbackClient } from '@/components/SsoCallbackClient'
 import s from '@/components/auth.module.css'
 
@@ -18,9 +18,9 @@ export default function SsoCallbackPage(): React.JSX.Element {
     <main className={s.wrap}>
       <div className={s.col}>
         <div className={s.head}>
-          <h1 className={s.h1}>{clerkConfigured() ? 'Signing you in' : 'Sign-in is not configured'}</h1>
+          <h1 className={s.h1}>{clerkClientConfigured() ? 'Signing you in' : 'Sign-in is not configured'}</h1>
           <p className={s.sub}>
-            {clerkConfigured() ? (
+            {clerkClientConfigured() ? (
               'One moment.'
             ) : (
               <>
@@ -30,7 +30,7 @@ export default function SsoCallbackPage(): React.JSX.Element {
           </p>
         </div>
       </div>
-      {clerkConfigured() && (
+      {clerkClientConfigured() && (
         <Suspense fallback={null}>
           <SsoCallbackClient />
         </Suspense>

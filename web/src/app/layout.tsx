@@ -1,13 +1,13 @@
 /**
  * Root layout.
  *
- * ClerkProvider is mounted only when Clerk is configured: importing it without
- * keys throws at render, which would take down the marketing site for anyone
- * who has not signed up for Clerk yet.
+ * ClerkProvider is mounted only when Clerk's publishable key is set: importing
+ * it without one throws at render, which would take down the marketing site
+ * for anyone who has not signed up for Clerk yet. See clerkClientConfigured.
  */
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
-import { clerkConfigured } from '@/lib/auth'
+import { clerkClientConfigured } from '@/lib/auth'
 import './globals.css'
 
 export const metadata: Metadata = {
@@ -32,7 +32,7 @@ export default async function RootLayout({ children }: { children: ReactNode }):
     </html>
   )
 
-  if (!clerkConfigured()) return body
+  if (!clerkClientConfigured()) return body
 
   const { ClerkProvider } = await import('@clerk/nextjs')
   return <ClerkProvider>{body}</ClerkProvider>

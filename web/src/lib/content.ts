@@ -230,7 +230,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Which computers does it run on?',
-    'Windows 10 or later (64-bit), macOS 13 or later on Apple silicon or Intel, and 64-bit Linux as an AppImage. NVIDIA Nemotron + Parakeet runs on the processor and is recommended from 6 GB of memory and 4 cores. Whisper can also use an NVIDIA graphics card on Windows, or Apple silicon.'
+    'Windows 10 or later (64-bit), macOS 13 or later on Apple silicon or Intel, and 64-bit Linux as an AppImage. NVIDIA Nemotron + Parakeet runs on the processor, is recommended from 6 GB of memory and 4 cores, and needs macOS 14 on Apple silicon or 15 on Intel; older Macs use Whisper. Whisper can also use an NVIDIA graphics card on Windows, or Apple silicon.'
   ],
   [
     'Can it record the service?',
@@ -253,7 +253,7 @@ export const DOWNLOADS: Download[] = [
   {
     os: 'macOS',
     meta: `v${APP_VERSION} · .dmg`,
-    req: 'macOS 13 Ventura or later, on Apple silicon or Intel.',
+    req: 'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 (Apple silicon) or 15 (Intel).',
     cta: 'Download for Mac'
   },
   {

@@ -18,6 +18,16 @@ import type { User } from '@prisma/client'
 export const clerkConfigured = (): boolean =>
   Boolean(process.env.CLERK_SECRET_KEY && process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)
 
+/**
+ * Whether Clerk's browser half can run, which needs the publishable key only.
+ *
+ * The secret key is a run-time secret on the host, so a page rendered at build
+ * time never sees it. Mounting the provider on both keys built every static
+ * page without one: going from the home page to Sign in crashed the form until
+ * a reload, and the page Google returns to said sign-in was not configured.
+ */
+export const clerkClientConfigured = (): boolean => Boolean(process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY)
+
 export const isProduction = (): boolean => process.env.NODE_ENV === 'production'
 
 /** Cookie the dev fallback uses to remember which local identity is active. */
