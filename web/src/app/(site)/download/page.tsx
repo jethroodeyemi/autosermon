@@ -76,8 +76,8 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
             <p className={d.req}>{dl.req}</p>
             {dl.firstOpen && live.has(dl.os.toLowerCase()) && <p className={d.firstOpen}>{dl.firstOpen}</p>}
             {live.has(dl.os.toLowerCase()) ? (
-              buttons(dl.os.toLowerCase(), dl, live.get(dl.os.toLowerCase())!).map((b, i) => (
-                <Link key={b.href} href={b.href} className={dl.primary && i === 0 ? d.ctaOn : d.cta} prefetch={false}>
+              buttons(dl.os.toLowerCase(), dl, live.get(dl.os.toLowerCase())!).map((b) => (
+                <Link key={b.href} href={b.href} className={d.cta} prefetch={false}>
                   {b.label}
                 </Link>
               ))

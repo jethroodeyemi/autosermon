@@ -153,7 +153,6 @@ export interface Download {
   meta: string
   req: string
   cta: string
-  primary?: boolean
   /** What the system says the first time the app opens, and the way past it. */
   firstOpen?: string
 }
@@ -163,8 +162,7 @@ export const DOWNLOADS: Download[] = [
     os: 'macOS',
     meta: `v${APP_VERSION} · .dmg`,
     req: 'macOS 13 Ventura or later, on Apple silicon or Intel.',
-    cta: 'Download for Mac',
-    primary: true
+    cta: 'Download for Mac'
   },
   {
     os: 'Windows',
@@ -348,6 +346,7 @@ export const RELEASES: Release[] = [
       { kind: 'NEW', text: 'Runs the order of service: each item on its printed time, a singing item held while the room still sings, and the sermon slides followed as they are preached.' },
       { kind: 'NEW', text: 'Slides, lyrics, media, timers and recording, on every screen the church has.' },
       { kind: 'NEW', text: 'Imports a ProPresenter library and PowerPoint presentations.' },
+      { kind: 'NEW', text: 'Runs on Windows, on Mac (Apple silicon and Intel, signed and notarized) and on Linux.' },
       { kind: 'NEW', text: 'Updates itself: a new version shows in the header, with what is new and one click to install it.' }
     ]
   }

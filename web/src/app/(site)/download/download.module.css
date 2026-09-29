@@ -17,7 +17,7 @@
 .req { margin: 0; flex: 1; color: var(--fg-muted); font-size: 13px; line-height: 1.55; text-wrap: pretty; }
 .firstOpen { margin: 0; color: var(--fg-subtle); font-size: 12px; line-height: 1.5; text-wrap: pretty; }
 
-.cta, .ctaOn {
+.cta {
   height: 36px;
   margin-top: 6px;
   display: flex;
@@ -30,8 +30,6 @@
   color: var(--fg);
 }
 .cta:hover { background: var(--hover); border-color: var(--border-hover); }
-.ctaOn { background: var(--inverted); border-color: var(--inverted); color: var(--inverted-fg); }
-.ctaOn:hover { background: var(--inverted-hover); border-color: var(--inverted-hover); }
 
 .notes { padding: 64px 24px 0; display: flex; flex-direction: column; gap: 16px; max-width: 720px; }
 .steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; color: var(--fg-muted); line-height: 1.6; }

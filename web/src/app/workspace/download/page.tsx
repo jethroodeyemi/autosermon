@@ -33,7 +33,7 @@ export default function WorkspaceDownloadPage(): React.JSX.Element {
               </span>
               <Link
                 href={`/api/v1/releases/latest?platform=${d.os.toLowerCase()}`}
-                className={d.primary ? w.btnPrimary : w.btn}
+                className={w.btn}
                 prefetch={false}
               >
                 Download

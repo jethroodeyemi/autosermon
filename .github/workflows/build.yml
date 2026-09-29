@@ -7,9 +7,9 @@ name: Build
 #
 # A version tag (v1.2.3, matching package.json) builds the installers,
 # publishes them to the autosermon-releases bucket and records them for the
-# site, so /download offers them and installed copies update to them. The Mac
-# build is published only once the repository variable PUBLISH_MAC is "true":
-# it is unsigned until there is an Apple Developer ID. A tag with a suffix
+# site, so /download offers them and installed copies update to them. A Mac
+# release must be signed with the Developer ID and notarized, or it stops
+# before anything is published. A tag with a suffix
 # (v1.2.3-ci.1) or a manual run builds and tests everything, checks the
 # secrets reach the bucket and the database, keeps the installers as an
 # artifact for a few days, and publishes nothing: that is how to try the
@@ -41,7 +41,7 @@ jobs:
             targets: --mac --arm64 --x64
     runs-on: ${{ matrix.runner }}
     env:
-      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') && (matrix.os != 'mac' || vars.PUBLISH_MAC == 'true') }}
+      PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
       TRIAL: ${{ !(startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}
     defaults:
       run:
@@ -86,7 +86,10 @@ jobs:
           KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
-          if [ -z "$P12" ]; then echo "no Developer ID in the repository: the app is signed ad hoc"; exit 0; fi
+          if [ -z "$P12" ]; then
+            if [ "$PUBLISH" = true ]; then echo "a Mac release must be signed with the Developer ID, and the repository has none"; exit 1; fi
+            echo "no Developer ID in the repository: the app is signed ad hoc"; exit 0
+          fi
           echo "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
           printf '%s' "$P8" > "$RUNNER_TEMP/notary-key.p8"
           # A keychain of the job's own. electron-builder 25 makes one from CSC_LINK, and on
