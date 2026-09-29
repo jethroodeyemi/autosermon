@@ -17,10 +17,16 @@
  *   - the bundled KJV is beside it (resources/bibles/KJV.json): it is git-ignored,
  *     so a fresh clone builds without it unless `npm run bible` ran, and the app
  *     would then need the internet for its first scripture
+ *
+ * On Linux it first puts the sandbox-checking launcher in front of the program
+ * (scripts/linux-launcher.cjs); on a Mac, once the checks pass, it signs the
+ * app ad hoc (scripts/mac-adhoc-sign.cjs).
  */
 const { existsSync, readdirSync, statSync } = require('node:fs')
 const { join, relative, sep } = require('node:path')
 const asar = require('@electron/asar')
+const { installLauncher } = require('./linux-launcher.cjs')
+const { adhocSign } = require('./mac-adhoc-sign.cjs')
 
 /** The whole app is a few tens of MB; models and engines are downloaded after install. */
 const MAX_ASAR_MB = 300
@@ -41,6 +47,7 @@ const resourcesDir = (context) =>
     : join(context.appOutDir, 'resources')
 
 exports.default = async function afterPack(context) {
+  if (context.electronPlatformName === 'linux') installLauncher(context)
   const resources = resourcesDir(context)
   const archive = join(resources, 'app.asar')
   if (!existsSync(archive)) throw new Error(`after-pack: no app.asar at ${archive}`)
@@ -68,4 +75,5 @@ exports.default = async function afterPack(context) {
     throw new Error(`after-pack: this build is not fit to ship:\n${shown}${more}`)
   }
   console.log(`  • after-pack: app.asar ${mb.toFixed(1)} MB, ${inArchive.length} entries, nothing but the app`)
+  if (context.electronPlatformName === 'darwin') adhocSign(context)
 }
