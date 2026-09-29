@@ -8,6 +8,8 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "dev:fresh": "node scripts/dev.mjs --profile new-user --fresh --live",
+    "dev:new-user": "node scripts/dev.mjs --profile new-user --live",
     "start": "node scripts/dev.mjs preview",
     "build": "electron-vite build",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
