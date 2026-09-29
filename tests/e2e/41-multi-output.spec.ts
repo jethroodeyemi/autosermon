@@ -73,7 +73,16 @@ const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'progr
  * output a test just made.
  */
 const monitors = async (): Promise<Output[]> => (await program()).outputs.filter((o) => !o.windowed)
-const mainOutput = async (): Promise<Output> => (await monitors())[0]!
+/*
+ * The first monitor that is switched on. With two screens or more, the one
+ * AutoSermon itself runs on starts switched off so a live output never covers
+ * the operator's window (program.ts, settleOperatorScreen), and waiting for
+ * its window waited for one that is rightly never opened.
+ */
+const mainOutput = async (): Promise<Output> => {
+  const all = await monitors()
+  return all.find((o) => o.enabled) ?? all[0]!
+}
 const named = async (name: string): Promise<Output> => {
   const found = (await program()).outputs.find((o) => o.name === name)
   if (!found) throw new Error(`no output named ${name}`)
