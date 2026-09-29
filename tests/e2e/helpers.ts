@@ -86,12 +86,20 @@ export async function launch(
    */
   const userData = options.userData ?? mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
 
+  /*
+   * E2E_EXECUTABLE runs a spec against a packaged build instead of out/: the
+   * installed program, started the way an operator starts it. Its sandbox
+   * stays on, because a Linux that will not start Chromium's sandbox (Ubuntu
+   * 24.04 restricts what it needs) is a failure to see, not to switch off.
+   */
+  const packaged = process.env.E2E_EXECUTABLE
+
   const app = await electron.launch({
+    ...(packaged ? { executablePath: packaged } : {}),
     args: [
-      join(ROOT, 'out/main/index.js'),
-      // Keep CI runners honest: no GPU, no sandbox, deterministic window size.
+      ...(packaged ? [] : [join(ROOT, 'out/main/index.js'), '--no-sandbox']),
+      // Keep CI runners honest: no GPU, deterministic window size.
       '--disable-gpu',
-      '--no-sandbox',
       `--user-data-dir=${userData}`,
       /*
        * A microphone that is always there and always making a sound.
@@ -112,6 +120,13 @@ export async function launch(
       NODE_ENV: 'test',
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,
+      /*
+       * Never the real site. Without this a test build talked to
+       * https://autosermon.app — which went unnoticed while the domain was
+       * not live, and once it was, a spec that expects no gateway began
+       * starting real sign-ins. Specs that want one pass their own.
+       */
+      AUTOSERMON_GATEWAY: process.env.AUTOSERMON_GATEWAY ?? 'http://127.0.0.1:9',
       // Skip the first-run walkthrough unless a spec asks for it.
       AUTOSERMON_SKIP_ONBOARDING: options.seed === false ? '0' : '1',
       ...(process.env.COVERAGE_DIR ? { NODE_V8_COVERAGE: process.env.COVERAGE_DIR } : {}),

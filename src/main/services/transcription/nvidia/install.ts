@@ -29,22 +29,80 @@ interface Tarball {
   url: string
   integrity: string
 }
-const ENGINE: Record<string, Tarball[]> = {
-  win32: [
-    {
-      name: 'sherpa-onnx-node',
-      url: `https://registry.npmjs.org/sherpa-onnx-node/-/sherpa-onnx-node-${ENGINE_VERSION}.tgz`,
-      integrity: 'sha512-MsDMBdhLFTZ1GwvcGSSQhnS7g/EA8OMH6IYysCVUOM7j8Icty9KRc0E6YT1A5fWBsZwRfKOeh88QC95aRvS8ag=='
-    },
-    {
-      name: 'sherpa-onnx-win-x64',
-      url: `https://registry.npmjs.org/sherpa-onnx-win-x64/-/sherpa-onnx-win-x64-${ENGINE_VERSION}.tgz`,
-      integrity: 'sha512-oZF1c9VPOKtMwn83Bboc5XSWL+76BRoyB3eUuVnCknBKxwSULZU2Foia9VHWzU+n4I12rPsP6z6H9Rp1hD9o8g=='
-    }
-  ]
+const tarball = (name: string, integrity: string): Tarball => ({
+  name,
+  url: `https://registry.npmjs.org/${name}/-/${name}-${ENGINE_VERSION}.tgz`,
+  integrity
+})
+
+/** The addon's JavaScript, the same everywhere. */
+const ADDON = tarball(
+  'sherpa-onnx-node',
+  'sha512-MsDMBdhLFTZ1GwvcGSSQhnS7g/EA8OMH6IYysCVUOM7j8Icty9KRc0E6YT1A5fWBsZwRfKOeh88QC95aRvS8ag=='
+)
+
+/**
+ * The compiled half, one package per platform and chip, with onnxruntime
+ * beside the addon. The addon looks for it in the folder next to its own
+ * (`../sherpa-onnx-<platform>-<arch>`, "win" for Windows), which is where
+ * these are unpacked, and each library finds the others in its own folder.
+ */
+interface Native {
+  package: Tarball
+  /** The onnxruntime library the addon loads, to tell an install from a half-install. */
+  runtime: string
 }
-/** The files the engine cannot run without, to tell an install from a half-install. */
-const ENGINE_FILES = ['sherpa-onnx-node/sherpa-onnx.js', 'sherpa-onnx-win-x64/sherpa-onnx.node', 'sherpa-onnx-win-x64/onnxruntime.dll']
+const NATIVE: Record<string, Native> = {
+  'win32-x64': {
+    package: tarball(
+      'sherpa-onnx-win-x64',
+      'sha512-oZF1c9VPOKtMwn83Bboc5XSWL+76BRoyB3eUuVnCknBKxwSULZU2Foia9VHWzU+n4I12rPsP6z6H9Rp1hD9o8g=='
+    ),
+    runtime: 'onnxruntime.dll'
+  },
+  'linux-x64': {
+    package: tarball(
+      'sherpa-onnx-linux-x64',
+      'sha512-6plnhjagsSeTntCgnlag86hWbs/uZE9Crms1LgOb68/1nKsIQjMd+WG519m+aPwT6TrsBOiEMzrx41t8sL5L5g=='
+    ),
+    runtime: 'libonnxruntime.so'
+  },
+  'linux-arm64': {
+    package: tarball(
+      'sherpa-onnx-linux-arm64',
+      'sha512-Tlg7a70b/Wge3OF8IgTHF9jhSVCsLyKQKhwc4BsJ5A+dL/SrFtGBjzuHp4XeLhiiOT7afCxX5PdSn/D4c8Lnuw=='
+    ),
+    runtime: 'libonnxruntime.so'
+  },
+  'darwin-arm64': {
+    package: tarball(
+      'sherpa-onnx-darwin-arm64',
+      'sha512-FPNgJMgnWVl/KhRTIhG3KL3A4Om63Rn4YKXc9/uHY7SzLcvqLJLc/h7UBWJwduXvv7K18t5NpxHR6XgXn4sjWw=='
+    ),
+    runtime: 'libonnxruntime.dylib'
+  },
+  'darwin-x64': {
+    package: tarball(
+      'sherpa-onnx-darwin-x64',
+      'sha512-7BLRpjM6w4f9W46/nmkmq8lEKUayhebvcpslCVQ+6QN2uReYlZEMDZlSpXMjme+hUFrPfRz8P3UNq8ep/4d19g=='
+    ),
+    runtime: 'libonnxruntime.dylib'
+  }
+}
+
+/** This computer's compiled half, or null where sherpa-onnx publishes none. */
+export const nativeFor = (platform: string = process.platform, arch: string = process.arch): Native | null =>
+  NATIVE[`${platform}-${arch}`] ?? null
+
+/** Both tarballs for this computer, and the files it cannot run without. */
+const engineFor = (native: Native): { tarballs: Tarball[]; files: string[] } => ({
+  tarballs: [ADDON, native.package],
+  files: [
+    `${ADDON.name}/sherpa-onnx.js`,
+    `${native.package.name}/sherpa-onnx.node`,
+    `${native.package.name}/${native.runtime}`
+  ]
+})
 
 /** One exported model: where it is published and exactly what it holds. */
 export interface NvidiaComponent {
@@ -111,9 +169,11 @@ export const NVIDIA_DEFAULT = 'nvidia-nemotron-parakeet'
 /**
  * Whether this computer can carry the pair: both models in memory are about
  * 1.4 GB, and two threads each keep up at 0.3 of real time on a 2019 six-core
- * laptop. Below this the whisper models, which scale down, are recommended.
+ * laptop. Below this, or where sherpa-onnx publishes no engine for the
+ * computer, the whisper models are recommended.
  */
-export const fitsNvidia = (): boolean => os.totalmem() >= 6 * 1024 ** 3 && os.cpus().length >= 4
+export const fitsNvidia = (): boolean =>
+  nativeFor() !== null && os.totalmem() >= 6 * 1024 ** 3 && os.cpus().length >= 4
 
 export const isNvidia = (id: string): boolean => id.startsWith('nvidia-')
 export const nvidiaModel = (id: string): NvidiaModelDef | undefined => NVIDIA_MODELS.find((m) => m.id === id)
@@ -138,8 +198,9 @@ const sizeOf = async (file: string): Promise<number> => {
 }
 
 export const engineInstalled = async (ctx: ServiceContext): Promise<boolean> => {
-  if (!ENGINE[process.platform]) return false
-  for (const file of ENGINE_FILES) {
+  const native = nativeFor()
+  if (!native) return false
+  for (const file of engineFor(native).files) {
     if ((await sizeOf(path.join(engineDir(ctx), file))) <= 0) return false
   }
   return true
@@ -220,8 +281,11 @@ export const untar = (gz: Uint8Array): Map<string, Uint8Array> => {
 
 /** The engine: two tarballs, each checked against what npm says it published. */
 export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean; error?: string }> => {
-  const tarballs = ENGINE[process.platform]
-  if (!tarballs) return { ok: false, error: `sherpa-onnx publishes no build for ${process.platform} that this app can install.` }
+  const native = nativeFor()
+  if (!native) {
+    return { ok: false, error: `sherpa-onnx publishes no build for ${process.platform} on ${process.arch} that this app can install.` }
+  }
+  const { tarballs } = engineFor(native)
   if (await engineInstalled(ctx)) return { ok: true }
   const dir = engineDir(ctx)
   try {

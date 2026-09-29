@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { gzipSync } from 'fflate'
-import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, fitsNvidia, isNvidia, modelBytes, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, NVIDIA_MODELS, PARAKEET_V2, fitsNvidia, isNvidia, modelBytes, nativeFor, nvidiaModel, untar } from '../../src/main/services/transcription/nvidia/install'
 import { LOCAL_MODELS, recommendedLocalModel, resolveModelId } from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import { TwoPassLines } from '../../src/main/services/transcription/nvidia/driver'
@@ -82,6 +82,31 @@ const npmTarball = (name: string, body: string): Uint8Array => {
   padded.write(body)
   return gzipSync(new Uint8Array(Buffer.concat([header, padded, Buffer.alloc(1024)])))
 }
+
+describe('the engine for each computer', () => {
+  it('has the compiled half for Windows, Linux and both kinds of Mac', () => {
+    for (const [platform, arch, runtime] of [
+      ['win32', 'x64', 'onnxruntime.dll'],
+      ['linux', 'x64', 'libonnxruntime.so'],
+      ['linux', 'arm64', 'libonnxruntime.so'],
+      ['darwin', 'arm64', 'libonnxruntime.dylib'],
+      ['darwin', 'x64', 'libonnxruntime.dylib']
+    ]) {
+      const native = nativeFor(platform, arch)
+      // The addon requires ../sherpa-onnx-<platform>-<arch>, with "win" for Windows: any other name and it cannot load.
+      expect(native?.package.name, `${platform}-${arch}`).toBe(`sherpa-onnx-${platform === 'win32' ? 'win' : platform}-${arch}`)
+      expect(native?.package.url).toBe(`https://registry.npmjs.org/${native?.package.name}/-/${native?.package.name}-1.13.8.tgz`)
+      expect(native?.package.integrity).toMatch(/^sha512-[A-Za-z0-9+/]{86}==$/)
+      expect(native?.runtime).toBe(runtime)
+    }
+  })
+
+  it('offers nothing where sherpa-onnx publishes nothing', () => {
+    expect(nativeFor('win32', 'arm64')).toBeNull()
+    expect(nativeFor('win32', 'ia32')).toBeNull()
+    expect(nativeFor('freebsd', 'x64')).toBeNull()
+  })
+})
 
 describe('unpacking the engine', () => {
   it('reads an npm tarball and drops the package/ prefix', () => {

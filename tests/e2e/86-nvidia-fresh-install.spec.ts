@@ -1,0 +1,170 @@
+/**
+ * NVIDIA's pair on a computer that has never had it, on Windows, Linux or a Mac.
+ *
+ * The engine is a compiled addon published once per platform and chip, and
+ * the only proof that one loads is loading it. This installs the pair the way
+ * the Transcription page does, into an empty profile, plays a recording of
+ * someone reading into the app the way the microphone feeds it, and reads
+ * back what was written down.
+ *
+ * The recording is sherpa-onnx's own test clip, fetched beside the model: a
+ * reading from a public-domain novel, so nothing of any church's goes into a
+ * test run. The weights are 1.3 GB and the same on every platform;
+ * NVIDIA_MODELS_FROM names a models/nvidia folder to copy them from rather
+ * than downloading them again, and NVIDIA_MODELS_KEEP a folder to leave a
+ * downloaded copy in. The engine is always downloaded, because it is the part
+ * that differs. E2E_EXECUTABLE runs it against a packaged build (helpers.ts).
+ */
+import { expect, test } from '@playwright/test'
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { invoke, launch, storeState, type Harness } from './helpers'
+import { NVIDIA_DEFAULT, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
+import type { TranscriptLine } from '../../src/shared/types'
+
+const MODEL = nvidiaModel(NVIDIA_DEFAULT)!
+const CLIP = `https://huggingface.co/${MODEL.stream.repo}/resolve/main/test_wavs/1.wav`
+const SAID =
+  'God as a direct consequence of the sin which man thus punished had given her a lovely child whose place was on ' +
+  'that same dishonoured bosom to connect her parent for ever with the race and descent of mortals and to be ' +
+  'finally a blessed soul in heaven'
+
+let h: Harness
+const scratch = mkdtempSync(join(tmpdir(), 'autosermon-nvidia-'))
+
+test.describe.configure({ mode: 'serial', timeout: 30 * 60_000 })
+
+test.beforeAll(async () => {
+  h = await launch()
+})
+test.afterAll(async () => {
+  await h?.close()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+const online = async (): Promise<boolean> => {
+  try {
+    return (await fetch('https://huggingface.co/api/models/' + MODEL.stream.repo, { method: 'HEAD' })).ok
+  } catch {
+    return false
+  }
+}
+
+/** 16 kHz mono PCM out of a WAV, whatever chunk layout it used. */
+const pcmOf = (file: string): Int16Array => {
+  const buf = readFileSync(file)
+  let at = 12
+  while (at + 8 <= buf.length) {
+    const id = buf.toString('ascii', at, at + 4)
+    const size = buf.readUInt32LE(at + 4)
+    if (id === 'data') return new Int16Array(buf.buffer.slice(buf.byteOffset + at + 8, buf.byteOffset + at + 8 + size))
+    at += 8 + size + (size % 2)
+  }
+  throw new Error('no data chunk in that WAV')
+}
+
+const words = (text: string): string[] =>
+  text
+    .toLowerCase()
+    .replace(/[^a-z' ]/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+
+/** How much of what was said was written down, in order: the longest common run of words over the words said. */
+const heardShare = (said: string, written: string): number => {
+  const a = words(said)
+  const b = words(written)
+  const row = new Array<number>(b.length + 1).fill(0)
+  for (const word of a) {
+    let diagonal = 0
+    for (let j = 1; j <= b.length; j += 1) {
+      const above = row[j]
+      row[j] = word === b[j - 1] ? diagonal + 1 : Math.max(row[j], row[j - 1])
+      diagonal = above
+    }
+  }
+  return row[b.length] / a.length
+}
+
+test('an empty profile offers the pair, not yet installed', async () => {
+  const offered = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
+  expect(offered.find((m) => m.id === NVIDIA_DEFAULT)?.installed).toBe(false)
+})
+
+test('installs the engine for this computer and the pair, as the Transcription page does', async () => {
+  test.skip(!(await online()), 'no network to download the engine with')
+  const from = process.env.NVIDIA_MODELS_FROM
+  if (from) {
+    for (const c of [MODEL.stream, MODEL.settle]) {
+      expect(existsSync(join(from, c.dir)), `${c.dir} is not in ${from}`).toBe(true)
+      cpSync(join(from, c.dir), join(h.userData, 'models', 'nvidia', c.dir), { recursive: true })
+    }
+  }
+  const started = Date.now()
+  const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:installLocalModel', NVIDIA_DEFAULT)
+  expect(res.error ?? '', 'installing the pair failed').toBe('')
+  console.log(`installed on ${process.platform}/${process.arch} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+
+  const after = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
+  expect(after.find((m) => m.id === NVIDIA_DEFAULT)?.installed, 'the pair downloaded but is not reported installed').toBe(true)
+
+  // NVIDIA_MODELS_KEEP keeps the weights for the next run's NVIDIA_MODELS_FROM, as CI does between a Mac's two chips.
+  const keep = process.env.NVIDIA_MODELS_KEEP
+  if (keep && !from) {
+    for (const c of [MODEL.stream, MODEL.settle]) {
+      cpSync(join(h.userData, 'models', 'nvidia', c.dir), join(keep, c.dir), { recursive: true })
+    }
+  }
+})
+
+test('writes down what it hears, through the engine it just installed', async () => {
+  test.skip(!(await online()), 'nothing was installed to listen with')
+  const clip = join(scratch, 'reading.wav')
+  const res = await fetch(CLIP)
+  expect(res.ok, `could not fetch ${CLIP}`).toBe(true)
+  writeFileSync(clip, Buffer.from(await res.arrayBuffer()))
+  const audio = pcmOf(clip)
+
+  await invoke(h.page, 'settings:patch', {
+    // The operator's real microphone stays shut: the reading is the only sound.
+    transcription: { mode: 'local', localModel: NVIDIA_DEFAULT, microphoneId: 'no-such-microphone', language: 'en' }
+  })
+  await invoke(h.page, 'transcribe:newSession')
+  await invoke(h.page, 'transcribe:start', 'local')
+  const status = await storeState<{ state: string; message?: string }>(h.page, 'transcription')
+  expect(status.state, `the engine did not start: ${status.message ?? ''}`).not.toBe('error')
+
+  // In real time, a quarter second at a time, then two seconds of quiet so the last sentence closes.
+  const silence = new Int16Array(32_000)
+  const all = new Int16Array(audio.length + silence.length)
+  all.set(audio)
+  await h.page.evaluate(
+    async ({ samples, rate }) => {
+      const api = (window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }).autosermon
+      const step = rate / 4
+      const t0 = performance.now()
+      for (let at = 0; at < samples.length; at += step) {
+        await api['transcribe:pushAudio'](Int16Array.from(samples.slice(at, at + step)).buffer, false)
+        const wait = t0 + ((at + step) / rate) * 1000 - performance.now()
+        if (wait > 0) await new Promise((r) => setTimeout(r, wait))
+      }
+    },
+    { samples: Array.from(all), rate: 16_000 }
+  )
+
+  // The settled reading lands a little after the sentence closes.
+  let written = ''
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    const lines = await storeState<TranscriptLine[]>(h.page, 'transcript')
+    written = lines.filter((l) => l.final).map((l) => l.text).join(' ')
+    if (heardShare(SAID, written) >= 0.85) break
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+
+  const share = heardShare(SAID, written)
+  console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${process.platform}/${process.arch}: "${written}"`)
+  expect(share, `wrote down "${written}"`).toBeGreaterThanOrEqual(0.85)
+})
