@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import { FAQ } from '@/lib/content'
 import { PLANS } from '@/lib/plans'
+import { CLOUD_LIVE } from '@/lib/cloud'
 import { Faq } from '@/components/Faq'
 import { PlanTable } from '@/components/PlanTable'
 import s from '../home.module.css'
@@ -19,9 +20,9 @@ export default function PricingPage(): React.JSX.Element {
         </h1>
         <p className={s.lede}>
           The app is free and runs without an account: transcription, verse detection, songs, the order of
-          service, slides and every screen. Standard and Pro add web output, ProPresenter output, the schedule
-          importer, 4K slide export, the service summary and more signed-in devices. Cloud transcription and AI
-          credits are coming soon.
+          service, slides and every screen. Standard and Pro add web output, ProPresenter output,
+          4K slide export, the service summary and more signed-in devices.
+          {CLOUD_LIVE ? '' : ' Cloud transcription and AI credits are coming soon.'}
         </p>
       </section>
 

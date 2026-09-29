@@ -28,7 +28,7 @@ export function ActivateForm({
     start(async () => {
       const res = await action(code, approve)
       if (res.ok) setDone(approve ? 'approved' : 'declined')
-      else setError(res.error ?? 'That did not work.')
+      else setError(res.error ?? 'Something went wrong. Try again.')
     })
   }
 
@@ -40,9 +40,7 @@ export function ActivateForm({
         </span>
         <h2 className={a.doneTitle}>{done === 'approved' ? 'Device connected' : 'Request declined'}</h2>
         <p className={a.doneBody}>
-          {done === 'approved'
-            ? 'You can go back to AutoSermon — it will finish signing in within a few seconds.'
-            : 'The app will stop waiting. Nothing was connected to your account.'}
+          {done === 'approved' ? 'You can return to AutoSermon' : 'You can close this tab'}
         </p>
       </div>
     )
@@ -51,7 +49,7 @@ export function ActivateForm({
   return (
     <div className={a.form}>
       <label className={a.field}>
-        Code from the app
+        Code shown in the app
         <input
           value={code}
           onChange={(e) => setCode(e.target.value.toUpperCase())}

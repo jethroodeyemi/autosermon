@@ -37,7 +37,7 @@ const GoogleMark = (): React.JSX.Element => (
 const messageOf = (err: unknown): string => {
   const e = err as { errors?: Array<{ longMessage?: string; message?: string }> }
   const first = e?.errors?.[0]
-  if (first) return first.longMessage ?? first.message ?? 'That did not work.'
+  if (first) return first.longMessage ?? first.message ?? 'Sign-in failed. Try again.'
   if (err instanceof Error) return err.message
   return 'Something went wrong. Try again.'
 }
@@ -164,14 +164,14 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
             strategy: 'email_code',
             emailAddressId: second.emailAddressId as string
           })
-          setNotice(`We sent a code to ${email}.`)
+          setNotice(`We emailed a code to ${email}`)
         }
         // codeOnly stays false, which routes submitCode to attemptSecondFactor.
         setCodeOnly(false)
         setStep('code')
         return
       }
-      setError('That sign-in could not be completed here. Use a browser instead.')
+      setError('Sign-in did not complete. Try again.')
       return
     }
 
@@ -180,13 +180,17 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
         f.strategy === 'email_code'
     )
     if (!emailFactor) {
-      setError(hasPassword ? 'Enter your password to continue.' : 'That account cannot sign in with email.')
+      setError(
+        hasPassword
+          ? 'Enter your password to continue.'
+          : 'This account cannot sign in with email. Continue with Google instead.'
+      )
       return
     }
     await signIn.prepareFirstFactor({ strategy: 'email_code', emailAddressId: emailFactor.emailAddressId })
     setCodeOnly(true)
     setStep('code')
-    setNotice(`We sent a code to ${email}.`)
+    setNotice(`We emailed a code to ${email}`)
   }
 
   const submitSignUp = async (): Promise<void> => {
@@ -198,7 +202,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
     })
     await signUp.prepareEmailAddressVerification({ strategy: 'email_code' })
     setStep('code')
-    setNotice(`We sent a code to ${email}. Enter it to finish setting up your workspace.`)
+    setNotice(`We emailed a code to ${email}`)
   }
 
   const submit = async (e: React.FormEvent): Promise<void> => {
@@ -235,7 +239,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
           await done(() => setSignUpActive({ session: res.createdSessionId }))
           return
         }
-        setError('That code was not accepted. Request a new one and try again.')
+        setError('That code was not accepted. Check it and try again.')
         return
       }
       if (!signIn) return
@@ -246,7 +250,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
         await done(() => setSignInActive({ session: res.createdSessionId }))
         return
       }
-      setError('That code was not accepted. Request a new one and try again.')
+      setError('That code was not accepted. Check it and try again.')
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -259,7 +263,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
   const startReset = async (): Promise<void> => {
     if (!signIn) return
     if (!email) {
-      setError('Enter your email address first, then choose Forgot.')
+      setError('Enter your email first, then choose Forgot.')
       return
     }
     setError(null)
@@ -267,7 +271,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
     try {
       await signIn.create({ strategy: 'reset_password_email_code', identifier: email })
       setStep('reset')
-      setNotice(`We sent a reset code to ${email}.`)
+      setNotice(`We emailed a reset code to ${email}`)
     } catch (err) {
       setError(messageOf(err))
     } finally {
@@ -290,7 +294,7 @@ export function ClerkAuthForm({ mode }: { mode: Mode }): React.JSX.Element {
         await done(() => setSignInActive({ session: res.createdSessionId }))
         return
       }
-      setError('That code was not accepted. Request a new one and try again.')
+      setError('That code was not accepted. Check it and try again.')
     } catch (err) {
       setError(messageOf(err))
     } finally {

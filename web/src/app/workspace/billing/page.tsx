@@ -5,10 +5,15 @@
  * Stripe's customer portal. Nothing about a card passes through this app.
  * A deployment with no Stripe key says so rather than showing buttons that
  * cannot work.
+ *
+ * Every plan's name, price, blurb and bullets come from lib/plans.ts, the
+ * same module the pricing page and the gateway read, so this page cannot
+ * describe a plan differently from either.
  */
+import { redirect } from 'next/navigation'
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
-import { PLANS, fromDbPlan } from '@/lib/plans'
+import { CONTACT_EMAIL, PLANS, fromDbPlan, yearlyMonthly } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
 import { PlanChooser } from '@/components/PlanChooser'
 import w from '../workspace.module.css'
@@ -17,16 +22,23 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Plan & billing — AutoSermon' }
 
 export default async function BillingPage(): Promise<React.JSX.Element> {
-  const user = (await currentUser())!
+  // Guarded like the overview: a gap between layout and page must redirect,
+  // not throw on a null user or membership.
+  const user = await currentUser()
+  if (!user) redirect('/sign-in?next=%2Fworkspace')
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id },
     include: { organization: { include: { subscription: true } } }
   })
-  const sub = membership!.organization.subscription
+  if (!membership) redirect('/sign-in?next=%2Fworkspace')
+
+  const sub = membership.organization.subscription
   const billed = fromDbPlan(sub?.plan ?? 'FREE')
   const { plan, active } = effectivePlanId(billed, sub?.status ?? 'ACTIVE')
+  const current = PLANS[plan]
   const stripeReady = Boolean(process.env.STRIPE_SECRET_KEY)
   const hasBilling = Boolean(sub?.stripeCustomerId)
+  const yearly = sub?.period === 'YEARLY'
 
   return (
     <>
@@ -41,7 +53,6 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
       <div className={w.page}>
         <div className={w.pageHead}>
           <h1 className={w.h1}>Plan &amp; billing</h1>
-          <p className={w.sub}>What you are on now, and what each plan includes.</p>
         </div>
 
         <section className={w.card}>
@@ -50,25 +61,29 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
           </div>
           <div className={w.row}>
             <span className={w.rowMain}>
-              <span>{PLANS[plan].name}</span>
-              <span className={w.rowSub}>{PLANS[plan].blurb}</span>
+              <span>{current.name}</span>
+              <span className={w.rowSub}>{current.blurb}</span>
             </span>
             <span className="mono" style={{ fontSize: 13 }}>
-              {PLANS[plan].price === 0 ? 'Free' : `$${PLANS[plan].price} / month`}
+              {current.price === 0
+                ? 'Free'
+                : yearly
+                  ? `$${yearlyMonthly(current) * 12} / year`
+                  : `$${current.price} / month`}
             </span>
           </div>
           <div className={w.row}>
             <span className={w.rowMain}>
               <span>Status</span>
               <span className={w.rowSub}>
-                {active ? 'Active' : 'Inactive — limits have dropped to the Free plan'}
+                {active ? 'Active' : `${PLANS[billed].name} subscription inactive · Free plan limits apply`}
               </span>
             </span>
           </div>
-          {sub?.currentPeriodEnd && PLANS[plan].price > 0 && (
+          {sub?.currentPeriodEnd && current.price > 0 && (
             <div className={w.row}>
               <span className={w.rowMain}>
-                <span>Renews</span>
+                <span>{sub.cancelAtPeriodEnd ? 'Ends' : 'Renews'}</span>
                 <span className={w.rowSub}>{sub.currentPeriodEnd.toDateString()}</span>
               </span>
             </div>
@@ -77,17 +92,12 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
 
         <section className={w.card}>
           <div className={w.cardHead}>
-            <h2 className={w.cardTitle}>Change plan</h2>
-            <p className={w.cardSub}>
-              Yearly billing is 10% less per month. Cloud minutes and AI credits are for AutoSermon Cloud, which
-              is coming soon.
-            </p>
+            <h2 className={w.cardTitle}>Plans</h2>
           </div>
 
           {!stripeReady && (
             <p className={w.empty}>
-              Checkout is not connected on this deployment, so plans cannot be changed here. Everything
-              below is what each plan includes.
+              Plan changes are unavailable. Email {CONTACT_EMAIL} to change your plan.
             </p>
           )}
 

@@ -1,15 +1,17 @@
 /**
- * Workspace overview: plan, allowances, devices.
+ * Workspace overview: plan, devices, and Cloud allowances once Cloud is live.
  *
  * Everything shown is read from the same tables the gateway enforces against,
  * so the numbers here and the numbers the desktop app is refused on cannot
- * disagree.
+ * disagree. Cloud minutes and AI credits measure AutoSermon Cloud, which is
+ * not live (lib/cloud.ts); like the app, the page leaves them out until it is.
  */
-import Link from 'next/link'
 import { currentUser } from '@/lib/auth'
 import { redirect } from 'next/navigation'
+import { CLOUD_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
-import { PLANS, fromDbPlan, windowStart } from '@/lib/plans'
+import { platformName } from '@/lib/devices'
+import { PLANS, fromDbPlan, windowStart, yearlyMonthly } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
 import { DeviceRow } from '@/components/DeviceRow'
 import w from './workspace.module.css'
@@ -45,12 +47,16 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
   const limits = PLANS[plan].limits
 
   const [credits, minutes, devices] = await Promise.all([
-    prisma.usagePeriod.findFirst({
-      where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
-    }),
-    prisma.usagePeriod.findFirst({
-      where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
-    }),
+    CLOUD_LIVE
+      ? prisma.usagePeriod.findFirst({
+          where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
+        })
+      : null,
+    CLOUD_LIVE
+      ? prisma.usagePeriod.findFirst({
+          where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
+        })
+      : null,
     prisma.device.findMany({
       where: { organizationId: orgId, revokedAt: null },
       orderBy: { lastSeenAt: 'desc' }
@@ -60,6 +66,16 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
   const usedCredits = credits?.used ?? 0
   const usedMinutes = Math.round((minutes?.used ?? 0) / 60)
   const deviceCap = Number.isFinite(limits.devices) ? limits.devices : '∞'
+
+  // What the plan costs, or why the plan shown is not the one being paid for.
+  const current = PLANS[plan]
+  const planHint = !active
+    ? `${PLANS[billed].name} subscription inactive`
+    : current.price === 0
+      ? null
+      : sub?.period === 'YEARLY'
+        ? `$${yearlyMonthly(current) * 12} / year`
+        : `$${current.price} / month`
 
   return (
     <>
@@ -73,80 +89,64 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
 
       <div className={w.page}>
         <div className={w.pageHead}>
-          <span className={w.eyebrow}>AutoSermon</span>
-          <h1 className={w.h1}>Welcome back, {user.name ?? user.email.split('@')[0]}</h1>
-          <p className={w.sub}>Your plan, its allowances and the computers signed in to it.</p>
+          <h1 className={w.h1}>Overview</h1>
         </div>
 
         <div className={w.stats}>
           <div className={w.stat}>
             <span className={w.statLabel}>Current plan</span>
-            <span className={w.statValue}>{PLANS[plan].name}</span>
-            <span className={w.statHint}>
-              {active ? (plan === 'free' ? 'Free tier' : 'Active subscription') : 'Subscription inactive'}
-            </span>
+            <span className={w.statValue}>{current.name}</span>
+            {planHint && <span className={w.statHint}>{planHint}</span>}
           </div>
-          <div className={w.stat}>
-            <span className={w.statLabel}>Minutes left</span>
-            <span className={w.statValue}>{Math.max(0, limits.cloudMinutes - usedMinutes)}</span>
-            <span className={w.statHint}>
-              {usedMinutes} of {hours(limits.cloudMinutes)} used · cloud transcription, coming soon
-            </span>
-          </div>
-          <div className={w.stat}>
-            <span className={w.statLabel}>AI credits</span>
-            <span className={w.statValue}>{Math.max(0, limits.aiCredits - usedCredits).toLocaleString()}</span>
-            <span className={w.statHint}>
-              {usedCredits.toLocaleString()} used this {limits.creditPeriod} of{' '}
-              {limits.aiCredits.toLocaleString()} · AutoSermon Cloud, coming soon
-            </span>
-          </div>
+          {CLOUD_LIVE && (
+            <>
+              <div className={w.stat}>
+                <span className={w.statLabel}>Minutes left</span>
+                <span className={w.statValue}>{Math.max(0, limits.cloudMinutes - usedMinutes)}</span>
+                <span className={w.statHint}>
+                  {usedMinutes} min of {hours(limits.cloudMinutes)} used
+                </span>
+              </div>
+              <div className={w.stat}>
+                <span className={w.statLabel}>AI credits</span>
+                <span className={w.statValue}>{Math.max(0, limits.aiCredits - usedCredits).toLocaleString()}</span>
+                <span className={w.statHint}>
+                  {usedCredits.toLocaleString()} of {limits.aiCredits.toLocaleString()} used this{' '}
+                  {limits.creditPeriod}
+                </span>
+              </div>
+            </>
+          )}
           <div className={w.stat}>
             <span className={w.statLabel}>Active devices</span>
             <span className={w.statValue}>
               {devices.length}
               <span className={w.statUnit}> / {deviceCap}</span>
             </span>
-            <span className={w.statHint}>{PLANS[plan].name} device allowance</span>
           </div>
         </div>
 
         <section className={w.card}>
           <div className={w.cardHead}>
             <h2 className={w.cardTitle}>Devices</h2>
-            <p className={w.cardSub}>Computers signed in to this account from the desktop app.</p>
-            <span className={w.cardRight}>
-              <span className={`mono ${w.cardSub}`}>
-                {devices.length} / {deviceCap} active
-              </span>
-            </span>
+            {devices.length > 0 && <p className={w.cardSub}>Rename a device in the app under Settings → Account</p>}
           </div>
 
           {devices.length === 0 ? (
-            <p className={w.empty}>
-              No devices yet. They appear here when the desktop app signs in — open AutoSermon, choose Sign in,
-              and approve the code it shows.
-            </p>
+            <p className={w.empty}>No devices yet. Sign in from the desktop app to add one.</p>
           ) : (
             devices.map((device) => (
               <DeviceRow
                 key={device.id}
                 id={device.id}
                 name={device.name}
-                platform={device.platform}
+                platform={platformName(device.platform)}
                 appVersion={device.appVersion}
                 lastSeenAt={device.lastSeenAt.toISOString()}
               />
             ))
           )}
         </section>
-
-        <p className={w.sub}>
-          Need more devices, web output or ProPresenter output?{' '}
-          <Link href="/workspace/billing" style={{ textDecoration: 'underline' }}>
-            Compare plans →
-          </Link>
-        </p>
       </div>
     </>
   )

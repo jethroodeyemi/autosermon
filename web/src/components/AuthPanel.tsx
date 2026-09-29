@@ -12,7 +12,7 @@
 import { Suspense } from 'react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { clerkConfigured, currentUser, isProduction } from '@/lib/auth'
+import { clerkClientConfigured, currentUser, devIdentity } from '@/lib/auth'
 import { safeNext } from '@/lib/next-url'
 import { ClerkAuthForm } from './ClerkAuthForm'
 import { DevSignIn } from './DevSignIn'
@@ -27,7 +27,8 @@ export async function AuthPanel({
 }: {
   mode: 'sign-in' | 'sign-up'
   title: string
-  sub: string
+  /** Only when the title leaves the page's purpose unclear. */
+  sub?: string
   /** Where to go when this page is reached with a session already live. */
   next?: string
 }): Promise<React.JSX.Element> {
@@ -41,7 +42,17 @@ export async function AuthPanel({
    */
   if (await currentUser()) redirect(safeNext(next))
 
-  const configured = clerkConfigured()
+  /*
+   * Which form, decided the way the server decides whose session to honour.
+   *
+   * The development identity is offered exactly when currentUser would accept
+   * it. Otherwise the Clerk form needs only Clerk's browser half, which the
+   * root layout mounts on the publishable key alone (clerkClientConfigured):
+   * the secret key is a run-time secret on the host, so it must not decide
+   * what a sign-in page shows. With neither, there is no way in to offer.
+   */
+  const dev = devIdentity()
+  const clerk = !dev && clerkClientConfigured()
 
   return (
     <main className={s.wrap}>
@@ -53,15 +64,21 @@ export async function AuthPanel({
       <div className={s.col}>
         <div className={s.head}>
           <h1 className={s.h1}>{title}</h1>
-          <p className={s.sub}>{sub}</p>
+          {sub && <p className={s.sub}>{sub}</p>}
         </div>
 
         {/* Both forms read `next` from the query, which needs a boundary. */}
-        <Suspense fallback={<div style={{ minHeight: 260 }} />}>
-          {configured ? <ClerkAuthForm mode={mode} /> : <DevSignIn mode={mode} />}
-        </Suspense>
+        {dev || clerk ? (
+          <Suspense fallback={<div style={{ minHeight: 260 }} />}>
+            {clerk ? <ClerkAuthForm mode={mode} /> : <DevSignIn mode={mode} />}
+          </Suspense>
+        ) : (
+          <p className={s.error} role="alert">
+            Sign-in is unavailable right now. Try again later.
+          </p>
+        )}
 
-        {!configured && !isProduction() && (
+        {dev && (
           <p className={s.warn}>
             Development sign-in: Clerk keys are not configured, so this creates a local identity only.
           </p>

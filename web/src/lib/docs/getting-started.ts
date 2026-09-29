@@ -312,7 +312,7 @@ export const GETTING_STARTED: DocGroup = {
           h: 'The workspace',
           p: 'Your plan, billing and devices are managed in the browser. Settings → Account → Plans and billing (See plans or Manage) opens it.',
           list: [
-            'Overview: your plan, what is left of its allowances, and the devices signed in, each with Sign out.',
+            'Overview: your plan and the devices signed in, each with Sign out.',
             'Plan & billing: status and renewal date. Choose or Change a plan, billed monthly or yearly (10% less per month). Manage opens billing, where you update the card, see invoices or cancel.',
             'Download app: the installers, and Enter a code to approve a sign-in by hand.',
             'After a plan change, press Refresh on Settings → Account if the app still shows the old plan.',

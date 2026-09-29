@@ -194,7 +194,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Does it need an account?',
-    'No. The app runs without one. An account carries a paid plan to a computer: choose Sign in in the app, approve the code it shows in your browser, and that device gets the plan.'
+    'No. The app runs without one. An account carries a paid plan to a computer: sign in from Settings → Account, with your email and password or in the browser, and that computer gets the plan.'
   ],
   [
     'Does a verse go on screen by itself?',

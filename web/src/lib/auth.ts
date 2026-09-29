@@ -30,6 +30,14 @@ export const clerkClientConfigured = (): boolean => Boolean(process.env.NEXT_PUB
 
 export const isProduction = (): boolean => process.env.NODE_ENV === 'production'
 
+/**
+ * Whether the local development identity stands in for Clerk: no secret key
+ * to read Clerk sessions with, and not production. The same condition
+ * currentUser and devSignIn apply, so a form or a sign-out offered on this
+ * basis always matches the sessions the server honours.
+ */
+export const devIdentity = (): boolean => !clerkConfigured() && !isProduction()
+
 /** Cookie the dev fallback uses to remember which local identity is active. */
 const DEV_COOKIE = 'autosermon_dev_user'
 

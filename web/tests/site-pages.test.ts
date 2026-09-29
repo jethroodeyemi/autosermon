@@ -46,6 +46,7 @@ import {
   STEPS
 } from '../src/lib/content'
 import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly } from '../src/lib/plans'
+import { CLOUD_LIVE } from '../src/lib/cloud'
 import { effectivePlanId } from '../src/lib/gateway'
 import { LEGAL_DOCS } from '../src/lib/legal'
 
@@ -231,7 +232,7 @@ describe('every public page renders', () => {
     ['/contact', 'Contact — AutoSermon'],
     ['/download', 'Download — AutoSermon'],
     ['/sign-in', 'Sign in — AutoSermon'],
-    ['/sign-up', 'Create your workspace — AutoSermon'],
+    ['/sign-up', 'Create account — AutoSermon'],
     ['/sso-callback', 'Signing in — AutoSermon']
   ]
 
@@ -687,7 +688,7 @@ describe('auth pages', () => {
 
   it.skipIf(!up)('the sign-up page asks for the church the workspace is named after', async () => {
     const page = await anonPage('/sign-up')
-    expect(await count(page.getByRole('heading', { name: 'Create your workspace' }))).toBe(1)
+    expect(await count(page.getByRole('heading', { name: 'Create your account' }))).toBe(1)
     expect(await count(page.getByLabel('Church or team name'))).toBe(1)
     await page.close()
   }, LONG)
@@ -749,7 +750,10 @@ describe('signed in', () => {
     expect(await count(out.locator('header a[href="/workspace"]'))).toBe(0)
     await out.close()
 
+    // The marketing pages are built once, signed out; Clerk's session in the
+    // browser swaps the buttons once it loads, as it does for a visitor.
     const inn = await memberPage('/')
+    await inn.locator('header a[href="/workspace"]').waitFor({ timeout: 15_000 })
     expect(await count(inn.locator('header a[href="/workspace"]'))).toBe(1)
     expect(await count(inn.locator('header a[href="/sign-up"]'))).toBe(0)
     await inn.close()
@@ -802,9 +806,9 @@ describe('signed in', () => {
 
     const page = await memberPage('/workspace')
     /*
-     * Scoped to the content column, not the whole page: the sidebar meters
-     * carry the same "AI credits" label, and reading those instead answered
-     * "0 / 15,000" where the stat card says how many are left.
+     * Scoped to the content column, not the whole page: once Cloud is live
+     * the sidebar meters carry the same "AI credits" label, and reading those
+     * instead answered "0 / 15,000" where the stat card says how many are left.
      */
     const main = page.locator('aside + div')
     // Each stat is a label span followed by its value; read the value out of
@@ -815,8 +819,19 @@ describe('signed in', () => {
       )
 
     expect((await stat('Current plan'))[1]).toBe(PLANS[plan].name)
-    expect((await stat('Minutes left'))[1]).toBe(String(Math.max(0, limits.cloudMinutes - usedMinutes)))
-    expect((await stat('AI credits'))[1]).toBe(Math.max(0, limits.aiCredits - usedCredits).toLocaleString())
+    /*
+     * Minutes and credits measure AutoSermon Cloud. While it is not live the
+     * app offers neither, so the workspace must not meter them anywhere —
+     * not as a stat, and not in the sidebar.
+     */
+    if (CLOUD_LIVE) {
+      expect((await stat('Minutes left'))[1]).toBe(String(Math.max(0, limits.cloudMinutes - usedMinutes)))
+      expect((await stat('AI credits'))[1]).toBe(Math.max(0, limits.aiCredits - usedCredits).toLocaleString())
+    } else {
+      for (const label of ['Minutes left', 'AI credits', 'Cloud minutes']) {
+        expect(await count(page.getByText(label, { exact: true })), label).toBe(0)
+      }
+    }
     // The device figure is the one the gateway refuses on; it has to agree.
     expect((await stat('Active devices'))[1]).toBe(`${devices} / ${limits.devices}`)
 
@@ -850,16 +865,21 @@ describe('signed in', () => {
     for (const id of PLAN_IDS) {
       const p = PLANS[id]
       const label = `${p.name}${id === current ? ' · current' : ''}${p.available ? '' : ' · by arrangement'}`
-      const row = page.getByText(label, { exact: true }).locator('../..')
-      expect(await count(row), label).toBe(1)
+      const row = page.locator(`[data-plan="${id}"]`)
+      expect(await count(row), id).toBe(1)
+      expect(await count(row.getByText(label, { exact: true })), label).toBe(1)
       const text = norm(await row.innerText())
 
-      // The allowance summary and the price are both derived, never typed.
-      expect(text, id).toContain(`${p.limits.devices} device${p.limits.devices === 1 ? '' : 's'}`)
-      expect(text, id).toContain(`${p.limits.aiCredits.toLocaleString()} credits / ${p.limits.creditPeriod}`)
-      expect(text, id).toContain(`${Math.round(p.limits.cloudMinutes / 60)} h`)
+      // The blurb and bullets are the pricing page's, word for word: the
+      // workspace used to print its own summary, Cloud allowances included.
+      expect(text, id).toContain(norm(p.blurb))
+      const bullets = (await row.locator('li').allTextContents()).map(norm)
+      expect(bullets, id).toEqual(p.bullets.map(norm))
+
       // Monthly is the default period, so that is the figure on first render.
-      expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} / mo`)
+      // A plan that is quoted rather than sold shows no figure at all.
+      if (p.available) expect(text, id).toContain(p.price === 0 ? '$0' : `$${p.price} / mo`)
+      else expect(text, id).not.toContain('$')
     }
 
     // Exactly one plan can be the current one.
@@ -888,16 +908,23 @@ describe('signed in', () => {
   }, SLOW)
 
   it.skipIf(noSession)('the workspace download page offers the same builds as the public one', async () => {
+    /** Every download button on a page, as [href, label]. */
+    const buttons = async (p: Page): Promise<string[][]> =>
+      p
+        .locator('a[href^="/api/v1/releases/latest"]')
+        .evaluateAll((els) => els.map((e) => [e.getAttribute('href') ?? '', (e.textContent ?? '').trim()]))
+
+    const pub = await anonPage('/download')
+    const offered = await buttons(pub)
+    await pub.close()
+
     const page = await memberPage('/workspace/download')
     const text = norm(await page.locator('body').innerText())
     expect(text).toContain(`Version ${APP_VERSION}`)
-    for (const dl of DOWNLOADS) {
-      expect(text, dl.os).toContain(dl.os)
-      expect(
-        await count(page.locator(`a[href="/api/v1/releases/latest?platform=${dl.os.toLowerCase()}"]`)),
-        dl.os
-      ).toBe(1)
-    }
+    for (const dl of DOWNLOADS) expect(text, dl.os).toContain(dl.os)
+    // Same links, same labels, same order: one per published platform, one
+    // per chip on a Mac, none for a platform with no build.
+    expect(await buttons(page)).toEqual(offered)
     // The other half of connecting a device.
     expect(await count(page.locator('a[href="/activate"]'))).toBe(1)
     await page.close()
@@ -931,7 +958,7 @@ describe('device activation, signed in', () => {
     // The whole point of confirming is knowing what you are letting in.
     const text = norm(await page.locator('body').innerText())
     expect(text).toContain('Spec Booth Mac')
-    expect(text).toContain('macos')
+    expect(text).toContain('macOS')
     expect(text).toContain('v2.0.16')
     expect(text).toContain(MEMBER_EMAIL)
     expect(await page.getByLabel('Device code').inputValue()).toBe(code)

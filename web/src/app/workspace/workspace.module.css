@@ -142,6 +142,36 @@
 .btn:hover { background: var(--hover); }
 .btnPrimary { background: var(--inverted); border-color: var(--inverted); color: var(--inverted-fg); }
 .btnPrimary:hover { background: var(--inverted-hover); }
+/* A platform with no published build: a state, not a disabled-looking button. */
+.btnPending {
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r);
+  font-size: 12px;
+  color: var(--fg-subtle);
+  cursor: not-allowed;
+}
+/* Buttons that sit side by side at the end of a row, equal in weight. */
+.rowActions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex: none; }
+
+/* ------------------------------------------------------------ plan rows */
+
+.planRow { align-items: flex-start; }
+.planName { font-weight: 500; }
+.bullets {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  columns: 2;
+  column-gap: 32px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--fg-muted);
+}
+.bullets li { break-inside: avoid; }
+@media (max-width: 720px) { .bullets { columns: 1; } }
 
 @media (max-width: 1000px) {
   .shell { grid-template-columns: 1fr; }

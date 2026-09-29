@@ -9,12 +9,5 @@ export default async function SignInPage({
   searchParams: Promise<{ next?: string }>
 }): Promise<React.JSX.Element> {
   const { next } = await searchParams
-  return (
-    <AuthPanel
-      mode="sign-in"
-      title="Sign in to AutoSermon"
-      sub="Manage your plan, devices and credits."
-      next={next}
-    />
-  )
+  return <AuthPanel mode="sign-in" title="Sign in to AutoSermon" next={next} />
 }

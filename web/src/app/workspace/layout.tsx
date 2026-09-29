@@ -1,5 +1,6 @@
 /**
- * Workspace shell: sidebar with live usage meters, breadcrumb header.
+ * Workspace shell: sidebar with the plan (and Cloud usage once Cloud is live),
+ * breadcrumb header.
  *
  * Everything under /workspace requires a signed-in user; the layout redirects
  * rather than each page repeating the check.
@@ -7,14 +8,26 @@
 import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { clerkConfigured, currentUser } from '@/lib/auth'
+import { clerkClientConfigured, currentUser, devIdentity } from '@/lib/auth'
+import { CLOUD_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
-import { PLANS, fromDbPlan } from '@/lib/plans'
+import { PLANS, fromDbPlan, windowStart } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
 import { WorkspaceNav } from '@/components/WorkspaceNav'
 import { AccountMenu } from '@/components/AccountMenu'
 import w from './workspace.module.css'
 import { LogoMark } from '@/components/LogoMark'
+
+/*
+ * Never prerendered.
+ *
+ * Every page here reads the session, and the session can only be read with
+ * the Clerk secret key, which the host supplies at run time only. A child
+ * page without its own `dynamic` export (Download app had none) was built
+ * with no secret, found nobody signed in, and shipped as a static redirect to
+ * sign-in — for everyone, signed in or not.
+ */
+export const dynamic = 'force-dynamic'
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }): Promise<React.JSX.Element> {
   const user = await currentUser()
@@ -29,13 +42,19 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   const { plan } = effectivePlanId(billed, membership?.organization.subscription?.status ?? 'ACTIVE')
   const limits = PLANS[plan].limits
 
+  // Cloud usage is only read, and only shown, once Cloud is live.
   const orgId = membership?.organizationId
-  const [credits, minutes] = orgId
-    ? await Promise.all([
-        prisma.usagePeriod.findFirst({ where: { organizationId: orgId, kind: 'AI_CREDIT' }, orderBy: { periodStart: 'desc' } }),
-        prisma.usagePeriod.findFirst({ where: { organizationId: orgId, kind: 'TRANSCRIPTION' }, orderBy: { periodStart: 'desc' } })
-      ])
-    : [null, null]
+  const [credits, minutes] =
+    CLOUD_LIVE && orgId
+      ? await Promise.all([
+          prisma.usagePeriod.findFirst({
+            where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
+          }),
+          prisma.usagePeriod.findFirst({
+            where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
+          })
+        ])
+      : [null, null]
 
   const usedCredits = credits?.used ?? 0
   const usedMinutes = Math.round((minutes?.used ?? 0) / 60)
@@ -54,14 +73,27 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
         <WorkspaceNav />
 
         <div className={w.usage}>
-          <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} unit="" />
-          <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} unit="" />
+          <div className={w.meterHead}>
+            <span>Plan</span>
+            <span>{PLANS[plan].name}</span>
+          </div>
+          {CLOUD_LIVE && (
+            <>
+              <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} />
+              <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} />
+            </>
+          )}
           <Link href="/workspace/billing" className={w.upgrade}>
             {plan === 'free' ? 'Upgrade plan' : 'Manage plan'}
           </Link>
         </div>
 
-        <AccountMenu email={user.email} configured={clerkConfigured()} />
+        {/*
+          Clerk's sign-out whenever the session is Clerk's. That needs only
+          the browser half, mounted on the publishable key; the development
+          identity has its own route.
+        */}
+        <AccountMenu email={user.email} clerk={!devIdentity() && clerkClientConfigured()} />
       </aside>
 
       <div className={w.main}>{children}</div>
@@ -69,17 +101,7 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   )
 }
 
-function Meter({
-  label,
-  used,
-  total,
-  unit
-}: {
-  label: string
-  used: number
-  total: number
-  unit: string
-}): React.JSX.Element {
+function Meter({ label, used, total }: { label: string; used: number; total: number }): React.JSX.Element {
   const finite = Number.isFinite(total)
   const pct = finite && total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0
   return (
@@ -88,7 +110,6 @@ function Meter({
         <span>{label}</span>
         <span className={`mono ${w.meterNum}`}>
           {used.toLocaleString()} / {finite ? total.toLocaleString() : '∞'}
-          {unit}
         </span>
       </div>
       <div className={w.meterTrack}>

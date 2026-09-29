@@ -7,9 +7,13 @@
  * checkout. It used to be a sentence — "Yearly billing is 10% less per month"
  * — with no control and no way through: every Choose button bought a monthly
  * subscription, so a church quoted $156 a year was charged $168.
+ *
+ * Each plan is described by its blurb and bullets from plans.ts, word for word
+ * what the pricing page says. This used to print its own summary built from
+ * the limits — credits and cloud hours included, for a Cloud that is not live.
  */
 import { useState } from 'react'
-import { PLAN_IDS, PLANS, yearlyMonthly } from '@/lib/plans'
+import { CONTACT_EMAIL, PLAN_IDS, PLANS, yearlyMonthly } from '@/lib/plans'
 import { PlanActions } from './PlanActions'
 import w from '@/app/workspace/workspace.module.css'
 
@@ -47,36 +51,48 @@ export function PlanChooser({
         const p = PLANS[id]
         const monthly = period === 'yearly' ? yearlyMonthly(p) : p.price
         return (
-          <div key={id} className={w.row}>
+          <div key={id} className={`${w.row} ${w.planRow}`} data-plan={id}>
             <span className={w.rowMain}>
-              <span>
+              <span className={w.planName}>
                 {p.name}
                 {id === plan ? ' · current' : ''}
                 {!p.available ? ' · by arrangement' : ''}
               </span>
-              <span className={w.rowSub}>
-                {Number.isFinite(p.limits.devices) ? p.limits.devices : 'Unlimited'} device
-                {p.limits.devices === 1 ? '' : 's'} · {p.limits.aiCredits.toLocaleString()} credits /{' '}
-                {p.limits.creditPeriod} · {Math.round(p.limits.cloudMinutes / 60)} h{' '}
-                {p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'}
+              <span className={w.rowSub}>{p.blurb}</span>
+              <ul className={w.bullets}>
+                {p.bullets.map((b) => (
+                  <li key={b}>{b}</li>
+                ))}
+              </ul>
+            </span>
+            {/* A plan that is quoted, not sold, has no figure: Scale's price 0 is not "$0". */}
+            {p.available && (
+              <span className="mono" style={{ fontSize: 13, color: 'var(--fg-muted)' }}>
+                {p.price === 0
+                  ? '$0'
+                  : period === 'yearly'
+                    ? `$${monthly} / mo · $${monthly * 12} billed yearly`
+                    : `$${p.price} / mo`}
               </span>
-            </span>
-            <span className="mono" style={{ fontSize: 13, color: 'var(--fg-muted)' }}>
-              {p.price === 0
-                ? '$0'
-                : period === 'yearly'
-                  ? `$${monthly} / mo · $${monthly * 12} billed yearly`
-                  : `$${p.price} / mo`}
-            </span>
-            {stripeReady && (
-              <PlanActions
-                plan={id}
-                period={period}
-                current={id === plan}
-                paying={plan !== 'free'}
-                purchasable={p.available && p.price > 0}
-                hasBilling={hasBilling}
-              />
+            )}
+            {!p.available ? (
+              <a
+                className={w.btn}
+                href={`mailto:${CONTACT_EMAIL}?subject=${encodeURIComponent(`AutoSermon ${p.name} enquiry`)}`}
+              >
+                Talk to us
+              </a>
+            ) : (
+              stripeReady && (
+                <PlanActions
+                  plan={id}
+                  period={period}
+                  current={id === plan}
+                  paying={plan !== 'free'}
+                  purchasable={p.price > 0}
+                  hasBilling={hasBilling}
+                />
+              )
             )}
           </div>
         )

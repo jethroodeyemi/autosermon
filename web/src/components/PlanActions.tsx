@@ -43,10 +43,10 @@ export function PlanActions({
         body: JSON.stringify(body ?? {})
       })
       const json = (await res.json()) as { ok: boolean; url?: string; error?: string }
-      if (!json.ok || !json.url) throw new Error(json.error ?? 'That did not work.')
+      if (!json.ok || !json.url) throw new Error(json.error ?? 'Could not open billing. Try again.')
       window.location.href = json.url
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'That did not work.')
+      setError(err instanceof Error ? err.message : 'Could not open billing. Try again.')
       setBusy(false)
     }
   }

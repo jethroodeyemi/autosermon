@@ -1,10 +1,21 @@
+/**
+ * Download app.
+ *
+ * The same builds and buttons as the public /download page (lib/downloads.ts
+ * holds the rules): only published platforms get a link, and a Mac release
+ * gets one button per chip.
+ */
 import Link from 'next/link'
 import { APP_VERSION, DOWNLOADS } from '@/lib/content'
+import { downloadButtons, publishedBuilds } from '@/lib/downloads'
 import w from '../workspace.module.css'
 
+export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Download app — AutoSermon' }
 
-export default function WorkspaceDownloadPage(): React.JSX.Element {
+export default async function WorkspaceDownloadPage(): Promise<React.JSX.Element> {
+  const live = await publishedBuilds()
+
   return (
     <>
       <header className={w.header}>
@@ -18,41 +29,50 @@ export default function WorkspaceDownloadPage(): React.JSX.Element {
       <div className={w.page}>
         <div className={w.pageHead}>
           <h1 className={w.h1}>Download AutoSermon</h1>
-          <p className={w.sub}>Version {APP_VERSION}. Sign in from the app to connect it to this account.</p>
+          <p className={w.sub}>Version {APP_VERSION}</p>
         </div>
 
         <section className={w.card}>
           <div className={w.cardHead}>
-            <h2 className={w.cardTitle}>Desktop builds</h2>
+            <h2 className={w.cardTitle}>Desktop app</h2>
           </div>
-          {DOWNLOADS.map((d) => (
-            <div key={d.os} className={w.row}>
-              <span className={w.rowMain}>
-                <span>{d.os}</span>
-                <span className={w.rowSub}>{d.meta} · {d.req}</span>
-              </span>
-              <Link
-                href={`/api/v1/releases/latest?platform=${d.os.toLowerCase()}`}
-                className={w.btn}
-                prefetch={false}
-              >
-                Download
-              </Link>
-            </div>
-          ))}
+          {DOWNLOADS.map((dl) => {
+            const archs = live.get(dl.os.toLowerCase())
+            return (
+              <div key={dl.os} className={w.row} data-os={dl.os}>
+                <span className={w.rowMain}>
+                  <span>{dl.os}</span>
+                  <span className={w.rowSub}>
+                    {dl.meta} · {dl.req}
+                  </span>
+                  {dl.firstOpen && archs && <span className={w.rowSub}>{dl.firstOpen}</span>}
+                </span>
+                <span className={w.rowActions}>
+                  {archs ? (
+                    downloadButtons(dl, archs).map((b) => (
+                      <Link key={b.href} href={b.href} className={w.btn} prefetch={false}>
+                        {b.label}
+                      </Link>
+                    ))
+                  ) : (
+                    <span className={w.btnPending} aria-disabled="true">
+                      Not released yet
+                    </span>
+                  )}
+                </span>
+              </div>
+            )
+          })}
         </section>
 
         <section className={w.card}>
           <div className={w.cardHead}>
-            <h2 className={w.cardTitle}>Connecting the app</h2>
+            <h2 className={w.cardTitle}>Connect a device</h2>
           </div>
           <div className={w.row}>
             <span className={w.rowMain}>
-              <span>Sign in from the desktop app</span>
-              <span className={w.rowSub}>
-                It shows a short code and opens this site. Approve the code and the device appears on your
-                Overview. The app never asks for your password.
-              </span>
+              <span>Device code</span>
+              <span className={w.rowSub}>Approve a sign-in code shown in the app</span>
             </span>
             <Link href="/activate" className={w.btn}>
               Enter a code

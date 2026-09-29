@@ -11,10 +11,14 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { PLANS, windowStart, yearlyMonthly, type PlanId } from '../src/lib/plans'
+import { CLOUD_LIVE } from '../src/lib/cloud'
+import { PLAN_IDS, PLANS, windowStart, yearlyMonthly, type PlanId } from '../src/lib/plans'
 
 const DESKTOP = resolve(process.cwd(), '..', 'src', 'shared', 'entitlements.ts')
 const source = readFileSync(DESKTOP, 'utf8')
+
+const DESKTOP_CLOUD = resolve(process.cwd(), '..', 'src', 'shared', 'cloud.ts')
+const cloudSource = readFileSync(DESKTOP_CLOUD, 'utf8')
 
 /** Pulls one plan's literal limits out of the desktop source. */
 function desktopLimits(plan: PlanId): Record<string, string> {
@@ -90,6 +94,33 @@ describe('plan tables agree with the desktop app', () => {
   it.each<PlanId>(['free', 'standard', 'pro', 'scale'])('%s blurb matches', (id) => {
     const block = source.slice(source.indexOf(`  ${id}: {`))
     expect(block.match(/blurb: '([^']*)'/)![1]).toBe(PLANS[id].blurb)
+  })
+})
+
+/*
+ * Whether AutoSermon Cloud is live is one decision, made in the desktop app.
+ *
+ * The app refuses to offer Cloud while its flag is false; if the site's copy
+ * said otherwise the workspace would show minutes and credits the app will
+ * not spend, or hide them once the app does.
+ */
+describe('AutoSermon Cloud flag agrees with the desktop app', () => {
+  const desktopFlag = /export const CLOUD_LIVE(?:\s*:\s*boolean)?\s*=\s*(true|false)\b/.exec(cloudSource)
+
+  it('finds the desktop flag', () => {
+    expect(desktopFlag, 'src/shared/cloud.ts no longer declares CLOUD_LIVE as a literal').not.toBeNull()
+  })
+
+  it('is live on both sides or on neither', () => {
+    expect(CLOUD_LIVE).toBe(desktopFlag![1] === 'true')
+  })
+
+  it('marks Cloud allowances coming soon exactly while Cloud is not live', () => {
+    const cloudBullets = PLAN_IDS.flatMap((id) =>
+      PLANS[id].bullets.filter((b) => /cloud transcription|ai credits/i.test(b))
+    )
+    expect(cloudBullets.length).toBeGreaterThan(0)
+    for (const b of cloudBullets) expect(b.endsWith('(coming soon)'), b).toBe(!CLOUD_LIVE)
   })
 })
 

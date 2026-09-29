@@ -7,6 +7,16 @@
  * disagreement through a support ticket.
  */
 import type { Plan as DbPlan } from '@prisma/client'
+import { CLOUD_LIVE } from './cloud'
+
+/**
+ * A bullet naming an AutoSermon Cloud allowance.
+ *
+ * Marked "coming soon" for exactly as long as Cloud is not live, so flipping
+ * CLOUD_LIVE updates the pricing page and the workspace together rather than
+ * leaving a stale marker behind in either.
+ */
+const cloud = (text: string): string => (CLOUD_LIVE ? text : `${text} (coming soon)`)
 
 /** Mirrors shared/entitlements.ts; the drift test keeps the two equal. */
 export const CONTACT_EMAIL = 'hello@autosermon.app'
@@ -70,8 +80,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
       'Hotkeys, MIDI and a phone remote',
       'AI search, notes, slides, schedule photos and assistant with your own AI key',
       '1 signed-in device',
-      'Cloud transcription, 2 hours (coming soon)',
-      '200 AI credits / week (coming soon)'
+      cloud('Cloud transcription, 2 hours'),
+      cloud('200 AI credits / week')
     ]
   },
   standard: {
@@ -87,8 +97,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '2 signed-in devices',
       'Web output: the audience screen in any browser on your network',
       'ProPresenter output: live text files for ProPresenter to show',
-      'Cloud transcription, 30 hours / month (coming soon)',
-      '15,000 AI credits / month for AI features without your own key (coming soon)'
+      cloud('Cloud transcription, 30 hours / month'),
+      cloud('15,000 AI credits / month for AI features without your own key')
     ]
   },
   pro: {
@@ -105,8 +115,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '4K slide image export: 3840×2160 PNGs instead of 1920×1080',
       'Service summary export: outline, quotes, scripture and transcript in one Markdown file',
       'Sermon recap slides (coming soon)',
-      'Cloud transcription, 60 hours / month (coming soon)',
-      '40,000 AI credits / month (coming soon)'
+      cloud('Cloud transcription, 60 hours / month'),
+      cloud('40,000 AI credits / month')
     ]
   },
   /**

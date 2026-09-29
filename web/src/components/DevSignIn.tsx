@@ -34,7 +34,7 @@ export function DevSignIn({ mode }: { mode: 'sign-in' | 'sign-up' }): React.JSX.
         router.push(after)
         router.refresh()
       } else {
-        setError(body.error ?? 'Could not sign in.')
+        setError(body.error ?? 'Sign-in failed. Try again.')
       }
     })
   }
@@ -55,20 +55,20 @@ export function DevSignIn({ mode }: { mode: 'sign-in' | 'sign-up' }): React.JSX.
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="media@church.org"
+            placeholder="you@church.org"
             className={a.input}
             autoComplete="email"
           />
         </label>
 
         <button type="submit" className={a.cta} disabled={pending || !email}>
-          {pending ? 'Working…' : mode === 'sign-up' ? 'Create workspace' : 'Sign in'}
+          {pending ? 'Working…' : mode === 'sign-up' ? 'Create account' : 'Sign in'}
         </button>
       </form>
 
       <p className={a.swap}>
         {mode === 'sign-up' ? 'Already have an account? ' : 'New to AutoSermon? '}
-        <Link href={mode === 'sign-up' ? '/sign-in' : '/sign-up'}>
+        <Link href={`${mode === 'sign-up' ? '/sign-in' : '/sign-up'}?next=${encodeURIComponent(after)}`}>
           {mode === 'sign-up' ? 'Sign in' : 'Create an account'}
         </Link>
       </p>
