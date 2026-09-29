@@ -197,8 +197,16 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
   }
 }
 
+/** A copy from the Microsoft Store, which Windows keeps up to date; it must not replace itself. */
+const FROM_STORE = process.windowsStore === true
+const STORE_UPDATES = 'The Microsoft Store keeps this copy of AutoSermon up to date.'
+
 /** Returns the updater, or null after explaining to the user why it is absent. */
 async function requireUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
+  if (FROM_STORE) {
+    setStatus({ state: 'idle', message: STORE_UPDATES })
+    return null
+  }
   if (!app.isPackaged) {
     setStatus({ state: 'idle', message: 'Updates are disabled in development builds.' })
     ctx.toast('info', 'Updates are disabled in development builds.')
@@ -251,6 +259,7 @@ const mod: ServiceModule = {
       version: appVersion(),
       platform: process.platform,
       arch: process.arch,
+      store: FROM_STORE,
       paths: {
         ...shellPaths(),
         root: ctx.paths.root,
@@ -444,7 +453,7 @@ const mod: ServiceModule = {
   async ready() {
     // A quiet check a few seconds after launch keeps operators current without
     // ever interrupting a service that is already under way.
-    if (!app.isPackaged || !ctxRef) return
+    if (!app.isPackaged || FROM_STORE || !ctxRef) return
     const ctx = ctxRef
     const timer = setTimeout(() => {
       void (async () => {

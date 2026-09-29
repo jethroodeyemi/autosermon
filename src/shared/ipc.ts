@@ -281,7 +281,14 @@ export interface ProPresenterSyncResult {
  */
 export interface ApiSchema {
   /* ----- app ----- */
-  'app:info': () => Promise<{ version: string; platform: string; arch: string; paths: Record<string, string> }>
+  'app:info': () => Promise<{
+    version: string
+    platform: string
+    arch: string
+    /** Installed from the Microsoft Store, which updates it. */
+    store: boolean
+    paths: Record<string, string>
+  }>
   'app:quit': () => Promise<void>
   'app:relaunch': () => Promise<void>
   'app:openExternal': (url: string) => Promise<void>

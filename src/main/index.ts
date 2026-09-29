@@ -92,7 +92,8 @@ function withTimeout(work: Promise<void>, ms: number, label: string): Promise<vo
 /* ------------------------------------------------------------------ boot */
 
 async function start(): Promise<void> {
-  app.setAppUserModelId(APP_USER_MODEL_ID)
+  // A Microsoft Store install is named by its package; setting another would split its taskbar button.
+  if (!process.windowsStore) app.setAppUserModelId(APP_USER_MODEL_ID)
 
   const paths = resolvePaths()
   await initLog(paths.logs)

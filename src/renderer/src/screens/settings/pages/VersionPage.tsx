@@ -5,6 +5,7 @@
  * driven by the real `update:status` pushes rather than a timer.
  */
 import React, { useEffect, useState } from 'react'
+import type { ApiSchema } from '@shared/ipc'
 import type { UpdateStatus } from '@shared/types'
 import { useStore } from '@/store'
 import { Card, useToast } from '@/components/ui'
@@ -22,12 +23,7 @@ import {
   type StatusTone
 } from '../SettingsScreen'
 
-interface AppInfo {
-  version: string
-  platform: string
-  arch: string
-  paths: Record<string, string>
-}
+type AppInfo = Awaited<ReturnType<ApiSchema['app:info']>>
 
 const TONE: Record<UpdateStatus['state'], StatusTone> = {
   idle: 'idle',
@@ -116,7 +112,13 @@ export const VersionPage: React.FC = () => {
           <InfoRow label="Current version" value={info?.version ?? __APP_VERSION__} />
           <InfoRow
             label="Platform"
-            value={info ? `${info.platform} · ${info.arch}` : infoError ? 'Unavailable' : 'Reading…'}
+            value={
+              info
+                ? `${info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
+                : infoError
+                  ? 'Unavailable'
+                  : 'Reading…'
+            }
           />
           <SelectRow
             label="Public update channel"

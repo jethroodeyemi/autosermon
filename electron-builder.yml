@@ -79,6 +79,21 @@ win:
 portable:
   artifactName: ${productName}-${version}-${arch}-portable.${ext}
 
+# ---------------------------------------------------- Microsoft Store
+# The Store package (MSIX), built on its own (`--win appx`): Microsoft signs it
+# when the Store accepts it, and Windows keeps it up to date, so the app's own
+# updater stays off in it (services/app.ts). Its tiles are build/appx, drawn by
+# `npm run icons`. The identity is Partner Center's: identityName, publisher and
+# publisherDisplayName are set there when the name is reserved.
+appx:
+  applicationId: AutoSermon
+  displayName: AutoSermon
+  backgroundColor: transparent
+  languages: [en-US]
+  minVersion: 10.0.17763.0
+  maxVersionTested: 10.0.26100.0
+  artifactName: ${productName}-${version}-${arch}.${ext}
+
 nsis:
   oneClick: false
   perMachine: false

@@ -157,6 +157,20 @@ jobs:
           E2E_EXECUTABLE: ${{ github.workspace }}\release\${{ env.VERSION }}\win-unpacked\AutoSermon.exe
         run: npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
 
+      # The Microsoft Store package, for Partner Center: Microsoft signs it when the
+      # Store accepts it. Its identity is set in electron-builder.yml (appx).
+      - name: Build the Microsoft Store package
+        if: matrix.os == 'windows'
+        run: npx electron-builder --win appx --x64 --publish never
+
+      # Kept from a release only: a trial's installers already come near the repository's 500 MB of artifacts.
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows' && env.PUBLISH == 'true'
+        with:
+          name: autosermon-microsoft-store
+          retention-days: 30
+          path: release/*/*.appx
+
       # What Windows will say about the downloaded installer: a valid signature, whose, and timestamped.
       - name: The Windows installer is signed and timestamped
         if: matrix.os == 'windows' && env.WINDOWS_SIGNED == 'true'
