@@ -115,16 +115,39 @@ jobs:
             echo "DEVELOPER_ID=true"
           } >> "$GITHUB_ENV"
 
+      # With an Azure Artifact Signing account in the repository's secrets, the
+      # Windows programs and installer are signed with it: the publisher's name in
+      # place of "Unknown publisher", and a timestamp so a signature from its
+      # three-day certificates stays valid after them. Without it, unsigned.
+      - name: Sign with Azure Artifact Signing, when the repository has it
+        if: matrix.os == 'windows'
+        env:
+          TENANT: ${{ secrets.AZURE_TENANT_ID }}
+          CLIENT: ${{ secrets.AZURE_CLIENT_ID }}
+          SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          ACCOUNT: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
+        run: |
+          if [ -z "$TENANT" ]; then echo "no Artifact Signing account in the repository: Windows builds are unsigned"; exit 0; fi
+          {
+            echo "AZURE_TENANT_ID=$TENANT"
+            echo "AZURE_CLIENT_ID=$CLIENT"
+            echo "AZURE_CLIENT_SECRET=$SECRET"
+            echo "WIN_SIGN=-c.win.azureSignOptions.endpoint=$ENDPOINT -c.win.azureSignOptions.codeSigningAccountName=$ACCOUNT -c.win.azureSignOptions.certificateProfileName=$PROFILE -c.win.azureSignOptions.TimestampRfc3161=http://timestamp.acs.microsoft.com -c.win.azureSignOptions.TimestampDigest=SHA256"
+            echo "WINDOWS_SIGNED=true"
+          } >> "$GITHUB_ENV"
+
       - name: Build the installers
         if: env.PUBLISH != 'true'
-        run: npx electron-builder ${{ matrix.targets }} --publish never
+        run: npx electron-builder ${{ matrix.targets }} $WIN_SIGN --publish never
 
       - name: Build the installers and publish them to the release bucket
         if: env.PUBLISH == 'true'
         env:
           DO_KEY_ID: ${{ secrets.DO_KEY_ID }}
           DO_SECRET_KEY: ${{ secrets.DO_SECRET_KEY }}
-        run: npx electron-builder ${{ matrix.targets }} --publish always
+        run: npx electron-builder ${{ matrix.targets }} $WIN_SIGN --publish always
 
       # ---------------------------------------------- the packaged app, working
 
@@ -133,6 +156,17 @@ jobs:
         env:
           E2E_EXECUTABLE: ${{ github.workspace }}\release\${{ env.VERSION }}\win-unpacked\AutoSermon.exe
         run: npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
+
+      # What Windows will say about the downloaded installer: a valid signature, whose, and timestamped.
+      - name: The Windows installer is signed and timestamped
+        if: matrix.os == 'windows' && env.WINDOWS_SIGNED == 'true'
+        shell: pwsh
+        run: |
+          foreach ($file in Get-ChildItem "release/$env:VERSION/*.exe") {
+            $sig = Get-AuthenticodeSignature $file.FullName
+            "{0}: {1}, {2}, timestamped {3}" -f $file.Name, $sig.Status, $sig.SignerCertificate.Subject, ($null -ne $sig.TimeStamperCertificate)
+            if ($sig.Status -ne 'Valid' -or $null -eq $sig.TimeStamperCertificate) { exit 1 }
+          }
 
       - name: Linux opens under Ubuntu 24.04's sandbox rules, installs the engine and listens
         if: matrix.os == 'linux'
