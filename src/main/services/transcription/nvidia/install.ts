@@ -51,6 +51,12 @@ interface Native {
   package: Tarball
   /** The onnxruntime library the addon loads, to tell an install from a half-install. */
   runtime: string
+  /**
+   * The oldest Darwin kernel the addon loads on, read from its Mach-O header:
+   * sherpa-onnx.node is built for macOS 14 on Apple silicon (Darwin 23) and
+   * macOS 15 on Intel (Darwin 24), though Electron itself runs from macOS 11.
+   */
+  minDarwin?: number
 }
 const NATIVE: Record<string, Native> = {
   'win32-x64': {
@@ -79,20 +85,34 @@ const NATIVE: Record<string, Native> = {
       'sherpa-onnx-darwin-arm64',
       'sha512-FPNgJMgnWVl/KhRTIhG3KL3A4Om63Rn4YKXc9/uHY7SzLcvqLJLc/h7UBWJwduXvv7K18t5NpxHR6XgXn4sjWw=='
     ),
-    runtime: 'libonnxruntime.dylib'
+    runtime: 'libonnxruntime.dylib',
+    minDarwin: 23
   },
   'darwin-x64': {
     package: tarball(
       'sherpa-onnx-darwin-x64',
       'sha512-7BLRpjM6w4f9W46/nmkmq8lEKUayhebvcpslCVQ+6QN2uReYlZEMDZlSpXMjme+hUFrPfRz8P3UNq8ep/4d19g=='
     ),
-    runtime: 'libonnxruntime.dylib'
+    runtime: 'libonnxruntime.dylib',
+    minDarwin: 24
   }
 }
 
-/** This computer's compiled half, or null where sherpa-onnx publishes none. */
-export const nativeFor = (platform: string = process.platform, arch: string = process.arch): Native | null =>
-  NATIVE[`${platform}-${arch}`] ?? null
+/**
+ * This computer's compiled half, or null where sherpa-onnx publishes none or
+ * the system is older than the addon was built for. On an older Mac it would
+ * download and then fail to load, so the whisper models are offered instead.
+ */
+export const nativeFor = (
+  platform: string = process.platform,
+  arch: string = process.arch,
+  /** The kernel release to check against, which is only known for this computer. */
+  release: string | null = platform === process.platform ? os.release() : null
+): Native | null => {
+  const native = NATIVE[`${platform}-${arch}`] ?? null
+  if (native?.minDarwin && release !== null && Number.parseInt(release, 10) < native.minDarwin) return null
+  return native
+}
 
 /** Both tarballs for this computer, and the files it cannot run without. */
 const engineFor = (native: Native): { tarballs: Tarball[]; files: string[] } => ({

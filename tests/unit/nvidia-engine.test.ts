@@ -106,6 +106,17 @@ describe('the engine for each computer', () => {
     expect(nativeFor('win32', 'ia32')).toBeNull()
     expect(nativeFor('freebsd', 'x64')).toBeNull()
   })
+
+  it('offers nothing on a Mac older than the addon was built for', () => {
+    // Darwin 22 is macOS 13, 23 is 14, 24 is 15. The addon's Mach-O header asks
+    // for 14 on Apple silicon and 15 on Intel.
+    expect(nativeFor('darwin', 'arm64', '22.6.0')).toBeNull()
+    expect(nativeFor('darwin', 'arm64', '23.0.0')).not.toBeNull()
+    expect(nativeFor('darwin', 'x64', '23.6.0')).toBeNull()
+    expect(nativeFor('darwin', 'x64', '24.1.0')).not.toBeNull()
+    // Windows and Linux carry no such floor.
+    expect(nativeFor('win32', 'x64', '10.0.17763')).not.toBeNull()
+  })
 })
 
 describe('unpacking the engine', () => {

@@ -23,7 +23,8 @@ import {
   installNvidiaModel,
   isNvidia as isNvidiaModel,
   modelBytes as nvidiaBytes,
-  modelInstalled as nvidiaInstalled
+  modelInstalled as nvidiaInstalled,
+  nativeFor
 } from './nvidia/install'
 import { log } from '../../log'
 import { CLOUD_LIVE } from '../../../shared/cloud'
@@ -1260,7 +1261,8 @@ const installedWhisper = async (ctx: ServiceContext): Promise<string[]> => {
 export const localModelToRun = async (ctx: ServiceContext, accelerated = false): Promise<string> => {
   const t = ctx.settings().transcription
   const chosen = resolveModelId(t.localModel)
-  if (!isNvidiaModel(chosen) || isEnglish(t.language)) return chosen
+  // An older Mac has no engine for the pair, so it gets the same stand-in.
+  if (!isNvidiaModel(chosen) || (isEnglish(t.language) && nativeFor() !== null)) return chosen
   return whisperStandIn(
     await installedWhisper(ctx),
     t.modelSpeed,
@@ -1314,9 +1316,10 @@ export const listLocalModels = async (
     )
   )
   /* And NVIDIA's pair: a different engine, on the processor, and the default. */
-  const nvidia = await Promise.all(
-    NVIDIA_MODELS.map(async (def) => describe(def, nvidiaBytes(def), await nvidiaInstalled(ctx, def)))
-  )
+  // Not offered where its engine cannot load.
+  const nvidia = nativeFor()
+    ? await Promise.all(NVIDIA_MODELS.map(async (def) => describe(def, nvidiaBytes(def), await nvidiaInstalled(ctx, def))))
+    : []
   // The default first, then the whisper models for the computers it does not fit.
   return [...nvidia, ...whisper]
 }
