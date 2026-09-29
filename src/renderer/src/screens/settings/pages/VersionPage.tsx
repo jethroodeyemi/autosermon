@@ -198,9 +198,15 @@ export const VersionPage: React.FC = () => {
               status={STATE_LABEL[state]}
               tone={TONE[state]}
               busy={status.state === 'checking' || status.state === 'downloading'}
-              button={status.state === 'ready' ? 'Install and restart' : undefined}
+              button={
+                status.download && status.state === 'available'
+                  ? 'Download'
+                  : status.state === 'ready'
+                    ? 'Install and restart'
+                    : undefined
+              }
               onClick={() => void install()}
-              title="Install the downloaded update"
+              title={status.download ? 'Download the new version from autosermon.app' : 'Install the downloaded update'}
             />
           ) : (
             <NoteRow>Updates are checked when you ask, and on the channel selected above.</NoteRow>

@@ -1544,6 +1544,12 @@ export interface UpdateStatus {
   notes?: string
   /** When the release was published, ISO 8601. */
   releaseDate?: string
+  /**
+   * Set when this install cannot put the new version in place itself (a Mac
+   * build without an Apple Developer ID signature): where the operator
+   * downloads it instead.
+   */
+  download?: string
 }
 
 /* ------------------------------------------------------- file formats */

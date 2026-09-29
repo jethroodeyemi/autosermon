@@ -5,7 +5,9 @@
  * carried in the update feed (build/release-notes.md when the release is
  * built), shown as text. Installing downloads the build if it is not already
  * down, then closes AutoSermon and reopens it on the new version — so a
- * service running on this machine is said out loud before the button is.
+ * service running on this machine is said out loud before the button is. A
+ * Mac that cannot install its own updates (no Developer ID signature) is
+ * given the download instead.
  */
 import React from 'react'
 import { useStore } from '@/store'
@@ -73,18 +75,20 @@ export const WhatsNewModal: React.FC = () => {
           <div className="spacer" />
           <Button onClick={close}>Later</Button>
           <Button variant="primary" disabled={downloading} onClick={install}>
-            {update.state === 'ready'
-              ? 'Restart and update'
-              : downloading
-                ? `Downloading ${percent}%`
-                : update.state === 'error'
-                  ? 'Try again'
-                  : 'Update and restart'}
+            {update.download
+              ? 'Download'
+              : update.state === 'ready'
+                ? 'Restart and update'
+                : downloading
+                  ? `Downloading ${percent}%`
+                  : update.state === 'error'
+                    ? 'Try again'
+                    : 'Update and restart'}
           </Button>
         </>
       }
     >
-      {(listening || live) && (
+      {(listening || live) && !update.download && (
         <p className={s.warning} role="note">
           {live ? 'The output is on air' : 'AutoSermon is listening'}. Updating closes the app and reopens it, which
           takes the screens and the transcript down for a moment — after the service is the better time.
@@ -117,7 +121,11 @@ export const WhatsNewModal: React.FC = () => {
         </span>
       )}
       {update.state === 'error' && update.message && <p className={s.error}>{update.message}</p>}
-      <p className={s.restart}>AutoSermon closes and reopens on the new version. Your library and settings stay as they are.</p>
+      <p className={s.restart}>
+        {update.download
+          ? 'The new version downloads in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications to replace this one. Your library and settings stay as they are.'
+          : 'AutoSermon closes and reopens on the new version. Your library and settings stay as they are.'}
+      </p>
     </Modal>
   )
 }

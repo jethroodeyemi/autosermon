@@ -6,6 +6,7 @@
  * is no `app-update.yml`, so a check would only ever produce a confusing error.
  */
 import { app, BrowserWindow, clipboard, shell } from 'electron'
+import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
@@ -37,7 +38,32 @@ let updater: UpdaterLike | null = null
 let updaterFailed = false
 let status: UpdateStatus = { state: 'idle' }
 /** The release on offer, carried through every state after it is found so the dialog never loses it. */
-let release: Pick<UpdateStatus, 'version' | 'notes' | 'releaseDate'> = {}
+let release: Pick<UpdateStatus, 'version' | 'notes' | 'releaseDate' | 'download'> = {}
+/** Set when this install cannot replace itself: where its new version is downloaded instead. */
+let manualDownload: string | null = null
+
+/** A Mac's new version when it cannot install one itself: the disk image for its chip. */
+const MAC_DOWNLOAD = `https://autosermon.app/api/v1/releases/latest?platform=macos&arch=${process.arch}`
+
+/**
+ * Whether this install can put a new version in place of itself.
+ *
+ * Windows and Linux can. A Mac installs through Squirrel, which refuses any
+ * update not signed with an Apple Developer ID, so an unsigned build would
+ * download the whole update and then fail at the button. codesign, on every
+ * Mac, names the signing authority of the running bundle.
+ */
+function selfInstalls(): Promise<boolean> {
+  if (process.platform !== 'darwin') return Promise.resolve(true)
+  const bundle = join(app.getPath('exe'), '..', '..', '..')
+  return new Promise((done) => {
+    execFile('/usr/bin/codesign', ['-dv', '--verbose=2', bundle], { timeout: 10_000 }, (err, _out, details) => {
+      const signed = !err && /Authority=Developer ID Application/.test(String(details))
+      log.info(`update: ${bundle} is ${signed ? 'signed with a Developer ID' : 'not signed with a Developer ID; updates are downloaded'}`)
+      done(signed)
+    })
+  })
+}
 /** Where the downloaded installer is, so the app can reopen itself once it has run. */
 let downloadedFile: string | null = null
 
@@ -125,7 +151,9 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     // Deliberate downloads only: a 200 MB fetch that starts by itself mid-service
     // is exactly what a church on a metered link does not want.
     instance.autoDownload = false
-    instance.autoInstallOnAppQuit = true
+    const installs = await selfInstalls()
+    instance.autoInstallOnAppQuit = installs
+    manualDownload = installs ? null : MAC_DOWNLOAD
     instance.logger = {
       info: (message: unknown) => log.info('update:', message),
       warn: (message: unknown) => log.warn('update:', message),
@@ -139,6 +167,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     instance.on('checking-for-update', () => setStatus({ state: 'checking' }))
     instance.on('update-available', (info: unknown) => {
       release = releaseOf(info)
+      if (manualDownload) release.download = manualDownload
       setStatus({ state: 'available', ...release })
     })
     instance.on('update-not-available', () => {
@@ -321,9 +350,18 @@ const mod: ServiceModule = {
       }
     })
 
+    /** An install that cannot replace itself gets the new version from the site, in the browser. */
+    const openDownload = async (): Promise<boolean> => {
+      if (!release.download) return false
+      log.info(`update: opening ${release.download} for the operator to install`)
+      await shell.openExternal(release.download)
+      return true
+    }
+
     ctx.handle('app:downloadUpdate', async () => {
       const instance = await requireUpdater(ctx)
       if (!instance) return
+      if (await openDownload()) return
       if (status.state === 'ready' || status.state === 'downloading') return
       try {
         setStatus({ state: 'downloading', ...release, percent: 0 })
@@ -338,6 +376,7 @@ const mod: ServiceModule = {
     ctx.handle('app:installUpdate', async () => {
       const instance = await requireUpdater(ctx)
       if (!instance) return
+      if (await openDownload()) return
       if (status.state !== 'ready') {
         try {
           setStatus({ state: 'downloading', ...release, percent: status.percent ?? 0 })
@@ -358,7 +397,7 @@ const mod: ServiceModule = {
        * first.
        */
       setImmediate(() => {
-        // The installer does not reliably open the new version itself; see reopen.ts.
+        // The Windows installer does not reliably open the new version itself; see reopen.ts.
         if (downloadedFile) reopenAfterInstall(downloadedFile)
         instance.quitAndInstall(true, true)
       })

@@ -234,6 +234,28 @@ test.describe("update button and What's new", () => {
     })
   })
 
+  test('a Mac that cannot install its own update is given the download instead', async () => {
+    const download = 'https://autosermon.app/api/v1/releases/latest?platform=macos&arch=arm64'
+    await setUpdate({ state: 'available', version: '2.1.0', notes, download })
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void; getState: () => { program: object } } }).__STORE__
+      store.setState({ program: { ...store.getState().program, live: true } })
+    })
+    await expect(button()).toHaveText('Update available')
+    await button().click()
+    const d = dialog()
+    await expect(d.getByRole('button', { name: 'Download' })).toBeEnabled()
+    await expect(d.getByRole('button', { name: 'Update and restart' })).toHaveCount(0)
+    await expect(d).toContainText('drag AutoSermon into Applications')
+    // Nothing closes on its own, so there is nothing to warn about mid-service.
+    await expect(d.getByRole('note')).toHaveCount(0)
+    await h.page.keyboard.press('Escape')
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void; getState: () => { program: object } } }).__STORE__
+      store.setState({ program: { ...store.getState().program, live: false } })
+    })
+  })
+
   test('a release with no notes points to the website instead of showing nothing', async () => {
     await setUpdate({ state: 'available', version: '2.2.0' })
     await button().click()
