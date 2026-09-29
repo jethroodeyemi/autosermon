@@ -112,11 +112,11 @@ jobs:
         if: matrix.os == 'mac'
         run: |
           codesign -dv --verbose=2 "release/$VERSION/mac-arm64/AutoSermon.app" 2>&1 | grep -E "Signature|Authority|Identifier"
-          E2E_EXECUTABLE="$PWD/release/$VERSION/mac-arm64/AutoSermon.app/Contents/MacOS/AutoSermon" \
+          E2E_EXECUTABLE="$PWD/release/$VERSION/mac-arm64/AutoSermon.app/Contents/MacOS/AutoSermon" E2E_ARCH=arm64 \
             NVIDIA_MODELS_KEEP="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
           # The Intel build, under Rosetta, with the weights the first run downloaded.
           softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
-          E2E_EXECUTABLE="$PWD/release/$VERSION/mac/AutoSermon.app/Contents/MacOS/AutoSermon" \
+          E2E_EXECUTABLE="$PWD/release/$VERSION/mac/AutoSermon.app/Contents/MacOS/AutoSermon" E2E_ARCH=x64 \
             NVIDIA_MODELS_FROM="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
 
       # ------------------------------------------------------------ publishing

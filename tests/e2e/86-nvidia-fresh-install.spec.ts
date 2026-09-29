@@ -87,7 +87,14 @@ const heardShare = (said: string, written: string): number => {
   return row[b.length] / a.length
 }
 
+/** The app's own platform and chip: an Intel build under Rosetta says x64 where this test runner says arm64. */
+let where = ''
+
 test('an empty profile offers the pair, not yet installed', async () => {
+  const info = await invoke<{ platform: string; arch: string }>(h.page, 'app:info')
+  where = `${info.platform}/${info.arch}`
+  // E2E_ARCH names the build a run is meant to be proving, as CI does for a Mac's two chips.
+  if (process.env.E2E_ARCH) expect(info.arch, 'this is not the build being tested').toBe(process.env.E2E_ARCH)
   const offered = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
   expect(offered.find((m) => m.id === NVIDIA_DEFAULT)?.installed).toBe(false)
 })
@@ -104,7 +111,7 @@ test('installs the engine for this computer and the pair, as the Transcription p
   const started = Date.now()
   const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:installLocalModel', NVIDIA_DEFAULT)
   expect(res.error ?? '', 'installing the pair failed').toBe('')
-  console.log(`installed on ${process.platform}/${process.arch} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+  console.log(`installed on ${where} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
 
   const after = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
   expect(after.find((m) => m.id === NVIDIA_DEFAULT)?.installed, 'the pair downloaded but is not reported installed').toBe(true)
@@ -165,6 +172,6 @@ test('writes down what it hears, through the engine it just installed', async ()
   await invoke(h.page, 'transcribe:stop').catch(() => undefined)
 
   const share = heardShare(SAID, written)
-  console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${process.platform}/${process.arch}: "${written}"`)
+  console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${where}: "${written}"`)
   expect(share, `wrote down "${written}"`).toBeGreaterThanOrEqual(0.85)
 })

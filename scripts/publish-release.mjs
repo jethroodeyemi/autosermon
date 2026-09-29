@@ -63,7 +63,9 @@ try {
   if (!feeds.length) throw new Error(`no latest*.yml in ${dir}`)
   for (const name of feeds) {
     const { version, files, notes, date } = feed(readFileSync(join(dir, name), 'utf8'))
-    for (const file of files) {
+    // A Mac feed can list a file twice; each is recorded once.
+    const once = files.filter((file, i) => files.findIndex((f) => f.url === file.url) === i)
+    for (const file of once) {
       const { platform, arch } = kind(file.url)
       // The installer, not the zip a mac update is delivered as.
       if (!platform || (platform === 'MACOS' && !file.url.endsWith('.dmg'))) continue

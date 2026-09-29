@@ -18,6 +18,7 @@ const PICTURE = join(__dirname, 'fixtures', 'picture-of-words.png')
 const work = mkdtempSync(join(tmpdir(), 'autosermon-words-'))
 afterAll(() => rmSync(work, { recursive: true, force: true }))
 
+// Windows' own OCR, through PowerShell: a cold machine takes more than vitest's five seconds to start it.
 describe.skipIf(process.platform !== 'win32')('reading a picture', () => {
   it('reads its words, top to bottom, and takes its largest lines as its heading', async () => {
     const read = await readPictures([PICTURE], work)
@@ -26,7 +27,7 @@ describe.skipIf(process.platform !== 'win32')('reading a picture', () => {
     expect(words?.text).toContain('Leviticus 6:13')
     // Not "JESUS HOUSE", which comes first and is the logo.
     expect(words?.headline).toBe('Keep the Fire Burning!')
-  })
+  }, 60_000)
 })
 
 describe('the pictures a ProPresenter slide shows', () => {
@@ -89,5 +90,5 @@ describe('the pictures a ProPresenter slide shows', () => {
       expect(slides[0]?.notes).toContain('Bible Study')
       expect(slides[0]?.notes).toContain('Keep the Fire')
     }
-  })
+  }, 60_000)
 })
