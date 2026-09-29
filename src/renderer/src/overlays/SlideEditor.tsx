@@ -57,6 +57,7 @@ import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import s from './editor/editor.module.css'
 import { NOTES_MAX_HEIGHT, NOTES_MIN_HEIGHT, SlideNotes } from './editor/SlideNotes'
+import { keyLabel } from '@/lib/chord'
 
 /* ------------------------------------------------------------ constants */
 
@@ -889,14 +890,14 @@ const EditorShell: React.FC = () => {
     return [
       {
         label: 'Go live',
-        right: '⇧↵',
+        right: keyLabel('Shift+Enter'),
         disabled: !item,
         onSelect: () => {
           if (item && target) void goLive({ type: 'slide', itemId: item.id, slideIndex: i, slide: target }, `${item.id}:${i}`)
         }
       },
-      { label: 'Copy slide', right: '⌘C', onSelect: () => { clipboard.current = target ?? null } },
-      { label: 'Duplicate', right: '⌘D', onSelect: () => duplicateSlide(i) },
+      { label: 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => { clipboard.current = target ?? null } },
+      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateSlide(i) },
       { sep: true },
       {
         label: 'Group',
@@ -940,7 +941,7 @@ const EditorShell: React.FC = () => {
       { label: 'Rename', onSelect: () => setRenaming({ id, name: l.name }) },
       {
         label: 'Duplicate',
-        right: '⌘D',
+        right: keyLabel('Mod+D'),
         onSelect: () => {
           const copy = cloneLayer(l)
           const next = layers.slice()
@@ -975,7 +976,7 @@ const EditorShell: React.FC = () => {
     { sep: true },
     {
       label: 'Paste slide',
-      right: '⌘V',
+      right: keyLabel('Mod+V'),
       disabled: !clipboard.current,
       onSelect: () => {
         const src = clipboard.current
@@ -991,7 +992,7 @@ const EditorShell: React.FC = () => {
     },
     {
       label: 'Select all layers',
-      right: '⌘A',
+      right: keyLabel('Mod+A'),
       disabled: layers.length === 0,
       onSelect: () => {
         setSelection(layers.map((l) => l.id))
@@ -1004,7 +1005,7 @@ const EditorShell: React.FC = () => {
   ]
 
   const saveMenuItems: MenuItemSpec[] = [
-    { label: 'Save and close', right: '⌘S', onSelect: () => void saveNow(true) },
+    { label: 'Save and close', right: keyLabel('Mod+S'), onSelect: () => void saveNow(true) },
     { label: 'Save as theme…', onSelect: () => setThemePrompt(true) },
     { sep: true },
     { label: 'Discard changes', danger: true, disabled: !dirty, onSelect: () => setConfirmDiscard(true) }
@@ -1285,7 +1286,7 @@ const EditorShell: React.FC = () => {
           <button
             type="button"
             className={s.toolBtn}
-            title="Undo (⌘Z)"
+            title={`Undo (${keyLabel('Mod+Z')})`}
             aria-label="Undo"
             disabled={!history.canUndo}
             onClick={history.undo}
@@ -1295,7 +1296,7 @@ const EditorShell: React.FC = () => {
           <button
             type="button"
             className={s.toolBtn}
-            title="Redo (⇧⌘Z)"
+            title={`Redo (${keyLabel('Mod+Shift+Z')})`}
             aria-label="Redo"
             disabled={!history.canRedo}
             onClick={history.redo}
@@ -1416,7 +1417,7 @@ const EditorShell: React.FC = () => {
           <button
             type="button"
             className={s.saveBtn}
-            title="Save (⌘S)"
+            title={`Save (${keyLabel('Mod+S')})`}
             disabled={saving || noTarget}
             onClick={() => void saveNow(false)}
           >

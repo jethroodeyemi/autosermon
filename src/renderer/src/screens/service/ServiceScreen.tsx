@@ -41,6 +41,7 @@ import { TranscriptPanel } from './TranscriptPanel'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { cloneSlide, slideExcerpt, slideText, useAssetResolver } from './SlideCard'
 import s from './service.module.css'
+import { isMac, keyLabel } from '@/lib/chord'
 
 const PANELS: PanelSpec[] = [
   { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
@@ -614,7 +615,7 @@ export const ServiceScreen: React.FC = () => {
 
   const addContentItems = useCallback(
     (): MenuItemSpec[] => [
-      { label: 'Quick import', right: '⇧I', onSelect: () => setOverlay({ quickImportOpen: true }) },
+      { label: 'Quick import', right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
       {
         label: 'Blank presentation',
         onSelect: () =>
@@ -716,8 +717,8 @@ export const ServiceScreen: React.FC = () => {
           onSelect: () => setOverlay({ quickEdit: { itemId: item.id, slideIndex: index } })
         },
         { label: 'Edit slide', right: 'E', onSelect: () => openEditor(item.id, index) },
-        { label: 'Go live', right: '⇧↵', onSelect: () => void goLiveSlide(item.id, index) },
-        { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: '⌘C', onSelect: () => copySlides(many ? selection : [index]) },
+        { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(item.id, index) },
+        { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
         { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
         { sep: true },
         {
@@ -769,7 +770,7 @@ export const ServiceScreen: React.FC = () => {
         { sep: true },
         {
           label: many ? `Duplicate ${count} slides` : 'Duplicate',
-          right: '⌘D',
+          right: keyLabel('Mod+D'),
           onSelect: () => void duplicateSlides(targets)
         },
         {
@@ -778,7 +779,7 @@ export const ServiceScreen: React.FC = () => {
         },
         {
           label: many ? `Delete ${selection.length} slides` : 'Delete',
-          right: '⌫',
+          right: isMac ? keyLabel('Mod+Backspace') : 'Delete',
           danger: true,
           onSelect: () => askDelete(index)
         }
@@ -807,12 +808,12 @@ export const ServiceScreen: React.FC = () => {
   const gridMenu = useCallback(
     (): MenuItemSpec[] => [
       { label: 'New slide', onSelect: () => void newSlide() },
-      { label: 'Paste slide', right: '⌘V', onSelect: () => void pasteSlides() },
+      { label: 'Paste slide', right: keyLabel('Mod+V'), onSelect: () => void pasteSlides() },
       { label: 'Insert media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
       { sep: true },
       {
         label: 'Select all',
-        right: '⌘A',
+        right: keyLabel('Mod+A'),
         onSelect: () => setSelection(item ? item.slides.map((_, i) => i) : [])
       }
     ],
@@ -836,7 +837,12 @@ export const ServiceScreen: React.FC = () => {
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
 
-      if (e.key === 'Delete' && selection.length > 0) {
+      /*
+       * Delete, or ⌘⌫ on a Mac, as in Finder: a Mac's own ⌫ is Backspace,
+       * which is the previous-slide key, and pressed to delete a selected
+       * slide it put the slide before it on the screens instead.
+       */
+      if ((e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) && selection.length > 0) {
         e.preventDefault()
         e.stopPropagation()
         setDeleteSlides(selection)

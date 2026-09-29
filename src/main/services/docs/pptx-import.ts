@@ -311,7 +311,7 @@ export const importPresentation = async (
     if (legacy && !drawn) {
       return {
         item: null,
-        warnings: [`${name}: an old PowerPoint file needs PowerPoint to read it — save it as .pptx and import that.`],
+        warnings: [`${name}: an old PowerPoint file needs PowerPoint on Windows to read it — save it as .pptx and import that.`],
         drawnBy: null
       }
     }
@@ -365,7 +365,7 @@ export const importPresentation = async (
     if (hidden) warnings.push(`${name}: ${hidden} hidden slide${hidden === 1 ? ' was' : 's were'} left out.`)
     if (!pictures) {
       warnings.push(
-        `${name}: PowerPoint is not available, so the slides were built from the file — check fonts and pictures before the service.`
+        `${name}: ${process.platform === 'win32' ? 'PowerPoint is not available' : 'PowerPoint draws slides for AutoSermon only on Windows'}, so the slides were built from the file — check fonts and pictures before the service.`
       )
     }
     const now = Date.now()

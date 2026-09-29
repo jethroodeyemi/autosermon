@@ -9,6 +9,7 @@ import { LogoMark } from '@/components/LogoMark'
 import { useStore, type Screen } from '@/store'
 import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
+import { isMac, keyLabel } from '@/lib/chord'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'verses', label: 'Bible', tip: 'Scripture search, detected verses, AI notes' },
@@ -58,7 +59,8 @@ export const AppHeader: React.FC = () => {
         flex: 'none',
         display: 'flex',
         alignItems: 'center',
-        padding: '0 16px',
+        // A Mac's close, minimise and zoom buttons sit inside the header, at its left (windows.ts).
+        padding: isMac ? '0 16px 0 80px' : '0 16px',
         gap: 8,
         borderBottom: '1px solid var(--border)',
         background: 'var(--bg)'
@@ -157,7 +159,7 @@ export const AppHeader: React.FC = () => {
         <span className="truncate" style={{ flex: 1, textAlign: 'left' }}>
           Search songs, verses, slides…
         </span>
-        <Kbd>⌘K</Kbd>
+        <Kbd>{keyLabel('Mod+K')}</Kbd>
       </button>
 
       <button
@@ -212,7 +214,7 @@ export const AppHeader: React.FC = () => {
             account.signedIn
               ? { label: 'Sign out', onSelect: () => void signOut() }
               : { label: 'Sign in', onSelect: () => setSettingsPage('account') },
-            { label: 'Settings', right: '⌘,', onSelect: () => setSettingsPage('account') },
+            { label: 'Settings', right: keyLabel('Mod+,'), onSelect: () => setSettingsPage('account') },
             { label: 'Permissions', onSelect: () => setSettingsPage('permissions') },
             { sep: true },
             { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },

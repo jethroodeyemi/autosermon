@@ -37,6 +37,7 @@ import { useStore } from '@/store'
 import { Button, Spinner, cx } from '@/components/ui'
 import { LogoMark } from '@/components/LogoMark'
 import s from './onboarding.module.css'
+import { keyLabel } from '@/lib/chord'
 
 const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready'] as const
 const STEP = { welcome: 0, account: 1, plan: 2, bible: 3, display: 4, permissions: 5, theme: 6, ready: 7 } as const
@@ -1312,7 +1313,7 @@ export const OnboardingModal: React.FC = () => {
                   ))}
                 </div>
                 <div className={s.keys}>
-                  <kbd className={s.kbd}>Ctrl K</kbd>
+                  <kbd className={s.kbd}>{keyLabel('Mod+K')}</kbd>
                   <span className={s.hint}>search anything</span>
                   <kbd className={s.kbd}>Shift A</kbd>
                   <span className={s.hint}>ask the assistant</span>

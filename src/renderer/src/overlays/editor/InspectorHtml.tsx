@@ -7,6 +7,7 @@ import React, { useState } from 'react'
 import type { Layer } from '@shared/types'
 import { Badge, cx, Textarea } from '@/components/ui'
 import s from './editor.module.css'
+import { keyLabel } from '@/lib/chord'
 
 export interface InspectorHtmlProps {
   layer: Layer | null
@@ -117,7 +118,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
       )}
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title="Duplicate layer (⌘D)" onClick={onDuplicate}>
+        <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
         </button>
         <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layer (Del)" onClick={onDelete}>

@@ -14,6 +14,7 @@ import { MultiviewView } from '@/components/slide/MultiviewView'
 import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
+import { keyLabel } from '@/lib/chord'
 
 /** Measures a box so ProgramView can be told an exact pixel width. */
 function useMeasuredWidth(): [React.RefObject<HTMLDivElement>, number] {
@@ -56,7 +57,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     (name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer'): string | undefined => {
       const bound = hotkeys?.[name]
       if (!bound?.enabled || !bound.key) return undefined
-      return bound.key.replace(/Shift\+/i, '⇧').replace(/Mod\+/i, '⌘')
+      return keyLabel(bound.key)
     },
     [hotkeys]
   )
@@ -235,7 +236,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     const target = displays.find((d) => d.id === program.displayId) ?? displays.find((d) => !d.primary) ?? displays[0]
     const targetIndex = target ? displays.indexOf(target) + 1 : 0
     return [
-      { label: 'Clear output', right: '⇧X', onSelect: () => void clearLive() },
+      { label: 'Clear output', right: keyLabel('Shift+X'), onSelect: () => void clearLive() },
       { label: 'Clear slide only', disabled: !program.content, onSelect: () => void clearSlide() },
       { label: 'Clear media only', disabled: !program.media, onSelect: () => void clearMedia() },
       { label: 'Edit output theme', onSelect: () => setOverlay({ layoutOpen: true }) },

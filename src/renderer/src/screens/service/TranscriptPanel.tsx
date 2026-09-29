@@ -18,6 +18,7 @@ import { ms } from '@/lib/format'
 import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { HeardRail } from './HeardRail'
 import s from './service.module.css'
+import { keyLabel } from '@/lib/chord'
 
 /* -------------------------------------------------------- capture */
 
@@ -495,7 +496,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       ...(showAddToSlide ? [{ label: 'Add as slide', onSelect: () => void addAsSlide(line.text) } as MenuItemSpec] : []),
       {
         label: 'Copy text',
-        right: '⌘C',
+        right: keyLabel('Mod+C'),
         onSelect: () => {
           void window.autosermon['system:clipboardWrite'](line.text)
           push('info', 'Line copied.')

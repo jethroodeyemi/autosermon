@@ -13,6 +13,7 @@ import { useStore } from '@/store'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './assistant/assistant.module.css'
+import { keyLabel } from '@/lib/chord'
 
 const MIN_WIDTH = 320
 const MAX_WIDTH = 720
@@ -207,7 +208,7 @@ export const AssistantDrawer: React.FC = () => {
       <header className={s.header}>
         <Dot color="var(--accent)" />
         <span className={s.title}>Assistant</span>
-        <span className={s.hint}>⇧A</span>
+        <span className={s.hint}>{keyLabel('Shift+A')}</span>
         <Button
           size="sm"
           variant="subtle"

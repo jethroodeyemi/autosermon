@@ -12,7 +12,7 @@ import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, Kbd, useToast } from '@/components/ui'
 import { InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
-import { chordFromEvent } from '@/lib/chord'
+import { chordFromEvent, isMac } from '@/lib/chord'
 
 /** Stored in the hotkey map so it persists with everything else. */
 const VOICE_KEY = 'voiceSlideControl'
@@ -41,8 +41,6 @@ const LABELS: Record<string, { label: string; desc: string }> = {
   blackout: { label: 'Blackout', desc: 'Cut the audience display to black.' },
   openSettings: { label: 'Settings', desc: 'Open the settings screen.' }
 }
-
-const isMac = typeof navigator !== 'undefined' && navigator.userAgent.includes('Mac')
 
 const humanise = (id: string): string =>
   id.replace(/([A-Z])/g, ' $1').replace(/^./, (m) => m.toUpperCase())

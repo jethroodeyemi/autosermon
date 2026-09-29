@@ -12,6 +12,7 @@ import { useStore } from '@/store'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { Button, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
+import { keyLabel } from '@/lib/chord'
 
 const NOTE_LABEL: Record<AiNote['type'], string> = {
   point: 'Point',
@@ -64,7 +65,7 @@ export const AiNotesPanel: React.FC = () => {
       { label: 'Send to output', onSelect: () => send(note) },
       {
         label: 'Copy text',
-        right: '⌘C',
+        right: keyLabel('Mod+C'),
         onSelect: () => {
           void window.autosermon['system:clipboardWrite'](note.text)
           push('info', 'Note copied.')

@@ -12,6 +12,7 @@ import type { SearchResult } from '@shared/types'
 import { useStore } from '@/store'
 import { Button, Kbd, SearchIcon, Spinner, cx } from '@/components/ui'
 import s from './overlays.module.css'
+import { keyLabel } from '@/lib/chord'
 
 /** What `library:search` hands back, plus the fields we need to act on it. */
 interface Hit {
@@ -466,7 +467,7 @@ export const CommandPalette: React.FC = () => {
             <Kbd>↵</Kbd> open
           </span>
           <span>
-            <Kbd>⇧↵</Kbd> go live
+            <Kbd>{keyLabel('Shift+Enter')}</Kbd> go live
           </span>
         </div>
       </div>

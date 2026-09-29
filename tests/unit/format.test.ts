@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { bytes, hms, minutes, ms, pad, timeRange, timerDisplay } from '../../src/renderer/src/lib/format'
-import { chordFromEvent, sameChord } from '../../src/renderer/src/lib/chord'
+import { chordFromEvent, keyLabel, sameChord } from '../../src/renderer/src/lib/chord'
 import { coerceSchedule, coerceTheme } from '../../src/main/services/formats'
 
 describe('pad', () => {
@@ -109,6 +109,18 @@ describe('keyboard chords', () => {
     expect(sameChord('shift+alt+r', chordFromEvent(press('R', { altKey: true, shiftKey: true })))).toBe(true)
     expect(sameChord('Shift+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(true)
     expect(sameChord('Alt+R', chordFromEvent(press('r', { shiftKey: true })))).toBe(false)
+  })
+
+  it('is labelled with the keys this keyboard has', () => {
+    expect(keyLabel('Mod+K', false)).toBe('Ctrl+K')
+    expect(keyLabel('Mod+Shift+Z', false)).toBe('Ctrl+Shift+Z')
+    expect(keyLabel('Shift+Enter', false)).toBe('Shift+Enter')
+    expect(keyLabel('Mod+K', true)).toBe('⌘K')
+    // A Mac writes its modifiers in its own order: ⌥ ⇧ ⌘.
+    expect(keyLabel('Mod+Shift+Z', true)).toBe('⇧⌘Z')
+    expect(keyLabel('Mod+Alt+B', true)).toBe('⌥⌘B')
+    expect(keyLabel('Shift+Enter', true)).toBe('⇧↵')
+    expect(keyLabel('Backspace', true)).toBe('⌫')
   })
 })
 

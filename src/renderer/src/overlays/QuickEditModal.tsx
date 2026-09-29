@@ -14,6 +14,7 @@ import type { Slide, TextLayer } from '@shared/types'
 import { Button, Modal, useToast } from '@/components/ui'
 import { useStore } from '@/store'
 import s from './overlays.module.css'
+import { keyLabel } from '@/lib/chord'
 
 const textLayersOf = (slide: Slide): TextLayer[] =>
   slide.layers.filter((l): l is TextLayer => l.kind === 'text')
@@ -96,7 +97,7 @@ export const QuickEditModal: React.FC = () => {
           <Button onClick={close} title="Discard this edit">
             Cancel
           </Button>
-          <Button variant="primary" disabled={saving} onClick={() => void save()} title="Save (⌘Enter)">
+          <Button variant="primary" disabled={saving} onClick={() => void save()} title={`Save (${keyLabel('Mod+Enter')})`}>
             Save
           </Button>
         </>
@@ -133,7 +134,7 @@ export const QuickEditModal: React.FC = () => {
           ))
         )}
         <p className={s.qeHint}>
-          Ctrl+Enter saves. Everything else about the slide — background, size, position — is left alone.
+          {keyLabel('Mod+Enter')} saves. Everything else about the slide — background, size, position — is left alone.
         </p>
       </div>
     </Modal>

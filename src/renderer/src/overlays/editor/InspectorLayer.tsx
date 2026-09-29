@@ -8,6 +8,7 @@ import type { Layer, MediaAsset, MediaFit, Rect } from '@shared/types'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { LAYER_GLYPH } from './LayerList'
 import s from './editor.module.css'
+import { keyLabel } from '@/lib/chord'
 
 export interface InspectorLayerProps {
   layer: Layer | null
@@ -264,7 +265,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       )}
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title="Duplicate layer (⌘D)" onClick={onDuplicate}>
+        <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
         </button>
         <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layer (Del)" onClick={onDelete}>

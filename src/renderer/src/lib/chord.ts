@@ -25,3 +25,36 @@ export const chordFromEvent = (e: KeyboardEvent): string | null => {
 /** Case-insensitive chord comparison, for matching a binding from settings. */
 export const sameChord = (a: string | null, b: string | null): boolean =>
   a !== null && b !== null && a.toLowerCase() === b.toLowerCase()
+
+/** A Mac, where ⌘ does what Ctrl does everywhere else. */
+export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
+
+/** How each key is labelled: [on a Mac, everywhere else]. */
+const LABELS: Record<string, [string, string]> = {
+  Mod: ['⌘', 'Ctrl'],
+  Shift: ['⇧', 'Shift'],
+  Alt: ['⌥', 'Alt'],
+  Enter: ['↵', 'Enter'],
+  Backspace: ['⌫', 'Backspace'],
+  ArrowUp: ['↑', '↑'],
+  ArrowDown: ['↓', '↓'],
+  ArrowLeft: ['←', '←'],
+  ArrowRight: ['→', '→']
+}
+/** A Mac's own order for its modifiers. */
+const MAC_ORDER = ['Alt', 'Shift', 'Mod']
+
+/**
+ * A chord as this computer's keyboard labels it: "Mod+Shift+Z" reads ⇧⌘Z on a
+ * Mac and Ctrl+Shift+Z on Windows and Linux. Every shortcut hint goes through
+ * this, so no one is told to press a key their keyboard does not have.
+ */
+export const keyLabel = (chord: string, mac: boolean = isMac): string => {
+  const parts = chord.split('+').map((p) => p.trim())
+  if (!mac) return parts.map((p) => LABELS[p]?.[1] ?? p).join('+')
+  const rank = (p: string): number => (MAC_ORDER.includes(p) ? MAC_ORDER.indexOf(p) : MAC_ORDER.length)
+  return [...parts]
+    .sort((a, b) => rank(a) - rank(b))
+    .map((p) => LABELS[p]?.[0] ?? p)
+    .join('')
+}

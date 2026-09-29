@@ -20,6 +20,7 @@ import { useStore, type DetFilter } from '@/store'
 import { OfflineFallback } from './OfflineFallback'
 import { preview, useVerseActions } from './VerseCard'
 import s from './bible.module.css'
+import { keyLabel } from '@/lib/chord'
 
 const FILTERS: Array<{ value: DetFilter; label: string; title: string }> = [
   { value: 'All', label: 'All', title: 'Everything in this feed' },
@@ -205,7 +206,7 @@ export const DetectedPanel: React.FC = () => {
   const detectionMenu = (d: Detection): MenuItemSpec[] => [
     {
       label: 'Go live',
-      right: '⇧↵',
+      right: keyLabel('Shift+Enter'),
       onSelect: () => {
         markLive(d.id)
         void actions.goLiveVerses(d.verses, d.ref, 'detection')
@@ -240,7 +241,7 @@ export const DetectedPanel: React.FC = () => {
   ]
 
   const noteMenu = (n: AiNote): MenuItemSpec[] => [
-    { label: 'Go live', right: '⇧↵', onSelect: () => void actions.goLiveNote(n) },
+    { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void actions.goLiveNote(n) },
     { label: 'Add as slide', onSelect: () => void actions.addNoteSlide(n) },
     { label: 'Copy text', onSelect: () => void actions.copyText(n.text) },
     { label: 'Star', checked: n.starred, onSelect: () => starNote(n.id) },

@@ -235,7 +235,7 @@ test.describe('saving', () => {
     const midway = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === itemId)!
     expect(midway.slides[0].layers.length).toBe(layersBefore)
 
-    await h.page.locator('button[title="Save (⌘S)"]').click()
+    await h.page.locator('button[title^="Save ("]').click()
     await expect
       .poll(
         async () =>

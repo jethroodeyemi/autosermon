@@ -10,6 +10,7 @@ import React, { useCallback } from 'react'
 import type { Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { Badge, Button, Kbd, Modal, cx } from '@/components/ui'
+import { keyLabel } from '@/lib/chord'
 import s from './overlays.module.css'
 
 type GroupId = 'Global' | 'Slides' | 'Bible' | 'Timer' | 'Recorder'
@@ -22,6 +23,9 @@ interface BindingSpec {
   /** Literal chips for fixed keys. */
   fixed?: string[][]
 }
+
+/** "Shift+T" -> ["⇧", "T"] on a Mac and ["Shift", "T"] elsewhere; "Mod+K" -> ["⌘", "K"] or ["Ctrl", "K"]. */
+const chips = (combo: string): string[] => combo.split('+').map((part) => keyLabel(part))
 
 const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
@@ -36,7 +40,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       {
         label: 'Move through search results',
         desc: 'In the command palette: move the selection, open it, or send it live.',
-        fixed: [['↑'], ['↓'], ['↵'], ['⇧', '↵']]
+        fixed: [['↑'], ['↓'], chips('Enter'), chips('Shift+Enter')]
       }
     ]
   },
@@ -61,7 +65,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       {
         label: 'Go live on the selected verse',
         desc: 'Requires “Go live on Enter key” in Settings → Bible & AI → General.',
-        fixed: [['↵']]
+        fixed: [chips('Enter')]
       },
       {
         label: 'Compare translations',
@@ -92,20 +96,6 @@ const VOICE: Array<[string, string]> = [
   ['Verse jumps', '“go to verse 5” · “jump to verse 16”']
 ]
 
-const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
-
-/** "Shift+T" -> ["⇧", "T"], "Mod+K" -> ["⌘", "K"] (or Ctrl on Windows/Linux). */
-const chips = (combo: string): string[] =>
-  combo.split('+').map((part) => {
-    const p = part.trim()
-    if (p === 'Mod') return isMac ? '⌘' : 'Ctrl'
-    if (p === 'Shift') return '⇧'
-    if (p === 'Alt') return isMac ? '⌥' : 'Alt'
-    if (p === 'Backspace') return '⌫'
-    if (p === 'ArrowRight') return '→'
-    if (p === 'ArrowLeft') return '←'
-    return p
-  })
 
 export const ShortcutsModal: React.FC = () => {
   const open = useStore((st) => st.shortcutsOpen)

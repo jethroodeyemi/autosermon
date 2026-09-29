@@ -13,6 +13,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { useStore } from '@/store'
 import { Button } from '@/components/ui'
 import s from './tour.module.css'
+import { isMac, keyLabel } from '@/lib/chord'
 
 export interface TourStep {
   id: string
@@ -81,7 +82,7 @@ const STEPS: TourStep[] = [
     id: 'slides',
     target: 'slides',
     title: 'Slides',
-    body: 'Click a slide to send it straight to your outputs — there is no preview stage. Ctrl-click to select several, right-click for everything else.',
+    body: `Click a slide to send it straight to your outputs — there is no preview stage. ${isMac ? '⌘-click' : 'Ctrl-click'} to select several, right-click for everything else.`,
     place: 'left',
     before: () => {
       const st = useStore.getState()
@@ -102,7 +103,7 @@ const STEPS: TourStep[] = [
     id: 'search',
     target: 'search',
     title: 'Find anything',
-    body: 'Search every song, slide and verse in your library. Ctrl+K — or ⌘K on a Mac — opens it from anywhere.',
+    body: `Search every song, slide and verse in your library. ${keyLabel('Mod+K')} opens it from anywhere.`,
     place: 'bottom'
   },
   {

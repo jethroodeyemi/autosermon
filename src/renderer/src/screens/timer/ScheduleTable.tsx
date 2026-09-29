@@ -11,6 +11,7 @@ import { SEGMENT_KIND_NAMES, segmentKind, segmentSings } from '@shared/types'
 import { cx, useMenu } from '@/components/ui'
 import { minutes, pad, timeRange } from '@/lib/format'
 import css from './timer.module.css'
+import { isMac } from '@/lib/chord'
 
 export interface ScheduleTableProps {
   sessions: Session[]
@@ -90,7 +91,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
             role="row"
             tabIndex={0}
             draggable={editing !== s.id}
-            title="Right-click for options · drag to reorder · Alt+↑/↓ to move"
+            title={`Right-click for options · drag to reorder · ${isMac ? '⌥' : 'Alt+'}↑/↓ to move`}
             className={cx(
               css.row,
               current && css.rowCurrent,

@@ -10,6 +10,7 @@ import React from 'react'
 import type { Layer, ListStyle, TextAlign, TextStyle, TextTransform, TimerLayer, VerticalAlign } from '@shared/types'
 import { ColorField, cx, Select } from '@/components/ui'
 import s from './editor.module.css'
+import { keyLabel } from '@/lib/chord'
 
 /* ---------------------------------------------------------------- looks */
 
@@ -360,7 +361,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
         <div className={s.group}>
           <ToggleBtn
             on={bold}
-            title="Bold (⌘B)"
+            title={`Bold (${keyLabel('Mod+B')})`}
             onClick={() => onStyle({ fontWeight: bold ? 400 : 700 })}
             style={{ fontWeight: 700 }}
           >
@@ -368,7 +369,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           </ToggleBtn>
           <ToggleBtn
             on={st.italic}
-            title="Italic (⌘I)"
+            title={`Italic (${keyLabel('Mod+I')})`}
             onClick={() => onStyle({ italic: !st.italic })}
             style={{ fontStyle: 'italic' }}
           >
@@ -376,7 +377,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           </ToggleBtn>
           <ToggleBtn
             on={st.underline}
-            title="Underline (⌘U)"
+            title={`Underline (${keyLabel('Mod+U')})`}
             onClick={() => onStyle({ underline: !st.underline })}
             style={{ textDecoration: 'underline' }}
           >
@@ -578,7 +579,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       </div>
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title="Duplicate element (⌘D)" onClick={onDuplicate}>
+        <button type="button" className={s.actionBtn} title={`Duplicate element (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
         </button>
         <button

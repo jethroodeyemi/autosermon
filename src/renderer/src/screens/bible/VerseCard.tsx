@@ -12,6 +12,7 @@ import { Button, cx, useToast, type MenuItemSpec } from '@/components/ui'
 import { noteSlide } from '@/lib/heldNotes'
 import { useStore } from '@/store'
 import s from './bible.module.css'
+import { keyLabel } from '@/lib/chord'
 
 /* --------------------------------------------------------------- text */
 
@@ -270,7 +271,7 @@ export interface VerseMenuOptions {
 /** The right-click list the design specifies for every verse surface. */
 export function verseMenuItems(a: VerseActions, o: VerseMenuOptions): MenuItemSpec[] {
   const items: MenuItemSpec[] = [
-    { label: 'Go live', right: '⇧↵', onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
+    { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void a.goLiveVerses(o.verses, o.ref, o.source) }
   ]
   if (o.includeOpenInBible) items.push({ label: 'Open in Bible tab', onSelect: () => void a.openInBibleTab(o.ref) })
   items.push(
