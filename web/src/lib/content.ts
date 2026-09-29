@@ -164,9 +164,7 @@ export const DOWNLOADS: Download[] = [
     meta: `v${APP_VERSION} · .dmg`,
     req: 'macOS 13 Ventura or later, on Apple silicon or Intel.',
     cta: 'Download for Mac',
-    primary: true,
-    firstOpen:
-      'The first time, macOS says it cannot check the developer. Open System Settings → Privacy & Security and choose Open Anyway.'
+    primary: true
   },
   {
     os: 'Windows',
