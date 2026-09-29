@@ -196,6 +196,8 @@ export interface Services {
   transcription?: {
     status: () => import('../shared/types').TranscriptionStatus
     currentSession: () => import('../shared/types').TranscriptSession | null
+    /** A stored session by id, the current one included; null when there is none. */
+    session?: (id: string) => Promise<import('../shared/types').TranscriptSession | null>
     /**
      * Every line as it is heard, for anything that has to react in the room.
      *

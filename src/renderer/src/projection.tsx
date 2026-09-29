@@ -123,7 +123,7 @@ const Projection: React.FC = () => {
     <button
       type="button"
       onClick={() => void exitOutput()}
-      title="Switch this screen off (Esc). Other screens keep going."
+      title="Switch this screen off (Esc)"
       aria-label="Switch this screen off"
       style={{
         position: 'fixed',
@@ -182,6 +182,7 @@ const Projection: React.FC = () => {
         timerSeconds={timer?.remaining ?? 0}
         timerActive={timer?.running ?? false}
         timerLabel={timer?.currentSessionName ?? undefined}
+        timerHidden={timer?.hidden ?? false}
         resolveAsset={resolveAsset}
       />
       {exitButton}

@@ -9,9 +9,9 @@ import React, { useCallback, useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Card, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { recordingBaseName, type RecordingNaming } from '@shared/recording-name'
 import {
   ActionRow,
-  NoteRow,
   PageBusy,
   PageHead,
   SelectRow,
@@ -20,6 +20,14 @@ import {
   TextRow,
   useSettings
 } from '../SettingsScreen'
+
+/**
+ * The file-name examples are the recorder's own naming function run on a
+ * sample, so they cannot drift from the names it writes. They once read
+ * "worship_2026-01-17_10-30-00" beside files called "Worship-2026-…".
+ */
+const EXAMPLE_SESSION = 'Worship'
+const EXAMPLE_TIME = new Date(2026, 0, 17, 10, 30, 0)
 
 const BITRATES = [
   { value: '2000000', label: '2 Mbps — small files' },
@@ -89,14 +97,14 @@ export const RecorderPage: React.FC = () => {
     list.some((o) => o.value === id) ? id : 'default'
 
   const cameras = options('videoinput', 'Default camera')
-  const mics = options('audioinput', 'Default system microphone')
+  const mics = options('audioinput', 'Default microphone')
 
   return (
     <>
       <PageHead
         id="recorder"
         actions={
-          <Button onClick={() => void enumerate()} title="Read the device list again">
+          <Button onClick={() => void enumerate()}>
             Refresh devices
           </Button>
         }
@@ -104,12 +112,9 @@ export const RecorderPage: React.FC = () => {
       <Stack>
         {needsPermission ? (
           <Card title="Devices">
-            <NoteRow tone="warn">
-              Device names are hidden until camera and microphone access is granted.
-            </NoteRow>
             <ActionRow
               label="Allow capture devices"
-              desc="Opens the camera and microphone once so their names can be listed."
+              desc="Needed to show device names"
               button="Allow access"
               title="Request camera and microphone access"
               onClick={() => void grant()}
@@ -120,7 +125,7 @@ export const RecorderPage: React.FC = () => {
         <Card title="Video">
           <SelectRow
             label="Camera"
-            desc={`${cameras.length - 1} camera${cameras.length === 2 ? '' : 's'} found`}
+            desc={cameras.length === 1 ? 'No cameras found' : undefined}
             value={pick(cameras, r.cameraId)}
             options={cameras}
             onChange={(cameraId) => void patchSettings({ recorder: { cameraId } })}
@@ -134,7 +139,6 @@ export const RecorderPage: React.FC = () => {
           />
           <SelectRow
             label="Video bitrate"
-            desc="Higher bitrates look better and use more disk."
             value={String(r.videoBitrate)}
             options={BITRATES}
             onChange={(v) => void patchSettings({ recorder: { videoBitrate: Number(v) } })}
@@ -144,14 +148,14 @@ export const RecorderPage: React.FC = () => {
         <Card title="Audio">
           <SelectRow
             label="Microphone"
-            desc="Microphone used for standalone audio recording"
+            desc="Used for audio-only recordings"
             value={pick(mics, r.audioId)}
             options={mics}
             onChange={(audioId) => void patchSettings({ recorder: { audioId } })}
           />
           <SwitchRow
             label="Audio-only recording"
-            desc="Shows the separate audio recorder on the Recorder screen."
+            desc="Adds an audio recorder to the Recorder screen"
             checked={r.audioOnlyEnabled}
             onChange={(audioOnlyEnabled) => void patchSettings({ recorder: { audioOnlyEnabled } })}
           />
@@ -160,43 +164,32 @@ export const RecorderPage: React.FC = () => {
         <Card title="Output">
           <TextRow
             label="Output folder"
-            desc="Subfolders “video” and “audio” are created automatically"
             value={r.outputFolder}
             placeholder="Choose a folder"
             onCommit={(outputFolder) => void patchSettings({ recorder: { outputFolder } })}
             right={
-              <Button disabled={busy} onClick={() => void chooseFolder()} title="Choose the recordings folder">
+              <Button disabled={busy} onClick={() => void chooseFolder()}>
                 Browse
               </Button>
             }
           />
           <SelectRow
-            label="Naming pattern"
+            label="File name"
+            desc="Session is the running schedule item"
             value={r.naming}
             options={[
-              { value: 'session-timestamp', label: 'Session + timestamp (worship_2026-01-17_10-30-00)' },
-              { value: 'timestamp', label: 'Timestamp only (2026-01-17_10-30-00)' }
+              {
+                value: 'session-timestamp',
+                label: `Session and time (${recordingBaseName('session-timestamp', EXAMPLE_SESSION, EXAMPLE_TIME)})`
+              },
+              { value: 'timestamp', label: `Time only (${recordingBaseName('timestamp', '', EXAMPLE_TIME)})` }
             ]}
-            onChange={(naming) =>
-              void patchSettings({ recorder: { naming: naming as 'session-timestamp' | 'timestamp' } })
-            }
-          />
-          <SwitchRow
-            label="Include current schedule session name in filename"
-            desc="Uses the running schedule item, so files sort by what was happening."
-            checked={r.includeSessionName}
-            disabled={r.naming === 'timestamp'}
-            onChange={(includeSessionName) => void patchSettings({ recorder: { includeSessionName } })}
+            onChange={(naming) => void patchSettings({ recorder: { naming: naming as RecordingNaming } })}
           />
           <ActionRow
             label="Recordings folder"
-            desc={
-              recorder.diskTotal > 0
-                ? `${bytes(recorder.diskFree)} free of ${bytes(recorder.diskTotal)}`
-                : 'Opens the folder recordings are written to.'
-            }
+            desc={recorder.diskTotal > 0 ? `${bytes(recorder.diskFree)} free of ${bytes(recorder.diskTotal)}` : undefined}
             button="Open folder"
-            title="Open the recordings folder"
             onClick={() => {
               void window.autosermon['recorder:openFolder']().catch(() =>
                 push('error', 'The recordings folder is not available yet.')

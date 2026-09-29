@@ -34,23 +34,30 @@ import type { FormStep } from '../../shared/ipc'
 import { keychainAvailable } from '../keychain'
 import { log } from '../log'
 import { appVersion } from '../version'
+import { LEGACY_DEVICE_NAME, cleanDeviceName, computerName } from './device-name'
+
+/** The live site, and its Clerk instance's Frontend API. */
+const LIVE_GATEWAY = 'https://autosermon.app'
+const LIVE_CLERK_FRONTEND_API = 'https://clerk.autosermon.app'
 
 /** Where the gateway lives. Overridable so a dev build can point at localhost. */
 const GATEWAY =
   process.env.AUTOSERMON_GATEWAY?.replace(/\/+$/, '') ??
-  (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : 'https://autosermon.app')
+  (process.env.NODE_ENV === 'development' ? 'http://localhost:3000' : LIVE_GATEWAY)
 
 /**
  * Clerk's Frontend API, for the in-app sign-in form.
  *
  * Derived from the publishable key when one is set, so a self-hosted build
- * pointing at its own Clerk instance needs no extra configuration.
+ * pointing at its own Clerk instance needs no extra configuration. Against the
+ * live site it is the live instance's: without it, every released copy fell
+ * back to signing in through the browser.
  */
 const CLERK_FRONTEND_API = ((): string | null => {
   const explicit = process.env.AUTOSERMON_CLERK_FRONTEND_API?.trim()
   if (explicit) return explicit.replace(/\/+$/, '')
   const key = process.env.AUTOSERMON_CLERK_PUBLISHABLE_KEY?.trim()
-  if (!key) return null
+  if (!key) return GATEWAY === LIVE_GATEWAY ? LIVE_CLERK_FRONTEND_API : null
   // pk_test_<base64 of "host$">, which is how Clerk encodes the FAPI host.
   const encoded = key.replace(/^pk_(test|live)_/, '')
   try {
@@ -78,6 +85,7 @@ let access: { token: string; expiresAt: number } | null = null
 let pollTimer: NodeJS.Timeout | null = null
 let refreshTimer: NodeJS.Timeout | null = null
 let signInAbort: AbortController | null = null
+let unsubscribeName: (() => void) | null = null
 /** Usage accumulated locally since the last successful report. */
 let unreported: { credits: number; minutes: number } = { credits: 0, minutes: 0 }
 /** Identifies the current unsent report, so a retry is recognised as one. */
@@ -245,14 +253,14 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
       const message =
         fromBody ??
         (res.status >= 500
-          ? `AutoSermon Cloud is not answering (${res.status}). Try again in a moment.`
+          ? `The AutoSermon server is not answering (${res.status}). Try again in a moment.`
           : `Request failed (${res.status}).`)
       throw Object.assign(new Error(message), { status: res.status })
     }
 
     if (parseFailed) {
       throw Object.assign(
-        new Error(`Expected AutoSermon Cloud at ${GATEWAY}, but something else answered.`),
+        new Error(`Expected the AutoSermon server at ${GATEWAY}, but something else answered.`),
         { status: res.status }
       )
     }
@@ -279,7 +287,7 @@ const accessToken = async (): Promise<string | null> => {
     // not throw away a working session in the middle of a service.
     if (status === 401 || status === 403) {
       log.warn('account: the stored sign-in was rejected; signing out')
-      await hardSignOut('Your session expired. Sign in again to use AutoSermon Cloud.')
+      await hardSignOut('Your session expired. Sign in again.')
     }
     return null
   }
@@ -349,6 +357,42 @@ const syncEntitlements = async (): Promise<AccountState> => {
   return state
 }
 
+/* ------------------------------------------------------------ device name */
+
+/**
+ * The name this computer signs in under.
+ *
+ * The operator's own when they have set one; otherwise the computer's name
+ * from the operating system. "This computer" — what every install shipped
+ * with, and never editable — counts as unset, so no two machines on an
+ * account arrive with the same label.
+ */
+const deviceLabel = (ctx: ServiceContext): string => {
+  const saved = cleanDeviceName(ctx.settings().account.deviceName ?? '')
+  return saved && saved !== LEGACY_DEVICE_NAME ? saved : computerName()
+}
+
+/**
+ * Renames this computer here, and in the workspace when signed in.
+ *
+ * The local name always changes. The workspace's copy is best-effort: every
+ * sign-in sends the name again, so one that could not be sent now is sent then.
+ */
+const renameDevice = async (ctx: ServiceContext, raw: unknown): Promise<{ name: string; synced: boolean }> => {
+  if (typeof raw !== 'string') throw new Error('Enter a name for this computer.')
+  const name = cleanDeviceName(raw)
+  if (!name) throw new Error('Enter a name for this computer.')
+  await ctx.patchSettings({ account: { deviceName: name } })
+  if (!refreshToken) return { name, synced: false }
+  try {
+    await call('/api/v1/device/rename', { method: 'POST', body: { name }, auth: true })
+    return { name, synced: true }
+  } catch (err) {
+    log.warn('account: could not rename this device in the workspace', err)
+    return { name, synced: false }
+  }
+}
+
 /* ------------------------------------------------------------ device sign-in */
 
 interface DeviceStart {
@@ -370,7 +414,7 @@ const beginSignIn = async (ctx: ServiceContext): Promise<{ url: string; code: st
   stopPolling()
   const start = await call<DeviceStart>('/api/v1/device/authorize', {
     method: 'POST',
-    body: { deviceName: ctx.settings().account.deviceName, deviceId: ctx.settings().account.deviceId }
+    body: { deviceName: deviceLabel(ctx), deviceId: ctx.settings().account.deviceId }
   })
 
   const deadline = Date.now() + start.expiresIn * 1000
@@ -446,7 +490,7 @@ const adopt = async (ctx: ServiceContext, sessionToken: string): Promise<void> =
     body: {
       sessionToken,
       installId: settings.deviceId,
-      deviceName: settings.deviceName,
+      deviceName: deviceLabel(ctx),
       platform: process.platform === 'darwin' ? 'MACOS' : process.platform === 'linux' ? 'LINUX' : 'WINDOWS',
       appVersion: appVersion()
     }
@@ -556,6 +600,34 @@ const mod: ServiceModule = {
     await load()
     await loadToken()
 
+    /*
+     * Fill in the computer's own name where none was ever chosen: on first
+     * run, on a settings file from before this, and after Restore defaults
+     * puts the shipped placeholder back.
+     */
+    const nameUnset = (deviceName: string | undefined): boolean => {
+      const saved = cleanDeviceName(deviceName ?? '')
+      return !saved || saved === LEGACY_DEVICE_NAME
+    }
+    // Deferred: patching from inside a change listener would hand the
+    // listeners after this one a snapshot older than the one just written.
+    let filling = false
+    const fillName = (): void => {
+      if (filling) return
+      filling = true
+      setTimeout(() => {
+        filling = false
+        if (!nameUnset(ctx.settings().account.deviceName)) return
+        void ctx.patchSettings({ account: { deviceName: computerName() } }).catch((err: unknown) => {
+          log.warn('account: could not save the computer name', err)
+        })
+      }, 0)
+    }
+    if (nameUnset(ctx.settings().account.deviceName)) fillName()
+    unsubscribeName = ctx.onSettingsChanged((next) => {
+      if (nameUnset(next.account.deviceName)) fillName()
+    })
+
     ctx.handle('account:state', async () => {
       rollWindows()
       return state
@@ -611,6 +683,8 @@ const mod: ServiceModule = {
       rollWindows()
       return syncEntitlements()
     })
+
+    ctx.handle('account:renameDevice', async (name: string) => renameDevice(ctx, name))
 
     ctx.handle('account:openWorkspace', async (page) => {
       const path = page === 'billing' ? '/workspace/billing' : page === 'download' ? '/workspace/download' : '/workspace'
@@ -673,6 +747,8 @@ const mod: ServiceModule = {
 
   async dispose() {
     stopPolling()
+    unsubscribeName?.()
+    unsubscribeName = null
     if (refreshTimer) clearInterval(refreshTimer)
     refreshTimer = null
     await save()

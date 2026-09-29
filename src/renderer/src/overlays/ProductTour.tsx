@@ -36,39 +36,39 @@ const STEPS: TourStep[] = [
   {
     id: 'detected',
     target: 'detected',
-    title: 'Scripture, without looking it up',
-    body: 'This is what AutoSermon is for. As the sermon is preached, every reference it hears lands here — parsed straight from “Romans 8:28”, or matched by AI from a paraphrase — with the confidence behind it.',
+    title: 'Detected verses',
+    body: 'Verses heard in the sermon appear here.',
     place: 'right',
     before: () => useStore.getState().setScreen('verses')
   },
   {
     id: 'transcript',
     target: 'transcript',
-    title: 'Where the words come in',
-    body: 'Press Start and the app listens to the room. The transcript scrolls here with detected references marked inside it, so you can see what it heard as well as what it matched.',
+    title: 'Transcript',
+    body: 'Press Start and the live transcript appears here.',
     place: 'left',
     before: () => useStore.getState().setScreen('verses')
   },
   {
     id: 'program',
     target: 'program',
-    title: 'What the congregation sees',
-    body: 'Send a verse and it lands here first — the program panel mirrors the audience output exactly. In Auto mode the top match arrives on its own. Clear blanks it without stopping the service.',
+    title: 'Program',
+    body: 'Shows exactly what the congregation sees.',
     place: 'left',
     before: () => useStore.getState().setScreen('verses')
   },
   {
     id: 'audience',
     target: 'audience',
-    title: 'Going live',
-    body: 'This sends the program to your outputs, and takes it back. It stays lit while anything is showing.',
+    title: 'On air',
+    body: 'Sends the program to your screens, or clears them.',
     place: 'bottom'
   },
   {
     id: 'playlist',
     target: 'playlist',
-    title: 'Your order of service',
-    body: 'Playlists hold one service’s running order — songs, readings, announcements. Click an item to load its slides.',
+    title: 'Playlists',
+    body: 'Click an item to load its slides.',
     place: 'right',
     before: () => {
       const st = useStore.getState()
@@ -82,7 +82,7 @@ const STEPS: TourStep[] = [
     id: 'slides',
     target: 'slides',
     title: 'Slides',
-    body: `Click a slide to send it straight to your outputs — there is no preview stage. ${isMac ? '⌘-click' : 'Ctrl-click'} to select several, right-click for everything else.`,
+    body: `Click a slide to send it live, or ${isMac ? '⌘-click' : 'Ctrl-click'} to select several.`,
     place: 'left',
     before: () => {
       const st = useStore.getState()
@@ -95,22 +95,22 @@ const STEPS: TourStep[] = [
   {
     id: 'nav',
     target: 'nav',
-    title: 'The rest of the app',
-    body: 'Timer runs the countdown and the service schedule, Recorder captures audio and video, and the Assistant answers questions about what is on screen.',
+    title: 'Workspaces',
+    body: 'Switch between workspaces here.',
     place: 'bottom'
   },
   {
     id: 'search',
     target: 'search',
-    title: 'Find anything',
-    body: `Search every song, slide and verse in your library. ${keyLabel('Mod+K')} opens it from anywhere.`,
+    title: 'Search',
+    body: `Find songs, slides and verses from anywhere with ${keyLabel('Mod+K')}.`,
     place: 'bottom'
   },
   {
     id: 'account',
     target: 'account',
-    title: 'Settings live here',
-    body: 'Audio input, outputs, translations, AI providers and hotkeys are all behind this menu.',
+    title: 'Settings',
+    body: 'Account, settings and shortcuts are in this menu.',
     place: 'left'
   }
 ]

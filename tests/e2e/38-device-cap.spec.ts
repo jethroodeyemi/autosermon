@@ -241,7 +241,7 @@ test.describe('every plan on sale', () => {
       expect(text).toContain('workspace')
       // The operator is one of the devices in that count, which is what stops
       // them hunting for a machine that has gone missing.
-      if (cap > 1) expect(text).toContain(`All ${cap} ${name} device seats are in use, this computer included`)
+      if (cap > 1) expect(text).toContain(`All ${cap} ${name} device seats are in use`)
 
       if (upgrade) expect(text).toContain(upgrade)
       // Pro has nowhere to upgrade to, so it must offer nothing.

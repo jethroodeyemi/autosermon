@@ -6,11 +6,12 @@
  * tab is everything ever saved; dragging a library item onto the Playlist tab
  * drops it into the running order.
  */
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Folder, Id, Playlist, PlaylistSeparator, Schedule, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
+import { KIND_FOLDER, folderTree } from '@/lib/folders'
 import {
   Button,
   ConfirmDialog,
@@ -28,10 +29,10 @@ import s from './service.module.css'
 const ITEM_DRAG = 'application/x-autosermon-playlist-item'
 const LIB_DRAG = 'application/x-autosermon-library-item'
 
-const TABS: Array<{ id: LeftTab; label: string; tip: string }> = [
-  { id: 'playlist', label: 'Playlist', tip: 'Playlists and service items' },
-  { id: 'library', label: 'Library', tip: 'Saved songs and presentations' },
-  { id: 'notes', label: 'AI notes', tip: 'Live sermon notes' }
+const TABS: Array<{ id: LeftTab; label: string }> = [
+  { id: 'playlist', label: 'Playlist' },
+  { id: 'library', label: 'Library' },
+  { id: 'notes', label: 'AI notes' }
 ]
 
 type PromptKind =
@@ -102,6 +103,14 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   const { push } = useToast()
 
   const [prompt, setPrompt] = useState<PromptState | null>(null)
+
+  // File ▸ New playlist in the menu bar asks for the name here, as the sidebar's own button does.
+  const menuRequest = useStore((st) => st.menuRequest)
+  useEffect(() => {
+    if (menuRequest !== 'playlist:new') return
+    useStore.getState().setOverlay({ menuRequest: null })
+    setPrompt({ kind: 'newPlaylist', value: '' })
+  }, [menuRequest])
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
   const [folderFilter, setFolderFilter] = useState<Id | null>(null)
   const [dragItem, setDragItem] = useState<Id | null>(null)
@@ -345,7 +354,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
             { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
             { sep: true },
             { label: 'Add content', items: addContentItems() },
-            { label: 'Show the library', onSelect: () => setLeftTab('library') }
+            { label: 'Show library', onSelect: () => setLeftTab('library') }
           ],
     [addContentItems, setLeftTab]
   )
@@ -437,6 +446,30 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     },
     [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist]
   )
+
+  /**
+   * Where a deleted folder's contents go, as library:deleteFolder moves them.
+   *
+   * It used to say "the top level", which is where nothing goes: a folder's
+   * items and folders move up to its parent, and a top-level folder's items go
+   * back to the folder for their kind while its folders become top-level ones.
+   */
+  const folderDeleteMessage = (id: Id, name: string): string => {
+    const folder = folders.find((f) => f.id === id)
+    const parent = folders.find((f) => f.id === folder?.parentId)
+    const held = items.filter((i) => i.folderId === id)
+    const nested = folders.some((f) => f.parentId === id)
+    if (held.length === 0 && !nested) return `Delete “${name}”?`
+    if (parent) return `Delete “${name}”? What it holds moves to “${parent.name}”.`
+    const homes = [...new Set(held.map((i) => KIND_FOLDER[i.kind] ?? KIND_FOLDER.presentation))]
+    const where = homes.length > 1 ? `${homes.slice(0, -1).join(', ')} and ${homes[homes.length - 1]}` : homes[0]
+    const parts = [
+      ...(held.length ? [`its items move to ${where}`] : []),
+      ...(nested ? [held.length ? 'its folders to the top level' : 'its folders move to the top level'] : [])
+    ]
+    const said = parts.join(', and ')
+    return `Delete “${name}”? ${said.charAt(0).toUpperCase()}${said.slice(1)}.`
+  }
 
   const runConfirm = useCallback(async (): Promise<void> => {
     if (!confirm) return
@@ -570,7 +603,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
               type="button"
               role="tab"
               aria-selected={leftTab === t.id}
-              title={t.tip}
               className={cx(s.sideTab, leftTab === t.id && s.sideTabOn)}
               onClick={() => setLeftTab(t.id)}
               onDragOver={onTabDragOver(t.id)}
@@ -609,7 +641,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
             {playlists.length === 0 ? (
               <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
                 <p className={s.dashedText} style={{ fontSize: 12 }}>
-                  No playlists yet. A playlist is one service&apos;s running order.
+                  No playlists yet
                 </p>
                 <Button size="xs" onClick={() => setPrompt({ kind: 'newPlaylist', value: '' })}>
                   New playlist
@@ -622,7 +654,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                     key={p.id}
                     type="button"
                     className={cx(s.navRow, p.id === activePlaylistId && s.navRowOn)}
-                    title={`${p.name} · ${contentCount(p)} items · right-click for options`}
+                    title={p.name}
                     onClick={() => setActivePlaylist(p.id)}
                     onContextMenu={(e) => openAt(e, playlistMenu(p))}
                   >
@@ -681,7 +713,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 onDrop={onListDrop}
               >
                 <p className={s.dashedText} style={{ fontSize: 12 }}>
-                  Nothing in this playlist yet. Add content, or drag songs in from the Library tab.
+                  This playlist is empty
                 </p>
                 <Button size="xs" onClick={onAddContent}>
                   + Add content
@@ -714,7 +746,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                           dragItem === sep.id && s.dragging,
                           droppingHere && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
                         )}
-                        title={`${sep.name} · drag to move · right-click to rename or remove`}
+                        title={sep.name}
                         draggable
                         onDragStart={onItemDragStart(sep.id)}
                         onDragOver={onRowDragOver(sep.id)}
@@ -749,7 +781,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                         order of service showing through.
                       */}
                       {startsSegment && (
-                        <div className={s.segmentMark} title={`${startsSegment} starts here`}>
+                        <div className={s.segmentMark} title={startsSegment}>
                           {startsSegment}
                         </div>
                       )}
@@ -761,7 +793,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                         dragItem === it.id && s.dragging,
                         dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
                       )}
-                      title={`${it.name} · ${it.slides.length} slides · right-click for options`}
+                      title={it.name}
                       draggable={Boolean(playlist)}
                       onDragStart={onItemDragStart(it.id)}
                       onDragOver={onRowDragOver(it.id)}
@@ -803,11 +835,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 })}
               </div>
             )}
-            {!playlist && playlistItems.length > 0 && (
-              <p className={s.subtleNote} style={{ marginTop: 8 }}>
-                No playlist selected — showing the whole library. Create a playlist to set a running order.
-              </p>
-            )}
           </section>
         </div>
       )}
@@ -835,21 +862,25 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
           </div>
 
           {folders.length === 0 ? (
-            <p className={s.subtleNote}>No folders yet. Folders group songs and presentations in the library.</p>
+            <p className={s.subtleNote}>No folders yet</p>
           ) : (
             <div className={s.rowList}>
-              {folders.map((f) => (
+              {/* Each folder under its parent, indented a step per level. */}
+              {folderTree(folders).map(({ folder: f, depth }) => (
                 <div
                   key={f.id}
                   className={s.folderRow}
-                  style={folderFilter === f.id ? { borderColor: 'var(--border-strong)' } : undefined}
-                  title="Right-click for folder options"
+                  data-folder-depth={depth}
+                  style={{
+                    marginLeft: depth * 16,
+                    ...(folderFilter === f.id ? { borderColor: 'var(--border-strong)' } : {})
+                  }}
                   onContextMenu={(e) => openAt(e, folderMenu(f))}
                 >
                   <button
                     type="button"
                     className={s.folderName}
-                    title={folderFilter === f.id ? 'Show every item' : `Show only ${f.name}`}
+                    title={folderFilter === f.id ? 'Show all items' : `Show only ${f.name}`}
                     onClick={() => setFolderFilter((cur) => (cur === f.id ? null : f.id))}
                     style={{ display: 'flex', alignItems: 'center', gap: 10 }}
                   >
@@ -884,9 +915,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
           {libraryItems.length === 0 ? (
             <div className={s.dashed} style={{ padding: 16, gap: 8, flex: 'none' }}>
               <p className={s.dashedText} style={{ fontSize: 12 }}>
-                {items.length === 0
-                  ? 'Your library is empty. Import songs, presentations or a service file to fill it.'
-                  : 'Nothing here matches that search.'}
+                {items.length === 0 ? 'Your library is empty' : 'This folder is empty'}
               </p>
               {items.length === 0 ? (
                 <Button size="xs" onClick={onAddContent}>
@@ -905,7 +934,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                   key={it.id}
                   type="button"
                   className={cx(s.libRow, it.id === activeItemId && s.navRowOn)}
-                  title={`${it.name}${it.artist ? ` · ${it.artist}` : ''} · ${it.slides.length} slides · drag onto the Playlist tab to add`}
+                  title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
                   draggable
                   onDragStart={(e) => {
                     e.dataTransfer.effectAllowed = 'copy'
@@ -972,8 +1001,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         confirmLabel="Delete"
         message={
           confirm?.kind === 'playlist'
-            ? `Delete “${confirm.name}”? The service items inside stay in your library.`
-            : `Delete the folder “${confirm?.name ?? ''}”? Items inside move back to the top level.`
+            ? `Delete “${confirm.name}”? Its items stay in the library.`
+            : folderDeleteMessage(confirm?.id ?? '', confirm?.name ?? '')
         }
         onConfirm={() => void runConfirm()}
         onClose={() => setConfirm(null)}

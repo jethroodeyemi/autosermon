@@ -16,7 +16,7 @@ import { createRequests, type Requests } from './requests'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, engineInstallable, installLocalEngine, localEngine, pcm16Rms, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { log } from '../../log'
 import { endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -148,7 +148,7 @@ const setState = (state: TranscriptionState, message?: string): void => {
  * Cloud-minute metering.
  *
  * Only AutoSermon Cloud draws on the subscription — a church using its own
- * Deepgram key is spending its own money. Minutes are reported as they are
+ * OpenAI key is spending its own money. Minutes are reported as they are
  * consumed rather than only at stop, so a three-hour service is still counted
  * if the machine is closed on the lectern without stopping cleanly.
  */
@@ -411,6 +411,14 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
 
   emitLine(line)
   store?.save(current)
+  /*
+   * And to another AutoSermon in Remote mode, through this computer's /ws hub.
+   *
+   * The recogniser's own result rather than the paragraph, so the other side
+   * paragraphs and detects exactly as it would for any streaming recogniser.
+   * After the line is out, and a no-op while the server is off.
+   */
+  ctx.services.server?.broadcast('transcript', { text: clean, final, ahead })
 
   if (!final) {
     /*
@@ -707,11 +715,17 @@ const mod: ServiceModule = {
 
     ctx.handle('transcribe:localModels', async () => {
       try {
-        return await listLocalModels(ctx)
+        return await listLocalModels(ctx, driver?.modelId ?? null)
       } catch {
         return []
       }
     })
+
+    ctx.handle('transcribe:removeLocalModel', async (id: string) =>
+      removeLocalModel(ctx, id, driver?.modelId ?? null)
+    )
+
+    ctx.handle('transcribe:testRemote', async (url: string) => testRemote(typeof url === 'string' ? url : ''))
 
     ctx.handle('transcribe:gpu', async () => detectGpu())
 
@@ -745,7 +759,7 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:chooseLocalEngine', async () => {
       const win = ctx.mainWindow()
       const options = {
-        title: 'Locate the whisper.cpp program',
+        title: 'Locate the speech engine',
         properties: ['openFile' as const],
         filters:
           process.platform === 'win32'
@@ -759,7 +773,7 @@ const mod: ServiceModule = {
       try {
         const info = await stat(file)
         if (!info.isFile() || info.size === 0) {
-          return { ...(await localEngine(ctx)), error: 'That is not a program AutoSermon can run.' }
+          return { ...(await localEngine(ctx)), error: 'That file is not a program.' }
         }
       } catch {
         return { ...(await localEngine(ctx)), error: 'That file could not be read.' }
@@ -769,7 +783,9 @@ const mod: ServiceModule = {
       return localEngine(ctx)
     })
 
-    ctx.handle('transcribe:installLocalEngine', async () => installLocalEngine(ctx, (await detectGpu()).accelerable))
+    ctx.handle('transcribe:installLocalEngine', async (opts?: { replace?: boolean }) =>
+      installLocalEngine(ctx, (await detectGpu()).accelerable, opts?.replace === true)
+    )
 
     ctx.handle('transcribe:engineInstallable', async () => engineInstallable())
 
@@ -781,6 +797,8 @@ const mod: ServiceModule = {
     ctx.services.transcription = {
       status: () => status,
       currentSession: () => session,
+      // The live one as it stands, not as last written: the store's copy trails it by a debounce.
+      session: async (id) => (session?.id === id ? session : store ? store.get(id) : null),
       onLine: (listener) => {
         lineListeners.add(listener)
         return () => lineListeners.delete(listener)
@@ -815,7 +833,8 @@ const mod: ServiceModule = {
       const installed = await listLocalModels(ctx).catch(() => [])
       const nothingInstalled = installed.every((m) => !m.installed)
       if (nothingInstalled) {
-        const wanted = recommendedLocalModel(ctx.settings().transcription.modelSpeed)
+        const { modelSpeed, language } = ctx.settings().transcription
+        const wanted = recommendedLocalModel(modelSpeed, false, language)
         if (wanted !== renamed) await ctx.patchSettings({ transcription: { localModel: wanted } })
       }
     }

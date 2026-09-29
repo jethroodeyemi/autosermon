@@ -203,17 +203,15 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             autoFocus
             value={draft.name}
             placeholder="Worship & Praise"
-            title="Session name"
             onChange={(e) => patch({ name: e.target.value })}
           />
           {nameError && <span className={css.formError}>{nameError}</span>}
         </label>
 
         <label className={css.formField}>
-          <span className={css.formLabel}>What this is</span>
+          <span className={css.formLabel}>Type</span>
           <Select
             size="md"
-            title="What the app should be doing during this session"
             value={draft.kind}
             onChange={(e) => patch({ kind: e.target.value as SegmentKind | '' })}
           >
@@ -226,10 +224,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               </option>
             ))}
           </Select>
-          <span className={css.formHint}>
-            Songs are followed through a singing item; scripture and notes are watched for where somebody is
-            speaking.
-          </span>
+          <span className={css.formHint}>Decides whether songs or scripture are followed</span>
         </label>
 
         {/*
@@ -243,13 +238,13 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
         */}
         <div className={css.triggerBox}>
           <div className={css.formField}>
-            <span className={css.formLabel}>Send live by itself</span>
+            <span className={css.formLabel}>Auto live</span>
             <span className={css.formHint}>
               {draft.autoLive
                 ? draft.autoLive.length === 0
-                  ? 'Nothing goes on the screens by itself during this session.'
-                  : 'Only these go on the screens by themselves during this session.'
-                : 'Whatever Settings › Bible & AI allows, like every other session.'}
+                  ? 'Nothing goes live automatically'
+                  : 'Only the selected kinds go live automatically'
+                : 'Follows Settings › Bible & AI'}
             </span>
           </div>
           <div className={css.pills}>
@@ -257,7 +252,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               type="button"
               className={cx(css.pill, !draft.autoLive && css.pillOn)}
               aria-pressed={!draft.autoLive}
-              title="Use the church's own setting for this session"
               onClick={() => patch({ autoLive: null })}
             >
               Use the setting
@@ -266,7 +260,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               type="button"
               className={cx(css.pill, draft.autoLive?.length === 0 && css.pillOn)}
               aria-pressed={draft.autoLive?.length === 0}
-              title="Nothing goes live by itself during this session"
               onClick={() => patch({ autoLive: [] })}
             >
               Nothing
@@ -305,10 +298,9 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               size="md"
               type="time"
               value={draft.start}
-              title="Clock time this session is due to start (optional)"
               onChange={(e) => patch({ start: e.target.value })}
             />
-            <span className={css.formHint}>Leave empty for a session that simply follows the previous one.</span>
+            <span className={css.formHint}>Leave empty to follow the previous session</span>
           </label>
           <label className={css.formField}>
             <span className={css.formLabel}>Duration (minutes)</span>
@@ -318,7 +310,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               min={1}
               max={600}
               value={draft.durationMin}
-              title="How long the session should run"
               onChange={(e) => patch({ durationMin: e.target.value })}
             />
             {durationError && <span className={css.formError}>{durationError}</span>}
@@ -331,7 +322,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             size="md"
             value={draft.minister}
             placeholder="Add minister"
-            title="Who is leading this session"
             onChange={(e) => patch({ minister: e.target.value })}
           />
         </label>
@@ -350,7 +340,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             <span className={css.formLabel}>Songs</span>
             <Select
               size="md"
-              title="The song list this part of the service sings from"
               value={draft.playlistId}
               onChange={(e) => patch({ playlistId: e.target.value })}
             >
@@ -361,9 +350,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                 </option>
               ))}
             </Select>
-            <span className={css.formHint}>
-              The follower searches only these, and moves between them as the choir does.
-            </span>
+            <span className={css.formHint}>Only songs in this list are followed</span>
           </label>
 
           {/*
@@ -374,7 +361,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             <span className={css.formLabel}>Presentation</span>
             <Select
               size="md"
-              title="The presentation to follow while this session runs"
               value={draft.presentationId}
               onChange={(e) => patch({ presentationId: e.target.value })}
             >
@@ -387,8 +373,8 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </Select>
             <span className={css.formHint}>
               {presentations.length === 0
-                ? 'No presentations in the library yet — import a PowerPoint from Add content on the Service screen.'
-                : 'Moves on when the speaker says “next slide” or goes back, and when they preach what the next slide says.'}
+                ? 'No presentations yet. Import one on the Service screen'
+                : 'Slides advance as the speaker preaches'}
             </span>
           </label>
 
@@ -403,23 +389,17 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
           {!draft.playlistId && (
             <div className={css.formField}>
               <span className={css.formLabel}>Trigger</span>
-              <span className={css.formHint}>
-                Sends a slide to the audience display the moment this session starts.
-              </span>
+              <span className={css.formHint}>Sends a slide live when this session starts</span>
             </div>
           )}
           {draft.playlistId ? null : items.length === 0 ? (
-            <span className={css.formHint}>
-              No service items in the library yet — add a song or presentation on the Service screen and it will
-              show up here.
-            </span>
+            <span className={css.formHint}>No service items yet. Add one on the Service screen</span>
           ) : (
             <div className={css.formRow}>
               <label className={css.formField}>
                 <span className={css.formLabel}>Service item</span>
                 <Select
                   size="md"
-                  title="Service item to send live"
                   value={draft.triggerItemId}
                   onChange={(e) => patch({ triggerItemId: e.target.value, triggerSlideIndex: 0 })}
                 >
@@ -435,7 +415,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                 <span className={css.formLabel}>Slide</span>
                 <Select
                   size="md"
-                  title="Slide sent live when the session starts"
                   disabled={!triggerItem || triggerItem.slides.length === 0}
                   value={String(draft.triggerSlideIndex)}
                   onChange={(e) => patch({ triggerSlideIndex: Number(e.target.value) })}
@@ -461,7 +440,6 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             rows={3}
             value={draft.notes}
             placeholder="Anything the operator should know…"
-            title="Session notes"
             onChange={(e) => patch({ notes: e.target.value })}
           />
         </label>

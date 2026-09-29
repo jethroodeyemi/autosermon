@@ -67,7 +67,7 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
   return (
     <div style={{ flex: 1, display: 'grid', placeItems: 'center', color: 'var(--fg-subtle)', gap: 12 }}>
       <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <p style={{ margin: 0 }}>The {name} workspace is turned off.</p>
+        <p style={{ margin: 0 }}>The {name} workspace is turned off</p>
         <button
           type="button"
           onClick={() => setSettingsPage('features')}
@@ -81,7 +81,7 @@ const Disabled: React.FC<{ name: string }> = ({ name }) => {
             cursor: 'pointer'
           }}
         >
-          Enable it in Settings → Features
+          Turn on in Settings
         </button>
       </div>
     </div>

@@ -10,6 +10,7 @@ import React, { useCallback, useRef, useState } from 'react'
 import type { Layer, Slide } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { SlideView } from '@/components/slide/SlideView'
+import { copiedLayerId } from '@/lib/theme'
 import { useStore } from '@/store'
 import { Button, cx } from '@/components/ui'
 import s from './service.module.css'
@@ -33,11 +34,14 @@ export const slideExcerpt = (slide: Slide): string => {
   return slide.title ?? 'Empty slide'
 }
 
-/** Deep-copies a slide with fresh ids so it can be pasted or duplicated. */
+/**
+ * Deep-copies a slide with fresh ids so it can be pasted or duplicated. A
+ * theme's stamped layers keep theirs, so the next theme applied replaces them.
+ */
 export const cloneSlide = (slide: Slide): Slide => ({
   ...slide,
   id: makeId(),
-  layers: slide.layers.map((l) => ({ ...l, id: makeId() }) as Layer)
+  layers: slide.layers.map((l) => ({ ...l, id: copiedLayerId(l, makeId) }) as Layer)
 })
 
 /** Re-exported so the service screens keep their existing import. */
@@ -92,11 +96,12 @@ export const SlideCard: React.FC<SlideCardProps> = ({
   onDrop,
   onDragEnd
 }) => {
-  const timerLabel = useStore((st) => st.schedule?.sessions.find((x) => x.id === slide.timerSessionId)?.name)
+  // The session running now, as the screens show it, so the thumbnail matches them.
+  const timerLabel = useStore((st) => st.timer?.currentSessionName ?? undefined)
   const num = String(index + 1).padStart(2, '0')
   const tip = held
     ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · in the program, but ${held}`
-    : `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · click to go live · right-click for options`
+    : slide.title
 
   return (
     <div
@@ -109,12 +114,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       tabIndex={0}
       aria-label={`Slide ${index + 1}${slide.group ? `, ${slide.group}` : ''}`}
       aria-current={live ? true : undefined}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === 'F2') {
-          e.preventDefault()
-          onEdit(index)
-        }
-      }}
+      // No key handling of its own: Enter, E and F2 are the screen's (ServiceScreen onKeyDown).
       draggable={draggable}
       onDragStart={(e) => onDragStart(index, e)}
       onDragOver={(e) => onDragOver(index, e)}
@@ -148,7 +148,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       <div className={s.cardMeta}>
         <span className={s.num}>{num}</span>
         {slide.group && (
-          <span className={s.groupChip} title="Song section">
+          <span className={s.groupChip}>
             <span className={s.groupDot} style={{ background: groupColor ?? 'var(--fg-subtle)' }} />
             {slide.group}
           </span>
@@ -156,7 +156,6 @@ export const SlideCard: React.FC<SlideCardProps> = ({
         <span className="spacer" />
         <Button
           variant="golive"
-          title="Send this slide to the program output"
           onClick={(e) => {
             e.stopPropagation()
             onGoLive(index)

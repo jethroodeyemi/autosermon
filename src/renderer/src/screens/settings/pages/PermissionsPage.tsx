@@ -89,14 +89,14 @@ export const PermissionsPage: React.FC = () => {
   const state = (k: Kind): string => perms?.[k] ?? 'unknown'
 
   const deviceDesc = (n: number, singular: string): string =>
-    n === 0 ? `No ${singular} visible yet` : `${n} ${singular}${n === 1 ? '' : 's'} visible`
+    n === 0 ? `No ${singular} found` : `${n} ${singular}${n === 1 ? '' : 's'} found`
 
   return (
     <>
       <PageHead
         id="permissions"
         actions={
-          <Button onClick={() => void refresh()} disabled={loading} title="Read the permission state again">
+          <Button onClick={() => void refresh()} disabled={loading}>
             Re-check
           </Button>
         }
@@ -105,14 +105,14 @@ export const PermissionsPage: React.FC = () => {
         <Card title="App permissions">
           {error ? (
             <NoteRow tone="warn" right={<Button size="sm" onClick={() => void refresh()}>Retry</Button>}>
-              Could not read the permission state. {error}
+              Could not read permissions. {error}
             </NoteRow>
           ) : null}
           <StatusRow
             label="Microphone"
             desc={
               state('microphone') === 'denied'
-                ? 'Denied. Grant microphone access in your operating system privacy settings, then re-check.'
+                ? 'Allow access in system privacy settings, then re-check'
                 : deviceDesc(counts.audio, 'input device')
             }
             status={LABEL[state('microphone')] ?? 'Unknown'}
@@ -120,13 +120,12 @@ export const PermissionsPage: React.FC = () => {
             button="Request"
             busy={busy === 'microphone' || loading}
             onClick={() => void request('microphone')}
-            title="Ask for microphone access"
           />
           <StatusRow
             label="Camera"
             desc={
               state('camera') === 'denied'
-                ? 'Denied. Grant camera access in your operating system privacy settings, then re-check.'
+                ? 'Allow access in system privacy settings, then re-check'
                 : deviceDesc(counts.video, 'camera')
             }
             status={LABEL[state('camera')] ?? 'Unknown'}
@@ -134,22 +133,15 @@ export const PermissionsPage: React.FC = () => {
             button="Request"
             busy={busy === 'camera' || loading}
             onClick={() => void request('camera')}
-            title="Ask for camera access"
           />
           <StatusRow
             label="Network"
-            desc="The app can use network connections"
             status={LABEL[state('network')] ?? 'Unknown'}
             tone={TONE[state('network')] ?? 'idle'}
             button="Check"
             busy={loading}
             onClick={() => void refresh()}
-            title="Check network access again"
           />
-          <NoteRow>
-            AutoSermon only uses the microphone while transcription is running and the camera while the recorder is
-            armed. Nothing is captured in the background.
-          </NoteRow>
         </Card>
       </Stack>
     </>

@@ -7,13 +7,13 @@
  * asserting: a signed-out, offline install must still be fully usable.
  */
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
 import type { AccountState } from '../../src/shared/entitlements'
 
 let h: Harness
 
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ env: NO_AI_KEYS })
 })
 
 test.afterAll(async () => {
@@ -79,6 +79,55 @@ test.describe('account', () => {
     await expect(page.getByText('Standard', { exact: false }).first()).toBeVisible()
 
     await setAccount({ signedIn: false, active: false, plan: 'free', email: null })
+  })
+
+  test('signed out, Settings → Account offers the same in-app sign-in as setup', async () => {
+    const { page } = h
+    await page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+      store.getState().setSettingsPage('account')
+    })
+    await page.waitForTimeout(400)
+
+    // The form's own tabs and Google button, whichever way in the build has.
+    await expect(page.getByRole('tab', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByRole('tab', { name: 'Create account' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible()
+    const form = page.locator('input[type="email"]')
+    const browser = page.getByRole('button', { name: /Sign in with browser/i })
+    expect((await form.count()) + (await browser.count())).toBeGreaterThan(0)
+  })
+
+  test('this computer signs in under its own name, which can be changed', async () => {
+    const { page } = h
+    // Filled in from the operating system at start-up, never the old
+    // placeholder every machine shared.
+    const named = await storeState<string>(page, 'settings.account.deviceName')
+    expect(named.trim().length).toBeGreaterThan(0)
+    expect(named).not.toBe('This computer')
+
+    await page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+      store.getState().setSettingsPage('account')
+    })
+    await page.waitForTimeout(300)
+    const input = page.getByTitle('Name', { exact: true })
+    await expect(input).toHaveValue(named)
+    await input.fill('  06 Sound   desk ')
+    await input.press('Enter')
+    await expect.poll(() => storeState<string>(page, 'settings.account.deviceName')).toBe('06 Sound desk')
+
+    // Nothing, or nothing but spaces, is refused and changes nothing.
+    let refused = ''
+    await invoke(page, 'account:renameDevice', '   ').catch((err: Error) => {
+      refused = err.message
+    })
+    expect(refused).toContain('Enter a name for this computer')
+    expect(await storeState<string>(page, 'settings.account.deviceName')).toBe('06 Sound desk')
+
+    // Restore defaults puts the placeholder back; the computer's name returns.
+    await invoke(page, 'settings:patch', { account: { deviceName: 'This computer' } })
+    await expect.poll(() => storeState<string>(page, 'settings.account.deviceName')).toBe(named)
   })
 })
 
@@ -226,7 +275,7 @@ test.describe("update button and What's new", () => {
       store.setState({ program: { ...store.getState().program, live: true } })
     })
     await button().click()
-    await expect(dialog().getByRole('note')).toContainText('The output is on air')
+    await expect(dialog().getByRole('note')).toContainText('blanks the screens')
     await h.page.keyboard.press('Escape')
     await h.page.evaluate(() => {
       const store = (window as unknown as { __STORE__: { setState: (p: unknown) => void; getState: () => { program: object } } }).__STORE__
@@ -256,10 +305,51 @@ test.describe("update button and What's new", () => {
     })
   })
 
+  test('Settings → Version offers the same update actions on every platform', async () => {
+    // Windows and Linux used to get no button here at all: only a Mac's
+    // Download, or Install and restart once downloaded.
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+      store.getState().setSettingsPage('version')
+    })
+    await h.page.waitForTimeout(300)
+
+    await setUpdate({ state: 'available', version: '2.1.0', notes })
+    await expect(h.page.getByRole('button', { name: 'Download', exact: true })).toBeVisible()
+    await expect(h.page.getByText('Version 2.1.0')).toBeVisible()
+    await h.page.getByRole('button', { name: 'Release notes' }).click()
+    await expect(dialog()).toBeVisible()
+    await h.page.keyboard.press('Escape')
+
+    await setUpdate({ state: 'downloading', version: '2.1.0', notes, percent: 30 })
+    await expect(h.page.getByText('30% downloaded')).toBeVisible()
+
+    await setUpdate({ state: 'ready', version: '2.1.0', notes })
+    await expect(h.page.getByRole('button', { name: 'Install and restart' })).toBeVisible()
+
+    await setUpdate({ state: 'error', message: 'The update server did not answer.' })
+    await expect(h.page.getByRole('button', { name: 'Try again' })).toBeVisible()
+  })
+
+  test('changing the update channel is acted on at once, not at the next launch', async () => {
+    await setUpdate({ state: 'idle' })
+    await h.page.evaluate(() => {
+      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+      store.getState().setSettingsPage('version')
+    })
+    await h.page.waitForTimeout(300)
+    await h.page.getByTitle('Update channel', { exact: true }).selectOption('beta')
+    // A test build has no updater, so the answer is that it cannot check —
+    // given straight away, which is the point: nothing waits for a restart.
+    await expect(h.page.getByText('Updates are disabled in development builds.')).toBeVisible()
+    await invoke(h.page, 'settings:patch', { version_channel: 'main' })
+  })
+
   test('a release with no notes points to the website instead of showing nothing', async () => {
     await setUpdate({ state: 'available', version: '2.2.0' })
     await button().click()
-    await expect(dialog()).toContainText('everything it changes is on autosermon.app')
+    await expect(dialog()).toContainText('No release notes for this version')
+    await expect(dialog().getByRole('button', { name: 'More on autosermon.app' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 })
@@ -289,19 +379,23 @@ test.describe('feature gating', () => {
     await asPlan('free')
   })
 
-  test('the AI slide builder is badged on Free and clean on Standard', async () => {
+  test('the AI slide builder names no plan, and asks for a provider on every plan', async () => {
+    // AutoSermon Cloud is not live, so AI runs on the church's own provider
+    // whatever the plan; with none connected the button says so.
     const { page } = h
     await goTo(page, 'service')
 
     await asPlan('free')
     const button = page.getByRole('button', { name: /AI slide builder/ })
-    await expect(button).toContainText('Standard')
+    await expect(button).not.toContainText('Standard')
+    await expect(button).toHaveAttribute('title', 'Needs an AI provider')
 
     await asPlan('standard')
     await expect(button).not.toContainText('Standard')
+    await expect(button).toHaveAttribute('title', 'Needs an AI provider')
   })
 
-  test('the assistant refuses to send on Free and accepts on Standard', async () => {
+  test('the assistant asks for an AI provider, on Free as on Standard', async () => {
     const { page } = h
     await asPlan('free')
     await page.evaluate(() => {
@@ -312,10 +406,14 @@ test.describe('feature gating', () => {
     const composer = page.getByLabel('Message the assistant')
     await expect(composer).toBeDisabled()
     // The assistant's own banner: a toast is a status too, and one may be up.
-    await expect(page.getByRole('complementary', { name: 'Assistant' }).getByRole('status')).toContainText('Standard')
+    const banner = page.getByRole('complementary', { name: 'Assistant' }).getByRole('status')
+    await expect(banner).toContainText('The assistant needs an AI provider')
+    await expect(banner).not.toContainText('Standard')
 
+    // A plan does not stand in for a provider.
     await asPlan('standard')
-    await expect(composer).toBeEnabled()
+    await expect(composer).toBeDisabled()
+    await expect(banner).toContainText('The assistant needs an AI provider')
 
     await page.evaluate(() => {
       const store = (window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }).__STORE__
@@ -336,7 +434,7 @@ test.describe('feature gating', () => {
     // Standard the note goes away and the switch becomes usable.
     const note = page.getByText(/Web output needs an AutoSermon account on Standard/)
     await expect(note).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Create an account' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Create account' })).toBeVisible()
 
     await asPlan('standard')
     await expect(note).toBeHidden()
@@ -349,6 +447,7 @@ test.describe('feature gating', () => {
 
     const account = await storeState<AccountState>(page, 'account')
     expect(account.signedIn).toBe(true)
-    await expect(page.getByRole('button', { name: /AI slide builder/ })).toContainText('Standard')
+    // Free again, so the header asks for the upgrade back.
+    await expect(page.locator('[data-tour="upgrade"]')).toBeVisible()
   })
 })

@@ -1,7 +1,8 @@
 /**
  * Recovery.
  *
- * Retention plus the real deleted-item list from the library snapshot.
+ * Retention plus the real deleted list from the library snapshot: items,
+ * playlists and schedules.
  */
 import React, { useState } from 'react'
 import { useStore } from '@/store'
@@ -10,7 +11,15 @@ import { relativeDate } from '@/lib/format'
 import { NoteRow, NumberRow, PageBusy, PageHead, Stack, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-type DeletedEntry = { id: string; kind: string; name: string; deletedAt: number; slides: number }
+type DeletedEntry = { id: string; kind: string; name: string; deletedAt: number; slides: number; count?: number }
+
+/** What a deleted entry held: slides for an item, items for a playlist, sessions for a schedule. */
+const contents = (d: DeletedEntry): string => {
+  const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : 's'}`
+  if (d.kind === 'playlist') return plural(d.count ?? 0, 'item')
+  if (d.kind === 'schedule') return plural(d.count ?? 0, 'session')
+  return plural(d.slides, 'slide')
+}
 
 export const RecoveryPage: React.FC = () => {
   const settings = useSettings()
@@ -61,7 +70,6 @@ export const RecoveryPage: React.FC = () => {
             variant="danger"
             disabled={deleted.length === 0 || busy}
             onClick={() => setEmptyOpen(true)}
-            title="Permanently delete everything in recovery"
           >
             Empty recovery
           </Button>
@@ -70,8 +78,7 @@ export const RecoveryPage: React.FC = () => {
       <Stack>
         <Card title="Retention">
           <NumberRow
-            label="Keep deleted slide items"
-            desc="After this many days a deleted item is removed for good."
+            label="Keep deleted items for"
             value={settings.recovery.retentionDays}
             min={1}
             max={3650}
@@ -82,7 +89,9 @@ export const RecoveryPage: React.FC = () => {
 
         <Card title="Deleted items">
           {deleted.length === 0 ? (
-            <NoteRow>No deleted slide items are available. 0 items · 0 slides</NoteRow>
+            <div style={{ padding: '16px 20px' }}>
+              <Empty dashed>No deleted items</Empty>
+            </div>
           ) : (
             <>
               <NoteRow>
@@ -96,10 +105,10 @@ export const RecoveryPage: React.FC = () => {
                       <Badge>{d.kind}</Badge>
                     </span>
                     <span className={c.listSub}>
-                      Deleted {relativeDate(d.deletedAt).toLowerCase()} · {d.slides} slide{d.slides === 1 ? '' : 's'}
+                      Deleted {relativeDate(d.deletedAt).toLowerCase()} · {contents(d)}
                     </span>
                   </span>
-                  <Button size="sm" disabled={busy} onClick={() => void restore(d)} title="Put this item back in the library">
+                  <Button size="sm" disabled={busy} onClick={() => void restore(d)}>
                     Restore
                   </Button>
                   <Button
@@ -107,7 +116,6 @@ export const RecoveryPage: React.FC = () => {
                     variant="danger"
                     disabled={busy}
                     onClick={() => setPurging(d)}
-                    title="Delete permanently"
                   >
                     Delete permanently
                   </Button>
@@ -115,11 +123,6 @@ export const RecoveryPage: React.FC = () => {
               ))}
             </>
           )}
-          {deleted.length === 0 ? (
-            <div style={{ padding: '0 20px 16px' }}>
-              <Empty dashed>Anything you delete from the library waits here until the retention window passes.</Empty>
-            </div>
-          ) : null}
         </Card>
       </Stack>
 
@@ -128,7 +131,11 @@ export const RecoveryPage: React.FC = () => {
         title="Delete permanently"
         danger
         confirmLabel="Delete"
-        message={`“${purging?.name ?? ''}” and its ${purging?.slides ?? 0} slides cannot be recovered after this.`}
+        message={
+          purging && (purging.kind === 'playlist' || purging.kind === 'schedule')
+            ? `“${purging.name}” cannot be recovered after this.`
+            : `“${purging?.name ?? ''}” and its ${purging?.slides ?? 0} slides cannot be recovered after this.`
+        }
         onConfirm={() => {
           if (purging) void purge(purging.id)
         }}

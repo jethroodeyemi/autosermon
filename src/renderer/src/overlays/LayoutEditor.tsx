@@ -32,9 +32,9 @@ import { regionFontBase } from '@/lib/fit'
 type Target = 'scripture' | 'notes'
 type Drafts = Record<Target, DisplayLayout>
 
-const TARGETS: Array<{ value: Target; label: string; title: string }> = [
-  { value: 'scripture', label: 'Scripture', title: 'Edit the Scripture layout' },
-  { value: 'notes', label: 'AI notes', title: 'Edit the AI notes layout' }
+const TARGETS: Array<{ value: Target; label: string }> = [
+  { value: 'scripture', label: 'Scripture' },
+  { value: 'notes', label: 'AI notes' }
 ]
 
 const REGION_LABEL: Record<LayoutRegionKind, string> = {
@@ -136,10 +136,25 @@ const Editor: React.FC = () => {
    * different one — so the theme it is already wearing is the one in view.
    */
   const openedFor = useStore((st) => st.layoutOutputId)
-  const [themeId, setThemeId] = useState<string | null>(() => {
+  const defaultIds = useStore((st) => st.settings?.display)
+  /**
+   * The theme of a kind that is in view when the editor lands on that kind:
+   * the screen's own, then the default for every screen, then the first.
+   * The same order ProgramView paints with, so the editor opens on what the
+   * screen is actually showing.
+   */
+  const themeIdFor = (t: Target): string | null => {
     const from = outputs.find((o) => o.id === openedFor)
-    return from?.scriptureLayoutId ?? family[0]?.id ?? null
-  })
+    const candidates = [
+      from ? (t === 'scripture' ? from.scriptureLayoutId : from.notesLayoutId) : null,
+      t === 'scripture' ? defaultIds?.scriptureLayoutId : defaultIds?.notesLayoutId
+    ]
+    for (const id of candidates) {
+      if (id && layouts.some((l) => l.id === id && l.target === t)) return id
+    }
+    return layouts.find((l) => l.target === t)?.id ?? null
+  }
+  const [themeId, setThemeId] = useState<string | null>(() => themeIdFor('scripture'))
 
   const themeOf = (id: string | null, t: Target): DisplayLayout => {
     const found = layouts.find((l) => l.id === id && l.target === t)
@@ -170,20 +185,39 @@ const Editor: React.FC = () => {
   const [snap, setSnap] = useState<SnapState>({ v: false, h: false })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  /** What waits on "Discard changes?": leaving the editor, or switching to the other kind. */
+  const [confirmFor, setConfirmFor] = useState<'close' | Target | null>(null)
+  const confirmOpen = confirmFor !== null
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const [assetUrl, setAssetUrl] = useState<string | null>(null)
   const [fadeKey, setFadeKey] = useState(0)
 
+  /*
+   * Scripture and AI notes are different themes, so switching between them
+   * loads one of the other kind.
+   *
+   * The switch used to change the list on the left and leave the scripture
+   * theme loaded: "Attached to" then put a scripture theme on a screen as its
+   * notes theme — and that screen showed no AI notes at all — and Reset
+   * followed by Save wrote a notes layout over the scripture theme.
+   */
+  const switchKind = (t: Target): void => {
+    if (t === draft.target) return
+    if (anyDirty) setConfirmFor(t)
+    else openTheme(themeIdFor(t), t)
+  }
+
+  /** Which of an output's fields holds a theme of this kind. */
+  const fieldFor = (t: Target): 'scriptureLayoutId' | 'notesLayoutId' =>
+    t === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
+
   /** The outputs a theme is currently painting. */
-  const attachedTo = (id: string): Output[] =>
-    outputs.filter((o) => (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === id)
+  const attachedTo = (l: DisplayLayout): Output[] => outputs.filter((o) => o[fieldFor(l.target)] === l.id)
 
   /** Put a theme on an output, or take it off and fall back to the default. */
-  const attach = async (id: string, outputId: string, on: boolean): Promise<void> => {
-    const field = target === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
-    await window.autosermon['program:updateOutput'](outputId, { [field]: on ? id : null })
+  const attach = async (l: DisplayLayout, outputId: string, on: boolean): Promise<void> => {
+    await window.autosermon['program:updateOutput'](outputId, { [fieldFor(l.target)]: on ? l.id : null })
   }
 
   /** A new theme starts as a copy of this one, which is how looks evolve. */
@@ -202,16 +236,19 @@ const Editor: React.FC = () => {
     { label: 'Attach to', header: true },
     ...outputs.map((o) => ({
       label: o.name,
-      checked: (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === l.id,
-      onSelect: () =>
-        void attach(
-          l.id,
-          o.id,
-          (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) !== l.id
-        )
+      checked: o[fieldFor(l.target)] === l.id,
+      onSelect: () => void attach(l, o.id, o[fieldFor(l.target)] !== l.id)
     })),
     { sep: true },
     { label: 'Duplicate', onSelect: () => void addTheme() },
+    // As a .aslayout file, which File → Import… reads back.
+    {
+      label: 'Export…',
+      onSelect: () =>
+        void window.autosermon['doc:export']('layout', [l.id]).catch((err: unknown) =>
+          toast.push('error', `Could not export “${l.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        )
+    },
     {
       label: 'Delete',
       danger: true,
@@ -230,13 +267,12 @@ const Editor: React.FC = () => {
    */
   const removeTheme = async (l: DisplayLayout): Promise<void> => {
     if (family.length <= 1) return
-    const field = target === 'scripture' ? 'scriptureLayoutId' : 'notesLayoutId'
-    for (const o of attachedTo(l.id)) {
-      await window.autosermon['program:updateOutput'](o.id, { [field]: null })
+    for (const o of attachedTo(l)) {
+      await window.autosermon['program:updateOutput'](o.id, { [fieldFor(l.target)]: null })
     }
     await window.autosermon['library:deleteLayout'](l.id)
     await refreshLibrary()
-    if (themeId === l.id) openTheme(family.find((x) => x.id !== l.id)?.id ?? null)
+    if (themeId === l.id) openTheme(family.find((x) => x.id !== l.id)?.id ?? null, l.target)
     toast.push('info', `“${l.name}” deleted`)
   }
 
@@ -316,11 +352,12 @@ const Editor: React.FC = () => {
   }
 
   const resetTarget = (): void => {
-    const def = defaultLayouts().find((l) => l.target === target)
+    // The theme's own kind, never the switch's: a notes layout must not be written over a scripture theme.
+    const def = defaultLayouts().find((l) => l.target === draft.target)
     if (!def) return
-    setLayout((l) => ({ ...clone(def), id: l.id, name: l.name }))
+    setLayout((l) => ({ ...clone(def), id: l.id, name: l.name, target: l.target }))
     setFadeKey((k) => k + 1)
-    toast.push('info', `${target === 'scripture' ? 'Scripture' : 'AI notes'} layout reset to the default`)
+    toast.push('info', `“${draft.name}” reset to the default`)
   }
 
   /* ---------------------------------------------------- dirty state */
@@ -330,7 +367,7 @@ const Editor: React.FC = () => {
   const close = useCallback((): void => setOverlay({ layoutOpen: false }), [setOverlay])
 
   const requestClose = (): void => {
-    if (anyDirty) setConfirmOpen(true)
+    if (anyDirty) setConfirmFor('close')
     else close()
   }
 
@@ -449,9 +486,9 @@ const Editor: React.FC = () => {
       label: 'Center vertically',
       onSelect: () => setRect(r.kind, { ...r.rect, y: (100 - r.rect.h) / 2 })
     },
-    { label: 'Fill the width', onSelect: () => setRect(r.kind, { ...r.rect, x: 6, w: 88 }) },
+    { label: 'Fill width', onSelect: () => setRect(r.kind, { ...r.rect, x: 6, w: 88 }) },
     {
-      label: 'Reset to the preset position',
+      label: 'Reset position',
       onSelect: () => {
         const preset = layout.preset === 'lower' ? 'lower' : 'full'
         setRect(r.kind, PRESET_RECTS[preset][r.kind] ?? r.rect)
@@ -459,7 +496,7 @@ const Editor: React.FC = () => {
     },
     { sep: true },
     {
-      label: r.visible ? 'Hide this region' : 'Show this region',
+      label: r.visible ? 'Hide region' : 'Show region',
       onSelect: () =>
         setLayout((l) => ({
           ...l,
@@ -472,7 +509,7 @@ const Editor: React.FC = () => {
     { label: 'Lower third preset', onSelect: () => applyPreset('lower') },
     { label: 'Full screen / center preset', onSelect: () => applyPreset('full') },
     { sep: true },
-    { label: 'Reset to the default layout', onSelect: resetTarget },
+    { label: 'Reset to default', onSelect: resetTarget },
     { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
   ]
 
@@ -549,17 +586,17 @@ const Editor: React.FC = () => {
           ← Back
         </Button>
         <span className={s.title}>Output theme</span>
-        {anyDirty && <Badge title="This layout has unsaved changes">Unsaved</Badge>}
+        {anyDirty && <Badge>Unsaved</Badge>}
         <span className="spacer" />
-        <Segmented value={target} options={TARGETS} onChange={setTarget} />
+        <Segmented value={target} options={TARGETS} onChange={switchKind} />
         <span className="spacer" />
-        <Button variant="subtle" title="Reset to the default layout" onClick={resetTarget}>
+        <Button variant="subtle" title="Reset to default" onClick={resetTarget}>
           Reset
         </Button>
         <Button variant="subtle" title="Discard changes" onClick={requestClose}>
           Cancel
         </Button>
-        <Button variant="primary" title="Save theme" disabled={saving} onClick={() => void save()}>
+        <Button variant="primary" disabled={saving} onClick={() => void save()}>
           {saving ? <Spinner /> : null}
           {saving ? 'Saving…' : 'Save theme'}
         </Button>
@@ -604,25 +641,21 @@ const Editor: React.FC = () => {
             <button
               type="button"
               className={s.themeAdd}
-              title="Duplicate this theme as a new one"
+              title="Duplicate theme"
               onClick={() => void addTheme()}
             >
               +
             </button>
           </div>
           {family.map((l) => {
-            const on = attachedTo(l.id)
+            const on = attachedTo(l)
             return (
               <button
                 key={l.id}
                 type="button"
                 className={l.id === themeId ? s.screenOn : s.screen}
                 aria-pressed={l.id === themeId}
-                title={
-                  on.length
-                    ? `${l.name} — on ${on.map((o) => o.name).join(', ')}`
-                    : `${l.name} — not attached to anything yet`
-                }
+                title={l.name}
                 onClick={() => openTheme(l.id)}
                 onContextMenu={(e) => openAt(e, themeMenu(l))}
               >
@@ -688,10 +721,8 @@ const Editor: React.FC = () => {
           </div>
 
           <p className={s.caption}>
-            Drag boxes to reposition · handles to resize · click a box to edit its style
             {region && (
               <span className={s.captionKeys}>
-                {'  '}
                 {`x ${Math.round(region.rect.x)}% y ${Math.round(region.rect.y)}% w ${Math.round(
                   region.rect.w
                 )}% h ${Math.round(region.rect.h)}%`}
@@ -705,16 +736,12 @@ const Editor: React.FC = () => {
             id: o.id,
             name: o.name,
             kind: o.windowed ? ('placeholder' as const) : ('display' as const),
-            on: (target === 'scripture' ? o.scriptureLayoutId : o.notesLayoutId) === draft.id
+            on: o[fieldFor(draft.target)] === draft.id
           }))}
-          onAttach={(outputId, on) => void attach(draft.id, outputId, on)}
+          onAttach={(outputId, on) => void attach(draft, outputId, on)}
           layout={layout}
           regionKind={region ? region.kind : regionKind}
-          regionOptions={layout.regions.map((r) => ({
-            value: r.kind,
-            label: REGION_LABEL[r.kind],
-            title: `Style the ${REGION_LABEL[r.kind].toLowerCase()}`
-          }))}
+          regionOptions={layout.regions.map((r) => ({ value: r.kind, label: REGION_LABEL[r.kind] }))}
           onRegionKind={setRegionKind}
           onLayout={setLayout}
           onStyle={setStyle}
@@ -728,12 +755,17 @@ const Editor: React.FC = () => {
 
       <ConfirmDialog
         open={confirmOpen}
-        title="Discard layout changes?"
-        message="The changes you made to this display layout have not been saved. Discard them and close the editor?"
+        title="Discard changes?"
+        message="Your unsaved changes to this theme will be lost."
         confirmLabel="Discard"
         danger
-        onConfirm={close}
-        onClose={() => setConfirmOpen(false)}
+        onConfirm={() => {
+          const next = confirmFor
+          setConfirmFor(null)
+          if (next === 'close') close()
+          else if (next) openTheme(themeIdFor(next), next)
+        }}
+        onClose={() => setConfirmFor(null)}
       />
 
       {menu}

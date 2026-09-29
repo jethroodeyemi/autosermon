@@ -221,7 +221,7 @@ const fetchTo = async (ctx: ServiceContext, what: { label: string; url: string; 
   const part = `${dest}.part`
   await fs.mkdir(path.dirname(dest), { recursive: true })
   const res = await fetch(what.url)
-  if (!res.ok || !res.body) throw new Error(`${what.label}: download failed (${res.status} ${res.statusText}).`)
+  if (!res.ok || !res.body) throw new Error(`Could not download ${what.label}. Check the internet connection.`)
   const total = Number(res.headers.get('content-length') ?? 0) || what.bytes
   const out = createWriteStream(part)
   const reader = res.body.getReader()
@@ -283,27 +283,27 @@ export const untar = (gz: Uint8Array): Map<string, Uint8Array> => {
 export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean; error?: string }> => {
   const native = nativeFor()
   if (!native) {
-    return { ok: false, error: `sherpa-onnx publishes no build for ${process.platform} on ${process.arch} that this app can install.` }
+    return { ok: false, error: 'The speech engine is not available for this computer.' }
   }
   const { tarballs } = engineFor(native)
   if (await engineInstalled(ctx)) return { ok: true }
   const dir = engineDir(ctx)
   try {
-    ctx.toast('info', 'Downloading the NVIDIA speech engine…')
+    ctx.toast('info', 'Downloading the speech engine…')
     for (const tb of tarballs) {
       const tmp = path.join(dir, `${tb.name}-${ENGINE_VERSION}.tgz`)
       await fetchTo(ctx, { label: 'Speech engine', url: tb.url, bytes: 10_000_000 }, tmp)
       const bytes = await fs.readFile(tmp)
       await fs.rm(tmp, { force: true })
       const digest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
-      if (digest !== tb.integrity) throw new Error(`${tb.name} did not match the checksum npm publishes for it.`)
+      if (digest !== tb.integrity) throw new Error('The speech engine download is damaged. Try again.')
       for (const [name, body] of untar(new Uint8Array(bytes))) {
         const dest = path.join(dir, tb.name, name)
         await fs.mkdir(path.dirname(dest), { recursive: true })
         await fs.writeFile(dest, body)
       }
     }
-    if (!(await engineInstalled(ctx))) throw new Error('the engine is missing files after unpacking.')
+    if (!(await engineInstalled(ctx))) throw new Error('The speech engine is incomplete. Try again.')
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -312,7 +312,7 @@ export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean;
 
 export const installNvidiaModel = async (ctx: ServiceContext, id: string): Promise<{ ok: boolean; error?: string }> => {
   const def = nvidiaModel(id)
-  if (!def) return { ok: false, error: `${id} is not an NVIDIA model.` }
+  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
   const engine = await installEngine(ctx)
   if (!engine.ok) return engine
   try {
@@ -322,10 +322,10 @@ export const installNvidiaModel = async (ctx: ServiceContext, id: string): Promi
         if ((await sizeOf(dest)) === bytes) continue
         await fetchTo(ctx, { label: `${def.name} (${name})`, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest)
         const got = await sizeOf(dest)
-        if (got !== bytes) throw new Error(`${name} arrived at ${got} bytes; ${bytes} were expected.`)
+        if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
       }
     }
-    ctx.toast('success', `${def.name} is installed.`)
+    ctx.toast('success', `${def.name} installed.`)
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

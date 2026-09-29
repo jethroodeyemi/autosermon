@@ -13,33 +13,34 @@ import { Button, Card, ConfirmDialog, Kbd, useToast } from '@/components/ui'
 import { InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 import { chordFromEvent, isMac } from '@/lib/chord'
+import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 
 /** Stored in the hotkey map so it persists with everything else. */
 const VOICE_KEY = 'voiceSlideControl'
 
-const LABELS: Record<string, { label: string; desc: string }> = {
-  toggleAutoTrigger: { label: 'Toggle auto trigger', desc: 'Enable or disable auto trigger without changing tabs.' },
-  toggleTranscription: { label: 'Start / stop transcription', desc: 'Start or stop transcription.' },
-  toggleRecording: { label: 'Start / stop recording', desc: 'Start or stop video and audio recording together.' },
-  clearOutput: { label: 'Clear / off live', desc: 'Clear the current live program output.' },
-  clearSlideLayer: {
-    label: 'Clear slide layer',
-    desc: 'Take the slide down and leave the media layer up.'
-  },
-  clearMediaLayer: {
-    label: 'Clear media layer',
-    desc: 'Take the background down and leave the slide up.'
-  },
-  stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item.' },
-  toggleStageTimer: { label: 'Start / stop stage timer', desc: 'Stop the active timer, or start the next item.' },
-  quickTimer: { label: 'Quick timer', desc: 'Open the quick timer entry box.' },
-  quickImport: { label: 'Quick import', desc: 'Open the slides quick import text box.' },
-  slideSearch: { label: 'Slide search', desc: 'Open quick search across titles, artists, and slide text.' },
-  openAssistant: { label: 'Open AI assistant', desc: 'Open or close the global AI assistant.' },
-  nextSlide: { label: 'Next slide', desc: 'Advance the program output to the next slide.' },
-  prevSlide: { label: 'Previous slide', desc: 'Go back to the previous slide.' },
-  blackout: { label: 'Blackout', desc: 'Cut the audience display to black.' },
-  openSettings: { label: 'Settings', desc: 'Open the settings screen.' }
+/*
+ * Named for what the operator sees. `toggleAutoTrigger` flips the Auto live
+ * switch in the Detected panel, and `toggleStageTimer` starts or pauses the
+ * countdown that is up (useHotkeys.ts: timer:start / timer:pause); it neither
+ * stops a timer nor starts the next item, which is Stage go next.
+ */
+const LABELS: Record<string, { label: string; desc?: string }> = {
+  toggleAutoTrigger: { label: 'Auto live on / off' },
+  toggleTranscription: { label: 'Start / stop transcription' },
+  toggleRecording: { label: 'Start / stop recording', desc: 'Video and audio together' },
+  clearOutput: { label: 'Clear output' },
+  clearSlideLayer: { label: 'Clear slide layer', desc: 'Leaves the background up' },
+  clearMediaLayer: { label: 'Clear media layer', desc: 'Leaves the slide up' },
+  stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item' },
+  toggleStageTimer: { label: 'Start / pause stage timer' },
+  quickTimer: { label: 'Quick timer' },
+  quickImport: { label: 'Quick import', desc: 'Paste text to make slides' },
+  slideSearch: { label: 'Slide search', desc: 'Search titles, artists and slide text' },
+  openAssistant: { label: 'Open AI assistant' },
+  nextSlide: { label: 'Next slide' },
+  prevSlide: { label: 'Previous slide' },
+  blackout: { label: 'Blackout' },
+  openSettings: { label: 'Settings' }
 }
 
 const humanise = (id: string): string =>
@@ -102,7 +103,7 @@ export const HotkeysPage: React.FC = () => {
       <PageHead
         id="hotkeys"
         actions={
-          <Button onClick={() => setResetOpen(true)} title="Restore the shipped shortcuts">
+          <Button onClick={() => setResetOpen(true)}>
             Reset to defaults
           </Button>
         }
@@ -114,22 +115,22 @@ export const HotkeysPage: React.FC = () => {
           ) : (
             ids.map((id) => {
               const binding = hotkeys[id]
-              const meta = LABELS[id] ?? { label: humanise(id), desc: 'Custom shortcut.' }
+              const meta = LABELS[id] ?? { label: humanise(id) }
               return (
                 <div key={id} className={c.listRow} style={{ minHeight: 52 }}>
                   <span className={c.listMain}>
                     <span style={{ fontWeight: 500 }}>{meta.label}</span>
-                    <span className={c.listSub}>{meta.desc}</span>
+                    {meta.desc ? <span className={c.listSub}>{meta.desc}</span> : null}
                   </span>
                   {arming === id ? (
-                    <span className={`${c.keyCap} ${c.keyCapArmed}`}>Press a chord…</span>
+                    <span className={`${c.keyCap} ${c.keyCapArmed}`}>Press keys…</span>
                   ) : (
                     <Kbd>{formatChord(binding.key)}</Kbd>
                   )}
                   <Button
                     size="sm"
                     variant={arming === id ? 'primary' : 'subtle'}
-                    title={arming === id ? 'Press a chord, or Escape to cancel' : 'Record a new shortcut'}
+                    title={arming === id ? 'Press Esc to cancel' : 'Record a new shortcut'}
                     onClick={() => setArming(arming === id ? null : id)}
                   >
                     {arming === id ? 'Cancel' : 'Set'}
@@ -147,18 +148,26 @@ export const HotkeysPage: React.FC = () => {
           )}
         </Card>
 
-        <Card title="Voice commands" desc="Uses the current transcription stream.">
-          <InfoRow label="Bible references" value="“John 3:16” · “Romans chapter 8 verse 28”" />
-          <InfoRow label="Verse navigation" value="“next verse” · “previous verse” · “next chapter”" />
-          <InfoRow label="Verse jumps" value="“go to verse 5” · “jump to verse 16”" />
+        {/*
+          Every spoken command changes what is on the screens, so every one
+          of them waits for this one switch (transcription/voice.ts). Only a
+          reference said aloud works without it, and that is verse
+          detection, not a command.
+        */}
+        <Card title="Voice commands" desc="Work while transcription is running">
+          <InfoRow label={SPOKEN_REFERENCES[0]} value={SPOKEN_REFERENCES[1]} />
           <SwitchRow
-            label="Enable slide control voice commands"
-            desc="Also listens for “next slide”, “previous slide” and “clear screen”."
+            label="Screen commands"
             checked={voice}
             onChange={(enabled) =>
               void patchSettings({ hotkeys: { ...hotkeys, [VOICE_KEY]: { key: '', enabled } } })
             }
           />
+          <div className={voice ? undefined : c.disabledBlock} aria-disabled={!voice}>
+            {VOICE_COMMANDS.map(([label, value]) => (
+              <InfoRow key={label} label={label} value={value} />
+            ))}
+          </div>
         </Card>
       </Stack>
 
@@ -166,7 +175,7 @@ export const HotkeysPage: React.FC = () => {
         open={resetOpen}
         title="Reset shortcuts"
         confirmLabel="Reset"
-        message="Every shortcut goes back to the binding AutoSermon ships with."
+        message="All shortcuts go back to their defaults."
         onConfirm={() => {
           void patchSettings({ hotkeys: { ...DEFAULT_HOTKEYS, [VOICE_KEY]: { key: '', enabled: voice } } })
           push('success', 'Shortcuts reset.')

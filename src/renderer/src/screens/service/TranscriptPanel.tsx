@@ -259,10 +259,10 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
     .catch((err: unknown) => {
       const name = err instanceof Error ? err.name : ''
       if (name === 'NotAllowedError' || name === 'SecurityError') {
-        publish({ error: 'Microphone access was denied, so nothing can be transcribed.', denied: true })
+        publish({ error: 'Microphone access was denied.', denied: true })
       } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
         publish({
-          error: 'The selected microphone is unavailable. Pick another input in Transcription settings.',
+          error: 'Microphone unavailable. Pick another in Transcription settings.',
           denied: false
         })
       } else {
@@ -335,7 +335,7 @@ function useTranscriptionCapture(): CaptureState {
           syncCapture(captureInputs(useStore.getState()), true)
         } else {
           publish({
-            error: 'AutoSermon still does not have microphone access. Grant it in your system privacy settings.',
+            error: 'Still no microphone access. Allow it in system privacy settings.',
             denied: true
           })
         }
@@ -619,7 +619,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
            */
           title={
             autoRunning
-              ? 'The app is running the service and needs to hear the room. Stop it from the Auto button.'
+              ? 'Controlled by Auto'
               : 'Start / stop transcription (Shift+T)'
           }
           disabled={busy || autoRunning}
@@ -644,7 +644,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         <div className={cx(s.banner, s.bannerDanger)} role="alert">
           <p className={s.bannerText}>{transcription.message ?? 'Transcription stopped unexpectedly.'}</p>
           <div className={s.bannerRow}>
-            <Button size="xs" onClick={() => void toggleTranscription()} title="Try starting transcription again">
+            <Button size="xs" onClick={() => void toggleTranscription()}>
               Try again
             </Button>
             <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
@@ -659,12 +659,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <p className={s.bannerText}>{capture.error}</p>
           <div className={s.bannerRow}>
             {capture.denied && (
-              <Button
-                size="xs"
-                variant="primary"
-                onClick={capture.requestAccess}
-                title="Ask the system for microphone access"
-              >
+              <Button size="xs" variant="primary" onClick={capture.requestAccess}>
                 Request access
               </Button>
             )}
@@ -681,7 +676,6 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           <input
             value={query}
             placeholder="Search transcript"
-            title="Search within the transcript"
             aria-label="Search transcript"
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -697,7 +691,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             </button>
           )}
         </InputGroup>
-        <label className={s.checkLabel} title="Follow the latest line">
+        <label className={s.checkLabel}>
           <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
           Auto-scroll
         </label>
@@ -708,9 +702,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       <div className={s.trBody} ref={bodyRef}>
         {!showTranscript ? (
           <div className={s.trEmpty}>
-            <p className={s.trEmptyText}>
-              The transcript is hidden. Turn it back on from the ··· menu under Display options.
-            </p>
+            <p className={s.trEmptyText}>Transcript hidden</p>
             <Button size="xs" onClick={() => setShowTranscript(true)}>
               Show transcript
             </Button>
@@ -721,7 +713,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
               <div
                 key={line.id}
                 className={cx(s.line, !line.final && s.lineInterim)}
-                title={line.final ? 'Right-click for options' : 'Still being refined · right-click for options'}
+                title={line.final ? undefined : 'Still being refined'}
                 onContextMenu={(e) => openAt(e, lineMenu(line))}
               >
                 <span className={s.lineTime}>{ms(line.t)}</span>
@@ -730,7 +722,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                   <button
                     type="button"
                     className={s.lineAdd}
-                    title="Add this line as a slide"
+                    title="Add as slide"
                     aria-label={`Add "${line.text.slice(0, 40)}" as a slide`}
                     onClick={() => void addAsSlide(line.text)}
                   >
@@ -742,7 +734,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           </div>
         ) : transcript.length > 0 ? (
           <div className={s.trEmpty}>
-            <p className={s.trEmptyText}>No transcript line matches “{query.trim()}”.</p>
+            <p className={s.trEmptyText}>No lines match “{query.trim()}”</p>
             <Button size="xs" onClick={() => setQuery('')}>
               Clear search
             </Button>
@@ -752,13 +744,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             <div className={s.micIcon} aria-hidden>
               <div className={s.micIconInner} />
             </div>
-            <p className={s.trEmptyText}>
-              {listening
-                ? 'Listening… the first words will appear here within a few seconds.'
-                : showAddToSlide
-                  ? 'Press Start to transcribe. Any line can be dropped into a slide with +.'
-                  : 'Press Start. Bible references are detected automatically as the speaker talks.'}
-            </p>
+            <p className={s.trEmptyText}>{listening ? 'Listening…' : 'Press Start to transcribe'}</p>
           </div>
         )}
       </div>

@@ -355,7 +355,7 @@ test.describe('ai: default provider', () => {
 
     const settings = await invoke<Settings>(h.page, 'settings:get')
     expect(settings.ai.defaultProvider).toBe('ollama')
-    await patch({ ai: { defaultProvider: 'cloud' } })
+    await patch({ ai: { defaultProvider: '' } })
   })
 })
 

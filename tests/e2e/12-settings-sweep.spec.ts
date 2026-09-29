@@ -14,6 +14,7 @@
 import { expect, test } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
 import type { Settings } from '../../src/shared/types'
+import { CLOUD_LIVE } from '../../src/shared/cloud'
 
 let h: Harness
 
@@ -177,11 +178,12 @@ test.describe('every setting round-trips', () => {
       { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
       {
         path: ['transcription', 'cloudProvider'],
-        values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']
+        values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
       },
       { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
       { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
-      { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+      // '' is "no provider chosen". Cloud is not a value while it is not live.
+      { path: ['ai', 'defaultProvider'], values: ['', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
       { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
       { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
     ]
@@ -197,6 +199,13 @@ test.describe('every setting round-trips', () => {
       await patch(nest(path, original))
     }
     expect(failures, failures.join('\n')).toEqual([])
+  })
+
+  test('a default provider of AutoSermon Cloud becomes no provider while Cloud is not live', async () => {
+    // The old shipped default. A file or a patch that still names it must not
+    // leave every AI feature failing against a service that is not there.
+    const after = await patch({ ai: { defaultProvider: 'cloud' } })
+    expect(after.ai.defaultProvider).toBe('')
   })
 
   test('an invalid enum value is rejected rather than stored', async () => {

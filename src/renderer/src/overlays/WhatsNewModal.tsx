@@ -90,8 +90,9 @@ export const WhatsNewModal: React.FC = () => {
     >
       {(listening || live) && !update.download && (
         <p className={s.warning} role="note">
-          {live ? 'The output is on air' : 'AutoSermon is listening'}. Updating closes the app and reopens it, which
-          takes the screens and the transcript down for a moment — after the service is the better time.
+          {live
+            ? 'Updating now restarts the app and blanks the screens.'
+            : 'Updating now restarts the app and stops transcription.'}
         </p>
       )}
 
@@ -112,7 +113,7 @@ export const WhatsNewModal: React.FC = () => {
           )}
         </div>
       ) : (
-        <p className={s.notes}>This release came without notes here; everything it changes is on autosermon.app.</p>
+        <p className={s.notes}>No release notes for this version</p>
       )}
 
       {downloading && (
@@ -123,8 +124,8 @@ export const WhatsNewModal: React.FC = () => {
       {update.state === 'error' && update.message && <p className={s.error}>{update.message}</p>}
       <p className={s.restart}>
         {update.download
-          ? 'The new version downloads in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications to replace this one. Your library and settings stay as they are.'
-          : 'AutoSermon closes and reopens on the new version. Your library and settings stay as they are.'}
+          ? 'Quit AutoSermon, open the download and drag AutoSermon into Applications.'
+          : 'AutoSermon restarts on the new version.'}
       </p>
     </Modal>
   )

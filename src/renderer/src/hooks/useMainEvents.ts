@@ -16,16 +16,66 @@ export function useMainEvents(): void {
       }
       if (event.type === 'menu:action') {
         const s = useStore.getState()
+        /*
+         * The menu bar's commands (main/menu.ts). They were sent under these
+         * names while this switch only knew the short ones, so every item in
+         * the Windows and Linux menu bar did nothing.
+         */
+        const display = /^output:display:(none|-?\d+)$/.exec(event.action)
+        if (display) {
+          void window.autosermon['program:setDisplay'](display[1] === 'none' ? null : Number(display[1]))
+          return
+        }
         switch (event.action) {
-          case 'search': setOverlay({ searchOpen: true }); break
+          case 'search':
+          case 'slide:search': setOverlay({ searchOpen: true }); break
           case 'assistant': setOverlay({ assistantOpen: !s.assistantOpen }); break
-          case 'shortcuts': setOverlay({ shortcutsOpen: true }); break
+          case 'shortcuts':
+          case 'help:shortcuts': setOverlay({ shortcutsOpen: true }); break
           case 'quickImport': setOverlay({ quickImportOpen: true }); break
-          case 'clearOutput': void s.clearLive(); break
-          case 'goLive': void s.setAudience(true); break
-          case 'blackout': void window.autosermon['program:blackout'](!s.program.blackout); break
-          case 'settings': s.setSettingsPage('account'); break
+          case 'clearOutput':
+          case 'output:clear': void s.clearLive(); break
+          case 'goLive':
+          case 'output:golive': void s.setAudience(true); break
+          case 'blackout':
+          case 'output:blackout': void window.autosermon['program:blackout'](!s.program.blackout); break
+          case 'output:layouts': setOverlay({ layoutOpen: true }); break
+          case 'settings':
+          case 'settings:open': s.setSettingsPage('account'); break
+          case 'help:about': s.setSettingsPage('version'); break
+          case 'app:checkUpdates':
+            s.setSettingsPage('version')
+            void window.autosermon['app:checkUpdates']()
+            break
           case 'onboarding': setOverlay({ onboardingOpen: true }); break
+          case 'playlist:new':
+          case 'item:new':
+            s.setScreen('service')
+            setOverlay({ menuRequest: event.action })
+            break
+          case 'doc:import': void window.autosermon['doc:import'](); break
+          case 'doc:restore': void window.autosermon['doc:restore'](); break
+          case 'doc:backup': void window.autosermon['doc:backup'](); break
+          case 'doc:export': {
+            // The playlist that is open, as a service; else the item that is.
+            const target: ['service' | 'item', string] | null = s.activePlaylistId
+              ? ['service', s.activePlaylistId]
+              : s.activeItemId
+                ? ['item', s.activeItemId]
+                : null
+            if (!target) {
+              push('info', 'Open a playlist or an item to export it.')
+              break
+            }
+            void window.autosermon['doc:export'](target[0], [target[1]])
+            break
+          }
+          case 'help:logs':
+            void window.autosermon['app:info']().then((info) => {
+              const logs = info.paths.logs
+              if (logs) void window.autosermon['app:openPath'](logs)
+            })
+            break
           default: break
         }
         return

@@ -28,7 +28,8 @@ import { _electron as electron, expect, test, type Locator, type Page } from '@p
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { CLOUD_LIVE } from '../../src/shared/cloud'
 import {
   FEATURE_LABELS,
   PLANS,
@@ -57,11 +58,7 @@ import {
 const STANDARD_UNLOCKS: FeatureId[] = [
   'cloudTranscription',
   'smartBibleSearch',
-  'paraphraseFull',
   'aiSlideBuilder',
-  'keyPointExtraction',
-  'followAlong',
-  'smartRecorder',
   'proPresenter',
   'webOutput',
   'assistant',
@@ -309,7 +306,7 @@ test.describe('a lapsed paid subscription', () => {
 let h: Harness
 
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ env: NO_AI_KEYS })
 })
 
 test.afterAll(async () => {
@@ -351,14 +348,19 @@ test.describe('the account page reports each paid tier honestly', () => {
     await asPlan('free', { signedIn: false, active: false, email: null })
   })
 
-  /** Every number the operator is shown, per tier, read off the real page. */
-  const EXPECTED: Record<'standard' | 'pro' | 'scale', { name: string; credits: string; minutes: string; devices: string }> = {
-    standard: { name: 'Standard', credits: '0 / 15,000', minutes: '0 min / 30 h', devices: '0 / 2' },
-    pro: { name: 'Pro', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 / 3' },
-    scale: { name: 'Scale', credits: '0 / 40,000', minutes: '0 min / 60 h', devices: '0 / 3' }
+  /**
+   * Every number the operator is shown, per tier, read off the real page.
+   *
+   * Only devices: the AI credit and cloud transcription meters measured
+   * AutoSermon Cloud, which is not live, and are gone from the page.
+   */
+  const EXPECTED: Record<'standard' | 'pro' | 'scale', { name: string; devices: string }> = {
+    standard: { name: 'Standard', devices: '0 / 2' },
+    pro: { name: 'Pro', devices: '0 / 3' },
+    scale: { name: 'Scale', devices: '0 / 3' }
   }
 
-  /** Devices are a meter beside the other two allowances; 38 covers the cap itself. */
+  /** Devices are the one meter left; 38 covers the cap itself. */
   const seatMeter = (): Locator =>
     h.page.locator('[class*="listRow"]').filter({ hasText: 'Devices signed in' })
 
@@ -369,12 +371,10 @@ test.describe('the account page reports each paid tier honestly', () => {
       await openSettings('account')
 
       await expect(h.page.getByText('spec32+paid@church.test')).toBeVisible()
-      // The meters are what an operator plans a service around. A cap read
-      // from the wrong tier is the whole bug this catches.
-      await expect(h.page.getByText(want.credits, { exact: false }).first()).toBeVisible()
-      await expect(h.page.getByText(want.minutes, { exact: false }).first()).toBeVisible()
+      // A cap read from the wrong tier is the whole bug this catches.
       await expect(seatMeter()).toContainText(want.devices)
-      await expect(h.page.getByText('Resets every month.').first()).toBeVisible()
+      // Nothing on the page promises AutoSermon Cloud.
+      await expect(h.page.getByText(/AI credits|Cloud transcription/)).toHaveCount(0)
       // A live subscription says nothing about being inactive.
       await expect(h.page.getByText('subscription inactive')).toBeHidden()
     })
@@ -384,11 +384,8 @@ test.describe('the account page reports each paid tier honestly', () => {
     await asPlan('pro', { active: false })
     await openSettings('account')
 
-    // Free's numbers, not Pro's: 200 credits a week and the two-hour trial.
-    await expect(h.page.getByText('0 / 200', { exact: false }).first()).toBeVisible()
-    await expect(h.page.getByText('0 min / 2 h', { exact: false }).first()).toBeVisible()
+    // Free's seat, not Pro's three.
     await expect(seatMeter()).toContainText('0 / 1')
-    await expect(h.page.getByText('Lifetime allowance on Free.')).toBeVisible()
     await expect(h.page.getByText('subscription inactive')).toBeVisible()
 
     // The account is not lost: the operator is still signed in as themselves.
@@ -430,46 +427,21 @@ interface Surface {
   locked: (page: Page) => Promise<boolean>
 }
 
+/*
+ * The AI slide builder, the assistant and the schedule importer are not here. They were plan-gated
+ * only because they spent AutoSermon Cloud's credits, and Cloud is not live
+ * (`CLOUD_LIVE`): they run on the church's own provider on every plan, and
+ * without one they say so. `the AI features ask for a provider` below covers
+ * them.
+ */
 const SURFACES: Surface[] = [
-  {
-    feature: 'aiSlideBuilder',
-    name: 'Service → AI slide builder',
-    async locked(page) {
-      await goTo(page, 'service')
-      const button = page.getByRole('button', { name: /AI slide builder/ })
-      // LockBadge appends the plan name (or "No credit") beside the label.
-      return (await button.innerText()).trim() !== 'AI slide builder'
-    }
-  },
-  {
-    feature: 'assistant',
-    name: 'Assistant → composer',
-    async locked(page) {
-      await page.evaluate(() => {
-        const store = (
-          window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }
-        ).__STORE__
-        store.getState().setOverlay({ assistantOpen: true })
-      })
-      const composer = page.getByLabel('Message the assistant')
-      await composer.waitFor({ state: 'visible' })
-      const disabled = await composer.isDisabled()
-      await page.evaluate(() => {
-        const store = (
-          window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }
-        ).__STORE__
-        store.getState().setOverlay({ assistantOpen: false })
-      })
-      return disabled
-    }
-  },
   {
     feature: 'webOutput',
     name: 'Settings → Display → Web display',
     async locked(page) {
       await openSettings('display', 'Web display')
       // The row is only a button when it can be clicked; a locked one is a div.
-      return (await page.getByRole('button', { name: /Anyone on your network can open this URL/ }).count()) === 0
+      return (await page.getByRole('button', { name: /Show the audience screen in a browser on your network/ }).count()) === 0
     }
   },
   {
@@ -477,23 +449,7 @@ const SURFACES: Surface[] = [
     name: 'Settings → Integrations → ProPresenter',
     async locked(page) {
       await openSettings('integrations')
-      return (await page.getByRole('button', { name: /Text file output and slide triggers/ }).count()) === 0
-    }
-  },
-  {
-    feature: 'scheduleImporter',
-    name: 'Timer → Load schedule → From image (AI)',
-    async locked(page) {
-      await goTo(page, 'timer')
-      await page.getByTitle('Load a saved schedule').click()
-      await page.getByRole('menuitem', { name: 'Load schedule' }).hover()
-      const item = page.getByRole('menuitem', { name: /From image \(AI\)/ })
-      await item.waitFor({ state: 'visible' })
-      // A locked import names the plan in the menu itself: "— Standard".
-      const label = (await item.innerText()).trim()
-      await page.keyboard.press('Escape')
-      await page.waitForTimeout(120)
-      return label !== 'From image (AI)'
+      return (await page.getByRole('button', { name: /Writes what is on screen to text files/ }).count()) === 0
     }
   }
 ]
@@ -503,7 +459,7 @@ test.describe('what the paid tiers actually unlock in the app', () => {
     await asPlan('free', { signedIn: false, active: false, email: null })
   })
 
-  test('Standard unlocks all five of its gated surfaces, and Pro keeps every one', async () => {
+  test('Standard unlocks each of its gated surfaces, and Pro keeps every one', async () => {
     const onStandard: Record<string, boolean> = {}
     const onPro: Record<string, boolean> = {}
 
@@ -531,7 +487,7 @@ test.describe('what the paid tiers actually unlock in the app', () => {
     }
   })
 
-  test('a lapsed Pro loses all five, and each one names the plan that brings it back', async () => {
+  test('a lapsed Pro loses each one, and each one names the plan that brings it back', async () => {
     for (const surface of SURFACES) {
       await asPlan('pro', { active: false })
       expect(await surface.locked(h.page), `${surface.name} must re-lock when Pro lapses`).toBe(true)
@@ -549,36 +505,45 @@ test.describe('what the paid tiers actually unlock in the app', () => {
 
     await asPlan('standard')
     await openSettings('integrations')
-    await h.page.getByRole('button', { name: /Text file output and slide triggers/ }).click()
+    await h.page.getByRole('button', { name: /Writes what is on screen to text files/ }).click()
     // The effect, not the affordance: the setting the output actually reads.
     await expect.poll(() => storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(true)
 
     await invoke(h.page, 'settings:patch', { integrations: { proPresenter: false } })
     await asPlan('pro', { active: false })
     await openSettings('integrations')
-    await expect(h.page.getByRole('button', { name: /Text file output and slide triggers/ })).toHaveCount(0)
+    await expect(h.page.getByRole('button', { name: /Writes what is on screen to text files/ })).toHaveCount(0)
     expect(await storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(false)
   })
 
-  test('Online Bible search switches on a paid tier and is refused when the plan lapses', async () => {
-    await asPlan('standard')
+  test('Online Bible search is not plan-locked, and without a provider says it needs one', async () => {
+    /*
+     * Online search spent Cloud credits once. Cloud is not live, so it runs on
+     * the church's own provider whatever the plan — a lapsed Pro switches it
+     * on as readily as Standard — and with no provider connected the chip
+     * beside the switch says so and opens Settings → AI providers.
+     */
+    await asPlan('pro', { active: false })
     await goTo(h.page, 'bible')
+    // The switch is on the Search tab only; the chapter browser does not search.
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('chat'))
     await h.page.getByRole('tab', { name: 'Online' }).first().click()
-    // Smart search is meaning-matching against the subscription: on Standard
-    // the mode really changes.
     await expect.poll(() => storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(false)
 
+    // The search chip, not the AI notes switch's own chip beside the Detected panel.
+    const searchChip = h.page.locator('button[title^="Online search needs an AI provider"]')
+    const chip = searchChip.first()
+    await expect(chip).toBeVisible()
+    await chip.click()
+    await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('ai')
+
+    await goTo(h.page, 'bible')
     await h.page.getByRole('tab', { name: 'Offline' }).first().click()
     await expect.poll(() => storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(true)
-
-    await asPlan('pro', { active: false })
-    await h.page.getByRole('tab', { name: 'Online' }).first().click()
-    await h.page.waitForTimeout(200)
-    // Refused, and left where it was rather than half-switched.
-    expect(await storeState<boolean>(h.page, 'bibleSearchLocal')).toBe(true)
+    await expect(searchChip).toHaveCount(0)
   })
 
-  test('a spent Pro is told about its credits, and is never offered Scale', async () => {
+  test('spent Cloud credits lock nothing while Cloud is not live', async () => {
     await asPlan('pro', { usage: { ...emptyUsage(), since: new Date().toISOString(), credits: 40_000 } })
     await h.page.evaluate(() => {
       const store = (
@@ -587,12 +552,12 @@ test.describe('what the paid tiers actually unlock in the app', () => {
       store.getState().setOverlay({ assistantOpen: true })
     })
 
-    const banner = h.page.getByRole('status').filter({ hasText: /AI credit/ })
-    await expect(banner).toContainText('You have used every AI credit in this month.')
-    // Nothing above Pro is for sale, so the button falls back to the plan list.
-    await expect(banner.getByRole('button', { name: 'See plans' })).toBeVisible()
+    // What the assistant is missing is a provider, not credits or a plan.
+    const banner = h.page.getByRole('status').filter({ hasText: /assistant/ })
+    await expect(banner).toContainText('The assistant needs an AI provider')
+    await expect(banner).not.toContainText('credit')
+    await expect(banner.getByRole('button', { name: 'Set up AI provider' })).toBeVisible()
     await expect(h.page.getByRole('button', { name: /Upgrade to Scale/ })).toHaveCount(0)
-    await expect(h.page.getByLabel('Message the assistant')).toBeDisabled()
 
     await h.page.evaluate(() => {
       const store = (
@@ -621,10 +586,10 @@ test.describe('the renderer cannot grant itself a plan', () => {
       message = err.message
     })
 
-    expect(message, 'main must refuse a cloud completion it has no entitlement for').toContain(
-      'needs an account'
-    )
-    expect(message).toContain('Standard')
+    // Cloud is not live, so main refuses every Cloud completion whatever the
+    // store claims — and with no provider connected it says what to add.
+    expect(message, 'main must refuse a cloud completion').toContain('No AI provider is set up')
+    expect(message).not.toContain('Standard')
     await asPlan('free', { signedIn: false, active: false, email: null })
   })
 })
@@ -684,6 +649,9 @@ async function launchSeeded(seed: AccountState): Promise<Harness> {
   }
 }
 
+/** What every AI request answers while no provider is connected (ai/providers.ts). */
+const NO_PROVIDER = 'No AI provider is set up. Add one in Settings → AI providers.'
+
 /** The error a cloud completion comes back with, or '' when it succeeds. */
 const cloudCompletionError = async (page: Page): Promise<string> => {
   let message = ''
@@ -709,20 +677,21 @@ const cloudTranscribeError = async (page: Page): Promise<string> => {
 
 test.describe('main enforces the plan it actually holds', () => {
   test('an active Pro snapshot passes the gate and fails only for want of a sign-in', async () => {
+    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
     const seeded = await launchSeeded(account({ plan: 'pro' }))
     try {
       const state = await invoke<AccountState>(seeded.page, 'account:state')
       expect(state.plan).toBe('pro')
       expect(state.active).toBe(true)
 
-      // Not "upgrade to Standard": the plan is fine, the credential is not.
-      // Getting this far is what proves the gate let a paid account through.
+      // Cloud AI is not live, so a paid plan unlocks no Cloud completion:
+      // what is missing is a provider of the church's own, never a plan.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain('active subscription')
+      expect(ai).toContain(NO_PROVIDER)
       expect(ai).not.toContain('needs an account on Standard')
 
       const asr = await cloudTranscribeError(seeded.page)
-      expect(asr).toContain('Sign in to your AutoSermon account')
+      expect(asr).toContain('Sign in to use AutoSermon Cloud transcription')
     } finally {
       await seeded.close()
     }
@@ -739,23 +708,23 @@ test.describe('main enforces the plan it actually holds', () => {
       expect(state.signedIn).toBe(true)
       expect(effectivePlan(state).id).toBe('free')
 
-      // And the refusal happens where the money would be spent.
+      // And a Cloud completion is refused for want of a provider, not a plan.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain('needs an account on Standard')
+      expect(ai).toContain(NO_PROVIDER)
     } finally {
       await seeded.close()
     }
   })
 
   test('a Standard snapshot with the month spent is refused on quota, not on tier', async () => {
+    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
     const seeded = await launchSeeded(
       used('standard', { credits: PAID_LIMITS.standard.credits, minutes: PAID_LIMITS.standard.minutes })
     )
     try {
+      // Spent Cloud credits lock nothing while Cloud is not live.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain('You have used every AI credit in this month.')
-      // An upgrade prompt here would be wrong twice over: they are on the
-      // right plan, and the credits come back on the 1st.
+      expect(ai).toContain(NO_PROVIDER)
       expect(ai).not.toContain('needs an account')
 
       const asr = await cloudTranscribeError(seeded.page)
@@ -793,7 +762,7 @@ test.describe('main enforces the plan it actually holds', () => {
       // missing credential.
       const ai = await cloudCompletionError(seeded.page)
       expect(ai).not.toContain('every AI credit')
-      expect(ai).toContain('active subscription')
+      expect(ai).toContain(NO_PROVIDER)
     } finally {
       await seeded.close()
     }
@@ -806,8 +775,7 @@ test.describe('main enforces the plan it actually holds', () => {
       expect(state.plan).toBe('scale')
       // Scale's ceiling is Pro's. A plan id set by hand cannot buy an
       // unmetered account.
-      const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain('You have used every AI credit in this month.')
+      expect(remaining(state, 'credits')).toBe(0)
     } finally {
       await seeded.close()
     }

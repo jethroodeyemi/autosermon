@@ -81,7 +81,7 @@ test('Transcript hides the transcript and offers the way back', async () => {
 
   await pick('Transcript')
   await expect(
-    h.page.locator('text=The transcript is hidden'),
+    h.page.locator('text=Transcript hidden'),
     'hiding the transcript left the lines on screen'
   ).toBeVisible({ timeout: 4000 })
   await expect(h.page.locator('text=In the beginning God created')).toHaveCount(0)

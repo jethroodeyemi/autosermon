@@ -12,6 +12,7 @@ import { dialog, safeStorage } from 'electron'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CLOUD_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
@@ -36,7 +37,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 2
+const SETTINGS_VERSION = 3
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -153,6 +154,24 @@ const migrations: Record<number, Migration> = {
       notes.guidance = defaultSettings().bible.aiNotes.guidance
     }
     return data
+  },
+  2: (data) => {
+    /*
+     * One recording-name choice instead of two.
+     *
+     * "Naming pattern" offered Session + timestamp or Timestamp only, and an
+     * "Include session name in filename" switch beside it did the same job:
+     * off, it made Session + timestamp write timestamp-only names. The switch
+     * is gone, so a church that had turned it off keeps the names it chose.
+     */
+    const recorder = isRecord(data.recorder) ? data.recorder : null
+    if (recorder) {
+      if (recorder.includeSessionName === false && recorder.naming === 'session-timestamp') {
+        recorder.naming = 'timestamp'
+      }
+      delete recorder.includeSessionName
+    }
+    return data
   }
 }
 
@@ -231,7 +250,7 @@ function warnPlaintextOnce(): void {
   if (warnedPlaintext) return
   warnedPlaintext = true
   log.warn('settings: OS encryption unavailable — API keys are stored unencrypted')
-  ctxRef?.toast('warn', 'This system has no secure keychain, so AI keys are stored unencrypted.')
+  ctxRef?.toast('warn', 'No secure keychain is available. AI keys are stored unencrypted.')
 }
 
 /** Re-encode every stored value when the encryption mode changes. */
@@ -411,11 +430,22 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
-    values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai', 'gemini']
+    // Deepgram and AssemblyAI were listed but never usable, and Cloud only counts
+    // while it is live; a file naming any of them falls back to the default.
+    values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
-  { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+  /*
+   * '' is "no provider chosen". Cloud is only a value while it is live: a file
+   * that still names it (the old default) falls back to '' here, on load and on
+   * every patch, so AI features stop failing against a service that is not
+   * there and say that a provider is needed instead.
+   */
+  {
+    path: ['ai', 'defaultProvider'],
+    values: ['', ...(CLOUD_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
+  },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
   { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },
   { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }

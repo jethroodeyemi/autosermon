@@ -102,10 +102,10 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
               <p className={s.popNote}>
                 {error ? `Could not read ${translation}. ${error}` : `${translation} is not installed.`}
               </p>
-              <Button size="xs" title="Try again" onClick={() => setReload((n) => n + 1)}>
+              <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                 Retry
               </Button>
-              <Button size="xs" title="Install Bible translations" onClick={onInstall}>
+              <Button size="xs" onClick={onInstall}>
                 Install translations
               </Button>
             </div>
@@ -177,7 +177,7 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
             </button>
           ))}
           {verseCount === 0 && books !== null && books.length > 0 && (
-            <p className={s.popNote}>Pick a chapter to list its verses.</p>
+            <p className={s.popNote}>Pick a chapter</p>
           )}
         </div>
       </div>

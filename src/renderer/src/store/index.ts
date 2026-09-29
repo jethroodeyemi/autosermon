@@ -9,6 +9,7 @@ import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
+import { themeItemSlide } from '@/lib/theme'
 import type {
   AiNote,
   AiProviderInfo,
@@ -52,6 +53,7 @@ import type {
   ServerStatus
 } from '@shared/ipc'
 import { newId } from '@/lib/id'
+import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
 
 const api = (): Window['autosermon'] => window.autosermon
 
@@ -279,7 +281,7 @@ export interface AppState {
   media: MediaAsset[]
   /** Shelves in the media dock; separate from the library's item folders. */
   mediaFolders: Folder[]
-  deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
+  deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
   screen: Screen
@@ -379,7 +381,10 @@ export interface AppState {
   assistantOpen: boolean
   mediaModal: null | 'media' | 'image' | 'video'
   translationsModal: boolean
-  quickImportOpen: boolean
+  /** Quick import, open as itself, as New song, or as the AI slide builder. */
+  quickImportOpen: boolean | 'song' | 'ai'
+  /** A menu-bar command waiting for the screen that carries it out (New playlist, New item). */
+  menuRequest: 'playlist:new' | 'item:new' | null
   transcriptHistoryOpen: boolean
   compareOpen: { ref: string } | null
   /** Quick edit target: the slide whose text is being corrected in place. */
@@ -508,7 +513,7 @@ export interface AppActions {
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
-    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit'
+    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen'>>) => void
   closeOverlays: () => void
@@ -680,6 +685,7 @@ export const useStore = create<Store>()(
     mediaModal: null,
     translationsModal: false,
     quickImportOpen: false,
+    menuRequest: null,
     transcriptHistoryOpen: false,
     compareOpen: null,
     quickEdit: null,
@@ -742,6 +748,7 @@ export const useStore = create<Store>()(
         })
         await get().loadChapter(get().bibleRef)
         void get().refreshProviders()
+        void adoptLegacyTimerOptions()
       } catch (err) {
         set({ bootError: err instanceof Error ? err.message : String(err), ready: true })
       }
@@ -1079,6 +1086,7 @@ export const useStore = create<Store>()(
 
     async refreshLibrary() {
       const snapshot = await api()['library:snapshot']()
+      const loaded = get().schedule
       set({
         items: snapshot.items,
         playlists: snapshot.playlists,
@@ -1089,7 +1097,14 @@ export const useStore = create<Store>()(
         layouts: snapshot.layouts,
         media: snapshot.media,
         mediaFolders: snapshot.mediaFolders ?? [],
-        deleted: snapshot.deleted
+        deleted: snapshot.deleted,
+        /*
+         * The loaded schedule follows its library copy: the timer writes an
+         * adjustment or a fired trigger back there, from whichever screen
+         * started the session, and the Timer screen has to show it — and
+         * must not save its older copy over it on the next edit.
+         */
+        schedule: loaded ? (snapshot.schedules.find((x) => x.id === loaded.id) ?? loaded) : null
       })
     },
 
@@ -1294,16 +1309,11 @@ export const useStore = create<Store>()(
     async applyTheme(itemId, themeId) {
       const theme = get().themes.find((t) => t.id === themeId)
       if (!theme) return
+      // Its layers and text position too, not only the background and style.
       await get().updateItem(itemId, (item) => ({
         ...item,
         themeId,
-        slides: item.slides.map((sl) => ({
-          ...sl,
-          background: { ...theme.background },
-          layers: sl.layers.map((l) =>
-            l.kind === 'text' ? { ...l, style: { ...theme.textStyle } } : l
-          )
-        }))
+        slides: item.slides.map((sl) => themeItemSlide(sl, theme))
       }))
     },
 
@@ -1681,7 +1691,10 @@ async function runAssistantActions(
       switch (a.name) {
         case 'navigate': {
           const screen = a.args.screen as Screen
-          store.setScreen(screen)
+          // A settings page, when the main process names one (the AI providers
+          // page when nothing is connected), rather than the first page.
+          if (screen === 'settings' && typeof a.args.page === 'string') store.setSettingsPage(a.args.page)
+          else store.setScreen(screen)
           done.push({ name: a.name, summary: `Opened ${screen}` })
           break
         }

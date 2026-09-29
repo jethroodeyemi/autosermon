@@ -264,8 +264,8 @@ describe('what happened when it finished', () => {
      * to hold text.
      */
     expect(outcomeWarnings(FIRST_RUN)).toEqual([
-      '2 files did not read as a presentation.',
-      '35 items came in with no slides. What they show in ProPresenter is a picture or a video rather than text.'
+      '2 files could not be read.',
+      '35 items imported with no slides. In ProPresenter they show a picture or video.'
     ])
     expect(outcomeWarnings({ ...FIRST_RUN, unreadable: 0, emptyItems: 0, playlistItemsMissing: 1 })).toEqual([
       '1 playlist entry points at a presentation that was not imported.'

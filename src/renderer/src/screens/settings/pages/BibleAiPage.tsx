@@ -9,6 +9,7 @@ import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
 import { AUTO_LIVE_KINDS } from '@shared/types'
 import { defaultSettings } from '@shared/defaults'
 import { useStore } from '@/store'
+import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { Badge, Button, Card, ConfirmDialog, Empty, Modal, Row, Spinner, Textarea, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import {
@@ -29,7 +30,13 @@ import {
 } from '../SettingsScreen'
 import c from '../settings.module.css'
 
-const TABS = ['AI detection', 'AI notes', 'General', 'Translations']
+/*
+ * "Detection", not "AI detection": live detection never asks an AI provider.
+ * It reads the transcript against the installed translation on this
+ * computer. What does use a provider is Online search, so its settings live
+ * under Search, not beside detection's.
+ */
+const TABS = ['Detection', 'Search', 'AI notes', 'General', 'Translations']
 
 /** The shipped guidance, so "Reset to recommended" restores the real default. */
 const RECOMMENDED_GUIDANCE = defaultSettings().bible.aiNotes.guidance
@@ -49,6 +56,8 @@ export const BibleAiPage: React.FC = () => {
       <PageTabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'AI notes' ? (
         <NotesTab />
+      ) : tab === 'Search' ? (
+        <SearchTab />
       ) : tab === 'General' ? (
         <GeneralTab />
       ) : tab === 'Translations' ? (
@@ -60,93 +69,44 @@ export const BibleAiPage: React.FC = () => {
   )
 }
 
-/* -------------------------------------------------------- AI detection */
+/* ----------------------------------------------------------- detection */
 
+/**
+ * Live paraphrase detection (transcription/detect.ts, tier 2). Every control
+ * here is read by the detector, on this computer, as the transcript arrives.
+ */
 const DetectionTab: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
-  const setBibleSearchLocal = useStore((s) => s.setBibleSearchLocal)
   if (!settings) return <PageBusy />
-  const b = settings.bible
-  const p = b.paraphrase
+  const p = settings.bible.paraphrase
 
   return (
     <Stack>
-      <Card
-        title="Smart scripture search"
-        desc="These settings control how results are found when you search for Bible text."
-      >
-        <SegRow
-          label="Mode"
-          value={b.searchMode}
-          options={[
-            { value: 'online' as const, label: 'Online', title: 'Use the configured AI provider for semantic search' },
-            { value: 'offline' as const, label: 'Offline', title: 'Match locally with the installed translation only' }
-          ]}
-          onChange={(searchMode) => {
-            setBibleSearchLocal(searchMode === 'offline')
-            void patchSettings({ bible: { searchMode } })
-          }}
-        />
-        <RangeRow
-          label="Offline match confidence"
-          desc="Results below this score are dropped."
-          value={b.threshold}
-          unit="%"
-          onChange={(threshold) => void patchSettings({ bible: { threshold } })}
-        />
-      </Card>
-
-      <Card
-        title="Paraphrase detection"
-        desc="AutoSermon will try to find scripture references when verses are paraphrased during a sermon."
-      >
+      <Card title="Paraphrase detection">
         <SwitchRow
           label="Enable"
-          desc="Watches the transcript for loose quotations as well as direct references."
+          desc="Detect verses that are quoted loosely"
           checked={p.enabled}
           onChange={(enabled) => void patchSettings({ bible: { paraphrase: { enabled } } })}
         />
-        <SegRow
-          label="Mode"
-          value={p.mode}
-          disabled={!p.enabled}
-          options={[
-            { value: 'online' as const, label: 'Online' },
-            { value: 'offline' as const, label: 'Offline' }
-          ]}
-          onChange={(mode) => void patchSettings({ bible: { paraphrase: { mode } } })}
-        />
-        {/*
-          The online check runs while the preacher is speaking. With Gemini the
-          provider's usual model took 7–13 s to answer it and Flash-Lite under
-          one, so the quickest is the default.
-        */}
-        <SelectRow
-          label="Paraphrase model"
-          value={p.model === 'default' ? 'default' : 'fast'}
-          disabled={!p.enabled || p.mode !== 'online'}
-          options={[
-            { value: 'fast', label: 'Fastest for the provider' },
-            { value: 'default', label: 'The model in AI providers' }
-          ]}
-          onChange={(model) => void patchSettings({ bible: { paraphrase: { model } } })}
-        />
-        <SwitchRow
-          label="Strict matching"
-          desc="Requires a closer wording match before a paraphrase is offered."
-          checked={p.strict}
-          disabled={!p.enabled}
-          onChange={(strict) => void patchSettings({ bible: { paraphrase: { strict } } })}
-        />
+        {/* The same number as the % beside Paraphrase in the Detected panel. */}
         <RangeRow
-          label="Online match threshold"
+          label="Match threshold"
+          desc="Hide paraphrases that score below this"
           value={p.threshold}
           unit="%"
           disabled={!p.enabled}
           onChange={(threshold) => void patchSettings({ bible: { paraphrase: { threshold } } })}
         />
-        <Row label="Chunk words (min / max)" desc="How much transcript is considered at once. 0 means no maximum.">
+        <SwitchRow
+          label="Strict matching"
+          desc="Require closer wording before suggesting a verse"
+          checked={p.strict}
+          disabled={!p.enabled}
+          onChange={(strict) => void patchSettings({ bible: { paraphrase: { strict } } })}
+        />
+        <Row label="Chunk words (min / max)" desc="Words checked at once; 0 means no maximum">
           <span className={c.controls}>
             <ChunkField
               value={p.minChunkWords}
@@ -163,14 +123,83 @@ const DetectionTab: React.FC = () => {
             />
           </span>
         </Row>
+        {/*
+          How many earlier transcript lines the detector keeps with the newest,
+          so a quotation split by a pause still matches. Nothing is sent
+          anywhere; the setting is still called `priorChunks`.
+        */}
         <NumberRow
-          label="Prior transcript chunks"
-          desc="How many earlier chunks are sent along for context."
+          label="Context lines"
+          desc="Earlier transcript lines checked with each new line"
           value={p.priorChunks}
           min={0}
           max={20}
           disabled={!p.enabled}
           onCommit={(priorChunks) => void patchSettings({ bible: { paraphrase: { priorChunks } } })}
+        />
+      </Card>
+    </Stack>
+  )
+}
+
+/* -------------------------------------------------------------- search */
+
+/**
+ * Scripture search: the Search tab on the Bible screen, and the verses the
+ * command palette finds.
+ *
+ * `paraphrase.mode` and `paraphrase.model` keep their names in settings but
+ * belong here: they decide whether a search that matches by meaning has its
+ * candidates ranked by the AI provider (bible/search.ts, bible/rerank.ts).
+ * Live detection reads neither.
+ */
+const SearchTab: React.FC = () => {
+  const settings = useSettings()
+  const patchSettings = useStore((s) => s.patchSettings)
+  const setBibleSearchLocal = useStore((s) => s.setBibleSearchLocal)
+  if (!settings) return <PageBusy />
+  const b = settings.bible
+  const ranked = b.paraphrase.mode !== 'offline'
+
+  return (
+    <Stack>
+      <Card title="Scripture search">
+        <SegRow
+          label="Mode"
+          value={b.searchMode}
+          options={[
+            { value: 'offline' as const, label: 'Offline', title: 'Match words and references' },
+            { value: 'online' as const, label: 'Online', title: 'Also match by meaning' }
+          ]}
+          onChange={(searchMode) => setBibleSearchLocal(searchMode === 'offline')}
+        />
+        <RangeRow
+          label="Match threshold"
+          desc="Hide results below this score"
+          value={b.threshold}
+          unit="%"
+          onChange={(threshold) => void patchSettings({ bible: { threshold } })}
+        />
+        <SwitchRow
+          label="AI ranking"
+          desc="Rank meaning matches with your AI provider"
+          checked={ranked}
+          onChange={(on) => void patchSettings({ bible: { paraphrase: { mode: on ? 'online' : 'offline' } } })}
+        />
+        {/*
+          The ranking runs while the operator waits. With Gemini the
+          provider's usual model took 7–13 s to answer and Flash-Lite under
+          one, so the quickest is the default.
+        */}
+        <SelectRow
+          label="AI ranking model"
+          value={b.paraphrase.model === 'default' ? 'default' : 'fast'}
+          disabled={!ranked}
+          options={[
+            { value: 'fast', label: 'Fastest for the provider' },
+            { value: 'default', label: 'The model in AI providers' }
+          ]}
+          onChange={(model) => void patchSettings({ bible: { paraphrase: { model } } })}
         />
       </Card>
     </Stack>
@@ -235,42 +264,38 @@ const NotesTab: React.FC = () => {
   if (!settings) return <PageBusy />
   const notes = settings.bible.aiNotes
   const custom = notes.guidance.trim() !== RECOMMENDED_GUIDANCE.trim()
-  const defaultProvider = providers.find((p) => p.id === settings.ai.defaultProvider)
+  // The provider notes will actually use, which is not always the one chosen:
+  // the first connected provider stands in until a default is picked.
+  const notesProvider = effectiveAiProvider(providers, settings.ai.defaultProvider)
 
   return (
     <Stack>
-      <Card
-        title="AI notes"
-        desc="AI notes follows the sermon in real time, captures concise notes, and makes them available to share live."
-      >
+      <Card title="AI notes">
         <SwitchRow
           label="Enable AI notes"
-          desc="Start the dedicated real-time note-taking workflow when a transcript is running"
+          desc="Take notes from the live transcript"
           checked={notes.enabled}
           onChange={(enabled) => void patchSettings({ bible: { aiNotes: { enabled } } })}
         />
         <ActionRow
           label="Custom note guidance"
-          desc={custom ? 'Using custom guidance.' : 'Using the recommended guidance.'}
+          desc={custom ? 'Using custom guidance' : 'Using the recommended guidance'}
           button="Edit guidance"
-          title="Edit the instructions the note-taker follows"
           onClick={() => {
             setDraft(notes.guidance)
             setOpen(true)
           }}
         />
-        <Row label="Notes provider" desc="AI notes run through your default AI provider.">
+        <Row label="Notes provider" desc="Uses your default AI provider">
           <span className={c.controls}>
-            <Badge>{defaultProvider?.name ?? settings.ai.defaultProvider}</Badge>
-            <Button onClick={() => setSettingsPage('ai')} title="Open AI providers">
-              Change
+            <Badge>{notesProvider?.name ?? 'None'}</Badge>
+            <Button onClick={() => setSettingsPage('ai')} title="Go to AI providers">
+              {notesProvider ? 'Change' : 'Set up AI provider'}
             </Button>
           </span>
         </Row>
-        {!defaultProvider?.configured ? (
-          <NoteRow tone="warn">
-            No AI provider is configured yet, so notes cannot be generated. Add a key on the AI providers page.
-          </NoteRow>
+        {providers.length > 0 && !notesProvider ? (
+          <NoteRow tone="warn">AI notes need an AI provider</NoteRow>
         ) : null}
       </Card>
 
@@ -278,15 +303,10 @@ const NotesTab: React.FC = () => {
         open={open}
         onClose={() => setOpen(false)}
         title="Custom note guidance"
-        sub="Tells the note-taker what to capture and how to word it."
         width={640}
         footer={
           <>
-            <Button
-              variant="subtle"
-              onClick={() => setDraft(RECOMMENDED_GUIDANCE)}
-              title="Restore the guidance AutoSermon ships with"
-            >
+            <Button variant="subtle" onClick={() => setDraft(RECOMMENDED_GUIDANCE)}>
               Reset to recommended
             </Button>
             <span style={{ flex: 1 }} />
@@ -308,12 +328,8 @@ const NotesTab: React.FC = () => {
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           style={{ height: 240, fontSize: 13, lineHeight: 1.6 }}
-          title="Guidance sent with every note request"
+          title="Note guidance"
         />
-        <p className={c.fieldHint} style={{ marginTop: 10 }}>
-          Keep it short and concrete. Everything here is prepended to each request, so long guidance costs tokens on
-          every note.
-        </p>
       </Modal>
     </Stack>
   )
@@ -354,7 +370,7 @@ const GeneralTab: React.FC = () => {
         */}
         <Row
           label="Send live by itself"
-          desc="What Auto live is allowed to put on the screens. Scripture always outranks the rest and is never replaced by them."
+          desc="What Auto live may put on screen"
         >
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
@@ -393,13 +409,9 @@ const GeneralTab: React.FC = () => {
             })}
           </span>
         </Row>
-        {toggle('followNewDetections', 'Follow new detections', 'Scrolls the detection list to each new result.')}
+        {toggle('followNewDetections', 'Follow new detections', 'Scroll to each new detection')}
         {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
-        {toggle(
-          'addDetectedToChatOnGoLive',
-          'Add detections to the search history when sent live',
-          'Detected verses only. Clicking a verse in Chat or the chapter browser never adds a section.'
-        )}
+        {toggle('addDetectedToChatOnGoLive', 'Add detections to the search history when sent live')}
         {toggle('followLiveInBibleTab', 'Follow live verse in Bible tab')}
         {toggle('openBibleOnGoLive', 'Open Bible tab on go live')}
         {toggle('goLiveOnEnter', 'Go live on Enter key')}
@@ -450,8 +462,10 @@ const TranslationsTab: React.FC = () => {
   const remove = async (t: BibleTranslation): Promise<void> => {
     try {
       await window.autosermon['bible:uninstall'](t.id)
-      push('success', `${t.name} removed.`)
-      await load()
+      // The service refuses the last translation and says why itself.
+      const after = await window.autosermon['bible:translations']()
+      setList(after)
+      if (!after.some((x) => x.id === t.id)) push('success', `${t.name} removed.`)
     } catch (err) {
       push('error', `Could not remove ${t.id}. ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -474,13 +488,8 @@ const TranslationsTab: React.FC = () => {
         ) : installed.length === 0 ? (
           <div style={{ padding: '8px 20px 16px' }}>
             <Empty dashed>
-              No translations are installed yet.
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => setOverlay({ translationsModal: true })}
-                title="Browse translations"
-              >
+              No translations installed
+              <Button variant="primary" size="sm" onClick={() => setOverlay({ translationsModal: true })}>
                 Get translations
               </Button>
             </Empty>
@@ -489,7 +498,6 @@ const TranslationsTab: React.FC = () => {
           <>
             <SelectRow
               label="Default translation"
-              desc="Default for search, slides, and transcription"
               value={settings.bible.defaultTranslation}
               options={installed.map((t) => ({ value: t.id, label: `${t.id} – ${t.name}` }))}
               onChange={(id) => void setTranslation(id)}
@@ -506,17 +514,16 @@ const TranslationsTab: React.FC = () => {
                     {typeof t.size === 'number' ? ` · ${bytes(t.size)}` : ''} · {t.source}
                   </span>
                 </span>
+                {/*
+                  The rule the service enforces, and the translations window
+                  follows: anything but the last translation. The bundled KJV
+                  can go too, and stays gone; the default moves to another.
+                */}
                 <Button
                   variant="danger"
                   size="sm"
-                  disabled={t.source === 'builtin' || t.id === settings.bible.defaultTranslation}
-                  title={
-                    t.source === 'builtin'
-                      ? 'Built-in translations cannot be removed'
-                      : t.id === settings.bible.defaultTranslation
-                        ? 'Choose a different default first'
-                        : `Remove ${t.id} from this computer`
-                  }
+                  disabled={installed.length <= 1}
+                  title={installed.length <= 1 ? 'Install another translation first' : undefined}
                   onClick={() => setRemoving(t)}
                 >
                   Remove
@@ -526,9 +533,8 @@ const TranslationsTab: React.FC = () => {
           </>
         )}
         <ActionRow
-          label="Installed"
-          desc={installed.map((t) => `${t.id} · ${t.name}`).join(' · ') || 'Nothing installed yet'}
-          button="Get more translations"
+          label="More translations"
+          button="Browse"
           title="Browse and install translations"
           onClick={() => setOverlay({ translationsModal: true })}
         />
@@ -539,7 +545,7 @@ const TranslationsTab: React.FC = () => {
         title="Remove translation"
         danger
         confirmLabel="Remove"
-        message={`${removing?.name ?? ''} will be deleted from this computer. You can install it again later.`}
+        message={`Remove ${removing?.name ?? ''}? You can install it again later.`}
         onConfirm={() => {
           if (removing) void remove(removing)
         }}

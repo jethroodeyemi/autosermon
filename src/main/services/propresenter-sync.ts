@@ -363,7 +363,7 @@ const wrongFolderReason = async (path: string): Promise<string> => {
   if (entries.some((entry) => !entry.directory && isPresentation(entry.name))) {
     return 'That is one library inside a ProPresenter workspace. Choose the ProPresenter folder itself.'
   }
-  return `There is no Libraries folder in ${basename(path) || path}, so this is not a ProPresenter workspace.`
+  return `There is no Libraries folder in ${basename(path) || path}. Choose the ProPresenter folder.`
 }
 
 const loadPlaylists = async (workspace: string): Promise<ProPlaylist[]> => {

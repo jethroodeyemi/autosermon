@@ -56,7 +56,7 @@ const deps: HttpDeps = {
   controls,
   addresses: () => ['127.0.0.1'],
   port: () => 0,
-  remoteToken: () => 'remote-token',
+  remoteSessions: new Map<string, string>(),
   mediaSessions: new Set<string>(),
   displayConfig: () => ({}),
   registerMedia: async () => 0,

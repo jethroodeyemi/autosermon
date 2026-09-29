@@ -34,11 +34,8 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
         <span className="mono" style={{ fontSize: 14 }}>
           &lt;/&gt;
         </span>
-        <span>
-          Select an HTML layer to edit its markup, or add one — handy for lower thirds, counters and anything the
-          text tools cannot express.
-        </span>
-        <button type="button" className={s.textBtn} onClick={onAddHtml} title="Insert an HTML layer">
+        <span>No HTML layer selected</span>
+        <button type="button" className={s.textBtn} onClick={onAddHtml}>
           Add HTML layer
         </button>
       </div>
@@ -58,7 +55,6 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
         <button
           type="button"
           className={cx(s.groupBtn, mode === 'preview' && s.groupBtnOn)}
-          title="Visual editing on the canvas"
           aria-pressed={mode === 'preview'}
           onClick={() => setMode('preview')}
         >
@@ -67,7 +63,6 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
         <button
           type="button"
           className={cx(s.groupBtn, mode === 'source' && s.groupBtnOn)}
-          title="Edit exact markup"
           aria-pressed={mode === 'source'}
           onClick={() => setMode('source')}
         >
@@ -86,17 +81,11 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
               dangerouslySetInnerHTML={{ __html: `<style>${layer.css}</style>${layer.html}` }}
             />
           </div>
-          <p className={s.note}>
-            Drag and resize the layer on the canvas to place it. Switch to Source when you need exact markup control.
-          </p>
         </div>
       ) : (
         <>
           <div className={s.section} style={{ gap: 6 }}>
             <div className={s.secLabel}>Source HTML</div>
-            <p className={s.note}>
-              Use Preview / edit above for visual placement. Use Source when you need exact markup control.
-            </p>
             <Textarea
               className={s.code}
               value={layer.html}
@@ -109,7 +98,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
             <Textarea
               className={cx(s.code, s.codeShort)}
               value={layer.css}
-              placeholder="/* Optional CSS injected into the layer */"
+              placeholder="/* Optional CSS */"
               title="Layer CSS"
               onChange={(e) => onCss(e.target.value)}
             />

@@ -106,7 +106,7 @@ export const OutputsCard: React.FC = () => {
 
   /** The theme currently painting an output, for the tile's caption. */
   const themeNameFor = (o: Output): string =>
-    themes.find((t) => t.id === o.themeId)?.name ?? 'As authored'
+    themes.find((t) => t.id === o.themeId)?.name ?? 'As designed'
 
   /** Right-click on a monitor or a placeholder: design it, or switch it off. */
   const surfaceMenu = (o: Output | null, label: string): MenuItemSpec[] => [
@@ -118,18 +118,18 @@ export const OutputsCard: React.FC = () => {
       ? ([
           { sep: true },
           {
-            label: o.enabled ? 'Turn this off' : 'Turn this on',
+            label: o.enabled ? 'Turn off' : 'Turn on',
             onSelect: () => void patch(o.id, { enabled: !o.enabled })
           },
           {
-            label: o.blackout ? 'End blackout' : 'Black out this one',
+            label: o.blackout ? 'End blackout' : 'Black out',
             onSelect: () => void patch(o.id, { blackout: !o.blackout })
           },
           ...(o.windowed
             ? [
                 { sep: true },
                 {
-                  label: 'Remove this placeholder',
+                  label: 'Remove placeholder',
                   danger: true,
                   onSelect: () =>
                     void run('Could not remove that output.', () =>
@@ -148,7 +148,6 @@ export const OutputsCard: React.FC = () => {
   return (
     <Card
       title="Display"
-      desc="Every screen this computer has, and every placeholder you have made."
       actions={
         <>
           {/*
@@ -162,7 +161,7 @@ export const OutputsCard: React.FC = () => {
             size="sm"
             variant="subtle"
             disabled={busy}
-            title="Stage, back screen, livestream and audience — each with a theme and layouts designed for it"
+            title="Adds stage, back screen, livestream and audience"
             onClick={() =>
               void run('Could not set up the four screens.', () =>
                 window.autosermon['program:setupScreens']()
@@ -180,7 +179,7 @@ export const OutputsCard: React.FC = () => {
           <Button
             size="sm"
             disabled={busy}
-            title="A window with no monitor behind it — design it however you like"
+            title="A window with no monitor behind it"
             onClick={() =>
               void run('Could not add a placeholder.', () =>
                 window.autosermon['program:addOutput'](
@@ -211,7 +210,7 @@ export const OutputsCard: React.FC = () => {
               className={driver ? `${c.monitor} ${c.monitorOn}` : c.monitor}
               data-display={d.id}
               onContextMenu={(e) => openAt(e, surfaceMenu(driver ?? null, `Display ${i + 1}`))}
-              title={`Display ${i + 1} — right-click to design what it shows`}
+              title={`Display ${i + 1} — right-click for options`}
             >
               <span className={c.monitorTop}>
                 {d.primary ? <Badge>Primary</Badge> : <span />}
@@ -237,11 +236,11 @@ export const OutputsCard: React.FC = () => {
               className={o.enabled ? `${c.monitor} ${c.monitorOn}` : c.monitor}
               data-output={o.id}
               onContextMenu={(e) => openAt(e, surfaceMenu(o, o.name))}
-              title={`${o.name} — right-click to design what it shows`}
+              title={`${o.name} — right-click for options`}
             >
               <span className={c.monitorTop}>
                 <Badge>Placeholder</Badge>
-                {o.enabled && program.live ? <Badge title="Showing now">Live</Badge> : null}
+                {o.enabled && program.live ? <Badge>Live</Badge> : null}
               </span>
               <span className={c.monitorScreen} />
               <span className={c.monitorName}>{o.name}</span>
@@ -251,7 +250,7 @@ export const OutputsCard: React.FC = () => {
       </div>
 
       {program.outputs.length === 0 && (
-        <NoteRow>Setting up the first output. If this stays here, no display is reachable.</NoteRow>
+        <NoteRow>Setting up the first output…</NoteRow>
       )}
 
       {program.outputs.map((o) => (
@@ -261,30 +260,13 @@ export const OutputsCard: React.FC = () => {
           data-output={o.id}
           /* Right-click a screen to design it, as the slide list does. */
           onContextMenu={(e) =>
-            openAt(e, [
-              {
-                label: `Edit “${o.name}” theme…`,
-                onSelect: () => setOverlay({ layoutOpen: true })
-              },
-              { sep: true },
-              {
-                label: o.enabled ? 'Turn this screen off' : 'Turn this screen on',
-                onSelect: () => void patch(o.id, { enabled: !o.enabled })
-              },
-              {
-                label: o.blackout ? 'End blackout' : 'Black out this screen',
-                onSelect: () => void patch(o.id, { blackout: !o.blackout })
-              },
-              { sep: true },
-              {
-                label: 'Remove this screen',
-                disabled: program.outputs.length <= 1,
-                onSelect: () =>
-                  void run('Could not remove that output.', () =>
-                    window.autosermon['program:removeOutput'](o.id)
-                  )
-              }
-            ])
+            /*
+              The same menu as the screen's tile, so both open the editor on
+              this screen's theme, and neither offers to remove a monitor —
+              the main process refuses that, and a monitor's output comes back
+              the moment the screen is seen again.
+            */
+            openAt(e, surfaceMenu(o, o.name))
           }
         >
           <div className={c.outputHead}>
@@ -317,14 +299,12 @@ export const OutputsCard: React.FC = () => {
 
           <SwitchRow
             label="Enabled"
-            desc="Off keeps this output configured without lighting it up."
             checked={o.enabled}
             onChange={(enabled) => void patch(o.id, { enabled })}
           />
 
           <SelectRow
             label="Display"
-            desc="A whole monitor, a window you place yourself, or whichever screen is free."
             value={o.windowed ? 'window' : o.displayId === null ? 'auto' : String(o.displayId)}
             onChange={(v) =>
               void patch(
@@ -343,21 +323,38 @@ export const OutputsCard: React.FC = () => {
               ...free(o).map((d) => ({
                 value: String(d.id),
                 label: `${d.label}${d.primary ? ' (this screen)' : ''}`
-              }))
+              })),
+              // An unplugged monitor keeps its output, which waits for it.
+              ...(!o.windowed && o.displayId !== null && !displays.some((d) => d.id === o.displayId)
+                ? [{ value: String(o.displayId), label: 'Disconnected' }]
+                : [])
+            ]}
+          />
+          {!o.windowed && o.displayId === null && displays.length > 0 && (
+            <NoteRow tone="warn">No free display</NoteRow>
+          )}
+
+          <SelectRow
+            label="Slide theme"
+            value={o.themeId ?? ''}
+            onChange={(themeId) => void patch(o.id, { themeId: themeId || null })}
+            options={[
+              { value: '', label: 'As designed' },
+              ...themes
+                .filter((t) => t.active || t.id === o.themeId)
+                .map((t) => ({ value: t.id, label: t.name }))
             ]}
           />
 
 
           <SwitchRow
             label="Timer on this screen"
-            desc="A stage display usually wants the countdown; the congregation usually does not."
             checked={o.showTimer}
             onChange={(showTimer) => void patch(o.id, { showTimer })}
           />
 
           <SwitchRow
             label="Blackout this screen"
-            desc="Cuts this output alone. The Program panel's blackout cuts every one."
             checked={o.blackout}
             onChange={(blackout) => void patch(o.id, { blackout })}
           />

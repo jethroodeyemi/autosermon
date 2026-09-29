@@ -19,7 +19,7 @@ import type {
   Slide
 } from '@shared/types'
 import type { ServiceContext } from '../../context'
-import { asArray, asNumber, asRecord, asString, errorMessage, isCancelled } from './providers'
+import { NO_PROVIDER, asArray, asNumber, asRecord, asString, errorMessage, isCancelled } from './providers'
 import { toDrafts, toSessions, type SlideDraft } from './slides'
 
 export interface AssistantAction {
@@ -279,9 +279,8 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
   const conversations = new Map<string, Conversation>()
 
   const notConnected = (): AssistantReply => ({
-    text:
-      'I am not connected to an AI provider yet. Open Settings → Bible & AI and add a key for OpenAI, Anthropic, Gemini or Groq — or point AutoSermon at Ollama running on this machine — and I will be ready.',
-    actions: [{ name: 'navigate', args: { screen: 'settings' } }]
+    text: NO_PROVIDER,
+    actions: [{ name: 'navigate', args: { screen: 'settings', page: 'ai' } }]
   })
 
   /* --------------------------------------------------- system prompt */
@@ -396,6 +395,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     /^ai\.providers\b/,
     /^network\.api\b/,
     /^network\.remoteMedia\b/,
+    /^network\.remote\b/,
     /^version\b/
   ]
 

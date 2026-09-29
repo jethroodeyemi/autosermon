@@ -9,6 +9,7 @@
  * that lapses mid-service must not blank the projector.
  */
 import { useStore } from '@/store'
+import { CLOUD_LIVE } from '@shared/cloud'
 import {
   atDeviceLimit,
   effectivePlan,
@@ -42,7 +43,9 @@ export function useEntitlement(feature: FeatureId, metered?: 'credits' | 'minute
  */
 export function useAiEntitlement(feature: FeatureId, metered?: 'credits' | 'minutes'): GateResult {
   const account = useStore((s) => s.account)
-  const usesOurCloud = useStore((s) => (s.settings?.ai.defaultProvider ?? 'cloud') === 'cloud')
+  // Cloud is only ever in use while it is live; until then no AI feature is
+  // plan-locked, and an unconnected one says it needs a provider instead.
+  const usesOurCloud = useStore((s) => CLOUD_LIVE && s.settings?.ai.defaultProvider === 'cloud')
   const verdict = gate(account, feature, metered)
   return usesOurCloud ? verdict : { ...verdict, allowed: true }
 }

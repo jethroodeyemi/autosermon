@@ -201,7 +201,7 @@ test('the filename carries the schedule item that was running, not a fixed word'
 
   const session = schedule!.sessions[0]
   await invoke(h.page, 'settings:patch', {
-    recorder: { naming: 'session-timestamp', includeSessionName: true }
+    recorder: { naming: 'session-timestamp' }
   })
   await invoke(h.page, 'timer:startSession', session.id)
   await h.page.waitForTimeout(400)

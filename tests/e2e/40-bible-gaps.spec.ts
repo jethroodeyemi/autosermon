@@ -629,7 +629,7 @@ test.describe('switching translation mid-service', () => {
     await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses')).length).toBe(0)
     // Keeping the KJV rows on screen under a T40A badge is the failure this
     // guards: the operator would preach text the translation does not hold.
-    await expect(h.page.getByText(/Nothing loaded/i)).toBeVisible()
+    await expect(h.page.getByText(/No passage loaded/i)).toBeVisible()
   })
 })
 
@@ -721,7 +721,7 @@ test.describe('the compare view', () => {
     // T40A holds John and Psalms only, so this column has nothing to show.
     await dialog.locator('button[aria-pressed]').filter({ hasText: 'T40A' }).click()
     const card = dialog.locator('[class*="cmpCard"]').filter({ hasText: 'T40A' })
-    await expect(card).toContainText('T40A has no text for this reference.')
+    await expect(card).toContainText('No text for this reference')
     // An empty column that can still be sent live would black out the output.
     await expect(card.getByRole('button', { name: /Go live/i })).toBeDisabled()
     await expect(card.getByRole('button', { name: /^Copy$/ })).toBeDisabled()
@@ -740,7 +740,7 @@ test.describe('the compare view', () => {
     await expect(dialog).toBeVisible()
 
     for (const pill of await dialog.locator('button[aria-pressed="true"]').all()) await pill.click()
-    await expect(dialog.getByText(/Pick at least one translation/i)).toBeVisible()
+    await expect(dialog.getByText(/Pick a translation above/i)).toBeVisible()
     await expect(dialog.locator('[class*="cmpCard"]')).toHaveCount(0)
   })
 

@@ -17,16 +17,15 @@ import {
 } from '@/components/ui'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { useStore, type DetFilter } from '@/store'
-import { OfflineFallback } from './OfflineFallback'
 import { preview, useVerseActions } from './VerseCard'
 import s from './bible.module.css'
 import { keyLabel } from '@/lib/chord'
 
 const FILTERS: Array<{ value: DetFilter; label: string; title: string }> = [
-  { value: 'All', label: 'All', title: 'Everything in this feed' },
-  { value: 'Verses', label: 'Verses', title: 'Scripture the transcript detected' },
+  { value: 'All', label: 'All', title: 'Verses and notes' },
+  { value: 'Verses', label: 'Verses', title: 'Detected verses' },
   { value: 'AI Notes', label: 'Notes', title: 'AI notes' },
-  { value: 'Starred', label: '★', title: 'Starred items' }
+  { value: 'Starred', label: '★', title: 'Starred' }
 ]
 
 type FeedRow =
@@ -94,9 +93,51 @@ export const DetectedPanel: React.FC = () => {
   const actions = useVerseActions()
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
+  const panelRef = useRef<HTMLElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const [confirmClear, setConfirmClear] = useState(false)
   const [selected, setSelected] = useState<string | null>(null)
+  const selectedRef = useRef<string | null>(null)
+  selectedRef.current = selected
+
+  /*
+   * Shift+Enter sends the selected detection or note, as the card menu says.
+   *
+   * The panel had no handler of its own, so the key fell through to the
+   * chapter browser's or the search results' window-wide listener and sent
+   * whatever verse was selected over there. It answers only while the
+   * keyboard is in this panel — a row is focused by the click that selects
+   * it — and in the capture phase, so it runs first and the other two see
+   * the key already handled.
+   */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
+      const panel = panelRef.current
+      const focused = document.activeElement as HTMLElement | null
+      if (!panel || !focused || !panel.contains(focused)) return
+      if (focused.tagName === 'INPUT' || focused.tagName === 'TEXTAREA' || focused.isContentEditable) return
+      const id = focused.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? selectedRef.current
+      if (!id) return
+      const st = useStore.getState()
+      const detection = st.detections.find((d) => d.id === id)
+      if (detection) {
+        e.preventDefault()
+        setSelected(id)
+        markLive(id)
+        void actions.goLiveVerses(detection.verses, detection.ref, 'detection')
+        return
+      }
+      const note = st.aiNotes.find((n) => n.id === id)
+      if (note) {
+        e.preventDefault()
+        setSelected(id)
+        void actions.goLiveNote(note)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [actions])
   /** Detections whose heard-text the operator has asked to see in full. */
   const [openQuotes, setOpenQuotes] = useState<ReadonlySet<string>>(() => new Set())
 
@@ -259,14 +300,14 @@ export const DetectedPanel: React.FC = () => {
       <>
         <p className={s.emptyCopy}>
           {detFilter === 'Starred'
-            ? 'Nothing is starred yet. Star a verse or a note to keep it here for the rest of the service.'
+            ? 'Nothing starred yet.'
             : detFilter === 'AI Notes'
-              ? 'No AI notes yet. Notes appear as the sermon is transcribed.'
+              ? 'No AI notes yet.'
               : detFilter === 'Verses'
-                ? 'No scripture has been detected yet. Verses the speaker reads or paraphrases appear here; verses you star from a search are under ★.'
+                ? 'No verses detected yet.'
                 : 'Nothing in this session yet.'}
         </p>
-        <Button size="md" title="Show everything detected" onClick={() => setDetFilter('All')}>
+        <Button size="md" onClick={() => setDetFilter('All')}>
           Show all
         </Button>
       </>
@@ -274,14 +315,10 @@ export const DetectedPanel: React.FC = () => {
       <>
         <p className={s.emptyCopy}>
           {listening
-            ? 'Listening. Detected verses and AI notes will appear here as the speaker talks.'
-            : 'Start transcription to see detected verses and AI notes here. Auto live pushes them to the program instantly.'}
+            ? 'Listening. Detected verses and notes will appear here.'
+            : 'Start transcription to detect verses and notes.'}
         </p>
-        <Button
-          size="md"
-          title="Toggle AI notes"
-          onClick={() => void patchSettings({ bible: { aiNotes: { enabled: !aiNotesOn } } })}
-        >
+        <Button size="md" onClick={() => void patchSettings({ bible: { aiNotes: { enabled: !aiNotesOn } } })}>
           {aiNotesOn ? 'Disable AI notes' : 'Enable AI notes'}
         </Button>
       </>
@@ -290,12 +327,14 @@ export const DetectedPanel: React.FC = () => {
   /* ------------------------------------------------------------ render */
 
   return (
-    <aside className={s.detPanel} data-tour="detected" onContextMenu={(e) => openAt(e, panelMenu())}>
+    <aside
+      ref={panelRef}
+      className={s.detPanel}
+      data-tour="detected"
+      onContextMenu={(e) => openAt(e, panelMenu())}
+    >
       <div className={s.detHeader}>
-        <span
-          className={s.detTitle}
-          title={unread > 0 ? `Detected — ${unread} not seen yet` : 'Detected verses and AI notes'}
-        >
+        <span className={s.detTitle} title={unread > 0 ? `${unread} unread` : undefined}>
           Detected
         </span>
         <Segmented<DetFilter>
@@ -329,8 +368,8 @@ export const DetectedPanel: React.FC = () => {
             disabled={autoRunning}
             title={
               autoRunning
-                ? 'The app is running the service and puts scripture up itself. Stop it from the Auto button.'
-                : 'Send detected verses to the program automatically'
+                ? 'Auto is running the service. Stop it from the Auto button'
+                : 'Send detected verses live automatically'
             }
           />
           <button
@@ -338,8 +377,8 @@ export const DetectedPanel: React.FC = () => {
             className={s.togLabel}
             title={
               autoRunning
-                ? 'The app is running the service and puts scripture up itself. Stop it from the Auto button.'
-                : 'Send detected verses to the program automatically'
+                ? 'Auto is running the service. Stop it from the Auto button'
+                : 'Send detected verses live automatically'
             }
             disabled={autoRunning}
             onClick={() => setAutoLive(!autoLive)}
@@ -383,8 +422,11 @@ export const DetectedPanel: React.FC = () => {
           >
             Paraphrase
           </button>
-          <OfflineFallback when={paraphraseOn && (bible?.paraphrase.mode ?? 'online') !== 'offline'} />
-          <label className={s.numField} title="Match threshold — edit the value">
+          {/*
+            No "Offline results" chip here: paraphrase detection always runs
+            on this computer, so there is nothing for it to fall back from.
+          */}
+          <label className={s.numField} title="Minimum match score">
             <input
               type="number"
               min={0}
@@ -415,7 +457,7 @@ export const DetectedPanel: React.FC = () => {
             <button
               type="button"
               className={s.fallbackChip}
-              title="AI notes are written by an AI provider, and none is set up — a local Ollama works offline. Click to open AI provider settings."
+              title="No AI provider is set up. Click to go to AI providers"
               onClick={() => setSettingsPage('ai')}
             >
               Needs an AI provider
@@ -480,7 +522,7 @@ export const DetectedPanel: React.FC = () => {
       <ConfirmDialog
         open={confirmClear}
         title="Clear detected"
-        message="Remove every detected verse and AI note from this session's feed? The transcript itself is kept."
+        message="Remove all detected verses and AI notes? The transcript is kept."
         confirmLabel="Clear"
         danger
         onConfirm={() => {
@@ -532,7 +574,11 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
 }) => (
   <div
     className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-    title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live · right-click for options`}
+    title={`${d.ref} · ${d.manual ? 'starred from a search' : d.kind === 'paraphrase' ? 'paraphrase' : 'direct quote'} · click to go live`}
+    // Focusable, so the click that selects a row also brings Shift+Enter here.
+    tabIndex={0}
+    data-row-id={d.id}
+    aria-current={selected ? 'true' : undefined}
     onClick={(e) => {
       onSelect()
       // A detection is a candidate the operator is choosing to show, and
@@ -544,10 +590,10 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
   >
     <span className={s.detRule} style={{ background: color }} aria-hidden />
     <div className={s.detHead}>
-      {!d.read && <span className={s.detUnread} style={{ background: color }} title="Not seen yet" />}
+      {!d.read && <span className={s.detUnread} style={{ background: color }} title="Unread" />}
       <span className={s.detRef}>{d.ref}</span>
       {d.manual ? (
-        <span className={s.detConf} title="Starred from a search, not heard in the sermon">
+        <span className={s.detConf} title="Starred from a search">
           starred
         </span>
       ) : (
@@ -591,7 +637,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
     <div className={s.detActions}>
       <Button
         variant="golive"
-        title={hoverPreview ? preview(d.verses.map((v) => v.text).join(' ')) : 'Send to program output'}
+        title={hoverPreview ? preview(d.verses.map((v) => v.text).join(' ')) : undefined}
         onClick={(e) => {
           e.stopPropagation()
           onGoLive()
@@ -601,7 +647,6 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
       </Button>
       <Button
         size="xs"
-        title="Add this verse to the current item as a slide"
         onClick={(e) => {
           e.stopPropagation()
           onAddSlide()
@@ -612,7 +657,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
       <Button
         size="xs"
         variant="ghost"
-        title="Open this reference in the Bible tab"
+        title="Open in Bible tab"
         onClick={(e) => {
           e.stopPropagation()
           onOpen()
@@ -639,7 +684,10 @@ interface NoteRowProps {
 const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoLive, onAddSlide, onStar, onMenu }) => (
   <div
     className={cx(s.detRow, selected && s.detRowOn, live && s.detRowLive)}
-    title="AI note · click to go live · right-click for options"
+    title="AI note · click to go live"
+    tabIndex={0}
+    data-row-id={note.id}
+    aria-current={selected ? 'true' : undefined}
     onClick={(e) => {
       onSelect()
       // A detection is a candidate the operator is choosing to show, and
@@ -658,7 +706,7 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
         is there to be read; this only has to name the state.
       */}
       {heldBack(note) && (
-        <span className={s.detHeld} title="Reads as raw transcript, so it does not go up on its own">
+        <span className={s.detHeld} title="Not sent live automatically">
           {HELD_BACK}
         </span>
       )}
@@ -682,7 +730,6 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
     <div className={s.detActions}>
       <Button
         variant="golive"
-        title="Send this note to the program output"
         onClick={(e) => {
           e.stopPropagation()
           onGoLive()
@@ -692,7 +739,6 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
       </Button>
       <Button
         size="xs"
-        title="Add this note to the current item as a slide"
         onClick={(e) => {
           e.stopPropagation()
           onAddSlide()

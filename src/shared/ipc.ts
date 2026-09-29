@@ -177,7 +177,11 @@ export interface LibrarySnapshot {
   media: MediaAsset[]
   /** Shelves in the media dock. */
   mediaFolders: Folder[]
-  deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number }>
+  /**
+   * Recovery: deleted items, and deleted playlists and schedules (`kind`
+   * 'playlist' / 'schedule', with `count` items or sessions).
+   */
+  deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number; count?: number }>
 }
 
 /* ------------------------------------------------- ProPresenter import */
@@ -334,6 +338,11 @@ export interface ApiSchema {
   'account:refresh': () => Promise<import('./entitlements').AccountState>
   /** Opens the workspace in a browser, on the billing page when asked. */
   'account:openWorkspace': (page?: 'overview' | 'billing' | 'download') => Promise<void>
+  /**
+   * Renames this computer: in settings, and in the workspace's device list
+   * when signed in. `synced` is false when the workspace could not be told.
+   */
+  'account:renameDevice': (name: string) => Promise<{ name: string; synced: boolean }>
 
   /* ----- window ----- */
   'window:minimize': () => Promise<void>
@@ -478,8 +487,16 @@ export interface ApiSchema {
       installed: boolean
       /** Whether this computer should use it, which is a different question. */
       recommended: boolean
+      /** The model Local mode runs; a language NVIDIA's pair cannot hear puts a Whisper model here. */
+      active: boolean
+      /** Installed and not in use, so Remove is offered. */
+      removable: boolean
     }>
   >
+  /** Deletes an installed model's files. Refused for the model in use. */
+  'transcribe:removeLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
+  /** Connects to a Remote address exactly as Remote mode will. */
+  'transcribe:testRemote': (url: string) => Promise<{ ok: boolean; ms?: number; error?: string }>
   /**
    * The whisper.cpp program Local mode would run, and where it came from.
    *
@@ -507,7 +524,7 @@ export interface ApiSchema {
   /** Forgets the chosen engine, falling back to whatever the build provides. */
   'transcribe:clearLocalEngine': () => Promise<LocalEngineInfo>
   /** Downloads a whisper.cpp build for this platform, where one is published. */
-  'transcribe:installLocalEngine': () => Promise<{ ok: boolean; error?: string }>
+  'transcribe:installLocalEngine': (opts?: { replace?: boolean }) => Promise<{ ok: boolean; error?: string }>
   /** Whether this platform has a published build to download at all. */
   'transcribe:engineInstallable': () => Promise<boolean>
   'transcribe:installLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
@@ -597,7 +614,8 @@ export interface ApiSchema {
   /**
    * Applies a timer patch and returns the resulting state, so the caller can
    * see what actually took effect (a target time is normalised, a duration is
-   * clamped). The behaviour flags have no key of their own and ride here.
+   * clamped). The Timer's switches ride here too, and are saved with the
+   * timer; only mode, duration or targetTime re-arm the clock.
    */
   'timer:set': (
     patch: Partial<{
@@ -609,6 +627,7 @@ export interface ApiSchema {
       allowOverrun: boolean
       useDurations: boolean
       triggerOnce: boolean
+      overrunPolicy: import('./types').OverrunPolicy
     }>
   ) => Promise<import('./types').TimerState>
   'timer:start': () => Promise<void>
@@ -621,6 +640,15 @@ export interface ApiSchema {
   'timer:resetTriggers': () => Promise<void>
   'timer:state': () => Promise<import('./types').TimerState>
   'timer:sessionFromPlaylist': (playlistId: Id) => Promise<Session[]>
+  /**
+   * The schedule another AutoSermon computer has loaded, fetched by the main
+   * process (the renderer may only connect to this computer). `error` is the
+   * sentence to show; both null means that computer has none loaded.
+   */
+  'timer:scheduleFromPeer': (
+    url: string,
+    name?: string
+  ) => Promise<{ schedule: Schedule | null; error: string | null }>
 
   /* ----- recorder ----- */
   /**
@@ -713,7 +741,7 @@ export const API_KEYS: ApiKey[] = [
   'account:checkout', 'account:billingPortal',
   'account:formAvailable', 'account:formSignIn', 'account:formSendCode', 'account:formSubmitCode',
   'account:formBeginReset', 'account:formSubmitReset',
-  'account:openWorkspace',
+  'account:openWorkspace', 'account:renameDevice',
   'window:minimize', 'window:maximize', 'window:close', 'window:isMaximized',
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',
   'settings:export', 'settings:import',
@@ -738,12 +766,13 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:benchmarkModel',
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
+  'transcribe:removeLocalModel', 'transcribe:testRemote',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
   'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment', 'director:resume',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
-  'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist',
+  'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',

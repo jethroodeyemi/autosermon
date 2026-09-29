@@ -1,8 +1,11 @@
 /**
  * Bible translations: the official download catalogue, third-party catalogues
  * and the "get more" guidance. Everything here talks to the real bible service —
- * installs download, uninstalls delete, and the conversion tool opens a file
- * picker.
+ * installs download, uninstalls delete, and Import files opens a file picker
+ * that reads USFM, OSIS, JSON, CSV and plain-text Bibles (bible/import.ts).
+ *
+ * Removing follows the rule the service enforces, the same one Settings shows:
+ * anything but the last installed translation.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
@@ -65,7 +68,7 @@ const TranslationRow: React.FC<RowProps> = ({ t, busy, starred, isDefault, onIns
       <span className={s.transName}>
         {t.name}
         {starred && (
-          <span title="Starred — offered by default when comparing" style={{ color: 'var(--warning)', marginLeft: 6 }}>
+          <span title="Starred" style={{ color: 'var(--warning)', marginLeft: 6 }}>
             ★
           </span>
         )}
@@ -75,18 +78,18 @@ const TranslationRow: React.FC<RowProps> = ({ t, busy, starred, isDefault, onIns
         {t.installed && t.size ? ` · ${bytes(t.size)}` : ''}
       </span>
     </span>
-    {isDefault && <Badge title="Used for search, slides and detection">Default</Badge>}
+    {isDefault && <Badge>Default</Badge>}
     {t.installed ? (
       <Button size="sm" onClick={onMenu} title={`Manage ${t.name}`}>
         Installed ▾
       </Button>
     ) : busy ? (
-      <Button size="sm" disabled title={`Downloading ${t.name}`}>
+      <Button size="sm" disabled>
         <Spinner />
         Installing…
       </Button>
     ) : (
-      <Button size="sm" variant="primary" onClick={onInstall} title={`Install ${t.name}`}>
+      <Button size="sm" variant="primary" onClick={onInstall}>
         Install
       </Button>
     )}
@@ -121,6 +124,9 @@ export const TranslationsModal: React.FC = () => {
   const { push } = useToast()
 
   const close = useCallback(() => setOverlay({ translationsModal: false }), [setOverlay])
+
+  /** The last installed translation cannot be removed. */
+  const installedCount = useMemo(() => catalog.filter((t) => t.installed).length, [catalog])
 
   /* The catalogue is a screen-local read; the store does not carry it. */
   useEffect(() => {
@@ -179,6 +185,10 @@ export const TranslationsModal: React.FC = () => {
     async (t: BibleTranslation) => {
       try {
         await window.autosermon['bible:uninstall'](t.id)
+        // The service refuses the last translation and says why itself, so
+        // only a translation that is really gone is shown as removed.
+        const still = (await window.autosermon['bible:translations']()).some((x) => x.id === t.id)
+        if (still) return
         setCatalog((list) => list.map((x) => (x.id === t.id ? { ...x, installed: false } : x)))
         setThirdParty((list) => list?.map((x) => (x.id === t.id ? { ...x, installed: false } : x)) ?? null)
         push('info', `${t.name} removed.`)
@@ -212,13 +222,14 @@ export const TranslationsModal: React.FC = () => {
         },
         { sep: true },
         {
-          label: 'Remove download',
+          label: 'Remove',
           danger: true,
+          disabled: installedCount <= 1,
           onSelect: () => setConfirmRemove(t)
         }
       ])
     },
-    [openUnder, defaultTranslation, setTranslation, starred, toggleStar]
+    [openUnder, defaultTranslation, setTranslation, starred, toggleStar, installedCount]
   )
 
   const addSource = useCallback(async () => {
@@ -309,16 +320,15 @@ export const TranslationsModal: React.FC = () => {
         align="top"
         zIndex={stacked ? 86 : undefined}
         title="Bible translations"
-        sub="Official downloads and import options"
         beforeBody={
           <div style={{ padding: '12px 20px 0', borderBottom: '1px solid var(--border)' }}>
             <Tabs
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'official', label: 'Official translations', title: 'Translations bundled with AutoSermon' },
-                { value: 'third', label: 'Third party', title: 'Add a community catalog' },
-                { value: 'more', label: 'Get more translations', title: 'Import your own Bible files' }
+                { value: 'official', label: 'Official translations' },
+                { value: 'third', label: 'Third party' },
+                { value: 'more', label: 'Get more translations' }
               ]}
             />
           </div>
@@ -330,7 +340,6 @@ export const TranslationsModal: React.FC = () => {
               <div className={s.filterGrid}>
                 <Select
                   size="md"
-                  title="Filter by language"
                   aria-label="Filter by language"
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
@@ -346,7 +355,7 @@ export const TranslationsModal: React.FC = () => {
                   size="md"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search by name, abbreviation, or language"
+                  placeholder="Search translations"
                   aria-label="Search translations"
                 />
               </div>
@@ -354,17 +363,14 @@ export const TranslationsModal: React.FC = () => {
               {loading && (
                 <div className={s.busyRow}>
                   <Spinner />
-                  Loading the translation catalog…
+                  Loading catalog…
                 </div>
               )}
 
               {!loading && error && (
                 <div className={s.errorBox}>
-                  <span style={{ flex: 1 }}>
-                    The catalog could not be reached. {error} You can still import your own files from
-                    “Get more translations”.
-                  </span>
-                  <Button size="xs" onClick={() => setReload((n) => n + 1)} title="Try loading the catalog again">
+                  <span style={{ flex: 1 }}>Could not load the catalog. {error}</span>
+                  <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                     Retry
                   </Button>
                 </div>
@@ -372,8 +378,7 @@ export const TranslationsModal: React.FC = () => {
 
               {!loading && !error && grouped.length === 0 && (
                 <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                  No translations match {query.trim() ? `“${query.trim()}”` : 'that filter'}. Try a different
-                  language, or import your own file from “Get more translations”.
+                  No translations match {query.trim() ? `“${query.trim()}”` : 'that filter'}
                 </div>
               )}
 
@@ -391,11 +396,7 @@ export const TranslationsModal: React.FC = () => {
             <>
               <div className={s.rowBetween}>
                 <span style={{ fontWeight: 500 }}>Catalog source URL</span>
-                <Button
-                  size="sm"
-                  title="Open a list of community catalogs"
-                  onClick={() => void window.autosermon['app:openExternal'](CATALOGS_URL)}
-                >
+                <Button size="sm" onClick={() => void window.autosermon['app:openExternal'](CATALOGS_URL)}>
                   Find third-party catalogs ↗
                 </Button>
               </div>
@@ -417,37 +418,28 @@ export const TranslationsModal: React.FC = () => {
                   size="lg"
                   disabled={!sourceUrl.trim() || thirdBusy}
                   onClick={() => void addSource()}
-                  title="Add this catalog"
                 >
                   {thirdBusy ? <Spinner /> : null}
                   Add source
                 </Button>
               </div>
-              <p className={s.copySm}>
-                Validate your licensing rights with the third-party source before installing or using any Bible
-                files. AutoSermon cannot verify third-party licensing claims.
-              </p>
+              <p className={s.copySm}>Check the source’s licensing before using its Bible files</p>
 
               {thirdError && (
                 <div className={s.errorBox}>
-                  <span style={{ flex: 1 }}>That catalog could not be read. {thirdError}</span>
-                  <Button size="xs" onClick={() => void addSource()} title="Fetch the catalog again">
+                  <span style={{ flex: 1 }}>Could not read that catalog. {thirdError}</span>
+                  <Button size="xs" onClick={() => void addSource()}>
                     Retry
                   </Button>
                 </div>
               )}
 
               {!thirdError && !thirdParty && (
-                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                  Add a third-party <span className="mono" style={{ color: 'var(--fg-muted)' }}>bibles.xml</span>{' '}
-                  catalog URL to browse translations from that source.
-                </div>
+                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>Add a catalog URL to browse its translations</div>
               )}
 
               {thirdParty && thirdParty.length === 0 && !thirdError && (
-                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                  That catalog loaded, but listed no translations.
-                </div>
+                <div className={`${s.noteBox} ${s.noteBoxDashed}`}>This catalog lists no translations</div>
               )}
 
               {thirdParty?.map(renderRow)}
@@ -456,26 +448,14 @@ export const TranslationsModal: React.FC = () => {
 
           {tab === 'more' && (
             <>
-              <p className={s.copy}>
-                More inbuilt translations are added over time. Until then, import your own compatible Bible files
-                or visit our website to learn where to find public-domain and openly licensed sources.
-              </p>
+              <p className={s.copy}>Import USFM, OSIS, JSON, CSV or text files, or find openly licensed sources</p>
               <div style={{ display: 'flex', gap: 8 }}>
-                <Button
-                  variant="primary"
-                  title="Open the sources guide"
-                  onClick={() => void window.autosermon['app:openExternal'](SOURCES_URL)}
-                >
+                <Button variant="primary" onClick={() => void window.autosermon['app:openExternal'](SOURCES_URL)}>
                   Find Bible sources ↗
                 </Button>
-                <Button title="Convert USFM / OSIS files" onClick={() => void importFile()}>
-                  Open conversion tool
-                </Button>
+                <Button onClick={() => void importFile()}>Import files</Button>
               </div>
-              <div className={s.noteBox}>
-                Only use Bible files you have the legal right to use. AutoSermon does not verify third-party
-                licensing claims.
-              </div>
+              <div className={s.noteBox}>Only use Bible files you have the right to use</div>
             </>
           )}
         </div>
@@ -488,7 +468,7 @@ export const TranslationsModal: React.FC = () => {
         confirmLabel="Remove"
         message={
           confirmRemove
-            ? `${confirmRemove.name} (${confirmRemove.id}) will be deleted from this computer. You can install it again at any time.`
+            ? `${confirmRemove.name} (${confirmRemove.id}) will be deleted from this computer.`
             : ''
         }
         onConfirm={() => {

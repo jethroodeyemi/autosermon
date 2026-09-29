@@ -31,7 +31,7 @@ export const LockNote: React.FC<LockProps> = ({ gate, children }) => {
       <span className={s.text}>{gate.message}</span>
       {gate.reason === 'signin' ? (
         <Button size="sm" variant="primary" onClick={() => openWorkspace('overview')}>
-          Create an account
+          Create account
         </Button>
       ) : gate.reason === 'quota' ? (
         <Button size="sm" onClick={() => openWorkspace('billing')}>

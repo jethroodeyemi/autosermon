@@ -194,14 +194,14 @@ export const outcomeLines = (r: ProPresenterSyncResult): OutcomeLine[] => {
  */
 export const outcomeWarnings = (r: ProPresenterSyncResult): string[] => {
   const out: string[] = []
-  if (r.unreadable) out.push(`${plural(r.unreadable, 'file')} did not read as a presentation.`)
+  if (r.unreadable) out.push(`${plural(r.unreadable, 'file')} could not be read.`)
   if (r.emptyItems) {
     out.push(
-      `${plural(r.emptyItems, 'item')} came in with no slides. What they show in ProPresenter is a picture or a video rather than text.`
+      `${plural(r.emptyItems, 'item')} imported with no slides. In ProPresenter they show a picture or video.`
     )
   }
   if (r.mediaMissing) {
-    out.push(`${plural(r.mediaMissing, 'picture')} a presentation shows ${r.mediaMissing === 1 ? 'is' : 'are'} not in the workspace's Media folder.`)
+    out.push(`${plural(r.mediaMissing, 'picture')} could not be found in the Media folder.`)
   }
   if (r.playlistItemsMissing) {
     const entries = r.playlistItemsMissing === 1 ? 'entry points' : 'entries point'

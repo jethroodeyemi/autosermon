@@ -12,9 +12,9 @@ import { effectivePlan } from '@shared/entitlements'
 import { isMac, keyLabel } from '@/lib/chord'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
-  { id: 'verses', label: 'Bible', tip: 'Scripture search, detected verses, AI notes' },
-  { id: 'service', label: 'Service', tip: 'Playlists, service items and slides' },
-  { id: 'timer', label: 'Timer', tip: 'Countdown and service schedule' },
+  { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
+  { id: 'service', label: 'Service', tip: 'Playlists and slides' },
+  { id: 'timer', label: 'Timer', tip: 'Countdown and schedule' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
   { id: 'assistant', label: 'Assistant', tip: 'AI assistant (Shift+A)' }
 ]
@@ -166,7 +166,7 @@ export const AppHeader: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="audience"
-        title={live ? 'Output is live — click to clear every screen' : 'Send the program to your outputs'}
+        title={live ? 'Go off air' : 'Go live'}
         // One button, one job: everything on, or everything off. Choosing an
         // individual screen belongs with the screens, in Settings › Outputs.
         onClick={() => void setAudience(!live)}
@@ -195,7 +195,6 @@ export const AppHeader: React.FC = () => {
           data-tour="upgrade"
           variant="primary"
           style={{ height: 32, fontSize: 13 }}
-          title="Cloud transcription, the AI slide builder and the assistant"
           onClick={() => setSettingsPage('account')}
         >
           Upgrade

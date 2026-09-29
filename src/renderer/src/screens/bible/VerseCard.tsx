@@ -380,11 +380,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
     <article
       ref={cardRef}
       className={cx(s.card, variant === 'chapter' && s.cardChapter, selected && s.cardSel, live && s.cardLive)}
-      title={
-        hoverPreview
-          ? `${cur.ref} — ${preview(cur.text)}`
-          : `${cur.ref} · click to go live · right-click for options`
-      }
+      title={hoverPreview ? `${cur.ref} — ${preview(cur.text)}` : `${cur.ref} · click to go live`}
       onClick={(e) => {
         onSelect?.(cur)
         // No preview stage here either: a plain click sends the verse to the
@@ -429,7 +425,6 @@ export const VerseCard: React.FC<VerseCardProps> = ({
           <button
             type="button"
             className={s.navBtn}
-            title="Previous verse"
             disabled={busy !== null || edge.prev || cur.verse <= 1}
             onClick={(e) => {
               e.stopPropagation()
@@ -441,7 +436,6 @@ export const VerseCard: React.FC<VerseCardProps> = ({
           <button
             type="button"
             className={s.navBtn}
-            title="Next verse"
             disabled={busy !== null || edge.next}
             onClick={(e) => {
               e.stopPropagation()
@@ -453,7 +447,7 @@ export const VerseCard: React.FC<VerseCardProps> = ({
           <button
             type="button"
             className={s.navBtn}
-            title={`Open ${cur.book} ${cur.chapter} in the chapter browser`}
+            title={`Open ${cur.book} ${cur.chapter} in the Bible tab`}
             onClick={(e) => {
               e.stopPropagation()
               void openChapter()
@@ -465,7 +459,6 @@ export const VerseCard: React.FC<VerseCardProps> = ({
             <button
               type="button"
               className={s.navBtn}
-              title={`Back to ${verse.ref}`}
               onClick={(e) => {
                 e.stopPropagation()
                 setCur(verse)

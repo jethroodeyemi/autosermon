@@ -69,12 +69,12 @@ test('deleting the loaded schedule warns, removes it, and empties the Timer', as
 
   await h.page.getByRole('button', { name: 'Schedules', exact: true }).first().click()
   await h.page.waitForTimeout(500)
-  await expect(h.page.getByText('Every order of service you have saved.')).toBeVisible()
+  await expect(h.page.getByRole('dialog', { name: 'Schedules' })).toBeVisible()
 
   await h.page.getByRole('button', { name: 'Delete Second Service' }).click()
   await h.page.waitForTimeout(400)
   await expect(
-    h.page.getByText(/is the order of service that is loaded/),
+    h.page.getByText(/is loaded\. Deleting it also clears the Timer/),
     'the dialog did not warn that this is the loaded one'
   ).toBeVisible()
   await h.page.getByRole('button', { name: 'Delete', exact: true }).click()

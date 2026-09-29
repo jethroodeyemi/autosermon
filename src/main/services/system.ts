@@ -86,7 +86,7 @@ const mod: ServiceModule = {
           if (!granted) {
             context.toast(
               'warn',
-              `${what === 'microphone' ? 'Microphone' : 'Camera'} access was denied — enable it in System Settings → Privacy & Security.`
+              `${what === 'microphone' ? 'Microphone' : 'Camera'} access was denied. Turn it on in System Settings → Privacy & Security.`
             )
           }
         } catch (err) {

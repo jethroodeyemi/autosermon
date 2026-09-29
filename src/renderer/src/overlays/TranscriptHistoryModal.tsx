@@ -1,11 +1,17 @@
 /**
- * Sermon history: every stored transcript session, its lines with timestamps,
- * the scripture it detected and the notes it captured. Sessions export to
- * txt / srt / json and can be deleted.
+ * Transcript history: every stored transcript session, its lines with
+ * timestamps, the scripture it detected and the notes it captured. Sessions
+ * export to txt / srt / json, turn into recap slides (Pro), and can be deleted.
+ *
+ * One name everywhere — this window, the switch that keeps it, the menus. It
+ * used to be "Sermon history" here and "Keep sermon history" in Settings while
+ * every menu said "Transcript history".
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import type { Id, TranscriptSession , TranscriptExportFormat } from '@shared/types'
 import { useStore } from '@/store'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
+import { LockBadge, LockNote } from '@/components/Locked'
 import { Badge, Button, ConfirmDialog, Modal, Spinner, useMenu, useToast, cx } from '@/components/ui'
 import { ms, relativeDate } from '@/lib/format'
 import s from './overlays.module.css'
@@ -22,6 +28,12 @@ export const TranscriptHistoryModal: React.FC = () => {
   const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const keepHistory = useStore((st) => st.settings?.transcription.keepHistory ?? true)
+  const createItem = useStore((st) => st.createItem)
+  /*
+   * Pro, but only where the recap would spend AutoSermon's own AI: a church on
+   * its own key pays that bill directly (see useAiEntitlement).
+   */
+  const recapGate = useAiEntitlement('recapSlides', 'credits')
   const { menu, openUnder } = useMenu()
   const { push } = useToast()
 
@@ -33,8 +45,15 @@ export const TranscriptHistoryModal: React.FC = () => {
   const [detailBusy, setDetailBusy] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<SessionRow | null>(null)
   const [reload, setReload] = useState(0)
+  const [recapping, setRecapping] = useState(false)
+  /** The plan note, shown once the operator reaches for a recap they cannot make. */
+  const [showRecapLock, setShowRecapLock] = useState(false)
 
   const close = useCallback(() => setOverlay({ transcriptHistoryOpen: false }), [setOverlay])
+
+  useEffect(() => {
+    if (!open) setShowRecapLock(false)
+  }, [open])
 
   useEffect(() => {
     if (!open || !keepHistory) return
@@ -107,6 +126,37 @@ export const TranscriptHistoryModal: React.FC = () => {
     [push]
   )
 
+  /*
+   * Recap slides, saved as a new presentation in the library.
+   *
+   * No folder is named, so the library files it where every presentation goes
+   * (library.ts, settleFolders); no running order is touched either, because
+   * a recap is made for later, not for the service in progress. When there is
+   * nothing to recap, main has already said why.
+   */
+  const recap = useCallback(
+    async (row: SessionRow) => {
+      if (!recapGate.allowed) {
+        setShowRecapLock(true)
+        return
+      }
+      setRecapping(true)
+      try {
+        const slides = await window.autosermon['ai:recapSlides'](row.id)
+        if (slides.length === 0) return
+        const name = `${row.title} recap`
+        const saved = await createItem({ name, kind: 'presentation', slides, playlistId: null })
+        const folder = useStore.getState().folders.find((f) => f.id === saved.folderId)?.name ?? 'Presentations'
+        push('success', `Saved “${name}” to ${folder}.`)
+      } catch (err) {
+        push('error', `Could not make recap slides. ${err instanceof Error ? err.message : ''}`.trim())
+      } finally {
+        setRecapping(false)
+      }
+    },
+    [recapGate.allowed, createItem, push]
+  )
+
   const selected = rows.find((r) => r.id === selectedId) ?? null
 
   return (
@@ -115,23 +165,26 @@ export const TranscriptHistoryModal: React.FC = () => {
         open={open}
         onClose={close}
         width={720}
-        title="Sermon history"
-        sub="Transcripts stored on this computer"
+        title="Transcript history"
         bodyPadding="0"
         footer={
           <>
             {selected && (
               <>
-                <Button
-                  variant="danger"
-                  title={`Delete “${selected.title}”`}
-                  onClick={() => setConfirmDelete(selected)}
-                >
+                <Button variant="danger" onClick={() => setConfirmDelete(selected)}>
                   Delete
                 </Button>
                 <span className="spacer" />
                 <Button
-                  title="Export this transcript"
+                  disabled={recapping}
+                  title={recapGate.allowed ? undefined : recapGate.message}
+                  onClick={() => void recap(selected)}
+                >
+                  {recapping ? <Spinner /> : null}
+                  Recap slides
+                  <LockBadge gate={recapGate} />
+                </Button>
+                <Button
                   onClick={(e) =>
                     openUnder(e, [
                       {
@@ -159,13 +212,9 @@ export const TranscriptHistoryModal: React.FC = () => {
       >
         {!keepHistory ? (
           <div className={s.histEmpty}>
-            <p className={s.copy}>
-              Sermon history is turned off, so transcripts are not stored. Turn “Keep sermon history” on to build a
-              searchable archive of every service.
-            </p>
+            <p className={s.copy}>Transcript history is turned off</p>
             <Button
               variant="primary"
-              title="Open the transcription settings"
               onClick={() => {
                 setSettingsPage('transcription', 'Advanced')
                 close()
@@ -186,17 +235,14 @@ export const TranscriptHistoryModal: React.FC = () => {
               {!loading && error && (
                 <div className={s.errorBox} style={{ margin: 8 }}>
                   <span style={{ flex: 1 }}>{error}</span>
-                  <Button size="xs" onClick={() => setReload((n) => n + 1)} title="Try again">
+                  <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                     Retry
                   </Button>
                 </div>
               )}
               {!loading && !error && rows.length === 0 && (
                 <div className={s.palState}>
-                  <span>No sermons recorded yet.</span>
-                  <span style={{ color: 'var(--fg-faint)' }}>
-                    Start transcription on the Bible screen and this list fills up.
-                  </span>
+                  <span>No transcripts yet</span>
                 </div>
               )}
               {rows.map((r) => (
@@ -219,14 +265,15 @@ export const TranscriptHistoryModal: React.FC = () => {
               {detailBusy && (
                 <div className={s.busyRow}>
                   <Spinner />
-                  Opening the transcript…
+                  Loading…
                 </div>
               )}
-              {!detailBusy && !detail && (
+              {!detailBusy && !detail && rows.length > 0 && (
                 <div className={s.palState}>
-                  <span>{rows.length ? 'Select a sermon to read it.' : 'Nothing to read yet.'}</span>
+                  <span>Select a transcript</span>
                 </div>
               )}
+              {showRecapLock && !recapGate.allowed ? <LockNote gate={recapGate} /> : null}
               {!detailBusy && detail && (
                 <>
                   <div className={s.rowBetween}>
@@ -237,13 +284,13 @@ export const TranscriptHistoryModal: React.FC = () => {
                         {detail.endedAt ? ` · ${ms(Math.round((detail.endedAt - detail.startedAt) / 1000))}` : ' · in progress'}
                       </div>
                     </div>
-                    <Badge mono title="Lines in this transcript">
+                    <Badge mono>
                       {detail.lines.length} lines
                     </Badge>
                   </div>
 
                   {detail.lines.length === 0 && (
-                    <div className={`${s.noteBox} ${s.noteBoxDashed}`}>This session recorded no speech.</div>
+                    <div className={`${s.noteBox} ${s.noteBoxDashed}`}>No speech recorded</div>
                   )}
 
                   <div>
@@ -300,12 +347,12 @@ export const TranscriptHistoryModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmDelete !== null}
-        title="Delete this sermon?"
+        title="Delete this transcript?"
         danger
         confirmLabel="Delete"
         message={
           confirmDelete
-            ? `“${confirmDelete.title}” and its ${confirmDelete.lines} transcript lines will be removed from this computer. This cannot be undone.`
+            ? `“${confirmDelete.title}” and its ${confirmDelete.lines} transcript lines will be deleted. This cannot be undone.`
             : ''
         }
         onConfirm={() => {

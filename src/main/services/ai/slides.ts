@@ -521,7 +521,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
           drafts = toDrafts(await runScript(template.javascript, source))
           if (!drafts.length) throw new Error('The template script returned no slides.')
         } catch (error) {
-          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Falling back to paragraphs.`)
+          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Split by paragraph instead.`)
           drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
         }
         break
@@ -530,7 +530,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         if (!deps.configured()) {
           ctx.toast(
             'warn',
-            `${template.name} needs an AI provider. Connect one in Settings → Bible & AI — splitting by paragraph for now.`
+            `${template.name} needs an AI provider (Settings → AI providers), so the text was split by paragraph.`
           )
           drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
           break
@@ -538,7 +538,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         try {
           drafts = await aiDrafts(source, template, hint)
         } catch (error) {
-          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Splitting by paragraph instead.`)
+          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Split by paragraph instead.`)
           drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
         }
         break
@@ -556,7 +556,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     const source = text ?? ''
     if (!source.trim()) return { text: source, changes: [] }
     if (!deps.configured()) {
-      ctx.toast('warn', 'Proofreading needs an AI provider. Connect one in Settings → Bible & AI.')
+      ctx.toast('warn', 'Proofreading needs an AI provider. Add one in Settings → AI providers.')
       return { text: source, changes: [] }
     }
 
@@ -591,12 +591,12 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         .filter(Boolean)
 
       if (!corrected.trim()) {
-        ctx.toast('warn', 'The proofreader returned an unreadable reply, so the original text was kept.')
+        ctx.toast('warn', 'Proofreading failed. The text was not changed.')
         return { text: source, changes: [] }
       }
       // A wildly different length means the model rewrote rather than corrected.
       if (Math.abs(corrected.length - source.length) > source.length * 0.4) {
-        ctx.toast('warn', 'The proofreader changed too much, so the original text was kept.')
+        ctx.toast('warn', 'Proofreading changed too much, so it was discarded.')
         return { text: source, changes: [] }
       }
       return { text: corrected, changes }
@@ -612,7 +612,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     if (!mime) {
       throw new AiError(
         chosen.provider,
-        'That file is not a readable image. Use a PNG, JPEG, WebP or GIF screenshot of the run sheet.'
+        'That file is not a supported image. Use a PNG, JPEG, WebP or GIF.'
       )
     }
 
@@ -636,7 +636,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     if (!visionModel) {
       throw new AiError(
         chosen.provider,
-        `${PROVIDER_LABELS[chosen.provider]} has no image-capable model available. Pick a vision model in Settings → Bible & AI, or switch provider.`
+        `${PROVIDER_LABELS[chosen.provider]} has no image-capable model available. Pick a vision model or another provider in Settings → AI providers.`
       )
     }
 

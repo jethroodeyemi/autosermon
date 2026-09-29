@@ -120,7 +120,7 @@ export class ClerkSession {
       return new ClerkError(first.long_message ?? first.message ?? 'That did not work.', first.code ?? 'unknown')
     }
     if (reply.status === 0) return new ClerkError('Could not reach the sign-in service.', 'network')
-    return new ClerkError(`Sign-in failed (${reply.status}).`, 'unknown')
+    return new ClerkError('Sign-in failed. Try again.', 'unknown')
   }
 
   private static asFactors(raw: unknown): ClerkFactor[] {
@@ -241,7 +241,7 @@ export class ClerkSession {
 
     if (status === 'complete') {
       const sessionId = String(response.created_session_id ?? '')
-      if (!sessionId) throw new ClerkError('Sign-in finished without a session.', 'no_session')
+      if (!sessionId) throw new ClerkError('Sign-in failed. Try again.', 'no_session')
       return { kind: 'complete', sessionToken: await this.token(sessionId) }
     }
 
@@ -279,7 +279,7 @@ export class ClerkSession {
     const reply = await this.request(`/v1/client/sessions/${sessionId}/tokens`, {})
     if (reply.status >= 400) throw ClerkSession.problem(reply)
     const jwt = reply.body?.jwt
-    if (typeof jwt !== 'string' || !jwt) throw new ClerkError('Clerk issued no session token.', 'no_token')
+    if (typeof jwt !== 'string' || !jwt) throw new ClerkError('Sign-in failed. Try again.', 'no_token')
     return jwt
   }
 }

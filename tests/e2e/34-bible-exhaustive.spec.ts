@@ -986,7 +986,7 @@ test.describe('the chapter browser', () => {
     await h.page.getByLabel('Bible reference').fill('Hezekiah 4:12')
     await h.page.getByRole('button', { name: 'Load' }).click()
 
-    await expect(h.page.getByText(/is not a reference we recognise/i)).toBeVisible()
+    await expect(h.page.getByText(/is not a valid reference/i)).toBeVisible()
     // Silently wiping the passage the operator was reading would be worse than
     // the error message.
     expect(await storeState<Verse[]>(h.page, 'chapterVerses')).toEqual(before)
@@ -1236,6 +1236,38 @@ test.describe('starring and the Detected rail', () => {
     expect(after[0].wentLive, 'the row has to show it has already been used').toBe(true)
     expect(after[0].read).toBe(true)
     await expect(row).toContainText('live')
+  })
+
+  test('Shift+Enter on a selected detection sends that detection', async () => {
+    /*
+     * The card menu says "Go live  Shift+Enter". The panel had no handler of
+     * its own, so the key reached the chapter browser's and sent the verse
+     * selected over there instead — Genesis 1:1 here, not John 3:16.
+     */
+    await h.page.evaluate(() => window.__STORE__.getState().setVerseTab('bible'))
+    await h.page.evaluate(() => window.__STORE__.getState().loadChapter('Genesis 1'))
+    await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses')).length).toBeGreaterThan(0)
+
+    const john = await seedDetection('John 3:16')
+    await h.page.evaluate((d) => window.__STORE__.setState({ detections: [d] }), john)
+    const row = h.page.locator('[class*="detRow"]').first()
+    // Shift-click selects a card without sending it.
+    await row.click({ modifiers: ['Shift'] })
+    expect((await programState()).content, 'selecting is not sending').toBeNull()
+
+    await h.page.keyboard.press('Shift+Enter')
+    await expect.poll(async () => (await liveScripture())?.ref).toBe('John 3:16')
+    expect((await storeState<Detection[]>(h.page, 'detections'))[0].wentLive).toBe(true)
+
+    // Back in the chapter browser, the key is the browser's again. Sending
+    // John 3:16 moved the browser to John 3, as it follows what goes live, so
+    // put it back on Genesis first.
+    await invoke(h.page, 'program:clear')
+    await h.page.evaluate(() => window.__STORE__.getState().loadChapter('Genesis 1'))
+    await expect.poll(async () => (await storeState<Verse[]>(h.page, 'chapterVerses'))[0]?.ref ?? '').toMatch(/^Genesis 1:/)
+    await h.page.locator('[class*="verseList"]').first().click()
+    await h.page.keyboard.press('Shift+Enter')
+    await expect.poll(async () => (await liveScripture())?.ref).toMatch(/^Genesis 1:/)
   })
 
   test('an AI note goes live as a note, not as scripture', async () => {

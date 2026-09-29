@@ -201,3 +201,16 @@ describe('quoting somebody else is not an instruction', () => {
     quiet('Lift your voice and say, Father, I thank you for preserving me')
   })
 })
+
+describe('a version named inside a sentence is not a bare request', () => {
+  for (const said of [
+    'In the NLT it says the Lord is my shepherd.',
+    'In the New Living Translation the word is different.',
+    'In the message of the cross we find life.'
+  ]) {
+    it(said.slice(0, 54), () => {
+      const reading = read(said, said, world())
+      expect(reading?.intent.do === 'translation' ? `changed version on "${said}"` : 'quiet').toBe('quiet')
+    })
+  }
+})

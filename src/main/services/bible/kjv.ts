@@ -309,7 +309,7 @@ const downloadPerBook = async (notify?: Notify): Promise<VerseRow[]> => {
     }
     return rowsFromBook(res.value, book.index)
   })
-  if (failed > 0) notify?.('warn', `${failed} of 66 KJV book files could not be downloaded.`)
+  if (failed > 0) notify?.('warn', `${failed} of 66 books could not be downloaded.`)
   return results.flat()
 }
 
@@ -358,8 +358,8 @@ export async function ensureKjv(paths: AppPaths, notify?: Notify): Promise<void>
   await writeDocumentAtomic(file, doc)
   notify?.(
     'warn',
-    `Scripture is limited to ${doc.verses.length} sample verses until a full translation is installed — ` +
-      'connect to the internet and install one from Settings › Bible.'
+    `Only ${doc.verses.length} sample verses are available. ` +
+      'Connect to the internet and install a translation in Settings → Bible & AI.'
   )
 }
 

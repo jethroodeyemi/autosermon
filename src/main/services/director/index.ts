@@ -31,7 +31,7 @@ import type {
 import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
-import { segmentSings } from '@shared/types'
+import { segmentKind, segmentSings } from '@shared/types'
 import {
   SUSTAINED_SINGING_WINDOW_MS,
   minutesSince,
@@ -108,6 +108,13 @@ let scheduleId: Id | null = null
 let playlistId: Id | null = null
 
 let sessions: Session[] = []
+
+/**
+ * An item with no saved type is read from its name, the way the Timer screen
+ * labels it, so what the operator sees there is what the app follows.
+ */
+const withKind = (session: Session): Session =>
+  session.kind ? session : { ...session, kind: segmentKind(session.name) }
 let scheduleName: string | null = null
 let items = new Map<Id, ServiceItem>()
 let songIndex = new SongIndex([])
@@ -132,6 +139,12 @@ let position: SongPosition | null = null
  * them — for the two return blocks in `fastMove` and `staleReturn`.
  */
 let left: (SongPosition & { at: number; settled: boolean }) | null = null
+/**
+ * The song slide the follower last knew to be on the screens, as
+ * `itemId|slideIndex`: one it put up, or one it took its place from. See
+ * `takeOperatorSong`.
+ */
+let knownUp: string | null = null
 /** The place in the song is gone, and with it the slide just left. */
 const forgetPlace = (): void => {
   position = null
@@ -544,14 +557,11 @@ const reload = async (): Promise<void> => {
   /*
    * A schedule that can actually be run, when nobody has named one.
    *
-   * The first in the library is whatever the church made first — for most that
-   * is the sample schedule, whose items say nothing about which part of the
-   * service they are. Running it means every segment reads as 'other', so the
-   * app follows nothing and does it silently, which is indistinguishable from
-   * being broken. Preferring one that classifies its items at least fails
-   * visibly, and the operator's own choice always wins over both.
+   * One whose every item reads as 'other' follows nothing, silently, which is
+   * indistinguishable from being broken. The operator's own choice always
+   * wins over both.
    */
-  const runnable = snapshot.schedules.filter((s) => s.sessions.some((x) => x.kind && x.kind !== 'other'))
+  const runnable = snapshot.schedules.filter((s) => s.sessions.some((x) => withKind(x).kind !== 'other'))
   /*
    * The order of service loaded in the Timer, unless told otherwise.
    *
@@ -565,7 +575,7 @@ const reload = async (): Promise<void> => {
     : (snapshot.schedules.find((s) => s.id === loaded) ?? runnable[0] ?? snapshot.schedules[0])
   scheduleId = schedule?.id ?? null
   scheduleName = schedule?.name ?? null
-  sessions = schedule?.sessions ?? []
+  sessions = (schedule?.sessions ?? []).map(withKind)
   tracker.setSessions(sessions)
 
   /*
@@ -666,6 +676,7 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
     left = { ...position, at: now(), settled }
   }
   position = { itemId, slideIndex }
+  knownUp = `${itemId}|${slideIndex}`
   if (settled) lastSongAt = now()
   shownLagMs = actingOnHeardAt === null ? null : Date.now() - actingOnHeardAt
   shownSettled = settled
@@ -1022,6 +1033,55 @@ const sungNow = (at: number): void => {
 }
 
 /**
+ * A song slide somebody else put on the screens, taken as the follower's place.
+ *
+ * The follower only ever learnt where it was from its own shows, so an
+ * operator correcting it by clicking the right song left it on the wrong one:
+ * the next line that matched the wrong song even a little moved that song
+ * straight back over the operator's, on the low bar for moving inside a song
+ * already up. A person putting up a slide of a song is the best evidence there
+ * is of what the room is singing, so the follower now starts from it — that
+ * song, that slide, agreed with now — and follows the singing on from there.
+ * What it heard before the click is dropped with the old place, or the half
+ * minute of lines that matched the wrong song would carry it back in.
+ *
+ * Read off the screens rather than told, because a slide reaches them from the
+ * grid, the arrow keys, a section key, the phone remote and a sync peer alike.
+ * Song items only: a verse or a presentation over a song says nothing about
+ * which song is being sung. A slide the follower put up itself, or took
+ * already, is not taken again, so moving into a new part of the service still
+ * drops the place with the song left up, exactly as before.
+ */
+const takeOperatorSong = (at: number): void => {
+  const up = ctx().services.program?.state().content
+  if (up?.type !== 'slide' || items.get(up.itemId)?.kind !== 'song') {
+    // The screens moved off it, so the same slide put back is news again.
+    knownUp = null
+    return
+  }
+  const key = `${up.itemId}|${up.slideIndex}`
+  if (key === knownUp) return
+  knownUp = key
+  if (position?.itemId === up.itemId && position.slideIndex === up.slideIndex) return
+  /*
+   * Only where there is a place to correct: the follower is on a song, or the
+   * sheet says this part sings. Anywhere else it had none, and taking one
+   * would hand the operator's slide to the idle clear in `onLine`, which
+   * leaves a song put up by hand in a spoken part alone today.
+   */
+  if (!position && !segmentSings(tracker.state.kind)) return
+  position = { itemId: up.itemId, slideIndex: up.slideIndex }
+  left = null
+  lastSongAt = at
+  lastAgreedAt = at
+  lastSungAt = at
+  recentHeard = []
+  songEntry.reset()
+  follow({ k: 'adopt', at, name: items.get(up.itemId)?.name ?? up.itemId, slide: up.slideIndex, wall: Date.now() })
+  publish()
+}
+
+/**
  * A heard line, dispatched by whatever part of the service this is.
  *
  * Settled lines only. Following a song on the recogniser's provisional text
@@ -1091,6 +1151,7 @@ const sungNow = (at: number): void => {
 const followProvisional = (line: TranscriptLine, at: number): void => {
   // First, because it drops the place when the list being searched changes.
   const searching = songsInPlay()
+  takeOperatorSong(at)
   if (!position) return
   if (!shouldLookForSongs(at)) return
   /*
@@ -1232,11 +1293,13 @@ const onLine = (line: TranscriptLine): void => {
    * bar for acting gets everything the choir has sung recently to clear
    * itself on.
    */
+  const searching = songsInPlay()
+  // Before this line joins the window: taking the operator's song empties it.
+  takeOperatorSong(at)
   recentHeard = [...recentHeard.filter((l) => l.id !== line.id), { id: line.id, at, text: line.text }]
     .filter((l) => at - l.at < MATCH_WINDOW_MS)
     .slice(-6)
   const heardLately = recentHeard.map((l) => l.text).join(' ')
-  const searching = songsInPlay()
   const match = shouldLookForSongs(at) ? searching.match(heardLately, position) : null
   /*
    * Words that are a song's words, whether or not the song goes up.
@@ -1704,6 +1767,7 @@ const start = async (): Promise<void> => {
   tracker.watch(TRACE ? (mark) => trace('observe', mark) : null)
   tracker.reset()
   forgetPlace()
+  knownUp = null
   singingAt = -Infinity
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
@@ -1753,6 +1817,9 @@ const start = async (): Promise<void> => {
     // And tell the screens when the singing has stopped, which no other event
     // does: a set ends by going quiet, not by anything happening.
     else if (state().singingNow !== toldSinging) publish()
+    // An operator's song slide between lines, so the state names it without waiting for one.
+    songsInPlay()
+    takeOperatorSong(now())
   }, TICK_MS)
   publish()
 }
@@ -1763,6 +1830,7 @@ const stop = (): void => {
   ticker = null
   enabled = false
   forgetPlace()
+  knownUp = null
   deck = null
   publish()
 }

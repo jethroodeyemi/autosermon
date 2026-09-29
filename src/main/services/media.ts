@@ -55,9 +55,22 @@ const EXT_BY_MIME: Record<string, string> = Object.entries(MIME_BY_EXT).reduce<R
   {}
 )
 
-export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif', 'heic']
-export const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mpg', 'mpeg', 'ogv']
+/*
+ * What the app's Chromium can draw and play, and nothing else.
+ *
+ * Every picture and video is shown by Chromium, on the screens and in the
+ * thumbnails, and nothing here converts a file. AVI, MPEG and WMV do not play
+ * in it at all; MKV plays or not depending on what is inside it, often with
+ * no sound; Ogg Theora video has been removed from it; HEIC pictures do not
+ * draw. They used to be offered by the picker and imported without a word,
+ * and the slide showed a black frame on a Sunday.
+ */
+export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'avif']
+export const VIDEO_EXTENSIONS = ['mp4', 'm4v', 'mov', 'webm']
 export const AUDIO_EXTENSIONS = ['mp3', 'm4a', 'aac', 'wav', 'ogg', 'oga', 'flac']
+/** Media the app recognises and cannot play or draw; refused, with what to convert to. */
+export const UNPLAYABLE_VIDEO = ['avi', 'mkv', 'mpg', 'mpeg', 'ogv', 'wmv', 'flv', '3gp']
+export const UNPLAYABLE_IMAGE = ['heic', 'heif', 'tif', 'tiff']
 
 const cleanExt = (name: string): string => {
   const raw = extname(name).replace(/^\./, '').toLowerCase()
@@ -74,6 +87,14 @@ const kindFor = (name: string, mime: string): MediaAsset['kind'] => {
   return 'image'
 }
 
+/** 'video' or 'image' for a format the app knows and cannot show, else null. */
+const unplayable = (name: string): 'video' | 'image' | null => {
+  const ext = cleanExt(name)
+  if (UNPLAYABLE_VIDEO.includes(ext)) return 'video'
+  if (UNPLAYABLE_IMAGE.includes(ext)) return 'image'
+  return null
+}
+
 /**
  * Whether a file is media this app can actually render.
  *
@@ -83,6 +104,7 @@ const kindFor = (name: string, mime: string): MediaAsset['kind'] => {
  */
 const isSupportedMedia = (name: string, mime: string): boolean => {
   const ext = cleanExt(name)
+  if (unplayable(name)) return false
   if (IMAGE_EXTENSIONS.includes(ext) || VIDEO_EXTENSIONS.includes(ext) || AUDIO_EXTENSIONS.includes(ext)) {
     return true
   }
@@ -598,10 +620,16 @@ class MediaStoreImpl implements MediaStore {
   async importPaths(paths: string[]): Promise<MediaAsset[]> {
     const out: MediaAsset[] = []
     const skipped: string[] = []
+    const cannotPlay: Array<{ name: string; kind: 'video' | 'image' }> = []
     for (const src of paths) {
       try {
         const info = await stat(src)
         if (!info.isFile()) continue
+        const refused = unplayable(src)
+        if (refused) {
+          cannotPlay.push({ name: basename(src), kind: refused })
+          continue
+        }
         if (!isSupportedMedia(src, mimeFor(src))) {
           skipped.push(basename(src))
           continue
@@ -630,6 +658,21 @@ class MediaStoreImpl implements MediaStore {
       this.ctx.toast('warn', `${skipped[0]} is not an image, video or audio file.`)
     } else if (skipped.length > 1) {
       this.ctx.toast('warn', `${skipped.length} files were skipped: not images, video or audio.`)
+    }
+    // And what is media but will not play, with what to turn it into.
+    if (cannotPlay.length === 1) {
+      const [only] = cannotPlay
+      this.ctx.toast(
+        'warn',
+        `AutoSermon can't ${only.kind === 'video' ? 'play' : 'show'} ${only.name}; convert it to ${
+          only.kind === 'video' ? 'MP4 or WebM' : 'JPG or PNG'
+        } and add it again.`
+      )
+    } else if (cannotPlay.length > 1) {
+      this.ctx.toast(
+        'warn',
+        `AutoSermon can't play ${cannotPlay.length} of those files; convert them to MP4, WebM, JPG or PNG and add them again.`
+      )
     }
 
     return out

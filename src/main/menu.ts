@@ -16,6 +16,7 @@ const DOCS_URL = 'https://autosermon.app/docs'
 const ISSUES_URL = 'https://autosermon.app/support'
 
 let unsubscribeDisplays: (() => void) | null = null
+let unsubscribeSettings: (() => void) | null = null
 
 function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
@@ -25,6 +26,15 @@ export function buildMenu(ctx: ServiceContext): void {
   // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
   if (!unsubscribeDisplays) {
     unsubscribeDisplays = onDisplaysChanged(() => buildMenu(ctx))
+  }
+  // And when the choice is made anywhere else, so its tick follows it.
+  if (!unsubscribeSettings) {
+    let shown = ctx.settings().display.displayId
+    unsubscribeSettings = ctx.onSettingsChanged((next) => {
+      if (next.display.displayId === shown) return
+      shown = next.display.displayId
+      buildMenu(ctx)
+    })
   }
 
   const isMac = process.platform === 'darwin'
@@ -37,9 +47,14 @@ export function buildMenu(ctx: ServiceContext): void {
   const activeDisplayId = settings.display.displayId
   const blackout = ctx.services.program?.state().blackout ?? false
 
+  /*
+   * These move the first output. "Pick Automatically" gives it a free monitor,
+   * not the operator's own or the primary while there is another. It was
+   * called "No output display", and it never meant that.
+   */
   const displayItems: MenuItemConstructorOptions[] = [
     {
-      label: 'No output display',
+      label: 'Pick Automatically',
       type: 'radio',
       checked: activeDisplayId === null,
       click: send('output:display:none')
@@ -61,7 +76,7 @@ export function buildMenu(ctx: ServiceContext): void {
       { type: 'separator' },
       { label: 'Import…', accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
       { label: 'Export…', accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
-      { label: 'Backup…', accelerator: 'CmdOrCtrl+Alt+B', click: send('doc:backup') },
+      { label: 'Back Up…', accelerator: 'CmdOrCtrl+Alt+B', click: send('doc:backup') },
       { type: 'separator' },
       { label: 'Restore from Backup…', click: send('doc:restore') },
       ...(isMac
@@ -128,7 +143,7 @@ export function buildMenu(ctx: ServiceContext): void {
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
       { type: 'separator' },
-      { label: 'Display Layouts…', click: send('output:layouts') }
+      { label: 'Output Theme…', click: send('output:layouts') }
     ]
   }
 
@@ -194,4 +209,6 @@ export function buildMenu(ctx: ServiceContext): void {
 export function disposeMenu(): void {
   unsubscribeDisplays?.()
   unsubscribeDisplays = null
+  unsubscribeSettings?.()
+  unsubscribeSettings = null
 }

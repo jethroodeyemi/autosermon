@@ -79,14 +79,14 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
       {!loading && error && (
         <div className={s.popError}>
           <span>{error}</span>
-          <Button size="xs" title="Try loading the translation list again" onClick={onReload}>
+          <Button size="xs" onClick={onReload}>
             Retry
           </Button>
         </div>
       )}
 
       {!loading && !error && installed.length === 0 && (
-        <p className={s.popNote}>No translations are installed yet. Install one to search and project scripture.</p>
+        <p className={s.popNote}>No translations installed.</p>
       )}
 
       {!loading && !error && installed.length > 0 && shown.length === 0 && (
@@ -132,7 +132,6 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
       <Button
         block
         size="md"
-        title="Install more Bible translations"
         onClick={() => {
           setOverlay({ translationsModal: true })
           onClose()

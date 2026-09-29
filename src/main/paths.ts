@@ -46,7 +46,7 @@ export function resolvePaths(): AppPaths {
       // Without these directories nothing else can work, so fail loudly and
       // early rather than surfacing a hundred confusing write errors later.
       const reason = err instanceof Error ? err.message : String(err)
-      throw new Error(`AutoSermon could not create its data folder "${dir}": ${reason}`)
+      throw new Error(`Could not create the data folder "${dir}": ${reason}`)
     }
   }
 

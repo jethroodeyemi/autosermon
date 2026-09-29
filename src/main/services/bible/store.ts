@@ -11,9 +11,10 @@
  */
 import { readFileSync } from 'node:fs'
 import { readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import { app, dialog } from 'electron'
 import { BOOKS, bookByIndex, findBook, verseCount } from './books'
+import { rowsFromOsis, rowsFromText, rowsFromUsfm, sniffFormat, usfmSetName } from './import'
 import {
   KJV_ID,
   KJV_NAME,
@@ -268,49 +269,28 @@ const refLabel = (book: BibleBook, chapter: number, verse: number): string =>
 
 /* --------------------------------------------------------------- imports */
 
-const LINE_REF = /^\s*([1-3]?\s*[A-Za-z][A-Za-z.'’]*(?:\s+(?:of\s+)?[A-Za-z.'’]+)*?)\s*(\d{1,3})\s*[:.]\s*(\d{1,3})\s*[.)\-\]]?\s+(.+?)\s*$/
-
-/**
- * Plain-text translations: one verse per line, either delimited
- * (`Gen<TAB>1<TAB>1<TAB>In the beginning…`) or written out
- * (`Gen 1:1 In the beginning…`).
- */
-export const rowsFromLines = (text: string): VerseRow[] => {
-  const out: VerseRow[] = []
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line || line.startsWith('#') || line.startsWith('//')) continue
-
-    const parts = line.split(/\t|\s*\|\s*/)
-    if (parts.length >= 4) {
-      const book = findBook(parts[0])
-      const c = Number.parseInt(parts[1], 10)
-      const v = Number.parseInt(parts[2], 10)
-      const t = parts.slice(3).join(' ').replace(/\s+/g, ' ').trim()
-      if (book && Number.isFinite(c) && Number.isFinite(v) && t) {
-        out.push({ b: book.index, c, v, t })
-        continue
-      }
-    }
-
-    const match = LINE_REF.exec(line)
-    if (!match) continue
-    const book = findBook(match[1])
-    if (!book) continue
-    const t = match[4].replace(/\s+/g, ' ').trim()
-    if (!t) continue
-    out.push({ b: book.index, c: Number.parseInt(match[2], 10), v: Number.parseInt(match[3], 10), t })
-  }
-  return out
-}
+/* The readers for each file format live in import.ts, where they are tested. */
+export { rowsFromLines } from './import'
 
 export const IMPORT_FILTERS = [
-  { name: 'Bible translations', extensions: ['asbible', 'json', 'txt', 'tsv', 'csv', 'vpl'] },
+  {
+    name: 'Bible translations',
+    extensions: ['asbible', 'json', 'usfm', 'sfm', 'xml', 'osis', 'csv', 'txt', 'tsv', 'vpl']
+  },
   { name: 'AutoSermon translation', extensions: ['asbible'] },
+  { name: 'USFM', extensions: ['usfm', 'sfm'] },
+  { name: 'OSIS', extensions: ['xml', 'osis'] },
   { name: 'JSON', extensions: ['json'] },
-  { name: 'Text', extensions: ['txt', 'tsv', 'csv', 'vpl'] },
+  { name: 'CSV', extensions: ['csv'] },
+  { name: 'Text', extensions: ['txt', 'tsv', 'vpl'] },
   { name: 'All files', extensions: ['*'] }
 ]
+
+/** A translation read from a file, ready to write. */
+interface ParsedImport {
+  id: string
+  doc: BibleDocument
+}
 
 /* ----------------------------------------------------------------- store */
 
@@ -324,6 +304,12 @@ export class BibleStore {
   /** Translations offered by the most recently fetched remote catalog. */
   private readonly remote = new Map<string, CatalogEntry>()
   private installing: string | null = null
+  /**
+   * The operator removed the bundled KJV. Kept in the manifest so the next
+   * launch does not copy it back: a removal that undoes itself on restart is
+   * not a removal.
+   */
+  private bundledRemoved = false
 
   constructor(ctx: ServiceContext) {
     this.ctx = ctx
@@ -357,6 +343,7 @@ export class BibleStore {
   private async readManifest(): Promise<void> {
     const res = await readJsonFile(join(this.dir, MANIFEST_FILE))
     if (!res.ok || !isRec(res.value) || !Array.isArray(res.value.translations)) return
+    this.bundledRemoved = res.value.bundledRemoved === true
     for (const entry of res.value.translations) {
       if (!isRec(entry)) continue
       const id = normaliseId(str(entry.id))
@@ -378,7 +365,8 @@ export class BibleStore {
   private async writeManifest(): Promise<void> {
     try {
       await writeJsonAtomic(join(this.dir, MANIFEST_FILE), {
-        translations: [...this.manifest.values()]
+        translations: [...this.manifest.values()],
+        ...(this.bundledRemoved ? { bundledRemoved: true } : {})
       })
     } catch (err) {
       log.warn('bible: could not write the translation manifest', err)
@@ -423,7 +411,7 @@ export class BibleStore {
       await this.rescan()
     } catch (err) {
       log.error('bible: could not prepare a KJV', err)
-      this.ctx.toast('error', 'AutoSermon could not install a Bible. Import one from Settings › Bible.')
+      this.ctx.toast('error', 'Could not install a Bible translation. Import one in Settings → Bible & AI → Translations.')
     }
   }
 
@@ -495,8 +483,12 @@ export class BibleStore {
     if (changed) await this.writeManifest()
   }
 
-  /** Copy the vendored KJV into place on first run. Local files only. */
+  /**
+   * Copy the vendored KJV into place on first run. Local files only. Skipped
+   * once the operator has removed it; installing it again brings it back.
+   */
   private async ensureBundled(): Promise<void> {
+    if (this.bundledRemoved) return
     const target = this.filePath(KJV_ID)
     try {
       const info = await stat(target)
@@ -504,7 +496,13 @@ export class BibleStore {
     } catch {
       /* not installed yet */
     }
+    if (!(await this.copyBundled())) {
+      log.warn('bible: no bundled KJV found; a download will be attempted once the app is up')
+    }
+  }
 
+  /** Write the vendored KJV into the translations folder. False when none is shipped. */
+  private async copyBundled(): Promise<boolean> {
     for (const candidate of bundledKjvCandidates()) {
       try {
         const raw = JSON.parse(await readFile(candidate, 'utf8')) as unknown
@@ -521,12 +519,12 @@ export class BibleStore {
         })
         await this.writeDoc(KJV_ID, doc)
         log.info(`bible: installed the bundled KJV (${doc.verses.length} verses) from ${candidate}`)
-        return
+        return true
       } catch (err) {
         log.debug(`bible: bundled KJV candidate "${candidate}" unusable`, err)
       }
     }
-    log.warn('bible: no bundled KJV found; a download will be attempted once the app is up')
+    return false
   }
 
   /* -------------------------------------------------------------- reads */
@@ -742,7 +740,7 @@ export class BibleStore {
     const url = sourceUrl?.trim()
     if (url) {
       const res = await fetchJson(url, CATALOG_TIMEOUT_MS, 1)
-      if (!res.ok) throw new Error(`That translation source could not be read: ${res.error}`)
+      if (!res.ok) throw new Error('That translation source could not be read.')
       const parsed = this.parseRemoteCatalog(res.value)
       this.remote.clear()
       for (const entry of parsed) this.remote.set(entry.id, entry)
@@ -777,15 +775,22 @@ export class BibleStore {
     if (existing && !existing.partial) return this.toTranslation(existing)
 
     if (this.installing) {
-      throw new Error(`AutoSermon is already installing ${this.installing}. Wait for it to finish.`)
+      throw new Error(`${this.installing} is still installing. Try again when it finishes.`)
     }
 
     const entry = this.catalogEntryFor(id)
-    if (!entry) throw new Error(`"${rawId}" is not a translation AutoSermon knows how to install.`)
+    if (!entry) throw new Error(`Unknown translation "${rawId}".`)
 
     this.installing = entry.name
     try {
       if (!entry.url) {
+        // The KJV the app ships with, put back after a removal. The copy on
+        // disk is quicker than a download and needs no connection.
+        this.bundledRemoved = false
+        if (await this.copyBundled()) {
+          const restored = this.manifest.get(id)
+          if (restored) return this.toTranslation(restored)
+        }
         this.ctx.toast('info', `Downloading ${entry.name}…`)
         await ensureKjv(this.ctx.paths, (level, message) => this.ctx.toast(level, message))
         this.bump(id)
@@ -797,7 +802,7 @@ export class BibleStore {
 
       this.ctx.toast('info', `Downloading ${entry.name}…`)
       const res = await fetchJson(entry.url, DOWNLOAD_TIMEOUT_MS, 2)
-      if (!res.ok) throw new Error(`the download failed (${res.error})`)
+      if (!res.ok) throw new Error('the download failed')
 
       const rows = rowsFromUnknown(res.value)
       if (rows.length < MIN_INSTALL_VERSES) {
@@ -834,12 +839,43 @@ export class BibleStore {
     }
     this.manifest.delete(id)
     this.bump(id)
+    if (id === KJV_ID) this.bundledRemoved = true
     await this.writeManifest()
   }
 
   /* ------------------------------------------------------------- import */
 
-  private async documentFromFile(file: string): Promise<{ id: string; doc: BibleDocument } | null> {
+  /** A file's text, after the checks every import makes. */
+  private async readImportText(file: string): Promise<string> {
+    const info = await stat(file)
+    if (!info.isFile()) throw new DocumentError('That path is not a file.')
+    if (info.size > MAX_DOC_BYTES) throw new DocumentError('That file is too large to import.')
+    return (await readFile(file, 'utf8')).replace(/^﻿/, '')
+  }
+
+  /**
+   * One translation from any number of USFM files.
+   *
+   * USFM is published one book per file, so the files picked together from
+   * one folder are one translation. It is named after what their file names
+   * share ("engwebp" in `02-GENengwebp.usfm`), else after the folder.
+   */
+  private documentFromUsfm(files: Array<{ file: string; text: string }>): ParsedImport {
+    const rows: VerseRow[] = []
+    const codes: string[] = []
+    for (const { text } of files) {
+      const parsed = rowsFromUsfm(text)
+      for (const row of parsed.rows) rows.push(row)
+      for (const code of parsed.books) codes.push(code)
+    }
+    const names = files.map(({ file }) => basename(file, extname(file)))
+    const folder = basename(dirname(files[0]?.file ?? ''))
+    const id = normaliseId(usfmSetName(names, codes)) || normaliseId(folder) || normaliseId(names[0] ?? '') || 'BIBLE'
+    if (rows.length === 0) throw new DocumentError('no readable verses.')
+    return { id, doc: buildDocument(id, rows, { name: id, language: 'en', source: 'import', copyright: '' }) }
+  }
+
+  private async documentFromFile(file: string, preread?: string): Promise<ParsedImport | null> {
     const ext = extname(file).replace(/^\./, '').toLowerCase()
     const fallbackId = normaliseId(basename(file, extname(file))) || 'BIBLE'
 
@@ -861,13 +897,10 @@ export class BibleStore {
       return { id, doc }
     }
 
-    const info = await stat(file)
-    if (!info.isFile()) throw new DocumentError('That path is not a file.')
-    if (info.size > MAX_DOC_BYTES) throw new DocumentError('That file is too large to import.')
-    const text = await readFile(file, 'utf8')
+    const text = preread ?? (await this.readImportText(file))
 
     let rows: VerseRow[] = []
-    let header: StoredTranslation | null = null
+    let header: Pick<StoredTranslation, 'id' | 'name' | 'language' | 'copyright'> | null = null
     const trimmed = text.trimStart()
     if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
       let raw: unknown
@@ -881,10 +914,24 @@ export class BibleStore {
         header = coerceTranslation(raw.translation, normaliseId(str(raw.translation.id)) || fallbackId)
       }
     }
-    if (rows.length === 0) rows = rowsFromLines(text)
     if (rows.length === 0) {
-      throw new DocumentError(`${basename(file)} did not contain any verses AutoSermon could read.`)
+      const format = sniffFormat(text, ext)
+      if (format === 'osis') {
+        const osis = rowsFromOsis(text)
+        rows = osis.rows
+        header = {
+          id: normaliseId(osis.id ?? '') || fallbackId,
+          name: osis.name || normaliseId(osis.id ?? '') || fallbackId,
+          language: osis.language || 'en',
+          copyright: ''
+        }
+      } else if (format === 'usfm') {
+        rows = rowsFromUsfm(text).rows
+      } else {
+        rows = rowsFromText(text, ext)
+      }
     }
+    if (rows.length === 0) throw new DocumentError('no readable verses.')
 
     const id = (header ? normaliseId(header.id) : '') || fallbackId
     const doc = buildDocument(id, rows, {
@@ -896,15 +943,20 @@ export class BibleStore {
     return { id, doc }
   }
 
+  /**
+   * Import files as translations. Each file is one translation, except USFM:
+   * the USFM files picked from one folder are the books of one translation.
+   */
   async importPaths(paths: string[]): Promise<BibleTranslation[]> {
     const out: BibleTranslation[] = []
-    for (const file of paths) {
+
+    const save = async (label: string, parse: () => Promise<ParsedImport | null>): Promise<void> => {
       try {
-        const parsed = await this.documentFromFile(file)
-        if (!parsed) continue
+        const parsed = await parse()
+        if (!parsed) return
         if (parsed.doc.verses.length === 0) {
-          this.ctx.toast('warn', `${basename(file)} had no verses AutoSermon could read.`)
-          continue
+          this.ctx.toast('warn', `No verses found in ${label}.`)
+          return
         }
         const replaced = this.manifest.has(parsed.id)
         const entry = await this.writeDoc(parsed.id, parsed.doc)
@@ -915,8 +967,40 @@ export class BibleStore {
         )
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        this.ctx.toast('error', `Could not import ${basename(file)}: ${message}`)
+        this.ctx.toast('error', `Could not import ${label}: ${message}`)
       }
+    }
+
+    const usfm = new Map<string, Array<{ file: string; text: string }>>()
+    for (const file of paths) {
+      const ext = extname(file).replace(/^\./, '').toLowerCase()
+      if (ext === 'asbible') {
+        await save(basename(file), () => this.documentFromFile(file))
+        continue
+      }
+      let text: string
+      try {
+        text = await this.readImportText(file)
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        this.ctx.toast('error', `Could not import ${basename(file)}: ${message}`)
+        continue
+      }
+      const trimmed = text.trimStart()
+      const json = trimmed.startsWith('{') || trimmed.startsWith('[')
+      if (!json && sniffFormat(text, ext) === 'usfm') {
+        const folder = dirname(file)
+        const set = usfm.get(folder)
+        if (set) set.push({ file, text })
+        else usfm.set(folder, [{ file, text }])
+        continue
+      }
+      await save(basename(file), () => this.documentFromFile(file, text))
+    }
+
+    for (const files of usfm.values()) {
+      const label = files.length === 1 ? basename(files[0].file) : `${files.length} USFM files`
+      await save(label, async () => this.documentFromUsfm(files))
     }
     return out
   }

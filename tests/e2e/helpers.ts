@@ -72,6 +72,20 @@ function localSecrets(): Record<string, string> {
 export const hasSecret = (name: string): boolean =>
   Boolean((process.env[name] ?? localSecrets()[name] ?? '').trim())
 
+/**
+ * Blank AI keys, for a spec about the app with no AI provider connected.
+ *
+ * `launch` passes the machine's own test keys through, so without these a
+ * spec asserting "needs an AI provider" passes on CI and fails here.
+ */
+export const NO_AI_KEYS: Record<string, string> = {
+  OPENAI_API_KEY: '',
+  ANTHROPIC_API_KEY: '',
+  GEMINI_API_KEY: '',
+  GOOGLE_API_KEY: '',
+  GROQ_API_KEY: ''
+}
+
 /** Whether the in-app Clerk sign-in form can be exercised on this machine. */
 export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
@@ -253,23 +267,29 @@ export async function goTo(page: Page, screen: keyof typeof nav): Promise<void> 
 /* ------------------------------------------------------ fake ASR server */
 
 export interface FakeAsr {
-  /** Value for settings.transcription.remoteUrl. */
+  /** Value for settings.transcription.remoteUrl: an address as an operator types it. */
   url: string
-  /** Sends a recognised line to the app, as a real ASR server would. */
+  /** Sends a recognised result to the app, as another AutoSermon's hub would. */
   say: (text: string, final?: boolean) => void
-  /** Resolves once the app's driver has connected. */
+  /** Resolves once the app's driver has subscribed to the transcript. */
   connected: () => Promise<void>
   close: () => Promise<void>
 }
 
 /**
- * A WebSocket speech server the specs can put words into.
+ * Another AutoSermon, as far as Remote mode can tell: words the specs put in.
  *
  * The pipeline tests used to start the old 'browser' mode, whose driver did
  * nothing but accept pushed text — so they exercised no driver at all. That
  * mode is gone (Electron ships no Google API keys, so it could never work),
  * and this replaces it with the real thing: the remote driver, connected to a
  * server that speaks the protocol it expects.
+ *
+ * It speaks what an AutoSermon with its server on speaks (server/sockets.ts):
+ * the /ws path, a hello, one frame answering the subscription before anything
+ * live, and each result as `{ ch: 'transcript', data: { state: { text, final } } }`.
+ * It used to serve /transcribe, which no AutoSermon serves, so every spec
+ * passed while Remote mode could not reach a real one.
  */
 export async function startFakeAsr(): Promise<FakeAsr> {
   const { WebSocketServer } = await import('ws')
@@ -279,29 +299,41 @@ export async function startFakeAsr(): Promise<FakeAsr> {
   await new Promise<void>((resolve) => http.listen(0, '127.0.0.1', resolve))
   const { port } = http.address() as { port: number }
 
-  const wss = new WebSocketServer({ server: http, path: '/transcribe' })
-  const clients = new Set<import('ws').WebSocket>()
-  let announce: (() => void) | null = null
+  const wss = new WebSocketServer({ server: http, path: '/ws' })
+  const subscribed = new Set<import('ws').WebSocket>()
+  const waiters: Array<() => void> = []
+  const frame = (ch: string, data: unknown): string =>
+    JSON.stringify({ ch, at: Date.now(), origin: 'fake-desk', data })
 
   wss.on('connection', (socket) => {
-    clients.add(socket)
-    socket.on('close', () => clients.delete(socket))
-    announce?.()
+    socket.send(frame('hello', { app: 'AutoSermon' }))
+    socket.on('message', (raw) => {
+      let msg: { sub?: unknown }
+      try {
+        msg = JSON.parse(raw.toString()) as { sub?: unknown }
+      } catch {
+        return
+      }
+      if (!Array.isArray(msg.sub) || !msg.sub.includes('transcript') || subscribed.has(socket)) return
+      // The hub answers a subscription with what it holds, which is history.
+      socket.send(frame('transcript', { session: null, lines: [] }))
+      subscribed.add(socket)
+      while (waiters.length) waiters.pop()!()
+    })
+    socket.on('close', () => subscribed.delete(socket))
   })
 
   return {
-    url: `ws://127.0.0.1:${port}/transcribe`,
+    url: `127.0.0.1:${port}`,
     say(text, final = true) {
-      for (const c of clients) c.send(JSON.stringify({ text, final }))
+      for (const c of subscribed) c.send(frame('transcript', { state: { text, final, ahead: false } }))
     },
     connected() {
-      if (clients.size > 0) return Promise.resolve()
-      return new Promise<void>((resolve) => {
-        announce = () => resolve()
-      })
+      if (subscribed.size > 0) return Promise.resolve()
+      return new Promise<void>((resolve) => waiters.push(resolve))
     },
     async close() {
-      for (const c of clients) c.terminate()
+      for (const c of wss.clients) c.terminate()
       await new Promise<void>((resolve) => wss.close(() => resolve()))
       await new Promise<void>((resolve) => http.close(() => resolve()))
     }

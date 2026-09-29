@@ -74,7 +74,7 @@ const mod: ServiceModule = {
       await active.init()
     } catch (err) {
       log.error('bible: the translation folder could not be opened', err)
-      ctx.toast('error', 'AutoSermon could not open its Bible folder.')
+      ctx.toast('error', 'Could not open the Bible folder.')
     }
 
     /** Both indexes are derived from the file; a rewrite invalidates them. */
@@ -108,10 +108,15 @@ const mod: ServiceModule = {
       return installed
     })
 
+    /*
+     * One rule, and Settings and the translations window both follow it: any
+     * translation can be removed — the bundled KJV and the default included —
+     * except the last one. Without a translation every verse lookup, every
+     * detection and the whole Bible screen go empty, and the operator has no
+     * way back without a download. Removing the default moves the default to
+     * the KJV when it is there, else to what is left.
+     */
     ctx.handle('bible:uninstall', async (id: string): Promise<void> => {
-      // Refuse to remove the last one. Without a translation every verse
-      // lookup, every detection and the whole Bible screen go empty, and the
-      // operator has no way back without a download.
       const installed = active.installed()
       if (installed.length <= 1 && installed.some((t) => normaliseId(t.id) === normaliseId(id))) {
         ctx.toast('warn', 'That is your only Bible translation. Install another before removing this one.')
@@ -123,8 +128,8 @@ const mod: ServiceModule = {
       ctx.emit({ type: 'library:changed' })
       const settings = ctx.settings()
       if (normaliseId(settings.bible.defaultTranslation) === normaliseId(id)) {
-        const next = active.installed()[0]
-        if (next) await ctx.patchSettings({ bible: { defaultTranslation: next.id } })
+        const next = active.resolve('')
+        if (next) await ctx.patchSettings({ bible: { defaultTranslation: next } })
       }
     })
 
@@ -200,7 +205,7 @@ const mod: ServiceModule = {
       const result = await buildIndex(embedDeps, id, (percent, message) => {
         ctx.toast(percent >= 100 ? 'success' : 'info', message)
       })
-      if (!result.ok) ctx.toast('error', 'The verse-matching index could not be built.')
+      if (!result.ok) ctx.toast('error', 'Could not prepare verse matching.')
       return result
     })
 

@@ -7,9 +7,9 @@
  * state pushes so it never looks like it stutters on stage.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode } from '@shared/types'
+import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode, TimerState } from '@shared/types'
 import { makeId } from '@shared/defaults'
-import { useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
@@ -27,43 +27,18 @@ import {
 import { minutes, pad, relativeDate, timerDisplay } from '@/lib/format'
 import { ScheduleTable } from './ScheduleTable'
 import { SessionDialog } from './SessionDialog'
+import { SCHEDULE_FILE_EXTENSIONS } from '@/lib/scheduleFiles'
 import css from './timer.module.css'
 
 /* ------------------------------------------------------------ options */
 
 /**
- * The four schedule switches and the overrun policy are renderer-owned: the
- * `timer:set` contract only accepts mode/duration/targetTime and `Schedule` has
- * nowhere to keep them, so they are persisted here and seeded from whatever the
- * main process reports on boot. They survive a reload, and every one of them
- * changes real behaviour below.
+ * The footer switches. They belong to the main-process timer, which saves
+ * them in timer.json and acts on them whichever screen is open; this screen
+ * only shows them and sends changes. See `applyBehaviourPatch` in
+ * main/services/timer.ts.
  */
-interface TimerOptions {
-  autoPlay: boolean
-  allowOverrun: boolean
-  useDurations: boolean
-  triggerOnce: boolean
-  overrunPolicy: OverrunPolicy
-}
-
-const OPTIONS_KEY = 'autosermon.timer.options'
-
-const readOptions = (): Partial<TimerOptions> => {
-  try {
-    const raw = window.localStorage.getItem(OPTIONS_KEY)
-    return raw ? (JSON.parse(raw) as Partial<TimerOptions>) : {}
-  } catch {
-    return {}
-  }
-}
-
-const writeOptions = (o: TimerOptions): void => {
-  try {
-    window.localStorage.setItem(OPTIONS_KEY, JSON.stringify(o))
-  } catch {
-    /* storage can be unavailable; the session still works, it just forgets. */
-  }
-}
+type TimerOptionKey = 'autoPlay' | 'allowOverrun' | 'useDurations' | 'triggerOnce' | 'overrunPolicy'
 
 /* ---------------------------------------------------------- utilities */
 
@@ -78,77 +53,7 @@ const splitDuration = (seconds: number): { h: string; m: string; s: string } => 
   }
 }
 
-const toMinutes = (clock: string | undefined): number | null => {
-  if (!clock) return null
-  const [h, m] = clock.split(':').map(Number)
-  if (Number.isNaN(h) || Number.isNaN(m)) return null
-  return h * 60 + m
-}
-
-const toClock = (mins: number): string => {
-  const v = ((Math.round(mins) % 1440) + 1440) % 1440
-  return `${pad(Math.floor(v / 60))}:${pad(v % 60)}`
-}
-
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
-
-interface Adjustment {
-  sessions: Session[]
-  changed: boolean
-  message: string
-}
-
-/**
- * "Dynamic adjustment": absorb the difference between a session's planned start
- * and the clock time it actually started at.
- *  - shift    — every session from here on moves by the same delta
- *  - compress — the delay is taken out of the sessions that follow, so the
- *               service still finishes when it was meant to
- */
-function applyAdjustment(list: Session[], idx: number, policy: OverrunPolicy): Adjustment {
-  const unchanged: Adjustment = { sessions: list, changed: false, message: '' }
-  if (policy === 'none' || idx < 0 || idx >= list.length) return unchanged
-  const planned = toMinutes(list[idx].start)
-  if (planned === null) return unchanged
-
-  const now = new Date()
-  const delta = now.getHours() * 60 + now.getMinutes() - planned
-  if (Math.abs(delta) < 1) return unchanged
-
-  if (policy === 'shift') {
-    const sessions = list.map((s, i) =>
-      i >= idx && s.start ? { ...s, start: toClock((toMinutes(s.start) as number) + delta) } : s
-    )
-    const count = list.length - idx
-    return {
-      sessions,
-      changed: true,
-      message: `Shifted ${count} session${count === 1 ? '' : 's'} by ${delta > 0 ? '+' : ''}${delta} min.`
-    }
-  }
-
-  if (delta <= 0) return unchanged
-  const rest = list.slice(idx + 1)
-  const total = rest.reduce((n, s) => n + s.duration, 0)
-  if (total <= 0) return unchanged
-  const target = Math.max(60 * rest.length, total - delta * 60)
-  const factor = target / total
-  let cursor = planned + delta + Math.round(list[idx].duration / 60)
-
-  const sessions = list.map((s, i) => {
-    if (i < idx) return s
-    if (i === idx) return { ...s, start: s.start ? toClock(planned + delta) : s.start }
-    const duration = Math.max(60, Math.round((s.duration * factor) / 60) * 60)
-    const next: Session = { ...s, duration, start: s.start ? toClock(cursor) : s.start }
-    cursor += Math.round(duration / 60)
-    return next
-  })
-  return {
-    sessions,
-    changed: true,
-    message: `Compressed ${rest.length} remaining session${rest.length === 1 ? '' : 's'} to absorb ${delta} min.`
-  }
-}
 
 /** Interpolates the main-process countdown so the stage clock ticks smoothly. */
 function useLiveRemaining(remaining: number, running: boolean, allowOverrun: boolean): number {
@@ -207,12 +112,9 @@ const TemplatesModal: React.FC<{
     onClose={onClose}
     width={560}
     title="Schedules"
-    sub="Every order of service you have saved. Load one, or delete one you no longer need."
     footer={
       <>
-        <Button onClick={onSaveCurrent} title="Save the current schedule as a new template">
-          Save current as template
-        </Button>
+        <Button onClick={onSaveCurrent}>Save current as template</Button>
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>
@@ -221,8 +123,7 @@ const TemplatesModal: React.FC<{
   >
     {schedules.length === 0 ? (
       <Empty dashed>
-        <span>No schedules saved yet.</span>
-        <span>Build a running order below, then use “Save template” to keep it for next week.</span>
+        <span>No saved schedules.</span>
       </Empty>
     ) : (
       schedules.map((s) => (
@@ -239,7 +140,7 @@ const TemplatesModal: React.FC<{
               {minutes(s.sessions.reduce((n, x) => n + x.duration, 0))} · updated {relativeDate(s.updatedAt)}
             </div>
           </div>
-          <Button size="sm" title="Load this schedule into the timer" onClick={() => onLoad(s)}>
+          <Button size="sm" onClick={() => onLoad(s)}>
             Load
           </Button>
           <Button
@@ -268,12 +169,12 @@ export const TimerScreen: React.FC = () => {
   const items = useStore((s) => s.items)
   const panels = useStore((s) => s.settings?.panels)
   const inheritedAutoLive = useStore((s) => s.settings?.bible.general.autoLiveKinds)
+  const remotePin = useStore((s) => s.settings?.network.remote?.pin ?? '')
   const server = useStore((s) => s.server)
   const saveSchedule = useStore((s) => s.saveSchedule)
   const refreshTimer = useStore((s) => s.refreshTimer)
   const refreshLibrary = useStore((s) => s.refreshLibrary)
   const refreshServer = useStore((s) => s.refreshServer)
-  const goLiveSlide = useStore((s) => s.goLiveSlide)
   const savePanelSizes = useStore((s) => s.savePanelSizes)
 
   const { push } = useToast()
@@ -284,22 +185,14 @@ export const TimerScreen: React.FC = () => {
 
   /* --------------------------------------------------------- options */
 
-  const [options, setOptions] = useState<TimerOptions>(() => ({
-    autoPlay: timer.autoPlay,
-    allowOverrun: timer.allowOverrun,
-    useDurations: timer.useDurations,
-    triggerOnce: timer.triggerOnce,
-    overrunPolicy: timer.overrunPolicy,
-    ...readOptions()
-  }))
-
-  const setOption = useCallback(<K extends keyof TimerOptions>(key: K, value: TimerOptions[K]): void => {
-    setOptions((prev) => {
-      const next = { ...prev, [key]: value }
-      writeOptions(next)
-      return next
-    })
-  }, [])
+  const setOption = useCallback(
+    <K extends TimerOptionKey>(key: K, value: TimerState[K]): void => {
+      void api['timer:set']({ [key]: value })
+        .then(() => refreshTimer())
+        .catch((err: unknown) => push('error', `Could not change the timer setting. ${errText(err)}`))
+    },
+    [api, refreshTimer, push]
+  )
 
   /* ------------------------------------------------------ local state */
 
@@ -322,7 +215,9 @@ export const TimerScreen: React.FC = () => {
   const [importing, setImporting] = useState(false)
   /** Peers found by a network scan, awaiting the operator's choice. */
   const [networkPeers, setNetworkPeers] = useState<Array<{ name: string; url: string }> | null>(null)
-  const imageGate = useEntitlement('scheduleImporter', 'credits')
+  // A church on its own AI key is not spending the plan's credits, as for
+  // every other AI feature.
+  const imageGate = useAiEntitlement('scheduleImporter', 'credits')
 
   const [fields, setFields] = useState(() => splitDuration(timer.duration))
   const typing = useRef(false)
@@ -331,7 +226,7 @@ export const TimerScreen: React.FC = () => {
     if (!typing.current) setFields(splitDuration(timer.duration))
   }, [timer.duration])
 
-  const remaining = useLiveRemaining(timer.remaining, timer.running, options.allowOverrun)
+  const remaining = useLiveRemaining(timer.remaining, timer.running, timer.allowOverrun)
 
   const panelIds = useMemo(() => ['controls', 'clock'], [])
   const { initialSizes, onSizes } = useLocalPanelSizes('timer', panels, savePanelSizes, panelIds)
@@ -362,53 +257,32 @@ export const TimerScreen: React.FC = () => {
   const nextSession = currentIndex >= 0 ? sessions[currentIndex + 1] ?? null : sessions[0] ?? null
 
   const triggerArmed = useCallback(
-    (s: Session): boolean => s.triggerItemId != null && (!options.triggerOnce || !s.triggered),
-    [options.triggerOnce]
+    (s: Session): boolean => s.triggerItemId != null && (!timer.triggerOnce || !s.triggered),
+    [timer.triggerOnce]
   )
 
+  /*
+   * Start on a row.
+   *
+   * The timer does the rest, the same as for a start from anywhere else:
+   * dynamic adjustment, the session's length (its duration, or the time to the
+   * next start with Use durations off), and its slide trigger (once, with
+   * Trigger once on). This screen used to do those itself, so they happened
+   * only here; and auto play was an effect on this screen, so it only ran
+   * while the screen was open. The timer rolls into the next session itself.
+   */
   const startSession = useCallback(
     async (s: Session): Promise<void> => {
-      const idx = sessions.findIndex((x) => x.id === s.id)
-      if (idx < 0) return
-      const adjusted = applyAdjustment(sessions, idx, options.overrunPolicy)
-      let list = adjusted.sessions
-      const fire = s.triggerItemId != null && s.triggerSlideIndex != null && triggerArmed(s)
-      if (fire) list = list.map((x) => (x.id === s.id ? { ...x, triggered: true } : x))
-      if (adjusted.changed || fire) await persist(list)
-
       try {
-        if (options.useDurations) await api['timer:set']({ duration: s.duration })
         await api['timer:startSession'](s.id)
       } catch (err) {
         push('error', `Could not start “${s.name}”. ${errText(err)}`)
         return
       }
       await refreshTimer()
-      if (fire && s.triggerItemId) {
-        try {
-          await goLiveSlide(s.triggerItemId, s.triggerSlideIndex ?? 0)
-        } catch (err) {
-          push('warn', `The slide trigger for “${s.name}” did not fire. ${errText(err)}`)
-        }
-      }
-      if (adjusted.changed) push('info', adjusted.message)
     },
-    [sessions, options.overrunPolicy, options.useDurations, triggerArmed, persist, api, refreshTimer, goLiveSlide, push]
+    [api, refreshTimer, push]
   )
-
-  /* Auto play: roll straight into the next session when this one runs out. */
-  const advanced = useRef<Id | null>(null)
-  useEffect(() => {
-    if (advanced.current !== timer.currentSessionId) advanced.current = null
-  }, [timer.currentSessionId])
-
-  useEffect(() => {
-    if (!options.autoPlay || !timer.running || remaining > 0) return
-    if (currentIndex < 0 || currentIndex >= sessions.length - 1) return
-    if (advanced.current === timer.currentSessionId) return
-    advanced.current = timer.currentSessionId
-    void startSession(sessions[currentIndex + 1])
-  }, [options.autoPlay, timer.running, timer.currentSessionId, remaining, currentIndex, sessions, startSession])
 
   /* ---------------------------------------------------------- actions */
 
@@ -416,7 +290,7 @@ export const TimerScreen: React.FC = () => {
     const duration = clampField(next.h) * 3600 + clampField(next.m) * 60 + clampField(next.s)
     void api['timer:set']({ duration })
       .then(() => refreshTimer())
-      .catch((err: unknown) => push('error', `The timer would not accept that duration. ${errText(err)}`))
+      .catch((err: unknown) => push('error', `Could not set the duration. ${errText(err)}`))
   }
 
   const onField = (key: 'h' | 'm' | 's', raw: string): void => {
@@ -474,12 +348,12 @@ export const TimerScreen: React.FC = () => {
     try {
       await api['timer:resetTriggers']()
     } catch (err) {
-      push('warn', `The main process could not re-arm triggers. ${errText(err)}`)
+      push('warn', `Could not re-arm triggers. ${errText(err)}`)
     }
     if (schedule && sessions.some((s) => s.triggered)) {
       await persist(sessions.map((s) => ({ ...s, triggered: false })))
     }
-    push('success', 'Slide triggers re-armed for every session.')
+    push('success', 'Slide triggers re-armed.')
   }
 
   const loadSchedule = async (sch: Schedule): Promise<void> => {
@@ -504,7 +378,7 @@ export const TimerScreen: React.FC = () => {
     try {
       const built = await api['timer:sessionFromPlaylist'](p.id)
       if (built.length === 0) {
-        push('warn', `“${p.name}” has nothing that can become a timed session.`)
+        push('warn', `“${p.name}” has nothing to schedule.`)
         return
       }
       await saveSchedule({
@@ -532,12 +406,12 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  /** Imports a .asched / .assvc document the operator picks from disk. */
+  /** Imports a .assched / .assvc document the operator picks from disk. */
   const scheduleFromFile = async (): Promise<void> => {
     try {
       const picked = await api['doc:openDialog'](
         [
-          { name: 'AutoSermon schedule', extensions: ['asched', 'assvc', 'json'] },
+          { name: 'AutoSermon schedule', extensions: SCHEDULE_FILE_EXTENSIONS },
           { name: 'All files', extensions: ['*'] }
         ],
         false
@@ -556,7 +430,7 @@ export const TimerScreen: React.FC = () => {
         await loadSchedule(made)
         return
       }
-      push('warn', 'That file imported, but it contained no schedule.')
+      push('warn', 'That file contains no schedule.')
     } catch (err) {
       push('error', `Could not import that file. ${errText(err)}`)
     }
@@ -602,7 +476,7 @@ export const TimerScreen: React.FC = () => {
     try {
       const found = await api['server:scan']()
       if (found.length === 0) {
-        push('warn', 'No other AutoSermon computers answered on this network.')
+        push('warn', 'No other AutoSermon computers found on this network.')
         return
       }
       setNetworkPeers(found)
@@ -613,25 +487,47 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  /** Fetches and adopts the schedule a chosen peer is serving. */
+  /**
+   * Fetches and loads the schedule a chosen peer is serving.
+   *
+   * Through the main process: this page may only connect to this computer, so
+   * a fetch from here was refused for every other one. It loads as a schedule
+   * of its own rather than over the one open here, like Build one from a
+   * playlist; under a new id if this library already has one by that id (every
+   * install starts with the same sample schedule).
+   */
   const adoptFromPeer = async (peer: { name: string; url: string }): Promise<void> => {
     setNetworkPeers(null)
     setImporting(true)
     try {
-      const res = await fetch(`${peer.url.replace(/\/+$/, '')}/api/v1/schedule`)
-      if (!res.ok) throw new Error(`That computer answered ${res.status}.`)
-      const body = (await res.json()) as { schedule?: Schedule }
-      const sessions = body.schedule?.sessions ?? []
-      if (!sessions.length) {
+      const answer = await api['timer:scheduleFromPeer'](peer.url, peer.name)
+      if (answer.error) {
+        push('error', answer.error)
+        return
+      }
+      const theirs = answer.schedule
+      if (!theirs || theirs.sessions.length === 0) {
         push('warn', `${peer.name} has no schedule loaded.`)
         return
       }
-      await persist(sessions, body.schedule?.name ?? peer.name)
-      push('success', `Loaded ${sessions.length} sessions from ${peer.name}.`)
+      const taken = schedules.some((sch) => sch.id === theirs.id)
+      await saveSchedule({ ...theirs, id: taken ? makeId() : theirs.id, updatedAt: Date.now() })
+      push('success', `Loaded “${theirs.name}” from ${peer.name}.`)
     } catch (err) {
       push('error', `Could not read the schedule from ${peer.name}. ${errText(err)}`)
     } finally {
       setImporting(false)
+    }
+  }
+
+  /** Saves the loaded schedule to a file another computer can open with From file…. */
+  const exportSchedule = async (): Promise<void> => {
+    if (!schedule) return
+    try {
+      // The library names the file, shows the save dialog and reports the result.
+      await api['doc:export']('schedule', [schedule.id])
+    } catch (err) {
+      push('error', `Could not export the schedule. ${errText(err)}`)
     }
   }
 
@@ -673,6 +569,8 @@ export const TimerScreen: React.FC = () => {
           createdAt: Date.now(),
           updatedAt: Date.now()
         })
+        // And this screen, which kept showing it until something else was loaded.
+        useStore.setState({ schedule: null })
       }
       await refreshLibrary()
       push('success', `Deleted “${sch.name}”.`)
@@ -694,7 +592,8 @@ export const TimerScreen: React.FC = () => {
         return
       }
       await api['system:clipboardWrite'](url)
-      push('success', `Remote link copied — ${url}`)
+      if (remotePin) push('success', `Remote link copied — ${url}`)
+      else push('warn', `Remote link copied. Set a remote PIN in Settings → Network before a phone can use it.`)
     } catch (err) {
       push('error', `Could not start the remote server. ${errText(err)}`)
     }
@@ -756,11 +655,11 @@ export const TimerScreen: React.FC = () => {
       ? 'Overrunning · visible on display'
       : timer.running
         ? 'Running · visible on display'
-        : 'Press Start or start a session below'
+        : 'Not running'
   const nextLine = nextSession
     ? `Next · ${nextSession.name}${nextSession.start ? ` at ${nextSession.start}` : ''} · ${minutes(nextSession.duration)}`
     : sessions.length
-      ? 'Last session of the service'
+      ? 'Last session'
       : 'No schedule loaded'
 
   const scheduleMenu = (e: React.MouseEvent): void =>
@@ -819,6 +718,11 @@ export const TimerScreen: React.FC = () => {
           ]
         },
         { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
+        {
+          label: 'Export schedule…',
+          disabled: !schedule || sessions.length === 0,
+          onSelect: () => void exportSchedule()
+        },
         { label: 'Schedules…', onSelect: () => setTemplatesOpen(true) },
         { label: 'Remote access link', onSelect: () => void copyRemoteLink() },
         { sep: true },
@@ -835,7 +739,6 @@ export const TimerScreen: React.FC = () => {
         onClose={() => setNetworkPeers(null)}
         width={460}
         title="Load from another computer"
-        sub="AutoSermon instances answering on this network."
       >
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 4 }}>
           {(networkPeers ?? []).map((peer) => (
@@ -843,7 +746,6 @@ export const TimerScreen: React.FC = () => {
               key={peer.url}
               type="button"
               className={css.peerRow}
-              title={`Load the schedule from ${peer.url}`}
               onClick={() => void adoptFromPeer(peer)}
             >
               <span style={{ flex: 1, textAlign: 'left' }}>{peer.name}</span>
@@ -904,8 +806,8 @@ export const TimerScreen: React.FC = () => {
         confirmLabel="Delete"
         message={
           pendingDeleteSchedule?.schedule.id === schedule?.id
-            ? `“${pendingDeleteSchedule?.schedule.name ?? ''}” is the order of service that is loaded. Deleting it clears the Timer as well.`
-            : `“${pendingDeleteSchedule?.schedule.name ?? ''}” will be deleted from the library. The songs it uses stay where they are.`
+            ? `“${pendingDeleteSchedule?.schedule.name ?? ''}” is loaded. Deleting it also clears the Timer.`
+            : `“${pendingDeleteSchedule?.schedule.name ?? ''}” will be deleted from the library.`
         }
         onClose={() => setPendingDeleteSchedule(null)}
         onConfirm={() => {
@@ -925,7 +827,7 @@ export const TimerScreen: React.FC = () => {
           <button
             type="button"
             className={cx(css.hBtn, css.hBtnMuted, css.compactExit)}
-            title="Leave compact stage view (Esc)"
+            title="Exit compact (Esc)"
             onClick={() => setCompact(false)}
           >
             Exit compact
@@ -947,21 +849,16 @@ export const TimerScreen: React.FC = () => {
     <main className={css.screen} data-screen-label="Timer">
       <div className={css.header}>
         <span className={css.title}>Timer</span>
-        <button type="button" className={css.hBtn} title="Load a saved schedule" onClick={scheduleMenu}>
+        <button type="button" className={css.hBtn} onClick={scheduleMenu}>
           Load schedule ▾
         </button>
-        <button
-          type="button"
-          className={css.hBtn}
-          title="Save this schedule as a template"
-          onClick={() => setTemplateNameOpen(true)}
-        >
+        <button type="button" className={css.hBtn} onClick={() => setTemplateNameOpen(true)}>
           Save template
         </button>
         <button
           type="button"
           className={css.hBtn}
-          title="Every order of service you have saved: load one, or delete one"
+          title="Manage saved schedules"
           onClick={() => setTemplatesOpen(true)}
         >
           Schedules
@@ -1002,8 +899,8 @@ export const TimerScreen: React.FC = () => {
               value={timer.mode}
               onChange={setMode}
               options={[
-                { value: 'countdown', label: 'Countdown', title: 'Count down a duration' },
-                { value: 'countto', label: 'Countdown to time', title: 'Count down to a clock time' }
+                { value: 'countdown', label: 'Countdown' },
+                { value: 'countto', label: 'Countdown to time' }
               ]}
             />
 
@@ -1019,7 +916,6 @@ export const TimerScreen: React.FC = () => {
                         className={css.timeInput}
                         inputMode="numeric"
                         value={fields[key]}
-                        title={key === 'h' ? 'Hours' : key === 'm' ? 'Minutes' : 'Seconds'}
                         aria-label={key === 'h' ? 'Hours' : key === 'm' ? 'Minutes' : 'Seconds'}
                         onFocus={(e) => {
                           typing.current = true
@@ -1050,7 +946,6 @@ export const TimerScreen: React.FC = () => {
                     type="time"
                     className={css.targetInput}
                     value={timer.targetTime}
-                    title="Clock time the countdown should reach zero"
                     aria-label="Target time"
                     onChange={(e) => {
                       const targetTime = e.target.value || '00:00'
@@ -1062,12 +957,6 @@ export const TimerScreen: React.FC = () => {
                     }}
                   />
                 </label>
-              </div>
-            )}
-
-            {timer.mode === 'countto' && (
-              <div className={css.hintLine}>
-                Counts down to {timer.targetTime} on this machine&rsquo;s clock.
               </div>
             )}
 
@@ -1091,7 +980,6 @@ export const TimerScreen: React.FC = () => {
               <button
                 type="button"
                 className={cx(css.ghostBtn, css.ghostBtnMuted)}
-                title="Toggle timer visibility on the audience display"
                 onClick={() => void toggleHidden()}
               >
                 {timer.hidden ? 'Show on display' : 'Hide from display'}
@@ -1120,12 +1008,10 @@ export const TimerScreen: React.FC = () => {
           {sessions.length === 0 ? (
             <div className={css.emptyWrap}>
               <Empty dashed>
-                <span style={{ color: 'var(--fg-muted)' }}>No sessions in this schedule yet.</span>
-                <span>Add them one at a time, or build a running order from a playlist.</span>
+                <span style={{ color: 'var(--fg-muted)' }}>No sessions yet.</span>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                   <Button
                     variant="primary"
-                    title="Add a session to the schedule"
                     onClick={() => {
                       setEditing(null)
                       setDialogOpen(true)
@@ -1173,7 +1059,6 @@ export const TimerScreen: React.FC = () => {
             <button
               type="button"
               className={css.tableBtn}
-              title="Add a session to the schedule"
               onClick={() => {
                 setEditing(null)
                 setDialogOpen(true)
@@ -1198,35 +1083,35 @@ export const TimerScreen: React.FC = () => {
       <div className={css.footer}>
         <OptionToggle
           label="Auto play"
-          title="Roll straight into the next session when this one runs out"
-          checked={options.autoPlay}
+          title="Start the next session when this one ends"
+          checked={timer.autoPlay}
           onChange={(v) => setOption('autoPlay', v)}
         />
         <OptionToggle
           label="Allow overrun"
-          title="Keep counting past zero instead of stopping at 00:00"
-          checked={options.allowOverrun}
+          title="Keep counting past zero"
+          checked={timer.allowOverrun}
           onChange={(v) => setOption('allowOverrun', v)}
         />
         <OptionToggle
           label="Use durations"
-          title="Starting a session loads its duration into the timer"
-          checked={options.useDurations}
+          title="Time each session by its duration, not the next start time"
+          checked={timer.useDurations}
           onChange={(v) => setOption('useDurations', v)}
         />
         <OptionToggle
           label="Trigger once"
-          title="Each session's slide trigger fires only the first time it starts"
-          checked={options.triggerOnce}
+          title="Slide triggers fire only the first time"
+          checked={timer.triggerOnce}
           onChange={(v) => setOption('triggerOnce', v)}
         />
         <div style={{ flex: 1 }} />
         <span>Dynamic adjustment</span>
         <Select
-          title="How to absorb overruns"
+          title="How later sessions absorb a late start or overrun"
           aria-label="Dynamic adjustment"
           style={{ height: 28 }}
-          value={options.overrunPolicy}
+          value={timer.overrunPolicy}
           onChange={(e) => setOption('overrunPolicy', e.target.value as OverrunPolicy)}
           options={[
             { value: 'none', label: 'No adjustment' },

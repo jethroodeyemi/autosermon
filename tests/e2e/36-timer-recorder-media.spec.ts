@@ -532,10 +532,19 @@ test.describe('timer — absorbing an overrun', () => {
    * adjustment policy is applied. The running session is collapsed to zero so
    * the overrun starts immediately; waiting out a real session length would
    * make these tests minutes long.
+   *
+   * The first session is started with no adjustment and the test's policy put
+   * back before Next. A start by hand is adjusted too, for how late it is
+   * against its printed time, and these sessions are printed for 10:00 whatever
+   * the time the suite runs; that would move everything before the overrun
+   * under test happened.
    */
   async function overrunFirstSession(sch: Schedule, overrunSeconds: number): Promise<void> {
+    const policy = (await timerState()).overrunPolicy
+    await setTimer({ overrunPolicy: 'none' })
     await invoke(h.page, 'timer:setSchedule', sch)
     await invoke(h.page, 'timer:startSession', sch.sessions[0].id)
+    await setTimer({ overrunPolicy: policy })
     await setTimer({ duration: 0 })
     await expect
       .poll(async () => (await timerState()).remaining, {
@@ -708,9 +717,12 @@ test.describe('timer — where a schedule comes from', () => {
   })
 
   test('a peer on the network serves the schedule the import expects', async () => {
-    // "Load schedule -> From network" scans the LAN, then fetches
-    // `<peer>/api/v1/schedule` from the renderer with no credentials at all.
-    // Point the scanner at this very machine so the whole path is exercised.
+    // "Load schedule -> From network" scans the LAN, then has the main process
+    // fetch `<peer>/api/v1/schedule` with no credentials at all. From the
+    // renderer the page's content security policy refuses every address but
+    // this computer's, which is why this used to pass here and fail between
+    // two real computers. Point the scanner at this very machine so the whole
+    // path is exercised.
     const port = 39360
     await invoke(h.page, 'settings:patch', {
       network: { port, autoStart: false, syncPeers: [`127.0.0.1:${port}`] }
@@ -733,26 +745,15 @@ test.describe('timer — where a schedule comes from', () => {
       const peer = peers.find((p) => p.url.includes(String(started.port)))
       expect(peer, 'a hand-configured peer should be discovered by the scan').toBeTruthy()
 
-      // Exactly the request TimerScreen.adoptFromPeer makes.
-      const answer = await h.page.evaluate(async (url: string) => {
-        try {
-          const res = await fetch(`${url.replace(/\/+$/, '')}/api/v1/schedule`)
-          const text = await res.text()
-          // The whole body, because it gets parsed; the message truncates its
-          // own copy. Slicing here left JSON.parse with half a document.
-          return { ok: res.ok, status: res.status, body: text }
-        } catch (err) {
-          return { ok: false, status: -1, body: err instanceof Error ? err.message : String(err) }
-        }
-      }, peer!.url)
-
-      expect(
-        answer.ok,
-        `the peer answered ${answer.status}: ${answer.body.slice(0, 200)} — ` +
-          '"Load schedule from network" cannot read it'
-      ).toBe(true)
-      const body = JSON.parse(answer.body) as { schedule?: Schedule }
-      expect(body.schedule?.sessions.length ?? 0).toBeGreaterThan(0)
+      // Exactly the call TimerScreen.adoptFromPeer makes.
+      const answer = await invoke<{ schedule: Schedule | null; error: string | null }>(
+        h.page,
+        'timer:scheduleFromPeer',
+        peer!.url,
+        peer!.name
+      )
+      expect(answer.error, '"Load schedule from network" cannot read it').toBeNull()
+      expect(answer.schedule?.sessions.length ?? 0).toBeGreaterThan(0)
     } finally {
       await invoke(h.page, 'server:stop').catch(() => undefined)
       await invoke(h.page, 'library:deleteSchedule', mine.id).catch(() => undefined)
@@ -770,6 +771,19 @@ test.describe('timer — where a schedule comes from', () => {
       await invoke(h.page, 'settings:patch', { network: { port, autoStart: false, syncPeers: [] } })
       const refused = await fetchFromPage(`${peerUrl(started)}/api/v1/schedule`)
       expect(refused.status, 'an unlisted machine must not be served').toBe(404)
+
+      // And the operator is told what to do about it, with the address the
+      // other computer has to list — nothing in the app used to say so.
+      const told = await invoke<{ schedule: Schedule | null; error: string | null }>(
+        h.page,
+        'timer:scheduleFromPeer',
+        peerUrl(started),
+        's36 Desk'
+      )
+      expect(told.schedule).toBeNull()
+      expect(told.error).toBe(
+        's36 Desk does not share its schedule with this computer: on s36 Desk, add this computer (127.0.0.1) under Settings → Network → Network sync → Peers.'
+      )
 
       // Listed again, the read works — and a write still does not.
       await invoke(h.page, 'settings:patch', {
@@ -792,7 +806,10 @@ test.describe('timer — where a schedule comes from', () => {
 
 const peerUrl = (started: ServerStatus): string => `http://127.0.0.1:${started.port}`
 
-/** Issues a request from the renderer, exactly as the timer screen does. */
+/**
+ * Issues a raw request from the renderer, to see what the peer's server itself
+ * answers. The Timer screen goes through `timer:scheduleFromPeer` instead.
+ */
 async function fetchFromPage(
   url: string,
   method: 'GET' | 'POST' = 'GET'
@@ -1015,7 +1032,7 @@ test.describe('recorder', () => {
     const file = (await recStatus()).audio.file!
     await invoke(h.page, 'recorder:stop', 'audio')
 
-    await expect(toast(/audio recording captured no data/i)).toBeVisible()
+    await expect(toast(/audio recording is empty/i)).toBeVisible()
     // Evidence for the report: what the failed take leaves behind on disk.
     console.log(
       `[36] empty take left behind: ${basename(file)} exists=${existsSync(file)} bytes=${
@@ -1054,7 +1071,7 @@ test.describe('recorder', () => {
       return basename(file)
     }
 
-    await invoke(h.page, 'settings:patch', { recorder: { naming: 'timestamp', includeSessionName: true } })
+    await invoke(h.page, 'settings:patch', { recorder: { naming: 'timestamp' } })
     expect(await take(), 'timestamp naming is a bare stamp').toMatch(
       /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
     )
@@ -1075,15 +1092,13 @@ test.describe('recorder', () => {
       updatedAt: Date.now()
     })
     await invoke(h.page, 'transcribe:newSession')
-    await invoke(h.page, 'settings:patch', {
-      recorder: { naming: 'session-timestamp', includeSessionName: true }
-    })
+    await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp' } })
     expect(await take(), 'the session name is prefixed and made filesystem-safe').toMatch(
       /^Service-\d{4}-\d{2}-\d{2}-\d{2}-\d{2}-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
     )
 
-    // Switching the session name off falls back to the stamp alone.
-    await invoke(h.page, 'settings:patch', { recorder: { includeSessionName: false } })
+    // Timestamp only is the one way back to the stamp alone.
+    await invoke(h.page, 'settings:patch', { recorder: { naming: 'timestamp' } })
     expect(await take()).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
   })
 })
@@ -1114,15 +1129,10 @@ const SUPPORTED: Fixture[] = [
     size: { width: 640, height: 360 }
   },
   { file: '36-modern.avif', data: Buffer.from('36-avif-fixture-payload-bytes'), kind: 'image', mime: 'image/avif' },
-  { file: '36-phone.heic', data: Buffer.from('36-heic-fixture-payload-bytes'), kind: 'image', mime: 'image/heic' },
   { file: '36-clip.mp4', data: Buffer.from('36-mp4-fixture-payload-bytes'), kind: 'video', mime: 'video/mp4' },
   { file: '36-clip.m4v', data: Buffer.from('36-m4v-fixture-payload-bytes'), kind: 'video', mime: 'video/mp4' },
   { file: '36-clip.mov', data: Buffer.from('36-mov-fixture-payload-bytes'), kind: 'video', mime: 'video/quicktime' },
   { file: '36-clip.webm', data: Buffer.from('36-webm-fixture-payload-bytes'), kind: 'video', mime: 'video/webm' },
-  { file: '36-clip.mkv', data: Buffer.from('36-mkv-fixture-payload-bytes'), kind: 'video', mime: 'video/x-matroska' },
-  { file: '36-clip.avi', data: Buffer.from('36-avi-fixture-payload-bytes'), kind: 'video', mime: 'video/x-msvideo' },
-  { file: '36-clip.mpg', data: Buffer.from('36-mpg-fixture-payload-bytes'), kind: 'video', mime: 'video/mpeg' },
-  { file: '36-clip.mpeg', data: Buffer.from('36-mpeg-fixture-payload-bytes'), kind: 'video', mime: 'video/mpeg' },
   { file: '36-track.mp3', data: Buffer.from('36-mp3-fixture-payload-bytes'), kind: 'audio', mime: 'audio/mpeg' },
   { file: '36-track.m4a', data: Buffer.from('36-m4a-fixture-payload-bytes'), kind: 'audio', mime: 'audio/mp4' },
   { file: '36-track.aac', data: Buffer.from('36-aac-fixture-payload-bytes'), kind: 'audio', mime: 'audio/aac' },
@@ -1218,6 +1228,28 @@ test.describe('media library', () => {
     expect(imported.length).toBe(0)
     expect((await invoke<MediaAsset[]>(h.page, 'media:list')).length).toBe(before.length)
     await expect(toast(/36-notes\.txt is not an image, video or audio file/)).toBeVisible()
+  })
+
+  test('media the app cannot play is refused, with what to convert it to', async () => {
+    /*
+     * AVI, MKV, MPEG and HEIC were offered by the picker and imported without
+     * a word, and nothing converts them: the slide showed a black frame.
+     */
+    const before = (await invoke<MediaAsset[]>(h.page, 'media:list')).length
+    const one = await invoke<MediaAsset[]>(h.page, 'media:import', [
+      fixture('36-refused.avi', Buffer.from('36-avi-refused-payload'))
+    ])
+    expect(one.length).toBe(0)
+    await expect(toast(/can't play 36-refused\.avi; convert it to MP4 or WebM/)).toBeVisible()
+
+    const many = await invoke<MediaAsset[]>(h.page, 'media:import', [
+      fixture('36-refused.mkv', Buffer.from('36-mkv-refused-payload')),
+      fixture('36-refused.mpg', Buffer.from('36-mpg-refused-payload')),
+      fixture('36-refused.heic', Buffer.from('36-heic-refused-payload'))
+    ])
+    expect(many.length).toBe(0)
+    await expect(toast(/can't play 3 of those files/)).toBeVisible()
+    expect((await invoke<MediaAsset[]>(h.page, 'media:list')).length).toBe(before)
   })
 
   test('a mixed selection imports the media and reports how much it skipped', async () => {

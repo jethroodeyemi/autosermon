@@ -12,7 +12,8 @@ import type { Background, Id, MediaAsset, Slide } from '@shared/types'
 export type MediaKind = 'image' | 'video'
 
 export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
-export const VIDEO_EXT = ['mp4', 'mov', 'webm', 'mkv', 'm4v', 'avi']
+// What Chromium plays; the importer refuses AVI, MKV and the rest (main/services/media.ts).
+export const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v']
 
 /** Drag payload for media inside the app. See SlideGrid for the convention. */
 export const MEDIA_DRAG = 'application/x-autosermon-media'

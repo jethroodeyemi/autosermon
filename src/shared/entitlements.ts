@@ -28,12 +28,8 @@ export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']
 export type FeatureId =
   | 'cloudTranscription'
   | 'smartBibleSearch'
-  | 'paraphraseFull'
   | 'aiSlideBuilder'
   | 'aiImagesHd'
-  | 'keyPointExtraction'
-  | 'followAlong'
-  | 'smartRecorder'
   | 'proPresenter'
   | 'webOutput'
   | 'assistant'
@@ -69,11 +65,7 @@ export interface Plan {
 const STANDARD_FEATURES: readonly FeatureId[] = [
   'cloudTranscription',
   'smartBibleSearch',
-  'paraphraseFull',
   'aiSlideBuilder',
-  'keyPointExtraction',
-  'followAlong',
-  'smartRecorder',
   'proPresenter',
   'webOutput',
   'assistant',
@@ -92,7 +84,7 @@ export const PLANS: Record<PlanId, Plan> = {
     id: 'free',
     name: 'Free',
     price: 0,
-    blurb: 'For trying AutoSermon on one device.',
+    blurb: 'Everything that runs on your own computer. No account needed.',
     // Free still gets cloud transcription, but only two hours ever — enough to
     // hear the difference before deciding, not enough to run on.
     limits: { devices: 1, aiCredits: 200, creditPeriod: 'week', cloudMinutes: 120, minutePeriod: 'lifetime' },
@@ -103,7 +95,7 @@ export const PLANS: Record<PlanId, Plan> = {
     id: 'standard',
     name: 'Standard',
     price: 14,
-    blurb: 'For small churches and volunteer media teams.',
+    blurb: 'Adds the browser display and ProPresenter output.',
     limits: { devices: 2, aiCredits: 15_000, creditPeriod: 'month', cloudMinutes: 30 * 60, minutePeriod: 'month' },
     features: STANDARD_FEATURES,
     available: true
@@ -112,7 +104,7 @@ export const PLANS: Record<PlanId, Plan> = {
     id: 'pro',
     name: 'Pro',
     price: 30,
-    blurb: 'For active churches using AutoSermon every week.',
+    blurb: 'Adds 4K slide images and the service summary export.',
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: true
@@ -129,7 +121,7 @@ export const PLANS: Record<PlanId, Plan> = {
     id: 'scale',
     name: 'Scale',
     price: 0,
-    blurb: 'For multi-site churches and anything past three devices. Talk to us.',
+    blurb: 'For more than three signed-in devices. Priced with you.',
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false
@@ -140,12 +132,8 @@ export const PLANS: Record<PlanId, Plan> = {
 export const FEATURE_LABELS: Record<FeatureId, string> = {
   cloudTranscription: 'Cloud transcription',
   smartBibleSearch: 'Smart Bible search',
-  paraphraseFull: 'Full paraphrase detection',
   aiSlideBuilder: 'AI slide builder',
   aiImagesHd: '4K slide image export',
-  keyPointExtraction: 'Key point & quote extraction',
-  followAlong: 'Audience follow-along',
-  smartRecorder: 'Smart recorder & live forms',
   proPresenter: 'ProPresenter output',
   webOutput: 'Web output',
   assistant: 'Global AI assistant',

@@ -30,12 +30,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo, Theme } from '@shared/types'
-import type { FormStep, PermissionState } from '@shared/ipc'
-import type { Plan } from '@shared/entitlements'
-import { CONTACT_EMAIL, FEATURE_LABELS, PLANS, effectivePlan, planAdds, planOf, sellablePlans } from '@shared/entitlements'
+import type { PermissionState } from '@shared/ipc'
+import { CONTACT_EMAIL, PLANS, effectivePlan, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
-import { Button, Spinner, cx } from '@/components/ui'
+import { useEntitlement } from '@/hooks/useEntitlement'
+import { Spinner, cx } from '@/components/ui'
 import { LogoMark } from '@/components/LogoMark'
+import { SignInForm } from './SignInForm'
 import s from './onboarding.module.css'
 import { keyLabel } from '@/lib/chord'
 
@@ -59,7 +60,7 @@ const LANGUAGES: Array<[string, string]> = [
 
 const FEATURES: Array<[string, string, string]> = [
   ['T', 'Live transcription', 'Captions your sermon as it is preached'],
-  ['§', 'Scripture detection', 'Quoted and paraphrased verses go on screen on their own'],
+  ['§', 'Scripture detection', 'Puts quoted verses on screen automatically'],
   ['▣', 'Slides & media', 'Lyrics, announcements, timers, images and video']
 ]
 
@@ -146,449 +147,7 @@ const Illustration: React.FC = () => (
   </div>
 )
 
-/* -------------------------------------------------------- account step */
-
-type AuthTab = 'signin' | 'signup'
-type Pane = 'form' | 'code' | 'reset'
-
-/**
- * Sign in, in the app.
- *
- * The form talks to Clerk through the main process, so an operator on their
- * own laptop never leaves the window. Two things still open the browser,
- * because Clerk and Google respectively refuse them anywhere else:
- *
- *  - Creating an account, which needs a bot check only a browser can pass.
- *  - Google, which blocks OAuth inside embedded web views.
- *
- * The browser device-code flow stays as the fallback for a build with no
- * Clerk instance configured, and for a shared machine where nobody wants to
- * type a personal password at the media desk.
- */
-const AccountStep: React.FC = () => {
-  const account = useStore((st) => st.account)
-  const plan = effectivePlan(account)
-
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [tab, setTab] = useState<AuthTab>('signin')
-  const [pane, setPane] = useState<Pane>('form')
-  const [email, setEmail] = useState('')
-  const [password, setPassword] = useState('')
-  const [code, setCode] = useState('')
-  const [factor, setFactor] = useState<'first' | 'second'>('first')
-  const [sentTo, setSentTo] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [pending, setPending] = useState<{ url: string; code: string } | null>(null)
-
-  useEffect(() => {
-    void window.autosermon['account:formAvailable']()
-      .then(setAvailable)
-      .catch(() => setAvailable(false))
-  }, [])
-
-  /* The browser device-code flow reports its outcome through main. */
-  useEffect(() => {
-    return window.autosermon.on((event) => {
-      if (event.type !== 'account:signInResult') return
-      setPending(null)
-      setBusy(false)
-      if (!event.ok) setError(event.message ?? 'Sign-in did not complete.')
-    })
-  }, [])
-
-  const apply = (next: FormStep): void => {
-    if (next.step === 'done') return
-    if (next.step === 'code') {
-      setFactor(next.factor ?? 'first')
-      setSentTo(next.sentTo ?? null)
-      setCode('')
-      setPane('code')
-      return
-    }
-    // Clerk wants a password and has not been given one.
-    setPane('form')
-    setError('Enter your password to continue.')
-  }
-
-  const run = async (fn: () => Promise<FormStep>): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      apply(await fn())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Sign-in failed.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  /**
-   * New accounts and Google both finish in the browser.
-   *
-   * The intent rides on the URL so the three buttons land in three different
-   * places. Without it they all opened the sign-in form, which meant "Create
-   * an account" asked people to sign in to an account they had not made, and
-   * Google needed a second press once the page loaded.
-   */
-  const openBrowser = async (intent: 'signin' | 'signup' | 'google'): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      const res = await window.autosermon['account:signIn']()
-      setPending({ url: res.url, code: res.code })
-      const url = `${res.url}${res.url.includes('?') ? '&' : '?'}intent=${intent}`
-      await window.autosermon['app:openExternal'](url)
-    } catch (err) {
-      setBusy(false)
-      setError(err instanceof Error ? err.message : 'Could not reach AutoSermon.')
-    }
-  }
-
-  const cancelBrowser = async (): Promise<void> => {
-    await window.autosermon['account:cancelSignIn']()
-    setPending(null)
-    setBusy(false)
-  }
-
-  /* ------------------------------------------------------------ signed in */
-
-  if (account.signedIn) {
-    return (
-      <div className={s.signedIn}>
-        <span className={s.tick}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4">
-            <path d="m5 12 5 5L20 7" strokeLinecap="round" strokeLinejoin="round" />
-          </svg>
-        </span>
-        <div>
-          <div className={s.signedInName}>{account.email}</div>
-          <div className={s.hint}>{plan.name} plan · cloud transcription, the slide builder and the assistant</div>
-        </div>
-      </div>
-    )
-  }
-
-  /* --------------------------------------------------- waiting on browser */
-
-  if (pending) {
-    return (
-      <div className={s.codeBox} aria-live="polite">
-        <div className={s.codeLabel}>Approve this code in your browser</div>
-        <div className={s.code}>{pending.code}</div>
-        <div className={s.hint}>Waiting for approval…</div>
-        <Button size="sm" onClick={() => void cancelBrowser()} title="Stop waiting for the browser">
-          Cancel
-        </Button>
-      </div>
-    )
-  }
-
-  const problem = error ? (
-    <p className={s.error} role="alert">
-      {error}
-    </p>
-  ) : null
-
-  /* -------------------------------------------------------------- panes */
-
-  if (pane === 'code') {
-    return (
-      <form
-        className={s.authForm}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void run(() => window.autosermon['account:formSubmitCode'](code, factor))
-        }}
-      >
-        {problem}
-        <p className={s.hint}>{sentTo ? `We emailed a code to ${sentTo}.` : 'We emailed you a code.'}</p>
-        <label className={s.field}>
-          Verification code
-          <input
-            className={cx(s.input, s.otp)}
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="000000"
-            required
-            autoFocus
-          />
-        </label>
-        <button type="submit" className={s.formCta} disabled={busy || code.length < 6}>
-          {busy ? <Spinner /> : null}
-          Continue
-        </button>
-        <div className={s.authAlt}>
-          <button
-            type="button"
-            className={s.linkBtn}
-            disabled={busy}
-            onClick={() => void run(() => window.autosermon['account:formSendCode'](factor))}
-          >
-            Send another code
-          </button>
-          <button
-            type="button"
-            className={s.linkBtn}
-            onClick={() => {
-              setPane('form')
-              setError(null)
-            }}
-          >
-            Use a different email
-          </button>
-        </div>
-      </form>
-    )
-  }
-
-  if (pane === 'reset') {
-    return (
-      <form
-        className={s.authForm}
-        onSubmit={(e) => {
-          e.preventDefault()
-          void run(() => window.autosermon['account:formSubmitReset'](code, password))
-        }}
-      >
-        {problem}
-        <p className={s.hint}>{sentTo ? `We emailed a reset code to ${sentTo}.` : 'We emailed a reset code.'}</p>
-        <label className={s.field}>
-          Reset code
-          <input
-            className={cx(s.input, s.otp)}
-            value={code}
-            onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="000000"
-            required
-            autoFocus
-          />
-        </label>
-        <label className={s.field}>
-          New password
-          <input
-            type="password"
-            className={cx(s.input, s.password)}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="new-password"
-            required
-          />
-        </label>
-        <button type="submit" className={s.formCta} disabled={busy || code.length < 6 || !password}>
-          {busy ? <Spinner /> : null}
-          Set password and sign in
-        </button>
-        <div className={s.authAlt}>
-          <button
-            type="button"
-            className={s.linkBtn}
-            onClick={() => {
-              setPane('form')
-              setCode('')
-              setPassword('')
-              setError(null)
-            }}
-          >
-            Back to sign in
-          </button>
-        </div>
-      </form>
-    )
-  }
-
-  /* ---------------------------------------------------------- the form */
-
-  return (
-    <>
-      <div className={s.authTabs} role="tablist">
-        {(
-          [
-            ['signin', 'Sign in'],
-            ['signup', 'Create account']
-          ] as Array<[AuthTab, string]>
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            role="tab"
-            aria-selected={tab === id}
-            className={cx(s.authTab, tab === id && s.authTabOn)}
-            onClick={() => {
-              setTab(id)
-              setError(null)
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <button
-        type="button"
-        className={s.bigAction}
-        disabled={busy}
-        onClick={() => void openBrowser('google')}
-        title="Google requires its own browser window"
-      >
-        <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden>
-          <path
-            fill="currentColor"
-            d="M21.6 12.2c0-.7-.1-1.4-.2-2H12v3.9h5.4c-.2 1.2-.9 2.3-2 3v2.5h3.2c1.9-1.7 3-4.3 3-7.4z"
-          />
-          <path
-            fill="currentColor"
-            opacity=".7"
-            d="M12 22c2.7 0 5-.9 6.6-2.4l-3.2-2.5c-.9.6-2 1-3.4 1-2.6 0-4.8-1.8-5.6-4.1H3.1v2.6C4.8 19.9 8.1 22 12 22z"
-          />
-          <path
-            fill="currentColor"
-            opacity=".45"
-            d="M6.4 13.9c-.2-.6-.3-1.3-.3-1.9s.1-1.3.3-1.9V7.5H3.1C2.4 8.9 2 10.4 2 12s.4 3.1 1.1 4.5l3.3-2.6z"
-          />
-          <path
-            fill="currentColor"
-            d="M12 5.9c1.5 0 2.8.5 3.8 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8.1 2 4.8 4.1 3.1 7.5l3.3 2.6C7.2 7.8 9.4 5.9 12 5.9z"
-          />
-        </svg>
-        Continue with Google
-      </button>
-
-      <div className={s.or}>
-        <span />
-        or
-        <span />
-      </div>
-
-      {tab === 'signup' ? (
-        <>
-          {problem}
-          <p className={s.hint}>
-            New accounts finish in your browser — Clerk runs a bot check that only a browser can pass. Your plan
-            and devices come straight back to the app afterwards.
-          </p>
-          <button type="button" className={s.formCta} disabled={busy} onClick={() => void openBrowser('signup')}>
-            {busy ? <Spinner /> : null}
-            Create an account in the browser
-          </button>
-        </>
-      ) : available === false ? (
-        <>
-          {problem}
-          <p className={s.hint}>
-            This build has no sign-in service configured, so approval happens in the browser.
-          </p>
-          <button type="button" className={s.formCta} disabled={busy} onClick={() => void openBrowser('signin')}>
-            {busy ? <Spinner /> : null}
-            Sign in with a browser
-          </button>
-        </>
-      ) : (
-        <form
-          className={s.authForm}
-          onSubmit={(e) => {
-            e.preventDefault()
-            void run(() => window.autosermon['account:formSignIn'](email, password))
-          }}
-        >
-          {problem}
-          <label className={s.field}>
-            Email
-            <input
-              type="email"
-              required
-              className={s.input}
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@church.org"
-              autoComplete="email"
-            />
-          </label>
-          {/*
-            The Forgot control is a sibling of the label, not inside it.
-            A button nested in a <label> is dropped from the accessibility
-            tree — a screen reader cannot find it — and a click on it can
-            activate the labelled input instead of the button.
-          */}
-          <div className={s.fieldTop}>
-            <label className={s.fieldLabel} htmlFor="onb-password">
-              Password
-            </label>
-            <button
-              type="button"
-              className={s.linkBtn}
-              onClick={() => {
-                if (!email) {
-                  setError('Enter your email address first, then choose Forgot.')
-                  return
-                }
-                // The reset pane is its own shape, so this does not go
-                // through the shared step applier.
-                void (async () => {
-                  setBusy(true)
-                  setError(null)
-                  try {
-                    const next = await window.autosermon['account:formBeginReset'](email)
-                    setSentTo(next.sentTo ?? email)
-                    setCode('')
-                    setPassword('')
-                    setPane('reset')
-                  } catch (err) {
-                    setError(err instanceof Error ? err.message : 'Could not start a reset.')
-                  } finally {
-                    setBusy(false)
-                  }
-                })()
-              }}
-            >
-              Forgot?
-            </button>
-          </div>
-          <input
-            id="onb-password"
-            type="password"
-            className={cx(s.input, s.password)}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            autoComplete="current-password"
-            placeholder="Leave empty to get a code by email"
-          />
-          <button type="submit" className={s.formCta} disabled={busy || !email || available === null}>
-            {busy ? <Spinner /> : null}
-            Sign in
-          </button>
-          <div className={s.authAlt}>
-            <button type="button" className={s.linkBtn} disabled={busy} onClick={() => void openBrowser('signin')}>
-              Use a browser instead
-            </button>
-          </div>
-        </form>
-      )}
-    </>
-  )
-}
-
 /* ----------------------------------------------------------- plan step */
-
-/** Minutes read as hours past a couple of them, matching the settings page. */
-const asHours = (n: number): string =>
-  !Number.isFinite(n) ? 'Unlimited' : n >= 120 ? `${Math.round(n / 60)} h` : `${Math.round(n)} min`
-
-const asCount = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
-
-/** The three metered facts, in the order the pricing page states them. */
-const allowances = (p: Plan): string =>
-  [
-    `${asCount(p.limits.devices)} device${p.limits.devices === 1 ? '' : 's'}`,
-    `${asCount(p.limits.aiCredits)} AI credits / ${p.limits.creditPeriod}`,
-    `${asHours(p.limits.cloudMinutes)} cloud transcription ${
-      p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'
-    }`
-  ].join(' · ')
 
 /**
  * The tiers, on the account just created.
@@ -598,9 +157,10 @@ const allowances = (p: Plan): string =>
  * a card. Free — that is, a downgrade or cancellation — opens Stripe's portal,
  * where the card and invoices already live.
  *
- * Every figure is read from the shared entitlements table and the "adds"
- * lines are derived from the feature sets, so a change to a plan reaches this
- * screen without anyone editing copy here.
+ * Each card is the plan's name, price and blurb from the shared entitlements
+ * table, which say what the plan adds in the website's own words. The derived
+ * "Adds …" feature list and the AI credit and cloud minute allowances are
+ * gone: they promised AutoSermon Cloud, which is not live.
  */
 const PlanStep: React.FC = () => {
   const account = useStore((st) => st.account)
@@ -651,13 +211,12 @@ const PlanStep: React.FC = () => {
     <>
       {lapsed && (
         <p className={s.warn} role="status">
-          Your {billed.name} subscription is inactive, so {inForce.name} limits apply until it is renewed.
+          Your {billed.name} subscription is inactive. {inForce.name} limits apply until you renew.
         </p>
       )}
 
       <div className={s.plans}>
         {sellablePlans().map((p) => {
-          const adds = planAdds(p.id)
           return (
             <button
               key={p.id}
@@ -667,11 +226,7 @@ const PlanStep: React.FC = () => {
               className={cx(s.plan, p.id === inForce.id && s.planOn)}
               onClick={() => void choose(p.id)}
               title={
-                p.id === inForce.id
-                  ? `You are on ${p.name}`
-                  : p.price > 0
-                    ? `Subscribe to ${p.name} — opens Stripe in your browser`
-                    : 'Change or cancel your plan in Stripe'
+                p.id === inForce.id ? undefined : p.price > 0 ? 'Subscribe in your browser' : 'Change plan in your browser'
               }
             >
               <div className={s.planTop}>
@@ -684,17 +239,6 @@ const PlanStep: React.FC = () => {
                 </span>
               </div>
               <div className={s.planBlurb}>{p.blurb}</div>
-              <div className={s.planFacts}>{allowances(p)}</div>
-              {/*
-                Feature labels go in verbatim. Lower-casing them to read as
-                prose turned NDI, HD and ProPresenter into ndi, hd and
-                propresenter — product names the operator has to recognise.
-              */}
-              {adds.length > 0 && (
-                <div className={s.planAdds}>
-                  {p.id === 'free' ? 'Unlocks' : 'Adds'} {adds.map((f) => FEATURE_LABELS[f]).join(', ')}
-                </div>
-              )}
             </button>
           )
         })}
@@ -709,7 +253,7 @@ const PlanStep: React.FC = () => {
       {/* Scale is quoted, not sold, so it is named here rather than listed as
           a card that cannot be chosen. */}
       <p className={s.hint}>
-        Need more than {PLANS.pro.limits.devices} devices, or run several sites?{' '}
+        Need more than {PLANS.pro.limits.devices} devices?{' '}
         <button
           type="button"
           className={s.linkBtn}
@@ -719,9 +263,8 @@ const PlanStep: React.FC = () => {
             )
           }
         >
-          Talk to us about {PLANS.scale.name}
+          Contact us about {PLANS.scale.name}
         </button>
-        .
       </p>
 
       <button
@@ -729,22 +272,16 @@ const PlanStep: React.FC = () => {
         className={s.formCta}
         disabled={busy !== null}
         onClick={() => void window.autosermon['account:openWorkspace']('billing')}
-        title="Open the workspace billing page in your browser"
       >
         {busy ? <Spinner /> : null}
-        View full plan details in your browser
+        View plan details
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden>
           <path d="M14 4h6v6M20 4l-9 9" strokeLinecap="round" strokeLinejoin="round" />
           <path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5" strokeLinecap="round" />
         </svg>
       </button>
 
-      <p className={s.hint}>
-        Plans are changed in your AutoSermon workspace. A change there reaches this app on its next sync, so you
-        can carry on with setup.
-      </p>
-
-      {account.offlineReason && <p className={s.hint}>Showing the last confirmed plan — {account.offlineReason}</p>}
+      {account.offlineReason && <p className={s.hint}>Showing last known plan — {account.offlineReason}</p>}
     </>
   )
 }
@@ -763,6 +300,11 @@ export const OnboardingModal: React.FC = () => {
   const translation = useStore((st) => st.translation)
   const account = useStore((st) => st.account)
   const currentDisplayId = useStore((st) => st.program.displayId)
+  // "Not now" makes the first output a movable window; a monitor row un-does it.
+  const firstWindowed = useStore((st) => st.program.outputs[0]?.windowed ?? false)
+  const refreshServer = useStore((st) => st.refreshServer)
+  // The same plan check Settings → Outputs makes before the web display starts.
+  const webGate = useEntitlement('webOutput')
 
   const [step, setStep] = useState(0)
   const [displays, setDisplays] = useState<DisplayInfo[]>([])
@@ -773,6 +315,7 @@ export const OnboardingModal: React.FC = () => {
   const [installing, setInstalling] = useState<string | null>(null)
   const [installError, setInstallError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const [displayError, setDisplayError] = useState<string | null>(null)
 
   const language = settings?.transcription.language ?? 'en'
   const themeId = settings?.ui.defaultThemeId ?? null
@@ -902,19 +445,62 @@ export const OnboardingModal: React.FC = () => {
     else void finish(true)
   }, [step, visible, finish])
 
+  /**
+   * The first output — the one going On air shows — created on first use.
+   *
+   * "Not now" used to pin no monitor, which the main process reads as "pick
+   * one automatically": full screen, and on a one-screen computer that is the
+   * operator's own screen, covered by an always-on-top window. It now makes
+   * this output a movable window, which is what the row says it does.
+   */
+  const firstOutput = async (): Promise<{ id: string; windowed: boolean; enabled: boolean } | null> =>
+    (await window.autosermon['program:outputs']())[0] ?? null
+
   const chooseDisplay = useCallback(
-    async (id: number | null) => {
+    async (id: number) => {
       setWebChosen(false)
-      await setDisplay(id)
-      await patchSettings({ display: { displayId: id } })
+      setDisplayError(null)
+      try {
+        // A movable window ignores the monitor it is given, so leave it first.
+        const first = await firstOutput()
+        if (first && (first.windowed || !first.enabled)) {
+          await window.autosermon['program:updateOutput'](first.id, { windowed: false, enabled: true })
+        }
+        await setDisplay(id)
+      } catch (err) {
+        setDisplayError(err instanceof Error ? err.message : 'Could not use that screen.')
+      }
     },
-    [setDisplay, patchSettings]
+    [setDisplay]
   )
 
+  const chooseWindow = useCallback(async () => {
+    setWebChosen(false)
+    setDisplayError(null)
+    try {
+      const first = await firstOutput()
+      if (first) await window.autosermon['program:updateOutput'](first.id, { windowed: true, enabled: true })
+    } catch (err) {
+      setDisplayError(err instanceof Error ? err.message : 'Could not set up the output window.')
+    }
+  }, [])
+
+  /** Starts the web display the way Settings → Outputs does: plan first, then the server. */
   const chooseWeb = useCallback(async () => {
+    if (!webGate.allowed) return
+    setDisplayError(null)
     setWebChosen(true)
-    await patchSettings({ display: { web: { enabled: true } } })
-  }, [patchSettings])
+    try {
+      await patchSettings({ display: { web: { enabled: true } } })
+      const now = await window.autosermon['server:start']()
+      await refreshServer()
+      if (!now.running) throw new Error('The local server could not start. Check the port in Settings → Network.')
+    } catch (err) {
+      setWebChosen(false)
+      await patchSettings({ display: { web: { enabled: false } } }).catch(() => undefined)
+      setDisplayError(err instanceof Error ? err.message : 'Could not start the web display.')
+    }
+  }, [patchSettings, refreshServer, webGate.allowed])
 
   const request = useCallback(
     async (what: 'microphone' | 'camera') => {
@@ -969,7 +555,9 @@ export const OnboardingModal: React.FC = () => {
   const displayName =
     webChosen
       ? 'Web display'
-      : (displays.find((d) => d.id === currentDisplayId)?.label ?? 'Window on this screen')
+      : firstWindowed
+        ? 'Movable window'
+        : (displays.find((d) => d.id === currentDisplayId)?.label ?? 'Window on this screen')
 
   const granted = perms ? [perms.microphone, perms.camera, perms.network].filter((v) => v === 'granted').length : 0
 
@@ -1006,7 +594,7 @@ export const OnboardingModal: React.FC = () => {
               />
             ))}
           </div>
-          <button type="button" className={s.skip} onClick={() => void finish(false)} title="Skip setup and open the app">
+          <button type="button" className={s.skip} onClick={() => void finish(false)}>
             Skip setup
           </button>
         </div>
@@ -1020,10 +608,7 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.welcome && (
               <>
                 <h1 className={s.h1}>Welcome to AutoSermon</h1>
-                <p className={s.lede}>
-                  Live transcription, automatic scripture detection and slides for the congregation. Setup takes
-                  about two minutes, and every answer can be changed later in Settings.
-                </p>
+                <p className={s.lede}>You can change any of this later in Settings</p>
                 <div className={s.features}>
                   {FEATURES.map(([glyph, title, desc]) => (
                     <div key={title} className={s.feature}>
@@ -1041,23 +626,14 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.account && (
               <>
                 <h1 className={s.h1}>{account.signedIn ? 'You are signed in' : 'Sign in'}</h1>
-                <p className={s.lede}>
-                  An account adds cloud transcription, the AI slide builder and the assistant, and syncs your plan
-                  across devices. Optional — slides, the Bible, timers, recording and the output all work
-                  offline without one.
-                </p>
-                <AccountStep />
+                <p className={s.lede}>Optional. Needed for a paid plan</p>
+                <SignInForm />
               </>
             )}
 
             {step === STEP.plan && (
               <>
                 <h1 className={s.h1}>Your plan</h1>
-                <p className={s.lede}>
-                  {plan.id === 'free'
-                    ? 'You are on Free. Cloud transcription past the first two hours, the AI slide builder and the assistant need a paid plan.'
-                    : `You are on ${plan.name}. Here is what each plan includes.`}
-                </p>
                 <PlanStep />
               </>
             )}
@@ -1065,20 +641,14 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.bible && (
               <>
                 <h1 className={s.h1}>Your Bible</h1>
-                <p className={s.lede}>
-                  Pick the translation detected verses appear in. Any not yet on this computer downloads
-                  when you choose it. Add more in Settings → Bible &amp; AI at any time.
-                </p>
+                <p className={s.lede}>Detected verses appear in this translation</p>
                 {installError && (
                   <p className={s.error} role="alert">
                     {installError}
                   </p>
                 )}
                 {translations.length === 0 ? (
-                  <p className={s.hint}>
-                    No translations are available right now. You can add them from Settings once this
-                    computer is online.
-                  </p>
+                  <p className={s.hint}>No translations available</p>
                 ) : (
                   <div className={s.trGrid}>
                     {translations.map((t) => {
@@ -1087,11 +657,7 @@ export const OnboardingModal: React.FC = () => {
                         <button
                           key={t.id}
                           type="button"
-                          title={
-                            t.installed
-                              ? t.name
-                              : `${t.name} — downloads to this computer, then becomes the one in use`
-                          }
+                          title={t.installed ? t.name : `Download ${t.name}`}
                           aria-pressed={translation === t.id}
                           disabled={installing !== null}
                           className={cx(s.tr, translation === t.id && s.trOn)}
@@ -1137,16 +703,19 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.display && (
               <>
                 <h1 className={s.h1}>Output</h1>
-                <p className={s.lede}>
-                  Choose which screen the congregation sees. This screen stays as your control room.
-                </p>
+                <p className={s.lede}>Choose the screen the congregation sees</p>
+                {displayError && (
+                  <p className={s.error} role="alert">
+                    {displayError}
+                  </p>
+                )}
                 <div className={s.list}>
                   {displays.map((d) => (
                     <button
                       key={d.id}
                       type="button"
-                      aria-pressed={!webChosen && currentDisplayId === d.id}
-                      className={cx(s.row, !webChosen && currentDisplayId === d.id && s.rowOn)}
+                      aria-pressed={!webChosen && !firstWindowed && currentDisplayId === d.id}
+                      className={cx(s.row, !webChosen && !firstWindowed && currentDisplayId === d.id && s.rowOn)}
                       onClick={() => void chooseDisplay(d.id)}
                     >
                       <span className={s.thumb}>
@@ -1167,6 +736,8 @@ export const OnboardingModal: React.FC = () => {
                     type="button"
                     aria-pressed={webChosen}
                     className={cx(s.row, webChosen && s.rowOn)}
+                    disabled={!webGate.allowed}
+                    title={webGate.allowed ? undefined : webGate.message}
                     onClick={() => void chooseWeb()}
                   >
                     <span className={s.thumb}>
@@ -1174,44 +745,41 @@ export const OnboardingModal: React.FC = () => {
                     </span>
                     <span className={s.rowMain}>
                       <span className={s.rowName}>Web display</span>
-                      <span className={cx(s.rowMeta, s.prose)}>Opens in a browser on your network</span>
+                      <span className={cx(s.rowMeta, s.prose)}>
+                        {webGate.allowed ? 'Opens in a browser on your network' : webGate.message}
+                      </span>
                     </span>
-                    <span className={s.badge}>Any device</span>
+                    <span className={s.badge}>
+                      {webGate.allowed ? 'Any device' : (webGate.needs?.name ?? 'Locked')}
+                    </span>
                   </button>
 
                   <button
                     type="button"
-                    aria-pressed={!webChosen && currentDisplayId === null}
-                    className={cx(s.row, !webChosen && currentDisplayId === null && s.rowOn)}
-                    onClick={() => void chooseDisplay(null)}
+                    aria-pressed={!webChosen && firstWindowed}
+                    className={cx(s.row, !webChosen && firstWindowed && s.rowOn)}
+                    onClick={() => void chooseWindow()}
                   >
                     <span className={s.thumb}>
                       <span />
                     </span>
                     <span className={s.rowMain}>
                       <span className={s.rowName}>Not now</span>
-                      <span className={cx(s.rowMeta, s.prose)}>Output stays in a window you can move yourself</span>
+                      <span className={cx(s.rowMeta, s.prose)}>Output opens in a movable window</span>
                     </span>
                   </button>
                 </div>
-                <p className={s.hint}>
-                  No second screen yet? Pick Web display and open the link on any device on your network.
-                </p>
               </>
             )}
 
             {step === STEP.permissions && (
               <>
                 <h1 className={s.h1}>Permissions</h1>
-                <p className={s.lede}>
-                  Transcription needs the microphone. The recorder needs the camera. Speech is processed on this
-                  machine unless you turn on a cloud provider.
-                </p>
                 <div className={s.list}>
                   {[
                     ['microphone', 'M', 'Microphone', 'Live transcription and verse detection'] as const,
-                    ['camera', 'C', 'Camera', 'Video recording in the Recorder workspace'] as const,
-                    ['network', 'N', 'Network', 'Cloud providers, the web display and updates'] as const
+                    ['camera', 'C', 'Camera', 'Video recording'] as const,
+                    ['network', 'N', 'Network', 'Web display, AI providers and updates'] as const
                   ].map(([key, glyph, name, desc]) => {
                     const state = perms?.[key] ?? 'unknown'
                     const ok = state === 'granted'
@@ -1234,11 +802,7 @@ export const OnboardingModal: React.FC = () => {
                             className={cx(s.permBtn, s.permAsk)}
                             disabled={asking === key || state === 'restricted'}
                             onClick={() => void request(key)}
-                            title={
-                              state === 'restricted'
-                                ? 'Blocked by this computer’s policy'
-                                : `Ask this computer for ${name.toLowerCase()} access`
-                            }
+                            title={state === 'restricted' ? 'Blocked by system policy' : undefined}
                           >
                             {asking === key ? <Spinner /> : null}
                             {state === 'restricted' ? 'Blocked' : 'Allow'}
@@ -1248,7 +812,6 @@ export const OnboardingModal: React.FC = () => {
                             type="button"
                             className={cx(s.permBtn, s.permAsk)}
                             onClick={() => void readPerms()}
-                            title="Check again"
                           >
                             Check
                           </button>
@@ -1257,19 +820,14 @@ export const OnboardingModal: React.FC = () => {
                     )
                   })}
                 </div>
-                <p className={s.hint}>
-                  Denied one by accident? Grant it in your operating system’s privacy settings, then press Check.
-                </p>
+                <p className={s.hint}>Denied by mistake? Allow it in system privacy settings</p>
               </>
             )}
 
             {step === STEP.theme && (
               <>
-                <h1 className={s.h1}>Pick a look</h1>
-                <p className={s.lede}>
-                  The theme new service items start with. Every part of it stays editable, and you can switch an
-                  item to another theme whenever you like.
-                </p>
+                <h1 className={s.h1}>Default theme</h1>
+                <p className={s.lede}>New service items start with this theme</p>
                 <div className={s.themeGrid}>
                   {pickable.map((t) => (
                     <button
@@ -1300,10 +858,7 @@ export const OnboardingModal: React.FC = () => {
                   </svg>
                 </span>
                 <h1 className={s.h1}>You’re ready</h1>
-                <p className={s.lede}>
-                  Here is your setup. Opening the app starts a short walkthrough of the workspaces — you can leave
-                  it at any point.
-                </p>
+                <p className={s.lede}>A short tour starts next</p>
                 <div className={s.summary}>
                   {summary.map(([k, v]) => (
                     <div key={k} className={s.summaryRow}>
@@ -1340,7 +895,7 @@ export const OnboardingModal: React.FC = () => {
               there is nothing left to type, so Continue comes back.
             */}
             {step === STEP.account && !account.signedIn ? (
-              <button type="button" className={s.ghost} onClick={next} title="Continue without an account">
+              <button type="button" className={s.ghost} onClick={next}>
                 Continue without account
               </button>
             ) : (

@@ -187,7 +187,7 @@ export interface InspectorTextProps {
 
 const ToggleBtn: React.FC<{
   on: boolean
-  title: string
+  title?: string
   onClick: () => void
   children: React.ReactNode
   style?: React.CSSProperties
@@ -217,10 +217,8 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
     return (
       <div className={s.emptyPanel}>
         <span style={{ fontSize: 20, opacity: 0.5 }}>T</span>
-        <span>
-          Select a text box or timer on the canvas to edit its type. Double-click any text box to start typing.
-        </span>
-        <button type="button" className={s.textBtn} onClick={onAddText} title="Insert a new text box">
+        <span>No text box selected</span>
+        <button type="button" className={s.textBtn} onClick={onAddText}>
           Add text box
         </button>
       </div>
@@ -237,7 +235,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       {timer && (
         <div className={cx(s.section, s.sectionGap10)}>
           <div className={s.secLabel}>Timer</div>
-          <p className={s.note}>Displays the current active timer from the Timer tab.</p>
+          <p className={s.note}>Shows the active timer</p>
           <Select
             title="Time format"
             value={timer.format}
@@ -248,7 +246,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               { value: 'hms', label: '00:00:00 (H:M:S)' }
             ]}
           />
-          <label className={s.check} title="Print the running session's name above the clock">
+          <label className={s.check}>
             <input
               type="checkbox"
               checked={timer.showSessionName}
@@ -256,7 +254,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             />
             Show session name
           </label>
-          <label className={s.check} title="Hide this element whenever the timer is stopped">
+          <label className={s.check}>
             <input
               type="checkbox"
               checked={timer.hideWhenInactive}
@@ -269,7 +267,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               When timer ends
               <Select
                 value={timer.onEnd}
-                title="What the element does at zero"
                 onChange={(e) => onTimer({ onEnd: e.target.value as TimerLayer['onEnd'] })}
                 style={{ height: 30 }}
                 options={[
@@ -282,7 +279,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               On overrun
               <Select
                 value={timer.onOverrun}
-                title="What the element does past zero"
                 onChange={(e) => onTimer({ onOverrun: e.target.value as TimerLayer['onOverrun'] })}
                 style={{ height: 30 }}
                 options={[
@@ -304,10 +300,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           style={{ height: 32 }}
           options={FONTS}
         />
-        <label
-          className={s.check}
-          title="Linked boxes share their text and style with the same-named box on every slide in this item"
-        >
+        <label className={s.check}>
           <input
             type="checkbox"
             disabled={layer.kind !== 'text'}
@@ -433,7 +426,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             <ToggleBtn
               key={value}
               on={st.textTransform === value}
-              title={`${title} · click again for normal case`}
+              title={title}
               onClick={() => onStyle({ textTransform: st.textTransform === value ? 'none' : value })}
             >
               {label}
@@ -455,7 +448,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           />
         </div>
 
-        <label className={s.check} title="Hollow letters — only the stroke paints, as used by the outline looks">
+        <label className={s.check}>
           <input
             type="checkbox"
             checked={st.color === 'transparent'}
@@ -471,7 +464,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               className={cx(s.numInput)}
               placeholder="auto"
               inputMode="numeric"
-              title="Font size in canvas pixels — leave empty to let autofit decide"
               value={st.fontSize ?? ''}
               onChange={(e) => {
                 const v = e.target.value.trim()
@@ -483,7 +475,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             Autofit
             <Select
               value={st.autofit}
-              title="How text reacts when it overflows its box"
               onChange={(e) => onStyle({ autofit: e.target.value as TextStyle['autofit'] })}
               style={{ height: 28 }}
               options={[
@@ -506,7 +497,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             max={2}
             step={0.05}
             value={st.lineHeight}
-            title="Line height"
             aria-label="Line height"
             onChange={(e) => onStyle({ lineHeight: Number(e.target.value) }, `lh:${layer.id}`)}
             style={{ width: '100%' }}
@@ -519,7 +509,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             <input
               className={s.numInput}
               inputMode="numeric"
-              title="Inner padding in canvas pixels"
               value={st.padding}
               onChange={(e) => onStyle({ padding: Math.max(0, Number(e.target.value) || 0) }, `pad:${layer.id}`)}
             />
@@ -529,7 +518,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             <input
               className={s.numInput}
               inputMode="decimal"
-              title="Letter spacing, in em"
+              title="Letter spacing (em)"
               value={st.letterSpacing}
               onChange={(e) => onStyle({ letterSpacing: Number(e.target.value) || 0 }, `ls:${layer.id}`)}
             />
@@ -541,16 +530,16 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
         <div className={s.secLabel}>List</div>
         <div className={s.group}>
           {([
-            ['none', 'Off', 'No list'],
-            ['bullet', 'Bullets', 'Bulleted list — one bullet per line'],
-            ['number', 'Numbers', 'Numbered list — one number per line']
-          ] as Array<[ListStyle, string, string]>).map(([value, label, title]) => (
-            <ToggleBtn key={value} on={st.list === value} title={title} onClick={() => onStyle({ list: value })}>
+            ['none', 'Off'],
+            ['bullet', 'Bullets'],
+            ['number', 'Numbers']
+          ] as Array<[ListStyle, string]>).map(([value, label]) => (
+            <ToggleBtn key={value} on={st.list === value} onClick={() => onStyle({ list: value })}>
               {label}
             </ToggleBtn>
           ))}
         </div>
-        <label className={s.check} title="Paint a panel behind the glyphs so text stays legible over busy media">
+        <label className={s.check}>
           <input
             type="checkbox"
             checked={st.boxBackground !== null}
@@ -569,7 +558,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               min={0}
               max={100}
               value={st.boxOpacity}
-              title="Text box background opacity"
               aria-label="Text box background opacity"
               onChange={(e) => onStyle({ boxOpacity: Number(e.target.value) }, `boxop:${layer.id}`)}
               style={{ width: '100%' }}

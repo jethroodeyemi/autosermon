@@ -18,6 +18,7 @@ import { shell } from 'electron'
 import { log } from '../log'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { RecorderStatus } from '../../shared/types'
+import { recordingBaseName, sanitizeRecordingName } from '../../shared/recording-name'
 import type { DeviceInfo } from '../../shared/ipc'
 
 type TrackKind = 'video' | 'audio'
@@ -92,23 +93,9 @@ const readDisk = async (): Promise<{ free: number; total: number }> => {
 
 /* --------------------------------------------------------------- naming */
 
-const sanitize = (name: string): string => {
-  const cleaned = name
-    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/[. ]+$/, '')
-    .replace(/ /g, '-')
-    .slice(0, 60)
-  return cleaned.length > 0 ? cleaned : 'Service'
-}
-
-const stamp = (d = new Date()): string => {
-  const p = (n: number): string => (n < 10 ? `0${n}` : String(n))
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(
-    d.getMinutes()
-  )}-${p(d.getSeconds())}`
-}
+// The naming itself is shared with Settings → Recorder, whose example is
+// this function's own output (see shared/recording-name.ts).
+const sanitize = sanitizeRecordingName
 
 /**
  * What was happening when the take started.
@@ -127,11 +114,14 @@ const sessionName = (): string => {
   return sanitize(title && title.trim().length > 0 ? title : 'Service')
 }
 
+/**
+ * One choice decides the name. There used to be two — the pattern and an
+ * "Include session name" switch — and the switch only ever did what
+ * "Timestamp only" already did; settings migration 2 folded it in.
+ */
 const baseName = (): string => {
-  const cfg = ctx?.settings().recorder
-  const ts = stamp()
-  if (cfg?.naming === 'session-timestamp' && cfg.includeSessionName) return `${sessionName()}-${ts}`
-  return ts
+  const naming = ctx?.settings().recorder.naming ?? 'session-timestamp'
+  return recordingBaseName(naming, naming === 'session-timestamp' ? sessionName() : '')
 }
 
 const exists = async (path: string): Promise<boolean> => {
@@ -212,7 +202,7 @@ const emitStatus = async (): Promise<void> => {
   ctx.services.server?.broadcast('recorder', status)
   if (!lowDiskWarned && anyActive() && free > 0 && free < LOW_DISK_BYTES) {
     lowDiskWarned = true
-    ctx.toast('warn', 'Less than 2 GB of disk space left — the recording may stop early.')
+    ctx.toast('warn', 'Less than 2 GB of disk space left. The recording may stop early.')
   }
 }
 
@@ -328,7 +318,7 @@ const stopTrack = async (kind: TrackKind): Promise<void> => {
     // An empty take is a failure, and leaving the file behind makes the
     // recordings folder look like it holds something it does not.
     await rm(file, { force: true }).catch(() => undefined)
-    ctx?.toast('warn', `The ${kind} recording captured no data — check the selected device.`)
+    ctx?.toast('warn', `The ${kind} recording is empty. Check the selected device.`)
   }
 }
 
@@ -417,7 +407,7 @@ const mod: ServiceModule = {
       try {
         if (!target.write(buf)) await once(target, 'drain')
       } catch (err) {
-        context.toast('error', `Writing the ${what} recording failed: ${errorText(err)}`)
+        context.toast('error', `Could not save the ${what} recording: ${errorText(err)}`)
         track.state = 'idle'
         await closeStream(track)
         syncTicker()

@@ -54,12 +54,17 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
  * the morning. Those two rules are gone; the request layer reads that asking
  * out of the settled paragraph instead.
  *
- * The Hotkeys settings page exposes exactly this one switch, and it must be
- * the same key the page writes.
+ * The Hotkeys settings page exposes exactly this one switch ("Screen
+ * commands"), lists every command below under it, and it must be the same
+ * key the page writes.
+ *
+ * "Next slide" and "previous slide" also used to need Settings › Songs &
+ * lyrics › song section hotkeys, a switch for letter keys that has nothing to
+ * do with speech; with it off they did nothing and said nothing. They answer
+ * to this switch alone, like the rest.
  */
   const slideControlEnabled = (): boolean =>
     ctx.settings().hotkeys.voiceSlideControl?.enabled === true
-  const slidesEnabled = (): boolean => ctx.settings().songs.hotkeysEnabled
 
   /*
    * The spoken forms of a translation moved to requests/grammar.ts with the
@@ -182,7 +187,6 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
   }
 
   const moveSlide = (delta: number): boolean => {
-    if (!slidesEnabled()) return false
     const program = ctx.services.program
     const library = ctx.services.library
     const content = program?.state().content

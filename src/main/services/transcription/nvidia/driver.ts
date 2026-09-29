@@ -139,23 +139,23 @@ export class NvidiaDriver implements TranscriptionDriver {
 
   constructor(
     private readonly host: DriverHost,
-    private readonly modelId: string
+    readonly modelId: string
   ) {
     this.lines = new TwoPassLines((text, final, from) => this.host.emitLine(text, final, from, this.heardAt, true))
   }
 
   async start(): Promise<void> {
     const def = nvidiaModel(this.modelId)
-    if (!def) throw new DriverStartError(`${this.modelId} is not an NVIDIA model.`, true)
+    if (!def) throw new DriverStartError(`Unknown speech model "${this.modelId}".`, true)
     const ctx = this.host.ctx
     if (!(await engineInstalled(ctx))) {
-      throw new DriverStartError('The NVIDIA speech engine is not installed yet. Install it in Settings → Transcription.', true)
+      throw new DriverStartError('The speech engine is not installed. Install a model in Settings → Transcription.', true)
     }
     if (!(await modelInstalled(ctx, def))) {
-      throw new DriverStartError(`${def.name} is not installed yet. Install it in Settings → Transcription.`, true)
+      throw new DriverStartError(`${def.name} is not installed. Install it in Settings → Transcription.`, true)
     }
     const file = workerFile()
-    if (!existsSync(file)) throw new DriverStartError(`The NVIDIA engine's worker is missing (${file}).`, true)
+    if (!existsSync(file)) throw new DriverStartError('The speech engine is missing a file. Reinstall AutoSermon.', true)
 
     const config: WorkerConfig = {
       addonDir: addonDir(ctx),
@@ -224,12 +224,13 @@ export class NvidiaDriver implements TranscriptionDriver {
     } catch (err) {
       void worker.terminate()
       this.worker = null
-      throw new DriverStartError(`The NVIDIA engine could not start: ${err instanceof Error ? err.message : String(err)}`, true)
+      log.warn('nvidia: the engine could not start', err)
+      throw new DriverStartError('The speech engine could not start.', true)
     }
     worker.on('message', (m: WorkerOut) => this.onWorker(m))
     worker.on('error', (err) => {
       log.warn('nvidia: the engine stopped', err)
-      if (this.running) this.host.setState('error', 'The NVIDIA speech engine stopped.')
+      if (this.running) this.host.setState('error', 'The speech engine stopped.')
     })
     this.running = true
     this.host.setState('listening')

@@ -4,14 +4,20 @@
  * One card per provider. Keys are written straight into the encrypted store and
  * never read back; Test really calls the provider and reports the round trip;
  * the model list is whatever the provider actually returned.
+ *
+ * AutoSermon Cloud is listed but cannot be chosen while it is not live
+ * (`CLOUD_LIVE`): it has no key field, no test and no "Make default", only a
+ * "Coming soon" badge. A fresh install has no default provider at all, so the
+ * first provider the church connects is the one every AI feature uses.
  */
 import React, { useEffect, useState } from 'react'
 import type { AiModelInfo, AiProviderId, Settings } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
+import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
 import { useStore } from '@/store'
+import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { Badge, Button, Card, Dot, Row, Spinner, useToast } from '@/components/ui'
 import {
-  ActionRow,
   NoteRow,
   PageBusy,
   PageHead,
@@ -31,24 +37,33 @@ type ProvidersPatch = NonNullable<NonNullable<DeepPartial<Settings>['ai']>['prov
 interface ProviderMeta {
   id: AiProviderId
   name: string
-  blurb: string
+  blurb?: string
   placeholder: string
   keyUrl?: string
 }
 
 const PROVIDERS: ProviderMeta[] = [
+  { id: 'openai', name: 'OpenAI', placeholder: 'sk-…', keyUrl: 'https://platform.openai.com/api-keys' },
+  { id: 'anthropic', name: 'Anthropic', placeholder: 'sk-ant-…', keyUrl: 'https://console.anthropic.com/settings/keys' },
+  { id: 'gemini', name: 'Gemini', placeholder: 'AIza…', keyUrl: 'https://aistudio.google.com/app/apikey' },
+  { id: 'groq', name: 'Groq', placeholder: 'gsk_…', keyUrl: 'https://console.groq.com/keys' },
+  {
+    id: 'ollama',
+    name: 'Ollama',
+    blurb: 'Models on your computer or network',
+    placeholder: 'http://127.0.0.1:11434',
+    keyUrl: 'https://ollama.com/download'
+  },
   {
     id: 'cloud',
     name: 'AutoSermon Cloud',
-    blurb: 'Managed models billed with your AutoSermon plan.',
+    blurb: CLOUD_LIVE ? 'Included with your AutoSermon plan' : undefined,
     placeholder: 'Organisation key (optional)'
-  },
-  { id: 'openai', name: 'OpenAI', blurb: 'GPT models for search, notes and slide generation.', placeholder: 'sk-…', keyUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'anthropic', name: 'Anthropic', blurb: 'Claude models — strong at long sermon transcripts.', placeholder: 'sk-ant-…', keyUrl: 'https://console.anthropic.com/settings/keys' },
-  { id: 'gemini', name: 'Gemini', blurb: 'Google models with a generous free tier.', placeholder: 'AIza…', keyUrl: 'https://aistudio.google.com/app/apikey' },
-  { id: 'groq', name: 'Groq', blurb: 'Very fast inference — good for live paraphrase detection.', placeholder: 'gsk_…', keyUrl: 'https://console.groq.com/keys' },
-  { id: 'ollama', name: 'Ollama', blurb: 'Models running on this machine or another computer on your network.', placeholder: 'http://127.0.0.1:11434' }
+  }
 ]
+
+/** Whether a provider can be picked at all. Cloud cannot until it is live. */
+const choosable = (id: AiProviderId): boolean => id !== 'cloud' || CLOUD_LIVE
 
 interface TestResult {
   ok: boolean
@@ -75,7 +90,7 @@ export const AiProvidersPage: React.FC = () => {
   const info = (id: AiProviderId): { configured: boolean; models: AiModelInfo[]; error?: string } => {
     const live = providers.find((p) => p.id === id)
     return {
-      configured: live?.configured ?? settings.ai.providers[id]?.hasKey ?? false,
+      configured: choosable(id) && (live?.configured ?? settings.ai.providers[id]?.hasKey ?? false),
       models: models[id] ?? live?.models ?? [],
       error: live?.error
     }
@@ -130,7 +145,10 @@ export const AiProvidersPage: React.FC = () => {
     push('success', `${PROVIDERS.find((p) => p.id === id)?.name ?? id} is now the default provider.`)
   }
 
-  const defaultModels = info(settings.ai.defaultProvider).models
+  // '' follows the first connected provider, so the model list is that one's.
+  const inUse = effectiveAiProvider(providers, settings.ai.defaultProvider)
+  const defaultModels = inUse ? info(inUse.id).models : []
+  const noneConnected = providers.length > 0 && !inUse
 
   return (
     <>
@@ -139,7 +157,6 @@ export const AiProvidersPage: React.FC = () => {
         actions={
           <Button
             disabled={refreshing}
-            title="Read the provider status again"
             onClick={() => {
               setRefreshing(true)
               void refreshProviders().finally(() => setRefreshing(false))
@@ -151,17 +168,27 @@ export const AiProvidersPage: React.FC = () => {
         }
       />
       <Stack>
-        <Card title="Defaults" desc="Used by scripture search, AI notes, slide generation and the assistant.">
+        <Card title="Defaults">
+          {noneConnected ? <NoteRow tone="warn">No AI provider connected</NoteRow> : null}
           <SelectRow
             label="Default provider"
+            desc={settings.ai.defaultProvider === '' && inUse ? `Using ${inUse.name}` : undefined}
             value={settings.ai.defaultProvider}
-            options={PROVIDERS.map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(id) => void patchSettings({ ai: { defaultProvider: id as AiProviderId, defaultModel: '' } })}
+            options={[
+              { value: '', label: inUse ? 'First connected' : 'None' },
+              ...PROVIDERS.map((p) => ({
+                value: p.id,
+                label: choosable(p.id) ? p.name : `${p.name} (${CLOUD_SOON})`,
+                disabled: !choosable(p.id)
+              }))
+            ]}
+            onChange={(id) => void patchSettings({ ai: { defaultProvider: id as AiProviderId | '', defaultModel: '' } })}
           />
           <SelectRow
             label="Default model"
-            desc={defaultModels.length === 0 ? 'Test the provider to load its model list.' : undefined}
+            desc={inUse && defaultModels.length === 0 ? 'Test the provider to load its models' : undefined}
             value={settings.ai.defaultModel}
+            disabled={!inUse}
             options={[
               { value: '', label: defaultModels.length === 0 ? 'Provider default' : 'Provider default (recommended)' },
               ...defaultModels.map((m) => ({ value: m.id, label: m.name }))
@@ -170,13 +197,28 @@ export const AiProvidersPage: React.FC = () => {
           />
           <SwitchRow
             label="AI assistant"
-            desc="The assistant drawer in the header can run actions on your behalf."
+            desc="Can run actions on your behalf"
             checked={settings.ai.assistantEnabled}
             onChange={(assistantEnabled) => void patchSettings({ ai: { assistantEnabled } })}
           />
         </Card>
 
         {PROVIDERS.map((p) => {
+          if (!choosable(p.id)) {
+            return (
+              <Card
+                key={p.id}
+                title={
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Dot color="var(--fg-ghost)" />
+                    {p.name}
+                    <Badge>{CLOUD_SOON}</Badge>
+                  </span>
+                }
+              />
+            )
+          }
+
           const state = info(p.id)
           const result = results[p.id]
           const isDefault = settings.ai.defaultProvider === p.id
@@ -199,7 +241,6 @@ export const AiProvidersPage: React.FC = () => {
               {p.id === 'ollama' ? (
                 <TextRow
                   label="Base URL"
-                  desc="Where the Ollama server is listening."
                   value={cfg?.baseUrl ?? 'http://127.0.0.1:11434'}
                   type="url"
                   placeholder={p.placeholder}
@@ -208,13 +249,7 @@ export const AiProvidersPage: React.FC = () => {
               ) : (
                 <SecretRow
                   label="API key"
-                  desc={
-                    cfg?.hasKey
-                      ? 'Stored encrypted on this computer. Clear it to replace the key.'
-                      : p.id === 'cloud'
-                        ? 'Optional — AutoSermon Cloud normally uses your account.'
-                        : 'Pasted keys are encrypted immediately and never shown again.'
-                  }
+                  desc={cfg?.hasKey ? undefined : p.id === 'cloud' ? 'Optional with an AutoSermon account' : 'Stored encrypted'}
                   provider={p.id}
                   hasKey={cfg?.hasKey ?? false}
                   placeholder={p.placeholder}
@@ -223,19 +258,17 @@ export const AiProvidersPage: React.FC = () => {
 
               <StatusRow
                 label="Connection"
-                desc={result?.text ?? state.error ?? (state.configured ? 'Not tested yet.' : 'Add a key, then test the connection.')}
+                desc={result?.text ?? state.error}
                 status={status}
                 tone={tone}
                 button="Test"
                 busy={busy === p.id}
                 onClick={() => void test(p.id)}
-                title={`Send a probe request to ${p.name}`}
               />
 
               {state.models.length > 0 ? (
                 <SelectRow
                   label="Model"
-                  desc={`${state.models.length} model${state.models.length === 1 ? '' : 's'} available`}
                   value={cfg?.defaultModel ?? ''}
                   options={[
                     { value: '', label: 'Provider default' },
@@ -243,31 +276,27 @@ export const AiProvidersPage: React.FC = () => {
                   ]}
                   onChange={(defaultModel) => patchProvider(p.id, { defaultModel })}
                 />
-              ) : (
+              ) : state.configured ? (
                 <NoteRow
                   tone="warn"
                   right={
-                    <Button size="sm" disabled={busy === p.id} onClick={() => void loadModels(p.id)} title="Load the model list">
+                    <Button size="sm" disabled={busy === p.id} onClick={() => void loadModels(p.id)}>
                       {busy === p.id ? <Spinner /> : null}↻ Retry
                     </Button>
                   }
                 >
-                  Unable to load {p.name} models. Retry when the backend is ready.
+                  Could not load {p.name} models
                 </NoteRow>
-              )}
+              ) : null}
 
-              <Row
-                label="Use for everything"
-                desc={isDefault ? 'This provider already runs AI features by default.' : 'Make this the provider used by search, notes and slides.'}
-              >
+              <Row label="Use for everything">
                 <span className={c.controls}>
                   {p.keyUrl ? (
                     <Button
                       variant="ghost"
                       onClick={() => void window.autosermon['app:openExternal'](p.keyUrl as string)}
-                      title={`Open the ${p.name} key page`}
                     >
-                      Get a key
+                      {p.id === 'ollama' ? 'Download Ollama' : 'Get a key'}
                     </Button>
                   ) : null}
                   <Button variant={isDefault ? 'ghost' : 'default'} disabled={isDefault} onClick={() => makeDefault(p.id)}>
@@ -278,20 +307,6 @@ export const AiProvidersPage: React.FC = () => {
             </Card>
           )
         })}
-
-        <Card title="Where keys live">
-          <NoteRow>
-            Keys are encrypted with your operating system keychain. A saved key is never returned to this window, so it
-            shows as “Key saved” rather than the key itself.
-          </NoteRow>
-          <ActionRow
-            label="Ollama"
-            desc="Runs models locally with no key at all."
-            button="Ollama downloads"
-            title="Open the Ollama site"
-            onClick={() => void window.autosermon['app:openExternal']('https://ollama.com/download')}
-          />
-        </Card>
       </Stack>
     </>
   )

@@ -141,8 +141,8 @@ export const StockShelf: React.FC = () => {
           value={kind}
           onChange={setKind}
           options={[
-            { value: 'image', label: 'Stills', title: 'Photographs and artwork' },
-            { value: 'video', label: 'Motion', title: 'Short clips' }
+            { value: 'image', label: 'Stills' },
+            { value: 'video', label: 'Motion' }
           ]}
         />
         <form
@@ -171,7 +171,7 @@ export const StockShelf: React.FC = () => {
       {results === null ? (
         <div className={s.stockEmpty}>
           <p className={s.dockEmptyText}>
-            Free media from Wikimedia Commons, saved into your own library when you pick one. Try{' '}
+            Free media from Wikimedia Commons. Try{' '}
             {SUGGESTIONS.map((word, i) => (
               <React.Fragment key={word}>
                 {i > 0 && ', '}
@@ -189,12 +189,6 @@ export const StockShelf: React.FC = () => {
             ))}
             .
           </p>
-          {kind === 'video' && (
-            <p className={s.dockEmptyText}>
-              Commons holds documentary and amateur footage rather than worship loops, so motion results are
-              a mixed bag.
-            </p>
-          )}
         </div>
       ) : error ? (
         <div className={s.stockEmpty}>
@@ -217,7 +211,7 @@ export const StockShelf: React.FC = () => {
               type="button"
               className={cx(s.dockCell, s.stockCell, busyHere && s.dockCellDragging)}
               title={`${r.title}\n${r.author || 'Unknown author'}${r.licence ? ` · ${r.licence}` : ''}\n${
-                downloaded ? 'Already in your media — downloads again' : 'Download into your media library'
+                downloaded ? 'In your media · click to download again' : 'Click to download'
               }`}
               disabled={saving !== null}
               onClick={() => void save(r)}

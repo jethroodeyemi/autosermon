@@ -100,15 +100,15 @@ test('the scan shows what is there, ticks the libraries, and leaves media alone'
   await expect(h.page.getByText('ProPresenter', { exact: true }).first()).toBeVisible()
 
   // Libraries: every one with presentations ticked, an empty one disabled.
-  await expect(toggle('Bring in Songs')).toHaveAttribute('aria-checked', 'true')
-  await expect(toggle('Bring in Announcements')).toHaveAttribute('aria-checked', 'true')
-  await expect(toggle('Bring in Empty Library')).toBeDisabled()
+  await expect(toggle('Import Songs')).toHaveAttribute('aria-checked', 'true')
+  await expect(toggle('Import Announcements')).toHaveAttribute('aria-checked', 'true')
+  await expect(toggle('Import Empty Library')).toBeDisabled()
   await expect(card('Libraries').getByText('4 presentations')).toBeVisible()
   await expect(card('Libraries').getByText('Empty', { exact: true })).toBeVisible()
 
   // Media starts unticked; a folder of nothing importable cannot be ticked.
-  await expect(toggle('Copy Backgrounds into AutoSermon')).toHaveAttribute('aria-checked', 'false')
-  await expect(toggle('Copy Import into AutoSermon')).toBeDisabled()
+  await expect(toggle('Copy Backgrounds')).toHaveAttribute('aria-checked', 'false')
+  await expect(toggle('Copy Import')).toBeDisabled()
 
   // Playlists are listed with their counts.
   await expect(card('Playlists').getByText('Sunday')).toBeVisible()
@@ -129,8 +129,8 @@ test('an import brings the songs in playing order, with their sections, and says
   // Songs is already a folder in a new library, so only Announcements is made; and two playlists.
   await expect(h.page.getByText('1 added', { exact: true })).toBeVisible()
   await expect(h.page.getByText('2 added', { exact: true })).toBeVisible()
-  await expect(h.page.getByText('1 file did not read as a presentation.')).toBeVisible()
-  await expect(h.page.getByText(/^1 item came in with no slides/)).toBeVisible()
+  await expect(h.page.getByText('1 file could not be read.')).toBeVisible()
+  await expect(h.page.getByText(/^1 item imported with no slides/)).toBeVisible()
   await expect(h.page.getByText('1 playlist entry points at a presentation that was not imported.')).toBeVisible()
 
   // Progress reached the page phase by phase and closed on done.
@@ -211,10 +211,10 @@ test('a presentation edited in ProPresenter is updated in place', async () => {
 
 test('media is copied onto its own shelf once, and a second import finds it already here', async () => {
   await openImport(ws)
-  await toggle('Bring in Songs').click()
-  await toggle('Bring in Announcements').click()
+  await toggle('Import Songs').click()
+  await toggle('Import Announcements').click()
   await card('Playlists').getByRole('button', { name: 'None' }).click()
-  await toggle('Copy Backgrounds into AutoSermon').click()
+  await toggle('Copy Backgrounds').click()
   await expect(h.page.getByText(/^1 media file, /)).toBeVisible()
   await importButton().click()
   await expect(h.page.getByText(/^Finished in /)).toBeVisible({ timeout: 15_000 })
@@ -238,9 +238,9 @@ test('media is copied onto its own shelf once, and a second import finds it alre
 
 test('playlists with no library chosen are left alone, and the page says why', async () => {
   await openImport(ws)
-  await toggle('Bring in Songs').click()
-  await toggle('Bring in Announcements').click()
-  await expect(h.page.getByText(/Playlists point at presentations\. With no library chosen/)).toBeVisible()
+  await toggle('Import Songs').click()
+  await toggle('Import Announcements').click()
+  await expect(h.page.getByText(/Playlists are skipped without a library/)).toBeVisible()
 
   const before = (await snapshot()).playlists.map((p) => [p.name, p.itemIds.join()])
   const result = await invoke<ProPresenterSyncResult>(h.page, 'propresenter:sync', ws, {
@@ -276,7 +276,7 @@ test('Stop ends an import where it stands, and a second import cannot start besi
   // Through the page: the running import shows a bar and a Stop button.
   await openImport(ws)
   await card('Libraries').getByRole('button', { name: 'None' }).click()
-  await toggle('Bring in Bulk').click()
+  await toggle('Import Bulk').click()
   await card('Playlists').getByRole('button', { name: 'None' }).click()
   await importButton().click()
   const stop = h.page.getByRole('button', { name: 'Stop', exact: true })

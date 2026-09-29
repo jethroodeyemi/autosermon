@@ -2,8 +2,8 @@
  * Settings.
  *
  * A resizable nav column plus a scrolling content column, exactly as the design
- * draws it. This module owns three things: the page table (labels + subtitles +
- * tab names, verbatim from the design data), the row kit every page composes
+ * draws it. This module owns three things: the page table (labels and tab
+ * names), the row kit every page composes
  * from (one component per row renderer in the design's `rowMap`), and the
  * routing between the seventeen pages.
  *
@@ -54,30 +54,27 @@ import { VersionPage } from './pages/VersionPage'
 export interface SettingsPageMeta {
   id: string
   label: string
-  sub: string
+  sub?: string
   tabs?: string[]
 }
 
-/** Labels, subtitles and tab names come from the design data verbatim. */
+/** Page labels and tab names. A subtitle is optional; a page shows one only when its label needs it. */
 export const SETTINGS_PAGES: SettingsPageMeta[] = [
-  { id: 'account', label: 'Account', sub: 'Manage your AutoSermon account, subscription, and connected devices.' },
-  { id: 'permissions', label: 'Permissions', sub: 'Review the access AutoSermon needs on this computer.' },
+  { id: 'account', label: 'Account' },
+  { id: 'permissions', label: 'Permissions' },
   {
     id: 'transcription',
     label: 'Transcription',
-    sub: 'Choose how AutoSermon listens, transcribes, and keeps your sermon history.',
     tabs: ['Transcription', 'Microphone', 'Advanced']
   },
   {
     id: 'bible',
     label: 'Bible & AI',
-    sub: 'Tune how scripture and AI notes are detected and shown.',
-    tabs: ['AI detection', 'AI notes', 'General', 'Translations']
+    tabs: ['Detection', 'Search', 'AI notes', 'General', 'Translations']
   },
   {
     id: 'ai',
-    label: 'AI providers',
-    sub: 'Connect the model providers AutoSermon uses for search, notes, and slides.'
+    label: 'AI providers'
   },
   {
     id: 'display',
@@ -89,17 +86,15 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      * windowed output faces the operator. The NDI tab went with the feature.
      */
     label: 'Outputs',
-    sub: 'Every screen AutoSermon sends to, and what each one shows.',
     tabs: ['Screens', 'Web display', 'Timer']
   },
-  { id: 'themes', label: 'Themes', sub: 'Build and organize the visual styles used by your slides.' },
-  { id: 'songs', label: 'Songs & lyrics', sub: 'Configure song colors, labels, and keyboard shortcuts.' },
-  { id: 'recovery', label: 'Recovery', sub: 'Choose how long deleted items are kept and restore them when needed.' },
-  { id: 'templates', label: 'Text import templates', sub: 'Build repeatable layouts for imported sermon notes and text.' },
+  { id: 'themes', label: 'Themes' },
+  { id: 'songs', label: 'Songs & lyrics' },
+  { id: 'recovery', label: 'Recovery' },
+  { id: 'templates', label: 'Text import templates' },
   {
     id: 'integrations',
     label: 'Integrations',
-    sub: 'Connect AutoSermon with services used by your church team.',
     /*
      * Two tabs because the two halves point opposite ways: Services is what
      * AutoSermon sends out to ProPresenter and the rest, and ProPresenter
@@ -109,9 +104,9 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
      */
     tabs: ['Services', 'ProPresenter import']
   },
-  { id: 'recorder', label: 'Recorder', sub: 'Choose how services are recorded and where files are saved.' },
-  { id: 'network', label: 'Network', sub: 'Local server, sync between machines, and the HTTP API.' },
-  { id: 'features', label: 'Features', sub: 'Turn major AutoSermon workspaces on or off.' },
+  { id: 'recorder', label: 'Recorder' },
+  { id: 'network', label: 'Network' },
+  { id: 'features', label: 'Features' },
   /*
    * Says what the page does, not what it might one day.
    *
@@ -119,9 +114,9 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
    * mapping exists anywhere: MIDI input is never even requested — only
    * outputs are read — and nothing sends MIDI on a timer event.
    */
-  { id: 'midi', label: 'MIDI', sub: 'Run AutoSermon actions from a MIDI controller, and send a test note.' },
-  { id: 'hotkeys', label: 'Hotkeys', sub: 'Review and customize keyboard shortcuts.' },
-  { id: 'version', label: 'Version', sub: 'Check updates, diagnostics, and developer tools.' }
+  { id: 'midi', label: 'MIDI' },
+  { id: 'hotkeys', label: 'Hotkeys' },
+  { id: 'version', label: 'Version' }
 ]
 
 /* ------------------------------------------------------- page chrome */
@@ -132,7 +127,7 @@ export const PageHead: React.FC<{ id: string; actions?: React.ReactNode }> = ({ 
     <div className={c.head}>
       <div className={c.headText}>
         <h1 className={c.title}>{meta?.label ?? 'Settings'}</h1>
-        <p className={c.sub}>{meta?.sub}</p>
+        {meta?.sub ? <p className={c.sub}>{meta.sub}</p> : null}
       </div>
       {actions ? <div className={c.headActions}>{actions}</div> : null}
     </div>
@@ -206,7 +201,7 @@ export const SelectRow: React.FC<{
   label: React.ReactNode
   desc?: React.ReactNode
   value: string
-  options: Array<string | { value: string; label: string }>
+  options: Array<string | { value: string; label: string; disabled?: boolean }>
   onChange: (value: string) => void
   disabled?: boolean
   title?: string
@@ -479,7 +474,9 @@ export const SecretRow: React.FC<{
     try {
       await window.autosermon['settings:setSecret'](provider, key)
       setDraft('')
-      push('success', 'API key saved and encrypted on this computer.')
+      push('success', 'API key saved.')
+      // Every AI entry point reads the provider list; a new key must reach it now.
+      void useStore.getState().refreshProviders()
     } catch (err) {
       push('error', `Could not save the key. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -492,6 +489,7 @@ export const SecretRow: React.FC<{
     try {
       await window.autosermon['settings:clearSecret'](provider)
       push('info', 'API key removed.')
+      void useStore.getState().refreshProviders()
     } catch (err) {
       push('error', `Could not remove the key. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -520,14 +518,14 @@ export const SecretRow: React.FC<{
               value={draft}
               placeholder={placeholder}
               autoComplete="off"
-              title="API key — stored encrypted, never shown again"
+              title="API key"
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') void save()
               }}
               style={{ width: 220, height: 26 }}
             />
-            <Button variant="primary" onClick={() => void save()} disabled={busy || !draft.trim()} title="Save the key">
+            <Button variant="primary" onClick={() => void save()} disabled={busy || !draft.trim()}>
               Save
             </Button>
           </>

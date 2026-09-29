@@ -1,29 +1,25 @@
 /**
  * Account.
  *
- * Sign-in is the OAuth device-authorization flow: this window shows a short
- * code, the operator approves it in a browser, and the main process polls
- * until a token comes back. No password is ever typed into the app.
+ * Signing in here is the same in-app form setup shows (email and password,
+ * a code by email, Google or a new account in the browser, and the browser
+ * device-code flow as the fallback). It used to offer only the browser.
  *
- * Everything shown here — plan, allowances, devices — comes from the
- * entitlement snapshot the main process keeps, so it stays correct offline.
+ * Everything shown here — plan and devices — comes from the entitlement
+ * snapshot the main process keeps, so it stays correct offline. The AI credit
+ * and cloud transcription meters are gone: they measured AutoSermon Cloud,
+ * which is not live.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
 import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
-import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
-import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, useSettings } from '../SettingsScreen'
+import { useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
+import { SignInForm } from '@/overlays/SignInForm'
+import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, TextRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
 const ORDER: PlanId[] = ['free', 'standard', 'pro', 'scale']
-
-/** "1,800 min" / "30 h" — minutes read better as hours past a couple of hours. */
-const minutes = (n: number): string => {
-  if (!Number.isFinite(n)) return 'Unlimited'
-  if (n >= 120) return `${Math.round(n / 60)} h`
-  return `${Math.round(n)} min`
-}
 
 const count = (n: number): string => (Number.isFinite(n) ? n.toLocaleString() : 'Unlimited')
 
@@ -72,10 +68,10 @@ const seatNote = (seats: DeviceSeats, planName: string): string => {
   const head = seats.overLimit
     ? `${seats.used} devices are signed in; ${planName} covers ${seats.cap}.`
     : seats.cap === 1
-      ? `${planName} covers one device, and this computer has it.`
-      : `All ${seats.cap} ${planName} device seats are in use, this computer included.`
+      ? `${planName} covers one device.`
+      : `All ${seats.cap} ${planName} device seats are in use.`
   const fix =
-    'The next computer to sign in will be refused. Release a seat in the workspace — signing out here ends this session but keeps the seat.'
+    'The next computer to sign in will be refused. Release a seat in the workspace; signing out here keeps the seat.'
   const up = seats.moreSeats ? ` ${seats.moreSeats.name} covers ${seats.moreSeats.limits.devices}.` : ''
   return `${head} ${fix}${up}`
 }
@@ -86,48 +82,15 @@ export const AccountPage: React.FC = () => {
   const refreshAccount = useStore((s) => s.refreshAccount)
   const { push } = useToast()
 
-  const [pending, setPending] = useState<{ url: string; code: string } | null>(null)
-  const [busy, setBusy] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
   const plan = effectivePlan(account)
-  const credits = useAllowance('credits')
-  const mins = useAllowance('minutes')
   const seats = useDeviceSeats()
-
-  /* The outcome arrives from main once the browser half completes. */
-  useEffect(() => {
-    return window.autosermon.on((event) => {
-      if (event.type !== 'account:signInResult') return
-      setPending(null)
-      setBusy(false)
-      if (event.ok) push('success', 'Signed in.')
-      else push('error', event.message ?? 'Sign-in did not complete.')
-    })
-  }, [push])
-
-  const start = useCallback(async () => {
-    setBusy(true)
-    try {
-      const res = await window.autosermon['account:signIn']()
-      setPending({ url: res.url, code: res.code })
-      await window.autosermon['app:openExternal'](res.url)
-    } catch (err) {
-      setBusy(false)
-      push('error', err instanceof Error ? err.message : 'Could not reach AutoSermon.')
-    }
-  }, [push])
-
-  const cancel = useCallback(async () => {
-    await window.autosermon['account:cancelSignIn']()
-    setPending(null)
-    setBusy(false)
-  }, [])
 
   const signOut = useCallback(async () => {
     const next = await window.autosermon['account:signOut']()
     useStore.setState({ account: next })
-    push('info', 'Signed out on this computer.')
+    push('info', 'Signed out.')
   }, [push])
 
   const refresh = useCallback(async () => {
@@ -138,6 +101,23 @@ export const AccountPage: React.FC = () => {
       setRefreshing(false)
     }
   }, [refreshAccount])
+
+  /** Renames this computer here and, when signed in, in the workspace. */
+  const rename = useCallback(
+    async (name: string) => {
+      try {
+        const res = await window.autosermon['account:renameDevice'](name)
+        if (account.signedIn && !res.synced) {
+          push('warn', 'Renamed here; the workspace shows the new name after your next sign-in.')
+        } else {
+          push('success', `This computer is now “${res.name}”.`)
+        }
+      } catch (err) {
+        push('error', err instanceof Error ? err.message : 'Could not rename this computer.')
+      }
+    },
+    [account.signedIn, push]
+  )
 
   if (!settings) return <PageBusy />
 
@@ -150,55 +130,22 @@ export const AccountPage: React.FC = () => {
         actions={
           account.signedIn ? (
             <>
-              <Button onClick={() => void refresh()} disabled={refreshing} title="Re-read your plan and usage">
+              <Button onClick={() => void refresh()} disabled={refreshing}>
                 {refreshing ? <Spinner /> : null}
                 Refresh
               </Button>
-              <Button onClick={() => void signOut()} title="Sign this computer out">
-                Sign out
-              </Button>
+              <Button onClick={() => void signOut()}>Sign out</Button>
             </>
-          ) : (
-            <Button
-              variant="primary"
-              disabled={busy}
-              onClick={() => void start()}
-              title="Sign in or create an account"
-            >
-              {busy ? <Spinner /> : null}
-              Sign in
-            </Button>
-          )
+          ) : null
         }
       />
 
       <Stack>
-        {pending && (
-          <Card title="Approve this sign-in">
-            <div
-              className={c.listRow}
-              style={{ flexDirection: 'column', alignItems: 'center', gap: 10, padding: 24 }}
-              aria-live="polite"
-            >
-              <span className="mono" style={{ fontSize: 32, letterSpacing: '.18em', fontWeight: 600 }}>
-                {pending.code}
-              </span>
-              <span className={c.listSub}>Waiting for approval in your browser…</span>
+        {!account.signedIn && (
+          <Card title="Sign in">
+            <div style={{ padding: '16px 20px 20px', maxWidth: 440, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <SignInForm />
             </div>
-            <ActionRow
-              label="Did the browser not open?"
-              desc={pending.url}
-              button="Open again"
-              title="Open the approval page"
-              onClick={() => void window.autosermon['app:openExternal'](pending.url)}
-            />
-            <ActionRow
-              label="Stop waiting"
-              desc="Cancel this sign-in attempt."
-              button="Cancel"
-              title="Cancel the sign-in"
-              onClick={() => void cancel()}
-            />
           </Card>
         )}
 
@@ -216,38 +163,18 @@ export const AccountPage: React.FC = () => {
           />
           <InfoRow label="Signed in as" value={account.email ?? 'Not signed in'} />
           {account.offlineReason && (
-            <NoteRow tone="warn">
-              Showing the last confirmed plan — {account.offlineReason}
-            </NoteRow>
+            <NoteRow tone="warn">Showing last known plan — {account.offlineReason}</NoteRow>
           )}
           <ActionRow
             label="Plans and billing"
-            desc={`${plan.name} · ${plan.price === 0 ? 'free forever' : `$${plan.price} / month`}`}
+            desc={plan.price === 0 ? undefined : `$${plan.price} / month`}
             button={plan.id === 'free' ? 'See plans' : 'Manage'}
-            title="Open the workspace billing page"
+            title="Opens in your browser"
             onClick={() => void window.autosermon['account:openWorkspace']('billing')}
           />
         </Card>
 
-        <Card title="Usage">
-          <Meter
-            label="AI credits"
-            used={count(credits.used)}
-            cap={count(credits.cap)}
-            fraction={credits.fraction}
-            note={`Resets every ${plan.limits.creditPeriod}.`}
-          />
-          <Meter
-            label="Cloud transcription"
-            used={minutes(mins.used)}
-            cap={minutes(mins.cap)}
-            fraction={mins.fraction}
-            note={
-              plan.limits.minutePeriod === 'lifetime'
-                ? 'Lifetime allowance on Free.'
-                : 'Resets every month.'
-            }
-          />
+        <Card title="Devices">
           <Meter
             label="Devices signed in"
             used={count(seats.used)}
@@ -258,11 +185,7 @@ export const AccountPage: React.FC = () => {
             <NoteRow
               tone="warn"
               right={
-                <Button
-                  size="sm"
-                  title="Open the workspace, where a device can be signed out"
-                  onClick={() => void window.autosermon['account:openWorkspace']('overview')}
-                >
+                <Button size="sm" onClick={() => void window.autosermon['account:openWorkspace']('overview')}>
                   Manage devices
                 </Button>
               }
@@ -275,7 +198,7 @@ export const AccountPage: React.FC = () => {
           )}
         </Card>
 
-        <Card title="What each plan includes">
+        <Card title="Plans">
           {ORDER.map((id) => {
             const p = PLANS[id]
             return (
@@ -289,11 +212,9 @@ export const AccountPage: React.FC = () => {
                   </Row>
                 }
                 value={
-                  <span style={{ color: 'var(--fg-muted)', fontSize: 12 }}>
-                    {count(p.limits.devices)} device{p.limits.devices === 1 ? '' : 's'} ·{' '}
-                    {count(p.limits.aiCredits)} credits / {p.limits.creditPeriod} ·{' '}
-                    {minutes(p.limits.cloudMinutes)}{' '}
-                    {p.limits.minutePeriod === 'lifetime' ? 'lifetime' : '/ month'}
+                  <span style={{ color: 'var(--fg-muted)', fontSize: 12, textAlign: 'right' }}>
+                    {p.available ? `$${p.price} / month · ` : ''}
+                    {p.blurb}
                   </span>
                 }
               />
@@ -302,13 +223,18 @@ export const AccountPage: React.FC = () => {
         </Card>
 
         <Card title="This device">
-          <InfoRow label="Name" value={device.deviceName} />
+          <TextRow
+            label="Name"
+            desc="Shown in your workspace and on network pages"
+            value={device.deviceName}
+            mono={false}
+            placeholder="Computer name"
+            onCommit={(name) => void rename(name)}
+          />
           <InfoRow label="Device ID" value={<span className="mono">{device.deviceId}</span>} />
           <ActionRow
             label="Copy device ID"
-            desc="Useful when reporting a problem."
             button="Copy"
-            title="Copy the device ID to the clipboard"
             onClick={() => {
               void window.autosermon['system:clipboardWrite'](device.deviceId)
               push('success', 'Device ID copied.')

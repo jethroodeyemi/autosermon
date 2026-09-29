@@ -92,7 +92,7 @@ const ServicesTab: React.FC = () => {
         {!proGate.allowed && <LockNote gate={proGate} />}
         <SwitchRow
           label="ProPresenter"
-          desc="Text file output and slide triggers for Live Slides"
+          desc="Writes what is on screen to text files"
           checked={integrations.proPresenter}
           disabled={!proGate.allowed}
           title={proGate.allowed ? undefined : proGate.message}
@@ -100,38 +100,22 @@ const ServicesTab: React.FC = () => {
         />
         {integrations.proPresenter ? (
           <>
-            <Row
-              label="Output folder"
-              desc={
-                folder
-                  ? 'ProPresenter watches this folder for the text files AutoSermon writes.'
-                  : 'Choose the folder ProPresenter watches.'
-              }
-            >
+            <Row label="Output folder" desc="The folder ProPresenter watches">
               <span className={c.controls}>
                 <span className={c.value} title={folder || 'No folder chosen'}>
                   {folder ? folder.replace(/^.*[\\/]/, '') || folder : 'Not set'}
                 </span>
-                <Button disabled={busy} onClick={() => void chooseFolder()} title="Choose the output folder">
+                <Button disabled={busy} onClick={() => void chooseFolder()}>
                   Browse
                 </Button>
                 {folder ? (
-                  <Button
-                    variant="subtle"
-                    onClick={() => void window.autosermon['app:openPath'](folder)}
-                    title="Open the folder"
-                  >
+                  <Button variant="subtle" onClick={() => void window.autosermon['app:openPath'](folder)}>
                     Open
                   </Button>
                 ) : null}
               </span>
             </Row>
-            {!folder ? (
-              <NoteRow tone="warn">
-                Nothing is written until an output folder is set, because AutoSermon does not guess where your
-                ProPresenter watch folder lives.
-              </NoteRow>
-            ) : null}
+            {!folder ? <NoteRow tone="warn">Nothing is written until a folder is set</NoteRow> : null}
           </>
         ) : null}
       </Card>
@@ -164,10 +148,10 @@ const AllNone: React.FC<{ chosen: number; total: number; onAll: () => void; onNo
     <span className={c.pillCount}>
       {chosen} of {total}
     </span>
-    <Button size="sm" variant="subtle" disabled={chosen === total} onClick={onAll} title="Choose every one">
+    <Button size="sm" variant="subtle" disabled={chosen === total} onClick={onAll}>
       All
     </Button>
-    <Button size="sm" variant="subtle" disabled={chosen === 0} onClick={onNone} title="Choose none">
+    <Button size="sm" variant="subtle" disabled={chosen === 0} onClick={onNone}>
       None
     </Button>
   </span>
@@ -261,26 +245,18 @@ const ImportTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card
-        title="ProPresenter workspace"
-        desc="The folder holding Libraries, Media and Playlists. AutoSermon only reads it."
-      >
+      <Card title="ProPresenter workspace" desc="The folder holding Libraries, Media and Playlists">
         <Row label="Folder">
           <span className={c.controls}>
             <span className={c.value} title={scan?.path || 'No folder chosen'}>
               {scan ? scan.path.replace(/^.*[\\/]/, '') || scan.path : 'Not set'}
             </span>
-            <Button disabled={scanning} onClick={() => void browse()} title="Choose the ProPresenter folder">
+            <Button disabled={scanning} onClick={() => void browse()}>
               {scanning ? <Spinner /> : null}
               Browse
             </Button>
             {scan?.ok ? (
-              <Button
-                variant="subtle"
-                disabled={scanning}
-                onClick={() => void rescan(scan.path)}
-                title="Read the folder again"
-              >
+              <Button variant="subtle" disabled={scanning} onClick={() => void rescan(scan.path)}>
                 Rescan
               </Button>
             ) : null}
@@ -290,7 +266,7 @@ const ImportTab: React.FC = () => {
         {!scan && !scanning ? (
           <div style={{ padding: '0 20px 16px' }}>
             {/* Reached only when nothing was remembered and Documents/ProPresenter did not scan. */}
-            <Empty dashed>ProPresenter keeps its workspace in Documents/ProPresenter. It is not there on this computer.</Empty>
+            <Empty dashed>No ProPresenter workspace found</Empty>
           </div>
         ) : null}
       </Card>
@@ -299,7 +275,7 @@ const ImportTab: React.FC = () => {
         <>
           <Card
             title="Libraries"
-            desc="Songs comes in as songs; every other library comes in as presentations."
+            desc="“Songs” imports as songs, the rest as presentations"
             actions={
               <AllNone
                 chosen={libraries.length}
@@ -315,7 +291,7 @@ const ImportTab: React.FC = () => {
                   checked={libraries.includes(library.name)}
                   disabled={library.presentations === 0}
                   onChange={() => setLibraries(toggled(libraries, library.name))}
-                  title={`Bring in ${library.name}`}
+                  title={`Import ${library.name}`}
                 />
                 <span className={c.listMain}>
                   {library.name}
@@ -346,7 +322,7 @@ const ImportTab: React.FC = () => {
                   checked={mediaFolders.includes(folder.name)}
                   disabled={folder.media === 0}
                   onChange={() => setMediaFolders(toggled(mediaFolders, folder.name))}
-                  title={`Copy ${folder.name} into AutoSermon`}
+                  title={`Copy ${folder.name}`}
                 />
                 <span className={c.listMain}>
                   {folder.name}
@@ -354,7 +330,7 @@ const ImportTab: React.FC = () => {
                 </span>
               </div>
             ))}
-            {scan.mediaFolders.length === 0 ? <NoteRow>No media folders in this workspace.</NoteRow> : null}
+            {scan.mediaFolders.length === 0 ? <NoteRow>No media folders</NoteRow> : null}
           </Card>
 
           <Card
@@ -369,7 +345,7 @@ const ImportTab: React.FC = () => {
             }
           >
             {scan.playlists.length === 0 ? (
-              <NoteRow>No playlists in this workspace.</NoteRow>
+              <NoteRow>No playlists</NoteRow>
             ) : (
               scan.playlists.map((playlist) => (
                 <div key={playlist.name} className={c.listRow}>
@@ -409,7 +385,7 @@ const ImportTab: React.FC = () => {
                 <span className={c.meter} aria-hidden>
                   <span className={c.meterFill} style={{ width: `${progress ? progressPercent(progress) : 0}%` }} />
                 </span>
-                <Button variant="danger" onClick={() => void cancelSync()} title="Stop the import">
+                <Button variant="danger" onClick={() => void cancelSync()}>
                   Stop
                 </Button>
               </span>
@@ -422,17 +398,13 @@ const ImportTab: React.FC = () => {
                 onClick={() => {
                   if (scan) void runSync(scan.path, selection)
                 }}
-                title="Bring the ticked libraries, media and playlists into the library"
               >
                 Import
               </Button>
             </Row>
           )}
           {playlists && libraries.length === 0 && (scan?.playlists.length ?? 0) > 0 ? (
-            <NoteRow tone="warn">
-              Playlists point at presentations. With no library chosen there is nothing for them to point at, so they
-              are left alone.
-            </NoteRow>
+            <NoteRow tone="warn">Playlists are skipped without a library</NoteRow>
           ) : null}
           {result ? (
             <>

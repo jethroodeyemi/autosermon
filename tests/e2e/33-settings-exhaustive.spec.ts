@@ -39,6 +39,7 @@ import { basename, join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type { ServerStatus } from '../../src/shared/ipc'
 import type { RecorderStatus, Settings } from '../../src/shared/types'
+import { CLOUD_LIVE } from '../../src/shared/cloud'
 
 let h: Harness
 let scratch: string
@@ -123,11 +124,12 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
-    values: ['autosermon', 'deepgram', 'openai', 'groq', 'assemblyai']
+    values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
-  { path: ['ai', 'defaultProvider'], values: ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+  // '' is "no provider chosen". Cloud is not a value while it is not live.
+  { path: ['ai', 'defaultProvider'], values: ['', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
   { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
 ]
@@ -443,15 +445,15 @@ test.describe('ai: assistant switch', () => {
       {},
       '33-assistant-off'
     )
-    expect(off.text).toMatch(/switched off/i)
+    expect(off.text).toMatch(/turned off/i)
     // The refusal has to be actionable, not a dead end.
     expect(off.actions.some((a) => a.name === 'navigate' && a.args.screen === 'settings')).toBe(true)
 
     await patch({ ai: { assistantEnabled: true } })
     const on = await invoke<{ text: string }>(h.page, 'ai:assistant', 'What is on the screen?', {}, '33-assistant-on')
     // No provider key is configured here, so the call will not succeed — but
-    // it must fail for a provider reason, never with the switched-off refusal.
-    expect(on.text).not.toMatch(/switched off/i)
+    // it must fail for a provider reason, never with the turned-off refusal.
+    expect(on.text).not.toMatch(/turned off/i)
   })
 })
 
@@ -675,12 +677,12 @@ test.describe('recorder: naming', () => {
     return basename(status.audio.file ?? '')
   }
 
-  test('the naming pattern and the session-name switch decide the filename', async () => {
+  test('the one naming choice decides the filename', async () => {
     // A transcript session has to exist for its name to be usable; its default
     // title is "Service <date> <time>", which the recorder slugifies.
     await invoke(h.page, 'transcribe:newSession')
 
-    await patch({ recorder: { naming: 'session-timestamp', includeSessionName: true } })
+    await patch({ recorder: { naming: 'session-timestamp' } })
     const withSession = await recordOnce()
     expect(withSession, `session naming produced "${withSession}"`).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
     expect(withSession).toMatch(/\.webm$/)
@@ -691,13 +693,11 @@ test.describe('recorder: naming', () => {
       /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/
     )
 
-    // The third combination is the one an operator hits by accident: the
-    // pattern still says session + timestamp, but the switch under it is off.
-    await patch({ recorder: { naming: 'session-timestamp', includeSessionName: false } })
-    const suppressed = await recordOnce()
-    expect(suppressed, `include-session-name=false produced "${suppressed}"`).not.toMatch(/^Service-/)
-
-    await patch({ recorder: { naming: 'session-timestamp', includeSessionName: true } })
+    // The "Include session name" switch that duplicated Timestamp only is
+    // gone: it is not a setting any more, and sending it changes nothing.
+    const after = await patch({ recorder: { naming: 'session-timestamp', includeSessionName: false } })
+    expect(after.recorder.naming).toBe('session-timestamp')
+    expect(await recordOnce()).toMatch(/^Service-\d{4}-\d{2}-\d{2}/)
   })
 })
 

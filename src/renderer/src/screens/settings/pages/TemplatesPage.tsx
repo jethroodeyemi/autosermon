@@ -28,7 +28,8 @@ export const blankTemplate = (over: Partial<TextTemplate> = {}): TextTemplate =>
     javascript: '// return an array of slide strings\nexport default (text) => text.split(/\\n\\s*\\n/)',
     aiPrompt:
       'Split the text into presentation slides.\n- Use “highlights” for dates, times, place names, proper nouns, scripture references, and numbers — each phrase must appear exactly as in that slide’s body text.\n- Slide count is driven by length: long sources yield more slides; never merge unrelated paragraphs into one slide.',
-    aiProvider: 'cloud',
+    // Follows the operator's default provider rather than pinning one.
+    aiProvider: '',
     aiModel: '',
     layouts: [1, 2],
     scripture: { autoLoad: false, translation: 'KJV', verseNumbers: 'superscript' },
@@ -112,36 +113,32 @@ export const TemplatesPage: React.FC = () => {
         id="templates"
         actions={
           <>
-            <Button onClick={() => void exportIds(templates.map((t) => t.id))} title="Export all templates">
+            <Button onClick={() => void exportIds(templates.map((t) => t.id))}>
               Export all
             </Button>
             <Button
               variant={checked.length ? 'default' : 'subtle'}
               disabled={checked.length === 0}
               onClick={() => void exportIds(checked)}
-              title="Export checked templates"
             >
               Export selected
             </Button>
-            <Button onClick={() => void importTemplates()} disabled={busy} title="Import templates">
+            <Button onClick={() => void importTemplates()} disabled={busy}>
               {busy ? <Spinner /> : null}
               Import
             </Button>
-            <Button variant="primary" onClick={() => void create()} title="Create a new template">
+            <Button variant="primary" onClick={() => void create()}>
               + Add template
             </Button>
           </>
         }
       />
       <Stack>
-        <Card
-          title="Templates"
-          desc="A template decides how pasted or imported text becomes slides."
-        >
+        <Card title="Templates">
           {templates.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No templates yet. Add one to control how pasted sermon notes are split into slides.
+                No templates yet
                 <Button variant="primary" size="sm" onClick={() => void create()}>
                   + Add template
                 </Button>
@@ -169,7 +166,7 @@ export const TemplatesPage: React.FC = () => {
                 </span>
                 <span className={c.tplName}>{t.name}</span>
                 <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t.processing}</span>
-                <Button size="sm" variant="subtle" onClick={() => setEditingId(t.id)} title="Edit template">
+                <Button size="sm" variant="subtle" onClick={() => setEditingId(t.id)}>
                   Edit
                 </Button>
                 <Button
@@ -193,7 +190,7 @@ export const TemplatesPage: React.FC = () => {
         title="Delete template"
         danger
         confirmLabel="Delete"
-        message={`“${deleting?.name ?? ''}” will be removed. Slides already created with it are not affected.`}
+        message={`“${deleting?.name ?? ''}” will be deleted.`}
         onConfirm={() => {
           if (deleting) {
             void deleteTemplate(deleting.id)

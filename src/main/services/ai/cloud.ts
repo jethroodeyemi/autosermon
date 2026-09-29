@@ -1,12 +1,14 @@
 /**
  * AutoSermon Cloud — the hosted tier.
  *
- * The service is not live yet, so an unconfigured install must fail honestly
- * rather than pretend: no models, and a completion error that tells the
- * operator exactly what to do. Once a key exists the endpoint speaks the
- * OpenAI dialect at https://api.autosermon.app/v1/chat.
+ * The service is not live (see `CLOUD_LIVE`), so this provider has no models
+ * and every completion fails with a sentence that tells the operator to
+ * choose another provider. Nothing selects it by default: the settings
+ * sanitizer moves a saved choice of Cloud to "no provider". Once it is live
+ * the endpoint speaks the OpenAI dialect at https://api.autosermon.app/v1/chat.
  */
 import type { AiCompletionResponse, AiModelInfo } from '@shared/types'
+import { CLOUD_LIVE } from '@shared/cloud'
 import { openaiComplete, openaiListModels, type OpenAiCompatible } from './openai'
 import {
   AiError,
@@ -31,9 +33,8 @@ export const cloudProvider: Provider = {
   name: 'AutoSermon Cloud',
 
   listModels: async (key, baseUrl): Promise<AiModelInfo[]> => {
-    // No key means no account: an empty list is the truthful answer, and the
-    // Settings panel renders its "Unable to load / Retry" state from it.
-    if (!key) return []
+    // No service, or no account: an empty list is the truthful answer.
+    if (!CLOUD_LIVE || !key) return []
     const models = await openaiListModels(options(key, baseUrl))
     return models.length
       ? models
@@ -41,7 +42,7 @@ export const cloudProvider: Provider = {
   },
 
   complete: async (req, key, baseUrl, signal): Promise<AiCompletionResponse> => {
-    if (!key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
+    if (!CLOUD_LIVE || !key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
     return openaiComplete(options(key, baseUrl), req, signal)
   }
 }

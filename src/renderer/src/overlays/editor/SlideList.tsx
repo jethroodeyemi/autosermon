@@ -72,11 +72,7 @@ export const SlideList: React.FC<SlideListProps> = ({
             type="button"
             className={s.miniBtn}
             disabled={themeMode || slides.length === 0 || exporting}
-            title={
-              themeMode
-                ? 'Themes have no slides to export'
-                : 'Export slide images (PNG) — unsaved edits are saved first'
-            }
+            title="Export slide images (PNG)"
             aria-label="Export slide images"
             onClick={onExport}
           >
@@ -86,7 +82,7 @@ export const SlideList: React.FC<SlideListProps> = ({
             type="button"
             className={s.miniBtn}
             disabled={themeMode}
-            title={themeMode ? 'A theme has a single design slide' : 'Add slide'}
+            title="Add slide"
             aria-label="Add slide"
             onClick={onAdd}
             style={{ fontSize: 14 }}
@@ -100,8 +96,8 @@ export const SlideList: React.FC<SlideListProps> = ({
         {slides.length === 0 ? (
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'center' }}>
-              <span>No slides in this item.</span>
-              <button type="button" className={s.textBtn} onClick={onAdd} title="Add the first slide">
+              <span>No slides</span>
+              <button type="button" className={s.textBtn} onClick={onAdd}>
                 Add slide
               </button>
             </div>
@@ -116,7 +112,7 @@ export const SlideList: React.FC<SlideListProps> = ({
                 drag === i && s.dragging,
                 over?.i === i && (over.after ? s.dropAfter : s.dropBefore)
               )}
-              title={`${labelFor(slide, i)} · right-click for options · drag to reorder`}
+              title={labelFor(slide, i)}
               onClick={() => onSelect(i)}
               onContextMenu={(e) => onContextMenu(i, e)}
               draggable={!themeMode}

@@ -55,14 +55,12 @@ export const LayerList: React.FC<LayerListProps> = ({
     <div className={s.layersWrap}>
       <div className={s.sectionHead}>
         <span className={s.secLabel}>Layers ({layers.length})</span>
-        <span style={{ fontSize: 10, color: 'var(--fg-ghost)' }} title="The bottom row is the back of the slide">
-          back → front
-        </span>
+        <span style={{ fontSize: 10, color: 'var(--fg-ghost)' }}>back → front</span>
       </div>
       <div className={s.layersScroll} onDragOver={(e) => e.preventDefault()} onDrop={drop}>
         {layers.length === 0 ? (
           <p className={s.note} style={{ padding: '4px 4px 0' }}>
-            No layers on this slide. Use the toolbar above to add a text box, timer, shape or HTML layer.
+            No layers
           </p>
         ) : (
           layers.map((l, i) => (
@@ -110,7 +108,7 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={s.layerMain}
-                title={`${l.name} · right-click for options · drag to reorder`}
+                title={l.name}
                 onClick={(e) => onSelect(l.id, e.shiftKey)}
               >
                 <span className={s.layerGlyph}>{LAYER_GLYPH[l.kind]}</span>

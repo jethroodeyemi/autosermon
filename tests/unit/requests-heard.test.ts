@@ -303,3 +303,64 @@ describe('the switches', () => {
     expect(heard('media please take it down', on)?.intent.do).toBe('take-down')
   })
 })
+
+describe('a version asked for by name alone', () => {
+  const amp = [
+    { id: 'KJV', name: 'King James Version' },
+    { id: 'AMP', name: 'Amplified Bible' }
+  ]
+
+  /*
+   * "In the Amplified" is the example Settings gives for the Translations
+   * switch, and it was never heard: with no "can you" in front of it, rule G
+   * found no ask and stopped. A sentence that is only a version is the ask.
+   */
+  it('changes the version on "In the Amplified", said on its own', () => {
+    for (const said of ['In the Amplified.', 'In the Amplified, please.', 'Now in the Amplified Bible.']) {
+      const reading = heard(said, { live: psalm24(), liveIsOurs: true, installed: amp })
+      expect(reading?.intent.do, said).toBe('translation')
+      if (reading?.intent.do === 'translation') expect(reading.intent.id, said).toBe('AMP')
+    }
+  })
+
+  it('says so when the version asked for is not installed', () => {
+    const reading = heard('In the Amplified.', { live: psalm24(), liveIsOurs: true })
+    expect(reading?.intent.do).toBe('notice')
+    expect(reading?.intent.do === 'notice' && reading.intent.why).toBe('AMP is not installed')
+  })
+
+  /*
+   * The whole of a version's name is not how anybody says it. The freshness
+   * check used the full name, so "the New King James" never counted as said,
+   * and the longest name wins so it is not read as the King James.
+   */
+  it('hears a version by the words that named it, and the longest name wins', () => {
+    const reading = heard('Media, switch to the New King James.', {
+      live: psalm24(),
+      liveIsOurs: true,
+      installed: [
+        { id: 'KJV', name: 'King James Version' },
+        { id: 'NKJV', name: 'New King James Version' }
+      ]
+    })
+    expect(reading?.intent.do).toBe('translation')
+    if (reading?.intent.do === 'translation') expect(reading.intent.id).toBe('NKJV')
+  })
+})
+
+describe('a song asked of the band', () => {
+  it('names the song, not the sentence it was asked in', () => {
+    const reading = heard('Can the choir please give us Way Maker.')
+    expect(reading?.intent.do).toBe('song')
+    expect(reading?.intent.do === 'song' && reading.intent.title).toBe('way maker')
+  })
+
+  it('hears "can the band play" as well as the desk words', () => {
+    const reading = heard('Could the band play Great Are You Lord for us please.')
+    expect(reading?.intent.do === 'song' && reading.intent.title).toBe('great are you lord')
+  })
+
+  it('offers nothing when no song was named', () => {
+    expect(heard('Choir, can you please give us a song.')).toBeNull()
+  })
+})

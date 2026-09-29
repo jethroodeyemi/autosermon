@@ -17,6 +17,7 @@ import { provenBackend } from './gpu'
 import {
   NVIDIA_DEFAULT,
   NVIDIA_MODELS,
+  componentDir as nvidiaComponentDir,
   engineInstalled as nvidiaEngineInstalled,
   fitsNvidia,
   installNvidiaModel,
@@ -25,6 +26,7 @@ import {
   modelInstalled as nvidiaInstalled
 } from './nvidia/install'
 import { log } from '../../log'
+import { CLOUD_LIVE } from '../../../shared/cloud'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -39,6 +41,9 @@ import type { TranscriptionMode, TranscriptionState } from '../../../shared/type
 /* ------------------------------------------------------------------ audio */
 
 export const TARGET_RATE = 16_000
+
+/** Whisper and the OpenAI-shaped APIs take ISO 639-1 codes, so a regional choice such as "en-GB" is cut to "en". */
+export const baseLanguage = (code: string | undefined): string => (code?.trim().split('-')[0] || 'en').toLowerCase()
 
 /** Root-mean-square of a signed-16 PCM buffer, scaled to a 0..1 meter value. */
 export const pcm16Rms = (pcm: Buffer): number => {
@@ -166,15 +171,13 @@ export const isRepetitionLoop = (text: string): boolean => {
 
 /* ---------------------------------------------------------------- secrets */
 
-export type SecretProvider = 'deepgram' | 'assemblyai' | 'openai' | 'groq' | 'cloud' | 'gemini'
+export type SecretProvider = 'openai' | 'groq' | 'cloud' | 'gemini'
 
 interface SecretsLike {
   get?: (provider: string) => string | null | undefined | Promise<string | null | undefined>
 }
 
 const ENV_KEYS: Record<SecretProvider, string> = {
-  deepgram: 'DEEPGRAM_API_KEY',
-  assemblyai: 'ASSEMBLYAI_API_KEY',
   openai: 'OPENAI_API_KEY',
   groq: 'GROQ_API_KEY',
   cloud: 'AUTOSERMON_API_KEY',
@@ -296,6 +299,8 @@ export interface TranscriptionDriver {
   readonly mode: TranscriptionMode
   /** True when the renderer should stream audio to this driver. */
   readonly wantsAudio: boolean
+  /** The local model this driver has loaded, so Settings cannot delete it from under it. */
+  readonly modelId?: string
   start: () => Promise<void>
   stop: () => Promise<void>
   /** 16 kHz mono signed-16 PCM. `final` flushes any pending buffer. */
@@ -420,7 +425,7 @@ abstract class SocketDriver implements TranscriptionDriver {
       if (!this.running) return
       if (!this.warnedDropped) {
         this.warnedDropped = true
-        this.host.ctx.toast('warn', 'Transcription connection dropped — reconnecting.')
+        this.host.ctx.toast('warn', 'Transcription connection dropped. Reconnecting…')
       }
       this.scheduleRetry()
     })
@@ -473,140 +478,12 @@ abstract class SocketDriver implements TranscriptionDriver {
   }
 }
 
-/* -------------------------------------------------------- deepgram driver */
-
-class DeepgramDriver extends SocketDriver {
-  readonly mode: TranscriptionMode = 'cloud'
-  private keepAlive: NodeJS.Timeout | null = null
-
-  constructor(
-    host: DriverHost,
-    private readonly key: string
-  ) {
-    super(host)
-  }
-
-  protected async open(): Promise<WebSocket> {
-    const s = this.host.ctx.settings().transcription
-    const params = new URLSearchParams({
-      model: 'nova-2',
-      punctuate: s.punctuation ? 'true' : 'false',
-      smart_format: s.punctuation ? 'true' : 'false',
-      interim_results: 'true',
-      encoding: 'linear16',
-      sample_rate: String(TARGET_RATE),
-      channels: '1',
-      endpointing: '400',
-      language: s.language || 'en'
-    })
-    return new WebSocket(`wss://api.deepgram.com/v1/listen?${params.toString()}`, {
-      headers: { Authorization: `Token ${this.key}` }
-    })
-  }
-
-  protected onOpen(): void {
-    if (this.keepAlive) clearInterval(this.keepAlive)
-    this.keepAlive = setInterval(() => this.send(JSON.stringify({ type: 'KeepAlive' })), 8000)
-  }
-
-  protected onMessage(data: RawData): void {
-    const msg = parseJson(asText(data))
-    if (!msg) return
-    if (readString(msg, 'type') === 'Error' || typeof msg.error === 'string') {
-      const detail = readString(msg, 'description') || readString(msg, 'error') || 'Deepgram error'
-      this.host.setState('listening', detail)
-      return
-    }
-    const channel = msg.channel
-    if (!channel || typeof channel !== 'object') return
-    const alts = (channel as Record<string, unknown>).alternatives
-    if (!Array.isArray(alts) || alts.length === 0) return
-    const first: unknown = alts[0]
-    if (!first || typeof first !== 'object') return
-    const transcript = readString(first as Record<string, unknown>, 'transcript').trim()
-    if (!transcript) return
-    this.host.emitLine(transcript, msg.is_final === true)
-  }
-
-  protected closeFrame(ws: WebSocket): void {
-    ws.send(JSON.stringify({ type: 'CloseStream' }))
-  }
-
-  pushAudio(pcm: Buffer): void {
-    if (pcm.length) this.send(pcm)
-  }
-
-  async stop(): Promise<void> {
-    if (this.keepAlive) {
-      clearInterval(this.keepAlive)
-      this.keepAlive = null
-    }
-    await super.stop()
-  }
-}
-
-/* ------------------------------------------------------ assemblyai driver */
-
-class AssemblyAiDriver extends SocketDriver {
-  readonly mode: TranscriptionMode = 'cloud'
-  private pending: Buffer[] = []
-  private pendingBytes = 0
-  /** AssemblyAI accepts 100–2000 ms per frame; 250 ms keeps latency low. */
-  private readonly frameBytes = TARGET_RATE * 2 * 0.25
-
-  constructor(
-    host: DriverHost,
-    private readonly key: string
-  ) {
-    super(host)
-  }
-
-  protected async open(): Promise<WebSocket> {
-    const params = new URLSearchParams({ sample_rate: String(TARGET_RATE) })
-    /*
-     * Settings says "ask the provider for punctuation where it supports it".
-     * AssemblyAI does, and this was the one provider that supported it and
-     * was never asked — so the switch did nothing for a church using it.
-     */
-    if (!this.host.ctx.settings().transcription.punctuation) {
-      params.set('punctuate', 'false')
-      params.set('format_text', 'false')
-    }
-    return new WebSocket(`wss://api.assemblyai.com/v2/realtime/ws?${params.toString()}`, {
-      headers: { Authorization: this.key }
-    })
-  }
-
-  protected onMessage(data: RawData): void {
-    const msg = parseJson(asText(data))
-    if (!msg) return
-    if (typeof msg.error === 'string') {
-      this.host.setState('listening', msg.error)
-      return
-    }
-    const kind = readString(msg, 'message_type')
-    if (kind !== 'PartialTranscript' && kind !== 'FinalTranscript') return
-    const text = readString(msg, 'text').trim()
-    if (!text) return
-    this.host.emitLine(text, kind === 'FinalTranscript')
-  }
-
-  protected closeFrame(ws: WebSocket): void {
-    ws.send(JSON.stringify({ terminate_session: true }))
-  }
-
-  pushAudio(pcm: Buffer, final: boolean): void {
-    if (pcm.length) {
-      this.pending.push(pcm)
-      this.pendingBytes += pcm.length
-    }
-    if (this.pendingBytes < this.frameBytes && !final) return
-    const frame = Buffer.concat(this.pending, this.pendingBytes)
-    this.pending = []
-    this.pendingBytes = 0
-    if (frame.length) this.send(JSON.stringify({ audio_data: frame.toString('base64') }))
-  }
-}
+/*
+ * Deepgram and AssemblyAI drivers used to sit here. Neither could be used: the
+ * key store has no slot for them, so no key could be entered, and AssemblyAI's
+ * endpoint was its retired v2 realtime API. They were listed as "not supported
+ * yet" and are gone rather than kept as code nothing can reach.
+ */
 
 /* ------------------------------------------- whisper over HTTP (openai/groq) */
 
@@ -761,7 +638,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
        */
       if (!this.warnedBacklog) {
         this.warnedBacklog = true
-        this.host.ctx.toast('warn', 'Transcription is falling behind — dropping audio to catch up.')
+        this.host.ctx.toast('warn', 'Transcription is falling behind. Skipping audio to catch up.')
       }
       log.warn(`transcription: dropped a window at ${at.toFixed(1)}s (${this.dropped} so far)`)
       return
@@ -804,7 +681,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
         this.send(wavFromPcm16(pcm), guard.signal),
         new Promise<never>((_, reject) => {
           guard.signal.addEventListener('abort', () =>
-            reject(new Error(`no answer in ${Math.round(this.deadlineMs / 1000)}s`))
+            reject(new Error('The transcription service did not respond in time.'))
           )
         })
       ]).finally(() => clearTimeout(timer))
@@ -837,7 +714,7 @@ class WhisperHttpDriver extends BatchHttpDriver {
     form.append('response_format', 'json')
     form.append('temperature', '0')
     const lang = this.host.ctx.settings().transcription.language
-    if (lang) form.append('language', lang)
+    if (lang) form.append('language', baseLanguage(lang))
     const res = await fetch(this.endpoint.url, {
       method: 'POST',
       headers: { Authorization: this.endpoint.auth },
@@ -1001,10 +878,31 @@ export const geminiTranscript = (raw: string): string => {
 
 /* ---------------------------------------------------------- remote driver */
 
-/** Consumes another AutoSermon instance's transcript stream. */
+const record = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
+
+/**
+ * Consumes another AutoSermon's transcript.
+ *
+ * That computer serves it on its /ws hub (server/sockets.ts) whenever its
+ * server is on, and publishes every recogniser result on the `transcript`
+ * channel as it is heard (index.ts). This used to connect to /transcribe,
+ * which nothing AutoSermon runs has ever served, so Remote mode could not
+ * reach another AutoSermon at all.
+ *
+ * The frames are the recogniser's own results, not the other machine's
+ * paragraphs, so this side keeps its own paragraphs, detector and history
+ * exactly as it would for any streaming recogniser.
+ */
 class RemoteDriver extends SocketDriver {
   readonly mode: TranscriptionMode = 'remote'
   readonly wantsAudio = false
+  /**
+   * The hub answers a subscription with the latest frame it holds before
+   * anything live. That frame was said before this connection — on a
+   * reconnect it is the last final already written — so it is skipped.
+   */
+  private replayPending = false
 
   constructor(
     host: DriverHost,
@@ -1013,8 +911,21 @@ class RemoteDriver extends SocketDriver {
     super(host)
   }
 
+  async start(): Promise<void> {
+    try {
+      await super.start()
+    } catch {
+      throw new DriverStartError(unreachable(this.url))
+    }
+  }
+
   protected async open(): Promise<WebSocket> {
     return new WebSocket(this.url)
+  }
+
+  protected onOpen(): void {
+    this.replayPending = true
+    this.send(JSON.stringify({ sub: ['transcript'] }))
   }
 
   protected onMessage(data: RawData): void {
@@ -1025,7 +936,22 @@ class RemoteDriver extends SocketDriver {
       if (plain) this.host.emitLine(plain, true)
       return
     }
-    // Accept both the MainEvent envelope and a bare {text, final} frame.
+    // A hub frame: { ch, at, origin, data }.
+    if (typeof msg.ch === 'string') {
+      if (msg.ch !== 'transcript') return
+      if (this.replayPending) {
+        this.replayPending = false
+        return
+      }
+      const payload = record(msg.data)
+      const result = record(payload?.state) ?? payload
+      const value = result ? readString(result, 'text').trim() : ''
+      if (!result || !value) return
+      // `ahead` too: the other machine's provisional text may run ahead of its finals (DriverHost).
+      this.host.emitLine(value, result.final === true, undefined, undefined, result.ahead === true)
+      return
+    }
+    // A server that is not AutoSermon: a {line} envelope or a bare {text, final} frame.
     const line = msg.line
     if (line && typeof line === 'object') {
       const bag = line as Record<string, unknown>
@@ -1040,8 +966,9 @@ class RemoteDriver extends SocketDriver {
     this.host.emitLine(value, stated || unstated)
   }
 
-  protected closeFrame(): void {
-    /* nothing to negotiate — the remote just streams */
+  protected closeFrame(ws: WebSocket): void {
+    // Nothing to flush from a remote; closing at once spares stop() its wait for a tail.
+    ws.close()
   }
 
   pushAudio(): void {
@@ -1049,15 +976,84 @@ class RemoteDriver extends SocketDriver {
   }
 }
 
-/** http(s):// and bare hosts are accepted; everything lands on /transcribe. */
+/** The port an AutoSermon serves on unless Settings → Network says otherwise. */
+const AUTOSERMON_PORT = 9876
+
+/**
+ * Where another AutoSermon serves its transcript: the /ws hub on its port.
+ *
+ * The operator types what Settings → Network shows on that computer,
+ * "192.168.1.20:9876", or only the address, and gets its hub. http(s):// and
+ * ws(s):// are accepted. A URL naming some other path is used as typed, so a
+ * server that is not AutoSermon still works where it streams text.
+ */
 export const remoteWsUrl = (raw: string): string => {
-  const trimmed = raw.trim().replace(/\/+$/, '')
-  if (!trimmed) return ''
-  let base = trimmed
-  if (/^https:\/\//i.test(base)) base = `wss://${base.slice(8)}`
-  else if (/^http:\/\//i.test(base)) base = `ws://${base.slice(7)}`
-  else if (!/^wss?:\/\//i.test(base)) base = `ws://${base}`
-  return /\/transcribe$/i.test(base) ? base : `${base}/transcribe`
+  const typed = raw.trim()
+  if (!typed) return ''
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `ws://${typed}`
+  let url: URL
+  try {
+    url = new URL(withScheme.replace(/^http(s?):/i, 'ws$1:'))
+  } catch {
+    return ''
+  }
+  if (url.protocol !== 'ws:' && url.protocol !== 'wss:') return ''
+  if (url.pathname === '/' || url.pathname === '') {
+    url.pathname = '/ws'
+    // URL forgets a port that is the scheme's default, so ask what was typed.
+    const authority = withScheme.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').split(/[/?#]/)[0]
+    if (!/:\d+$/.test(authority)) url.port = String(AUTOSERMON_PORT)
+  }
+  url.hash = ''
+  return url.toString()
+}
+
+/** The one thing to say when the other computer does not answer. */
+const unreachable = (url: string): string => {
+  let where = url
+  try {
+    where = new URL(url).host
+  } catch {
+    /* say the URL as it is */
+  }
+  return `No AutoSermon answered at ${where}; turn on its server in Settings → Network.`
+}
+
+/**
+ * Settings' Test button: connects exactly as Remote mode will.
+ *
+ * The page used to fetch the typed address from the renderer, which the other
+ * computer refuses (its pages send no CORS headers) and which never touched
+ * the socket Remote mode actually uses.
+ */
+export const testRemote = async (raw: string): Promise<{ ok: boolean; ms?: number; error?: string }> => {
+  const url = remoteWsUrl(raw)
+  if (!url) return { ok: false, error: 'Enter the other computer’s address, for example 192.168.1.20:9876.' }
+  const started = Date.now()
+  return new Promise((resolve) => {
+    let ws: WebSocket
+    try {
+      ws = new WebSocket(url)
+    } catch {
+      resolve({ ok: false, error: unreachable(url) })
+      return
+    }
+    const done = (result: { ok: boolean; ms?: number; error?: string }): void => {
+      clearTimeout(timer)
+      ws.removeAllListeners()
+      // Swallow whatever a socket being torn down mid-handshake still emits.
+      ws.on('error', () => undefined)
+      try {
+        ws.terminate()
+      } catch {
+        /* already gone */
+      }
+      resolve(result)
+    }
+    const timer = setTimeout(() => done({ ok: false, error: unreachable(url) }), 5000)
+    ws.once('open', () => done({ ok: true, ms: Date.now() - started }))
+    ws.once('error', () => done({ ok: false, error: unreachable(url) }))
+  })
 }
 
 /* ----------------------------------------------------------- local models */
@@ -1173,17 +1169,21 @@ export const recommendedLocalModel = (
    * graphics chip the engine can use. So an accelerated engine gets the most
    * accurate whisper model straight away, before anything is timed.
    */
-  accelerated = false
+  accelerated = false,
+  /** The recognition language; NVIDIA's pair hears English only. */
+  language = 'en'
 ): string => {
   /*
-   * NVIDIA's pair wherever it fits (see nvidia/driver.ts).
+   * NVIDIA's pair wherever it fits (see nvidia/driver.ts), for English.
    *
    * Live on the church's own recordings it found every reference whisper Small
    * found and one more, put verses up in a third of the time, settled text
    * seven times sooner, and needs no graphics chip. Whisper is recommended
-   * only where the pair will not fit, because whisper's models scale down.
+   * only where the pair will not fit, because whisper's models scale down —
+   * and for any other language, because the pair was trained on English and
+   * writes English words for Spanish speech.
    */
-  if (fitsNvidia()) return NVIDIA_DEFAULT
+  if (isEnglish(language) && fitsNvidia()) return NVIDIA_DEFAULT
   /*
    * A measurement beats a guess.
    *
@@ -1219,41 +1219,159 @@ const fileSize = async (file: string): Promise<number> => {
 const sizeLooksComplete = (actual: number, expected: number): boolean =>
   actual > 0 && actual >= expected * 0.85
 
+/** Whether a language is English, the only one NVIDIA's pair hears. */
+export const isEnglish = (language: string | undefined): boolean => baseLanguage(language) === 'en'
+
+/**
+ * The Whisper model to run in place of one that cannot hear the language.
+ *
+ * The recommended one if it is installed; otherwise the most accurate
+ * installed one that has not measured too slow to keep up; otherwise the
+ * recommended one, which then fails to start with a message naming it. Pure,
+ * so it can be tested without half a gigabyte on disk.
+ */
+export const whisperStandIn = (
+  installed: string[],
+  measured: Record<string, ModelSpeed> | undefined,
+  recommended: string
+): string => {
+  const have = [...LOCAL_MODELS].reverse().map((m) => m.id).filter((id) => installed.includes(id))
+  if (have.includes(recommended)) return recommended
+  const keepsUp = have.find((id) => (measured?.[id]?.ratio ?? Infinity) >= 1)
+  return keepsUp ?? have[0] ?? recommended
+}
+
+const installedWhisper = async (ctx: ServiceContext): Promise<string[]> => {
+  const found = await Promise.all(
+    LOCAL_MODELS.map(async (def) => (sizeLooksComplete(await fileSize(modelPath(ctx, def)), def.size) ? def.id : null))
+  )
+  return found.filter((id): id is string => id !== null)
+}
+
+/**
+ * The model Local mode will actually run, which is not always the one chosen.
+ *
+ * NVIDIA's pair is the default and hears English only. A church that set
+ * another language, in setup or in Settings, kept the default and got English
+ * words for its Spanish sermon with nothing said. Now a Whisper model stands in
+ * for any language but English, and Settings says so beside the choice. The
+ * setting itself is left alone, so going back to English goes back to the pair.
+ */
+export const localModelToRun = async (ctx: ServiceContext, accelerated = false): Promise<string> => {
+  const t = ctx.settings().transcription
+  const chosen = resolveModelId(t.localModel)
+  if (!isNvidiaModel(chosen) || isEnglish(t.language)) return chosen
+  return whisperStandIn(
+    await installedWhisper(ctx),
+    t.modelSpeed,
+    recommendedLocalModel(t.modelSpeed, accelerated, t.language)
+  )
+}
+
+export interface LocalModelInfo {
+  id: string
+  name: string
+  tag: string
+  size: number
+  installed: boolean
+  recommended: boolean
+  /** The model Local mode runs, which a language can make differ from the one chosen. */
+  active: boolean
+  /** Installed, and neither chosen, run nor transcribing now, so it can be deleted. */
+  removable: boolean
+}
+
 export const listLocalModels = async (
-  ctx: ServiceContext
-): Promise<
-  Array<{ id: string; name: string; tag: string; size: number; installed: boolean; recommended: boolean }>
-> => {
+  ctx: ServiceContext,
+  /** The model a running driver has loaded, which must not be deleted from under it. */
+  busy: string | null = null
+): Promise<LocalModelInfo[]> => {
   // Whatever has been timed on this computer beats a guess from its
   // specification, and a graphics chip the engine can use beats both.
   const engine = await localEngine(ctx).catch(() => null)
-  const recommended = recommendedLocalModel(
-    ctx.settings().transcription.modelSpeed,
-    Boolean(engine?.path) && engine?.backend !== 'cpu'
-  )
+  const accelerated = Boolean(engine?.path) && engine?.backend !== 'cpu'
+  const t = ctx.settings().transcription
+  const recommended = recommendedLocalModel(t.modelSpeed, accelerated, t.language)
+  const running = await localModelToRun(ctx, accelerated)
+  const held = new Set([resolveModelId(t.localModel), running, busy ?? ''])
+  const describe = (
+    def: { id: string; name: string; tag: string },
+    size: number,
+    installed: boolean
+  ): LocalModelInfo => ({
+    id: def.id,
+    name: def.name,
+    tag: def.tag,
+    size,
+    installed,
+    recommended: def.id === recommended,
+    active: def.id === running,
+    removable: installed && !held.has(def.id) && installing !== def.id && installing !== def.name
+  })
   const whisper = await Promise.all(
-    LOCAL_MODELS.map(async (def) => ({
-      id: def.id,
-      name: def.name,
-      tag: def.tag,
-      size: def.size,
-      installed: sizeLooksComplete(await fileSize(modelPath(ctx, def)), def.size),
-      recommended: def.id === recommended
-    }))
+    LOCAL_MODELS.map(async (def) =>
+      describe(def, def.size, sizeLooksComplete(await fileSize(modelPath(ctx, def)), def.size))
+    )
   )
   /* And NVIDIA's pair: a different engine, on the processor, and the default. */
   const nvidia = await Promise.all(
-    NVIDIA_MODELS.map(async (def) => ({
-      id: def.id,
-      name: def.name,
-      tag: def.tag,
-      size: nvidiaBytes(def),
-      installed: await nvidiaInstalled(ctx, def),
-      recommended: def.id === recommended
-    }))
+    NVIDIA_MODELS.map(async (def) => describe(def, nvidiaBytes(def), await nvidiaInstalled(ctx, def)))
   )
   // The default first, then the whisper models for the computers it does not fit.
   return [...nvidia, ...whisper]
+}
+
+/**
+ * Deletes a downloaded model's files, to give the disk back.
+ *
+ * Refused for the model Local mode is set to or would run, and for one a
+ * running driver has loaded. NVIDIA's engine library stays: it is small, the
+ * process may still hold it loaded, and a half-deleted one would make the
+ * next install fail until a restart. Nothing AutoSermon ships is listed here
+ * (every model is downloaded into the models folder), so nothing bundled can
+ * be deleted this way.
+ */
+export const removeLocalModel = async (
+  ctx: ServiceContext,
+  id: string,
+  busy: string | null = null
+): Promise<{ ok: boolean; error?: string }> => {
+  const whisper = LOCAL_MODELS.find((m) => m.id === id)
+  const nvidia = NVIDIA_MODELS.find((m) => m.id === id)
+  const name = whisper?.name ?? nvidia?.name
+  if (!name) return { ok: false, error: `Unknown speech model "${id}".` }
+  if (installing === id || installing === name) {
+    return { ok: false, error: `${name} is downloading; wait for it to finish, then remove it.` }
+  }
+  const t = ctx.settings().transcription
+  if (id === resolveModelId(t.localModel) || id === (await localModelToRun(ctx)) || id === busy) {
+    return { ok: false, error: `${name} is in use; choose another model first.` }
+  }
+  try {
+    if (whisper) {
+      const file = modelPath(ctx, whisper)
+      await fs.rm(file, { force: true })
+      await fs.rm(`${file}.part`, { force: true })
+    } else if (nvidia) {
+      // A component another NVIDIA model shares, and that one still needs, is kept.
+      const others = NVIDIA_MODELS.filter((m) => m.id !== id)
+      const stillNeeded = new Set<string>()
+      for (const other of others) {
+        if (await nvidiaInstalled(ctx, other)) {
+          stillNeeded.add(other.stream.dir)
+          stillNeeded.add(other.settle.dir)
+        }
+      }
+      for (const component of [nvidia.stream, nvidia.settle]) {
+        if (stillNeeded.has(component.dir)) continue
+        await fs.rm(nvidiaComponentDir(ctx, component), { recursive: true, force: true })
+      }
+    }
+    return { ok: true }
+  } catch (err) {
+    log.warn(`transcription: could not remove ${id}`, err)
+    return { ok: false, error: `Could not remove ${name}; restart AutoSermon and try again.` }
+  }
 }
 
 /** How long one window of audio takes this model, on this computer. */
@@ -1326,18 +1444,18 @@ export const benchmarkLocalModel = async (
   if (nvidia) {
     // The picker offers it, so "not one AutoSermon offers" would be false.
     return (await nvidiaEngineInstalled(ctx)) && (await nvidiaInstalled(ctx, nvidia))
-      ? { ok: false, error: `The speed check times whisper.cpp; ${nvidia.name} runs in its own engine.` }
+      ? { ok: false, error: `The speed check is not available for ${nvidia.name}.` }
       : { ok: false, error: 'Install the model before checking its speed.' }
   }
   const def = LOCAL_MODELS.find((m) => m.id === id)
-  if (!def) return { ok: false, error: 'That model is not one AutoSermon offers.' }
+  if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
   const model = modelPath(ctx, def)
   if (!sizeLooksComplete(await fileSize(model), def.size)) {
     return { ok: false, error: 'Install the model before checking its speed.' }
   }
   const engine = await localEngine(ctx)
   if (!engine.path) {
-    return { ok: false, error: 'The speech engine is not installed yet.' }
+    return { ok: false, error: 'The speech engine is not installed.' }
   }
   const threads = engineThreads()
 
@@ -1354,7 +1472,7 @@ export const benchmarkLocalModel = async (
       binary: serverBinary,
       model,
       threads,
-      language: ctx.settings().transcription.language || 'en'
+      language: baseLanguage(ctx.settings().transcription.language)
     })
     try {
       if (await server.start()) {
@@ -1388,7 +1506,7 @@ export const benchmarkLocalModel = async (
       '-nt',
       '-np',
       '-l',
-      ctx.settings().transcription.language || 'en',
+      baseLanguage(ctx.settings().transcription.language),
       '-t',
       String(threads),
       '-bs',
@@ -1413,7 +1531,7 @@ export const benchmarkLocalModel = async (
       child.on('error', () => resolve(-1))
       child.on('exit', (value) => resolve(value ?? -1))
     }).finally(() => clearTimeout(watchdog))
-    if (code !== 0) return { ok: false, error: `The engine exited with code ${code}.` }
+    if (code !== 0) return { ok: false, error: 'The speed check failed.' }
 
     const ms = Math.max(1, Date.now() - started)
     return {
@@ -1448,7 +1566,7 @@ const downloadToFile = async (
     ctx.toast('info', `Downloading ${what.label}…`)
     const res = await fetch(what.url)
     if (!res.ok || !res.body) {
-      const error = `Download failed (${res.status} ${res.statusText}).`
+      const error = 'Download failed. Check the internet connection.'
       return { ok: false, error }
     }
     const total = Number(res.headers.get('content-length') ?? 0) || what.expectedBytes
@@ -1477,7 +1595,7 @@ const downloadToFile = async (
       await fs.rm(part, { force: true })
       return {
         ok: false,
-        error: `Download was incomplete (${Math.round(actual / MB)} MB of about ${Math.round(what.expectedBytes / MB)} MB). Check the connection and try again.`
+        error: 'The download was incomplete. Check the internet connection and try again.'
       }
     }
     await fs.rename(part, dest)
@@ -1493,7 +1611,7 @@ export const installLocalModel = async (
   id: string
 ): Promise<{ ok: boolean; error?: string }> => {
   if (isNvidiaModel(id)) {
-    if (installing) return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
+    if (installing) return { ok: false, error: `Already downloading ${installing}.` }
     installing = id
     try {
       // Its own installer: the engine off npm, the weights off Hugging Face.
@@ -1505,7 +1623,7 @@ export const installLocalModel = async (
   const def = LOCAL_MODELS.find((m) => m.id === id)
   if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
   if (installing) {
-    return { ok: false, error: `Already downloading ${installing}. Wait for it to finish.` }
+    return { ok: false, error: `Already downloading ${installing}.` }
   }
 
   const target = modelPath(ctx, def)
@@ -1708,10 +1826,16 @@ export const installLocalEngine = async (
    * default: the caller asks for it only after `detectGpu()` has said this
    * machine has an NVIDIA card and a driver new enough to load it.
    */
-  accelerated = false
+  accelerated = false,
+  /**
+   * Put a fresh build in place of the one AutoSermon installed before.
+   * Without it an engine already on disk ends the call, which left Update
+   * engine doing nothing for an engine too old to keep a model loaded.
+   */
+  replace = false
 ): Promise<{ ok: boolean; error?: string }> => {
   const existing = await findLocalBinary(ctx)
-  if (existing) return { ok: true }
+  if (existing && !replace) return { ok: true }
 
   const target = engineTarget(accelerated)
   if (!target) {
@@ -1719,18 +1843,18 @@ export const installLocalEngine = async (
       ok: false,
       error:
         process.platform === 'darwin'
-          ? 'whisper.cpp publishes no macOS program to download. Install one with “brew install whisper-cpp” — on Apple Silicon that build uses the graphics chip — and AutoSermon will find it without a file dialog.'
-          : 'There is no published speech engine for this platform. Build whisper.cpp and use “Locate engine” in Settings → Transcription.'
+          ? 'No speech engine is available to download for macOS. Install one with “brew install whisper-cpp”.'
+          : 'No speech engine is available to download for this platform. Use “Locate engine” in Settings → Transcription.'
     }
   }
 
   const dir = engineDir(ctx)
   const staging = `${dir}.part`
   try {
-    ctx.toast('info', 'Getting the speech engine…')
+    ctx.toast('info', 'Downloading the speech engine…')
     const listing = await fetch(ENGINE_RELEASE, { headers: { accept: 'application/vnd.github+json' } })
     if (!listing.ok) {
-      return { ok: false, error: `Could not reach the whisper.cpp releases (${listing.status}).` }
+      return { ok: false, error: 'Could not download the speech engine. Check the internet connection.' }
     }
     const release = (await listing.json()) as {
       assets?: Array<{ name?: string; browser_download_url?: string; size?: number }>
@@ -1739,7 +1863,7 @@ export const installLocalEngine = async (
     if (!asset?.browser_download_url) {
       return {
         ok: false,
-        error: `The whisper.cpp ${ENGINE_TAG} release has no build for this platform. Use “Locate engine” in Settings → Transcription.`
+        error: 'No speech engine is available to download for this platform. Use “Locate engine” in Settings → Transcription.'
       }
     }
 
@@ -1768,7 +1892,7 @@ export const installLocalEngine = async (
         kept += 1
       }
       if (kept === 0) {
-        return { ok: false, error: 'The downloaded engine archive did not contain a program to run.' }
+        return { ok: false, error: 'The downloaded speech engine is incomplete. Try again.' }
       }
     } else {
       /*
@@ -1800,14 +1924,14 @@ export const installLocalEngine = async (
      */
     const found = await liftBinary(staging)
     if (!found) {
-      return { ok: false, error: 'The downloaded engine archive did not contain a program to run.' }
+      return { ok: false, error: 'The downloaded speech engine is incomplete. Try again.' }
     }
     if (process.platform !== 'win32') await fs.chmod(found, 0o755).catch(() => undefined)
 
     if (!(await engineRuns(found))) {
       return {
         ok: false,
-        error: 'The speech engine downloaded but would not run on this computer. Use “Locate engine” to point at one that does.'
+        error: 'The downloaded speech engine does not run on this computer. Use “Locate engine” to choose another.'
       }
     }
 
@@ -2332,7 +2456,8 @@ class LocalDriver implements TranscriptionDriver {
   constructor(
     private readonly host: DriverHost,
     private readonly binary: string,
-    private readonly model: string
+    private readonly model: string,
+    readonly modelId: string
   ) {}
 
   private get beamSize(): number {
@@ -2373,7 +2498,7 @@ class LocalDriver implements TranscriptionDriver {
         binary: serverBinary,
         model: this.model,
         threads: this.threads,
-        language: this.host.ctx.settings().transcription.language || 'en'
+        language: baseLanguage(this.host.ctx.settings().transcription.language)
       })
       if (await server.start()) {
         this.server = server
@@ -2728,7 +2853,7 @@ class LocalDriver implements TranscriptionDriver {
       this.server = null
       void server.stop()
       log.warn(`the speech engine would not stay up; using the command line tool${why ? `: ${why}` : ''}`)
-      this.host.ctx.toast('warn', 'The speech engine keeps stopping. Transcribing the slower way.')
+      this.host.ctx.toast('warn', 'The speech engine keeps stopping. Transcription may be slower.')
       return null
     }
     log.warn(`restarting the speech engine (attempt ${this.restarts})${why ? `: ${why}` : ''}`)
@@ -2758,7 +2883,7 @@ class LocalDriver implements TranscriptionDriver {
         '-nt',
         '-np',
         '-l',
-        this.host.ctx.settings().transcription.language || 'en',
+        baseLanguage(this.host.ctx.settings().transcription.language),
         '-t',
         String(this.threads),
         '-bs',
@@ -2891,20 +3016,15 @@ const whisperEndpoint = (
 }
 
 const PROVIDER_SECRET: Record<string, SecretProvider> = {
-  autosermon: 'cloud',
-  deepgram: 'deepgram',
   openai: 'openai',
   groq: 'groq',
-  assemblyai: 'assemblyai',
   gemini: 'gemini'
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
   autosermon: 'AutoSermon Cloud',
-  deepgram: 'Deepgram',
   openai: 'OpenAI Whisper',
   groq: 'Groq Whisper',
-  assemblyai: 'AssemblyAI',
   gemini: 'Google Gemini'
 }
 
@@ -2915,12 +3035,18 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   // Our own hosted ASR is authorised by the subscription, not by a key the
   // operator pastes in. Everything else stays bring-your-own-key.
   if (provider === 'autosermon') {
+    if (!CLOUD_LIVE) {
+      throw new DriverStartError(
+        'AutoSermon Cloud is not available yet. Choose another provider in Settings → Transcription.',
+        true
+      )
+    }
     const verdict = ctx.services.account?.gate('cloudTranscription', 'minutes')
     if (verdict && !verdict.allowed) throw new DriverStartError(verdict.message, true)
     const token = await ctx.services.account?.token()
     if (!token) {
       throw new DriverStartError(
-        'Sign in to your AutoSermon account to use AutoSermon Cloud transcription.',
+        'Sign in to use AutoSermon Cloud transcription.',
         true
       )
     }
@@ -2931,12 +3057,10 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   const key = await resolveApiKey(ctx, PROVIDER_SECRET[provider] ?? 'cloud')
   if (!key) {
     throw new DriverStartError(
-      `No API key for ${PROVIDER_LABEL[provider] ?? provider}. Add one in Settings → Transcription, or switch to a Local model.`,
+      `No API key for ${PROVIDER_LABEL[provider] ?? provider}. Add one in Settings → Transcription, or switch to Local.`,
       true
     )
   }
-  if (provider === 'deepgram') return new DeepgramDriver(host, key)
-  if (provider === 'assemblyai') return new AssemblyAiDriver(host, key)
   if (provider === 'gemini') {
     const cfg = ctx.settings().ai.providers.gemini
     return new GeminiDriver(
@@ -2964,7 +3088,10 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    * Imported here rather than at the top of the file because it loads a
    * native addon, and a church running whisper should never pay for that.
    */
-  const wantedModel = resolveModelId(ctx.settings().transcription.localModel)
+  const chosenModel = resolveModelId(ctx.settings().transcription.localModel)
+  // A Whisper model in its place when the language is one it cannot hear.
+  const wantedModel = await localModelToRun(ctx)
+  const standIn = wantedModel !== chosenModel
   if (isNvidiaModel(wantedModel)) {
     /*
      * Refused here, not when it starts, exactly as whisper's engine and model
@@ -2977,7 +3104,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
     const def = NVIDIA_MODELS.find((m) => m.id === wantedModel)
     if (!def || !(await nvidiaEngineInstalled(ctx)) || !(await nvidiaInstalled(ctx, def))) {
       throw new DriverStartError(
-        `Local speech needs ${def?.name ?? wantedModel}, which is not installed yet. Install it in Settings → Transcription.`,
+        `${def?.name ?? wantedModel} is not installed. Install it in Settings → Transcription.`,
         true
       )
     }
@@ -2995,6 +3122,24 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    * 142MB, waited for it, pressed Start again, and only then found out there
    * was nothing to run it with.
    */
+  const def =
+    LOCAL_MODELS.find((m) => m.id === wantedModel) ??
+    LOCAL_MODELS.find((m) => m.id === 'whisper-small') ??
+    LOCAL_MODELS[0]
+  const file = modelPath(ctx, def)
+  const modelReady = sizeLooksComplete(await fileSize(file), def.size)
+  /*
+   * Said before anything about the engine when NVIDIA's pair was the choice:
+   * that operator never needed the Whisper engine and would not know why it is
+   * being asked for. Installing the model fetches the engine with it.
+   */
+  if (standIn && !modelReady) {
+    throw new DriverStartError(
+      `NVIDIA Nemotron + Parakeet hears English only; install ${def.name} in Settings → Transcription for this language.`,
+      true
+    )
+  }
+
   const binary = await findLocalBinary(ctx)
   if (!binary) {
     /*
@@ -3003,26 +3148,20 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
      * never installed an engine. It now names the control that does something.
      */
     throw new DriverStartError(
-      'Local mode needs a whisper.cpp program to run the model, and this installation has none. ' +
-        'Point AutoSermon at one with “Locate engine” in Settings → Transcription, or use Cloud.',
+      'The speech engine is not installed. ' +
+        'Use “Locate engine” in Settings → Transcription, or switch to Cloud.',
       true
     )
   }
 
-  const wanted = ctx.settings().transcription.localModel
-  const def =
-    LOCAL_MODELS.find((m) => m.id === resolveModelId(wanted)) ??
-    LOCAL_MODELS.find((m) => m.id === 'whisper-small') ??
-    LOCAL_MODELS[0]
-  const file = modelPath(ctx, def)
-  if (!sizeLooksComplete(await fileSize(file), def.size)) {
+  if (!modelReady) {
     throw new DriverStartError(
-      `The local speech model "${def.name}" is not installed. Open Settings → Transcription to install a model, or switch to Cloud.`,
+      `${def.name} is not installed. Install it in Settings → Transcription, or switch to Cloud.`,
       true
     )
   }
 
-  return new LocalDriver(host, binary, file)
+  return new LocalDriver(host, binary, file, def.id)
 }
 
 const createRemoteDriver = (host: DriverHost): TranscriptionDriver => {

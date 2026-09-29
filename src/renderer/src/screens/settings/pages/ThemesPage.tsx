@@ -66,7 +66,6 @@ export const ThemesPage: React.FC = () => {
   const [previewing, setPreviewing] = useState<Theme | null>(null)
   const [renaming, setRenaming] = useState<Theme | null>(null)
   const [deleting, setDeleting] = useState<Theme | null>(null)
-  const [networkOpen, setNetworkOpen] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const counts = {
@@ -147,14 +146,17 @@ export const ThemesPage: React.FC = () => {
         id="themes"
         actions={
           <>
-            <Button onClick={() => void importThemes()} disabled={busy} title="Import a theme file">
+            {/*
+              Themes move between computers as files: Export on one, Import on
+              the other. A "Network" button sat here, scanning for other
+              computers and telling the operator to open a library page that
+              no AutoSermon serves.
+            */}
+            <Button onClick={() => void importThemes()} disabled={busy} title="Import themes exported on another computer">
               {busy ? <Spinner /> : null}
               Import
             </Button>
-            <Button onClick={() => setNetworkOpen(true)} title="Get themes from another computer">
-              Network
-            </Button>
-            <Button variant="primary" onClick={() => void create()} title="Create a new theme">
+            <Button variant="primary" onClick={() => void create()}>
               + New theme
             </Button>
           </>
@@ -168,7 +170,6 @@ export const ThemesPage: React.FC = () => {
             type="button"
             className={cx(c.pill, filter === f && c.pillOn)}
             aria-pressed={filter === f}
-            title={`Show ${f.toLowerCase()}`}
             onClick={() => setFilter(f)}
           >
             {f}
@@ -182,9 +183,9 @@ export const ThemesPage: React.FC = () => {
           {themes.length === 0 ? (
             <div style={{ padding: '16px 20px' }}>
               <Empty dashed>
-                No themes yet. Themes hold a background and text style you can stamp onto any item.
+                No themes yet
                 <Button variant="primary" size="sm" onClick={() => void create()}>
-                  Create your first theme
+                  + New theme
                 </Button>
               </Empty>
             </div>
@@ -194,7 +195,7 @@ export const ThemesPage: React.FC = () => {
                 <div
                   key={t.id}
                   className={c.themeCard}
-                  title="Right-click for theme options"
+                  title="Right-click for options"
                   onContextMenu={(e) => openAt(e, themeMenu(t))}
                 >
                   <div
@@ -206,7 +207,7 @@ export const ThemesPage: React.FC = () => {
                       <button
                         type="button"
                         className={c.circleBtn}
-                        title="Preview this theme full size"
+                        title="Preview"
                         onClick={() => setPreviewing(t)}
                       >
                         ◉
@@ -214,7 +215,7 @@ export const ThemesPage: React.FC = () => {
                       <button
                         type="button"
                         className={cx(c.circleBtn, c.circleBtnPrimary)}
-                        title="Edit theme in slide editor"
+                        title="Edit"
                         onClick={() => openThemeEditor(t.id)}
                       >
                         ✎
@@ -222,7 +223,7 @@ export const ThemesPage: React.FC = () => {
                       <button
                         type="button"
                         className={c.circleBtn}
-                        title="Duplicate theme"
+                        title="Duplicate"
                         onClick={() => void duplicate(t)}
                       >
                         ⧉
@@ -231,14 +232,14 @@ export const ThemesPage: React.FC = () => {
                   </div>
                   <div className={c.themeMeta}>
                     <span className={c.themeName}>{t.name}</span>
-                    <span className={c.themeCount} title="Extra layers stamped onto every slide">
+                    <span className={c.themeCount} title="Layers added to every slide">
                       {t.layers.length} layer{t.layers.length === 1 ? '' : 's'}
                     </span>
                     <Badge>{t.system ? 'System' : 'Yours'}</Badge>
                   </div>
                   <div className={c.themeFoot}>
-                    Active in menus
-                    <label title="Show this theme in Theme menus" style={{ display: 'flex' }}>
+                    Show in menus
+                    <label style={{ display: 'flex' }}>
                       <input
                         type="checkbox"
                         checked={t.active}
@@ -249,10 +250,9 @@ export const ThemesPage: React.FC = () => {
                   </div>
                 </div>
               ))}
-              <button type="button" className={c.themeNew} onClick={() => void create()} title="Start from blank or duplicate">
+              <button type="button" className={c.themeNew} onClick={() => void create()}>
                 <span className={c.themeNewPlus}>+</span>
-                Create new theme
-                <span className={c.themeNewHint}>Start from blank or duplicate</span>
+                New theme
               </button>
             </div>
           )}
@@ -290,8 +290,6 @@ export const ThemesPage: React.FC = () => {
         {previewing && <SlideView slide={sampleSlide(previewing)} width={878} resolveAsset={resolveAsset} />}
       </Modal>
 
-      <NetworkThemesModal open={networkOpen} onClose={() => setNetworkOpen(false)} />
-
       <PromptDialog
         open={renaming !== null}
         title="Rename theme"
@@ -308,7 +306,7 @@ export const ThemesPage: React.FC = () => {
         title="Delete theme"
         danger
         confirmLabel="Delete"
-        message={`“${deleting?.name ?? ''}” will be removed. Items already using it keep their look.`}
+        message={`“${deleting?.name ?? ''}” will be deleted.`}
         onConfirm={() => {
           if (deleting) void deleteTheme(deleting.id)
         }}
@@ -317,71 +315,5 @@ export const ThemesPage: React.FC = () => {
 
       {menu}
     </>
-  )
-}
-
-/** "Get themes from another computer" — a real LAN scan, honest about the rest. */
-const NetworkThemesModal: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
-  const [found, setFound] = useState<Array<{ name: string; url: string }> | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const scan = async (): Promise<void> => {
-    setBusy(true)
-    setError(null)
-    try {
-      setFound(await window.autosermon['server:scan']())
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
-      setFound([])
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <Modal
-      open={open}
-      onClose={onClose}
-      title="Themes from another computer"
-      sub="Find another AutoSermon on this network and open its library page to download a theme file."
-      width={560}
-      footer={
-        <>
-          <Button onClick={() => void scan()} disabled={busy}>
-            {busy ? <Spinner /> : null}
-            {found ? 'Scan again' : 'Scan'}
-          </Button>
-          <Button variant="primary" onClick={onClose}>
-            Done
-          </Button>
-        </>
-      }
-    >
-      {error ? (
-        <p style={{ margin: 0, color: 'var(--warning)', fontSize: 13 }}>{error}</p>
-      ) : found === null ? (
-        <p style={{ margin: 0, color: 'var(--fg-muted)', fontSize: 13, lineHeight: 1.6 }}>
-          Scanning looks for AutoSermon servers on your local network. The other computer needs its local server running
-          (Settings → Network).
-        </p>
-      ) : found.length === 0 ? (
-        <Empty dashed>No web servers found. Start the server on the other computer, then scan again.</Empty>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column' }}>
-          {found.map((f) => (
-            <div key={f.url} className={c.listRow}>
-              <span className={c.listMain}>
-                {f.name}
-                <span className={c.listSub}>{f.url}</span>
-              </span>
-              <Button size="sm" onClick={() => void window.autosermon['app:openExternal'](f.url)} title="Open in browser">
-                Open
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-    </Modal>
   )
 }

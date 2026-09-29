@@ -56,7 +56,7 @@ const LevelMeter: React.FC<{ getLevel: () => number; active: boolean }> = ({ get
     <div
       ref={ref}
       className={css.meter}
-      title={active ? 'Input level' : 'No audio input to measure'}
+      title={active ? 'Input level' : 'No audio input'}
       aria-hidden="true"
     >
       {Array.from({ length: METER_BARS }, (_, i) => (
@@ -107,7 +107,7 @@ const Waveform: React.FC<{ getBars: (n: number) => number[]; active: boolean }> 
 const PermissionPanel: React.FC<{
   kind: 'camera' | 'microphone'
   title: string
-  detail: string
+  detail?: string
   onRetry: () => void
   onExplain?: () => void
   retryLabel: string
@@ -118,14 +118,14 @@ const PermissionPanel: React.FC<{
     </div>
     <div>
       <div className={css.panelTitle}>{title}</div>
-      <div className={css.panelDesc}>{detail}</div>
+      {detail && <div className={css.panelDesc}>{detail}</div>}
     </div>
     <div className={css.panelActions}>
-      <button type="button" className={css.primaryBtn} title={`Try to open the ${kind} again`} onClick={onRetry}>
+      <button type="button" className={css.primaryBtn} onClick={onRetry}>
         {retryLabel}
       </button>
       {onExplain && (
-        <button type="button" className={css.smallBtnMuted} title="Open permissions help" onClick={onExplain}>
+        <button type="button" className={css.smallBtnMuted} onClick={onExplain}>
           Why is this happening?
         </button>
       )}
@@ -231,7 +231,7 @@ export const RecorderScreen: React.FC = () => {
     try {
       await patchSettings({ recorder: patch })
     } catch (err) {
-      push('error', `That preference could not be saved. ${errText(err)}`)
+      push('error', `Could not save the setting. ${errText(err)}`)
     }
   }
 
@@ -245,7 +245,7 @@ export const RecorderScreen: React.FC = () => {
         await (what === 'camera' ? video.retry() : audio.retry())
         await refresh()
       } else {
-        push('warn', `The system still reports ${what} access as “${granted}”.`)
+        push('warn', `${what === 'camera' ? 'Camera' : 'Microphone'} access is still “${granted}”.`)
       }
     } catch (err) {
       push('error', `The permission request failed. ${errText(err)}`)
@@ -396,12 +396,12 @@ export const RecorderScreen: React.FC = () => {
 
           {deviceError && (
             <div className={css.note}>
-              <span aria-hidden="true">⚠</span> Devices could not be listed: {deviceError}
+              <span aria-hidden="true">⚠</span> Could not list devices: {deviceError}
             </div>
           )}
           {video.audioMissing && (
             <div className={css.note}>
-              <span aria-hidden="true">⚠</span> The microphone could not be opened — recording video without sound.
+              <span aria-hidden="true">⚠</span> Microphone unavailable. Recording video without sound.
             </div>
           )}
 
@@ -427,7 +427,6 @@ export const RecorderScreen: React.FC = () => {
                 <PermissionPanel
                   kind="camera"
                   title="Camera is off"
-                  detail="The preview and any video recording need the camera switched on."
                   retryLabel="Turn camera on"
                   onRetry={() => setCameraOn(true)}
                 />
@@ -472,7 +471,7 @@ export const RecorderScreen: React.FC = () => {
             <button
               type="button"
               className={cx(css.round, !cameraOn && css.roundOff)}
-              title={cameraOn ? 'Turn the camera off and release it' : 'Turn the camera on'}
+              title={cameraOn ? 'Turn camera off' : 'Turn camera on'}
               aria-label="Toggle camera"
               aria-pressed={cameraOn}
               disabled={video.recording}
@@ -512,11 +511,10 @@ export const RecorderScreen: React.FC = () => {
 
           {!audioEnabled ? (
             <div className={css.audioOff}>
-              <div>Audio-only recording is disabled.</div>
+              <div>Audio-only recording is off.</div>
               <button
                 type="button"
                 className={css.smallBtn}
-                title="Enable a separate audio recording"
                 onClick={() => void setRecorderSetting({ audioOnlyEnabled: true })}
               >
                 Enable audio recording
@@ -554,7 +552,7 @@ export const RecorderScreen: React.FC = () => {
                 <button
                   type="button"
                   className={css.smallBtnMuted}
-                  title={audio.recording ? 'Stop the recording before disabling' : 'Disable audio recording'}
+                  title={audio.recording ? 'Stop recording first' : undefined}
                   disabled={audio.recording}
                   onClick={() => void setRecorderSetting({ audioOnlyEnabled: false })}
                 >
@@ -572,7 +570,6 @@ export const RecorderScreen: React.FC = () => {
         onClose={() => setHelpFor(null)}
         width={520}
         title={helpFor?.kind === 'microphone' ? 'Microphone access' : 'Camera access'}
-        sub="Why AutoSermon cannot open the device"
         footer={
           <>
             <Button onClick={() => setSettingsPage('permissions')}>Open permission settings</Button>
@@ -587,15 +584,14 @@ export const RecorderScreen: React.FC = () => {
       >
         <div className={css.help}>
           <p style={{ margin: 0 }} className="pretty">
-            The operating system, not AutoSermon, decides which applications may open a{' '}
-            {helpFor?.kind === 'microphone' ? 'microphone' : 'camera'}. When access is denied — or another
-            application is already holding the device — capture cannot start and the preview stays empty.
+            The {helpFor?.kind === 'microphone' ? 'microphone' : 'camera'} could not be opened. Access may be
+            blocked, or another app may be using it.
           </p>
           <ul className={css.helpList}>
-            <li>Grant access to AutoSermon in your system privacy settings.</li>
-            <li>Close any other app that may be using the device (video calls, streaming software).</li>
-            <li>Reconnect the device, then use “Refresh devices” from this screen&rsquo;s right-click menu.</li>
-            <li>Pick a specific device in the selector above instead of the system default.</li>
+            <li>Grant AutoSermon access in your system privacy settings.</li>
+            <li>Close other apps that may be using the device, such as video calls.</li>
+            <li>Reconnect the device, then right-click this screen and choose Refresh devices.</li>
+            <li>Pick a specific device instead of the default.</li>
           </ul>
           {helpFor?.error?.raw && <div className={css.helpRaw}>{helpFor.error.raw}</div>}
         </div>

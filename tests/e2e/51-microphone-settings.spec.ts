@@ -121,12 +121,12 @@ test('every Advanced row writes the setting it names', async () => {
 
   const before = (await settings()).transcription
 
-  // Keep sermon history
-  await toggle('Keep sermon history').click()
+  // Keep transcript history: one name for the feature, here and in the window it keeps.
+  await toggle('Keep transcript history').click()
   await expect
     .poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 })
     .toBe(!before.keepHistory)
-  await toggle('Keep sermon history').click()
+  await toggle('Keep transcript history').click()
   await expect
     .poll(async () => (await settings()).transcription.keepHistory, { timeout: 5000 })
     .toBe(before.keepHistory)
@@ -143,12 +143,13 @@ test('every Advanced row writes the setting it names', async () => {
   await silence.press('Enter')
   await expect.poll(async () => (await settings()).transcription.silenceTimeout, { timeout: 5000 }).toBe(12)
 
-  // Punctuation
-  await toggle('Punctuation').click()
-  await expect
-    .poll(async () => (await settings()).transcription.punctuation, { timeout: 5000 })
-    .toBe(!before.punctuation)
-  await toggle('Punctuation').click()
+  /*
+   * No Punctuation switch: only the Deepgram and AssemblyAI drivers read it,
+   * and neither could be chosen, so it did nothing in any mode. It is gone,
+   * with its setting.
+   */
+  await expect(h.page.getByText('Punctuation', { exact: true })).toHaveCount(0)
+  expect('punctuation' in (await settings()).transcription).toBe(false)
 
   await invoke(h.page, 'settings:patch', {
     transcription: { historyDays: before.historyDays, silenceTimeout: before.silenceTimeout }
@@ -170,6 +171,8 @@ test('Open transcript history really opens it', async () => {
       { timeout: 6000 }
     )
     .toBe(true)
+  // The window has the name of the row that opened it, not a third one.
+  await expect(h.page.getByRole('dialog', { name: 'Transcript history' })).toBeVisible()
 
   await h.page.keyboard.press('Escape')
   await h.page.waitForTimeout(300)

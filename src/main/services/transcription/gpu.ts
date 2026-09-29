@@ -142,7 +142,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: 'Apple Silicon',
       driver: null,
       accelerable: true,
-      reason: 'Apple Silicon runs the model on its graphics chip through Metal.'
+      reason: 'This Mac can run the model on its graphics chip.'
     }
   }
 
@@ -159,7 +159,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: 'There is no published CUDA build for this platform. Build whisper.cpp with CUDA and use “Locate engine”.'
+        reason: 'No graphics card engine is available to download for this platform. Use “Locate engine” to choose one.'
       }
     }
     if (driver !== null && driver < CUDA_DRIVER_FLOOR) {
@@ -168,7 +168,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: `The NVIDIA driver is ${driver.toFixed(2)}. ${CUDA_DRIVER_FLOOR} or newer is needed; update it and check again.`
+        reason: `Update the NVIDIA driver to ${CUDA_DRIVER_FLOOR} or newer. This computer has ${driver.toFixed(2)}.`
       }
     }
     return {
@@ -176,7 +176,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name,
       driver,
       accelerable: true,
-      reason: 'This machine can run the model on its NVIDIA graphics card.'
+      reason: 'This computer can run the model on its NVIDIA graphics card.'
     }
   }
 
@@ -189,7 +189,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       driver: null,
       accelerable: false,
       reason:
-        'whisper.cpp publishes no build that uses AMD or Intel graphics. This computer transcribes on its processor.'
+        'AMD and Intel graphics are not supported. Transcription runs on the processor.'
     }
   }
 
@@ -198,7 +198,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
     name: found[0]?.deviceString ?? null,
     driver: null,
     accelerable: false,
-    reason: 'No graphics chip the speech engine can use. This computer transcribes on its processor.'
+    reason: 'No supported graphics card. Transcription runs on the processor.'
   }
 }
 

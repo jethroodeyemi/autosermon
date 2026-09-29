@@ -283,7 +283,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       tabIndex={0}
       aria-pressed={selected}
       aria-label={`${label} region`}
-      title={`${label} · drag to move, handles to resize, arrow keys to nudge`}
+      title={label}
       onPointerDown={begin(null)}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
@@ -307,7 +307,6 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
             type="button"
             className={cx(s.handle, h.cls)}
             style={{ left: `${h.x}%`, top: `${h.y}%` }}
-            title={h.title}
             aria-label={h.title}
             onPointerDown={begin(h.id)}
           />

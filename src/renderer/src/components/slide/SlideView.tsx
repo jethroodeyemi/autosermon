@@ -49,8 +49,10 @@ export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | 
   if (bg.type === 'gradient') return { background: bg.value }
   if (bg.type === 'image') {
     const url = bg.assetId ? resolveAsset?.(bg.assetId) : bg.value
+    // "fill" is not a background-size; stretched is 100% 100%, and it used to fall back to the image's own size.
+    const size = bg.fit === 'contain' ? 'contain' : bg.fit === 'fill' ? '100% 100%' : 'cover'
     return url
-      ? { backgroundImage: `url("${url}")`, backgroundSize: bg.fit ?? 'cover', backgroundPosition: 'center' }
+      ? { backgroundImage: `url("${url}")`, backgroundSize: size, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }
       : { background: '#000' }
   }
   return { background: '#000' }

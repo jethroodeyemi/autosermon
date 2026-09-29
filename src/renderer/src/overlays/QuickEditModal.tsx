@@ -85,7 +85,6 @@ export const QuickEditModal: React.FC = () => {
       footer={
         <>
           <Button
-            title="Open the full editor for layout, media and layers"
             onClick={() => {
               close()
               openEditor(item.id, target.slideIndex)
@@ -94,9 +93,7 @@ export const QuickEditModal: React.FC = () => {
             Open full editor
           </Button>
           <span style={{ flex: 1 }} />
-          <Button onClick={close} title="Discard this edit">
-            Cancel
-          </Button>
+          <Button onClick={close}>Cancel</Button>
           <Button variant="primary" disabled={saving} onClick={() => void save()} title={`Save (${keyLabel('Mod+Enter')})`}>
             Save
           </Button>
@@ -114,10 +111,7 @@ export const QuickEditModal: React.FC = () => {
         }}
       >
         {layers.length === 0 ? (
-          <p className={s.qeNone}>
-            This slide has no text to edit. Use the full editor to add a text box, or to change its media and
-            layout.
-          </p>
+          <p className={s.qeNone}>This slide has no text</p>
         ) : (
           layers.map((layer, i) => (
             <label key={layer.id} className={s.qeField}>
@@ -133,9 +127,7 @@ export const QuickEditModal: React.FC = () => {
             </label>
           ))
         )}
-        <p className={s.qeHint}>
-          {keyLabel('Mod+Enter')} saves. Everything else about the slide — background, size, position — is left alone.
-        </p>
+        <p className={s.qeHint}>{keyLabel('Mod+Enter')} to save</p>
       </div>
     </Modal>
   )

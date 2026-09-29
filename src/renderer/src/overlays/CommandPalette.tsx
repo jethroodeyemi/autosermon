@@ -82,11 +82,6 @@ const dotFor = (kind: string, color?: string): string => {
 export const CommandPalette: React.FC = () => {
   const open = useStore((st) => st.searchOpen)
   const setOverlay = useStore((st) => st.setOverlay)
-  const items = useStore((st) => st.items)
-  const playlists = useStore((st) => st.playlists)
-  const themes = useStore((st) => st.themes)
-  const templates = useStore((st) => st.templates)
-  const schedules = useStore((st) => st.schedules)
   const translation = useStore((st) => st.translation)
   const threshold = useStore((st) => st.settings?.bible.threshold ?? 80)
 
@@ -312,17 +307,6 @@ export const CommandPalette: React.FC = () => {
     }
   }
 
-  const indexed = useMemo(
-    () =>
-      items.length +
-      items.reduce((n, i) => n + i.slides.length, 0) +
-      playlists.length +
-      themes.length +
-      templates.length +
-      schedules.reduce((n, sc) => n + sc.sessions.length, 0),
-    [items, playlists, themes, templates, schedules]
-  )
-
   if (!open) return null
 
   let cursor = -1
@@ -364,7 +348,7 @@ export const CommandPalette: React.FC = () => {
           {error && (
             <div className={s.errorBox} style={{ margin: 8 }}>
               <span style={{ flex: 1 }}>Search is unavailable. {error}</span>
-              <Button size="xs" onClick={() => setReload((n) => n + 1)} title="Run the search again">
+              <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                 Retry
               </Button>
             </div>
@@ -373,20 +357,14 @@ export const CommandPalette: React.FC = () => {
           {!error && sections.length === 0 && (
             <div className={s.palState}>
               {short ? (
-                <>
-                  <span>Search items, slides, playlists, themes and scripture.</span>
-                  <span className="mono" style={{ color: 'var(--fg-faint)' }}>
-                    Try “Amazing Grace”, “John 3:16” or “for God so loved”
-                  </span>
-                </>
+                <span>Search items, slides, playlists, themes and scripture</span>
               ) : busy ? (
                 <span>Searching…</span>
               ) : (
                 <>
-                  <span>No results for “{trimmed}”.</span>
+                  <span>No results for “{trimmed}”</span>
                   <Button
                     size="sm"
-                    title="Run a full scripture search on this phrase"
                     onClick={() => {
                       const st = useStore.getState()
                       st.setScreen('verses')
@@ -425,7 +403,7 @@ export const CommandPalette: React.FC = () => {
                     role="option"
                     aria-selected={idx === active}
                     className={cx(s.palRow, idx === active && s.palRowOn)}
-                    title={`${title} — Enter to open, Shift+Enter to go live`}
+                    title={title}
                     onMouseEnter={() => setActive(idx)}
                     onClick={(e) => run(row, e.shiftKey)}
                   >
@@ -443,7 +421,7 @@ export const CommandPalette: React.FC = () => {
         </div>
 
         <div className={s.palFoot}>
-          <label className={s.palCheck} title="Search slide text as well as titles">
+          <label className={s.palCheck}>
             <input
               type="checkbox"
               checked={scopeContent}
@@ -459,9 +437,6 @@ export const CommandPalette: React.FC = () => {
             />
             Title and slide content
           </label>
-          <span>
-            · artist always included · {indexed} item{indexed === 1 ? '' : 's'} indexed
-          </span>
           <span className="spacer" />
           <span>
             <Kbd>↵</Kbd> open

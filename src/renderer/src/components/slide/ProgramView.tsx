@@ -8,6 +8,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import type {
+  Background,
   DisplayLayout,
   LayoutRegion,
   Output,
@@ -45,6 +46,8 @@ export interface ProgramViewProps {
   timerSeconds?: number
   timerLabel?: string
   timerActive?: boolean
+  /** "Hide from display" on the Timer screen: the corner countdown stays off every screen. */
+  timerHidden?: boolean
   resolveAsset?: (id: string) => string | undefined
   /** Preview mode softens the black and skips the fade, so the operator sees changes instantly. */
   preview?: boolean
@@ -204,6 +207,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   timerSeconds = 0,
   timerLabel,
   timerActive = false,
+  timerHidden = false,
   resolveAsset,
   preview,
   className,
@@ -309,7 +313,6 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
       const reference = layout.regions.find((r) => r.kind === 'reference')
       return (
         <>
-          <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           {scripture && (
             <div style={regionStyle(scripture, scale)}>
               <FitText base={regionFontBase(scripture, height, scale)} deps={[contentKey, width, layout]}>
@@ -337,7 +340,6 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
       if (!layout || !region) return null
       return (
         <>
-          <div style={{ position: 'absolute', inset: 0, ...layoutBackground(layout, resolveAsset) }} />
           <div style={regionStyle(region, scale)}>
             <FitText base={regionFontBase(region, height, scale)} deps={[contentKey, width, layout]}>
               <span>
@@ -375,6 +377,46 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     )
   }
 
+  const blacked = state.blackout || Boolean(output?.blackout)
+
+  /*
+   * The output theme painting what is up, when it is a verse or an AI note.
+   *
+   * Its "Fade when content changes" decides whether a change fades on this
+   * screen. The program decides how a change arrives — the app's own shows
+   * always cut, for speed — and each screen's theme can then turn fading off.
+   */
+  const themed: DisplayLayout | undefined =
+    content?.type === 'scripture'
+      ? layoutFor('scripture')
+      : content?.type === 'note'
+        ? layoutFor('notes')
+        : undefined
+  const painted =
+    content?.type === 'note' ? (themed?.regions.some((r) => r.kind === 'note') ? themed : undefined) : themed
+  const animation =
+    preview || (themed && themed.fadeOnChange === false) ? undefined : transitionCss(state.transition)
+
+  /*
+   * The theme's background, as a sibling of the keyed content node.
+   *
+   * Inside that node it was remounted with every verse, which would restart a
+   * background video in front of the congregation each time; and it only ever
+   * painted colours — a video was black, and the image fit and dim did
+   * nothing — so a theme looked right in the editor and wrong on the wall.
+   */
+  const backdrop = (): React.ReactNode => {
+    if (blacked || !painted) return null
+    const bg = painted.background
+    if (bg.type === 'none' || bg.value === 'transparent') return null
+    const url = (bg.type === 'image' || bg.type === 'video') && bg.assetId ? resolveAsset?.(bg.assetId) : undefined
+    return (
+      <ThemeBackdrop key={`${painted.id}:${bg.type}:${bg.assetId ?? bg.value}`} bg={bg} url={url} animation={animation} />
+    )
+  }
+
+  const timerPx = Math.round((state.timerFontSize ?? DEFAULT_TIMER_PX) * (height / CANVAS.height))
+
   return (
     <div
       className={className}
@@ -389,13 +431,15 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     >
       {mediaLayer()}
 
+      {backdrop()}
+
       <div
         key={preview ? undefined : contentKey}
         data-program-content=""
         style={{
           position: 'absolute',
           inset: 0,
-          animation: preview ? undefined : transitionCss(state.transition)
+          animation
         }}
       >
         {body()}
@@ -409,8 +453,13 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         is the default: it is written to every output when it changes, so both
         controls are real and the more specific one wins.
       */}
-      {(output ? output.showTimer : state.showTimer) && !state.blackout && !output?.blackout && (
+      {/*
+        "Hide from display" on the Timer screen takes it off every screen,
+        this one included; it used to reach only the browser display.
+      */}
+      {(output ? output.showTimer : state.showTimer) && !timerHidden && !blacked && (
         <div
+          data-program-timer=""
           style={{
             position: 'absolute',
             right: '4%',
@@ -431,7 +480,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           {timerLabel && (
             <div
               style={{
-                fontSize: Math.round(height * 0.04),
+                fontSize: Math.max(1, Math.round(timerPx * 0.28)),
                 fontWeight: 600,
                 color: 'rgba(255,255,255,.72)',
                 letterSpacing: '.02em',
@@ -447,7 +496,8 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           <div
             className="mono"
             style={{
-              fontSize: Math.round(height * 0.14),
+              // Settings › Outputs › Timer font size, in pixels on a 1080-line screen.
+              fontSize: timerPx,
               lineHeight: 1,
               color: timerSeconds < 0 ? '#e5484d' : '#fff',
               fontVariantNumeric: 'tabular-nums'
@@ -461,32 +511,60 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   )
 }
 
+/** The timer's size when settings have not said, matching the default setting. */
+const DEFAULT_TIMER_PX = 150
+
+/** CSS for a media fit, as a background size and as a video's object-fit. */
+const backgroundSize = (fit: Background['fit']): string =>
+  fit === 'contain' ? 'contain' : fit === 'fill' ? '100% 100%' : 'cover'
+const objectFit = (fit: Background['fit']): React.CSSProperties['objectFit'] =>
+  fit === 'contain' ? 'contain' : fit === 'fill' ? 'fill' : 'cover'
+
 /**
- * The media layer: a background that outlives the slides drawn on top of it.
+ * An output theme's background: colour, gradient, image or video, fitted and
+ * dimmed the way the theme editor previews it.
  *
- * Rendered as a sibling of the keyed content node rather than inside it, so a
- * slide advance does not remount it — remounting restarts a playing video in
- * front of the congregation.
+ * Its entrance is fixed when it mounts. The transition changes with every
+ * show — a cut for what the app puts up, a fade for the operator's — and
+ * letting a later change re-apply the fade would restart it on a background
+ * that is already up, flashing it from black mid-service.
  */
-function layoutBackground(
-  layout: DisplayLayout,
-  resolveAsset?: (id: string) => string | undefined
-): React.CSSProperties {
-  const bg = layout.background
-  /*
-   * No fill: paint nothing, so the program's media layer shows through.
-   *
-   * Every other branch here ends in an opaque colour — the `|| '#000'` below
-   * turns even an empty value into black — which is why a theme had to gain a
-   * way to say "none" before a media layer could be seen behind scripture at
-   * all.
-   */
-  if (bg.type === 'none' || bg.value === 'transparent') return {}
-  if (bg.type === 'image' && bg.assetId) {
-    const url = resolveAsset?.(bg.assetId)
-    return url ? { backgroundImage: `url("${url}")`, backgroundSize: 'cover', backgroundPosition: 'center' } : { background: '#000' }
-  }
-  return { background: bg.value || '#000' }
+const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animation: string | undefined }> = ({
+  bg,
+  url,
+  animation
+}) => {
+  const [entrance] = useState(animation)
+  const dim = typeof bg.dim === 'number' && bg.dim > 0 ? Math.min(1, bg.dim) : 0
+  const fill: React.CSSProperties =
+    bg.type === 'image'
+      ? url
+        ? {
+            backgroundImage: `url("${url}")`,
+            backgroundSize: backgroundSize(bg.fit),
+            backgroundPosition: 'center',
+            backgroundRepeat: 'no-repeat',
+            backgroundColor: '#000'
+          }
+        : { background: '#000' }
+      : bg.type === 'video'
+        ? { background: '#000' }
+        : { background: bg.value || '#000' }
+  return (
+    <div data-program-backdrop={bg.type} style={{ position: 'absolute', inset: 0, ...fill, animation: entrance }}>
+      {bg.type === 'video' && url && (
+        <video
+          src={url}
+          autoPlay={bg.autoplay !== false}
+          loop={bg.loop !== false}
+          muted={bg.muted !== false}
+          playsInline
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: objectFit(bg.fit) }}
+        />
+      )}
+      {dim > 0 && <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${dim})` }} />}
+    </div>
+  )
 }
 
 function contentIdentity(c: ProgramContent | null): string {

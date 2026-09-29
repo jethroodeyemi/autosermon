@@ -108,6 +108,11 @@ export interface LandingVars {
   deviceName: string
   addresses: string[]
   port: number
+  /** Whether this computer's plan includes the web display, and what to say when it does not. */
+  display: boolean
+  displayNote: string
+  /** Whether a remote PIN is set; without one the remote stays locked. */
+  remote: boolean
   remoteMedia: boolean
   apiEnabled: boolean
 }
@@ -121,14 +126,8 @@ const LANDING = String.raw`<!doctype html><html lang="en"><head>
 <div class="status"><span class="dot"></span>Served by <span class="em">__DEVICE__</span></div>
 </div>
 <div class="list">
-<a class="card" href="/display">
-<span class="tile">&#9635;</span>
-<span class="txt"><span class="t">Audience display</span><span class="s">Full-screen scripture, slides and timer. Put this on a laptop or TV browser.</span></span>
-<span class="go">&rsaquo;</span></a>
-<a class="card" href="/remote">
-<span class="tile">&#9703;</span>
-<span class="txt"><span class="t">Remote control</span><span class="s">Timer, slide advance, clear and blackout from your phone.</span></span>
-<span class="go">&rsaquo;</span></a>
+__DISPLAY__
+__REMOTE__
 __MEDIA__
 </div>
 <div class="panel">
@@ -136,7 +135,7 @@ __MEDIA__
 <div class="row">__ADDRESSES__</div>
 </div>
 __API__
-<div class="foot">Local network only. Nothing here leaves your building. &middot; v__VERSION__</div>
+<div class="foot">Local network only &middot; v__VERSION__</div>
 </div></body></html>`
 
 export const landingPage = (v: LandingVars): string =>
@@ -144,18 +143,28 @@ export const landingPage = (v: LandingVars): string =>
     CSS: SHELL_CSS,
     VERSION: escapeHtml(v.version),
     DEVICE: escapeHtml(v.deviceName),
+    DISPLAY: v.display
+      ? '<a class="card" href="/display"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
+        '<span class="s">Full-screen output for a TV or laptop browser.</span></span><span class="go">&rsaquo;</span></a>'
+      : '<div class="card off"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
+        `<span class="s">${escapeHtml(v.displayNote)}</span></span></div>`,
+    REMOTE: v.remote
+      ? '<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
+        '<span class="s">Control slides and the timer from a phone.</span></span><span class="go">&rsaquo;</span></a>'
+      : '<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
+        '<span class="s">Set a remote PIN in Settings &rsaquo; Network.</span></span></div>',
     MEDIA: v.remoteMedia
       ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Send photos and videos straight into the media library.</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Send photos and videos to the media library.</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Turn on remote media in Settings &rsaquo; Network to enable this.</span></span></div>',
+        '<span class="s">Turn on remote media in Settings &rsaquo; Network.</span></span></div>',
     ADDRESSES:
       v.addresses.length === 0
-        ? '<span class="pill">no network interface found</span>'
+        ? '<span class="pill">No network connection</span>'
         : v.addresses.map((a) => `<span class="pill">http://${escapeHtml(a)}:${v.port}</span>`).join(''),
     API: v.apiEnabled
       ? '<div class="panel"><div class="lbl">Control API</div><div class="s" style="color:var(--fg2);line-height:1.5">' +
-        'REST endpoints live under <span class="mono">/api/v1</span> and need the bearer token from Settings &rsaquo; Network.</div></div>'
+        'Endpoints are under <span class="mono">/api/v1</span>. Use the token from Settings &rsaquo; Network.</div></div>'
       : ''
   })
 
@@ -491,6 +500,8 @@ function fitAll(root){
 
 function apply(st){
   prog=st;
+  /* Settings > Outputs > Timer font size, in pixels on this 1920x1080 stage. */
+  if(st)tbar.style.fontSize=Math.max(8,num(st.timerFontSize,150))+'px';
   var dark=!st||!st.live||st.blackout;
   black.style.opacity=dark?'1':'0';
   var off=document.getElementById('offair');
@@ -508,6 +519,9 @@ function apply(st){
   var tr=(st&&st.transition)||{};
   var kind=tr.kind||'fade';
   var dur=(kind!=='none')?Math.max(0,num(tr.duration,240)):0;
+  /* The mirrored screen's theme decides whether verses and notes fade. */
+  var ct=st&&st.content;
+  if(ct&&((ct.type==='scripture'&&disp.fadeScripture===false)||(ct.type==='note'&&disp.fadeNotes===false)))dur=0;
   var from=kind==='slide'?'translateX(6%)':(kind==='zoom'?'scale(1.06)':'none');
   var back=1-cur;
   scenes[back].style.transitionDuration=dur+'ms';
@@ -723,6 +737,8 @@ function post(path,body){
     credentials:'same-origin',
     body:JSON.stringify(body||{})
   }).then(function(r){
+    /* The PIN changed, or the server restarted: back to the PIN page. */
+    if(r.status===401){window.location.reload();return {}}
     return r.json().catch(function(){return {}}).then(function(j){
       if(!r.ok)throw new Error((j&&j.error)||('HTTP '+r.status));
       return j;
@@ -901,7 +917,7 @@ body{padding:0}
 <div id="list"></div>
 </div>
 </div>
-<div class="foot" style="padding:12px 20px 0">Files land in the media library on this machine. <a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="foot" style="padding:12px 20px 0">Files are added to the media library on this computer. <a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
 </div>
 <script>
 (function(){
@@ -996,11 +1012,11 @@ export const mediaPage = (v: MediaVars): string =>
     VERSION: escapeHtml(v.version)
   })
 
-/* ----------------------------------------------------------- media pin */
+/* ------------------------------------------------------------- pin gate */
 
 const PIN = String.raw`<!doctype html><html lang="en"><head>
 <meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#050505"><title>AutoSermon Media</title><style>__CSS__
+<meta name="theme-color" content="#050505"><title>AutoSermon __TITLE__</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:20px}
 .pinbox{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--line-soft);border-radius:12px}
 .pinbox input{text-align:center;font-family:var(--mono);font-size:20px;letter-spacing:.4em;height:52px;padding:0}
@@ -1008,20 +1024,38 @@ const PIN = String.raw`<!doctype html><html lang="en"><head>
 </style></head><body>
 <div class="wrap">
 <div class="head">
-<div class="brand">${MARK}<b>Upload media</b></div>
-<div class="status"><span class="dot idle"></span>This device is not paired yet</div>
+<div class="brand">${MARK}<b>__TITLE__</b></div>
+<div class="status"><span class="dot idle"></span>This device is not paired</div>
 </div>
-<form class="pinbox" method="post" action="/media/pin">
-<div class="lbl">Enter the 4-digit code shown in Settings &rsaquo; Network on the computer.</div>
-<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" placeholder="0000" autofocus>
+<form class="pinbox" method="post" action="__ACTION__">
+<div class="lbl">Enter the PIN set in Settings &rsaquo; Network on the computer.</div>
+<input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="PIN" autofocus>
 <button class="primary" type="submit">Unlock</button>
 __ERROR__
 </form>
 <div class="foot"><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
 </div></body></html>`
 
-export const pinPage = (error?: string): string =>
-  fill(PIN, { CSS: SHELL_CSS, ERROR: error ? `<div class="err">${escapeHtml(error)}</div>` : '' })
+export interface PinVars {
+  /** The page being unlocked: "Upload media", "Remote control". */
+  title: string
+  /** Where the form posts: /media/pin, /remote/pin. */
+  action: '/media/pin' | '/remote/pin'
+  error?: string
+}
+
+/**
+ * The PIN gate in front of a page that changes something on this computer.
+ *
+ * It said "4-digit code", and a PIN can be up to eight digits.
+ */
+export const pinPage = (v: PinVars): string =>
+  fill(PIN, {
+    CSS: SHELL_CSS,
+    TITLE: escapeHtml(v.title),
+    ACTION: v.action,
+    ERROR: v.error ? `<div class="err">${escapeHtml(v.error)}</div>` : ''
+  })
 
 /* --------------------------------------------------------------- error */
 
@@ -1030,14 +1064,19 @@ const ERROR = String.raw`<!doctype html><html lang="en"><head>
 <meta name="theme-color" content="#050505"><title>AutoSermon</title><style>__CSS__
 .wrap{max-width:340px;justify-content:center;gap:16px;text-align:center;align-items:center}
 .code{font-family:var(--mono);font-size:38px;font-weight:500;letter-spacing:-.03em}
+.code.word{font-family:inherit;font-size:18px;font-weight:600;letter-spacing:0}
 .msg{font-size:12px;color:var(--fg3);line-height:1.5}
 </style></head><body>
 <div class="wrap">
 <div class="brand">${MARK}<b>AutoSermon</b></div>
-<div class="code">__CODE__</div>
+<div class="__KIND__">__CODE__</div>
 <div class="msg">__MESSAGE__</div>
 <a class="pill" href="/">Back to the start page</a>
 </div></body></html>`
 
 export const errorPage = (code: number, message: string): string =>
-  fill(ERROR, { CSS: SHELL_CSS, CODE: String(code), MESSAGE: escapeHtml(message) })
+  fill(ERROR, { CSS: SHELL_CSS, KIND: 'code', CODE: String(code), MESSAGE: escapeHtml(message) })
+
+/** A page that is not available here, named, with what to do about it. */
+export const noticePage = (title: string, message: string): string =>
+  fill(ERROR, { CSS: SHELL_CSS, KIND: 'code word', CODE: escapeHtml(title), MESSAGE: escapeHtml(message) })

@@ -6,10 +6,21 @@
  * blocked main process cannot make the countdown drift or stall.
  */
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { dirname, join } from 'node:path'
 import type { ServiceContext, ServiceModule } from '../context'
-import type { Id, Schedule, Session, TimerMode, TimerState } from '../../shared/types'
+import {
+  segmentKind,
+  type Id,
+  type OverrunPolicy,
+  type Schedule,
+  type Session,
+  type TimerMode,
+  type TimerState
+} from '../../shared/types'
 import { makeId } from '../../shared/defaults'
+import { coerceSchedule } from './formats'
 
 /** Tick faster than 1Hz so the visible second flips on time; emit at 1Hz. */
 const TICK_MS = 250
@@ -17,6 +28,10 @@ const DEFAULT_DURATION = 300
 /** Compression never shrinks a session below this. */
 const MIN_SESSION = 30
 const SAVE_DEBOUNCE_MS = 400
+/** How long another computer has to answer "From network…". */
+const PEER_TIMEOUT_MS = 6000
+/** A schedule is a few kilobytes; anything near this is not one. */
+const PEER_MAX_BYTES = 2_000_000
 
 let ctx: ServiceContext | null = null
 let ticker: ReturnType<typeof setInterval> | null = null
@@ -198,10 +213,17 @@ const load = async (): Promise<void> => {
 }
 
 /**
- * `TimerState` carries behaviour flags (autoPlay, allowOverrun, useDurations,
- * triggerOnce, overrunPolicy) that no IPC key sets on its own, so `timer:set`
- * accepts them as extra fields alongside its declared patch. Unknown fields are
- * ignored, which keeps the declared signature honest.
+ * The Timer's switches: auto play, allow overrun, use durations, trigger once
+ * and dynamic adjustment.
+ *
+ * They live here, in `config`, and are saved in timer.json with the rest of
+ * it, because this is the clock every screen shows and the one that ticks
+ * whichever window is open. They used to be kept by the Timer screen alone, in
+ * that window's storage, and only ever reached this clock as a side effect of
+ * that screen being open: auto play ran only while it was on screen, Allow
+ * overrun off stopped that screen's copy of the clock and let the screens run
+ * on below zero, Use durations off did nothing, and Shift+N never adjusted
+ * anything. `timer:set` carries them; unknown fields are ignored.
  */
 const applyBehaviourPatch = (patch: unknown): void => {
   if (!patch || typeof patch !== 'object') return
@@ -214,6 +236,45 @@ const applyBehaviourPatch = (patch: unknown): void => {
   if (p.overrunPolicy === 'none' || p.overrunPolicy === 'compress' || p.overrunPolicy === 'shift') {
     config.overrunPolicy = p.overrunPolicy
   }
+}
+
+/**
+ * Put the timer's copy of the running order back where the operator reads it.
+ *
+ * `persist()` writes timer.json, which nothing else reads. The running order
+ * every screen shows is the library's copy, and the renderer pushes that copy
+ * into the timer on every edit — so a change that lived only in here (an
+ * adjustment, a trigger that has fired) was both invisible and certain to be
+ * overwritten by the next keystroke.
+ *
+ * Only what the timer changed goes back, onto the library's own copy: which
+ * triggers have fired, and for an adjustment the times and lengths. Anything
+ * else there may be newer than this copy (a restored backup, an import), and
+ * writing the whole of this one over it would undo that. A schedule the
+ * library does not hold, deleted or never saved, is left alone rather than
+ * brought back.
+ */
+const saveBack = (what: 'triggers' | 'times'): void => {
+  const library = ctx?.services.library
+  const stored = schedule ? library?.getSchedule(schedule.id) : undefined
+  if (!schedule || !library || !stored) return
+  const mine = new Map(schedule.sessions.map((s) => [s.id, s]))
+  let changed = false
+  const sessions = stored.sessions.map((s) => {
+    const m = mine.get(s.id)
+    if (!m) return s
+    const next: Session = { ...s, triggered: m.triggered }
+    if (what === 'times') {
+      next.start = m.start
+      next.duration = m.duration
+    }
+    if (next.triggered !== s.triggered || next.start !== s.start || next.duration !== s.duration) changed = true
+    return next
+  })
+  if (!changed) return
+  void library.saveSchedule({ ...stored, sessions }).catch((err) => {
+    ctx?.toast('warn', `Could not save the running order: ${errorText(err)}`)
+  })
 }
 
 /* -------------------------------------------------------------- sessions */
@@ -325,22 +386,101 @@ const applyOverrunPolicy = (overrun: number): void => {
   }
   schedule.updatedAt = Date.now()
   persist()
+  // The whole point of dynamic adjustment: the printed order has to match
+  // what is actually happening.
+  saveBack('times')
+}
 
-  /*
-   * Put the adjustment back where the operator reads it.
-   *
-   * `persist()` writes timer.json, which nothing else reads. The running
-   * order the operator sees is the library's copy, and the renderer pushes
-   * that copy into the timer on every edit — so an adjustment that lived only
-   * inside the timer was both invisible and certain to be overwritten by the
-   * next keystroke. That is the whole point of dynamic adjustment: the printed
-   * order has to match what is actually happening.
-   */
-  const adjusted = schedule
-  void ctx?.services.library?.saveSchedule({ ...adjusted, sessions: adjusted.sessions.map((s) => ({ ...s })) })
-    .catch((err) => {
-      ctx?.toast('warn', `Could not save the adjusted running order: ${errorText(err)}`)
+/** "HH:MM" as minutes of the day, or null for anything that is not a time. */
+const clockMinutes = (value: string | undefined): number | null => {
+  const m = /^\s*(\d{1,2})\s*[:.]\s*(\d{1,2})\s*$/.exec(value ?? '')
+  if (!m) return null
+  const h = Number(m[1])
+  const min = Number(m[2])
+  if (h > 23 || min > 59) return null
+  return h * 60 + min
+}
+
+/**
+ * Dynamic adjustment for a session started by hand, from any screen.
+ *
+ * Absorbs the difference between the session's printed start and the minute
+ * it actually started:
+ *  - shift: that session and every one after it move by the same number of
+ *    minutes, earlier or later
+ *  - compress: a late start comes out of the sessions after it, so the service
+ *    still ends when it was meant to; none is cut below a minute, and an early
+ *    start changes nothing
+ *
+ * Returns null when nothing changes. Pure, so it can be tested without a
+ * clock: `nowMinutes` is the minute of the day it is being started at.
+ */
+export const adjustForStart = (
+  list: Session[],
+  index: number,
+  policy: OverrunPolicy,
+  nowMinutes: number
+): { sessions: Session[]; message: string } | null => {
+  if (policy === 'none' || index < 0 || index >= list.length) return null
+  const planned = clockMinutes(list[index].start)
+  if (planned === null) return null
+  // Across midnight a session started at 00:02 for 23:58 is four minutes late,
+  // not a day early.
+  const delta = ((((nowMinutes - planned + 720) % 1440) + 1440) % 1440) - 720
+  if (delta === 0) return null
+
+  if (policy === 'shift') {
+    const sessions = list.map((s, i) => {
+      const at = i >= index ? clockMinutes(s.start) : null
+      return at === null ? s : { ...s, start: fromMinutesOfDay(at + delta) }
     })
+    const count = list.length - index
+    return {
+      sessions,
+      message: `Shifted ${count} session${count === 1 ? '' : 's'} by ${delta > 0 ? '+' : ''}${delta} min.`
+    }
+  }
+
+  if (delta < 0) return null
+  const rest = list.slice(index + 1)
+  const total = rest.reduce((n, s) => n + Math.max(0, s.duration), 0)
+  if (total <= 0) return null
+  const target = Math.max(60 * rest.length, total - delta * 60)
+  const factor = target / total
+  let cursor = planned + delta + Math.round(Math.max(0, list[index].duration) / 60)
+  const sessions = list.map((s, i) => {
+    if (i < index) return s
+    if (i === index) return s.start ? { ...s, start: fromMinutesOfDay(planned + delta) } : s
+    const duration = Math.max(60, Math.round((Math.max(0, s.duration) * factor) / 60) * 60)
+    const next: Session = { ...s, duration, start: s.start ? fromMinutesOfDay(cursor) : s.start }
+    cursor += Math.round(duration / 60)
+    return next
+  })
+  return {
+    sessions,
+    message: `Compressed ${rest.length} remaining session${rest.length === 1 ? '' : 's'} to absorb ${delta} min.`
+  }
+}
+
+/**
+ * Applies dynamic adjustment to a session about to be started by hand.
+ *
+ * Here rather than on the Timer screen, where it used to be, so a start from
+ * the command palette or the remote is adjusted the same as Start on a row.
+ * Moving on at the end of a session (auto play, Shift+N, Stage go next) is
+ * `applyOverrunPolicy`'s job instead, which knows how long the last one ran.
+ */
+const adjustLateStart = (sessionId: Id): void => {
+  if (!schedule || config.overrunPolicy === 'none') return
+  const index = schedule.sessions.findIndex((s) => s.id === sessionId)
+  const now = new Date()
+  const result = adjustForStart(schedule.sessions, index, config.overrunPolicy, now.getHours() * 60 + now.getMinutes())
+  if (!result) return
+  schedule.sessions = result.sessions
+  schedule.updatedAt = Date.now()
+  persist()
+  saveBack('times')
+  ctx?.toast('info', result.message)
 }
 
 const stopAtZero = (): void => {
@@ -393,6 +533,9 @@ const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
 
   publish()
   persist()
+  // Its trigger has now fired: the schedule table dims it, and Trigger once
+  // still holds after the next edit on the Timer screen replaces this copy.
+  if (!wasTriggered) saveBack('triggers')
 }
 
 /** Move to the next session, first absorbing whatever overrun just happened. */
@@ -401,7 +544,7 @@ const advance = (overrun: number): void => {
   const next = nextSession()
   if (!next) {
     stopAtZero()
-    ctx?.toast('info', 'End of the schedule — no session left to run.')
+    ctx?.toast('info', 'End of the schedule.')
     return
   }
   startSession(next.id)
@@ -462,7 +605,8 @@ const buildSessionsFromPlaylist = async (playlistId: Id): Promise<Session[]> => 
         minister: '',
         triggerItemId: item.id,
         triggerSlideIndex: 0,
-        triggered: false
+        triggered: false,
+        kind: item.kind === 'song' ? 'praise' : segmentKind(item.name)
       })
       clock += duration * 1000
     }
@@ -473,6 +617,121 @@ const buildSessionsFromPlaylist = async (playlistId: Id): Promise<Session[]> => 
   }
 }
 
+/* ------------------------------------------------- schedule from network */
+
+interface PeerAnswer {
+  status: number
+  body: string
+  /** This computer's address as the other one saw it, which is what its peer list must hold. */
+  localAddress: string | null
+}
+
+/** One GET, bounded in time and size, reporting which of our addresses made it. */
+const getFromPeer = (target: URL): Promise<PeerAnswer> =>
+  new Promise((resolve, reject) => {
+    const send = target.protocol === 'https:' ? httpsRequest : httpRequest
+    const req = send(
+      target,
+      { method: 'GET', headers: { accept: 'application/json' }, timeout: PEER_TIMEOUT_MS },
+      (res) => {
+        // Read now: once the answer ends, a kept-alive socket goes back to the
+        // pool and the response no longer has one.
+        const local = res.socket?.localAddress ?? null
+        const chunks: Buffer[] = []
+        let size = 0
+        res.on('data', (chunk: Buffer) => {
+          size += chunk.length
+          if (size > PEER_MAX_BYTES) {
+            req.destroy(new Error('the answer was too large to be a schedule'))
+            return
+          }
+          chunks.push(chunk)
+        })
+        res.on('end', () =>
+          resolve({
+            status: res.statusCode ?? 0,
+            body: Buffer.concat(chunks).toString('utf8'),
+            localAddress: local ? local.replace(/^::ffff:/, '') : null
+          })
+        )
+        res.on('error', reject)
+      }
+    )
+    req.on('timeout', () => req.destroy(new Error('no answer')))
+    req.on('error', reject)
+    req.end()
+  })
+
+/**
+ * The schedule another AutoSermon computer has loaded, for "From network…".
+ *
+ * Fetched here and not in the Timer screen, whose page may only connect to
+ * this computer: from the screen, every other computer on the network was
+ * refused before a request went out, so the feature only ever worked against
+ * itself. The other computer serves its schedule only to the addresses listed
+ * under its Settings → Network → Network sync → Peers, and nothing said so;
+ * the refusal now names the address it has to add.
+ *
+ * The result carries the operator's message rather than throwing, so the
+ * screen shows exactly this sentence.
+ */
+const scheduleFromPeer = async (
+  url: string,
+  name?: string
+): Promise<{ schedule: Schedule | null; error: string | null }> => {
+  let base: URL
+  try {
+    base = new URL(String(url))
+  } catch {
+    return { schedule: null, error: 'That computer’s address is not valid: scan the network again.' }
+  }
+  if (base.protocol !== 'http:' && base.protocol !== 'https:') {
+    return { schedule: null, error: 'That computer’s address is not valid: scan the network again.' }
+  }
+  const label = typeof name === 'string' && name.trim() ? name.trim() : base.host
+
+  let answer: PeerAnswer
+  try {
+    answer = await getFromPeer(new URL('/api/v1/schedule', base))
+  } catch {
+    return {
+      schedule: null,
+      error: `${label} did not answer: check it is on and its local server is running.`
+    }
+  }
+
+  /*
+   * 404 is the answer to a computer that is not on the list while the control
+   * API is off, and 401 the answer while it is on. Both mean the same thing
+   * here: the other desk has not said this one may read its running order.
+   */
+  if (answer.status === 401 || answer.status === 403 || answer.status === 404) {
+    const self = answer.localAddress ? `this computer (${answer.localAddress})` : 'this computer'
+    return {
+      schedule: null,
+      error: `${label} does not share its schedule with this computer: on ${label}, add ${self} under Settings → Network → Network sync → Peers.`
+    }
+  }
+  if (answer.status < 200 || answer.status >= 300) {
+    return { schedule: null, error: `${label} could not send its schedule (error ${answer.status}): try again.` }
+  }
+
+  let body: unknown
+  try {
+    body = JSON.parse(answer.body)
+  } catch {
+    return { schedule: null, error: `${label} did not send a schedule: update AutoSermon on both computers.` }
+  }
+  const raw = body && typeof body === 'object' ? (body as Record<string, unknown>).schedule : null
+  // Nothing loaded over there is an answer, not a failure: the screen says so.
+  if (raw === null || raw === undefined) return { schedule: null, error: null }
+  const schedule = coerceSchedule(raw)
+  if (!schedule) {
+    return { schedule: null, error: `${label} did not send a schedule: update AutoSermon on both computers.` }
+  }
+  return { schedule, error: null }
+}
+
 const mod: ServiceModule = {
   name: 'timer',
 
@@ -480,16 +739,27 @@ const mod: ServiceModule = {
     ctx = context
 
     context.handle('timer:set', async (patch) => {
+      if (!patch || typeof patch !== 'object') return snapshotState()
       if (patch.mode === 'countdown' || patch.mode === 'countto') config.mode = patch.mode
       if (typeof patch.duration === 'number' && Number.isFinite(patch.duration)) {
         config.duration = Math.max(0, Math.round(patch.duration))
       }
       if (typeof patch.targetTime === 'string') config.targetTime = normalizeTime(patch.targetTime)
-      // The behaviour flags in TimerState have no IPC key of their own, so
-      // `timer:set` also accepts them as extra fields on the same patch.
       applyBehaviourPatch(patch)
 
-      if (config.mode === 'countto') {
+      /*
+       * Only a change to the clock itself re-arms it.
+       *
+       * Flipping a switch on the Timer screen mid-session is not the operator
+       * asking for the session to start again: re-arming on any patch put a
+       * running countdown back to its full length the moment someone turned
+       * auto play on.
+       */
+      const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
+      if (!retimed) {
+        // A paused clock already past zero reads zero once overrun is off.
+        if (!config.allowOverrun && !running && frozen < 0) frozen = 0
+      } else if (config.mode === 'countto') {
         targetAt = resolveTarget(config.targetTime)
         if (!running) frozen = (targetAt - Date.now()) / 1000
       } else if (running) {
@@ -548,6 +818,7 @@ const mod: ServiceModule = {
        * director starts this timer when it enters the item. Only restarting the
        * countdown left the two disagreeing about where the service was.
        */
+      adjustLateStart(sessionId)
       if (context.services.director?.goToSession(sessionId)) return
       startSession(sessionId)
     })
@@ -574,11 +845,14 @@ const mod: ServiceModule = {
       config.currentSessionId = null
       publish()
       persist()
+      saveBack('triggers')
     })
 
     context.handle('timer:state', async () => snapshotState())
 
     context.handle('timer:sessionFromPlaylist', async (playlistId) => buildSessionsFromPlaylist(playlistId))
+
+    context.handle('timer:scheduleFromPeer', async (url, name) => scheduleFromPeer(url, name))
 
     context.services.timer = {
       state: snapshotState,

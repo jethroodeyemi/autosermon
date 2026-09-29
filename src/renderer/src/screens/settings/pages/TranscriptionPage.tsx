@@ -1,18 +1,19 @@
 /**
  * Transcription.
  *
- * Four listening modes. Browser is the default because it needs no key and no
- * download; Cloud needs a provider key (written straight into the encrypted
- * store and never read back); Local needs a model on disk; Remote needs a URL
- * that we actually probe before claiming it works.
+ * Three listening modes. Local is the default and needs a model on disk; Cloud
+ * needs a provider key (written straight into the encrypted store and never
+ * read back) or the AutoSermon account; Remote needs the address of another
+ * AutoSermon, which Test connects to exactly as Remote mode will.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
 import type { LocalEngineInfo } from '@shared/ipc'
 import { useStore } from '@/store'
 import { effectivePlan } from '@shared/entitlements'
-import { Badge, Button, Card, Empty, Row, Spinner, useToast, Textarea } from '@/components/ui'
+import { Badge, Button, Card, ConfirmDialog, Empty, Row, Spinner, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
 import {
   ActionRow,
   NoteRow,
@@ -41,22 +42,27 @@ const TABS = ['Transcription', 'Microphone', 'Advanced']
  */
 type CloudProvider = Settings['transcription']['cloudProvider']
 
-const CLOUD_PROVIDERS: Array<{ value: CloudProvider; label: string }> = [
-  { value: 'autosermon', label: 'AutoSermon Cloud' },
-  { value: 'deepgram', label: 'Deepgram' },
+const CLOUD_PROVIDERS: Array<{ value: CloudProvider; label: string; disabled?: boolean }> = [
+  { value: 'autosermon', label: CLOUD_LIVE ? 'AutoSermon Cloud' : `AutoSermon Cloud (${CLOUD_SOON.toLowerCase()})`, disabled: !CLOUD_LIVE },
   { value: 'openai', label: 'OpenAI' },
   { value: 'groq', label: 'Groq' },
-  { value: 'assemblyai', label: 'AssemblyAI' },
   { value: 'gemini', label: 'Google Gemini' }
 ]
 
-/** Which encrypted key slot a cloud transcriber shares. */
+/**
+ * Which encrypted key slot a cloud transcriber shares.
+ *
+ * AutoSermon Cloud has none: it runs on the signed-in account, and the key
+ * field it used to show was read by nothing.
+ */
 const KEY_SLOT: Partial<Record<CloudProvider, AiProviderId>> = {
-  autosermon: 'cloud',
   openai: 'openai',
   groq: 'groq',
   gemini: 'gemini'
 }
+
+/** The two-letter code a regional choice such as "en-GB" belongs to. */
+const baseLanguage = (code: string | undefined): string => (code?.trim().split('-')[0] || 'en').toLowerCase()
 
 const LANGUAGES: Array<{ value: string; label: string }> = [
   { value: 'en', label: 'English (US)' },
@@ -81,6 +87,10 @@ interface LocalModel {
   installed: boolean
   /** Whether this computer should use it, which is a different question. */
   recommended: boolean
+  /** The model Local mode runs, which a language can make differ from the one chosen. */
+  active: boolean
+  /** Installed and not in use, so it can be removed. */
+  removable: boolean
 }
 
 export const TranscriptionPage: React.FC = () => {
@@ -111,34 +121,27 @@ const ModeTab: React.FC = () => {
           label="Mode"
           value={t.mode}
           options={[
-            { value: 'cloud' as TranscriptionMode, label: 'Cloud', title: 'Send audio to a cloud speech provider' },
-            { value: 'local' as TranscriptionMode, label: 'Local', title: 'Run a Whisper model on this computer' },
-            { value: 'remote' as TranscriptionMode, label: 'Remote', title: 'Use a transcription server on your network' }
+            { value: 'cloud' as TranscriptionMode, label: 'Cloud', title: 'Send audio to a cloud provider' },
+            { value: 'local' as TranscriptionMode, label: 'Local', title: 'Run a model on this computer' },
+            { value: 'remote' as TranscriptionMode, label: 'Remote', title: 'Use a server on your network' }
           ]}
           onChange={(mode) => void patchSettings({ transcription: { mode } })}
         />
         {running === 'listening' || running === 'starting' ? (
-          <NoteRow tone="warn">Transcription is running. The new mode takes effect on the next session.</NoteRow>
+          <NoteRow tone="warn">Applies the next time transcription starts</NoteRow>
         ) : null}
 
         {t.mode === 'cloud' ? <CloudSection provider={t.cloudProvider} settings={settings} /> : null}
-        {t.mode === 'local' ? <LocalSection current={t.localModel} /> : null}
+        {t.mode === 'local' ? <LocalSection current={t.localModel} language={t.language} /> : null}
         {t.mode === 'remote' ? <RemoteSection url={t.remoteUrl} /> : null}
 
         <SelectRow
           label="Recognition language"
-          desc="Used by every mode that supports a language hint."
           value={t.language}
           options={LANGUAGES}
           onChange={(language) => void patchSettings({ transcription: { language } })}
         />
-        <ActionRow
-          label="Model providers"
-          desc="API keys for AI search, notes and slide generation."
-          button="Open AI providers"
-          title="Go to the AI providers page"
-          onClick={() => setSettingsPage('ai')}
-        />
+        <ActionRow label="AI providers" button="Open" onClick={() => setSettingsPage('ai')} />
       </Card>
     </Stack>
   )
@@ -159,12 +162,11 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
     <>
       <SelectRow
         label="Provider"
-        desc="Where the audio is transcribed."
         value={provider}
         options={CLOUD_PROVIDERS}
         onChange={(next) => void patchSettings({ transcription: { cloudProvider: next as CloudProvider } })}
       />
-      {provider === 'autosermon' ? (
+      {provider === 'autosermon' && CLOUD_LIVE ? (
         /*
          * Read from the account service, not from settings.
          *
@@ -174,11 +176,7 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
          */
         <StatusRow
           label="AutoSermon Cloud"
-          desc={
-            account.signedIn
-              ? `Signed in as ${account.email ?? 'your account'} on the ${plan.name} plan.`
-              : 'Sign in to transcribe with your subscription.'
-          }
+          desc={account.signedIn ? `${account.email ?? 'Signed in'} · ${plan.name}` : undefined}
           status={account.signedIn ? (account.active ? 'Connected' : 'Subscription inactive') : 'Signed out'}
           tone={account.signedIn && account.active ? 'ok' : account.signedIn ? 'warn' : 'bad'}
           button={account.signedIn ? 'Account' : 'Sign in'}
@@ -189,33 +187,11 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
       {slot ? (
         <SecretRow
           label={`${label} API key`}
-          desc="Stored encrypted on this computer and never shown again."
+          desc="Stored encrypted"
           provider={slot}
           hasKey={settings.ai.providers[slot]?.hasKey ?? false}
           placeholder={provider === 'openai' ? 'sk-…' : 'Paste an API key'}
         />
-      ) : (
-        <NoteRow
-          tone="warn"
-          right={
-            <Button
-              size="sm"
-              onClick={() => void patchSettings({ transcription: { cloudProvider: 'openai' } })}
-              title="Switch to a provider this build can store a key for"
-            >
-              Use OpenAI instead
-            </Button>
-          }
-        >
-          AutoSermon cannot store a {label} key in this build — the encrypted key store covers AutoSermon Cloud,
-          OpenAI, Anthropic, Gemini, Groq and Ollama. Pick one of those, or run a Local model.
-        </NoteRow>
-      )}
-      {provider === 'autosermon' && !account.signedIn ? (
-        <NoteRow>
-          AutoSermon Cloud transcribes against your subscription, so it needs an account. Local mode runs on
-          this computer with no account and no allowance.
-        </NoteRow>
       ) : null}
     </>
   )
@@ -249,11 +225,13 @@ const speedVerdict = (
  */
 const ownEngine = (id: string): boolean => id.startsWith('nvidia-')
 
-const LocalSection: React.FC<{ current: string }> = ({ current }) => {
+const LocalSection: React.FC<{ current: string; language: string }> = ({ current, language }) => {
   const patchSettings = useStore((s) => s.patchSettings)
   const settings = useStore((s) => s.settings)
   const speeds = settings?.transcription.modelSpeed ?? {}
   const [timing, setTiming] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<string | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState<LocalModel | null>(null)
   const { push } = useToast()
 
   /*
@@ -314,10 +292,10 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
   }, [])
 
   /** Downloads a build for this platform, where the project publishes one. */
-  const getEngine = useCallback(async () => {
+  const getEngine = useCallback(async (replace = false) => {
     setGettingEngine(true)
     try {
-      const res = await window.autosermon['transcribe:installLocalEngine']()
+      const res = await window.autosermon['transcribe:installLocalEngine']({ replace })
       if (!res.ok) push('error', res.error ?? 'The speech engine could not be installed.')
       setEngine(await window.autosermon['transcribe:localEngine']())
     } catch (err) {
@@ -366,6 +344,21 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
     }
   }
 
+  /** Deletes the model's files; main refuses the one in use. */
+  const remove = async (m: LocalModel): Promise<void> => {
+    setRemoving(m.id)
+    try {
+      const res = await window.autosermon['transcribe:removeLocalModel'](m.id)
+      if (res.ok) push('success', `${m.name} removed.`)
+      else push('error', res.error ?? `Could not remove ${m.name}.`)
+    } catch (err) {
+      push('error', `Could not remove ${m.name}. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setRemoving(null)
+      await load()
+    }
+  }
+
   if (models === null) {
     return (
       <div className={c.note}>
@@ -389,8 +382,8 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
     return (
       <div style={{ padding: '8px 20px 16px' }}>
         <Empty dashed>
-          No local models are available for this platform yet.
-          <Button size="sm" onClick={() => void load()} title="Look again">
+          No local models available for this computer
+          <Button size="sm" onClick={() => void load()}>
             Check again
           </Button>
         </Empty>
@@ -408,6 +401,24 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
    * this page, which had no such control. Now the page says which half is
    * missing and offers the one that can fix it.
    */
+  /*
+   * What Local mode will actually run. NVIDIA's pair hears English only, so
+   * for any other language main puts a Whisper model in its place (modes.ts),
+   * and the page says so rather than showing the pair as in use.
+   */
+  const running = models.find((m) => m.active)?.id ?? current
+  const englishOnly = ownEngine(current) && baseLanguage(language) !== 'en'
+  const chosenName = models.find((m) => m.id === current)?.name ?? 'NVIDIA Nemotron + Parakeet'
+  const standIn = englishOnly ? models.find((m) => m.active && !ownEngine(m.id)) : undefined
+  const languageName = LANGUAGES.find((l) => l.value === language)?.label ?? language
+  const languageNote = englishOnly ? (
+    <NoteRow tone="warn">
+      {standIn?.installed
+        ? `${chosenName} is English only; ${standIn.name} is used for ${languageName}`
+        : `${chosenName} is English only; install ${standIn?.name ?? 'Small'} for ${languageName}`}
+    </NoteRow>
+  ) : null
+
   const engineRow = (
     <div className={c.listRow}>
       <span className={c.listMain}>
@@ -422,49 +433,29 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
              * backend that fails to load says nothing at all.
              */
             engine.backend !== 'cpu' ? (
-              <Badge
-                color="var(--accent)"
-                title={`Running on the graphics chip through ${engine.backend === 'cuda' ? 'CUDA' : engine.backend === 'vulkan' ? 'Vulkan' : 'Metal'} — the largest model is usable here`}
-              >
-                Ready · graphics card
-              </Badge>
+              <Badge color="var(--accent)">Ready · graphics card</Badge>
             ) : engine.resident ? (
-              <Badge title="The engine stays loaded, so a window costs about a quarter as much">
-                Ready · fast
-              </Badge>
+              <Badge>Ready · fast</Badge>
             ) : (
-              <Badge
-                color="var(--warn)"
-                title="Reinstall the engine to get the resident server, which is about four times faster"
-              >
+              <Badge color="var(--warn)" title="Reinstall the engine to speed it up">
                 Ready · slow
               </Badge>
             )
-          ) : ownEngine(current) ? (
-            <Badge title="Only the whisper models run on it">For Base and Small</Badge>
+          ) : ownEngine(running) ? (
+            <Badge>For Base and Small</Badge>
           ) : (
-            <Badge color="var(--warn)" title="Local transcription cannot start without it">
-              Needed
-            </Badge>
+            <Badge color="var(--warn)">Needed</Badge>
           )}
         </span>
-        <span className={c.listSub}>
-          {engine?.path
-            ? engine.source === 'chosen'
-              ? engine.path
-              : engine.source === 'env'
-                ? `${engine.path} · from AUTOSERMON_WHISPER_BIN`
-                : engine.source === 'installed'
-                  ? `${engine.path} · downloaded from the whisper.cpp releases`
-                  : `${engine.path} · shipped with this build`
-            : engine?.missingChosen
-              ? 'The program you chose is no longer there. Locate it again, or clear it.'
-              : ownEngine(current)
-                ? 'Runs Base and Small, and is downloaded with either of them.'
-                : canInstallEngine
-                ? 'A whisper.cpp program runs the model. It is downloaded with your first model, or get it now.'
-                : 'A whisper.cpp program runs the model, and none is published for this computer. Install one yourself, then locate it.'}
-        </span>
+        {engine?.path ? (
+          <span className={c.listSub}>{engine.path}</span>
+        ) : engine?.missingChosen ? (
+          <span className={c.listSub}>The chosen engine is missing</span>
+        ) : ownEngine(running) ? null : (
+          <span className={c.listSub}>
+            {canInstallEngine ? 'Downloaded with your first model' : 'No download available for this computer'}
+          </span>
+        )}
         {/*
           What the machine can do, in one line — and only while it is not
           already doing it. Once the engine has said it loaded a graphics
@@ -475,12 +466,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
       </span>
       <span style={{ display: 'flex', gap: 8 }}>
         {!engine?.path && canInstallEngine && (
-          <Button
-            variant="primary"
-            disabled={gettingEngine}
-            onClick={() => void getEngine()}
-            title="Download a whisper.cpp build for this computer"
-          >
+          <Button variant="primary" disabled={gettingEngine} onClick={() => void getEngine()}>
             {gettingEngine ? <Spinner /> : null}
             {gettingEngine ? 'Getting…' : gpu?.accelerable ? 'Get engine · graphics card' : 'Get engine'}
           </Button>
@@ -488,17 +474,13 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
         {engine?.source === 'chosen' && (
           <Button
             variant="ghost"
-            title="Forget this program and look next to the models again"
+            title="Forget the chosen engine"
             onClick={() => void window.autosermon['transcribe:clearLocalEngine']().then(setEngine)}
           >
             Clear
           </Button>
         )}
-        <Button
-          disabled={locating}
-          onClick={() => void locate()}
-          title="Choose a whisper.cpp program on this computer"
-        >
+        <Button disabled={locating} onClick={() => void locate()} title="Choose a whisper.cpp program">
           {locating ? <Spinner /> : null}
           {engine?.path ? 'Change engine' : 'Locate engine'}
         </Button>
@@ -508,6 +490,7 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
 
   return (
     <>
+      {languageNote}
       {engineRow}
       {models.map((m) => (
         <div key={m.id} className={c.listRow}>
@@ -520,33 +503,19 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
                 computer should use, which is why the most accurate model is
                 not always the recommended one.
               */}
-              <Badge title="How accurate this model is, on any computer">{m.tag}</Badge>
+              <Badge>{m.tag}</Badge>
               {m.recommended ? (
                 <Badge
                   color="var(--accent)"
-                  title={
-                    speeds[m.id]
-                      ? `Measured at ${speeds[m.id].ratio.toFixed(1)}× real time on this computer`
-                      : "Fits this computer's memory and cores"
-                  }
+                  title={speeds[m.id] ? `Measured at ${speeds[m.id].ratio.toFixed(1)}× real time` : undefined}
                 >
                   Recommended
                 </Badge>
               ) : null}
-              {m.id === current && m.installed && (engine?.path || ownEngine(m.id)) ? (
-                <Badge title="Used for local transcription">In use</Badge>
-              ) : null}
+              {m.active && m.installed && (engine?.path || ownEngine(m.id)) ? <Badge>In use</Badge> : null}
             </span>
             <span className={c.listSub}>
               {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
-              {/*
-                NVIDIA's pair brings its own library, so it needs no
-                whisper.cpp — and it does not use the graphics chip, so it runs
-                on the processor whatever the machine has. Both facts change
-                what an operator should expect, so both are on the row rather
-                than in a help page.
-              */}
-              {ownEngine(m.id) ? ' · brings its own engine, runs on the processor' : null}
               {m.installed && speeds[m.id] ? (
                 <>
                   {' · '}
@@ -557,19 +526,29 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
               ) : null}
             </span>
           </span>
-          {/* The speed check drives whisper's own engine, so it cannot time the others. */}
-          {m.installed && !speeds[m.id] && !ownEngine(m.id) ? (
+          {/*
+            The speed check drives whisper's own engine, so it cannot time the
+            others. Offered again once measured: the answer changes with the
+            engine (a graphics card build) and with what else the computer runs.
+          */}
+          {m.installed && !ownEngine(m.id) ? (
             <Button
               disabled={timing !== null || !engine?.path}
               onClick={() => void measure(m.id)}
-              title={
-                engine?.path
-                  ? 'Time this model on this computer'
-                  : 'The speech engine has to be installed first'
-              }
+              title={engine?.path ? undefined : 'Install the engine first'}
             >
               {timing === m.id ? <Spinner /> : null}
               {timing === m.id ? 'Timing…' : 'Check speed'}
+            </Button>
+          ) : null}
+          {m.removable ? (
+            <Button
+              variant="ghost"
+              disabled={removing !== null || installing !== null || timing === m.id}
+              onClick={() => setConfirmRemove(m)}
+            >
+              {removing === m.id ? <Spinner /> : null}
+              {removing === m.id ? 'Removing…' : 'Remove'}
             </Button>
           ) : null}
           {m.installed ? (
@@ -577,16 +556,11 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
               variant={m.id === current ? 'ghost' : 'default'}
               disabled={m.id === current}
               onClick={() => void patchSettings({ transcription: { localModel: m.id } })}
-              title="Use this model for local transcription"
             >
               {m.id === current ? 'Selected' : 'Use'}
             </Button>
           ) : (
-            <Button
-              onClick={() => void install(m.id)}
-              disabled={installing !== null}
-              title={`Download ${m.name} (${bytes(m.size)})`}
-            >
+            <Button onClick={() => void install(m.id)} disabled={installing !== null}>
               {installing === m.id ? <Spinner /> : null}
               {installing === m.id ? 'Installing…' : 'Install'}
             </Button>
@@ -603,40 +577,48 @@ const LocalSection: React.FC<{ current: string }> = ({ current }) => {
         <NoteRow
           tone="warn"
           right={
-            <Button size="sm" disabled={installing !== null} onClick={() => void install(current)}>
-              Update engine
-            </Button>
+            // Only an engine AutoSermon installed can be updated from here; one the operator chose is theirs.
+            engine.source === 'installed' ? (
+              <Button size="sm" disabled={gettingEngine || installing !== null} onClick={() => void getEngine(true)}>
+                Update engine
+              </Button>
+            ) : undefined
           }
         >
-          This engine reloads the model for every window, which is about four times slower than it needs
-          to be. Updating it lets words appear while somebody is still speaking.
+          This engine is outdated and slow
         </NoteRow>
       ) : null}
-      {engine?.path ? (
-        <NoteRow>Local models run entirely on this computer. Nothing leaves the building.</NoteRow>
-      ) : ownEngine(current) ? (
+      {engine?.path ? null : ownEngine(running) ? (
         /*
          * NVIDIA's pair carries its own engine, so the whisper warning below is
          * not true of it: it would tell an operator their working setup is
          * about to fall back to Cloud.
          */
-        <NoteRow>
-          NVIDIA's models bring their own engine, so whisper.cpp is not needed. Local models run entirely on this
-          computer.
-        </NoteRow>
+        null
       ) : (
         <NoteRow tone="warn">
           {canInstallEngine
-            ? 'A model on its own cannot transcribe. Installing a model gets the engine too — until then, starting Local falls back to Cloud.'
+            ? 'Without an engine, Local falls back to Cloud'
             : /*
                * Said plainly because it is true: the whisper.cpp project
                * publishes no command-line build for macOS, only a library.
                * Claiming otherwise would send an operator looking for a
                * download that does not exist.
                */
-              'A model on its own cannot transcribe, and whisper.cpp publishes no ready-made program for this computer. On a Mac, “brew install whisper-cpp” provides one; then use Locate engine. Until then, starting Local falls back to Cloud.'}
+              'Without an engine, Local falls back to Cloud. On a Mac, run “brew install whisper-cpp”, then Locate engine.'}
         </NoteRow>
       )}
+      <ConfirmDialog
+        open={confirmRemove !== null}
+        title={confirmRemove ? `Remove ${confirmRemove.name}?` : ''}
+        danger
+        confirmLabel="Remove"
+        message={confirmRemove ? `Frees ${bytes(confirmRemove.size)}` : ''}
+        onConfirm={() => {
+          if (confirmRemove) void remove(confirmRemove)
+        }}
+        onClose={() => setConfirmRemove(null)}
+      />
     </>
   )
 }
@@ -647,27 +629,28 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
 
+  /*
+   * Asked of main, which connects exactly as Remote mode will. A fetch from
+   * here reached a different URL over a different protocol, and the other
+   * computer's server refuses it anyway (no CORS headers), so every AutoSermon
+   * tested Unreachable.
+   */
   const test = async (): Promise<void> => {
     if (!url.trim()) {
-      push('warn', 'Enter a server URL first.')
+      push('warn', 'Enter the other computer’s address first.')
       return
     }
     setBusy(true)
     setResult(null)
-    const started = performance.now()
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => controller.abort(), 5000)
     try {
-      const res = await fetch(url, { method: 'GET', signal: controller.signal, mode: 'cors' })
-      const ms = Math.round(performance.now() - started)
-      setResult({ ok: res.ok, text: res.ok ? `Responded in ${ms} ms (HTTP ${res.status})` : `HTTP ${res.status}` })
-    } catch (err) {
+      const res = await window.autosermon['transcribe:testRemote'](url)
       setResult({
-        ok: false,
-        text: controller.signal.aborted ? 'No response within 5 seconds' : err instanceof Error ? err.message : String(err)
+        ok: res.ok,
+        text: res.ok ? `Responded in ${Math.round(res.ms ?? 0)} ms` : (res.error ?? 'No answer')
       })
+    } catch (err) {
+      setResult({ ok: false, text: err instanceof Error ? err.message : String(err) })
     } finally {
-      window.clearTimeout(timer)
       setBusy(false)
     }
   }
@@ -675,14 +658,13 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
   return (
     <>
       <TextRow
-        label="Server URL"
-        desc="A transcription server on your network, for example http://10.0.0.20:8080/asr"
+        label="Server address"
+        desc="Another AutoSermon with its server on"
         value={url}
-        type="url"
-        placeholder="http://10.0.0.20:8080/asr"
+        placeholder="192.168.1.20:9876"
         onCommit={(remoteUrl) => void patchSettings({ transcription: { remoteUrl } })}
         right={
-          <Button onClick={() => void test()} disabled={busy} title="Send a request to this URL">
+          <Button onClick={() => void test()} disabled={busy}>
             {busy ? <Spinner /> : null}
             Test
           </Button>
@@ -803,14 +785,14 @@ const MicrophoneTab: React.FC = () => {
       <Card title="Input">
         <SelectRow
           label="Microphone"
-          desc={needsPermission ? 'Allow microphone access to see device names.' : `${devices.length} input device${devices.length === 1 ? '' : 's'} found`}
+          desc={needsPermission ? 'Run the test once to show device names' : undefined}
           value={options.some((o) => o.value === t.microphoneId) ? t.microphoneId : 'default'}
           options={options}
           onChange={(microphoneId) => void patchSettings({ transcription: { microphoneId } })}
         />
         <SwitchRow
           label="Noise reduction"
-          desc="Filters steady background noise out of the microphone. Leave it off for a choir: it treats a held note as noise."
+          desc="Can cut held notes; leave off for choirs"
           checked={t.noiseReduction}
           onChange={(noiseReduction) => void patchSettings({ transcription: { noiseReduction } })}
         />
@@ -818,30 +800,22 @@ const MicrophoneTab: React.FC = () => {
           label="Sample rate"
           value={String(t.sampleRate)}
           options={[
-            { value: '16000', label: '16 kHz', title: 'Smallest bandwidth; fine for speech models' },
+            { value: '16000', label: '16 kHz' },
             { value: '44100', label: '44.1 kHz' },
             { value: '48000', label: '48 kHz', title: 'Matches most USB interfaces' }
           ]}
           onChange={(v) => void patchSettings({ transcription: { sampleRate: Number(v) as 16000 | 44100 | 48000 } })}
         />
-        <Row label="Input level" desc="Opens the selected microphone and shows the live signal.">
+        <Row label="Input level">
           <span className={c.controls}>
             <span className={c.meter} aria-hidden>
               <span className={c.meterFill} style={{ width: `${Math.round(level * 100)}%` }} />
             </span>
-            <Button
-              onClick={() => (testing ? stopTest() : void startTest(t.microphoneId))}
-              title={testing ? 'Stop the microphone test' : 'Start a microphone test'}
-            >
+            <Button onClick={() => (testing ? stopTest() : void startTest(t.microphoneId))}>
               {testing ? 'Stop test' : 'Test'}
             </Button>
           </span>
         </Row>
-        {needsPermission ? (
-          <NoteRow tone="warn">
-            Device names are hidden until microphone access is granted. Run the test once to grant it.
-          </NoteRow>
-        ) : null}
       </Card>
     </Stack>
   )
@@ -869,46 +843,45 @@ const AdvancedTab: React.FC = () => {
       <Card title="Requests from the room">
         <SegRow
           label="When someone asks the desk for something"
-          desc="“Media, can you give us Zechariah 4:7”, “next verse please”, “bring it back”. Heard from settled words only, so a verse the preacher simply cites still goes up in under a second either way."
           value={r.mode}
           options={[
             { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
-            { value: 'suggest', label: 'Suggest', title: 'Write what it would do on the transcript rail, and change nothing' },
-            { value: 'act', label: 'Act', title: 'Carry them out, with an undo for a minute afterwards' }
+            { value: 'suggest', label: 'Suggest', title: 'Show suggestions on the transcript rail' },
+            { value: 'act', label: 'Act', title: 'Carry out requests, with undo' }
           ]}
           onChange={(mode) => patchRequests({ mode: mode as typeof r.mode })}
         />
         <SwitchRow
           label="Scripture"
-          desc="Show a passage asked for, move inside it, put back what was replaced."
+          desc="“Media, can you give us Zechariah 4:7”"
           checked={r.scripture}
           disabled={r.mode === 'off'}
           onChange={(scripture) => patchRequests({ scripture })}
         />
         <SwitchRow
           label="Slides"
-          desc="“Next slide please” moves inside the deck that is live. It never loads another item."
+          desc="“Next slide please”"
           checked={r.deck}
           disabled={r.mode === 'off'}
           onChange={(deck) => patchRequests({ deck })}
         />
         <SwitchRow
           label="Translations"
-          desc="“In the Amplified” re-reads the verse that is up. A version that is not installed is reported, not guessed at."
+          desc="“In the Amplified”"
           checked={r.translation}
           disabled={r.mode === 'off'}
           onChange={(translation) => patchRequests({ translation })}
         />
         <SwitchRow
           label="Keep a verse up when asked"
-          desc="“Leave it up”, and while the passage is still being read aloud, extends the clear time instead of letting it time out."
+          desc="“Leave it up”"
           checked={r.holdTimer}
           disabled={r.mode === 'off'}
           onChange={(holdTimer) => patchRequests({ holdTimer })}
         />
         <NumberRow
           label="Times one verse may be held"
-          desc="Each hold adds another clear time. Three at two minutes is six minutes, and then it clears."
+          desc="Each hold adds one clear time"
           value={r.holdRenewals}
           min={1}
           max={10}
@@ -917,14 +890,13 @@ const AdvancedTab: React.FC = () => {
         />
         <SwitchRow
           label="Clear the screen when asked"
-          desc="Off by design: nobody asked for it in fifteen recorded services, and a blank screen is the one mistake a whole congregation sees."
           checked={r.takeDown}
           disabled={r.mode === 'off'}
           onChange={(takeDown) => patchRequests({ takeDown })}
         />
         <SwitchRow
           label="Follow a reader who says a bare verse number"
-          desc="Off by design: “Verse 7.” is an instruction in one service and preaching in another. On, it may only step inside the passage already up."
+          desc="“Verse 7”, within the passage on screen"
           checked={r.followReader}
           disabled={r.mode === 'off' || !r.scripture}
           onChange={(followReader) => patchRequests({ followReader })}
@@ -932,14 +904,12 @@ const AdvancedTab: React.FC = () => {
       </Card>
       <Card title="Advanced">
         <SwitchRow
-          label="Keep sermon history"
-          desc={`Store transcripts locally for ${t.historyDays} days`}
+          label="Keep transcript history"
           checked={t.keepHistory}
           onChange={(keepHistory) => void patchSettings({ transcription: { keepHistory } })}
         />
         <NumberRow
           label="Retention"
-          desc="Days a transcript is kept before it is deleted."
           value={t.historyDays}
           min={1}
           max={3650}
@@ -949,24 +919,16 @@ const AdvancedTab: React.FC = () => {
         />
         <NumberRow
           label="Silence timeout"
-          desc="Seconds before a paragraph break"
+          desc="Pause before a paragraph break"
           value={t.silenceTimeout}
           min={1}
           max={120}
           onCommit={(silenceTimeout) => void patchSettings({ transcription: { silenceTimeout } })}
           right={<span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>seconds</span>}
         />
-        <SwitchRow
-          label="Punctuation"
-          desc="Ask the provider for punctuation and capitalisation where it supports it."
-          checked={t.punctuation}
-          onChange={(punctuation) => void patchSettings({ transcription: { punctuation } })}
-        />
         <ActionRow
           label="Transcript history"
-          desc="Browse, export and delete past sessions."
           button="Open transcript history"
-          title="Open the transcript history"
           onClick={() => setOverlay({ transcriptHistoryOpen: true })}
         />
       </Card>

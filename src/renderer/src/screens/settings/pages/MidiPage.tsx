@@ -207,7 +207,7 @@ export const MidiPage: React.FC = () => {
      * "no" — MIDI here is Chromium's Web MIDI, which exists in the renderer
      * and nowhere else — so the fallback dressed a certainty up as an attempt.
      */
-    push('error', 'No MIDI output is connected. Plug in an interface or start a virtual port, then refresh.')
+    push('error', 'No MIDI output connected. Connect one, then refresh.')
   }
 
   return (
@@ -215,21 +215,15 @@ export const MidiPage: React.FC = () => {
       <PageHead
         id="midi"
         actions={
-          <Button onClick={() => void connect()} title="Look for MIDI devices again">
+          <Button onClick={() => void connect()}>
             Refresh devices
           </Button>
         }
       />
       <Stack>
-        <Card
-          title="Actions from MIDI"
-          desc="A note or controller runs the action, exactly as if its key had been pressed."
-        >
+        <Card title="Actions from MIDI">
           {support === 'unsupported' ? (
-            <NoteRow tone="warn">
-              Web MIDI is not available in this runtime, so AutoSermon cannot open a MIDI port here. Nothing on this
-              page will work until it is.
-            </NoteRow>
+            <NoteRow tone="warn">MIDI is not available on this computer</NoteRow>
           ) : null}
           {support === 'denied' ? (
             <NoteRow tone="warn" right={<Button size="sm" onClick={() => void connect()}>Retry</Button>}>
@@ -238,18 +232,14 @@ export const MidiPage: React.FC = () => {
           ) : null}
           <SelectRow
             label="Listen to"
-            desc={
-              inputs.length === 0
-                ? 'No MIDI inputs are connected.'
-                : `${inputs.length} input${inputs.length === 1 ? '' : 's'} available`
-            }
+            desc={inputs.length === 0 ? 'No MIDI inputs connected' : undefined}
             value={inputs.some((i) => i.id === midi.inputId) ? midi.inputId : ''}
-            options={[{ value: '', label: 'Every input' }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
+            options={[{ value: '', label: 'All inputs' }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
             onChange={(inputId) => void patchSettings({ midi: { inputId } })}
           />
 
           {bindings.length === 0 ? (
-            <NoteRow>Nothing is mapped. Add a mapping, then press the pad or pedal that should run it.</NoteRow>
+            <NoteRow>No mappings yet</NoteRow>
           ) : (
             bindings.map((binding) => (
               <Row
@@ -258,7 +248,7 @@ export const MidiPage: React.FC = () => {
                   <Select
                     value={binding.action}
                     options={ACTIONS}
-                    title="What this message does"
+                    title="Action"
                     onChange={(e) =>
                       write(
                         bindings.map((b) => (b.id === binding.id ? { ...b, action: e.target.value as MidiAction } : b))
@@ -272,14 +262,13 @@ export const MidiPage: React.FC = () => {
                   <Button
                     variant={learn === binding.id ? 'primary' : 'default'}
                     onClick={() => setLearn(learn === binding.id ? null : binding.id)}
-                    title={learn === binding.id ? 'Stop listening' : 'Press a pad, key or pedal to bind it'}
+                    title={learn === binding.id ? 'Stop listening' : 'Learn a new control'}
                   >
                     {learn === binding.id ? 'Press a control…' : describe(binding)}
                   </Button>
                   <Button
                     variant="danger"
                     onClick={() => write(bindings.filter((b) => b.id !== binding.id))}
-                    title="Remove this mapping"
                   >
                     Remove
                   </Button>
@@ -290,9 +279,7 @@ export const MidiPage: React.FC = () => {
 
           <ActionRow
             label="Add a mapping"
-            desc="Pick the action, then press the control that should run it."
             button="Add mapping"
-            title="Add a MIDI mapping"
             onClick={() => {
               const binding: MidiBinding = {
                 id: newId(),
@@ -314,13 +301,10 @@ export const MidiPage: React.FC = () => {
 
         <Card title="MIDI device">
           {deviceOptions.length === 0 ? (
-            <NoteRow>
-              No MIDI outputs are connected. Plug in an interface or start a virtual port, then refresh.
-            </NoteRow>
+            <NoteRow>No MIDI outputs connected</NoteRow>
           ) : (
             <SelectRow
               label="Output device"
-              desc={`${deviceOptions.length} device${deviceOptions.length === 1 ? '' : 's'} available`}
               value={value}
               options={deviceOptions}
               onChange={(deviceId) => void patchSettings({ midi: { deviceId } })}
@@ -329,7 +313,7 @@ export const MidiPage: React.FC = () => {
         </Card>
 
         {/* Outbound. These three are the note the button below sends. */}
-        <Card title="Test note" desc="The channel, note and velocity the test below sends.">
+        <Card title="Test note">
           <NumberRow
             label="Channel (1–16)"
             value={midi.channel}
@@ -354,9 +338,7 @@ export const MidiPage: React.FC = () => {
           />
           <ActionRow
             label="Test MIDI note"
-            desc="Send a test note using the current device and defaults."
             button="Send test note"
-            title="Send one note on and note off"
             onClick={() => void sendTest()}
           />
         </Card>

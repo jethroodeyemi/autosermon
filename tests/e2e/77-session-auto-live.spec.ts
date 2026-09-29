@@ -80,7 +80,7 @@ test('a session can be silenced without touching the church setting', async () =
 
   const row = h.page.locator('[role="row"]', { hasText: 'Testimonies' }).first()
   await expect(row).toBeVisible({ timeout: 10_000 })
-  await row.getByTitle('Edit session').click()
+  await row.getByRole('button', { name: 'Edit', exact: true }).click()
 
   const dialog = h.page.getByRole('dialog')
   await expect(dialog).toBeVisible()

@@ -6,6 +6,9 @@
  * why, because a black browser tab is indistinguishable from a broken one.
  */
 import { expect, test, chromium, type Browser, type Page } from '@playwright/test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type { Output, ServerStatus } from '../../src/shared/types'
 
@@ -14,8 +17,34 @@ let browser: Browser
 let display: Page
 const PORT = 19_857
 
+/**
+ * A profile signed in on Standard, the plan that includes the web display.
+ *
+ * The same account.json the main process keeps after a gateway sync, so the
+ * app boots believing it, with no gateway or token involved (see spec 32).
+ */
+function standardProfile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-e2e-57-'))
+  writeFileSync(
+    join(dir, 'account.json'),
+    JSON.stringify({
+      version: 1,
+      account: {
+        signedIn: true,
+        email: 'spec57@church.test',
+        plan: 'standard',
+        active: true,
+        usage: { credits: 0, minutes: 0, since: new Date().toISOString(), devices: 1 }
+      },
+      unreported: { credits: 0, minutes: 0 }
+    }),
+    'utf8'
+  )
+  return dir
+}
+
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ userData: standardProfile() })
   // A port of this spec's own: another spec on the default would lose the race.
   await invoke(h.page, 'settings:patch', { network: { port: PORT } })
   const status = await invoke<ServerStatus>(h.page, 'server:start')
@@ -116,4 +145,67 @@ test('the media layer reaches the browser under the slide', async () => {
     )
     .toBe('')
   await invoke(h.page, 'program:clear')
+})
+
+test('a verse fades or cuts as the mirrored screen’s theme says', async () => {
+  /*
+   * "Fade when content changes" on the output theme is the one control for
+   * this now. The browser follows the theme of the screen it mirrors, the way
+   * each screen follows its own.
+   */
+  const verse = {
+    type: 'scripture',
+    ref: 'John 3:16',
+    translation: 'KJV',
+    verses: [{ ref: 'John 3:16', bookIndex: 43, book: 'John', chapter: 3, verse: 16, text: '57 For God so loved', translation: 'KJV' }]
+  }
+  const snap = await invoke<{ layouts: Array<{ id: string; target: string; fadeOnChange: boolean }> }>(
+    h.page,
+    'library:snapshot'
+  )
+  const base = snap.layouts.find((l) => l.target === 'scripture')!
+  const cut = { ...base, id: '57-layout-cut', name: '57 Cut', fadeOnChange: false }
+  await invoke(h.page, 'library:saveLayout', cut)
+  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
+  const mirrored = outputs[0]!
+  await invoke(h.page, 'settings:patch', { display: { web: { outputId: mirrored.id } } })
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: cut.id })
+
+  const duration = (): Promise<string> =>
+    display.evaluate(() => {
+      const shown = Array.from(document.querySelectorAll<HTMLElement>('.scene')).find((s) => s.innerText.includes('57 For God'))
+      return shown ? shown.style.transitionDuration : ''
+    })
+
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:show', verse)
+  await expect.poll(duration, { timeout: 10_000 }).toBe('0ms')
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: base.id })
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:show', verse)
+  await expect.poll(duration, { timeout: 10_000 }).not.toBe('0ms')
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
+  await invoke(h.page, 'settings:patch', { display: { web: { outputId: null } } })
+  await invoke(h.page, 'library:deleteLayout', cut.id).catch(() => undefined)
+  await invoke(h.page, 'program:clear')
+})
+
+test('on a plan without the web display the page says so instead of showing the program', async () => {
+  /*
+   * Only the Web display switch used to check the plan, while the server it
+   * starts is also started by Network, the remote link and the media window —
+   * so /display answered on every plan. Signing out drops to Free.
+   */
+  await invoke(h.page, 'account:signOut')
+  const res = await fetch(`http://127.0.0.1:${PORT}/display`)
+  expect(res.status).toBe(403)
+  const page = await res.text()
+  expect(page, 'the page must say what is missing').toContain('Web output needs an AutoSermon account on Standard.')
+  expect(page, 'and must not be the display').not.toContain('id="stage"')
+
+  const index = await (await fetch(`http://127.0.0.1:${PORT}/`)).text()
+  expect(index, 'the start page must not link to a refused page').not.toContain('href="/display"')
 })

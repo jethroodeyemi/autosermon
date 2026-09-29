@@ -81,8 +81,8 @@ test.afterAll(async () => {
 test('the session names its presentation in Edit session, and a change there is saved', async () => {
   await goTo(h.page, 'timer')
   const row = h.page.getByRole('row').filter({ hasText: 'The WORD' })
-  await row.getByTitle('Edit session').click()
-  const picker = h.page.getByTitle('The presentation to follow while this session runs')
+  await row.getByRole('button', { name: 'Edit', exact: true }).click()
+  const picker = h.page.getByRole('dialog').getByLabel('Presentation')
   await expect(picker).toHaveValue(deck.id)
   await expect(picker.locator('option', { hasText: 'faith-sermon' })).toHaveCount(1)
 
@@ -94,7 +94,7 @@ test('the session names its presentation in Edit session, and a change there is 
       ?.sessions.find((s) => s.name === 'The WORD')?.presentationId
   await expect.poll(saved).toBeNull()
 
-  await row.getByTitle('Edit session').click()
+  await row.getByRole('button', { name: 'Edit', exact: true }).click()
   await picker.selectOption(deck.id)
   await h.page.getByRole('button', { name: 'Save session' }).click()
   await expect.poll(saved).toBe(deck.id)

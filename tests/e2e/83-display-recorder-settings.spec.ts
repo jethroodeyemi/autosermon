@@ -1,15 +1,15 @@
 /**
  * Settings that change how something is shown or captured, seen taking effect.
  *
- * "Fade scripture transition" was on the Display page and sent to every screen,
- * and nothing on any screen read it; it now decides how a verse comes and goes.
+ * Whether a verse fades is decided per screen by its output theme's "Fade when
+ * content changes"; the program-wide switch that did it for every screen is gone.
  * The recorder's four settings — which camera, which microphone for video and
  * for audio, and the video bitrate — are checked where they matter: in what
  * the app asks the browser for when it opens the devices and the recorder.
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { goTo, invoke, launch, type Harness } from './helpers'
-import type { ProgramState, Settings } from '../../src/shared/types'
+import type { Output, ProgramState, Settings } from '../../src/shared/types'
 
 let h: Harness
 const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
@@ -30,19 +30,57 @@ const verse = {
   verses: [{ ref: 'John 3:16', bookIndex: 43, book: 'John', chapter: 3, verse: 16, text: 'For God so loved the world…', translation: 'KJV' }]
 }
 
-test('scripture fades in and out, or cuts, as Display says', async () => {
-  for (const fadeScripture of [true, false]) {
-    await invoke(h.page, 'settings:patch', { display: { fadeScripture } })
-    await invoke(h.page, 'program:clear')
-    await invoke(h.page, 'program:show', verse)
-    expect((await program()).transition.kind, `showing with fade ${fadeScripture}`).toBe(fadeScripture ? 'fade' : 'none')
-    await invoke(h.page, 'program:clearSlide')
-    expect((await program()).transition.kind, `clearing with fade ${fadeScripture}`).toBe(fadeScripture ? 'fade' : 'none')
+test('a verse fades or cuts on each screen as that screen’s output theme says', async () => {
+  /*
+   * "Fade when content changes" in the output theme editor used to reach only
+   * the editor's preview, while a "Fade scripture transition" switch on the
+   * Web display tab decided for every screen at once. The theme's switch is
+   * the one control now, and it decides on the screen that wears the theme.
+   */
+  const snap = await invoke<{ layouts: Array<{ id: string; target: string }> }>(h.page, 'library:snapshot')
+  const base = snap.layouts.find((l) => l.target === 'scripture')!
+  const cut = { ...base, id: '83-layout-cut', name: '83 Cut', fadeOnChange: false }
+  const fade = { ...base, id: '83-layout-fade', name: '83 Fade', fadeOnChange: true }
+  await invoke(h.page, 'library:saveLayout', cut)
+  await invoke(h.page, 'library:saveLayout', fade)
+
+  const cutting = await invoke<Output>(h.page, 'program:addOutput', '83 Cutting', null, { windowed: true })
+  const fading = await invoke<Output>(h.page, 'program:addOutput', '83 Fading', null, { windowed: true })
+  await invoke(h.page, 'program:updateOutput', cutting.id, { scriptureLayoutId: cut.id })
+  await invoke(h.page, 'program:updateOutput', fading.id, { scriptureLayoutId: fade.id })
+  await invoke(h.page, 'program:setLive', true)
+
+  const windowFor = async (id: string): Promise<Page> => {
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      const win = h.app.windows().find((w) => w.url().includes('projection.html') && w.url().includes(`output=${id}`))
+      if (win) return win
+      await h.page.waitForTimeout(150)
+    }
+    throw new Error(`no window for ${id}`)
   }
-  // Only scripture: a message still fades with scripture fades off.
-  await invoke(h.page, 'program:show', { type: 'message', text: 'not a verse' })
+  /** The entrance animation on whatever a window is painting now. */
+  const entrance = (win: Page): Promise<string> =>
+    win.evaluate(() => {
+      const el = document.querySelector<HTMLElement>('[data-program-content]')
+      return el && el.innerText.includes('For God so loved') ? getComputedStyle(el).animationName : 'not painted'
+    })
+
+  const cutWin = await windowFor(cutting.id)
+  const fadeWin = await windowFor(fading.id)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:show', verse)
+  // The program still says "fade" for what an operator puts up; the screen's theme decides.
   expect((await program()).transition.kind).toBe('fade')
-  await invoke(h.page, 'settings:patch', { display: { fadeScripture: true } })
+  await expect.poll(() => entrance(cutWin), { timeout: 10_000 }).toBe('none')
+  await expect.poll(() => entrance(fadeWin), { timeout: 10_000 }).toBe('programFade')
+
+  await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:removeOutput', cutting.id)
+  await invoke(h.page, 'program:removeOutput', fading.id)
+  await invoke(h.page, 'library:deleteLayout', cut.id).catch(() => undefined)
+  await invoke(h.page, 'library:deleteLayout', fade.id).catch(() => undefined)
+  await invoke(h.page, 'program:clear')
 })
 
 test('the recorder opens the devices and bitrate the settings name', async () => {
@@ -106,4 +144,31 @@ test('the recorder opens the devices and bitrate the settings name', async () =>
   expect(text, 'the microphone for audio was not asked for').toContain(mics[mics.length - 1].id)
   const recorders = await h.page.evaluate(() => (window as unknown as { __recorders: Array<{ videoBitsPerSecond?: number }> }).__recorders)
   expect(recorders.some((r) => r.videoBitsPerSecond === 1_234_000), `no recorder took the bitrate: ${JSON.stringify(recorders)}`).toBe(true)
+})
+
+test('the recorder offers one file-name choice, and its example is a real file name', async () => {
+  await h.page.evaluate(() =>
+    (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+      .getState()
+      .setSettingsPage('recorder')
+  )
+  await h.page.waitForTimeout(400)
+
+  // The old switch that duplicated "Timestamp only" is gone.
+  await expect(h.page.getByText('Include session name in filename')).toHaveCount(0)
+  const select = h.page.getByTitle('File name', { exact: true })
+  const labels = await select.locator('option').allTextContents()
+  expect(labels).toEqual(['Session and time (Worship-2026-01-17_10-30-00)', 'Time only (2026-01-17_10-30-00)'])
+
+  // And a take really is named the way the example says.
+  await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp', outputFolder: '' } })
+  await select.selectOption('timestamp')
+  await expect
+    .poll(async () => (await invoke<Settings>(h.page, 'settings:get')).recorder.naming)
+    .toBe('timestamp')
+  await invoke(h.page, 'recorder:start', 'audio', { audio: 'audio/webm' })
+  const file = (await invoke<{ audio: { file?: string } }>(h.page, 'recorder:status')).audio.file ?? ''
+  await invoke(h.page, 'recorder:stop', 'audio')
+  expect(file.split(/[\\/]/).pop()).toMatch(/^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-\d+)?\.webm$/)
+  await invoke(h.page, 'settings:patch', { recorder: { naming: 'session-timestamp' } })
 })

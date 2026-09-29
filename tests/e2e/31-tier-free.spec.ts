@@ -32,6 +32,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, startFakeAsr, storeState, type FakeAsr } from './helpers'
+import { CLOUD_LIVE } from '../../src/shared/cloud'
 import {
   FEATURE_LABELS,
   PLANS,
@@ -187,12 +188,8 @@ test.describe('what Free is, feature by feature', () => {
     expect(FEATURES).toEqual([
       'cloudTranscription',
       'smartBibleSearch',
-      'paraphraseFull',
       'aiSlideBuilder',
       'aiImagesHd',
-      'keyPointExtraction',
-      'followAlong',
-      'smartRecorder',
       'proPresenter',
       'webOutput',
       'assistant',
@@ -375,6 +372,7 @@ test.describe('the app honours a spent Free allowance', () => {
   })
 
   test('starting AutoSermon Cloud transcription is refused, and says which allowance is gone', async () => {
+    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
     await invoke(page, 'transcribe:stop').catch(() => undefined)
     const before = (await invoke<AccountState>(page, 'account:state')).usage.minutes
 
@@ -421,9 +419,11 @@ test.describe('the app honours a spent Free allowance', () => {
     expect(slides.length).toBeGreaterThan(0)
   })
 
-  test('the assistant refuses on Free rather than answering for free', async () => {
+  test('the assistant with no AI provider asks for one instead of answering', async () => {
+    // AutoSermon Cloud is not live, so nothing is answered on our account: the
+    // church's own provider is the only way the assistant runs, on any plan.
     const reply = await invoke<{ text: string }>(page, 'ai:assistant', 'Summarise the sermon', {}, 'spec31-conv')
-    expect(reply.text).toMatch(/Standard/)
+    expect(reply.text).toMatch(/No AI provider is set up/)
   })
 
   test('unmetered work still runs, because Free is not a lock-out', async () => {
@@ -457,6 +457,7 @@ test.describe('signed out', () => {
   })
 
   test('cloud transcription is refused for want of an account, not for want of minutes', async () => {
+    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
     // Free includes the feature and the allowance is now untouched, so the tier
     // gate opens — and the app must still refuse, because there is no account
     // to bill. Getting this the wrong way round would tell a brand new operator
@@ -487,23 +488,23 @@ test.describe('the UI blocks what Free cannot start', () => {
     // Leave nothing switched on for the next describe, whatever happened above.
     await invoke(page, 'settings:patch', {
       display: { web: { enabled: false }, ndi: { enabled: false } },
-      ai: { defaultProvider: 'cloud' }
+      ai: { defaultProvider: '' }
     })
     await invoke(page, 'server:stop').catch(() => undefined)
   })
 
-  test('the AI slide builder button carries its lock and the reason', async () => {
+  test('the AI slide builder button says it needs an AI provider, not a plan', async () => {
     await goTo(page, 'service')
     const button = page.getByRole('button', { name: /AI slide builder/ })
     await expect(button).toBeVisible()
 
-    // The control is never hidden — an operator should see what the app can do
-    // before deciding whether to pay for it — but it must say what it needs.
-    await expect(button).toHaveAttribute('title', 'AI slide builder needs an AutoSermon account on Standard.')
-    await expect(button).toContainText('Standard')
+    // The control is never hidden, but it must say what it needs. With Cloud
+    // not live that is a provider of the church's own, on every plan.
+    await expect(button).toHaveAttribute('title', 'Needs an AI provider')
+    await expect(button).not.toContainText('Standard')
   })
 
-  test('the quick import offers no AI preview on Free, only the lock and the reason', async () => {
+  test('the quick import offers no AI preview without a provider, only the reason and the way to fix it', async () => {
     const templates = await storeState<Array<{ id: string; processing: string }>>(page, 'templates')
     const aiTemplate = templates.find((t) => t.processing === 'ai')
     expect(aiTemplate, 'the shipped templates should include an AI one').toBeTruthy()
@@ -518,19 +519,19 @@ test.describe('the UI blocks what Free cannot start', () => {
     await page.getByLabel('Text to import').fill('One line\n\nAnother line')
     await page.waitForTimeout(400)
 
-    // The lock replaces the "Preview with AI" affordance outright, so there is
-    // no button to press and no request to refuse.
-    await expect(page.getByRole('note')).toContainText(
-      'AI slide builder needs an AutoSermon account on Standard.'
-    )
+    // The note replaces the "Preview with AI" affordance outright, so there is
+    // no button to press and no request to fail.
+    const note = page.getByTestId('ai-provider-needed')
+    await expect(note).toContainText('needs an AI provider')
+    await expect(note).not.toContainText('Standard')
     await expect(page.getByRole('button', { name: 'Preview with AI' })).toHaveCount(0)
 
-    await page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
-        .getState()
-        .setOverlay({ quickImportOpen: false })
-    )
-    await page.waitForTimeout(200)
+    // Its one button closes the dialog and opens Settings → AI providers.
+    await note.getByRole('button', { name: 'Set up AI provider' }).click()
+    await page.waitForTimeout(300)
+    expect(await storeState<boolean>(page, 'quickImportOpen')).toBe(false)
+    expect(await storeState<string>(page, 'settingsPage')).toBe('ai')
+    await goTo(page, 'service')
   })
 
   test('the web display switch is not a control at all on Free', async () => {
@@ -548,7 +549,7 @@ test.describe('the UI blocks what Free cannot start', () => {
     // Found by the description an operator reads, not by a hashed class name.
     const row = page
       .locator('button,div')
-      .filter({ hasText: 'Anyone on your network can open this URL to see the audience screen' })
+      .filter({ hasText: 'Show the audience screen in a browser on your network' })
       .last()
     await expect(row).toHaveAttribute('title', 'Web output needs an AutoSermon account on Standard.')
     // A locked SwitchRow drops its onClick, so it renders as a div rather than
@@ -573,7 +574,7 @@ test.describe('the UI blocks what Free cannot start', () => {
 
     const row = page
       .locator('button,div')
-      .filter({ hasText: 'Text file output and slide triggers for Live Slides' })
+      .filter({ hasText: 'Writes what is on screen to text files' })
       .last()
     await expect(row).toHaveAttribute('title', 'ProPresenter output needs an AutoSermon account on Standard.')
     expect(await row.evaluate((el) => el.tagName)).toBe('DIV')
@@ -588,34 +589,42 @@ test.describe('the UI blocks what Free cannot start', () => {
     // "upgrade" — there is nothing to upgrade from yet.
     const note = page.getByRole('note').first()
     await expect(note).toContainText('ProPresenter output needs an AutoSermon account on Standard.')
-    await expect(note.getByRole('button', { name: 'Create an account' })).toBeVisible()
+    await expect(note.getByRole('button', { name: 'Create account' })).toBeVisible()
   })
 
-  test('the assistant will not send on Free, and says what would unlock it', async () => {
+  test('with no AI provider the assistant says it needs one, not which plan to buy', async () => {
+    /*
+     * AutoSermon Cloud is not live, so the default is no provider at all and
+     * nothing AI is plan-locked. What stops the assistant on a fresh install
+     * is the missing provider, and that is what it has to say — with the one
+     * button that fixes it.
+     */
+    expect((await settings()).ai.defaultProvider).toBe('')
     await page.evaluate(() =>
       (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
         .getState()
         .setOverlay({ assistantOpen: true })
     )
-    await page.waitForTimeout(400)
+    await page.waitForTimeout(600)
 
     const drawer = page.locator('aside[aria-label="Assistant"]')
     await expect(drawer).toBeVisible()
-    await expect(drawer).toContainText('Global AI assistant needs an AutoSermon account on Standard.')
+    await expect(drawer).toContainText('The assistant needs an AI provider')
+    await expect(drawer).not.toContainText('Standard')
 
     // The composer itself is closed, not just the Send button — so there is no
     // Enter key to press round the block, and the placeholder says why.
     const composer = drawer.getByLabel('Message the assistant')
     await expect(composer).toBeDisabled()
-    await expect(composer).toHaveAttribute('placeholder', 'Included with a paid plan')
+    await expect(composer).toHaveAttribute('placeholder', 'Needs an AI provider')
     await expect(drawer.getByRole('button', { name: 'Send' })).toBeDisabled()
     expect((await storeState<unknown[]>(page, 'assistantMessages')).length).toBe(0)
 
-    await page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
-        .getState()
-        .setOverlay({ assistantOpen: false })
-    )
+    await drawer.getByRole('button', { name: 'Set up AI provider' }).click()
+    await page.waitForTimeout(300)
+    expect(await storeState<string>(page, 'screen')).toBe('settings')
+    expect(await storeState<string>(page, 'settingsPage')).toBe('ai')
+    expect(await storeState<boolean>(page, 'assistantOpen')).toBe(false)
   })
 
   test('a church on its own AI provider is not gated, in the assistant as in the Bible tabs', async () => {
@@ -632,44 +641,65 @@ test.describe('the UI blocks what Free cannot start', () => {
      * own key pays its own bill, and `gate` returns allowed for it", which is
      * the behaviour this asserts.
      */
+    await invoke(page, 'settings:setSecret', 'openai', 'sk-spec31-own-key')
     await invoke(page, 'settings:patch', { ai: { defaultProvider: 'openai' } })
     await page.waitForTimeout(400)
     expect((await settings()).ai.defaultProvider).toBe('openai')
 
-    await page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
-        .getState()
-        .setOverlay({ assistantOpen: true })
-    )
-    await page.waitForTimeout(400)
+    try {
+      await page.evaluate(() =>
+        (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
+          .getState()
+          .setOverlay({ assistantOpen: true })
+      )
+      await page.waitForTimeout(600)
 
-    const drawer = page.locator('aside[aria-label="Assistant"]')
-    await expect(
-      drawer.getByLabel('Message the assistant'),
-      'the assistant should be usable on the operator’s own provider'
-    ).toBeEnabled()
+      const drawer = page.locator('aside[aria-label="Assistant"]')
+      await expect(
+        drawer.getByLabel('Message the assistant'),
+        'the assistant should be usable on the operator’s own provider'
+      ).toBeEnabled()
+      await expect(drawer).not.toContainText('needs an AI provider')
 
-    await page.evaluate(() =>
-      (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
-        .getState()
-        .setOverlay({ assistantOpen: false })
-    )
+      await page.evaluate(() =>
+        (window as unknown as { __STORE__: { getState: () => { setOverlay: (o: unknown) => void } } }).__STORE__
+          .getState()
+          .setOverlay({ assistantOpen: false })
+      )
+    } finally {
+      await invoke(page, 'settings:clearSecret', 'openai')
+      await invoke(page, 'settings:patch', { ai: { defaultProvider: '' } })
+    }
   })
 
-  test('the schedule importer names the plan in the menu instead of failing on click', async () => {
-    await goTo(page, 'timer')
-    await page.locator('button[title="Load a saved schedule"]').first().click()
-    await page.waitForTimeout(300)
-    // The importer lives in the "Load schedule" submenu, which opens on hover.
-    await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'Load schedule' }).first().hover()
-    await page.waitForTimeout(300)
+  test('the schedule importer names no plan: it runs on the church’s own provider', async () => {
+    /** The importer's menu row, read with the Load schedule submenu open. */
+    const importerLabel = async (): Promise<string> => {
+      await goTo(page, 'timer')
+      await page.getByRole('button', { name: /Load schedule/ }).first().click()
+      await page.waitForTimeout(300)
+      // The importer lives in the "Load schedule" submenu, which opens on hover.
+      await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'Load schedule' }).first().hover()
+      await page.waitForTimeout(300)
+      const item = page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'From image (AI)' }).first()
+      await item.waitFor({ state: 'visible' })
+      const label = (await item.innerText()).trim()
+      await page.keyboard.press('Escape')
+      await page.waitForTimeout(200)
+      return label
+    }
 
-    const item = page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: 'From image (AI)' }).first()
-    // Named in the menu rather than left to fail on click: an operator should
-    // know what it costs before they pick a file.
-    await expect(item).toContainText('Standard')
-    await page.keyboard.press('Escape')
-    await page.waitForTimeout(200)
+    // AutoSermon Cloud is not live, so a stale 'cloud' choice is read as none,
+    // and nothing here is sold on a plan.
+    await invoke(page, 'settings:patch', { ai: { defaultProvider: 'cloud' } })
+    await page.waitForTimeout(300)
+    expect(await importerLabel()).not.toContain('Standard')
+
+    // On the church's own key it is not gated, like every other AI feature:
+    // it used to ask for Standard here too.
+    await invoke(page, 'settings:patch', { ai: { defaultProvider: 'openai' } })
+    await page.waitForTimeout(300)
+    expect(await importerLabel()).toBe('From image (AI)')
   })
 
   test('the web display cannot be started from the program panel either', async () => {
@@ -680,7 +710,7 @@ test.describe('the UI blocks what Free cannot start', () => {
      * route the settings page does not own.
      */
     await goTo(page, 'service')
-    await page.locator('button[title="Choose output display"]').first().click()
+    await page.locator('button[title="Output to preview"]').first().click()
     await page.waitForTimeout(300)
 
     await page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Web display/ }).first().click()
@@ -761,9 +791,8 @@ test.describe('a gate never interrupts work already on screen', () => {
     // ...and yet the gate DID land. Same event, two outcomes: nothing already
     // on screen moved, and nothing new can be started. Without this half the
     // assertions above would pass just as well if entitlements were ignored.
-    const builder = page.getByRole('button', { name: /AI slide builder/ })
-    await expect(builder).toContainText('Standard')
-    await expect(builder).toHaveAttribute('title', 'AI slide builder is included with Standard.')
+    const account = await storeState<AccountState>(page, 'account')
+    expect(gate(account, 'webOutput').allowed, 'web output must be refused to new work on Free').toBe(false)
 
     await invoke(page, 'transcribe:stop')
   })

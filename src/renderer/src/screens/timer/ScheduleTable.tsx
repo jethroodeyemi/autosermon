@@ -91,7 +91,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
             role="row"
             tabIndex={0}
             draggable={editing !== s.id}
-            title={`Right-click for options · drag to reorder · ${isMac ? '⌥' : 'Alt+'}↑/↓ to move`}
+            title={`Drag or ${isMac ? '⌥' : 'Alt+'}↑/↓ to reorder`}
             className={cx(
               css.row,
               current && css.rowCurrent,
@@ -148,7 +148,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                 */}
               <span
                 className={cx(css.kindTag, segmentSings(s.kind) && css.kindTagSings)}
-                title="What the app does during this session — change it on the session"
+                title="Session type"
               >
                 {SEGMENT_KIND_NAMES[s.kind ?? segmentKind(s.name)]}
               </span>
@@ -165,8 +165,8 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   className={cx(css.kindTag, s.autoLive.length === 0 && css.kindTagQuiet)}
                   title={
                     s.autoLive.length === 0
-                      ? 'Nothing goes on the screens by itself during this session'
-                      : `Only ${s.autoLive.join(', ')} go on the screens by themselves during this session`
+                      ? 'Nothing goes live automatically'
+                      : `Only ${s.autoLive.join(', ')} go live automatically`
                   }
                 >
                   {s.autoLive.length === 0 ? 'Nothing auto' : `Auto: ${s.autoLive.length}`}
@@ -177,8 +177,8 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                   className={cx(css.trigger, !armed && css.triggerSpent)}
                   title={
                     armed
-                      ? 'A slide trigger is armed for this session'
-                      : 'This trigger has already fired — use Reset triggers to re-arm it'
+                      ? 'Slide trigger armed'
+                      : 'Trigger already fired. Use Reset triggers to re-arm'
                   }
                 >
                   ◈ trigger
@@ -186,7 +186,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
               )}
             </span>
 
-            <span role="cell" className={css.cellMono} title={s.start ? 'Scheduled time' : 'No fixed start time'}>
+            <span role="cell" className={css.cellMono} title={s.start ? undefined : 'No fixed start time'}>
               {s.start ? timeRange(s.start, s.duration) : '—'}
             </span>
 
@@ -229,15 +229,10 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
             </span>
 
             <span role="cell" className={css.rowActions}>
-              <button
-                type="button"
-                className={css.rowBtn}
-                title="Start this session's timer"
-                onClick={() => onStart(s)}
-              >
+              <button type="button" className={css.rowBtn} onClick={() => onStart(s)}>
                 Start
               </button>
-              <button type="button" className={css.rowBtnMuted} title="Edit session" onClick={() => onEdit(s)}>
+              <button type="button" className={css.rowBtnMuted} onClick={() => onEdit(s)}>
                 Edit
               </button>
               <button

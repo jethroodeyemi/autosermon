@@ -118,10 +118,10 @@ export const AutoService: React.FC = () => {
       const next = await window.autosermon['director:start']()
       setState(next)
       if (next.songCount === 0) {
-        push('warn', 'No songs found for this service — it will keep time and watch for scripture.')
+        push('warn', 'No songs found in this order of service.')
       }
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'The service could not be handed over.')
+      push('error', err instanceof Error ? err.message : 'Could not start the service.')
     } finally {
       setBusy(false)
     }
@@ -206,8 +206,8 @@ export const AutoService: React.FC = () => {
       ...(at.heldByOperator
         ? [
             { sep: true },
-            { label: `Held on ${at.segmentName ?? 'this item'} by you`, disabled: true, onSelect: () => undefined },
-            { label: 'Follow the order of service again', onSelect: () => void resume() }
+            { label: `Held on ${at.segmentName ?? 'this item'}`, disabled: true, onSelect: () => undefined },
+            { label: 'Resume order of service', onSelect: () => void resume() }
           ]
         : []),
       ...(at.presentation
@@ -268,9 +268,9 @@ export const AutoService: React.FC = () => {
         disabled={busy}
         title={
           running
-            ? `Running ${name ?? 'the service'} — ${DOING[state?.segmentKind ?? 'other']}. Click to jump or stop.`
+            ? `Running ${name ?? 'the service'} — ${DOING[state?.segmentKind ?? 'other']}`
             : name
-              ? `Run ${name} by itself: follow the songs, catch prayer points, put up the scripture`
+              ? `Run ${name} automatically`
               : 'Load an order of service in Timer first'
         }
         onClick={(e) => void open(e.currentTarget)}

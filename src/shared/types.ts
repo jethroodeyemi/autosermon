@@ -174,7 +174,11 @@ export interface Slide {
   notes?: string
   /** Scripture provenance when this slide was built from a verse. */
   scripture?: { ref: string; translation: string }
-  /** Timer session bound to this slide, started when the slide goes live. */
+  /**
+   * A timer session bound to the slide. Nothing sets or acts on it any more
+   * (the slide menu's Timer only relabelled the thumbnail); kept so files that
+   * carry it still read.
+   */
   timerSessionId?: Id | null
 }
 
@@ -866,6 +870,8 @@ export interface ProgramState {
   /** Blackout across every output; an output can also cut itself. */
   blackout: boolean
   showTimer: boolean
+  /** Settings › Outputs › Timer font size, in pixels on a 1920×1080 screen, mirrored like showTimer. */
+  timerFontSize?: number
   transition: Transition
   /**
    * How long what is up now took to reach the screens from the room, in ms,
@@ -1236,7 +1242,7 @@ export interface Settings {
   }
   transcription: {
     mode: TranscriptionMode
-    cloudProvider: 'autosermon' | 'deepgram' | 'openai' | 'groq' | 'assemblyai' | 'gemini'
+    cloudProvider: 'autosermon' | 'openai' | 'groq' | 'gemini'
     localModel: string
     /**
      * How fast each local model measured on this computer, keyed by model id.
@@ -1262,7 +1268,6 @@ export interface Settings {
     keepHistory: boolean
     historyDays: number
     silenceTimeout: number
-    punctuation: boolean
     /**
      * How many candidate transcriptions the local model keeps while decoding.
      *
@@ -1359,7 +1364,6 @@ export interface Settings {
      * off, for a church that would rather the last thing shown stayed.
      */
     autoClearSeconds: number
-    fadeScripture: boolean
     scriptureLayoutId: Id | null
     notesLayoutId: Id | null
     /** The audience surfaces. Empty until the first one is created. */
@@ -1403,8 +1407,8 @@ export interface Settings {
     videoAudioId: string
     audioId: string
     outputFolder: string
+    /** The one naming choice; an "include session name" switch was folded in (settings migration 2). */
     naming: 'session-timestamp' | 'timestamp'
-    includeSessionName: boolean
     videoBitrate: number
     audioOnlyEnabled: boolean
   }
@@ -1412,6 +1416,11 @@ export interface Settings {
     port: number
     autoStart: boolean
     remoteMedia: { enabled: boolean; pin: string }
+    /**
+     * The phone remote at /remote. It clears and blacks out the screens, so it
+     * opens only with this PIN; with none set it stays locked.
+     */
+    remote: { pin: string }
     syncMode: 'off' | 'master' | 'slave' | 'peer'
     syncPeers: string[]
     api: { enabled: boolean; token: string }
@@ -1436,7 +1445,8 @@ export interface Settings {
   }
   hotkeys: Record<string, { key: string; enabled: boolean }>
   ai: {
-    defaultProvider: AiProviderId
+    /** '' is "none chosen": the first connected provider is used, and none until one is. */
+    defaultProvider: AiProviderId | ''
     defaultModel: string
     providers: Record<AiProviderId, AiProviderConfig>
     assistantEnabled: boolean

@@ -414,7 +414,7 @@ test('a monitor cannot be removed, only switched off', async () => {
    * using a screen is to switch it off — or unplug it.
    */
   const monitor = await mainOutput()
-  await expect(invoke(h.page, 'program:removeOutput', monitor.id)).rejects.toThrow(/monitor|unplug/i)
+  await expect(invoke(h.page, 'program:removeOutput', monitor.id)).rejects.toThrow(/display cannot be removed/i)
   expect((await program()).outputs.some((o) => o.id === monitor.id)).toBe(true)
 
   // A placeholder is the operator's own, so it can go.
@@ -557,6 +557,54 @@ test('the settings card adds, renames, configures and removes a placeholder', as
   if (left.length === 1 && !left[0]!.windowed) {
     await expect(card.getByRole('button', { name: /^remove$/i })).toHaveCount(0)
   }
+})
+
+test('a monitor’s settings choose its slide theme, and right-clicking them edits its own theme', async () => {
+  /*
+   * The slide theme could only be set by "Set up four screens", though every
+   * output has one. Right-clicking a screen's settings opened the theme editor
+   * without saying which screen, and offered a Remove that a monitor always
+   * refuses.
+   */
+  await h.page.evaluate(() => {
+    const S = (window as unknown as {
+      __STORE__: { getState: () => { setSettingsPage: (p: string) => void } }
+    }).__STORE__
+    S.getState().setSettingsPage('display')
+  })
+  const monitor = await mainOutput()
+  const block = h.page.locator(`[data-output="${monitor.id}"]`).last()
+  await expect(block).toBeVisible()
+
+  const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
+  const theme = snap.themes.find((t) => t.active)!
+  await block.locator('select[title="Slide theme"]').selectOption(theme.id)
+  await until(
+    h.page,
+    () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),
+    (id) => id === theme.id,
+    'the Slide theme choice never reached the output'
+  )
+  await block.locator('select[title="Slide theme"]').selectOption('')
+  await until(
+    h.page,
+    () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),
+    (id) => id === null,
+    'As designed never cleared the slide theme'
+  )
+
+  await block.click({ button: 'right', position: { x: 8, y: 8 } })
+  const menu = h.page.locator('[role="menu"]').last()
+  await expect(menu).toBeVisible()
+  await expect(menu, 'a monitor cannot be removed, so it must not be offered').not.toContainText('Remove')
+  await menu.getByText(`Edit “${monitor.name}” theme…`).click()
+  await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
+  expect(await storeState<string | null>(h.page, 'layoutOutputId'), 'the editor must know which screen').toBe(monitor.id)
+  await h.page.evaluate(() =>
+    (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__
+      .getState()
+      .closeOverlays()
+  )
 })
 
 test('the output menu lists every screen by its name, monitors and placeholders alike', async () => {
@@ -844,19 +892,26 @@ test('picking a display actually moves the output onto it', async () => {
   expect(pinned.displayId, 'the published mirror follows outputs[0]').toBe(displays[0]!.id)
 
   /*
-   * Clearing the pick means "not pinned — choose one for me". It must not mean
-   * "give me a movable window": those two shared the value null once, which is
-   * how "No output display" turned the congregation's projector into a
-   * 1280x720 window on the operator's laptop. They are separate fields now.
+   * Clearing the pick is "Pick automatically": a free monitor, chosen now.
+   * It must not mean "give me a movable window": those two shared the value
+   * null once, which is how "No output display" turned the congregation's
+   * projector into a 1280x720 window on the operator's laptop. Nor may it
+   * mean "the primary display" whatever else is on it — that is the
+   * operator's own screen on most desks.
    */
   await invoke(h.page, 'program:setDisplay', null)
   const auto = await program()
-  expect(auto.outputs[0]!.displayId, 'the pin is cleared').toBeNull()
-  expect(auto.displayId, 'and the published mirror says so too').toBeNull()
+  expect(
+    displays.map((d) => d.id),
+    'picking automatically puts the output on a monitor that is connected'
+  ).toContain(auto.outputs[0]!.displayId)
+  expect(auto.displayId, 'and the published mirror follows it').toBe(auto.outputs[0]!.displayId)
   expect(
     auto.outputs[0]!.windowed,
     'clearing the pinned display must not turn the output into a floating window'
   ).toBe(false)
+  const claims = auto.outputs.filter((o) => !o.windowed && o.displayId !== null).map((o) => o.displayId)
+  expect(new Set(claims).size, 'no monitor may carry two outputs').toBe(claims.length)
 
   // Unpinned still means a whole screen: going live resolves one and fills it.
   // Switched on explicitly: this output sits on the screen the app itself is

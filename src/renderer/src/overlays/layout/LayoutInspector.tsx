@@ -150,7 +150,7 @@ const Range: React.FC<{
 export interface LayoutInspectorProps {
   layout: DisplayLayout
   regionKind: LayoutRegionKind
-  regionOptions: Array<{ value: LayoutRegionKind; label: string; title: string }>
+  regionOptions: Array<{ value: LayoutRegionKind; label: string }>
   onRegionKind: (kind: LayoutRegionKind) => void
   onLayout: (mutate: (l: DisplayLayout) => DisplayLayout) => void
   onStyle: (patch: Partial<TextStyle>) => void
@@ -194,9 +194,9 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
     return (
       <aside className={s.inspector}>
         <Empty dashed>
-          This layout has no regions left.
+          No regions
           <Button size="md" onClick={() => onPreset(layout.preset === 'lower' ? 'lower' : 'full')}>
-            Restore the preset regions
+            Restore regions
           </Button>
         </Empty>
       </aside>
@@ -246,7 +246,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               key={a.id}
               label={a.kind === 'placeholder' ? `${a.name} · placeholder` : a.name}
               checked={a.on}
-              title={a.on ? `Take this theme off ${a.name}` : `Put this theme on ${a.name}`}
               onChange={(on) => onAttach(a.id, on)}
             />
           ))
@@ -265,9 +264,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           />
         )}
         <Check
-          label="Show this region on the output"
+          label="Show on output"
           checked={region.visible}
-          title="Hidden regions stay in the layout but are not drawn on the projector"
           onChange={(visible) =>
             onLayout((l) => ({
               ...l,
@@ -294,8 +292,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           fill
           value={layout.preset}
           options={[
-            { value: 'lower', label: 'Lower third', title: 'Sit the text in the lower third of the screen' },
-            { value: 'full', label: 'Full screen / center', title: 'Fill the screen with centred text' }
+            { value: 'lower', label: 'Lower third' },
+            { value: 'full', label: 'Full screen / center' }
           ]}
           onChange={(v) => onPreset(v === 'lower' ? 'lower' : 'full')}
         />
@@ -321,8 +319,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             fill
             value={st.fontSize === null ? 'auto' : 'custom'}
             options={[
-              { value: 'auto', label: 'Auto', title: 'Shrink the text to fit its box' },
-              { value: 'custom', label: 'Custom', title: 'Use a fixed size in canvas pixels' }
+              { value: 'auto', label: 'Auto', title: 'Shrink to fit the box' },
+              { value: 'custom', label: 'Custom' }
             ]}
             onChange={(v) =>
               onStyle({
@@ -338,7 +336,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
                 type="number"
                 min={8}
                 max={400}
-                title="Font size in canvas pixels (canvas is 1920×1080)"
                 aria-label="Font size in pixels"
                 value={st.fontSize}
                 onChange={(e) => onStyle({ fontSize: clamp(Number(e.target.value) || 8, 8, 400) })}
@@ -356,7 +353,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             max={2}
             step={0.05}
             value={st.lineHeight}
-            title="Line height"
             aria-label="Line height"
             onChange={(e) => onStyle({ lineHeight: Number(e.target.value) })}
             style={{ width: '100%', marginTop: 6 }}
@@ -401,13 +397,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             title="Text color"
             onChange={(color) => onStyle({ color })}
           />
-          <Check
-            label="Bold"
-            checked={st.fontWeight >= 600}
-            title="Bold"
-            onChange={(on) => onStyle({ fontWeight: on ? 600 : 400 })}
-          />
-          <Check label="Italic" checked={st.italic} title="Italic" onChange={(italic) => onStyle({ italic })} />
+          <Check label="Bold" checked={st.fontWeight >= 600} onChange={(on) => onStyle({ fontWeight: on ? 600 : 400 })} />
+          <Check label="Italic" checked={st.italic} onChange={(italic) => onStyle({ italic })} />
         </div>
       </div>
 
@@ -419,13 +410,11 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             <Check
               label="Show translation name"
               checked={layout.showTranslationName}
-              title="Append the translation to the reference, e.g. John 3:16 (KJV)"
               onChange={(showTranslationName) => onLayout((l) => ({ ...l, showTranslationName }))}
             />
             <Check
               label="Show verse number"
               checked={layout.showVerseNumber}
-              title="Print the verse number before the text"
               onChange={(on) =>
                 onLayout((l) => ({
                   ...l,
@@ -440,8 +429,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
                 size="xs"
                 value={layout.verseNumberStyle === 'inline' ? 'inline' : 'superscript'}
                 options={[
-                  { value: 'superscript', label: 'Superscript', title: 'Raise the verse number above the line' },
-                  { value: 'inline', label: 'Inline', title: 'Keep the verse number on the line' }
+                  { value: 'superscript', label: 'Superscript' },
+                  { value: 'inline', label: 'Inline' }
                 ]}
                 onChange={(v) =>
                   onLayout((l) => ({ ...l, verseNumberStyle: v === 'inline' ? 'inline' : 'superscript' }))
@@ -453,14 +442,14 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           <Check
             label="Show AI note type"
             checked={layout.showNoteType}
-            title="Print the note kind (point, quote, application) before the note"
+            title="Point, quote or application"
             onChange={(showNoteType) => onLayout((l) => ({ ...l, showNoteType }))}
           />
         )}
         <Check
           label="Fade when content changes"
+          title="Verses shown automatically always cut"
           checked={layout.fadeOnChange}
-          title="Cross-fade the output whenever the verse or note changes"
           onChange={(fadeOnChange) => onLayout((l) => ({ ...l, fadeOnChange }))}
         />
       </div>
@@ -471,7 +460,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
         <button
           type="button"
           className={s.effectBtn}
-          title="Stroke / outline settings"
           aria-expanded={strokeOpen}
           onClick={() => {
             setShadowOpen(false)
@@ -504,8 +492,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             </Button>
           </div>
           <Check
-            label="Draw an outline around the glyphs"
-            title="Enable stroke"
+            label="Enabled"
             checked={!!st.stroke}
             onChange={(on) => onStyle({ stroke: on ? { width: 2, color: '#000000' } : null })}
           />
@@ -513,7 +500,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             <>
               <Range
                 label="Width"
-                title="Stroke width in canvas pixels"
+                title="Stroke width"
                 value={st.stroke.width}
                 min={0}
                 max={16}
@@ -537,7 +524,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
         <button
           type="button"
           className={s.effectBtn}
-          title="Text shadow settings"
           aria-expanded={shadowOpen}
           onClick={() => {
             setStrokeOpen(false)
@@ -564,8 +550,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             </Button>
           </div>
           <Check
-            label="Cast a shadow behind the text"
-            title="Enable text shadow"
+            label="Enabled"
             checked={!!st.shadow}
             onChange={(on) =>
               onStyle({ shadow: on ? { x: 0, y: 2, blur: 12, color: 'rgba(0,0,0,.75)' } : null })
@@ -575,7 +560,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             <>
               <Range
                 label="X"
-                title="Horizontal offset in canvas pixels"
+                title="Shadow X offset"
                 value={st.shadow.x}
                 min={-40}
                 max={40}
@@ -584,7 +569,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               />
               <Range
                 label="Y"
-                title="Vertical offset in canvas pixels"
+                title="Shadow Y offset"
                 value={st.shadow.y}
                 min={-40}
                 max={40}
@@ -593,7 +578,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               />
               <Range
                 label="Blur"
-                title="Shadow blur radius in canvas pixels"
+                title="Shadow blur"
                 value={st.shadow.blur}
                 min={0}
                 max={80}
@@ -622,9 +607,8 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
       <div className={s.section}>
         <Label>Text box</Label>
         <Check
-          label="Region box background"
+          label="Box background"
           checked={boxOn}
-          title="Paint a panel behind this region so text stays readable over busy media"
           onChange={(on) => onStyle({ boxBackground: on ? withAlpha('#020617', st.boxOpacity / 100) : null })}
         />
         {boxOn && (
@@ -663,12 +647,12 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               label: 'None',
               // Without this the media layer can never be seen behind
               // scripture: every other option paints edge to edge.
-              title: 'No fill, so the media layer underneath shows through'
+              title: 'No fill — the media layer shows through'
             },
-            { value: 'solid' as Background['type'], label: 'Solid', title: 'A flat colour' },
-            { value: 'gradient' as Background['type'], label: 'Gradient', title: 'A two-colour gradient' },
-            { value: 'image' as Background['type'], label: 'Image', title: 'A still from the media library' },
-            { value: 'video' as Background['type'], label: 'Video', title: 'A looping clip from the media library' }
+            { value: 'solid' as Background['type'], label: 'Solid' },
+            { value: 'gradient' as Background['type'], label: 'Gradient' },
+            { value: 'image' as Background['type'], label: 'Image' },
+            { value: 'video' as Background['type'], label: 'Video' }
           ]}
           onChange={(type) => {
             if (type === 'none') setBackground({ type, value: '' })
@@ -678,10 +662,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           }}
         />
         {bg.type === 'none' && (
-          <p className={s.hint}>
-            This theme paints no background. Whatever is on the program&rsquo;s media layer shows behind the
-            text.
-          </p>
+          <p className={s.hint}>The media layer shows behind the text</p>
         )}
 
         <div className={s.swatchGrid}>
@@ -740,7 +721,6 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             <button
               type="button"
               className={s.mediaBtn}
-              title={`Choose ${mediaKind === 'video' ? 'a video' : 'an image'} from the media library`}
               onClick={(e) => openUnder(e, mediaItems, 240)}
             >
               {importing ? <Spinner /> : <span style={{ color: 'var(--fg-subtle)' }}>▣</span>}
@@ -748,10 +728,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
             </button>
             {pool.length === 0 && (
-              <p className={s.hint}>
-                Your media library has no {mediaKind}s yet. Import one and it becomes available to every
-                layout and slide.
-              </p>
+              <p className={s.hint}>No {mediaKind}s in the media library</p>
             )}
             <Segmented
               fill
@@ -766,23 +743,13 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             />
             {bg.type === 'video' && (
               <div className={s.inline}>
-                <Check
-                  label="Loop"
-                  checked={bg.loop !== false}
-                  title="Loop the clip"
-                  onChange={(loop) => setBackground({ loop })}
-                />
-                <Check
-                  label="Muted"
-                  checked={bg.muted !== false}
-                  title="Mute the clip"
-                  onChange={(muted) => setBackground({ muted })}
-                />
+                <Check label="Loop" checked={bg.loop !== false} onChange={(loop) => setBackground({ loop })} />
+                <Check label="Muted" checked={bg.muted !== false} onChange={(muted) => setBackground({ muted })} />
               </div>
             )}
             <Range
               label="Dim"
-              title="Darken the media so text stays legible"
+              title="Background dim"
               value={Math.round((bg.dim ?? 0) * 100)}
               min={0}
               max={90}

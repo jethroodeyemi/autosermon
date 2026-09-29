@@ -889,7 +889,7 @@ test.describe('drag reorder', () => {
   }
 
   /** Slide rows carry their own title, so no hashed class name is needed. */
-  const SLIDE_ROWS = 'div[title$="drag to reorder"]'
+  const SLIDE_ROWS = 'div[class*="_slideRow_"]'
   const slideLabels = (): Promise<string[]> =>
     h.page.locator(`${SLIDE_ROWS} [class*="slideRowLabel"]`).allInnerTexts()
 

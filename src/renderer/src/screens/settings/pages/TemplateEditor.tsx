@@ -32,6 +32,9 @@ import {
   useToast
 } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
+import { AiProviderNeeded } from '@/components/AiProviderNeeded'
+import { effectiveAiProvider } from '@/lib/aiProvider'
+import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
 import c from '../settings.module.css'
 
 const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
@@ -173,9 +176,11 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
   }, [draft, sample, saveTemplate])
 
   // '' means "follow the operator's default", so resolve it for display.
-  const effectiveProvider: AiProviderId =
-    (draft.aiProvider as AiProviderId) || (settings?.ai.defaultProvider ?? 'cloud')
+  // '' follows the default, and a default of '' is the first connected one.
+  const followed = effectiveAiProvider(providers, settings?.ai.defaultProvider)
+  const effectiveProvider: AiProviderId = (draft.aiProvider as AiProviderId) || followed?.id || 'openai'
   const providerInfo = providers.find((p) => p.id === effectiveProvider)
+  const noProvider = providers.length > 0 && (draft.aiProvider ? !providerInfo?.configured : !followed)
   const providerModels = models[effectiveProvider] ?? providerInfo?.models ?? []
 
   const loadModels = async (): Promise<void> => {
@@ -205,7 +210,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
         <span className={c.editorName}>· {draft.name}</span>
         <span style={{ flex: 1 }} />
         {dirty ? <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>Unsaved changes</span> : null}
-        <Button variant="primary" onClick={() => void save(true)} title="Save template">
+        <Button variant="primary" onClick={() => void save(true)}>
           Save template
         </Button>
       </div>
@@ -218,7 +223,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
               <Input
                 size="md"
                 value={draft.name}
-                title="Template name"
                 onChange={(e) => set('name', e.target.value)}
               />
             </label>
@@ -229,7 +233,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                   type="button"
                   className={c.tplTileLg}
                   style={{ background: draft.color }}
-                  title="Choose an icon from the library"
+                  title="Choose icon"
                   onClick={() => setIconOpen(true)}
                 >
                   {draft.glyph || draft.initials}
@@ -297,7 +301,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     role="radio"
                     aria-checked={draft.processing === p.value}
                     className={cx(c.radio, draft.processing === p.value && c.radioOn)}
-                    title={`${p.label} processing`}
                     onClick={() => set('processing', p.value)}
                   >
                     <span className={c.radioMark}>
@@ -315,7 +318,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 <Select
                   size="md"
                   value={draft.simpleSplit}
-                  title="How to split text into slides"
                   onChange={(e) => set('simpleSplit', e.target.value as TextTemplate['simpleSplit'])}
                   options={[
                     { value: 'line', label: 'By line break' },
@@ -324,7 +326,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     { value: 'everyN', label: 'Every N lines' }
                   ]}
                 />
-                <span className={c.fieldHint}>Choose a simple way to split your text into slides.</span>
                 {draft.simpleSplit === 'everyN' ? (
                   <span style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
                     <span className={c.fieldHint}>Lines per slide</span>
@@ -348,13 +349,12 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                   mono
                   size="md"
                   value={draft.regex}
-                  title="Regular expression that starts a new slide"
                   onChange={(e) => set('regex', e.target.value)}
                 />
                 {regexError ? (
                   <span className={c.fieldError}>{regexError}</span>
                 ) : (
-                  <span className={c.fieldHint}>A new slide starts wherever this regular expression matches.</span>
+                  <span className={c.fieldHint}>A new slide starts at each match</span>
                 )}
               </label>
             ) : null}
@@ -364,13 +364,10 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 Transform function
                 <Textarea
                   value={draft.javascript}
-                  title="Runs in the main process sandbox and returns slide strings"
                   onChange={(e) => set('javascript', e.target.value)}
                   style={{ height: 120, fontFamily: 'var(--font-mono)', fontSize: 11, background: 'var(--sunken)' }}
                 />
-                <span className={c.fieldHint}>
-                  Export a function that takes the pasted text and returns an array of slide strings.
-                </span>
+                <span className={c.fieldHint}>Takes the text and returns an array of slide strings</span>
               </label>
             ) : null}
 
@@ -379,14 +376,9 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 AI prompt
                 <Textarea
                   value={draft.aiPrompt}
-                  title="Instructions sent with the text"
                   onChange={(e) => set('aiPrompt', e.target.value)}
                   style={{ height: 140, fontSize: 12, background: 'var(--sunken)' }}
                 />
-                <span className={c.fieldHint}>
-                  Describe how the AI should process the text. The more detailed your instruction, the better the
-                  result.
-                </span>
               </label>
             ) : null}
 
@@ -402,7 +394,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                       type="button"
                       aria-pressed={on}
                       className={cx(c.pill, on && c.pillSolid)}
-                      title={`Toggle layout ${label}`}
                       onClick={() =>
                         set(
                           'layouts',
@@ -416,7 +407,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 })}
               </div>
               {draft.layouts.length === 0 ? (
-                <span className={c.fieldError}>Pick at least one layout, or the importer has nothing to build.</span>
+                <span className={c.fieldError}>Pick at least one layout</span>
               ) : null}
             </div>
           </CardBody>
@@ -431,7 +422,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                   <Select
                     size="md"
                     value={draft.aiProvider}
-                    title="Which service runs this template"
                     onChange={(e) => {
                       set('aiProvider', e.target.value as AiProviderId | '')
                       set('aiModel', '')
@@ -440,11 +430,15 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                       // Empty follows whatever the operator set as their
                       // default, so a template does not go stale when they
                       // switch providers.
-                      { value: '', label: 'Use my default provider' },
-                      ...(Object.keys(PROVIDER_NAMES) as AiProviderId[]).map((id) => ({
-                        value: id,
-                        label: PROVIDER_NAMES[id]
-                      }))
+                      { value: '', label: 'Default provider' },
+                      ...(Object.keys(PROVIDER_NAMES) as AiProviderId[]).map((id) => {
+                        const soon = id === 'cloud' && !CLOUD_LIVE
+                        return {
+                          value: id,
+                          label: soon ? `${PROVIDER_NAMES[id]} (${CLOUD_SOON})` : PROVIDER_NAMES[id],
+                          disabled: soon
+                        }
+                      })
                     ]}
                   />
                 </label>
@@ -453,7 +447,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                   <Select
                     size="md"
                     value={draft.aiModel}
-                    title="Model used for this template"
                     disabled={providerModels.length === 0}
                     onChange={(e) => set('aiModel', e.target.value)}
                     options={[
@@ -462,7 +455,11 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     ]}
                   />
                 </label>
-                {providerModels.length === 0 ? (
+                {noProvider ? (
+                  <div style={{ gridColumn: '1/-1' }}>
+                    <AiProviderNeeded message="This template needs an AI provider" />
+                  </div>
+                ) : providerModels.length === 0 ? (
                   <div
                     style={{
                       gridColumn: '1/-1',
@@ -474,8 +471,8 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                     }}
                   >
                     <Dot color="var(--warning)" />
-                    Unable to load {PROVIDER_NAMES[effectiveProvider]} models. Retry when the backend is ready.
-                    <Button size="xs" disabled={modelsBusy} onClick={() => void loadModels()} title="Retry loading models">
+                    Could not load {PROVIDER_NAMES[effectiveProvider]} models.
+                    <Button size="xs" disabled={modelsBusy} onClick={() => void loadModels()}>
                       {modelsBusy ? <Spinner /> : null}↻ Retry
                     </Button>
                   </div>
@@ -490,7 +487,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
             type="button"
             className={c.collapse}
             aria-expanded={scriptureOpen}
-            title={scriptureOpen ? 'Collapse scripture settings' : 'Expand scripture settings'}
             onClick={() => setScriptureOpen((v) => !v)}
           >
             <span className={c.collapseChevron}>{scriptureOpen ? '⌄' : '›'}</span>
@@ -503,11 +499,11 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 type="button"
                 className={c.tplRow}
                 style={{ width: '100%', background: 'transparent', border: 0, color: 'var(--fg)', textAlign: 'left', cursor: 'pointer' }}
-                title="Insert the verse text whenever a reference is detected"
+                title="Insert verse text for detected references"
                 onClick={() => set('scripture', { ...draft.scripture, autoLoad: !draft.scripture.autoLoad })}
               >
                 <span style={{ flex: 1 }}>
-                  Auto-load Bible verses ({draft.scripture.translation}) by default
+                  Auto-load Bible verses
                 </span>
                 <span className={cx(c.switch, draft.scripture.autoLoad && c.switchOn)} aria-hidden>
                   <span className={cx(c.knob, draft.scripture.autoLoad && c.knobOn)} />
@@ -517,7 +513,6 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 <span style={{ flex: 1 }}>Default translation</span>
                 <Select
                   value={draft.scripture.translation}
-                  title="Translation used when verses are auto-loaded"
                   onChange={(e) => set('scripture', { ...draft.scripture, translation: e.target.value })}
                   options={
                     translations.length
@@ -544,9 +539,8 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
 
         <Card
           title="Preview"
-          desc="Runs the real importer against a sample paragraph, so this is exactly what an import produces."
           actions={
-            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title="Save and run the importer">
+            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title="Saves the template first">
               {previewBusy ? <Spinner /> : null}
               Run preview
             </Button>
@@ -558,16 +552,15 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
               <Textarea
                 value={sample}
                 onChange={(e) => setSample(e.target.value)}
-                title="Text fed to the importer"
                 style={{ height: 90, fontSize: 12 }}
               />
             </label>
             {previewError ? (
               <span className={c.fieldError}>Preview failed. {previewError}</span>
             ) : preview === null ? (
-              <Empty dashed>Run the preview to see the slides this template produces.</Empty>
+              <Empty dashed>Run a preview to see the slides</Empty>
             ) : preview.length === 0 ? (
-              <Empty dashed>The importer returned no slides for this sample.</Empty>
+              <Empty dashed>No slides from this sample</Empty>
             ) : (
               <>
                 <span className={c.fieldHint}>
@@ -602,7 +595,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
         title="Discard changes"
         danger
         confirmLabel="Discard"
-        message="This template has unsaved changes. Leaving now loses them."
+        message="Your unsaved changes will be lost."
         onConfirm={onClose}
         onClose={() => setDiscardOpen(false)}
       />
@@ -632,7 +625,6 @@ const IconLibrary: React.FC<{
       open={open}
       onClose={onClose}
       title="Select an icon"
-      sub="Shown on the template in lists and menus."
       width={720}
       footer={
         <Button onClick={onClose} title="Cancel (Esc)">
@@ -645,7 +637,6 @@ const IconLibrary: React.FC<{
             size="md"
             value={query}
             placeholder="Search icons"
-            title="Search icons by name"
             onChange={(e) => setQuery(e.target.value)}
           />
           <div className={c.iconCats}>

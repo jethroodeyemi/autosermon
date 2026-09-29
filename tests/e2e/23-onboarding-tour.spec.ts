@@ -74,7 +74,7 @@ test.describe('setup opens on first run', () => {
     // the browser device-code flow is the honest fallback. Either way there is
     // exactly one obvious action.
     const form = h.page.locator(`${SETUP} input[type="email"]`)
-    const browser = h.page.getByRole('button', { name: /Sign in with a browser/i })
+    const browser = h.page.getByRole('button', { name: /Sign in with browser/i })
     expect((await form.count()) + (await browser.count())).toBeGreaterThan(0)
   })
 
@@ -86,6 +86,27 @@ test.describe('setup opens on first run', () => {
     // The canvas named these; nothing in the app asks the OS for them.
     await expect(h.page.locator(SETUP)).not.toContainText('Screen recording')
     await expect(h.page.locator(SETUP)).not.toContainText('Notifications')
+    // AutoSermon Cloud is not live, so nothing here may promise it.
+    await expect(h.page.locator(SETUP)).not.toContainText(/cloud/i)
+  })
+
+  test('the account step promises nothing from AutoSermon Cloud', async () => {
+    await goToStep(h, 1)
+    await expect(h.page.locator(`${SETUP} [class*="lede"]`)).toHaveText('Optional. Needed for a paid plan')
+    await expect(h.page.locator(SETUP)).not.toContainText(/cloud transcription|AI features/i)
+  })
+
+  test('the web display is offered with the plan check Settings makes', async () => {
+    // Signed out, so the web display is not included: the row is there but
+    // cannot be chosen, names the plan, and choosing it changes nothing.
+    await goToStep(h, 3)
+    const web = h.page.locator(`${SETUP} [class*="list"] button`).filter({ hasText: 'Web display' })
+    await expect(web).toBeDisabled()
+    await expect(web).toContainText('Standard')
+    await web.click({ force: true })
+    await h.page.waitForTimeout(300)
+    expect(await storeState<boolean>(h.page, 'settings.display.web.enabled')).toBe(false)
+    expect((await invoke<{ running: boolean }>(h.page, 'server:status')).running).toBe(false)
   })
 })
 
@@ -141,11 +162,32 @@ test.describe('each step does real work', () => {
     expect((item as { themeId: string | null }).themeId).toBe(chosen)
   })
 
-  test('"Not now" leaves the audience display unset rather than guessing', async () => {
+  test('"Not now" makes the first output a movable window, as it says', async () => {
+    /*
+     * It used to pin no monitor, which the main process reads as "pick one":
+     * full screen, and on a one-screen computer that is the operator's own,
+     * covered by an always-on-top window the moment they went On air.
+     */
     await goToStep(h, 3)
-    await h.page.locator(`${SETUP} [class*="list"] button`).last().click()
-    await h.page.waitForTimeout(400)
-    expect(await storeState<number | null>(h.page, 'program.displayId')).toBeNull()
+    const notNow = h.page.locator(`${SETUP} [class*="list"] button`).last()
+    await expect(notNow).toContainText('Output opens in a movable window')
+    await notNow.click()
+    await expect
+      .poll(() => storeState<{ windowed: boolean; enabled: boolean }>(h.page, 'program.outputs.0'))
+      .toMatchObject({ windowed: true, enabled: true })
+    await expect(notNow).toHaveAttribute('aria-pressed', 'true')
+
+    // Picking a monitor afterwards leaves the window for that screen.
+    const monitor = h.page.locator(`${SETUP} [class*="list"] button`).first()
+    await monitor.click()
+    await expect.poll(() => storeState<boolean>(h.page, 'program.outputs.0.windowed')).toBe(false)
+    await expect(notNow).toHaveAttribute('aria-pressed', 'false')
+
+    // Back to Not now, and the summary on the last step says what it is.
+    await notNow.click()
+    await expect.poll(() => storeState<boolean>(h.page, 'program.outputs.0.windowed')).toBe(true)
+    await goToStep(h, 6)
+    await expect(h.page.locator(`${SETUP} [class*="_summary_"]`)).toContainText('Movable window')
   })
 })
 
@@ -305,19 +347,19 @@ test.describe('the plan step', () => {
     // be chosen, but it IS named in the enquiry line beneath them.
     const cards = h.page.locator(`${SETUP} [class*="plans"] > button`)
     await expect(cards.filter({ hasText: PLANS.scale.name })).toHaveCount(0)
-    await expect(h.page.getByRole('button', { name: new RegExp(`Talk to us about ${PLANS.scale.name}`) })).toBeVisible()
+    await expect(h.page.getByRole('button', { name: new RegExp(`Contact us about ${PLANS.scale.name}`) })).toBeVisible()
   })
 
-  test('the allowances are the ones the gateway will actually enforce', async () => {
+  test('the plan cards are name, price and blurb, and promise nothing from Cloud', async () => {
     // Plans belong to an account, so the step needs one to show them.
     await setAccount(h, { signedIn: true, active: true, plan: 'free', email: 'media@church.org' })
     await goToStep(h, 2)
-    const body = h.page.locator(SETUP)
-    await expect(body).toContainText(`${PLANS.standard.limits.aiCredits.toLocaleString()} AI credits / month`)
-    await expect(body).toContainText(`${PLANS.free.limits.aiCredits} AI credits / week`)
-    // Free's transcription allowance is a lifetime one; saying "/ month"
-    // would promise two hours every month.
-    await expect(body).toContainText(`${PLANS.free.limits.cloudMinutes / 60} h cloud transcription lifetime`)
+    const cards = h.page.locator(`${SETUP} [class*="plans"]`)
+    // AI credits and cloud minutes are AutoSermon Cloud allowances, and a
+    // derived "Unlocks Cloud transcription" line named a service not live.
+    await expect(cards).not.toContainText(/AI credits|cloud transcription/i)
+    await expect(cards).not.toContainText(/^(Unlocks|Adds) /m)
+    await expect(h.page.locator(`${SETUP} [class*="planAdds"], ${SETUP} [class*="planFacts"]`)).toHaveCount(0)
   })
 
   test('a paid tier opens Stripe checkout, never a card field in the app', async () => {
@@ -333,7 +375,7 @@ test.describe('the plan step', () => {
     // lower-cased into prose once and stopped being recognisable. NDI is not
     // here any more — nothing could send it, so it stopped being sold.
     await expect(h.page.locator(SETUP)).toContainText('ProPresenter output')
-    await expect(h.page.locator(SETUP)).toContainText('4K slide image export')
+    await expect(h.page.locator(SETUP)).toContainText('4K slide images')
     await expect(h.page.locator(SETUP), 'NDI was withdrawn, not renamed').not.toContainText('NDI')
 
     // Every sellable tier is a real control, not a label.
@@ -343,7 +385,7 @@ test.describe('the plan step', () => {
     }
 
     const url = await openedBy(h, () =>
-      h.page.getByRole('button', { name: /View full plan details in your browser/i }).click()
+      h.page.getByRole('button', { name: /View plan details/i }).click()
     )
     expect(url).toContain('/workspace/billing')
   })
@@ -436,20 +478,17 @@ test.describe('the account step signs in without leaving the app', () => {
     await expect(h.page.locator(`${SETUP} [class*="counter"]`)).toContainText('Step 3 of 7')
   })
 
-  test('the Create account tab says where new accounts are made', async () => {
+  test('the Create account tab offers to create one', async () => {
     await h.page.getByRole('tab', { name: 'Create account' }).click()
     await h.page.waitForTimeout(300)
-    // Clerk requires a browser bot-check to create an account, so this is a
-    // real constraint the operator needs told rather than a design choice.
-    await expect(h.page.locator(SETUP)).toContainText(/bot check/i)
-    await expect(h.page.getByRole('button', { name: /Create an account in the browser/i })).toBeVisible()
+    await expect(h.page.getByRole('button', { name: 'Create account', exact: true })).toBeVisible()
   })
 
   test('Forgot asks for the email address first', async () => {
     await h.page.locator(`${SETUP} input[type="email"]`).fill('')
     await h.page.getByRole('button', { name: 'Forgot?' }).click()
     await h.page.waitForTimeout(300)
-    await expect(h.page.locator(`${SETUP} [class*="error"]`)).toContainText(/Enter your email address first/i)
+    await expect(h.page.locator(`${SETUP} [class*="error"]`)).toContainText(/Enter your email first/i)
   })
 
   test('the browser flow is still offered as a fallback', async () => {
@@ -462,7 +501,7 @@ test.describe('the account step signs in without leaving the app', () => {
     // this asserts the honest fallback rather than inventing a network call.
     const available = await h.page.evaluate(() => window.autosermon['account:formAvailable']())
     if (!available) {
-      await expect(h.page.getByRole('button', { name: /Sign in with a browser/i })).toBeVisible()
+      await expect(h.page.getByRole('button', { name: /Sign in with browser/i })).toBeVisible()
       return
     }
     await h.page.locator(`${SETUP} input[type="email"]`).fill('definitely-not-a-user@example.invalid')
@@ -564,7 +603,7 @@ test.describe('the browser buttons land in three different places', () => {
   test('Create an account goes to the sign-up intent', async () => {
     const url = await urlFor(async (page) => {
       await page.getByRole('tab', { name: 'Create account' }).click()
-      await page.getByRole('button', { name: /Create an account in the browser/i }).click()
+      await page.getByRole('button', { name: 'Create account', exact: true }).click()
     })
     // All three buttons used to open the same sign-in form.
     expect(url).toContain('intent=signup')
@@ -605,15 +644,15 @@ test.describe('the browser buttons land in three different places', () => {
  * target and the screen it must be reachable from turns that into a failure.
  */
 const TOUR_STEPS = [
-  { title: 'Scripture, without looking it up', target: 'detected', screen: 'verses' },
-  { title: 'Where the words come in', target: 'transcript', screen: 'verses' },
-  { title: 'What the congregation sees', target: 'program', screen: 'verses' },
-  { title: 'Going live', target: 'audience', screen: null },
-  { title: 'Your order of service', target: 'playlist', screen: 'service' },
+  { title: 'Detected verses', target: 'detected', screen: 'verses' },
+  { title: 'Transcript', target: 'transcript', screen: 'verses' },
+  { title: 'Program', target: 'program', screen: 'verses' },
+  { title: 'On air', target: 'audience', screen: null },
+  { title: 'Playlists', target: 'playlist', screen: 'service' },
   { title: 'Slides', target: 'slides', screen: 'service' },
-  { title: 'The rest of the app', target: 'nav', screen: null },
-  { title: 'Find anything', target: 'search', screen: null },
-  { title: 'Settings live here', target: 'account', screen: null }
+  { title: 'Workspaces', target: 'nav', screen: null },
+  { title: 'Search', target: 'search', screen: null },
+  { title: 'Settings', target: 'account', screen: null }
 ] as const
 
 /**

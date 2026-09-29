@@ -6,9 +6,12 @@
  *  - Everything reads `ctx.settings()` per request, so toggling the API or the
  *    upload PIN takes effect without restarting the listener.
  *  - Two ways in. External integrations present the bearer token from
- *    Settings > Network. The /remote page presents a per-run remote token that
- *    only unlocks the transport-control subset, so the real API token never has
- *    to be embedded in a web page.
+ *    Settings > Network. The /remote page presents a session token that only
+ *    unlocks the transport-control subset, so the real API token never has to
+ *    be embedded in a web page. A session is handed out only for the remote
+ *    PIN the operator set, and ends when that PIN changes or the server
+ *    restarts: the remote clears and blacks out the screens, and it used to be
+ *    open to anyone on the church wi-fi who typed the address.
  *  - Nothing here returns a filesystem path, a settings blob or a secret.
  */
 import { createWriteStream } from 'node:fs'
@@ -29,7 +32,7 @@ import type {
   VerseRef
 } from '../../../shared/types'
 import type { SocketHub } from './sockets'
-import { displayPage, errorPage, landingPage, mediaPage, pinPage, remotePage } from './pages'
+import { displayPage, errorPage, landingPage, mediaPage, noticePage, pinPage, remotePage } from './pages'
 
 /* --------------------------------------------------------------- limits */
 
@@ -37,6 +40,9 @@ export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 const MAX_UPLOAD_FILES = 12
 const API_RATE_PER_SEC = 20
 const API_BURST = 40
+/** PIN tries: five, then one more every twelve seconds, so four digits cannot be walked. */
+const PIN_TRIES_PER_SEC = 1 / 12
+const PIN_TRIES_BURST = 5
 const SNAPSHOT_TTL_MS = 750
 
 const MEDIA_EXT: Record<string, 'image' | 'video' | 'audio'> = {
@@ -76,8 +82,11 @@ export interface HttpDeps {
   /** Non-internal IPv4 addresses we are reachable on. */
   addresses: () => string[]
   port: () => number
-  /** Token handed to the /remote page for this server run. */
-  remoteToken: () => string
+  /**
+   * Live /remote sessions: token → the remote PIN it was issued for. A session
+   * whose PIN is no longer the one in settings is no session.
+   */
+  remoteSessions: Map<string, string>
   /** Live PIN sessions for the media upload page. */
   mediaSessions: Set<string>
   /** Verse-number / translation-name flags the display page honours. */
@@ -116,22 +125,44 @@ const query = (req: Request, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined
 }
 
-const safeEqual = (a: string, b: string): boolean => {
+export const safeEqual = (a: string, b: string): boolean => {
   if (!a || !b || a.length !== b.length) return false
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
 
-const cookies = (req: Request): Record<string, string> => {
+/**
+ * Whether a /remote session token is live: issued for the remote PIN that is
+ * set now. Shared with the /ws hub, which gives a signed-in phone the
+ * transcript as well.
+ */
+export const remoteSessionValid = (
+  sessions: ReadonlyMap<string, string>,
+  token: string | undefined,
+  settings: Settings
+): boolean => {
+  const pin = settings.network.remote?.pin?.trim() ?? ''
+  if (!pin || !token) return false
+  const issuedFor = sessions.get(token)
+  return issuedFor !== undefined && safeEqual(issuedFor, pin)
+}
+
+/** The cookies on a request, from its Cookie header. */
+export const cookieJar = (header: string | undefined): Record<string, string> => {
   const out: Record<string, string> = {}
-  const header = req.headers.cookie
   if (!header) return out
   for (const part of header.split(';')) {
     const eq = part.indexOf('=')
     if (eq < 1) continue
-    out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim())
+    try {
+      out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim())
+    } catch {
+      // A malformed cookie is no cookie.
+    }
   }
   return out
 }
+
+const cookies = (req: Request): Record<string, string> => cookieJar(req.headers.cookie)
 
 /** Slide order honouring the item's arrangement. */
 export const orderedSlides = (item: ServiceItem): Slide[] => {
@@ -436,14 +467,34 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     })
   })
 
+  /**
+   * Whether this computer's plan includes the web display.
+   *
+   * The Web display switch was the only thing that checked, and the server it
+   * starts is also started by Network, the Timer screen's remote link and the
+   * media window — so /display answered on every plan whenever the server ran.
+   * The page is refused at load; one already open keeps its connection, since
+   * a gate may refuse to start something but never cuts off what is on screen.
+   */
+  const displayGate = (): { allowed: boolean; message: string } => {
+    const verdict = ctx.services.account?.gate('webOutput')
+    return verdict ? { allowed: verdict.allowed, message: verdict.message } : { allowed: true, message: '' }
+  }
+
+  const remotePinSet = (): boolean => ctx.settings().network.remote.pin.trim().length > 0
+
   app.get('/', (_req, res) => {
     const s = ctx.settings()
+    const display = displayGate()
     res.type('html').send(
       landingPage({
         version: deps.version,
         deviceName: s.account.deviceName,
         addresses: deps.addresses(),
         port: deps.port(),
+        display: display.allowed,
+        displayNote: display.message,
+        remote: remotePinSet(),
         remoteMedia: s.network.remoteMedia.enabled,
         apiEnabled: s.network.api.enabled
       })
@@ -451,13 +502,60 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   })
 
   app.get('/display', (_req, res) => {
+    const gate = displayGate()
+    if (!gate.allowed) {
+      res.status(403).type('html').send(noticePage('Web display', gate.message))
+      return
+    }
     res.type('html').send(displayPage({ version: deps.version, display: deps.displayConfig() }))
   })
 
-  app.get('/remote', (_req, res) => {
-    res.type('html').send(
-      remotePage({ version: deps.version, token: deps.remoteToken(), deviceName: ctx.settings().account.deviceName })
-    )
+  /* ----------------------------------------------------------- remote */
+
+  const pinTries = new TokenBucket(PIN_TRIES_PER_SEC, PIN_TRIES_BURST)
+  /** Whether this caller may try another PIN, per page, so one cannot lock out the other. */
+  const mayTryPin = (req: Request, page: string): boolean =>
+    pinTries.take(`${page}:${req.ip ?? req.socket.remoteAddress ?? 'unknown'}`)
+
+  const remoteLocked = (): string =>
+    noticePage('Remote control', `Set a remote PIN in Settings › Network on ${ctx.settings().account.deviceName}.`)
+
+  const remotePin = (error?: string): string =>
+    pinPage({ title: 'Remote control', action: '/remote/pin', error })
+
+  app.get('/remote', (req, res) => {
+    const s = ctx.settings()
+    if (!remotePinSet()) {
+      res.status(403).type('html').send(remoteLocked())
+      return
+    }
+    const token = cookies(req)['as_remote']
+    if (!remoteSessionValid(deps.remoteSessions, token, s)) {
+      res.type('html').send(remotePin())
+      return
+    }
+    res.type('html').send(remotePage({ version: deps.version, token: token!, deviceName: s.account.deviceName }))
+  })
+
+  app.post('/remote/pin', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
+    const pin = ctx.settings().network.remote.pin.trim()
+    if (!pin) {
+      res.status(403).type('html').send(remoteLocked())
+      return
+    }
+    if (!mayTryPin(req, 'remote')) {
+      res.status(429).type('html').send(remotePin('Too many tries. Wait a minute, then try again.'))
+      return
+    }
+    const given = String(body(req).pin ?? '').trim()
+    if (!safeEqual(given, pin)) {
+      res.status(401).type('html').send(remotePin('Incorrect PIN. Try again.'))
+      return
+    }
+    const token = randomUUID()
+    deps.remoteSessions.set(token, pin)
+    res.setHeader('Set-Cookie', `as_remote=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
+    res.redirect(303, '/remote')
   })
 
   /* ------------------------------------------------------------ media */
@@ -472,11 +570,11 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.get('/media', (req, res) => {
     const s = ctx.settings()
     if (!s.network.remoteMedia.enabled) {
-      res.status(404).type('html').send(errorPage(404, 'Remote media upload is switched off on this machine.'))
+      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off. Turn on remote media in Settings › Network.'))
       return
     }
     if (!mediaUnlocked(req)) {
-      res.type('html').send(pinPage())
+      res.type('html').send(pinPage({ title: 'Upload media', action: '/media/pin' }))
       return
     }
     res.type('html').send(
@@ -492,10 +590,17 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.post('/media/pin', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
     const s = ctx.settings()
     if (!s.network.remoteMedia.enabled) {
-      res.status(404).type('html').send(errorPage(404, 'Remote media upload is switched off.'))
+      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off.'))
       return
     }
     const pin = s.network.remoteMedia.pin.trim()
+    if (pin && !mayTryPin(req, 'media')) {
+      res
+        .status(429)
+        .type('html')
+        .send(pinPage({ title: 'Upload media', action: '/media/pin', error: 'Too many tries. Wait a minute, then try again.' }))
+      return
+    }
     const given = String(body(req).pin ?? '').trim()
     if (!pin || safeEqual(given, pin)) {
       const token = randomUUID()
@@ -504,7 +609,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       res.redirect(303, '/media')
       return
     }
-    res.status(401).type('html').send(pinPage('That PIN did not match. Try again.'))
+    res.status(401).type('html').send(pinPage({ title: 'Upload media', action: '/media/pin', error: 'Incorrect PIN. Try again.' }))
   })
 
   app.post(
@@ -556,7 +661,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       }
       const added = await deps.registerMedia(accepted)
       cached = null
-      ctx.toast('success', `Received ${accepted.length} file${accepted.length === 1 ? '' : 's'} over the network`)
+      ctx.toast('success', `Received ${accepted.length} file${accepted.length === 1 ? '' : 's'} over the network.`)
       json(res, 200, {
         ok: true,
         added,
@@ -647,7 +752,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       return
     }
     const remote = String(req.headers['x-autosermon-remote'] ?? '')
-    if (remote && safeEqual(remote, deps.remoteToken()) && REMOTE_PATHS.test(req.path)) {
+    if (remote && remoteSessionValid(deps.remoteSessions, remote, s) && REMOTE_PATHS.test(req.path)) {
       next()
       return
     }
@@ -887,8 +992,11 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   api.get('/schedule', async (_req, res) => {
     try {
       const snapshot = await ctx.services.library?.snapshot()
+      // The one loaded on the Timer screen, then the one holding the running session, then the first.
+      const loaded = ctx.services.timer?.scheduleId() ?? null
       const active = controls.timerState()?.currentSessionId ?? null
       const schedule =
+        (loaded ? snapshot?.schedules.find((sch) => sch.id === loaded) : undefined) ??
         snapshot?.schedules.find((sch) => sch.sessions.some((session) => session.id === active)) ??
         snapshot?.schedules[0] ??
         null
@@ -997,7 +1105,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       fail(res, 404, 'unknown endpoint')
       return
     }
-    res.status(404).type('html').send(errorPage(404, 'That page is not part of the AutoSermon server.'))
+    res.status(404).type('html').send(errorPage(404, 'Page not found.'))
   })
 
   app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
@@ -1007,7 +1115,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     const status = typeof raw === 'number' && raw >= 400 && raw < 600 ? raw : 500
     const message = err instanceof Error ? err.message : 'internal error'
     if (req.originalUrl.startsWith('/api/') || req.originalUrl.startsWith('/media/upload')) fail(res, status, message)
-    else res.status(status).type('html').send(errorPage(status, 'Something went wrong serving that page.'))
+    else res.status(status).type('html').send(errorPage(status, 'Something went wrong.'))
   })
 
   return app

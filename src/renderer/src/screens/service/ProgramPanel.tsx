@@ -272,12 +272,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       <div className={s.programHead}>
         <span className="label">{label}</span>
         <div className={s.programBtns}>
-          <button
-            type="button"
-            className={s.smallBtn}
-            title="Design how each screen looks — one entry per output"
-            onClick={() => setOverlay({ layoutOpen: true })}
-          >
+          <button type="button" className={s.smallBtn} onClick={() => setOverlay({ layoutOpen: true })}>
             Output theme
           </button>
           {/*
@@ -308,7 +303,6 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       <div
         ref={previewRef}
         className={s.preview}
-        title="Program output preview · right-click for options"
         onContextMenu={(e) => openAt(e, previewItems())}
         style={{ aspectRatio: previewWidth ? undefined : '16 / 9' }}
       >
@@ -324,6 +318,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
               themes={themes}
               timerSeconds={timer.remaining}
               timerActive={timer.running}
+              timerHidden={timer.hidden}
               resolveAsset={resolveAsset}
               preview
             />
@@ -336,6 +331,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
               layouts={layouts}
               timerSeconds={timer.remaining}
               timerActive={timer.running}
+              timerHidden={timer.hidden}
               resolveAsset={resolveAsset}
               preview
             />
@@ -347,7 +343,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         */}
         {!program.content && !program.media && !program.blackout && (
           <div className={s.previewEmpty}>
-            <span className="pretty">Nothing on screen. Double-click a slide or press Go live to fill the output.</span>
+            <span className="pretty">Nothing on screen</span>
           </div>
         )}
       </div>
@@ -363,7 +359,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         <button
           type="button"
           className={s.smallBtn}
-          title="Choose output display"
+          title="Output to preview"
           onClick={(e) => openUnder(e, displayItems(), 290)}
         >
           {watchingLabel} ▾

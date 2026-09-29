@@ -16,6 +16,8 @@ import type {
   TextTemplate,
   Theme
 } from './types'
+import { segmentKind } from './types'
+import { CLOUD_LIVE } from './cloud'
 
 export const CANVAS = { width: 1920, height: 1080 } as const
 
@@ -458,7 +460,8 @@ export const sampleSchedule = (): Schedule => {
     minister,
     triggerItemId: null,
     triggerSlideIndex: null,
-    triggered: false
+    triggered: false,
+    kind: segmentKind(name)
   })
   return {
     id: 'schedule-default',
@@ -507,14 +510,14 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
 }
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 2,
+  version: 3,
   account: {
     deviceName: 'This computer',
     deviceId: makeId()
   },
   transcription: {
     mode: 'local',
-    cloudProvider: 'autosermon',
+    cloudProvider: CLOUD_LIVE ? 'autosermon' : 'openai',
     localModel: 'nvidia-nemotron-parakeet',
     modelSpeed: {},
     localBinary: '',
@@ -541,8 +544,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
      * 0.12 at five, on top of the model being four times faster than the one
      * this was measured with before.
      */
-    beamSize: 1,
-    punctuation: true
+    beamSize: 1
   },
   bible: {
     defaultTranslation: 'KJV',
@@ -630,7 +632,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
      * expounded, short enough that it is not still up during the next thing.
      */
     autoClearSeconds: 120,
-    fadeScripture: true,
     scriptureLayoutId: 'layout-scripture',
     notesLayoutId: 'layout-notes',
     // Created on first use from whatever the display settings point at, so a
@@ -674,7 +675,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     audioId: 'default',
     outputFolder: '',
     naming: 'session-timestamp',
-    includeSessionName: true,
     videoBitrate: 6_000_000,
     audioOnlyEnabled: false
   },
@@ -682,6 +682,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     port: 9876,
     autoStart: false,
     remoteMedia: { enabled: false, pin: '' },
+    remote: { pin: '' },
     syncMode: 'off',
     syncPeers: [],
     api: { enabled: false, token: '' }
@@ -690,7 +691,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   midi: { deviceId: '', channel: 1, note: 60, velocity: 127, inputId: '', bindings: [] },
   hotkeys: DEFAULT_HOTKEYS,
   ai: {
-    defaultProvider: 'cloud',
+    // No provider until the church connects one of its own: Cloud is not live.
+    defaultProvider: '',
     defaultModel: '',
     providers: {
       cloud: { hasKey: false },

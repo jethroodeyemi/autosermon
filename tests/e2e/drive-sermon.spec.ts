@@ -105,7 +105,7 @@ test('play a sermon through the app', async () => {
        */
       aiNotes: { enabled: process.env.NOTES === '1' }
     },
-    ai: { defaultProvider: process.env.NOTES === '1' ? 'gemini' : 'cloud' }
+    ai: { defaultProvider: process.env.NOTES === '1' ? 'gemini' : '' }
   })
 
   /*

@@ -22,11 +22,12 @@
  */
 import { _electron as electron, expect, test, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type { AccountState } from '../../src/shared/entitlements'
+import { CLOUD_LIVE } from '../../src/shared/cloud'
 import type {
   Detection,
   ProgramState,
@@ -352,8 +353,8 @@ test.describe('remote mode over a real socket', () => {
   })
 
   test('a remote that speaks plain text or the event envelope is still understood', async () => {
-    // Older AutoSermon instances stream the MainEvent envelope, and the
-    // simplest servers send a bare string. Both are documented as accepted.
+    // A server that is not AutoSermon, named by a URL with its own path: the
+    // path is used as typed, and a bare string or a {line} envelope is read.
     const raw = await startRawAsr()
     try {
       await invoke(h.page, 'transcribe:stop')
@@ -423,6 +424,35 @@ test.describe('remote mode over a real socket', () => {
       await raw.close()
       await invoke(h.page, 'settings:patch', { transcription: { remoteUrl: asr.url } })
     }
+  })
+
+  test('Test in Settings connects the way Remote mode does', async () => {
+    /*
+     * The address is typed the way Settings → Network shows it on the other
+     * computer, host and port, and Test answers for the socket Remote mode
+     * opens. It used to fetch the typed text from the page, which another
+     * AutoSermon refuses (no CORS), so every real one tested Unreachable.
+     */
+    expect(asr.url, 'the stand-in is addressed as an operator types it').toMatch(/^127\.0\.0\.1:\d+$/)
+    const good = await invoke<{ ok: boolean; ms?: number }>(h.page, 'transcribe:testRemote', asr.url)
+    expect(good.ok, 'the stand-in AutoSermon answered').toBe(true)
+
+    // Nothing listens on port 1: the answer says what to turn on, in one sentence.
+    const bad = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:testRemote', '127.0.0.1:1')
+    expect(bad.ok).toBe(false)
+    expect(bad.error).toMatch(/^No AutoSermon answered at 127\.0\.0\.1:1; turn on its server in Settings → Network\.$/)
+
+    await h.page.evaluate(() => {
+      const store = (
+        window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }
+      ).__STORE__
+      store.getState().setSettingsPage('transcription')
+    })
+    const field = h.page.getByPlaceholder('192.168.1.20:9876')
+    await expect(field, 'the example is an address Remote mode can use').toHaveValue(asr.url)
+    await h.page.getByRole('button', { name: 'Test', exact: true }).click()
+    await expect(h.page.getByText('Reachable', { exact: true })).toBeVisible({ timeout: 8000 })
+    await expect(h.page.getByText(/^Responded in \d+ ms$/)).toBeVisible()
   })
 })
 
@@ -790,15 +820,15 @@ test.describe('mode fallback', () => {
   })
 
   test('when no engine on the ladder can start, the original reason is reported', async () => {
-    // Deepgram with no key, and nothing to run Local: both rungs fail, so the
+    // Groq with no key, and nothing to run Local: both rungs fail, so the
     // operator must be told about the mode they actually chose.
-    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'deepgram' } })
+    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'groq' } })
     let message = ''
     await invoke(h.page, 'transcribe:start', 'local').catch((err: Error) => {
       message = err.message
     })
     expect(message, 'the message must be about local, the mode that was asked for').toMatch(
-      /local (mode|speech)/i
+      /speech engine|not installed/i
     )
 
     const st = await status(h.page)
@@ -955,12 +985,181 @@ test.describe('the removed browser mode cannot come back', () => {
     expect(names.map((n) => n.trim())).toEqual(['Cloud', 'Local', 'Remote'])
   })
 
+  test('Cloud offers only providers that work, and a key field only where a key is read', async () => {
+    type Saved = { transcription: { mode: string; cloudProvider: string } }
+    const before = (await invoke<Saved>(h.page, 'settings:get')).transcription
+    await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+    await invoke(h.page, 'settings:patch', { transcription: { mode: 'cloud', cloudProvider: 'autosermon' } })
+    await h.page.evaluate(() => {
+      const store = (
+        window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }
+      ).__STORE__
+      store.getState().setSettingsPage('transcription')
+    })
+
+    // Deepgram and AssemblyAI were listed as "not supported yet": no key could be saved for them.
+    const picker = h.page.locator('select', { has: h.page.locator('option', { hasText: 'AutoSermon Cloud' }) }).first()
+    const offered = (await picker.locator('option').allInnerTexts()).map((o) => o.trim())
+    expect(offered).toEqual([CLOUD_LIVE ? 'AutoSermon Cloud' : 'AutoSermon Cloud (coming soon)', 'OpenAI', 'Groq', 'Google Gemini'])
+    await expect(h.page.getByText(/not supported yet/i)).toHaveCount(0)
+    // AutoSermon Cloud runs on the account; the key field it showed was read by nothing.
+    await expect(h.page.getByText('AutoSermon Cloud API key')).toHaveCount(0)
+    // "Open AI providers" read as "OpenAI providers".
+    await expect(h.page.getByRole('button', { name: 'Open AI providers' })).toHaveCount(0)
+    await expect(h.page.getByText('AI providers', { exact: true }).last()).toBeVisible()
+
+    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'groq' } })
+    await expect(h.page.getByText('Groq API key')).toBeVisible()
+
+    // A settings file from before still names a removed provider: it is taken back to one that exists.
+    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'deepgram' } })
+    expect((await invoke<Saved>(h.page, 'settings:get')).transcription.cloudProvider).toBe(CLOUD_LIVE ? 'autosermon' : 'openai')
+
+    await invoke(h.page, 'settings:patch', { transcription: { mode: before.mode, cloudProvider: before.cloudProvider } })
+  })
+
+  test('NVIDIA’s pair is English only: another language runs Whisper, and Settings says so', async () => {
+    type Saved = { transcription: { mode: string; localModel: string; language: string } }
+    const before = (await invoke<Saved>(h.page, 'settings:get')).transcription
+    await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+    await invoke(h.page, 'settings:patch', {
+      transcription: { mode: 'local', localModel: 'nvidia-nemotron-parakeet', language: 'es' }
+    })
+    try {
+      const models = await invoke<Array<{ id: string; active: boolean; recommended: boolean }>>(
+        h.page,
+        'transcribe:localModels'
+      )
+      const pair = models.find((m) => m.id === 'nvidia-nemotron-parakeet')!
+      expect(pair.active, 'the pair is not what runs for Spanish').toBe(false)
+      expect(pair.recommended, 'nor is it recommended for Spanish').toBe(false)
+      expect(models.filter((m) => m.active).map((m) => m.id), 'a Whisper model runs instead').toEqual([
+        expect.stringMatching(/^whisper-/)
+      ])
+
+      await h.page.evaluate(() => {
+        const store = (
+          window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }
+        ).__STORE__
+        store.getState().setSettingsPage('transcription')
+      })
+      await expect(
+        h.page.getByText(/^NVIDIA Nemotron \+ Parakeet is English only; (install (Small|Base)|(Small|Base) is used) for Spanish$/)
+      ).toBeVisible({ timeout: 8000 })
+
+      // Nothing is installed on this profile, so Local cannot start, and says why in terms of the language.
+      await takeToasts(h.page)
+      let refused = ''
+      await invoke(h.page, 'transcribe:start', 'local').catch((err: Error) => {
+        refused = err.message
+      })
+      const said = [refused, ...(await takeToasts(h.page))].join(' | ')
+      expect(said).toMatch(/hears English only; install (Small|Base) in Settings → Transcription for this language/)
+      expect(said, 'it never started the English model on Spanish speech').not.toMatch(/NVIDIA Nemotron \+ Parakeet is not installed/)
+    } finally {
+      await invoke(h.page, 'transcribe:stop').catch(() => undefined)
+      await invoke(h.page, 'settings:patch', {
+        transcription: { mode: before.mode, localModel: before.localModel, language: before.language }
+      })
+    }
+  })
+
+  test('English, regional or not, keeps NVIDIA’s pair and says nothing', async () => {
+    type Saved = { transcription: { mode: string; localModel: string; language: string } }
+    const before = (await invoke<Saved>(h.page, 'settings:get')).transcription
+    await invoke(h.page, 'settings:patch', {
+      transcription: { mode: 'local', localModel: 'nvidia-nemotron-parakeet', language: 'en-GB' }
+    })
+    try {
+      const models = await invoke<Array<{ id: string; active: boolean }>>(h.page, 'transcribe:localModels')
+      expect(models.find((m) => m.active)?.id).toBe('nvidia-nemotron-parakeet')
+      await h.page.evaluate(() => {
+        const store = (
+          window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }
+        ).__STORE__
+        store.getState().setSettingsPage('transcription')
+      })
+      await h.page.waitForTimeout(600)
+      await expect(h.page.getByText(/is English only/)).toHaveCount(0)
+    } finally {
+      await invoke(h.page, 'settings:patch', {
+        transcription: { mode: before.mode, localModel: before.localModel, language: before.language }
+      })
+    }
+  })
+
+  test('a downloaded model can be removed, giving the disk back; Check speed can run again', async () => {
+    type Saved = { transcription: { mode: string; localModel: string; language: string } }
+    const before = (await invoke<Saved>(h.page, 'settings:get')).transcription
+    const dir = join(h.userData, 'models')
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, 'ggml-base.bin')
+    // Base at the size it downloads at, which is what "installed" means (sparse where the disk allows).
+    writeFileSync(file, '')
+    truncateSync(file, 147_951_465)
+    await invoke(h.page, 'settings:patch', {
+      transcription: {
+        mode: 'local',
+        localModel: 'nvidia-nemotron-parakeet',
+        language: 'en',
+        // Timed once already: the button must still be there to time it again.
+        modelSpeed: { 'whisper-base': { ms: 2000, seconds: 10, ratio: 5, measuredAt: Date.now() } }
+      }
+    })
+    try {
+      const listed = await invoke<Array<{ id: string; installed: boolean; removable: boolean }>>(
+        h.page,
+        'transcribe:localModels'
+      )
+      expect(listed.find((m) => m.id === 'whisper-base'), 'Base is installed and not in use').toMatchObject({
+        installed: true,
+        removable: true
+      })
+      // The model Local mode is set to is never offered for removal.
+      const refused = await invoke<{ ok: boolean; error?: string }>(
+        h.page,
+        'transcribe:removeLocalModel',
+        'nvidia-nemotron-parakeet'
+      )
+      expect(refused.ok).toBe(false)
+      expect(refused.error).toMatch(/in use; choose another model first/)
+
+      await h.page.evaluate(() => {
+        const store = (
+          window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }
+        ).__STORE__
+        // Opened afresh, so the page reads the model list with Base on disk.
+        store.getState().setSettingsPage('account')
+      })
+      await h.page.waitForTimeout(300)
+      await h.page.evaluate(() =>
+        (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+          .getState()
+          .setSettingsPage('transcription')
+      )
+      const baseRow = h.page.locator('[class*="listRow"]').filter({ hasText: /^Base/ }).first()
+      await expect(baseRow.getByRole('button', { name: 'Check speed' })).toBeVisible({ timeout: 8000 })
+      await baseRow.getByRole('button', { name: 'Remove' }).click()
+      await h.page.getByRole('dialog', { name: 'Remove Base?' }).getByRole('button', { name: 'Remove' }).click()
+
+      await expect.poll(() => existsSync(file), { timeout: 8000 }).toBe(false)
+      await expect(h.page.getByText('Base removed.')).toBeVisible()
+      await expect(baseRow.getByRole('button', { name: 'Install' })).toBeVisible()
+    } finally {
+      rmSync(file, { force: true })
+      await invoke(h.page, 'settings:patch', {
+        transcription: { mode: before.mode, localModel: before.localModel, language: before.language }
+      })
+    }
+  })
+
   test('a mode that cannot start does not tell the operator to use one that no longer exists', async () => {
     // Both failure messages below are read mid-service. Sending an operator to
     // a mode that was removed — and that the settings page does not offer —
     // costs them the rest of the sermon looking for a control that is not there.
     await invoke(h.page, 'transcribe:stop').catch(() => undefined)
-    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'deepgram' } })
+    // A provider with no key saved, so Cloud cannot start either.
+    await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'groq' } })
 
     let cloudMessage = ''
     await invoke(h.page, 'transcribe:start', 'cloud').catch((err: Error) => {
@@ -1091,6 +1290,61 @@ test.describe('session history and export', () => {
     expect(parsed.endedAt).toBeTruthy()
   })
 
+  test('a past session becomes recap slides, saved as a presentation in the library', async () => {
+    /*
+     * From Transcript history, for a session that is over. This relies on
+     * ai:recapSlides reading a stored session (it used to read only the live
+     * one) and gating on the plan only where AutoSermon Cloud would pay for
+     * it: this profile is signed out with no AI provider, and a recap is
+     * composed from the service's own notes and verses.
+     */
+    const saved = await invoke<TranscriptSession>(h.page, 'transcribe:session', sessionId)
+    await h.page.evaluate(() => {
+      const store = (
+        window as unknown as { __STORE__: { getState: () => { setOverlay: (o: Record<string, unknown>) => void } } }
+      ).__STORE__
+      store.getState().setOverlay({ transcriptHistoryOpen: true })
+    })
+    const dialog = h.page.getByRole('dialog', { name: 'Transcript history' })
+    await expect(dialog).toBeVisible()
+
+    // Sessions made in the same minute share a title, so find this one by what was said in it.
+    const rows = dialog.locator('button', { hasText: saved.title })
+    const count = await rows.count()
+    let found = false
+    for (let i = 0; i < count && !found; i++) {
+      await rows.nth(i).click()
+      // Read as one string: the line is split where its verse reference is marked.
+      found = await expect
+        .poll(async () => (await dialog.innerText()).replace(/\s+/g, ' ').toLowerCase(), { timeout: 1500 })
+        .toContain('our reading today is from john chapter three verse sixteen')
+        .then(
+          () => true,
+          () => false
+        )
+    }
+    expect(found, 'the finished session is listed in Transcript history').toBe(true)
+
+    await dialog.getByRole('button', { name: /^Recap slides/ }).click()
+    const name = `${saved.title} recap`
+    await expect(h.page.getByText(`Saved “${name}” to Presentations.`)).toBeVisible({ timeout: 15_000 })
+
+    const items = await storeState<Array<{ name: string; kind: string; folderId: string | null; slides: Array<unknown> }>>(
+      h.page,
+      'items'
+    )
+    const folders = await storeState<Array<{ id: string; name: string }>>(h.page, 'folders')
+    const recap = items.find((i) => i.name === name)
+    expect(recap, 'the recap is a new item in the library').toBeTruthy()
+    expect(recap!.kind).toBe('presentation')
+    expect(folders.find((f) => f.id === recap!.folderId)?.name, 'filed with the other presentations').toBe(
+      'Presentations'
+    )
+    expect(JSON.stringify(recap!.slides), 'the verse read in the service is in the recap').toContain('John 3:16')
+
+    await h.page.keyboard.press('Escape')
+  })
+
   test('exporting a session that is gone is refused, not written empty', async () => {
     await takeToasts(h.page)
     const res = await invoke<{ canceled: boolean; path: string | null }>(
@@ -1116,6 +1370,7 @@ test.describe('session history and export', () => {
  * pre-seeded user-data directory and a gateway it controls.
  */
 test.describe('cloud minutes and entitlements', () => {
+  test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
   let seeded: { page: Page; close: () => Promise<void> } | null = null
 
   test.beforeAll(async () => {
@@ -1269,9 +1524,10 @@ test.describe('cloud minutes and entitlements', () => {
 /* ------------------------------------------------------- extra harnesses */
 
 /**
- * A WebSocket server that sends whatever frame a test wants, including ones
- * `startFakeAsr()` deliberately does not — a bare string, or the MainEvent
- * envelope another AutoSermon instance streams.
+ * A WebSocket server that is not AutoSermon and sends whatever frame a test
+ * wants: a bare string, a {line} envelope, a {text, final} frame. It sits at a
+ * path of its own, which Remote uses as typed; an address with no path goes
+ * to an AutoSermon's /ws hub, which `startFakeAsr()` stands in for.
  */
 async function startRawAsr(): Promise<{
   url: string

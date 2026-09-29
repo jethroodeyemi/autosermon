@@ -157,7 +157,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
       >
         {folders.length === 0 ? (
           <p style={{ margin: 0, fontSize: 13, color: 'var(--fg-muted)' }}>
-            There are no library folders yet. Make one in the Library tab first — everything lives in a folder.
+            No library folders yet. Create one in the Library tab first.
           </p>
         ) : (
           <>

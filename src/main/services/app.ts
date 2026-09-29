@@ -26,6 +26,7 @@ interface UpdaterLike {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
   channel: string | null
+  allowDowngrade: boolean
   logger: unknown
   on: (event: string, listener: (...args: unknown[]) => void) => unknown
   checkForUpdates: () => Promise<unknown>
@@ -75,6 +76,58 @@ function errorText(err: unknown): string {
 }
 
 /* ---------------------------------------------------------------- updates */
+
+/** The channel setting the updater was last pointed at. */
+let appliedChannel: string | null = null
+let unsubscribeChannel: (() => void) | null = null
+
+/**
+ * Points the updater at a release track, as a fresh start would.
+ *
+ * electron-updater cannot un-set a channel once set, and setting one turns on
+ * allowDowngrade. So Main is spelled out as "latest" with downgrades off,
+ * which is what an updater that was never given a channel does.
+ */
+function applyChannel(instance: UpdaterLike, setting: string): string {
+  const channel = CHANNELS[setting] ?? 'latest'
+  if (channel === 'latest') {
+    if (instance.channel !== null) {
+      instance.channel = 'latest'
+      instance.allowDowngrade = false
+    }
+  } else {
+    instance.channel = channel
+  }
+  return setting
+}
+
+/**
+ * A new channel takes effect at once, and is checked.
+ *
+ * It was read only when the updater loaded, so choosing Beta did nothing until
+ * the next launch. A download already under way is left to finish.
+ */
+async function switchChannel(ctx: ServiceContext, setting: string): Promise<void> {
+  if (!app.isPackaged || FROM_STORE) {
+    // Nothing to point anywhere; say why rather than leave the page blank.
+    setStatus({ state: 'idle', message: FROM_STORE ? STORE_UPDATES : 'Updates are disabled in development builds.' })
+    return
+  }
+  const instance = await loadUpdater(ctx)
+  if (!instance) return
+  applyChannel(instance, setting)
+  log.info(`update: channel is now ${setting}`)
+  if (status.state === 'downloading') return
+  release = {}
+  downloadedFile = null
+  setStatus({ state: 'checking' })
+  try {
+    await instance.checkForUpdates()
+  } catch (err) {
+    log.error('update: check on the new channel failed', err)
+    setStatus({ state: 'error', message: errorText(err) })
+  }
+}
 
 function setStatus(next: UpdateStatus): void {
   status = next
@@ -161,8 +214,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
       debug: (message: unknown) => log.debug('update:', message)
     }
 
-    const channel = CHANNELS[ctx.settings().version_channel]
-    if (channel && channel !== 'latest') instance.channel = channel
+    appliedChannel = applyChannel(instance, ctx.settings().version_channel)
 
     instance.on('checking-for-update', () => setStatus({ state: 'checking' }))
     instance.on('update-available', (info: unknown) => {
@@ -199,7 +251,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
 
 /** A copy from the Microsoft Store, which Windows keeps up to date; it must not replace itself. */
 const FROM_STORE = process.windowsStore === true
-const STORE_UPDATES = 'The Microsoft Store keeps this copy of AutoSermon up to date.'
+const STORE_UPDATES = 'Updates are installed by the Microsoft Store.'
 
 /** Returns the updater, or null after explaining to the user why it is absent. */
 async function requireUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
@@ -214,8 +266,8 @@ async function requireUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> 
   }
   const instance = await loadUpdater(ctx)
   if (!instance) {
-    setStatus({ state: 'error', message: 'The updater is unavailable on this install.' })
-    ctx.toast('error', 'The updater is unavailable on this install.')
+    setStatus({ state: 'error', message: 'Updates are not available for this installation.' })
+    ctx.toast('error', 'Updates are not available for this installation.')
   }
   return instance
 }
@@ -252,6 +304,13 @@ const mod: ServiceModule = {
 
   register(ctx) {
     ctxRef = ctx
+
+    appliedChannel = ctx.settings().version_channel
+    unsubscribeChannel = ctx.onSettingsChanged((next) => {
+      if (next.version_channel === appliedChannel) return
+      appliedChannel = next.version_channel
+      void switchChannel(ctx, next.version_channel)
+    })
 
     /* ----- identity ----- */
 
@@ -305,8 +364,8 @@ const mod: ServiceModule = {
         throw new Error(`"${url}" is not a valid link.`)
       }
       if (!ALLOWED_EXTERNAL.has(parsed.protocol)) {
-        ctx.toast('warn', `Blocked a link using the unsupported "${parsed.protocol}" scheme.`)
-        throw new Error(`Refusing to open a "${parsed.protocol}" link.`)
+        ctx.toast('warn', 'That type of link cannot be opened.')
+        throw new Error('That type of link cannot be opened.')
       }
       try {
         await shell.openExternal(parsed.toString())
@@ -470,6 +529,8 @@ const mod: ServiceModule = {
   },
 
   dispose() {
+    unsubscribeChannel?.()
+    unsubscribeChannel = null
     ctxRef = null
     updater = null
   }

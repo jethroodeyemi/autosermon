@@ -17,7 +17,6 @@ export const UpdateButton: React.FC = () => {
 
   if (update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready') return null
 
-  const version = update.version ? ` ${update.version}` : ''
   const label =
     update.state === 'ready'
       ? 'Restart to update'
@@ -29,7 +28,7 @@ export const UpdateButton: React.FC = () => {
     <button
       type="button"
       className={`no-drag ${s.button}`}
-      title={`AutoSermon${version} — see what's new`}
+      title={update.version ? `What's new in ${update.version}` : "What's new"}
       onClick={() => setOverlay({ updateOpen: true })}
     >
       <span className={s.dot} aria-hidden />

@@ -136,10 +136,43 @@ export const slidesFromChunks = (chunks: TextChunk[]): Slide[] =>
       return textSlide(c.text.trim(), over)
     })
 
-/** The no-template fallback: one slide per blank-line separated block. */
+/**
+ * Paragraphs with a song's section labels read as groups.
+ *
+ * A label is a paragraph's first line when it names a section — "[Chorus]",
+ * "Verse 2:", or a bare "Bridge" — and it is taken off the slide rather than
+ * printed on it. The section carries on to the paragraphs after it until the
+ * next label, because a verse two slides long is still Verse 1 on both. Only
+ * section names count: a first line such as "Announcements:" is text, and a
+ * paragraph with no label is exactly the slide it always was.
+ */
+export const sectionChunks = (paragraphs: string[]): TextChunk[] => {
+  const out: TextChunk[] = []
+  let group: string | undefined
+  for (const block of paragraphs) {
+    const lines = block.split('\n')
+    // canonicalGroup takes the brackets and the colon off itself.
+    const named = canonicalGroup(lines[0].trim())
+    if (named) {
+      group = named
+      const rest = lines.slice(1).join('\n').trim()
+      if (rest) out.push({ text: rest, group })
+      continue
+    }
+    out.push(group ? { text: block, group } : { text: block })
+  }
+  return out
+}
+
+/**
+ * The no-template fallback: one slide per blank-line separated block, with
+ * section labels read as the slides' groups (see `sectionChunks`). Pasted
+ * lyrics made into a song keep their Verse and Chorus that way, which is what
+ * the section keys and the song follower go by.
+ */
 export const slidesFromText = (text: string): Slide[] => {
   const paragraphs = splitParagraphs(text)
-  if (paragraphs.length > 0) return slidesFromChunks(paragraphs.map((p) => ({ text: p })))
+  if (paragraphs.length > 0) return slidesFromChunks(sectionChunks(paragraphs))
   const lines = splitLines(text)
   return slidesFromChunks(lines.map((l) => ({ text: l })))
 }
@@ -627,7 +660,7 @@ const parseProPresenter = (buf: Uint8Array, name: string): ForeignImport => {
 
   if (chunks.length === 0) {
     result.warnings.push(
-      `${name}: no slide text could be recovered (ProPresenter 7 files store text in a binary format AutoSermon can only read partially).`
+      `${name}: no slide text could be read.`
     )
     return result
   }
@@ -754,11 +787,11 @@ const parseJsonImport = (text: string, name: string): ForeignImport => {
   try {
     raw = JSON.parse(text) as unknown
   } catch (err) {
-    result.warnings.push(`${name}: not valid JSON (${(err as Error).message}).`)
+    result.warnings.push(`${name}: not a valid JSON file.`)
     return result
   }
   if (!isRecord(raw)) {
-    result.warnings.push(`${name}: the JSON root must be an object.`)
+    result.warnings.push(`${name}: not a supported JSON file.`)
     return result
   }
 
@@ -1017,7 +1050,7 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
     const failed = empty()
     failed.warnings.push(
       ext === 'pdf'
-        ? `${name}: that PDF holds no text — it is a scan. Import it as an image instead.`
+        ? `${name}: the PDF has no text. Import scanned pages as images.`
         : `${name}: the document contained no readable text.`
     )
     return failed
@@ -1105,7 +1138,7 @@ const readProPresenter7 = async (file: string): Promise<ForeignImport | null> =>
     slides = withMedia.slides
     if (withMedia.missing.length) {
       result.warnings.push(
-        `${basename(file)}: ${withMedia.missing.length} picture${withMedia.missing.length === 1 ? '' : 's'} it shows could not be found (${withMedia.missing.slice(0, 3).join(', ')}).`
+        `${basename(file)}: ${withMedia.missing.length} picture${withMedia.missing.length === 1 ? '' : 's'} could not be found (${withMedia.missing.slice(0, 3).join(', ')}).`
       )
     }
   }

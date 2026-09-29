@@ -496,11 +496,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       {!slide ? (
         <div className={s.emptyStage}>
           <span style={{ fontSize: 28, opacity: 0.4 }}>▢</span>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>No slides yet</strong>
-            <span>Add a slide to start designing. Everything you draw lands on the 1920×1080 canvas.</span>
-          </div>
-          <button type="button" className={s.textBtn} onClick={onAddSlide} title="Add the first slide">
+          <strong style={{ color: 'var(--fg)', fontWeight: 600 }}>No slides yet</strong>
+          <button type="button" className={s.textBtn} onClick={onAddSlide}>
             Add slide
           </button>
         </div>
@@ -617,7 +614,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
                 {(map.ox > 0.5 || map.oy > 0.5) && (
                   <div
-                    title="The 16:9 area the audience output renders"
+                    title="16:9 output area"
                     style={{
                       position: 'absolute',
                       left: offX,
@@ -658,7 +655,6 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       <span
                         key={h.id}
                         className={s.handle}
-                        title={`Resize (${h.id})`}
                         style={{
                           left: `${h.x * 100}%`,
                           top: `${h.y * 100}%`,

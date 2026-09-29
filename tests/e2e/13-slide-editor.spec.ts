@@ -117,7 +117,7 @@ test.describe('insert tools', () => {
   })
 
   test('the image tool opens the media picker rather than inserting blindly', async () => {
-    await tool('Image slide').click()
+    await tool('Image').click()
     await expect.poll(() => storeState<string | null>(h.page, 'mediaModal')).toBe('image')
     await h.page.keyboard.press('Escape')
     await expect.poll(() => storeState<string | null>(h.page, 'mediaModal')).toBeNull()
@@ -199,7 +199,7 @@ test.describe('inspector', () => {
     expect(panel).toMatch(/typography/i)
     expect(panel).toMatch(/autofit/i)
     expect(panel).toMatch(/line height/i)
-    expect(panel).not.toMatch(/Select a text box or timer/i)
+    expect(panel).not.toMatch(/No text box selected/i)
   })
 
   test('the layers panel lists every inserted layer by name', async () => {
@@ -276,7 +276,7 @@ test.describe('closing', () => {
     await tool('Text box').click()
     await h.page.waitForTimeout(200)
 
-    await h.page.locator('button[title="Close without saving"]').click()
+    await h.page.locator('[data-screen-label="Slide editor"]').getByRole('button', { name: 'Close', exact: true }).click()
     // A confirmation must appear rather than silently throwing work away.
     await expect(h.page.getByText(/Discard/i).first()).toBeVisible({ timeout: 4000 })
     await h.page.keyboard.press('Escape')
@@ -285,7 +285,7 @@ test.describe('closing', () => {
 
   test('a clean editor closes straight away', async () => {
     await openEditor()
-    await h.page.locator('button[title="Close without saving"]').click()
+    await h.page.locator('[data-screen-label="Slide editor"]').getByRole('button', { name: 'Close', exact: true }).click()
     await expect.poll(() => storeState<boolean>(h.page, 'editorOpen'), { timeout: 5000 }).toBe(false)
   })
 })

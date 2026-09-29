@@ -125,7 +125,7 @@ test('choosing no playlist files the item in the library only', async () => {
 
 test('+ Add content asks where a new presentation is filed', async () => {
   /*
-   * "Blank presentation" used to make an item with no folder and append it to
+   * "New presentation" (once "Blank presentation") used to make an item with no folder and append it to
    * whichever playlist happened to be open — two decisions taken on the
    * operator's behalf, both of which they then had to undo.
    */
@@ -133,7 +133,7 @@ test('+ Add content asks where a new presentation is filed', async () => {
   const before = await snapshot()
 
   await h.page.click('button:has-text("+ Add content")')
-  await h.page.click('[role="menu"] >> text="Blank presentation"')
+  await h.page.click('[role="menu"] >> text="New presentation"')
   await h.page.waitForSelector('text=Library folder', { timeout: 5000 })
 
   expect(

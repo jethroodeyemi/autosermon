@@ -119,7 +119,7 @@ export const buildService = (
     }
 
     if (!looksLikeSongSheet(doc.text)) {
-      warnings.push(`${doc.name}: not a run sheet or a song sheet — imported as it is.`)
+      warnings.push(`${doc.name}: not a run sheet or song sheet. Imported as is.`)
       continue
     }
 

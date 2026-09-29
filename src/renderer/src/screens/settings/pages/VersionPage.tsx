@@ -2,7 +2,18 @@
  * Version.
  *
  * The version and paths come from the main process, and the update line is
- * driven by the real `update:status` pushes rather than a timer.
+ * the store's `update` — the same `update:status` the header's button reads —
+ * so the two never disagree and the page shows an update found before it was
+ * opened.
+ *
+ * Every platform gets the same actions here: Download when an update is on
+ * offer (a Mac that cannot install its own gets the disk image in the
+ * browser), Install and restart once it is down, and What's new throughout.
+ * Windows and Linux used to get no button at all, which left the header as
+ * the only way in.
+ *
+ * Changing the channel takes effect at once: the main process points the
+ * updater at the new channel and checks it.
  */
 import React, { useEffect, useState } from 'react'
 import type { ApiSchema } from '@shared/ipc'
@@ -18,7 +29,6 @@ import {
   SelectRow,
   Stack,
   StatusRow,
-  SwitchRow,
   useSettings,
   type StatusTone
 } from '../SettingsScreen'
@@ -43,16 +53,20 @@ const STATE_LABEL: Record<UpdateStatus['state'], string> = {
   error: 'Check failed'
 }
 
+/** The one action an update status offers, the same on every platform. */
+const updateAction = (status: UpdateStatus): 'download' | 'install' | 'retry' | null =>
+  status.state === 'available' ? 'download' : status.state === 'ready' ? 'install' : status.state === 'error' ? 'retry' : null
+
 export const VersionPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
   const setOverlay = useStore((s) => s.setOverlay)
+  const status = useStore((s) => s.update)
   const { push } = useToast()
 
   const [info, setInfo] = useState<AppInfo | null>(null)
   const [infoError, setInfoError] = useState<string | null>(null)
-  const [status, setStatus] = useState<UpdateStatus | null>(null)
-  const [checking, setChecking] = useState(false)
+  const [checked, setChecked] = useState(false)
 
   useEffect(() => {
     let alive = true
@@ -68,28 +82,24 @@ export const VersionPage: React.FC = () => {
     }
   }, [])
 
-  // The store ignores update pushes, so this page listens for them itself.
-  useEffect(
-    () =>
-      window.autosermon.on((event) => {
-        if (event.type === 'update:status') {
-          setStatus(event.status)
-          if (event.status.state !== 'checking') setChecking(false)
-        }
-      }),
-    []
-  )
-
   if (!settings) return <PageBusy />
 
   const check = async (): Promise<void> => {
-    setChecking(true)
-    setStatus({ state: 'checking' })
+    setChecked(true)
+    useStore.setState({ update: { state: 'checking' } })
     try {
       await window.autosermon['app:checkUpdates']()
     } catch (err) {
-      setStatus({ state: 'error', message: err instanceof Error ? err.message : String(err) })
-      setChecking(false)
+      useStore.setState({ update: { state: 'error', message: err instanceof Error ? err.message : String(err) } })
+    }
+  }
+
+  /** Downloads in the background; a Mac that cannot install its own opens the download instead. */
+  const download = async (): Promise<void> => {
+    try {
+      await window.autosermon['app:downloadUpdate']()
+    } catch (err) {
+      push('error', `Could not download the update. ${err instanceof Error ? err.message : String(err)}`)
     }
   }
 
@@ -102,7 +112,11 @@ export const VersionPage: React.FC = () => {
   }
 
   const userData = info?.paths.userData ?? info?.paths.logs ?? null
-  const state = status?.state ?? 'idle'
+  const state = status.state
+  const action = updateAction(status)
+  // Only worth a row once there is something to report.
+  const showStatus = checked || state !== 'idle' || Boolean(status.message)
+  const hasRelease = state === 'available' || state === 'downloading' || state === 'ready'
 
   return (
     <>
@@ -121,17 +135,18 @@ export const VersionPage: React.FC = () => {
             }
           />
           <SelectRow
-            label="Public update channel"
-            desc="Beta and Nightly get fixes earlier and break more often."
+            label="Update channel"
+            desc="Beta and Nightly are less stable"
             value={settings.version_channel}
             options={[
               { value: 'main', label: 'Main' },
               { value: 'beta', label: 'Beta' },
               { value: 'nightly', label: 'Nightly' }
             ]}
-            onChange={(channel) =>
+            onChange={(channel) => {
+              setChecked(true)
               void patchSettings({ version_channel: channel as 'main' | 'beta' | 'nightly' })
-            }
+            }}
           />
           {infoError ? <NoteRow tone="warn">Could not read the app information. {infoError}</NoteRow> : null}
           {userData ? (
@@ -139,7 +154,6 @@ export const VersionPage: React.FC = () => {
               label="App data folder"
               desc={userData}
               button="Open folder"
-              title="Open the folder holding your library and settings"
               onClick={() => {
                 void window.autosermon['app:openPath'](userData).catch(() =>
                   push('error', 'Could not open the folder.')
@@ -160,63 +174,56 @@ export const VersionPage: React.FC = () => {
           is ever added, the switches come back with it, defaulting to off.
         */}
 
-        <Card title="Welcome tutorial">
-          <ActionRow
-            label="Run setup again"
-            desc="Account, translation, audience display, permissions and theme."
-            button="Open setup"
-            title="Reopen first-run setup"
-            onClick={() => setOverlay({ onboardingOpen: true })}
-          />
-          <ActionRow
-            label="Interactive tour"
-            desc="Points at each part of the interface in turn."
-            button="Start tour"
-            title="Replay the interactive tour"
-            onClick={() => setOverlay({ tourOpen: true })}
-          />
+        <Card title="Getting started">
+          <ActionRow label="Run setup again" button="Open setup" onClick={() => setOverlay({ onboardingOpen: true })} />
+          <ActionRow label="Interactive tour" button="Start tour" onClick={() => setOverlay({ tourOpen: true })} />
         </Card>
 
         <Card title="Updates">
           <ActionRow
             label="Check for updates"
-            desc={`Installing an update may restart the app. Effective channel: ${settings.version_channel}`}
             button="Check now"
-            busy={checking}
-            title="Check for a newer build"
+            busy={state === 'checking'}
             onClick={() => void check()}
           />
-          {status ? (
+          {showStatus ? (
             <StatusRow
               label="Update status"
               desc={
                 status.message ??
-                (status.state === 'downloading' && typeof status.percent === 'number'
+                (state === 'downloading' && typeof status.percent === 'number'
                   ? `${Math.round(status.percent)}% downloaded`
                   : status.version
                     ? `Version ${status.version}`
-                    : 'No newer build was offered.')
+                    : 'You have the latest version')
               }
               status={STATE_LABEL[state]}
               tone={TONE[state]}
-              busy={status.state === 'checking' || status.state === 'downloading'}
+              busy={state === 'checking' || state === 'downloading'}
               button={
-                status.download && status.state === 'available'
+                action === 'download'
                   ? 'Download'
-                  : status.state === 'ready'
+                  : action === 'install'
                     ? 'Install and restart'
-                    : undefined
+                    : action === 'retry'
+                      ? 'Try again'
+                      : undefined
               }
-              onClick={() => void install()}
-              title={status.download ? 'Download the new version from autosermon.app' : 'Install the downloaded update'}
+              onClick={() =>
+                void (action === 'download' ? download() : action === 'install' ? install() : check())
+              }
             />
-          ) : (
-            <NoteRow>Updates are checked when you ask, and on the channel selected above.</NoteRow>
-          )}
+          ) : null}
+          {hasRelease ? (
+            <ActionRow
+              label="What's new"
+              desc={status.version ? `AutoSermon ${status.version}` : undefined}
+              button="Release notes"
+              onClick={() => setOverlay({ updateOpen: true })}
+            />
+          ) : null}
           {state === 'ready' ? (
-            <NoteRow tone="warn">
-              The update is downloaded. Installing restarts AutoSermon, so finish the service first.
-            </NoteRow>
+            <NoteRow tone="warn">Installing restarts AutoSermon. Wait until after the service.</NoteRow>
           ) : null}
         </Card>
       </Stack>

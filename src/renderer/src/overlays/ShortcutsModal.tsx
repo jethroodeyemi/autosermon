@@ -11,6 +11,7 @@ import type { Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { Badge, Button, Kbd, Modal, cx } from '@/components/ui'
 import { keyLabel } from '@/lib/chord'
+import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 import s from './overlays.module.css'
 
 type GroupId = 'Global' | 'Slides' | 'Bible' | 'Timer' | 'Recorder'
@@ -19,7 +20,7 @@ interface BindingSpec {
   /** Key into `settings.hotkeys`; absent for keys that cannot be rebound. */
   name?: keyof Settings['hotkeys'] | string
   label: string
-  desc: string
+  desc?: string
   /** Literal chips for fixed keys. */
   fixed?: string[][]
 }
@@ -31,15 +32,16 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Global',
     bindings: [
-      { name: 'slideSearch', label: 'Slide search', desc: 'Open quick search across titles, artists, and slide text.' },
-      { name: 'openAssistant', label: 'Open AI assistant', desc: 'Open or close the global AI assistant.' },
-      { name: 'toggleAutoTrigger', label: 'Toggle auto trigger', desc: 'Enable or disable auto trigger without changing tabs.' },
-      { name: 'toggleTranscription', label: 'Start / stop transcription', desc: 'Start or stop transcription.' },
-      { name: 'openSettings', label: 'Open settings', desc: 'Jump to the settings workspace.' },
-      { label: 'Close the topmost overlay', desc: 'Closes the palette, a modal, the editor or the assistant.', fixed: [['Esc']] },
+      { name: 'slideSearch', label: 'Slide search' },
+      { name: 'openAssistant', label: 'Open AI assistant' },
+      { name: 'toggleAutoTrigger', label: 'Auto live on / off' },
+      { name: 'toggleTranscription', label: 'Start / stop transcription' },
+      { name: 'openSettings', label: 'Open settings' },
+      { label: 'Keyboard shortcuts', fixed: [['?'], chips('Mod+/')] },
+      { label: 'Close dialog or panel', fixed: [['Esc']] },
       {
         label: 'Move through search results',
-        desc: 'In the command palette: move the selection, open it, or send it live.',
+        desc: 'In the command palette',
         fixed: [['↑'], ['↓'], chips('Enter'), chips('Shift+Enter')]
       }
     ]
@@ -47,14 +49,14 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Slides',
     bindings: [
-      { name: 'nextSlide', label: 'Next slide', desc: 'Advance the live deck, rolling onto the next item at the end.' },
-      { name: 'prevSlide', label: 'Previous slide', desc: 'Step back through the live deck.' },
-      { name: 'clearOutput', label: 'Clear / off live', desc: 'Clear the current live program output.' },
-      { name: 'blackout', label: 'Blackout', desc: 'Hide the audience output without clearing what is loaded.' },
-      { name: 'quickImport', label: 'Quick import', desc: 'Open the slides quick import text box.' },
+      { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next item at the end' },
+      { name: 'prevSlide', label: 'Previous slide' },
+      { name: 'clearOutput', label: 'Clear / off live' },
+      { name: 'blackout', label: 'Blackout', desc: 'Hides the output without clearing it' },
+      { name: 'quickImport', label: 'Quick import' },
       {
         label: 'Also advances the deck',
-        desc: 'Arrow and page keys work anywhere on the Service and Bible screens.',
+        desc: 'On the Service and Bible screens',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
     ]
@@ -63,13 +65,16 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     id: 'Bible',
     bindings: [
       {
+        label: 'Go live on the selected verse or detection',
+        fixed: [chips('Shift+Enter')]
+      },
+      {
         label: 'Go live on the selected verse',
-        desc: 'Requires “Go live on Enter key” in Settings → Bible & AI → General.',
+        desc: 'In the chapter browser, when “Go live on Enter key” is on',
         fixed: [chips('Enter')]
       },
       {
         label: 'Compare translations',
-        desc: 'Right-click a verse to compare it across every installed translation.',
         fixed: [['Right', 'click']]
       }
     ]
@@ -77,23 +82,25 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Timer',
     bindings: [
-      { name: 'toggleStageTimer', label: 'Start / stop stage timer', desc: 'Stop the active timer, or start the next item.' },
-      { name: 'stageGoNext', label: 'Stage go next', desc: 'Start the next schedule item.' },
-      { name: 'quickTimer', label: 'Quick timer', desc: 'Open the quick timer entry box.' }
+      { name: 'toggleStageTimer', label: 'Start / pause stage timer' },
+      { name: 'stageGoNext', label: 'Stage go next', desc: 'Starts the next schedule item' },
+      { name: 'quickTimer', label: 'Quick timer' }
     ]
   },
   {
     id: 'Recorder',
-    bindings: [
-      { name: 'toggleRecording', label: 'Start / stop recording', desc: 'Start or stop video and audio recording together.' }
-    ]
+    bindings: [{ name: 'toggleRecording', label: 'Start / stop recording' }]
   }
 ]
 
-const VOICE: Array<[string, string]> = [
-  ['Bible references', '“John 3:16” · “Romans chapter 8 verse 28”'],
-  ['Verse navigation', '“next verse” · “previous verse” · “next chapter”'],
-  ['Verse jumps', '“go to verse 5” · “jump to verse 16”']
+/**
+ * Spoken commands. All but a reference need Screen commands on in
+ * Settings › Hotkeys (voice.ts gates every one of them on it), so the sheet
+ * marks them off when it is.
+ */
+const VOICE: Array<{ label: string; value: string; needsSwitch: boolean }> = [
+  { label: SPOKEN_REFERENCES[0], value: SPOKEN_REFERENCES[1], needsSwitch: false },
+  ...VOICE_COMMANDS.map(([label, value]) => ({ label, value, needsSwitch: true }))
 ]
 
 
@@ -104,6 +111,7 @@ export const ShortcutsModal: React.FC = () => {
   const hotkeys = useStore((st) => st.settings?.hotkeys)
   const songGroups = useStore((st) => st.settings?.songs.groups) ?? []
   const songKeysOn = useStore((st) => st.settings?.songs.hotkeysEnabled ?? false)
+  const screenCommandsOn = useStore((st) => st.settings?.hotkeys.voiceSlideControl?.enabled === true)
 
   const close = useCallback(() => setOverlay({ shortcutsOpen: false }), [setOverlay])
 
@@ -127,22 +135,19 @@ export const ShortcutsModal: React.FC = () => {
       onClose={close}
       width={720}
       title="Keyboard shortcuts"
-      sub="Every binding currently active on this computer"
       footer={
         <>
           <span style={{ flex: 1, fontSize: 12, color: 'var(--fg-subtle)' }}>
             <button
               type="button"
               className={s.linkButton}
-              title="Open the hotkeys settings page"
               onClick={() => {
                 setSettingsPage('hotkeys')
                 close()
               }}
             >
-              Settings → Hotkeys
-            </button>{' '}
-            to rebind or disable any of these.
+              Edit shortcuts in Settings → Hotkeys
+            </button>
           </span>
           <Button onClick={close} title="Close (Esc)">
             Close
@@ -152,7 +157,7 @@ export const ShortcutsModal: React.FC = () => {
     >
       <div className={s.stack}>
         {!hotkeys && (
-          <div className={`${s.noteBox} ${s.noteBoxDashed}`}>Shortcuts load with your settings.</div>
+          <div className={`${s.noteBox} ${s.noteBoxDashed}`}>Loading…</div>
         )}
 
         {sections.map((sec) => (
@@ -163,10 +168,10 @@ export const ShortcutsModal: React.FC = () => {
                 <div key={row.label} className={cx(s.hkRow, !row.enabled && s.hkOff)}>
                   <span className={s.hkLabel}>
                     <span>{row.label}</span>
-                    <span className={s.hkDesc}>{row.desc}</span>
+                    {row.desc && <span className={s.hkDesc}>{row.desc}</span>}
                   </span>
-                  {!row.enabled && <Badge title="This binding is switched off">Off</Badge>}
-                  {row.isFixed && <Badge title="This key cannot be rebound">Fixed</Badge>}
+                  {!row.enabled && <Badge>Off</Badge>}
+                  {row.isFixed && <Badge title="Cannot be rebound">Fixed</Badge>}
                   <span className={s.hkKeys}>
                     {row.combos.map((combo, i) => (
                       <React.Fragment key={i}>
@@ -190,8 +195,8 @@ export const ShortcutsModal: React.FC = () => {
               <span>Jump to a song section</span>
               <span className={s.hkDesc}>
                 {songKeysOn
-                  ? 'Sends the first slide of that section live while a lyric deck is open.'
-                  : 'Turn “Enable song section hotkeys” on in Settings → Songs & lyrics.'}
+                  ? 'While a song is open'
+                  : 'Turned off in Settings → Songs & lyrics'}
               </span>
             </span>
             <span className={s.hkKeys}>
@@ -211,17 +216,21 @@ export const ShortcutsModal: React.FC = () => {
 
         <div className={s.sectionLabel}>Voice commands</div>
         <div className={s.hkCard}>
-          {VOICE.map(([label, value]) => (
-            <div key={label} className={s.hkRow}>
-              <span className={s.hkLabel}>
-                <span>{label}</span>
-                <span className={s.hkDesc}>Uses the current transcription stream.</span>
-              </span>
-              <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
-                {value}
-              </span>
-            </div>
-          ))}
+          {VOICE.map(({ label, value, needsSwitch }) => {
+            const off = needsSwitch && !screenCommandsOn
+            return (
+              <div key={label} className={cx(s.hkRow, off && s.hkOff)}>
+                <span className={s.hkLabel}>
+                  <span>{label}</span>
+                  {off && <span className={s.hkDesc}>Turned off in Settings → Hotkeys</span>}
+                </span>
+                {off && <Badge>Off</Badge>}
+                <span className="mono" style={{ fontSize: 12, color: 'var(--fg-muted)' }}>
+                  {value}
+                </span>
+              </div>
+            )
+          })}
         </div>
       </div>
     </Modal>

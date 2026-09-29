@@ -343,17 +343,54 @@ const showRef: Rule = ({ window, fresh, clauses, world }) => {
   return { intent: { do: 'show-ref', ref, translation: named?.id }, rule: 'show-ref', span, heard }
 }
 
-/** A version named where a version is named: "in the Amplified", "GNT please". */
-const translationNamed = (window: string, world: World): { id: string; name: string } | null => {
+const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * A version named where a version is named: "in the Amplified", "GNT please".
+ *
+ * `said` is the words that named it, which is what has to be fresh. It used to
+ * be the version's full name, so "switch to the New King James" was never
+ * fresh — nobody says "New King James Version" — and was dropped. The longest
+ * name that matches wins, so "the New King James" is not read as the KJV.
+ */
+const translationNamed = (window: string, world: World): { id: string; name: string; said: string } | null => {
+  let best: { id: string; name: string; said: string; length: number } | null = null
   for (const t of world.installed) {
     for (const form of spokenForms(t.id, t.name)) {
+      const f = escapeRe(form)
       const naming = new RegExp(
-        `\\b(?:in|into|using|to|give me|give us|have|want|read|the)\\s+(?:the\\s+)?${form}\\b|\\b${form}\\s+(?:version|translation|testament|bible)\\b`
-      )
-      if (naming.test(window)) return t
+        `\\b(?:in|into|using|to|give me|give us|have|want|read|the)\\s+(?:the\\s+)?${f}\\b|\\b${f}\\s+(?:version|translation|testament|bible)\\b`
+      ).exec(window)
+      if (naming && (!best || form.length > best.length)) best = { ...t, said: naming[0], length: form.length }
     }
   }
-  return null
+  return best ? { id: best.id, name: best.name, said: best.said } : null
+}
+
+/**
+ * A version asked for with nothing else in the sentence: "In the Amplified.",
+ * "In the King James, please." A sentence of its own that is only a version is
+ * an instruction; "I read in the NLT translation" and "in the Amplified it
+ * says…" carry more, and stay rule G's to refuse unless the desk was asked.
+ */
+const bareVersion = (clause: string, world: World): boolean => {
+  const core = clause
+    .replace(/^(?:(?:and|now|okay|ok|so|sorry|um|uh|er|please)\s+)+/, '')
+    .replace(/(?:\s+(?:please|sir|ma'am|ma|quickly|now))+$/, '')
+    .trim()
+  const m = /^(?:in|into)\s+(?:the\s+)?(.+)$/.exec(core)
+  if (!m) return false
+  const said = m[1]
+  const bare = said.replace(/\s+(?:version|translation|bible)$/, '')
+  // The whole of what is left has to be the version, not merely contain one.
+  const candidates = [said, bare, `the ${said}`, `the ${bare}`]
+  return (
+    world.installed.some((t) => {
+      const forms = spokenForms(t.id, t.name)
+      return forms.includes(said) || forms.includes(bare)
+    }) ||
+    OTHER_VERSIONS.some(([, pattern]) => candidates.some((s) => pattern.exec(s)?.[0].trim() === s))
+  )
 }
 
 /** Any version name at all, installed or not, for the "not installed" notice. */
@@ -375,13 +412,14 @@ const OTHER_VERSIONS: Array<[string, RegExp]> = [
 const translation: Rule = ({ window, fresh, clauses, world }) => {
   if (!world.settings.translation) return null
   const asked = clauses.find(
-    (clause) => framed(clause, world) || /\bhow does the\b|\b(?:switch|change|use)\b/.test(clause)
+    (clause) =>
+      framed(clause, world) || /\bhow does the\b|\b(?:switch|change|use)\b/.test(clause) || bareVersion(clause, world)
   )
   if (!asked) return null
   const named = translationNamed(window, world)
   if (named) {
-    const span = named.name.toLowerCase()
-    if (!isFresh(span, fresh) && !isFresh(named.id.toLowerCase(), fresh)) return null
+    const span = named.said
+    if (!isFresh(span, fresh)) return null
     if (named.id.toLowerCase() === world.defaultTranslation.toLowerCase() && !refsOf(window).length) return null
     // A reference in the same breath is rule A's, and the version is for that
     // reading only — the regression that once kept a version for a morning.
@@ -748,14 +786,40 @@ const standBy: Rule = ({ window, fresh, clauses, world }) => {
  * in any mode: a song acting on its own wiped a live verse three times in a
  * rebuild of an earlier design.
  */
-const MUSICIANS = /\b(?:choir|band|singers|worship team|minstrels)\b/
+const MUSICIANS = /\b(?:choir|band|singers|worship team|minstrels)\b/g
+/** The musicians asked to sing or play: "can the choir sing…", "could the band play…". */
+const ASKS_MUSICIANS = /\b(?:can|could|would|will)\s+(?:you|we|the\s+\w+)\b[^.]{0,24}?\b(?:sing|play|lead)\b/
+const SONG_VERBS =
+  /\b(?:sing(?:ing)?|play(?:ing)?|give (?:us|me)|lead us(?: in(?:to)?| with| through)?|take us (?:into|through)|do|start|minister)\b/g
+
+/**
+ * The song's title: the words after the last verb that asks for it, without
+ * the musicians, the frame or the politeness. "Can the choir please give us
+ * Way Maker" is "way maker". It used to be the whole clause less the word
+ * "choir", which no song in a library is called.
+ */
+export const songTitle = (clause: string): string => {
+  const rest = clause.replace(MUSICIANS, ' ')
+  let last: RegExpExecArray | null = null
+  SONG_VERBS.lastIndex = 0
+  for (let m = SONG_VERBS.exec(rest); m; m = SONG_VERBS.exec(rest)) last = m
+  const after = last ? rest.slice(last.index + last[0].length) : ''
+  return after
+    .replace(/^(?:\s*\b(?:us|me|for us|the song|a song|that song|the hymn|song|hymn|please|again|now)\b)+/, '')
+    .replace(/(?:\s*\b(?:please|for us|now|again|quickly|sir|ma'am|ma|thank you)\b)+\s*$/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
 const song: Rule = ({ window, fresh, clauses, world }) => {
   if (world.settings.song === 'off') return null
-  const hit = MUSICIANS.exec(window)
+  const hit = new RegExp(MUSICIANS.source).exec(window)
   if (!hit || !isFresh(hit[0], fresh)) return null
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
-  if (!framed(clause, world)) return null
-  const title = clause.replace(MUSICIANS, ' ').replace(/\s+/g, ' ').trim()
+  if (!framed(clause, world) && !ASKS_MUSICIANS.test(clause)) return null
+  if (PRAYER.test(clause) || REPORTED.test(clause)) return null
+  // Asked to sing with no song named leaves the operator nothing to find.
+  const title = songTitle(clause)
   if (!title) return null
   return { intent: { do: 'song', title }, rule: 'song', span: hit[0], heard: clause }
 }

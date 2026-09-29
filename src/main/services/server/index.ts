@@ -21,7 +21,6 @@ import { createServer, type Server as HttpServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { rm } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
@@ -57,8 +56,8 @@ let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
 
-/** Token the /remote page carries for this run; regenerated on every start. */
-let remoteToken = randomUUID()
+/** Phones signed in to /remote with the remote PIN: token → the PIN it was given for. Cleared on every start. */
+const remoteSessions = new Map<string, string>()
 const mediaSessions = new Set<string>()
 
 const ctxOrThrow = (): ServiceContext => {
@@ -301,7 +300,9 @@ const displayConfig = (): Record<string, unknown> => {
     // way the desktop output does.
     scriptureFill: scripture?.background?.type === 'none' ? 'none' : 'fill',
     showNoteType: notes?.showNoteType === true,
-    fadeScripture: settings?.display.fadeScripture !== false,
+    // Each theme's "Fade when content changes", as it decides on the screens.
+    fadeScripture: scripture?.fadeOnChange !== false,
+    fadeNotes: notes?.fadeOnChange !== false,
     /*
      * The name of the screen this page is showing, so an operator opening the
      * URL to check it can tell which one they are looking at — and so a black
@@ -394,7 +395,7 @@ const startServer = async (): Promise<ServerStatus> => {
   if (starting) return starting
 
   starting = (async (): Promise<ServerStatus> => {
-    remoteToken = randomUUID()
+    remoteSessions.clear()
     mediaSessions.clear()
 
     const nextHub = new SocketHub({
@@ -430,7 +431,7 @@ const startServer = async (): Promise<ServerStatus> => {
       controls,
       addresses,
       port,
-      remoteToken: () => remoteToken,
+      remoteSessions,
       mediaSessions,
       displayConfig,
       registerMedia,
@@ -455,7 +456,7 @@ const startServer = async (): Promise<ServerStatus> => {
         code === 'EADDRINUSE'
           ? `Port ${wanted} is already in use. Pick another port in Settings → Network.`
           : code === 'EACCES'
-            ? `This machine will not let AutoSermon open port ${wanted}. Try a port above 1024.`
+            ? `Port ${wanted} is not allowed. Choose a port above 1024 in Settings → Network.`
             : `The network server could not start: ${describe(err)}`
       ctx.toast('error', message)
       log.error(`server: listen on ${wanted} failed: ${describe(err)}`)
@@ -728,7 +729,16 @@ const mod: ServiceModule = {
 
   async ready(): Promise<void> {
     if (!ctxRef) return
-    if (!ctxRef.settings().network.autoStart) {
+    /*
+     * The Web display switch is remembered, so a web display left on is a
+     * server that has to be running — it used to come back switched on with
+     * nothing serving it unless "Auto-start server" was on as well. Only on a
+     * plan that includes it: without, the page is refused anyway.
+     */
+    const settings = ctxRef.settings()
+    const webDisplay =
+      settings.display.web.enabled && (ctxRef.services.account?.gate('webOutput').allowed ?? true)
+    if (!settings.network.autoStart && !webDisplay) {
       publishStatus()
       return
     }

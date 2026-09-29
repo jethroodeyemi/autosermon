@@ -71,6 +71,8 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
   const [stockOpen, setStockOpen] = useState(false)
   const [prompt, setPrompt] = useState<PromptState | null>(null)
   const [confirm, setConfirm] = useState<Folder | null>(null)
+  /** A file waiting on "Delete this media file?". */
+  const [doomed, setDoomed] = useState<MediaAsset | null>(null)
   const [dragId, setDragId] = useState<Id | null>(null)
   const [dropOn, setDropOn] = useState<{ id: Id; after: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -159,7 +161,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
       .map((f) => window.autosermon.pathForFile(f))
       .filter(Boolean)
     if (paths.length === 0) {
-      push('warn', 'That could not be read from disk. Use Add media instead.')
+      push('warn', 'Could not read that file. Use Add media instead.')
       return true
     }
     void (async () => {
@@ -296,7 +298,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
     { label: 'New shelf', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
     { sep: true },
     {
-      label: 'Clear the media layer',
+      label: 'Clear media layer',
       disabled: !program.media,
       onSelect: () => void clearMediaLayer()
     },
@@ -315,8 +317,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
    *
    * This is the layer under the slides, so a background put up here stays up
    * while verses and slides come and go on top of it — the same split
-   * ProPresenter draws between Media and Slide. Sending the one already up
-   * takes it down, so a tile is a toggle.
+   * ProPresenter draws between Media and Slide.
    */
   const sendToOutput = useCallback(
     (a: MediaAsset) => {
@@ -335,10 +336,10 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
   )
 
   const assetMenu = (a: MediaAsset): MenuItemSpec[] => [
-    {
-      label: program.media?.assetId === a.id ? 'Take off the media layer' : 'Send to media layer',
-      onSelect: () => sendToOutput(a)
-    },
+    // It used to call sendToOutput either way, so "Take off" put the media straight back up.
+    program.media?.assetId === a.id
+      ? { label: 'Take off the media layer', onSelect: () => void clearMediaLayer() }
+      : { label: 'Send to media layer', onSelect: () => sendToOutput(a) },
     { label: 'Add as slide', onSelect: () => onAddSlide(a) },
     {
       label: 'Move to',
@@ -362,12 +363,8 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
     {
       label: 'Delete',
       danger: true,
-      onSelect: () => {
-        void (async () => {
-          await window.autosermon['media:delete'](a.id)
-          await refreshLibrary()
-        })()
-      }
+      // After asking, as the media window does: slides using it lose their background.
+      onSelect: () => setDoomed(a)
     }
   ]
 
@@ -406,7 +403,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           <button
             type="button"
             className={cx(s.shelf, s.shelfStock, stockOpen && s.shelfOn)}
-            title="Free media to use before you have built a library of your own"
+            title="Free images and video"
             onClick={() => setStockOpen(true)}
           >
             <GlobeIcon size={10} />
@@ -417,7 +414,6 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           <button
             type="button"
             className={cx(s.shelf, !stockOpen && shelf === null && s.shelfOn)}
-            title="Every file in the library, on a shelf or not"
             onClick={() => {
               setStockOpen(false)
               setShelf(null)
@@ -433,7 +429,6 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
               key={f.id}
               type="button"
               className={cx(s.shelf, !stockOpen && shelf === f.id && s.shelfOn)}
-              title={`${f.name} · right-click for options`}
               onClick={() => {
                 setStockOpen(false)
                 setShelf(f.id)
@@ -458,7 +453,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           </button>
         </div>
         <span className="spacer" />
-        <Button size="xs" disabled={busy} onClick={() => void importFiles()} title="Add image or video files">
+        <Button size="xs" disabled={busy} onClick={() => void importFiles()}>
           Add media
         </Button>
       </div>
@@ -467,11 +462,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
         <StockShelf />
       ) : shown.length === 0 ? (
         <div className={s.dockEmpty} onContextMenu={(e) => openAt(e, blankMenu())}>
-          <p className={s.dockEmptyText}>
-            {media.length === 0
-              ? 'No media yet. Add images and videos here, then drag one onto the deck to make a slide.'
-              : 'This shelf is empty. Drag media onto a shelf to file it.'}
-          </p>
+          <p className={s.dockEmptyText}>{media.length === 0 ? 'No media yet' : 'This shelf is empty'}</p>
         </div>
       ) : (
         <div
@@ -499,7 +490,8 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
                 // rule the slide grid and the chapter browser follow.
                 liveMediaId === a.id && s.dockCellLive
               )}
-              title={`${a.name} · ${a.kind} · ${bytes(a.size)} · click to send it to the media layer · drag onto the deck to make a slide`}
+              title={`${a.name} · ${a.kind} · ${bytes(a.size)}`}
+              data-asset-id={a.id}
               draggable
               onDragStart={onCellDragStart(a.id)}
               onDragOver={onCellDragOver(a.id)}
@@ -549,7 +541,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
         title="Delete shelf"
         confirmLabel="Delete"
         danger
-        message={`Remove the shelf “${confirm?.name ?? ''}”? The media on it becomes unfiled and stays in All media — no files are deleted.`}
+        message={`Delete “${confirm?.name ?? ''}”? Its media stays in All media.`}
         onConfirm={() => {
           if (!confirm) return
           void (async () => {
@@ -559,6 +551,32 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
           })()
         }}
         onClose={() => setConfirm(null)}
+      />
+      {/* The same question, in the same words, as the media window's Delete. */}
+      <ConfirmDialog
+        open={doomed !== null}
+        title="Delete this media file?"
+        danger
+        confirmLabel="Delete"
+        message={
+          doomed
+            ? `${doomed.name} will be removed from the media library. Slides using it will lose their background.`
+            : ''
+        }
+        onConfirm={() => {
+          if (!doomed) return
+          const asset = doomed
+          void (async () => {
+            try {
+              await window.autosermon['media:delete'](asset.id)
+              await refreshLibrary()
+              push('info', `${asset.name} deleted.`)
+            } catch (err) {
+              push('error', `Could not delete that file. ${err instanceof Error ? err.message : ''}`.trim())
+            }
+          })()
+        }}
+        onClose={() => setDoomed(null)}
       />
       {menu}
     </div>

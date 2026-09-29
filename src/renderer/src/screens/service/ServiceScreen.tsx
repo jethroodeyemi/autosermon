@@ -8,13 +8,14 @@
  * the panes themselves live in their own components.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Id, ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
+import type { ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
+import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
+import { useAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
-import { minutes, timeRange } from '@/lib/format'
 import { liveSlideIndex, programSlideIndex } from '@/lib/live'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
 import {
@@ -39,7 +40,7 @@ import { LibrarySidebar } from './LibrarySidebar'
 import { ProgramPanel } from './ProgramPanel'
 import { TranscriptPanel } from './TranscriptPanel'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
-import { cloneSlide, slideExcerpt, slideText, useAssetResolver } from './SlideCard'
+import { cloneSlide, slideText, useAssetResolver } from './SlideCard'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
 
@@ -70,9 +71,16 @@ const STAGE_PANELS: PanelSpec[] = [
 ]
 const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
 
-/** Marks the service item a slide deck hands off to; stored on the item. */
-const DEFAULT_TAG = 'presentation-default:'
 const QUICK_OUTPUTS = 'Quick outputs'
+
+/** Song files the importers read as songs; see importers.ts. */
+const SONG_FILES = { name: 'Song files', extensions: ['txt', 'md', 'xml', 'pro', 'pro6', 'pro5', 'pdf', 'docx'] }
+
+/** The two kinds an operator moves an item between; the rest are made by what imports them. */
+const ITEM_TYPES: Array<{ kind: ItemKind; label: string }> = [
+  { kind: 'song', label: 'Song' },
+  { kind: 'presentation', label: 'Presentation' }
+]
 
 /** Slides copied inside the app keep their full fidelity, unlike text on the OS clipboard. */
 let slideClipboard: Slide[] = []
@@ -91,13 +99,13 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
 
 export const ServiceScreen: React.FC = () => {
   const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
+  const aiProvider = useAiProvider()
   /* ------------------------------------------------------------ store */
   const settings = useStore((st) => st.settings)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
   const themes = useStore((st) => st.themes)
-  const schedule = useStore((st) => st.schedule)
   const activeItemId = useStore((st) => st.activeItemId)
   const activePlaylistId = useStore((st) => st.activePlaylistId)
   const selectedSlideIndex = useStore((st) => st.selectedSlideIndex)
@@ -253,11 +261,11 @@ export const ServiceScreen: React.FC = () => {
     const using = playlists.filter((p) => p.itemIds.includes(deleteTarget.id))
     const also =
       using.length > 0
-        ? ` It is in ${using.length} playlist${using.length === 1 ? '' : 's'} (${using
+        ? ` It will also be removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
             .map((p) => p.name)
-            .join(', ')}), and will be removed from ${using.length === 1 ? 'it' : 'them'}. To take it out of this one only, use “Remove from playlist”.`
+            .join(', ')}.`
         : ''
-    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'} from the library?${also} You can restore it from Settings → Recovery.`
+    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'} from the library?${also}`
   }, [deleteTarget, playlists])
   const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
 
@@ -301,7 +309,7 @@ export const ServiceScreen: React.FC = () => {
       }
       const text = (await window.autosermon['system:clipboardRead']()).trim()
       if (!text) {
-        push('info', 'There is nothing on the clipboard to paste.')
+        push('info', 'Nothing to paste.')
         return
       }
       await addSlides(item.id, [textSlide(text)], at)
@@ -363,12 +371,7 @@ export const ServiceScreen: React.FC = () => {
       })
 
       if (split === 0) {
-        push(
-          'info',
-          ordered.length === 1
-            ? 'Nothing to split — this slide holds a single block of text.'
-            : 'Nothing to split — those slides each hold a single block of text.'
-        )
+        push('info', 'Nothing to split.')
         return
       }
       push('success', `Split ${split} slide${split === 1 ? '' : 's'} into ${produced}.`)
@@ -416,8 +419,13 @@ export const ServiceScreen: React.FC = () => {
 
   const themeItems = useCallback(
     (target: ServiceItem | null): MenuItemSpec[] => {
-      const rows: MenuItemSpec[] = themes.length
-        ? themes.map((t: Theme) => ({
+      /*
+       * The themes ticked "Show in menus" in Settings → Themes, and the one
+       * this item wears even if it is not, so the tick still says what it is.
+       */
+      const shown = themes.filter((t) => t.active || t.id === target?.themeId)
+      const rows: MenuItemSpec[] = shown.length
+        ? shown.map((t: Theme) => ({
             label: t.name + (t.system ? ' (default)' : ''),
             checked: target?.themeId === t.id,
             onSelect: () => {
@@ -443,6 +451,18 @@ export const ServiceScreen: React.FC = () => {
     [push]
   )
 
+  /** Saves one item as a .asitem file; the main process says where it went. */
+  const exportItem = useCallback(
+    async (target: ServiceItem): Promise<void> => {
+      try {
+        await window.autosermon['doc:export']('item', [target.id])
+      } catch (err) {
+        push('error', `Could not export “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push]
+  )
+
   /**
    * A media file becomes a slide on the open item.
    *
@@ -454,7 +474,7 @@ export const ServiceScreen: React.FC = () => {
   const addMediaSlide = useCallback(
     (asset: MediaAsset) => {
       if (!item) {
-        push('warn', 'Open a service item first, then add media to it.')
+        push('warn', 'Open a service item first.')
         return
       }
       void addSlides(item.id, [slideForAsset(asset)])
@@ -474,8 +494,30 @@ export const ServiceScreen: React.FC = () => {
         }
       },
       { label: 'Download slide images', onSelect: () => void downloadImages(target) },
+      // One item as a .asitem file. File → Export… exports the open playlist instead.
+      { label: 'Export…', onSelect: () => void exportItem(target) },
       { label: 'Edit service item', onSelect: () => openEditor(target.id, 0) },
       { label: 'Edit name', onSelect: () => setRenameTarget(target) },
+      /*
+       * Song or presentation, changed after the fact.
+       *
+       * Only a song is followed while the service runs, and before this the
+       * kind was fixed by whatever made the item — so lyrics pasted through
+       * Quick import were a presentation for good, and nothing said so.
+       */
+      {
+        label: 'Type',
+        items: ITEM_TYPES.map((t) => ({
+          label: t.label,
+          checked: target.kind === t.kind,
+          onSelect: () => {
+            if (target.kind === t.kind) return
+            void updateItem(target.id, (it) => ({ ...it, kind: t.kind })).then(() =>
+              push('success', `“${target.name}” is now a ${t.label.toLowerCase()}.`)
+            )
+          }
+        }))
+      },
       { label: 'Theme', items: themeItems(target) },
       /*
        * Named for what it does, and only offered where it makes sense.
@@ -492,7 +534,7 @@ export const ServiceScreen: React.FC = () => {
             { label: 'Delete from library', danger: true, onSelect: () => setDeleteTarget(target) }
           ]),
     ],
-    [downloadImages, openEditor, push, themeItems]
+    [downloadImages, exportItem, openEditor, push, themeItems, updateItem]
   )
 
   /**
@@ -613,28 +655,44 @@ export const ServiceScreen: React.FC = () => {
     void scanNetwork()
   }, [scanNetwork])
 
+  const newPresentation = useCallback(
+    () =>
+      setPlacing({
+        title: 'New presentation',
+        what: 'Untitled item',
+        kind: 'presentation',
+        run: async (d) => {
+          const made = await createItem({
+            name: d.newItemName,
+            kind: 'presentation',
+            folderId: d.folderId,
+            playlistId: d.playlistId,
+            slides: [textSlide('Click to add text')]
+          })
+          setActiveItem(made.id)
+        }
+      }),
+    [createItem, setActiveItem]
+  )
+
+  // File ▸ New item in the menu bar, the same as a blank presentation here.
+  const menuRequest = useStore((st) => st.menuRequest)
+  useEffect(() => {
+    if (menuRequest !== 'item:new') return
+    setOverlay({ menuRequest: null })
+    newPresentation()
+  }, [menuRequest, newPresentation, setOverlay])
+
+  /*
+   * One entry per thing it does. Three song entries used to open the same
+   * file picker, and Quick import sat here twice under two names.
+   */
   const addContentItems = useCallback(
     (): MenuItemSpec[] => [
+      { label: 'New song', onSelect: () => setOverlay({ quickImportOpen: 'song' }) },
+      { label: 'New presentation', onSelect: newPresentation },
       { label: 'Quick import', right: keyLabel('Shift+I'), onSelect: () => setOverlay({ quickImportOpen: true }) },
-      {
-        label: 'Blank presentation',
-        onSelect: () =>
-          setPlacing({
-            title: 'New presentation',
-            what: 'Untitled item',
-            kind: 'presentation',
-            run: async (d) => {
-              const made = await createItem({
-                name: d.newItemName,
-                kind: 'presentation',
-                folderId: d.folderId,
-                playlistId: d.playlistId,
-                slides: [textSlide('Click to add text')]
-              })
-              setActiveItem(made.id)
-            }
-          })
-      },
+      { sep: true },
       {
         label: 'Import a service…',
         onSelect: () => void importService()
@@ -644,21 +702,14 @@ export const ServiceScreen: React.FC = () => {
         onSelect: () =>
           askThenImport('presentation', { name: 'PowerPoint', extensions: ['pptx', 'ppsx', 'ppt', 'pps'] })
       },
-      { label: 'Import from text', onSelect: () => setOverlay({ quickImportOpen: true }) },
-      {
-        label: 'Lyrics / songs',
-        items: [
-          { label: 'Song lyrics', onSelect: () => askThenImport('song') },
-          { label: 'Bulk import text files', onSelect: () => askThenImport('song') },
-          { label: 'Import songs from other apps', onSelect: () => askThenImport('song') }
-        ]
-      },
+      { label: 'Song files…', onSelect: () => askThenImport('song', SONG_FILES) },
+      { sep: true },
       { label: 'Media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
       { label: 'Bible verse', onSelect: () => setScreen('verses') },
       { label: 'Live slides', onSelect: () => void startWebDisplay() },
       { label: 'From network', onSelect: openNetwork }
     ],
-    [askThenImport, createItem, importService, openNetwork, setActiveItem, setOverlay, setScreen, startWebDisplay]
+    [askThenImport, importService, newPresentation, openNetwork, setOverlay, setScreen, startWebDisplay]
   )
 
   const openAddContent = useCallback(
@@ -666,22 +717,22 @@ export const ServiceScreen: React.FC = () => {
     [addContentItems, openUnder]
   )
 
-  const presentationDefault = useMemo(() => {
-    const tag = item?.tags.find((t) => t.startsWith(DEFAULT_TAG))
-    const id = tag?.slice(DEFAULT_TAG.length) ?? null
-    return { id, name: items.find((i) => i.id === id)?.name ?? null }
-  }, [item, items])
-
-  const setPresentationDefault = useCallback(
-    (id: Id | null) => {
-      if (!item) return
-      void updateItem(item.id, (it) => ({
-        ...it,
-        tags: [...it.tags.filter((t) => !t.startsWith(DEFAULT_TAG)), ...(id ? [`${DEFAULT_TAG}${id}`] : [])]
-      }))
-      push('info', id ? `Default presentation set to “${items.find((i) => i.id === id)?.name ?? ''}”.` : 'Default presentation cleared.')
+  /**
+   * Whether a letter is a song section key for the open item right now.
+   *
+   * Section keys are handled app-wide (useHotkeys), and a slide card with
+   * focus sits inside this screen's own key handler, which got the key first:
+   * E opened the editor there instead of jumping to the Ending. A key a
+   * section owns is left to it.
+   */
+  const isSectionKey = useCallback(
+    (key: string): boolean => {
+      const songs = settings?.songs
+      if (!item || !songs?.hotkeysEnabled || key.length !== 1) return false
+      if (songs.onlyWhenLyricDeck && !item.slides.some((sl) => sl.group)) return false
+      return songs.groups.some((g) => g.enabled && g.key.length === 1 && g.key.toUpperCase() === key.toUpperCase())
     },
-    [item, items, push, updateItem]
+    [item, settings?.songs]
   )
 
   const groupOptions = useMemo(
@@ -716,7 +767,8 @@ export const ServiceScreen: React.FC = () => {
           // the fast path stays fast — see QuickEditModal.
           onSelect: () => setOverlay({ quickEdit: { itemId: item.id, slideIndex: index } })
         },
-        { label: 'Edit slide', right: 'E', onSelect: () => openEditor(item.id, index) },
+        // E belongs to a song's Ending while section keys are on; F2 always opens the editor.
+        { label: 'Edit slide', right: isSectionKey('e') ? 'F2' : 'E', onSelect: () => openEditor(item.id, index) },
         { label: 'Go live', right: keyLabel('Shift+Enter'), onSelect: () => void goLiveSlide(item.id, index) },
         { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
         { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
@@ -737,35 +789,12 @@ export const ServiceScreen: React.FC = () => {
             }))
           ]
         },
-        {
-          label: 'Timer',
-          items: [
-            {
-              label: 'None',
-              checked: targets.every((i) => !item.slides[i]?.timerSessionId),
-              onSelect: () => forEach((sl) => ({ ...sl, timerSessionId: null }))
-            },
-            ...(schedule?.sessions.length
-              ? schedule.sessions.map((sess) => ({
-                  label: `${sess.name} (${sess.start ? timeRange(sess.start, sess.duration) : minutes(sess.duration)})`,
-                  checked: targets.every((i) => item.slides[i]?.timerSessionId === sess.id),
-                  onSelect: () => forEach((sl) => ({ ...sl, timerSessionId: sess.id }))
-                }))
-              : [{ label: 'No timer sessions yet', disabled: true } as MenuItemSpec])
-          ]
-        },
-        {
-          label: `Presentation default: ${presentationDefault.name ?? 'None'}`,
-          items: [
-            { label: 'None', checked: !presentationDefault.id, onSelect: () => setPresentationDefault(null) },
-            ...items.map((other) => ({
-              label: other.name,
-              dot: other.color,
-              checked: presentationDefault.id === other.id,
-              onSelect: () => setPresentationDefault(other.id)
-            }))
-          ]
-        },
+        /*
+         * No Timer or Presentation default here any more. Timer bound a
+         * session to the slide and only ever changed a label on its
+         * thumbnail; Presentation default was saved on the item and read by
+         * nothing. Both looked like settings and did nothing on a Sunday.
+         */
         { label: 'Theme', items: themeItems(item) },
         { sep: true },
         {
@@ -792,16 +821,14 @@ export const ServiceScreen: React.FC = () => {
       duplicateSlides,
       goLiveSlide,
       groupOptions,
+      isSectionKey,
       item,
-      items,
       openEditor,
-      presentationDefault,
-      schedule,
       selection,
-      setPresentationDefault,
+      setOverlay,
       splitSlides,
       themeItems,
-      updateSlide
+      updateSlides
     ]
   )
 
@@ -836,6 +863,16 @@ export const ServiceScreen: React.FC = () => {
       if (!item) return
       const mod = e.metaKey || e.ctrlKey
       const key = e.key.toLowerCase()
+      /*
+       * The slide Enter, E and F2 act on: the card with focus, else the one
+       * selected. Every key is handled here and only here — the card used to
+       * open the editor on Enter while the same key, bubbling on, opened Quick
+       * edit, so both came up at once. A button inside a card keeps Enter.
+       */
+      const card = el.closest<HTMLElement>('[data-slide-index]')
+      const focused = card ? Number(card.dataset.slideIndex) : NaN
+      const target = Number.isInteger(focused) ? focused : selection.length === 1 ? selection[0] : null
+      const onButton = el !== card && el.closest('button, a, select') !== null
 
       /*
        * Delete, or ⌘⌫ on a Mac, as in Finder: a Mac's own ⌫ is Backspace,
@@ -846,13 +883,13 @@ export const ServiceScreen: React.FC = () => {
         e.preventDefault()
         e.stopPropagation()
         setDeleteSlides(selection)
-      } else if (e.key === 'Enter' && selection.length === 1) {
+      } else if (e.key === 'Enter' && !mod && target !== null && !onButton) {
         e.preventDefault()
         e.stopPropagation()
         // Enter matches the context menu: Shift+Enter goes live, Enter is the
-        // quick text edit. E opens the full editor.
-        if (e.shiftKey) void goLiveSlide(item.id, selection[0])
-        else setOverlay({ quickEdit: { itemId: item.id, slideIndex: selection[0] } })
+        // quick text edit. F2, or E, opens the full editor.
+        if (e.shiftKey) void goLiveSlide(item.id, target)
+        else setOverlay({ quickEdit: { itemId: item.id, slideIndex: target } })
       } else if (mod && key === 'a') {
         e.preventDefault()
         e.stopPropagation()
@@ -867,13 +904,19 @@ export const ServiceScreen: React.FC = () => {
       } else if (mod && key === 'v') {
         e.stopPropagation()
         void pasteSlides()
-      } else if (!mod && key === 'e' && selection.length === 1) {
+      } else if (
+        !mod &&
+        !e.altKey &&
+        target !== null &&
+        // A section key is the song's: left to bubble to the app-wide handler.
+        (e.key === 'F2' || (key === 'e' && !isSectionKey('e')))
+      ) {
         e.preventDefault()
         e.stopPropagation()
-        openEditor(item.id, selection[0])
+        openEditor(item.id, target)
       }
     },
-    [copySlides, duplicateSlides, goLiveSlide, item, openEditor, pasteSlides, selection, setOverlay]
+    [copySlides, duplicateSlides, goLiveSlide, isSectionKey, item, openEditor, pasteSlides, selection, setOverlay]
   )
 
   /* ---------------------------------------------------------- render */
@@ -904,35 +947,27 @@ export const ServiceScreen: React.FC = () => {
             {playlist ? ` · in ${playlist.name}` : ''}
           </span>
         </div>
-        <Button title="Add content: import, songs, media, Bible verse…" onClick={openAddContent}>
+        <Button onClick={openAddContent}>
           + Add content <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
         <Button
-          title={slideBuilder.allowed ? 'Generate slides from text with AI' : slideBuilder.message}
-          onClick={() => setOverlay({ quickImportOpen: true })}
+          title={!slideBuilder.allowed ? slideBuilder.message : aiProvider.ready ? undefined : AI_PROVIDER_NEEDED}
+          onClick={() => setOverlay({ quickImportOpen: 'ai' })}
         >
-          <Dot color={slideBuilder.allowed ? 'var(--accent)' : 'var(--fg-ghost)'} />
+          <Dot color={slideBuilder.allowed && aiProvider.ready ? 'var(--accent)' : 'var(--fg-ghost)'} />
           AI slide builder
           <LockBadge gate={slideBuilder} />
         </Button>
-        <Button
-          title="Apply a theme to this item"
-          disabled={!item}
-          onClick={(e) => openUnder(e, themeItems(item))}
-        >
+        <Button disabled={!item} onClick={(e) => openUnder(e, themeItems(item))}>
           Theme <span style={{ color: 'var(--fg-subtle)' }}>▾</span>
         </Button>
-        <Button
-          title="Open the full slide editor"
-          disabled={!item}
-          onClick={() => item && openEditor(item.id, selection[0] ?? 0)}
-        >
+        <Button disabled={!item} onClick={() => item && openEditor(item.id, selection[0] ?? 0)}>
           Edit slide
         </Button>
         <Button
           icon
           variant="subtle"
-          title="More: copy, download, rename, delete"
+          title="Item options"
           aria-label="Service item options"
           disabled={!item}
           onClick={(e) => item && openUnder(e, itemMenuFor(item))}
@@ -947,7 +982,6 @@ export const ServiceScreen: React.FC = () => {
           <input
             value={slideFilter}
             placeholder="Filter slides"
-            title="Filter slides in this item"
             aria-label="Filter slides"
             onChange={(e) => setSlideFilter(e.target.value)}
           />
@@ -968,8 +1002,8 @@ export const ServiceScreen: React.FC = () => {
           value={view}
           onChange={setView}
           options={[
-            { value: 'grid', label: 'Grid', title: 'Thumbnail grid' },
-            { value: 'list', label: 'List', title: 'Compact list' }
+            { value: 'grid', label: 'Grid' },
+            { value: 'list', label: 'List' }
           ]}
         />
         <span className={s.sizeLabel}>Size</span>
@@ -978,7 +1012,6 @@ export const ServiceScreen: React.FC = () => {
           min={180}
           max={420}
           value={thumbWidth}
-          title="Thumbnail size"
           aria-label="Thumbnail size"
           onChange={(e) => setThumbWidth(Number(e.target.value))}
           style={{ width: 100 }}
@@ -1041,9 +1074,7 @@ export const ServiceScreen: React.FC = () => {
           <Empty dashed>
             <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
               <p style={{ margin: 0, maxWidth: 380, lineHeight: 1.6 }} className="pretty">
-                {items.length === 0
-                  ? 'Your library is empty. Create a blank presentation or import a service to get started.'
-                  : 'Pick a service item on the left, or add something new to this playlist.'}
+                {items.length === 0 ? 'Your library is empty' : 'No service item selected'}
               </p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" size="md" onClick={openAddContent}>
@@ -1130,9 +1161,7 @@ export const ServiceScreen: React.FC = () => {
         confirmLabel="Delete"
         message={
           deleteSlides && item
-            ? `Delete ${deleteSlides.length} slide${deleteSlides.length === 1 ? '' : 's'} from “${item.name}”? The first is “${slideExcerpt(
-                item.slides[deleteSlides[0]] ?? item.slides[0]
-              ).slice(0, 60)}”.`
+            ? `Delete ${deleteSlides.length} slide${deleteSlides.length === 1 ? '' : 's'} from “${item.name}”?`
             : ''
         }
         onConfirm={() => void confirmDeleteSlides()}
@@ -1143,7 +1172,7 @@ export const ServiceScreen: React.FC = () => {
         open={networkOpen}
         onClose={() => setNetworkOpen(false)}
         title="Add from network"
-        sub="AutoSermon instances sharing content on this network"
+        sub="AutoSermon computers on this network"
         width={480}
         footer={
           <>
@@ -1158,7 +1187,7 @@ export const ServiceScreen: React.FC = () => {
         {networkBusy ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)' }}>
             <Spinner />
-            Looking for AutoSermon sources…
+            Scanning…
           </div>
         ) : networkError ? (
           <p style={{ margin: 0, color: 'var(--danger)', lineHeight: 1.6 }} className="pretty">
@@ -1167,8 +1196,7 @@ export const ServiceScreen: React.FC = () => {
         ) : networkSources.length === 0 ? (
           <Empty dashed>
             <p style={{ margin: 0, maxWidth: 340 }} className="pretty">
-              No AutoSermon sources answered on this network. Make sure the other machine has its network server
-              running, then scan again.
+              No sources found. Turn on the network server on the other computer.
             </p>
           </Empty>
         ) : (
@@ -1195,7 +1223,7 @@ export const ServiceScreen: React.FC = () => {
                 </span>
                 <Button
                   size="md"
-                  title="Open this source in your browser"
+                  title="Open in browser"
                   onClick={() => void window.autosermon['app:openExternal'](source.url)}
                 >
                   Open

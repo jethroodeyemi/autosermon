@@ -60,7 +60,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   if (!slide) {
     return (
       <div className={s.emptyPanel}>
-        <span>This item has no slides yet, so there is nothing to style. Add a slide from the left rail.</span>
+        <span>No slides yet</span>
       </div>
     )
   }
@@ -98,15 +98,11 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               size="md"
               value={meta.name}
               placeholder="Untitled theme"
-              title="The name shown in the theme picker"
               style={{ textTransform: 'none', letterSpacing: 0 }}
               onChange={(e) => onMeta({ name: e.target.value }, 'meta:name')}
             />
           </label>
-          <p className={s.note}>
-            Save writes this theme: the background below and the style of the text box on the canvas become the
-            theme’s defaults, and any extra layers ship with it.
-          </p>
+          <p className={s.note}>The background and text style become the theme’s defaults</p>
         </div>
       ) : (
         FIELDS.map((f) => (
@@ -116,7 +112,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               size="md"
               value={meta[f.key]}
               placeholder={f.ph}
-              title={`${f.label} — saved on the service item, not the slide`}
               style={{ textTransform: 'none', letterSpacing: 0 }}
               onChange={(e) => onMeta({ [f.key]: e.target.value } as Partial<SlideMeta>, `meta:${f.key}`)}
             />
@@ -130,7 +125,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
           <label
             className={s.check}
             style={{ textTransform: 'none', letterSpacing: 0 }}
-            title="Turn the fill off to leave the slide transparent — useful for keyed output"
+            title="Off leaves the slide transparent"
           >
             <input
               type="checkbox"
@@ -150,17 +145,16 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
         <div className={s.group}>
           {(
             [
-              ['solid', 'Solid', 'Solid color'],
-              ['gradient', 'Gradient', 'Gradient'],
-              ['image', 'Image', 'Image from the media library'],
-              ['video', 'Video', 'Looping video background']
-            ] as Array<[Background['type'], string, string]>
-          ).map(([value, label, title]) => (
+              ['solid', 'Solid'],
+              ['gradient', 'Gradient'],
+              ['image', 'Image'],
+              ['video', 'Video']
+            ] as Array<[Background['type'], string]>
+          ).map(([value, label]) => (
             <button
               key={value}
               type="button"
               className={cx(s.groupBtn, kind === value && filled && s.groupBtnOn)}
-              title={title}
               aria-pressed={kind === value}
               disabled={!filled}
               onClick={() => setKind(value)}
@@ -183,7 +177,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
           <Input
             mono
             value={bg?.value ?? ''}
-            title="Any CSS gradient — the presets below fill this in"
+            title="CSS gradient"
             placeholder="linear-gradient(…)"
             onChange={(e) => onBackground({ type: 'gradient', value: e.target.value })}
           />
@@ -192,9 +186,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
         {filled && (kind === 'image' || kind === 'video') && (
           <>
             {assets.length === 0 ? (
-              <p className={s.note}>
-                No {kind === 'video' ? 'videos' : 'images'} in the media library yet.
-              </p>
+              <p className={s.note}>No {kind === 'video' ? 'videos' : 'images'} in the media library</p>
             ) : (
               <Select
                 value={bg?.assetId ?? ''}
@@ -208,7 +200,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 Fit
                 <Select
                   value={bg?.fit ?? 'cover'}
-                  title="How the media fills the slide"
                   style={{ height: 28 }}
                   onChange={(e) => onBackground({ ...(bg as Background), fit: e.target.value as MediaFit })}
                   options={[
@@ -222,7 +213,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 type="button"
                 className={s.textBtn}
                 style={{ alignSelf: 'flex-end', height: 28 }}
-                title="Import or choose media"
                 onClick={() => onPickMedia(kind === 'video' ? 'video' : 'image')}
               >
                 Choose media…
@@ -238,7 +228,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 min={0}
                 max={100}
                 value={Math.round((bg?.dim ?? 0) * 100)}
-                title="Darken the media so text stays readable"
                 aria-label="Background dim"
                 onChange={(e) => onBackground({ ...(bg as Background), dim: Number(e.target.value) / 100 })}
                 style={{ width: '100%' }}
@@ -268,9 +257,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
       <div className={s.section}>
         <div className={s.secLabel}>Highlight</div>
         <p className={s.note}>
-          {hasTextLayer
-            ? 'Colour used for highlighted phrases in this slide’s text boxes.'
-            : 'Add a text box to use highlights on this slide.'}
+          {hasTextLayer ? 'Color for highlighted phrases' : 'Add a text box to use highlights'}
         </p>
         <ColorField value={highlightColor} title="Highlight color" width={150} onChange={onHighlight} />
       </div>

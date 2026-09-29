@@ -10,6 +10,7 @@
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
+import { CLOUD_LIVE } from '@shared/cloud'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
@@ -490,7 +491,10 @@ export const coerceTemplate = (v: unknown): TextTemplate | null => {
      * and on every load: the option could not be chosen, and the shipped
      * templates lost it on second launch.
      */
-    aiProvider: v.aiProvider === '' ? '' : oneOf(v.aiProvider, PROVIDERS, 'cloud'),
+    // New templates used to pin 'cloud'. While Cloud is not live such a pin
+    // follows the operator's default instead of failing every time it runs.
+    aiProvider:
+      v.aiProvider === '' || (v.aiProvider === 'cloud' && !CLOUD_LIVE) ? '' : oneOf<(typeof PROVIDERS)[number] | ''>(v.aiProvider, PROVIDERS, ''),
     aiModel: str(v.aiModel),
     layouts: arr(v.layouts)
       .filter((n): n is number => typeof n === 'number')
@@ -745,7 +749,7 @@ const decodeJson = (bytes: Uint8Array, what: string): unknown => {
   try {
     return JSON.parse(text) as unknown
   } catch {
-    throw new DocumentError(`The ${what} in this document is damaged (invalid JSON).`)
+    throw new DocumentError(`The ${what} in this document is damaged.`)
   }
 }
 
@@ -758,7 +762,7 @@ const validateManifest = (raw: unknown): DocumentManifest => {
   if (format < 1) throw new DocumentError('This document does not declare a format version.')
   if (format > FORMAT_VERSION) {
     throw new DocumentError(
-      `This document uses format ${format}, newer than this copy of AutoSermon understands (${FORMAT_VERSION}). Update AutoSermon to open it.`
+      'This document was made by a newer version of AutoSermon. Update AutoSermon to open it.'
     )
   }
   const kind = raw.kind
@@ -794,7 +798,7 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     const info = await stat(file)
     if (!info.isFile()) throw new DocumentError('That path is not a file.')
     if (info.size > MAX_DOC_BYTES) {
-      throw new DocumentError('That document is too large to open safely.')
+      throw new DocumentError('That document is too large to open.')
     }
     bytes = await readFile(file)
   } catch (err) {
@@ -807,7 +811,7 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     entries = unzipSync(bytes)
   } catch {
     throw new DocumentError(
-      `${basename(file)} is not a readable AutoSermon document (the archive could not be opened).`
+      `${basename(file)} is not a readable AutoSermon document.`
     )
   }
 

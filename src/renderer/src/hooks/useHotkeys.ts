@@ -59,6 +59,18 @@ export function useHotkeys(): void {
 
       if (typing) return
 
+      /*
+       * "?" opens the shortcut sheet, as the account menu has always said it
+       * does. Nothing handled it, so the key shown did nothing; the real one
+       * was the Help menu's Ctrl+/. Checked on the character, so it works on
+       * every layout, and never while typing or with Ctrl, Alt or Cmd held.
+       */
+      if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault()
+        s.setOverlay({ shortcutsOpen: !s.shortcutsOpen })
+        return
+      }
+
       if (matches('openAssistant')) {
         e.preventDefault()
         s.setOverlay({ assistantOpen: !s.assistantOpen })

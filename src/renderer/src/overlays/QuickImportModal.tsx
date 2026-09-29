@@ -6,22 +6,42 @@
  * brand new one. Splitting runs through `doc:importText`; AI templates run
  * through `ai:slidesFromText`, which costs a round trip, so those preview on
  * request rather than on every keystroke.
+ *
+ * The same dialog opens three ways, and each opens it set up for its job: as
+ * New song it makes a song — the only kind of item the song follower follows,
+ * and one the app could not make at all before — with section labels in the
+ * pasted lyrics read as the slides' groups; as the AI slide builder it starts
+ * on an AI template; as Quick import it is as it always was.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { Slide } from '@shared/types'
+import type { ItemKind, Slide } from '@shared/types'
+import { folderTree, indentedName } from '@/lib/folders'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
+import { AiProviderNeeded } from '@/components/AiProviderNeeded'
+import { useAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Spinner, Textarea, useToast, cx } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
 import s from './overlays.module.css'
 
 type Destination = 'active' | 'new'
+/** What the dialog was opened as: see the header. */
+type Mode = 'text' | 'song' | 'ai'
 
 const THUMB = 132
+/** A song's accent in the sidebar, as the importers give one. */
+const SONG_COLOR = '#e0407a'
+
+/** A section label such as "[Chorus]", "Verse 2:" or "Bridge", which names no song. */
+const SECTION_LABEL =
+  /^\[[^\]]+\]$|^[A-Za-z][A-Za-z -]{0,18}\s*\d{0,2}\s*:$|^(verse|chorus|bridge|pre-?chorus|tag|intro|ending|outro|interlude|vamp|refrain)\s*\d*$/i
 
 const firstLine = (text: string): string => {
-  const line = text.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
+  const line = text
+    .split('\n')
+    .map((l) => l.trim())
+    .find((l) => l && !SECTION_LABEL.test(l)) ?? ''
   return line.slice(0, 60)
 }
 
@@ -30,6 +50,7 @@ export const QuickImportModal: React.FC = () => {
   const setOverlay = useStore((st) => st.setOverlay)
   const templates = useStore((st) => st.templates)
   const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
+  const ai = useAiProvider()
   const items = useStore((st) => st.items)
   const activeItemId = useStore((st) => st.activeItemId)
   const folders = useStore((st) => st.folders)
@@ -38,9 +59,12 @@ export const QuickImportModal: React.FC = () => {
 
   const activeItem = items.find((i) => i.id === activeItemId) ?? null
 
+  const [mode, setMode] = useState<Mode>('text')
   const [text, setText] = useState('')
   const [templateId, setTemplateId] = useState('')
   const [dest, setDest] = useState<Destination>('active')
+  /** What a new item is made as. */
+  const [kind, setKind] = useState<Extract<ItemKind, 'presentation' | 'song'>>('presentation')
   /*
    * A new item needs a home. The library is the entry point — nothing exists
    * outside a folder — and a running order is a separate, optional question.
@@ -63,15 +87,24 @@ export const QuickImportModal: React.FC = () => {
 
   useEffect(() => {
     if (!open) return
+    const opened: Mode = open === 'song' ? 'song' : open === 'ai' ? 'ai' : 'text'
+    setMode(opened)
     setText('')
     setSlides([])
     setError(null)
     setDragOver(false)
     setName('')
-    setDest(activeItemId ? 'active' : 'new')
     const st = useStore.getState()
-    setFolderId(st.items.find((i) => i.id === activeItemId)?.folderId ?? st.folders[0]?.id ?? '')
+    // A new song is always a new item, filed with the songs unless the operator says otherwise.
+    setKind(opened === 'song' ? 'song' : 'presentation')
+    setDest(opened === 'song' || !activeItemId ? 'new' : 'active')
+    const songs = st.folders.find((f) => f.parentId === null && f.name.toLowerCase() === 'songs')
+    setFolderId(
+      (opened === 'song' ? songs?.id : st.items.find((i) => i.id === activeItemId)?.folderId) ?? st.folders[0]?.id ?? ''
+    )
     setPlaylistId(st.activePlaylistId ?? '')
+    if (opened === 'song') setTemplateId('')
+    if (opened === 'ai') setTemplateId(st.templates.find((t) => t.processing === 'ai')?.id ?? '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -165,7 +198,8 @@ export const QuickImportModal: React.FC = () => {
           : (
               await st.createItem({
                 name: itemName,
-                kind: 'presentation',
+                kind,
+                ...(kind === 'song' ? { color: SONG_COLOR } : {}),
                 folderId: folderId || st.folders[0]?.id || null,
                 playlistId: playlistId || null
               })
@@ -180,15 +214,14 @@ export const QuickImportModal: React.FC = () => {
     } finally {
       setImporting(false)
     }
-  }, [text, slides, isAi, templateId, name, dest, folderId, playlistId, push, close])
+  }, [text, slides, isAi, templateId, name, dest, kind, folderId, playlistId, push, close])
 
   return (
     <Modal
-      open={open}
+      open={open !== false}
       onClose={close}
       width={720}
-      title="Quick import"
-      sub="Paste or drop text, choose how it should be split, then send it to a service item."
+      title={mode === 'song' ? 'New song' : mode === 'ai' ? 'AI slide builder' : 'Quick import'}
       footer={
         <>
           <span style={{ flex: 1, fontSize: 12, color: 'var(--fg-subtle)' }}>
@@ -201,7 +234,6 @@ export const QuickImportModal: React.FC = () => {
             variant="primary"
             disabled={!text.trim() || importing}
             onClick={() => void doImport()}
-            title="Create the slides"
           >
             {importing ? <Spinner /> : null}
             Import
@@ -229,7 +261,11 @@ export const QuickImportModal: React.FC = () => {
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={'Paste your notes here.\n\nBlank lines separate slides unless the template says otherwise. You can also drop a .txt or .md file onto this box.'}
+            placeholder={
+              mode === 'song'
+                ? 'Paste lyrics, with section names like [Chorus] on their own line'
+                : 'Paste text or drop a .txt or .md file'
+            }
             style={{ height: 200, fontSize: 13 }}
             aria-label="Text to import"
           />
@@ -254,30 +290,45 @@ export const QuickImportModal: React.FC = () => {
             </Select>
           </label>
 
-          <label className={s.fieldLabel}>
-            Import into
-            <Select
-              size="md"
-              value={dest}
-              onChange={(e) => setDest(e.target.value as Destination)}
-              title="Where the new slides go"
-            >
-              <option value="active" disabled={!activeItem}>
-                {activeItem ? `Append to “${activeItem.name}”` : 'No item is open'}
-              </option>
-              <option value="new">New service item…</option>
-            </Select>
-          </label>
+          {mode !== 'song' && (
+            <label className={s.fieldLabel}>
+              Import into
+              <Select
+                size="md"
+                value={dest}
+                onChange={(e) => setDest(e.target.value as Destination)}
+              >
+                <option value="active" disabled={!activeItem}>
+                  {activeItem ? `Append to “${activeItem.name}”` : 'No item is open'}
+                </option>
+                <option value="new">New service item…</option>
+              </Select>
+            </label>
+          )}
 
           {dest === 'new' && (
             <>
+              {mode !== 'song' && (
+                <label className={s.fieldLabel}>
+                  Type
+                  <Select
+                    size="md"
+                    value={kind}
+                    aria-label="Item type"
+                    onChange={(e) => setKind(e.target.value === 'song' ? 'song' : 'presentation')}
+                  >
+                    <option value="presentation">Presentation</option>
+                    <option value="song">Song</option>
+                  </Select>
+                </label>
+              )}
               <label className={s.fieldLabel}>
-                Item name
+                {kind === 'song' ? 'Song title' : 'Item name'}
                 <Input
                   size="md"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder={firstLine(text) || 'Imported text'}
+                  placeholder={firstLine(text) || (kind === 'song' ? 'Song title' : 'Imported text')}
                   aria-label="New item name"
                 />
               </label>
@@ -289,9 +340,9 @@ export const QuickImportModal: React.FC = () => {
                   aria-label="Library folder"
                   onChange={(e) => setFolderId(e.target.value)}
                 >
-                  {folders.map((f) => (
-                    <option key={f.id} value={f.id}>
-                      {f.name}
+                  {folderTree(folders).map((row) => (
+                    <option key={row.folder.id} value={row.folder.id}>
+                      {indentedName(row)}
                     </option>
                   ))}
                 </Select>
@@ -319,11 +370,7 @@ export const QuickImportModal: React.FC = () => {
         {error && (
           <div className={s.errorBox}>
             <span style={{ flex: 1 }}>{error}</span>
-            <Button
-              size="xs"
-              title="Try again"
-              onClick={() => (isAi ? void runAiPreview() : setReload((n) => n + 1))}
-            >
+            <Button size="xs" onClick={() => (isAi ? void runAiPreview() : setReload((n) => n + 1))}>
               Retry
             </Button>
           </div>
@@ -331,18 +378,18 @@ export const QuickImportModal: React.FC = () => {
 
         {isAi && !slideBuilder.allowed && <LockNote gate={slideBuilder} />}
 
-        {isAi && slideBuilder.allowed && (
+        {isAi && slideBuilder.allowed && !ai.ready && (
+          <AiProviderNeeded
+            message={`${template?.name ?? 'This template'} needs an AI provider`}
+            onNavigate={() => setOverlay({ quickImportOpen: false })}
+          />
+        )}
+
+        {isAi && slideBuilder.allowed && ai.ready && (
           <div className={s.noteBox}>
             <div className={s.rowBetween}>
-              <span>
-                {template?.name} builds slides with AI, so the preview runs on request.
-              </span>
-              <Button
-                size="sm"
-                disabled={!text.trim() || previewBusy}
-                onClick={() => void runAiPreview()}
-                title="Ask the AI to build a preview"
-              >
+              <span>{template?.name} uses AI</span>
+              <Button size="sm" disabled={!text.trim() || previewBusy} onClick={() => void runAiPreview()}>
                 {previewBusy ? <Spinner /> : null}
                 Preview with AI
               </Button>
@@ -354,7 +401,7 @@ export const QuickImportModal: React.FC = () => {
         {previewBusy && !slides.length ? (
           <div className={s.busyRow}>
             <Spinner />
-            Building the slides…
+            Building slides…
           </div>
         ) : slides.length ? (
           <div className={s.qiPreview}>
@@ -371,9 +418,9 @@ export const QuickImportModal: React.FC = () => {
           <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
             {text.trim()
               ? isAi
-                ? 'Run the AI preview to see the slides this text will produce.'
-                : 'That text produced no slides yet.'
-              : 'Slides appear here as you type.'}
+                ? 'Preview with AI to see the slides'
+                : 'That text produced no slides'
+              : 'Slides appear here as you type'}
           </div>
         )}
       </div>

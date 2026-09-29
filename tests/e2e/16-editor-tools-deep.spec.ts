@@ -83,7 +83,7 @@ test.describe('shape tool: every shape', () => {
     test(`inserts a ${shape.toLowerCase()}`, async () => {
       const before = await layerCount()
       await tool('Insert shape').click()
-      await h.page.locator(`[class*="shapeGrid"] button[title="Insert ${shape.toLowerCase()}"]`).click()
+      await h.page.locator('[class*="shapeGrid"]').getByRole('button', { name: shape, exact: true }).click()
       await expect.poll(layerCount).toBe(before + 1)
 
       // The new layer is named after the shape, so the list proves which one

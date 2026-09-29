@@ -24,6 +24,7 @@ import { join } from 'node:path'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { StockKind, StockResult } from '../../shared/ipc'
 import { log } from '../log'
+import { VIDEO_EXTENSIONS } from './media'
 
 const API = 'https://commons.wikimedia.org/w/api.php'
 
@@ -74,7 +75,7 @@ const meta = (info: ImageInfo, key: string): string => plain(info.extmetadata?.[
 
 async function getJson(url: string, signal: AbortSignal): Promise<unknown> {
   const res = await fetch(url, { headers: { 'user-agent': AGENT, accept: 'application/json' }, signal })
-  if (!res.ok) throw new Error(`Wikimedia Commons answered ${res.status}.`)
+  if (!res.ok) throw new Error('Could not reach Wikimedia Commons.')
   return res.json()
 }
 
@@ -187,8 +188,8 @@ async function search(kind: StockKind, query: string, signal: AbortSignal): Prom
  * named ".org&utm_campaign=api&utm_content=original" and the importer refused
  * it as "not an image, video or audio file".
  */
-/** Video containers the media library stores and Chromium plays. */
-const PLAYABLE = new Set(['webm', 'mp4', 'm4v', 'mov', 'ogv'])
+/** Video containers the media library stores and Chromium plays: the importer's own list. */
+const PLAYABLE = new Set(VIDEO_EXTENSIONS)
 
 const extensionOf = (url: string, fallback: string): string => {
   let pathname = url
@@ -254,11 +255,12 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
    * the media importer then refused, after downloading all of it.
    */
   const usable = derivatives.filter((d) => PLAYABLE.has(extensionOf(d.src ?? '', '')))
-  const best = (usable.length ? usable : derivatives)
+  const best = usable
     .filter((d) => (d.width ?? 0) <= 1920)
     .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
-  const url = best?.src ?? video?.url
-  if (!url) throw new Error('That clip has no downloadable version.')
+  const original = video?.url && PLAYABLE.has(extensionOf(video.url, '')) ? video.url : undefined
+  const url = best?.src ?? original
+  if (!url) throw new Error('That clip has no downloadable version this app can play.')
   return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${extensionOf(url, 'webm')}` }
 }
 
@@ -298,7 +300,7 @@ const mod: ServiceModule = {
       try {
         const { url, name } = await downloadUrl(result, controller.signal)
         const res = await fetch(url, { headers: { 'user-agent': AGENT }, signal: controller.signal })
-        if (!res.ok) throw new Error(`Commons answered ${res.status} for that file.`)
+        if (!res.ok) throw new Error('Could not download that file from Wikimedia Commons.')
         const bytes = Buffer.from(await res.arrayBuffer())
 
         const media = context.services.media
@@ -314,7 +316,7 @@ const mod: ServiceModule = {
         try {
           await writeFile(staging, bytes)
           const [imported] = await media.importPaths([staging])
-          if (!imported) throw new Error('That file is not one the media library accepts.')
+          if (!imported) throw new Error('That file type is not supported.')
           asset = imported
         } finally {
           await rm(staging, { force: true }).catch(() => undefined)

@@ -80,11 +80,12 @@ test('and takes whatever the church calls that part of the morning', async () =>
   expect(list.separators?.[0].name).toBe('Praise & Worship')
   // In the running order, so it can be dragged like anything else in it.
   expect(list.itemIds).toContain(list.separators![0].id)
-  await expect(h.page.getByTitle(/^Praise & Worship · drag to move/)).toBeVisible()
+  await expect(h.page.getByTitle(/^Praise & Worship$/)).toBeVisible()
 
   // A heading is not a service item, and the count beside the playlist must
   // not say otherwise — three songs stay three songs.
-  await expect(h.page.getByTitle(/A morning built by hand · 3 items/)).toBeVisible()
+  const row = h.page.getByTitle('A morning built by hand', { exact: true })
+    await expect(row.locator('[class*="rowCount"]')).toHaveText('3')
 })
 
 test('it moves in the order like the songs around it', async () => {

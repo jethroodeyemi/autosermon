@@ -170,13 +170,13 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
             <p style={{ margin: 0, maxWidth: 360, lineHeight: 1.6 }} className="pretty">
-              “{item.name}” has no slides yet. Add a blank slide, import lyrics or text, or drop in media.
+              No slides yet
             </p>
             <div style={{ display: 'flex', gap: 8 }}>
-              <Button variant="primary" size="md" onClick={onNewSlide} title="Add a blank slide">
+              <Button variant="primary" size="md" onClick={onNewSlide}>
                 New slide
               </Button>
-              <Button size="md" onClick={onAddContent} title="Add content: import, songs, media, Bible verse…">
+              <Button size="md" onClick={onAddContent}>
                 + Add content
               </Button>
             </div>
@@ -198,8 +198,8 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
       >
         <Empty dashed>
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-            <p style={{ margin: 0 }}>No slides in this item match your filter.</p>
-            <Button size="md" onClick={onClearFilter} title="Clear the slide filter">
+            <p style={{ margin: 0 }}>No matching slides</p>
+            <Button size="md" onClick={onClearFilter}>
               Clear filter
             </Button>
           </div>
@@ -234,11 +234,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 data-slide-index={index}
                 data-slide-live={liveIndex === index || undefined}
                 data-slide-held={heldIndex === index || undefined}
-                title={
-                  heldIndex === index
-                    ? `Slide ${index + 1} · in the program, but ${heldWhy}`
-                    : `Slide ${index + 1} · double-click to go live · right-click for options`
-                }
+                title={heldIndex === index ? `Slide ${index + 1} · in the program, but ${heldWhy}` : undefined}
                 className={cx(
                   s.listRow,
                   selection.includes(index) && s.listRowOn,
@@ -260,13 +256,11 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 }}
                 onDoubleClick={() => onGoLive(index)}
                 onContextMenu={(e) => onSlideContext(index, e)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') onEdit(index)
-                }}
+                // Enter, E and F2 are the screen's, as on a grid card.
               >
                 <span className={s.num}>{String(index + 1).padStart(2, '0')}</span>
                 {slide.group ? (
-                  <span className={s.groupChip} style={{ width: 96 }} title="Song section">
+                  <span className={s.groupChip} style={{ width: 96 }}>
                     <span className={s.groupDot} style={{ background: groupColorOf(slide.group) ?? 'var(--fg-subtle)' }} />
                     {slide.group}
                   </span>
@@ -277,7 +271,6 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 <span className={s.listActions}>
                   <Button
                     variant="golive"
-                    title="Send this slide to the program output"
                     onClick={(e) => {
                       e.stopPropagation()
                       onGoLive(index)
@@ -303,7 +296,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
         </div>
 
         <div style={{ marginTop: 12 }}>
-          <Button size="md" onClick={onNewSlide} title="Add a blank slide">
+          <Button size="md" onClick={onNewSlide}>
             + New slide
           </Button>
         </div>
@@ -353,7 +346,6 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
           type="button"
           className={s.newTile}
           style={{ width: thumbWidth }}
-          title="Add a blank slide"
           onClick={onNewSlide}
         >
           <span className={s.newTilePlus}>+</span>

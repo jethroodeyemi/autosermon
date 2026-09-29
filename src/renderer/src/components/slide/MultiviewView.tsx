@@ -23,6 +23,7 @@ export interface MultiviewProps {
   themes?: Theme[]
   timerSeconds?: number
   timerActive?: boolean
+  timerHidden?: boolean
   resolveAsset?: (id: string) => string | undefined
   /** Rendered small inside the operator's panel rather than on a screen. */
   preview?: boolean
@@ -44,6 +45,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
   themes,
   timerSeconds = 0,
   timerActive = false,
+  timerHidden = false,
   resolveAsset,
   preview
 }) => {
@@ -102,6 +104,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
             layouts={layouts}
             timerSeconds={timerSeconds}
             timerActive={timerActive}
+            timerHidden={timerHidden}
             resolveAsset={resolveAsset}
             preview={preview}
           />

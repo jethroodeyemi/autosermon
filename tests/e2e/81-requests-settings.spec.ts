@@ -221,6 +221,45 @@ test.describe('each kind of request can be switched off', () => {
     await say(ASK_BAND)
     expect((await heard()).some((r) => r.rule === 'song'), 'the switch is off').toBe(false)
   })
+
+  test('a song offered on the rail opens that song, and puts nothing on the screens', async () => {
+    /*
+     * The line used to carry "Show", which asked for the song to be carried
+     * out: it was offered a second time and the operator was told "That could
+     * not be carried out now." A song is the band's to start, so the rail
+     * opens it from the library instead.
+     */
+    const song = await invoke<ServiceItem>(h.page, 'library:saveItem', {
+      id: `requests-song-${Date.now()}`,
+      kind: 'song',
+      name: 'Way Maker',
+      color: '#8b9cf5',
+      slides: [
+        {
+          id: `requests-song-slide-${Date.now()}`,
+          kind: 'text',
+          title: 'Verse 1',
+          background: { type: 'solid', value: '#000000' },
+          layers: [],
+          transition: { kind: 'none', duration: 0 }
+        }
+      ],
+      tags: [],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
+    await fresh({ mode: 'suggest', song: 'suggest' })
+    await goTo(h.page, 'service')
+    await say('Can the choir please give us Way Maker.')
+
+    const rail = h.page.locator('[aria-label="Requests heard"]')
+    await expect(rail.getByRole('button', { name: 'Show' })).toHaveCount(0)
+    await rail.getByRole('button', { name: 'Open' }).first().click()
+
+    await expect.poll(() => storeState<string | null>(h.page, 'activeItemId')).toBe(song.id)
+    expect(await liveRef(), 'nothing went to the screens').toBeNull()
+    expect((await heard()).filter((r) => r.rule === 'song'), 'the offer was not repeated').toHaveLength(1)
+  })
 })
 
 test('the desk answers to the names the church gives it', async () => {

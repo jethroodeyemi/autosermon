@@ -55,6 +55,8 @@ import { InspectorLayer } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
+import { receiveEditorMedia, type EditorMediaPick } from './editor/media-pick'
+import { copiedLayerId } from '@/lib/theme'
 import s from './editor/editor.module.css'
 import { NOTES_MAX_HEIGHT, NOTES_MIN_HEIGHT, SlideNotes } from './editor/SlideNotes'
 import { keyLabel } from '@/lib/chord'
@@ -63,12 +65,12 @@ import { keyLabel } from '@/lib/chord'
 
 type Panel = 'text' | 'html' | 'layer' | 'slide' | 'canvas'
 
-const PANEL_OPTIONS: Array<{ value: Panel; label: string; title: string }> = [
-  { value: 'text', label: 'Text', title: 'Text properties' },
-  { value: 'html', label: 'HTML', title: 'HTML layer properties' },
-  { value: 'layer', label: 'Layer', title: 'Layer properties' },
-  { value: 'slide', label: 'Slide', title: 'Slide properties' },
-  { value: 'canvas', label: 'Canvas', title: 'Canvas properties' }
+const PANEL_OPTIONS: Array<{ value: Panel; label: string }> = [
+  { value: 'text', label: 'Text' },
+  { value: 'html', label: 'HTML' },
+  { value: 'layer', label: 'Layer' },
+  { value: 'slide', label: 'Slide' },
+  { value: 'canvas', label: 'Canvas' }
 ]
 
 const ICONS: Array<[string, string]> = [
@@ -282,7 +284,7 @@ const makeShape = (spec: (typeof SHAPES)[number]): ShapeLayer => ({
   radius: spec.corner
 })
 
-const makeMedia = (kind: 'image' | 'video', assetId: string | null): MediaLayer => ({
+const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string | null = null): MediaLayer => ({
   id: newId(),
   kind,
   name: kind === 'image' ? 'Image' : 'Video',
@@ -292,13 +294,16 @@ const makeMedia = (kind: 'image' | 'video', assetId: string | null): MediaLayer 
   visible: true,
   locked: false,
   assetId,
-  url: null,
+  url,
   fit: 'cover',
   loop: true,
   autoplay: true,
   muted: true,
   radius: 0
 })
+
+/** What a pick from the media window is for; see the round-trip in the editor. */
+type MediaPurpose = 'layer' | 'layerFile' | 'background'
 
 const cloneLayer = (l: Layer): Layer => ({
   ...l,
@@ -368,7 +373,6 @@ const EditorShell: React.FC = () => {
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const [themePrompt, setThemePrompt] = useState(false)
   const [assetUrls, setAssetUrls] = useState<Record<string, string>>({})
-  const [pendingMedia, setPendingMedia] = useState<'image' | 'video' | null>(null)
 
   const clipboard = useRef<Slide | null>(null)
   const slide: Slide | null = slides[slideIndex] ?? null
@@ -428,21 +432,23 @@ const EditorShell: React.FC = () => {
 
   const resolveAsset = useCallback((id: string): string | undefined => assetUrls[id] || undefined, [assetUrls])
 
-  /* --------------------------------- media modal round-trip (insert) */
+  /* ---------------------------------------- media window round-trip */
 
-  const mediaCount = media.length
-  const mediaModal = useStore((st) => st.mediaModal)
-  const lastMediaCount = useRef(mediaCount)
-  useEffect(() => {
-    if (mediaModal) return
-    const grew = mediaCount > lastMediaCount.current
-    lastMediaCount.current = mediaCount
-    if (!grew || !pendingMedia) return
-    const asset = media[media.length - 1]
-    setPendingMedia(null)
-    if (asset) insertLayer(makeMedia(pendingMedia, asset.id))
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mediaModal, mediaCount])
+  /*
+   * The media window hands its pick here and writes nothing itself (see
+   * editor/media-pick.ts), and this says what the pick is for: a new layer,
+   * the selected picture's file, or the slide's background. The tools used to
+   * wait for the library to grow and insert a layer of their own, while the
+   * window wrote another into the saved item — so an upload added the
+   * picture twice, and "Choose media…" added a layer where it meant replace.
+   */
+  const mediaFor = useRef<MediaPurpose>('layer')
+  const takePick = useRef<(pick: EditorMediaPick) => void>(() => undefined)
+  useEffect(() => receiveEditorMedia((pick) => takePick.current(pick)), [])
+  const pickMedia = (kind: 'image' | 'video', purpose: MediaPurpose): void => {
+    mediaFor.current = purpose
+    setOverlay({ mediaModal: kind })
+  }
 
   /* ------------------------------------------------ doc mutation api */
 
@@ -521,6 +527,38 @@ const EditorShell: React.FC = () => {
     [commitSlides, slideIndex, slides.length]
   )
 
+  // Renewed every render, so a pick lands on the slide and layer selected now.
+  takePick.current = (pick: EditorMediaPick): void => {
+    const purpose = mediaFor.current
+    mediaFor.current = 'layer'
+    // A player from a YouTube or Vimeo link can only be a layer, whatever it was picked for.
+    if (!pick.embed && purpose === 'background' && slide) {
+      updateSlideAt(slideIndex, (sl) => ({
+        ...sl,
+        background: {
+          ...sl.background,
+          type: pick.kind,
+          value: pick.assetId ? '' : (pick.url ?? ''),
+          assetId: pick.assetId,
+          fit: sl.background.fit ?? 'cover',
+          ...(pick.kind === 'video' ? { loop: true, autoplay: true, muted: true } : {})
+        }
+      }))
+      return
+    }
+    const picture = primaryLayer
+    if (!pick.embed && purpose === 'layerFile' && picture && (picture.kind === 'image' || picture.kind === 'video')) {
+      updateLayer(
+        picture.id,
+        (l) => ({ ...l, assetId: pick.assetId ?? null, url: pick.assetId ? null : (pick.url ?? null) }) as Layer
+      )
+      return
+    }
+    insertLayer(
+      pick.embed ? pick.layer : makeMedia(pick.kind, pick.assetId ?? null, pick.assetId ? null : (pick.url ?? null))
+    )
+  }
+
   const addSlide = useCallback(() => {
     const at = slides.length
     commitSlides((list) => [
@@ -548,7 +586,7 @@ const EditorShell: React.FC = () => {
         const copy: Slide = {
           ...list[index],
           id: newId(),
-          layers: list[index].layers.map((l) => ({ ...l, id: newId() }))
+          layers: list[index].layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) }))
         }
         const next = list.slice()
         next.splice(index + 1, 0, copy)
@@ -586,7 +624,7 @@ const EditorShell: React.FC = () => {
           ...src,
           id: newId(),
           layers: src.layers.map((l) =>
-            l.id === text.id ? ({ ...l, id: newId(), text: part } as Layer) : { ...l, id: newId() }
+            l.id === text.id ? ({ ...l, id: newId(), text: part } as Layer) : { ...l, id: copiedLayerId(l, newId) }
           )
         }))
         const next = list.slice()
@@ -688,7 +726,7 @@ const EditorShell: React.FC = () => {
           externalRef.current = doc.slides
           push('success', `Saved ${doc.slides.length} slide${doc.slides.length === 1 ? '' : 's'}`)
         } else {
-          push('warn', 'There is nothing to save — this editor was opened without an item.')
+          push('warn', 'Nothing to save')
           return
         }
         history.markSaved()
@@ -812,7 +850,7 @@ const EditorShell: React.FC = () => {
       stop()
       const src = clipboard.current
       commitSlides((list) => {
-        const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: newId() })) }
+        const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
         const next = list.slice()
         next.splice(slideIndex + 1, 0, copy)
         return next
@@ -856,6 +894,12 @@ const EditorShell: React.FC = () => {
     if (e.key.toLowerCase() === 'h') {
       stop()
       setHand((v) => !v)
+      return
+    }
+    // T adds a text box, as Add text box on the canvas menu says.
+    if (e.key.toLowerCase() === 't' && !mod && !e.altKey && (item || theme)) {
+      stop()
+      insertLayer(makeText())
       return
     }
     if (e.key === 'Enter' && e.shiftKey && item && slide) {
@@ -982,7 +1026,7 @@ const EditorShell: React.FC = () => {
         const src = clipboard.current
         if (!src) return
         commitSlides((list) => {
-          const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: newId() })) }
+          const copy: Slide = { ...src, id: newId(), layers: src.layers.map((l) => ({ ...l, id: copiedLayerId(l, newId) })) }
           const next = list.slice()
           next.splice(slideIndex + 1, 0, copy)
           return next
@@ -1005,7 +1049,8 @@ const EditorShell: React.FC = () => {
   ]
 
   const saveMenuItems: MenuItemSpec[] = [
-    { label: 'Save and close', right: keyLabel('Mod+S'), onSelect: () => void saveNow(true) },
+    // No shortcut: Ctrl+S is Save, and keeps the editor open.
+    { label: 'Save and close', onSelect: () => void saveNow(true) },
     { label: 'Save as theme…', onSelect: () => setThemePrompt(true) },
     { sep: true },
     { label: 'Discard changes', danger: true, disabled: !dirty, onSelect: () => setConfirmDiscard(true) }
@@ -1023,22 +1068,9 @@ const EditorShell: React.FC = () => {
   const tools: Array<{ glyph: string; title: string; onClick: (e: React.MouseEvent) => void; on?: boolean }> = [
     { glyph: 'T', title: 'Text box', onClick: () => insertLayer(makeText()) },
     { glyph: '◷', title: 'Timer', onClick: () => insertLayer(makeTimer()) },
-    {
-      glyph: '▣',
-      title: 'Image slide',
-      onClick: () => {
-        setPendingMedia('image')
-        setOverlay({ mediaModal: 'image' })
-      }
-    },
-    {
-      glyph: '▶',
-      title: 'Video slide',
-      onClick: () => {
-        setPendingMedia('video')
-        setOverlay({ mediaModal: 'video' })
-      }
-    },
+    // A picture or a video as a layer on this slide, which is what these do; not a slide of their own.
+    { glyph: '▣', title: 'Image', onClick: () => pickMedia('image', 'layer') },
+    { glyph: '▶', title: 'Video', onClick: () => pickMedia('video', 'layer') },
     { glyph: '✦', title: 'Insert icon', on: pop === 'icon', onClick: () => setPop((p) => (p === 'icon' ? null : 'icon')) },
     { glyph: '▢', title: 'Insert shape', on: pop === 'shape', onClick: () => setPop((p) => (p === 'shape' ? null : 'shape')) },
     { glyph: '</>', title: 'HTML layer', onClick: () => insertLayer(makeHtml()) }
@@ -1134,10 +1166,7 @@ const EditorShell: React.FC = () => {
             primaryLayer &&
             updateLayer(primaryLayer.id, (l) => (l.kind === 'image' || l.kind === 'video' ? ({ ...l, ...patch } as Layer) : l))
           }
-          onPickMedia={(kind) => {
-            setPendingMedia(null)
-            setOverlay({ mediaModal: kind })
-          }}
+          onPickMedia={(kind) => pickMedia(kind, 'layerFile')}
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
         />
@@ -1161,10 +1190,7 @@ const EditorShell: React.FC = () => {
               )
             }), 'highlight')
           }
-          onPickMedia={(kind: 'image' | 'video') => {
-            setPendingMedia(null)
-            setOverlay({ mediaModal: kind })
-          }}
+          onPickMedia={(kind: 'image' | 'video') => pickMedia(kind, 'background')}
         />
       )
     return (
@@ -1192,11 +1218,11 @@ const EditorShell: React.FC = () => {
         <div className={s.titleWrap}>
           <span className={s.title}>Slide editor</span>
           <span className={cx(s.sub, 'truncate')}>
-            {themeMode ? doc.name || 'Untitled theme' : doc.name || 'Untitled item'} · double-click text to type
+            {themeMode ? doc.name || 'Untitled theme' : doc.name || 'Untitled item'}
           </span>
         </div>
         {themeMode && (
-          <span className={s.themePill} title="You are editing a theme; Save writes the theme, not this service item">
+          <span className={s.themePill}>
             <Dot color="var(--warning)" />
             Editing theme · {doc.name}
           </span>
@@ -1232,7 +1258,6 @@ const EditorShell: React.FC = () => {
                 className={s.popSearch}
                 placeholder="Search"
                 value={iconQuery}
-                title="Filter icons by name"
                 aria-label="Search icons"
                 onChange={(e) => setIconQuery(e.target.value)}
               />
@@ -1252,7 +1277,7 @@ const EditorShell: React.FC = () => {
               ))}
               {iconMatches.length === 0 && (
                 <p className={s.note} style={{ gridColumn: '1 / -1' }}>
-                  No icon matches “{iconQuery}”.
+                  No icon matches “{iconQuery}”
                 </p>
               )}
             </div>
@@ -1271,7 +1296,6 @@ const EditorShell: React.FC = () => {
                   key={sh.name}
                   type="button"
                   className={s.shapeBtn}
-                  title={`Insert ${sh.name.toLowerCase()}`}
                   onClick={() => insertLayer(makeShape(sh))}
                 >
                   <span className={s.shapeSwatch} style={{ borderRadius: sh.radius }} />
@@ -1309,7 +1333,6 @@ const EditorShell: React.FC = () => {
           <button
             type="button"
             className={cx(s.textBtn, pop === 'anim' && s.textBtnOn)}
-            title="Slide transitions and element animations"
             onMouseDown={(e) => e.stopPropagation()}
             onClick={() => setPop((p) => (p === 'anim' ? null : 'anim'))}
           >
@@ -1328,7 +1351,6 @@ const EditorShell: React.FC = () => {
                   key={t.value}
                   type="button"
                   className={cx(s.groupBtn, slide?.transition.kind === t.value && s.groupBtnOn)}
-                  title={`${t.label} transition`}
                   disabled={!slide}
                   onClick={() =>
                     updateSlideAt(slideIndex, (sl) => ({ ...sl, transition: { ...sl.transition, kind: t.value } }))
@@ -1349,7 +1371,6 @@ const EditorShell: React.FC = () => {
                 max={1500}
                 step={20}
                 value={slide?.transition.duration ?? 220}
-                title="Transition duration"
                 aria-label="Transition duration"
                 disabled={!slide}
                 onChange={(e) =>
@@ -1367,7 +1388,7 @@ const EditorShell: React.FC = () => {
               Layer entrance
             </div>
             {layers.length === 0 ? (
-              <p className={s.note}>This slide has no layers to animate.</p>
+              <p className={s.note}>No layers</p>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflow: 'auto' }}>
                 {layers.map((l) => (
@@ -1388,16 +1409,9 @@ const EditorShell: React.FC = () => {
               </div>
             )}
             <p className={s.note} style={{ paddingTop: 8 }}>
-              Entrances stage the slide in the editor so you can time a build. The audience output uses the slide
-              transition above.
+              Entrances preview in the editor only
             </p>
-            <Button
-              block
-              size="md"
-              style={{ marginTop: 8 }}
-              title="Replay the transition and entrances on the canvas"
-              onClick={() => setPlayToken((t) => t + 1)}
-            >
+            <Button block size="md" style={{ marginTop: 8 }} onClick={() => setPlayToken((t) => t + 1)}>
               ▶ Play preview
             </Button>
           </Popover>
@@ -1406,11 +1420,9 @@ const EditorShell: React.FC = () => {
         <div className="spacer" />
 
         {dirty && (
-          <span className={s.unsaved} title="You have edits not yet saved">
-            Unsaved changes
-          </span>
+          <span className={s.unsaved}>Unsaved changes</span>
         )}
-        <button type="button" className={s.ghostBtn} title="Close without saving" onClick={attemptClose}>
+        <button type="button" className={s.ghostBtn} onClick={attemptClose}>
           Close
         </button>
         <div className={s.saveWrap}>
@@ -1440,9 +1452,7 @@ const EditorShell: React.FC = () => {
         <div className={s.errorPane}>
           <div className={s.errorCard}>
             <Badge mono>Nothing to edit</Badge>
-            <p className={s.note}>
-              The editor was opened without a service item or theme — it may have been deleted in another window.
-            </p>
+            <p className={s.note}>This item or theme may have been deleted</p>
             <Button variant="primary" onClick={closeOverlays}>
               Back to service
             </Button>
@@ -1544,17 +1554,16 @@ const EditorShell: React.FC = () => {
               <div className={s.toolGroup} style={{ padding: 0, border: 0, gap: 4 }}>
                 {(
                   [
-                    ['fit', 'Fit', 'Fit the canvas to the window'],
-                    [0.5, '50%', 'Half size'],
-                    [1, '100%', 'Actual pixels'],
-                    [2, '200%', 'Double size']
-                  ] as Array<[ZoomMode, string, string]>
-                ).map(([value, label, title]) => (
+                    ['fit', 'Fit'],
+                    [0.5, '50%'],
+                    [1, '100%'],
+                    [2, '200%']
+                  ] as Array<[ZoomMode, string]>
+                ).map(([value, label]) => (
                   <button
                     key={String(value)}
                     type="button"
                     className={cx(s.footBtn, zoom === value && s.footBtnOn)}
-                    title={title}
                     aria-pressed={zoom === value}
                     onClick={() => setZoom(value)}
                   >
@@ -1562,7 +1571,7 @@ const EditorShell: React.FC = () => {
                   </button>
                 ))}
               </div>
-              <span className={s.zoomPill} title="Current scale of the canvas">
+              <span className={s.zoomPill}>
                 {zoom === 'fit' ? 'Fit' : 'Manual'} · {zoomPercent}%
               </span>
 
@@ -1571,7 +1580,6 @@ const EditorShell: React.FC = () => {
               <button
                 type="button"
                 className={cx(s.footBtn, prefs.rulers && s.footBtnOn)}
-                title="Toggle rulers"
                 aria-pressed={prefs.rulers}
                 onClick={() => setPrefs({ rulers: !prefs.rulers })}
               >
@@ -1580,13 +1588,13 @@ const EditorShell: React.FC = () => {
               <button
                 type="button"
                 className={cx(s.footBtn, hand && s.footBtnOn)}
-                title="Hand tool (H) — drag the canvas instead of its layers"
+                title="Hand tool (H)"
                 aria-pressed={hand}
                 onClick={() => setHand((v) => !v)}
               >
                 Hand
               </button>
-              <span className={s.dims} title="Design surface — change it in the Canvas inspector">
+              <span className={s.dims} title="Canvas size">
                 {surface.width}×{surface.height}
               </span>
             </div>
@@ -1599,7 +1607,6 @@ const EditorShell: React.FC = () => {
                   key={p.value}
                   type="button"
                   className={cx(s.groupBtn, panel === p.value && s.groupBtnOn)}
-                  title={p.title}
                   aria-pressed={panel === p.value}
                   onClick={() => setPanel(p.value)}
                 >
@@ -1617,7 +1624,7 @@ const EditorShell: React.FC = () => {
       <ConfirmDialog
         open={confirmClose}
         title="Discard unsaved changes?"
-        message={`You have unsaved edits to ${themeMode ? 'this theme' : `“${doc.name || 'this item'}”`}. Closing now throws them away.`}
+        message={`Your changes to ${themeMode ? 'this theme' : `“${doc.name || 'this item'}”`} will be lost.`}
         confirmLabel="Discard and close"
         danger
         onConfirm={closeOverlays}
@@ -1627,7 +1634,7 @@ const EditorShell: React.FC = () => {
       <ConfirmDialog
         open={confirmDiscard}
         title="Discard changes?"
-        message="Every edit since the last save will be rolled back. The editor stays open."
+        message="All edits since the last save will be lost."
         confirmLabel="Discard changes"
         danger
         onConfirm={() => {

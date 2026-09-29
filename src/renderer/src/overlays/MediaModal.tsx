@@ -14,13 +14,15 @@ import { CANVAS, makeId } from '@shared/defaults'
 import { useStore } from '@/store'
 import { Badge, Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { sendEditorMedia } from './editor/media-pick'
 import s from './overlays.module.css'
 
 type Mode = 'sources' | 'library' | 'network' | 'web'
 type MediaKind = 'image' | 'video'
 
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
-const VIDEO_EXT = ['mp4', 'mov', 'webm', 'mkv', 'm4v', 'avi']
+// What Chromium plays; the importer refuses AVI, MKV and the rest (main/services/media.ts).
+const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v']
 
 /** Media files are served to the renderer over the asset:// protocol. */
 const assetUrl = (a: MediaAsset): string => `asset://media/${encodeURIComponent(a.file)}`
@@ -116,6 +118,13 @@ export const MediaModal: React.FC = () => {
   const setOverlay = useStore((st) => st.setOverlay)
   const refreshServer = useStore((st) => st.refreshServer)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
+  /*
+   * The upload page, which is off until switched on. The Network tab used to
+   * hand out its address regardless, and that address answered "turned off".
+   */
+  const uploadOn = useStore((st) => st.settings?.network.remoteMedia.enabled ?? false)
+  const uploadPin = useStore((st) => Boolean(st.settings?.network.remoteMedia.pin))
+  const patchSettings = useStore((st) => st.patchSettings)
   const { push } = useToast()
 
   const [mode, setMode] = useState<Mode>('sources')
@@ -142,11 +151,8 @@ export const MediaModal: React.FC = () => {
   const wantsVideo = target === 'video'
   const wantsImage = target === 'image'
 
-  const title = wantsVideo ? 'Add video slide' : wantsImage ? 'Add image slide' : 'Add media'
-  const sub =
-    target === 'media'
-      ? 'Choose where this image or video comes from.'
-      : `Choose where this ${target ?? 'file'} comes from.`
+  // Image and video are only ever asked for by the slide editor, where the pick goes on the slide.
+  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : 'Add media'
 
   /* ------------------------------------------------------------ apply */
 
@@ -155,47 +161,23 @@ export const MediaModal: React.FC = () => {
       if (!choices.length) return
       const st = useStore.getState()
 
-      // Inside the slide editor a chosen file becomes a layer, not a slide.
+      /*
+       * Inside the slide editor the pick goes to the editor, which puts it in
+       * its own copy — a layer, the selected layer's file or the background,
+       * whichever it asked for. This used to write the layer into the saved
+       * item as well as the editor adding one: two pictures from one upload.
+       * See editor/media-pick.ts.
+       */
       if (st.editorOpen) {
         const first = choices[0]
         const layer = first.embed
           ? embedLayer(first.name, first.embed)
           : mediaLayer(first.kind, first.name, first.assetId ?? null, first.url ?? null)
-
-        if (st.editorThemeId) {
-          const theme = st.themes.find((t) => t.id === st.editorThemeId)
-          if (!theme) {
-            push('error', 'That theme is no longer available.')
-            return
-          }
-          await st.saveTheme({ ...theme, layers: [...theme.layers, layer], updatedAt: Date.now() })
-          push('success', `Added ${first.name} to ${theme.name}.`)
+        if (!sendEditorMedia({ ...first, layer })) {
+          push('error', 'Could not reach the slide editor. Close it and try again.')
           return
         }
-
-        const itemId = st.editorItemId ?? st.activeItemId
-        const item = st.items.find((i) => i.id === itemId)
-        if (!item) {
-          push('error', 'Open a service item before adding media.')
-          return
-        }
-        if (!item.slides.length) {
-          // Nothing to put a layer on yet — start the deck with one slide.
-          await st.addSlides(item.id, [
-            {
-              id: makeId(),
-              kind: first.kind,
-              title: first.name,
-              background: { type: 'solid', value: '#000000' },
-              layers: [layer],
-              transition: { kind: 'fade', duration: 220 }
-            }
-          ])
-        } else {
-          const index = Math.min(st.selectedSlideIndex, item.slides.length - 1)
-          await st.updateSlide(item.id, index, (sl) => ({ ...sl, layers: [...sl.layers, layer] }))
-        }
-        push('success', `Added ${first.name} to the slide.`)
+        push('success', `Added ${first.name}.`)
         return
       }
 
@@ -245,7 +227,7 @@ export const MediaModal: React.FC = () => {
   const importPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) {
-        push('warn', 'That could not be read from disk. Use Upload instead.')
+        push('warn', 'Could not read that file. Use Upload instead.')
         return
       }
       setBusy(true)
@@ -395,7 +377,7 @@ export const MediaModal: React.FC = () => {
   ].filter((x) => x.id !== 'web' || !wantsImage)
 
   const backButton = (
-    <Button onClick={() => setMode('sources')} title="Back to the source list">
+    <Button onClick={() => setMode('sources')}>
       ← Back
     </Button>
   )
@@ -411,7 +393,7 @@ export const MediaModal: React.FC = () => {
           <Button
             variant="danger"
             onClick={() => setConfirmDelete(selectedAsset)}
-            title={`Delete ${selectedAsset.name} from the media library`}
+            title="Delete from media library"
           >
             Delete
           </Button>
@@ -421,7 +403,7 @@ export const MediaModal: React.FC = () => {
         <Button
           variant="primary"
           disabled={!selectedAsset || busy}
-          title={selectedAsset ? `Add ${selectedAsset.name}` : 'Select a file first'}
+          title={selectedAsset ? undefined : 'Select a file first'}
           onClick={() => {
             if (!selectedAsset) return
             void choose([
@@ -440,7 +422,7 @@ export const MediaModal: React.FC = () => {
     ) : mode === 'web' ? (
       <>
         {backButton}
-        <Button variant="primary" disabled={!webValid || busy} onClick={addWeb} title="Add this link">
+        <Button variant="primary" disabled={!webValid || busy} onClick={addWeb}>
           {busy ? <Spinner /> : null}
           Add link
         </Button>
@@ -456,11 +438,11 @@ export const MediaModal: React.FC = () => {
 
   return (
     <>
-      <Modal open={open} onClose={close} width={640} title={title} sub={sub} footer={footer}>
+      <Modal open={open} onClose={close} width={640} title={title} footer={footer}>
         {mode === 'sources' && (
           <div className={s.tiles}>
             {sources.map((src) => (
-              <button key={src.id} type="button" className={s.tile} title={src.desc} onClick={src.run} disabled={busy}>
+              <button key={src.id} type="button" className={s.tile} onClick={src.run} disabled={busy}>
                 <span className={s.tileGlyph} aria-hidden>
                   {src.glyph}
                 </span>
@@ -483,8 +465,8 @@ export const MediaModal: React.FC = () => {
             {browsable.length === 0 ? (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
                 {media.length === 0
-                  ? 'Your media library is empty. Upload a file, or send one from another computer with the Network option.'
-                  : `Nothing matches “${query.trim()}”.`}
+                  ? 'No media yet'
+                  : `Nothing matches “${query.trim()}”`}
               </div>
             ) : (
               <div
@@ -547,22 +529,38 @@ export const MediaModal: React.FC = () => {
             {starting && (
               <div className={s.busyRow}>
                 <Spinner />
-                Starting the local server…
+                Starting server…
               </div>
             )}
             {!starting && serverError && (
               <div className={s.errorBox}>
-                <span style={{ flex: 1 }}>The local server could not start. {serverError}</span>
-                <Button size="xs" onClick={() => void openNetwork()} title="Try starting the server again">
+                <span style={{ flex: 1 }}>Could not start the server. {serverError}</span>
+                <Button size="xs" onClick={() => void openNetwork()}>
                   Retry
                 </Button>
               </div>
             )}
-            {!starting && !serverError && lanUrl && (
+            {!starting && !serverError && lanUrl && !uploadOn && (
+              <div className={s.errorBox}>
+                <span style={{ flex: 1 }}>The upload page is off</span>
+                <Button
+                  size="xs"
+                  onClick={() =>
+                    void patchSettings({ network: { remoteMedia: { enabled: true } } }).catch((err: unknown) =>
+                      push('error', `Could not turn on the upload page. ${err instanceof Error ? err.message : ''}`.trim())
+                    )
+                  }
+                >
+                  Turn on
+                </Button>
+              </div>
+            )}
+            {!starting && !serverError && lanUrl && uploadOn && (
               <>
                 <p className={s.copy}>
-                  Open this address on a phone or another computer on the same network, then send images and videos
-                  straight into your media library.
+                  {uploadPin
+                    ? 'Open this address on another device on the same network, then enter the upload PIN'
+                    : 'Open this address on another device on the same network to upload media'}
                 </p>
                 <div className={s.urlRow}>
                   <span className={s.urlText} title={lanUrl}>
@@ -570,7 +568,6 @@ export const MediaModal: React.FC = () => {
                   </span>
                   <Button
                     size="sm"
-                    title="Copy this address"
                     onClick={() => {
                       void window.autosermon['system:clipboardWrite'](lanUrl)
                       push('success', 'Address copied.')
@@ -578,27 +575,21 @@ export const MediaModal: React.FC = () => {
                   >
                     Copy
                   </Button>
-                  <Button
-                    size="sm"
-                    title="Open this address in your browser"
-                    onClick={() => void window.autosermon['app:openExternal'](lanUrl)}
-                  >
+                  <Button size="sm" onClick={() => void window.autosermon['app:openExternal'](lanUrl)}>
                     Open ↗
                   </Button>
                 </div>
                 {server.addresses.length > 1 && (
                   <div className={s.noteBox}>
-                    Other addresses for this computer:{' '}
+                    Other addresses:{' '}
                     <span className="mono" style={{ color: 'var(--fg-muted)' }}>
                       {server.addresses.join(' · ')}
                     </span>
                   </div>
                 )}
                 <div className={s.rowBetween}>
-                  <Badge title="The local media server is running">
-                    Server running on port {server.port}
-                  </Badge>
-                  <Button size="sm" onClick={() => setMode('library')} title="Pick a file that has arrived">
+                  <Badge>Server running on port {server.port}</Badge>
+                  <Button size="sm" onClick={() => setMode('library')}>
                     Browse media library
                   </Button>
                 </div>
@@ -606,7 +597,7 @@ export const MediaModal: React.FC = () => {
             )}
             {!starting && !serverError && !lanUrl && (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                The server started but did not report a reachable address. Check Settings → Network.
+                No network address found. Check Settings → Network.
               </div>
             )}
           </div>
@@ -626,13 +617,9 @@ export const MediaModal: React.FC = () => {
               placeholder="https://youtube.com/watch?v=… or https://example.com/clip.mp4"
               aria-label="Media URL"
             />
-            <p className={s.copySm}>
-              YouTube and Vimeo links are added as an embedded player. Direct links to a{' '}
-              <span className="mono">.mp4</span>, <span className="mono">.webm</span> or image file are added as
-              media and preview straight away.
-            </p>
+            <p className={s.copySm}>YouTube, Vimeo, or a direct link to a video or image file</p>
             {webUrl.trim() && !webValid && (
-              <div className={s.errorBox}>That does not look like a web address. Links must start with http:// or https://.</div>
+              <div className={s.errorBox}>Enter a link that starts with http:// or https://</div>
             )}
             {webValid && (
               <div className={s.noteBox}>
@@ -654,7 +641,7 @@ export const MediaModal: React.FC = () => {
         confirmLabel="Delete"
         message={
           confirmDelete
-            ? `${confirmDelete.name} will be removed from the media library. Slides already using it will lose their background.`
+            ? `${confirmDelete.name} will be removed from the media library. Slides using it will lose their background.`
             : ''
         }
         onConfirm={() => {

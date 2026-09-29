@@ -33,7 +33,7 @@ import c from '../settings.module.css'
  * from the package — and then fall back to a /docs/http-api URL the site does
  * not serve. Both roads led nowhere in a shipped build.
  */
-const DOC_URL = 'https://autosermon.app/docs'
+const DOC_URL = 'https://autosermon.app/docs?p=integrations'
 
 export const NetworkPage: React.FC = () => {
   const settings = useSettings()
@@ -72,6 +72,7 @@ export const NetworkPage: React.FC = () => {
   /** What this desk's outbound link to `peer` is doing, in plain words. */
   const peerState = (peer: string): string => {
     if (!server.running) return 'server stopped'
+    if (net.syncMode === 'off') return 'sync off'
     if (net.syncMode === 'master') return 'waiting to be followed'
     const link = server.sync.peers.find((p) => p.entry === peer)
     if (!link) return 'connecting'
@@ -145,7 +146,7 @@ export const NetworkPage: React.FC = () => {
             value={ip ?? 'Not available'}
             right={
               ip ? (
-                <Button size="sm" onClick={() => void copy(ip, 'IP address')} title="Copy the local IP address">
+                <Button size="sm" onClick={() => void copy(ip, 'IP address')}>
                   Copy
                 </Button>
               ) : undefined
@@ -153,17 +154,16 @@ export const NetworkPage: React.FC = () => {
           />
           <StatusRow
             label="Server status"
-            desc={server.running ? server.url ?? `Listening on port ${server.port}` : 'Stopped'}
+            desc={server.running ? server.url ?? `Port ${server.port}` : undefined}
             status={server.running ? 'Running' : 'Stopped'}
             tone={server.running ? 'ok' : 'idle'}
             busy={busy}
             button={server.running ? 'Stop server' : 'Start server'}
             onClick={() => void setRunning(!server.running)}
-            title={server.running ? 'Stop the local server' : 'Start the local server'}
           />
           <NumberRow
             label="Server port"
-            desc="Between 1024 and 65535; handles HTTP and WebSocket"
+            desc="1024–65535"
             value={net.port}
             min={1024}
             max={65535}
@@ -176,12 +176,12 @@ export const NetworkPage: React.FC = () => {
             <NoteRow
               tone="warn"
               right={
-                <Button size="sm" disabled={busy} onClick={() => void restart()} title="Restart the local server">
+                <Button size="sm" disabled={busy} onClick={() => void restart()}>
                   Restart server
                 </Button>
               }
             >
-              The server is still listening on port {server.port}. Restart it to use the new port.
+              Still on port {server.port}. Restart to use the new port.
             </NoteRow>
           ) : null}
           <SwitchRow
@@ -191,20 +191,56 @@ export const NetworkPage: React.FC = () => {
           />
         </Card>
 
-        <Card
-          title="Remote media library (LAN)"
-          desc="Team devices on your network can open a browser page to upload images and videos into your media library."
-        >
+        {/*
+          The phone remote clears and blacks out the screens, so it opens only
+          with a PIN; with none set it stays locked. It used to be open to
+          anyone on the network who typed the address.
+        */}
+        <Card title="Remote control">
+          <TextRow
+            label="PIN"
+            desc="4 to 8 digits"
+            value={net.remote.pin}
+            placeholder="Not set"
+            width={140}
+            onCommit={(raw) => {
+              const pin = raw.replace(/\D/g, '').slice(0, 8)
+              if (pin.length > 0 && pin.length < 4) {
+                push('error', 'The PIN is too short. Use 4 to 8 digits.')
+                return
+              }
+              void patchSettings({ network: { remote: { pin } } })
+            }}
+          />
+          {!net.remote.pin ? (
+            <NoteRow tone="warn">Locked until a PIN is set</NoteRow>
+          ) : server.running && server.remoteUrl ? (
+            <InfoRow
+              label="Remote page"
+              value={server.remoteUrl}
+              right={
+                <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'URL')}>
+                  Copy
+                </Button>
+              }
+            />
+          ) : (
+            <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
+          )}
+        </Card>
+
+        <Card title="Remote media">
           <SwitchRow
-            label="Enable remote media manager page"
+            label="Upload page"
+            desc="Devices on your network can upload images and videos"
             checked={net.remoteMedia.enabled}
             onChange={(enabled) => void patchSettings({ network: { remoteMedia: { enabled } } })}
           />
           <TextRow
-            label="Optional PIN"
-            desc={net.remoteMedia.pin ? 'Visitors must enter this PIN before uploading.' : 'No PIN'}
+            label="PIN"
+            desc="Optional, up to 8 digits"
             value={net.remoteMedia.pin}
-            placeholder="No PIN"
+            placeholder="None"
             disabled={!net.remoteMedia.enabled}
             width={140}
             onCommit={(pin) => void patchSettings({ network: { remoteMedia: { pin: pin.replace(/\D/g, '').slice(0, 8) } } })}
@@ -214,27 +250,26 @@ export const NetworkPage: React.FC = () => {
               label="Upload page"
               value={server.mediaUrl}
               right={
-                <Button size="sm" onClick={() => void copy(server.mediaUrl as string, 'URL')} title="Copy the upload URL">
+                <Button size="sm" onClick={() => void copy(server.mediaUrl as string, 'URL')}>
                   Copy
                 </Button>
               }
             />
           ) : null}
           {net.remoteMedia.enabled && !server.running ? (
-            <NoteRow tone="warn">The local server is stopped, so the upload page is not reachable.</NoteRow>
+            <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
           ) : null}
           <ActionRow
             label="Available computers"
             desc={
               found === null
-                ? 'Look for other AutoSermon servers on this network.'
+                ? undefined
                 : found.length === 0
-                  ? 'No web servers found. Check the other computer has its server running.'
+                  ? 'No servers found'
                   : `${found.length} computer${found.length === 1 ? '' : 's'} found`
             }
             button={found ? 'Scan again' : 'Scan'}
             busy={scanning}
-            title="Scan the local network"
             onClick={() => void scan()}
           />
           {found && found.length > 0
@@ -244,7 +279,7 @@ export const NetworkPage: React.FC = () => {
                     {f.name}
                     <span className={c.listSub}>{f.url}</span>
                   </span>
-                  <Button size="sm" onClick={() => void copy(f.url, 'URL')} title="Copy this address">
+                  <Button size="sm" onClick={() => void copy(f.url, 'URL')}>
                     Copy
                   </Button>
                   <Button
@@ -259,10 +294,7 @@ export const NetworkPage: React.FC = () => {
             : null}
         </Card>
 
-        <Card
-          title="Network sync"
-          desc="Share data between AutoSermon instances. Master broadcasts, Slave receives, Peer syncs both ways."
-        >
+        <Card title="Network sync" desc="Share data between AutoSermon computers">
           <SegRow
             label="Sync mode"
             value={net.syncMode}
@@ -279,14 +311,18 @@ export const NetworkPage: React.FC = () => {
             none of this does anything at all — and the card said nothing.
           */}
           {net.syncMode !== 'off' && !server.running && (
-            <NoteRow tone="warn">
-              Sync runs through the local server, which is stopped. Start it above, or nothing is shared.
-            </NoteRow>
+            <NoteRow tone="warn">Start the local server to sync</NoteRow>
           )}
-          {net.syncMode !== 'off' ? (
+          {/*
+            Peers show whatever the mode. The list is also who may load this
+            computer's schedule ("Load schedule → From network" on theirs),
+            which the server honours with sync off, and hiding it then left
+            no way to add the other computer.
+          */}
+          {
             <>
               {net.syncPeers.length === 0 ? (
-                <NoteRow>No peers yet. Add the address of another AutoSermon computer.</NoteRow>
+                <NoteRow>No peers yet</NoteRow>
               ) : (
                 net.syncPeers.map((peer) => (
                   <div key={peer} className={c.listRow}>
@@ -312,19 +348,18 @@ export const NetworkPage: React.FC = () => {
               )}
               <ActionRow
                 label="Peers"
-                desc="Addresses this computer syncs with."
+                desc="Can also load this computer’s schedule"
                 button="Add peer"
-                title="Add a peer address"
                 onClick={() => setAddPeer(true)}
               />
             </>
-          ) : null}
+          }
         </Card>
 
         <Card title="HTTP API">
           <SwitchRow
             label="Enable API"
-            desc="Allows external systems to control AutoSermon via HTTP endpoints"
+            desc="Let other apps control AutoSermon over HTTP"
             checked={net.api.enabled}
             onChange={(enabled) => void patchSettings({ network: { api: { enabled } } })}
           />
@@ -332,7 +367,7 @@ export const NetworkPage: React.FC = () => {
             label="Base URL"
             value={baseUrl}
             right={
-              <Button size="sm" onClick={() => void copy(baseUrl, 'Base URL')} title="Copy the base URL">
+              <Button size="sm" onClick={() => void copy(baseUrl, 'Base URL')}>
                 Copy
               </Button>
             }
@@ -346,24 +381,21 @@ export const NetworkPage: React.FC = () => {
                   size="sm"
                   disabled={!net.api.token}
                   onClick={() => void copy(net.api.token, 'Token')}
-                  title="Copy the API token"
                 >
                   Copy
                 </Button>
-                <Button size="sm" onClick={() => setRegenOpen(true)} title="Generate a new token">
+                <Button size="sm" onClick={() => setRegenOpen(true)}>
                   {net.api.token ? 'Regenerate' : 'Generate'}
                 </Button>
               </>
             }
           />
           {net.api.enabled && !net.api.token ? (
-            <NoteRow tone="warn">The API is enabled without a token. Generate one so requests can be authorised.</NoteRow>
+            <NoteRow tone="warn">Generate a token to authorise requests</NoteRow>
           ) : null}
           <ActionRow
             label="Documentation"
-            desc="Endpoint reference and examples."
             button="Open"
-            title="Open the HTTP API reference"
             onClick={() => void openDocs()}
           />
         </Card>
@@ -385,9 +417,7 @@ export const NetworkPage: React.FC = () => {
         confirmLabel={net.api.token ? 'Regenerate' : 'Generate'}
         danger={Boolean(net.api.token)}
         message={
-          net.api.token
-            ? 'Anything using the old token stops working immediately.'
-            : 'A new token is created and stored with your settings.'
+          net.api.token ? 'Apps using the old token will stop working.' : 'Create a token for the HTTP API?'
         }
         onConfirm={() => {
           const token = `${newId()}${newId()}`

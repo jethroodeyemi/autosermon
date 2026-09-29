@@ -334,7 +334,7 @@ export const importPresentation = async (
     const wordless = deck.slides.filter((s, i) => !s.hidden && !pictures?.hidden[i] && !saidOn(i, s).notes).length
     if (wordless) {
       warnings.push(
-        `${name}: ${wordless} slide${wordless === 1 ? ' has' : 's have'} no words to follow by — add notes to ${wordless === 1 ? 'it' : 'them'} in the slide editor.`
+        `${name}: ${wordless} slide${wordless === 1 ? ' has' : 's have'} no text to follow. Add notes in the slide editor.`
       )
     }
     const slides: Slide[] = []
@@ -365,7 +365,7 @@ export const importPresentation = async (
     if (hidden) warnings.push(`${name}: ${hidden} hidden slide${hidden === 1 ? ' was' : 's were'} left out.`)
     if (!pictures) {
       warnings.push(
-        `${name}: ${process.platform === 'win32' ? 'PowerPoint is not available' : 'PowerPoint draws slides for AutoSermon only on Windows'}, so the slides were built from the file — check fonts and pictures before the service.`
+        `${name}: imported without PowerPoint. Check fonts and pictures before the service.`
       )
     }
     const now = Date.now()

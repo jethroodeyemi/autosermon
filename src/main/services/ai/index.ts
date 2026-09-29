@@ -29,6 +29,7 @@ import type {
   Session,
   Slide
 } from '@shared/types'
+import { CLOUD_LIVE } from '@shared/cloud'
 import { makeId } from '@shared/defaults'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
@@ -49,6 +50,7 @@ import {
   isCancelled,
   leaseSignal,
   missingKeyError,
+  noProviderError,
   readKey
 } from './providers'
 import { recapSlides } from './recap'
@@ -89,6 +91,9 @@ const ctxOrThrow = (): ServiceContext => {
 const isConfigured = (provider: AiProviderId): boolean => {
   if (provider === 'ollama') return ollamaReachable
   if (provider === 'cloud') {
+    // Never while the service is not live, whatever the account says: a paid
+    // plan would otherwise make it the fallback and every request would fail.
+    if (!CLOUD_LIVE) return false
     // Usable exactly when the account is signed in on a live subscription.
     const account = ctxRef?.services.account?.state()
     return Boolean(account?.signedIn && account.active)
@@ -113,6 +118,7 @@ const resolveKey = async (provider: AiProviderId): Promise<string | null> => {
   // AutoSermon Cloud is not a BYO-key provider: it rides the signed-in
   // account's subscription, so its "key" is a short-lived account bearer.
   if (provider === 'cloud') {
+    if (!CLOUD_LIVE) return null
     const token = (await ctxRef?.services.account?.token()) ?? null
     noteKey('cloud', token)
     return token
@@ -170,22 +176,34 @@ const modelFor = (provider: AiProviderId): string => {
 }
 
 /**
+ * What `defaults()` answers with when nothing at all is connected.
+ *
+ * Callers need a provider id to put on a request, but no request goes out:
+ * `complete()` refuses with "No AI provider is set up" whenever nothing is
+ * connected, so this id is never named to the operator.
+ */
+const UNCONNECTED: AiProviderId = 'openai'
+
+/**
  * The provider/model a caller gets when it does not pick one: the operator's
  * choice when that provider is usable, otherwise the first provider that is.
+ * '' means the operator has not chosen one, which is how a fresh install
+ * starts: the first provider the church connects is then the one used.
  */
 const defaults = (): { provider: AiProviderId; model: string } => {
   const settings = ctxRef?.settings()
-  const chosen = settings?.ai.defaultProvider ?? 'cloud'
+  const chosen = settings?.ai.defaultProvider || null
   const chosenModel = settings?.ai.defaultModel?.trim()
 
-  if (isConfigured(chosen)) {
+  if (chosen && isConfigured(chosen)) {
     return { provider: chosen, model: chosenModel || modelFor(chosen) }
   }
   const fallback = PROVIDER_IDS.find(isConfigured)
   if (fallback) return { provider: fallback, model: modelFor(fallback) }
   // Nothing is connected. Answer with the operator's own choice so error
   // messages name the provider they expect to be using.
-  return { provider: chosen, model: chosenModel || modelFor(chosen) }
+  const named = chosen && (chosen !== 'cloud' || CLOUD_LIVE) ? chosen : UNCONNECTED
+  return { provider: named, model: chosenModel || modelFor(named) }
 }
 
 /* ----------------------------------------------------------- completion */
@@ -234,8 +252,22 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
     throw new Error('An AI request needs at least one message.')
   }
 
+  /*
+   * Nothing connected is one plain answer, whichever feature asked.
+   *
+   * The requested provider is checked first: an env-var key or an Ollama that
+   * has just started counts even before the configured picture refreshes, and
+   * a template pinned to a provider that is set up must not be refused
+   * because the refresh has not run yet.
+   */
+  if (!isConfigured(provider) && !configured()) {
+    await refreshConfigured().catch(() => undefined)
+    if (!isConfigured(provider) && !configured()) throw noProviderError(provider)
+  }
+
   // Only our own hosted tier draws on the subscription. A church using its
   // own OpenAI key is spending its own money and is never gated or metered.
+  if (provider === 'cloud' && !CLOUD_LIVE) throw missingKeyError('cloud')
   if (provider === 'cloud') {
     const verdict = ctx.services.account?.gate('assistant', 'credits')
     if (verdict && !verdict.allowed) {
@@ -247,7 +279,7 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
         'cloud',
         verdict.reason === 'quota'
           ? verdict.message
-          : `AutoSermon Cloud needs an account${needs}. Pick your own AI provider in Settings → AI providers to use this now.`
+          : `AutoSermon Cloud needs an account${needs}. You can choose another provider in Settings → AI providers.`
       )
     }
   }
@@ -395,11 +427,11 @@ const mod: ServiceModule = {
         return { ok: false, error: entry.error, models: entry.models.length }
       }
       if (entry.models.length === 0) {
-        const error = `${PROVIDER_LABELS[provider]} answered, but offered no models.`
+        const error = `${PROVIDER_LABELS[provider]} has no models available.`
         ctx.toast('warn', error)
         return { ok: false, error, models: 0 }
       }
-      ctx.toast('success', `${PROVIDER_LABELS[provider]} is connected — ${entry.models.length} models.`)
+      ctx.toast('success', `${PROVIDER_LABELS[provider]} connected. ${entry.models.length} models available.`)
       return { ok: true, models: entry.models.length }
     })
 
@@ -429,8 +461,8 @@ const mod: ServiceModule = {
       if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
       if (!ctx.settings().ai.assistantEnabled) {
         return {
-          text: 'The assistant is switched off. Turn it back on in Settings → Bible & AI.',
-          actions: [{ name: 'navigate', args: { screen: 'settings' } }]
+          text: 'The assistant is turned off. Turn it on in Settings → AI providers.',
+          actions: [{ name: 'navigate', args: { screen: 'settings', page: 'ai' } }]
         }
       }
       return assistant.ask(prompt, context ?? {}, conversationId)
@@ -463,15 +495,33 @@ const mod: ServiceModule = {
      * is the enforcement.
      */
     ctx.handle('ai:recapSlides', async (sessionId?: Id): Promise<Slide[]> => {
-      const verdict = ctx.services.account?.gate('recapSlides', 'credits')
-      if (verdict && !verdict.allowed) {
-        ctx.toast('info', verdict.message)
-        return []
+      /*
+       * Gated exactly as the renderer's useAiEntitlement decides: the plan and
+       * its credits apply only when AutoSermon Cloud would pay for the polish.
+       * A recap on the church's own provider, or on none (it is composed from
+       * the service's own points and verses), is theirs on every plan.
+       */
+      const onCloud = CLOUD_LIVE && ctx.settings().ai.defaultProvider === 'cloud'
+      if (onCloud) {
+        const verdict = ctx.services.account?.gate('recapSlides', 'credits')
+        if (verdict && !verdict.allowed) {
+          ctx.toast('info', verdict.message)
+          return []
+        }
       }
 
-      const session = ctx.services.transcription?.currentSession() ?? null
-      if (!session || (sessionId && session.id !== sessionId)) {
-        ctx.toast('warn', 'There is no sermon to recap yet — start a transcript first.')
+      // A past transcript from history by id; the live one when none is named.
+      const live = ctx.services.transcription?.currentSession() ?? null
+      const session = sessionId
+        ? live?.id === sessionId
+          ? live
+          : ((await ctx.services.transcription?.session?.(sessionId).catch(() => null)) ?? null)
+        : live
+      if (!session) {
+        ctx.toast(
+          'warn',
+          sessionId ? 'That transcript could not be opened. Pick another one.' : 'Nothing to recap. Start a transcript first.'
+        )
         return []
       }
 
@@ -503,11 +553,12 @@ const mod: ServiceModule = {
       })
 
       if (slides.length === 0) {
-        ctx.toast('info', 'Nothing to recap yet — no points or verses were picked up in this service.')
+        ctx.toast('info', 'Nothing to recap. No points or verses were found in this service.')
         return []
       }
-      // A recap costs one completion when a model is in play.
-      if (configured()) ctx.services.account?.meter('credits', 1)
+      // A recap costs one credit only when Cloud polished it; a church's own
+      // provider bills the church directly and is never metered here.
+      if (onCloud && configured()) ctx.services.account?.meter('credits', 1)
       return slides
     })
 

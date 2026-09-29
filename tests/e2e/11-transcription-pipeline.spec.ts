@@ -188,17 +188,22 @@ test.describe('pipeline overhead', () => {
 })
 
 test.describe('voice commands', () => {
-  test('scripture navigation works without the slide-control switch', async () => {
+  test('scripture navigation waits for the Screen commands switch too', async () => {
+    // "go to verse 5" changes the live output, like every voice command, so
+    // it obeys the one switch on Settings › Hotkeys (voice.ts).
     await invoke(h.page, 'settings:patch', {
       hotkeys: { voiceSlideControl: { key: '', enabled: false } }
     })
     await h.page.waitForTimeout(400)
-    // "go to verse 5" only moves the operator's own view, so it is always on.
-    await invoke(h.page, 'bible:chapter', 'KJV', 'John', 3)
+    const verses = (await invoke<Array<{ verse: number }>>(h.page, 'bible:chapter', 'KJV', 'John', 3)).filter(
+      (v) => v.verse === 1
+    )
+    await invoke(h.page, 'program:show', { type: 'scripture', verses, ref: 'John 3:1', translation: 'KJV' })
     await speak('go to verse 5')
-    await h.page.waitForTimeout(400)
-    // No assertion on the verse index here: the point is that it is accepted
-    // rather than gated. The gating assertions are below.
+    await h.page.waitForTimeout(600)
+    const state = await invoke<{ content: { ref?: string } | null }>(h.page, 'program:state')
+    expect(state.content?.ref, 'the switch is off; the verse must stay').toBe('John 3:1')
+    await invoke(h.page, 'program:clear')
   })
 
   test('slide control obeys its setting in both positions', async () => {

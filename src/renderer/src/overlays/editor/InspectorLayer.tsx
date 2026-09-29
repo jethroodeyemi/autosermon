@@ -46,10 +46,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
     return (
       <div className={s.emptyPanel}>
         <span style={{ fontSize: 18, opacity: 0.5 }}>▢</span>
-        <span>
-          Nothing is selected. Click a layer on the canvas or in the layer list to set its exact position, size and
-          fill.
-        </span>
+        <span>No layer selected</span>
       </div>
     )
   }
@@ -71,7 +68,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         <span style={{ fontWeight: 600, fontSize: 13 }} className="truncate">
           {layer.name}
         </span>
-        <Badge mono title={`${layer.kind} layer`}>
+        <Badge mono>
           {LAYER_GLYPH[layer.kind]} {layer.kind}
         </Badge>
       </div>
@@ -79,18 +76,17 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       <div className={s.two}>
         {(
           [
-            ['X', layer.rect.x, (v: number) => setRect({ x: v }, 'x'), 'Left edge in canvas units'],
-            ['Y', layer.rect.y, (v: number) => setRect({ y: v }, 'y'), 'Top edge in canvas units'],
-            ['Width', layer.rect.w, (v: number) => setRect({ w: Math.max(8, v) }, 'w'), 'Width in canvas units'],
-            ['Height', layer.rect.h, (v: number) => setRect({ h: Math.max(8, v) }, 'h'), 'Height in canvas units']
-          ] as Array<[string, number, (v: number) => void, string]>
-        ).map(([label, value, set, title]) => (
+            ['X', layer.rect.x, (v: number) => setRect({ x: v }, 'x')],
+            ['Y', layer.rect.y, (v: number) => setRect({ y: v }, 'y')],
+            ['Width', layer.rect.w, (v: number) => setRect({ w: Math.max(8, v) }, 'w')],
+            ['Height', layer.rect.h, (v: number) => setRect({ h: Math.max(8, v) }, 'h')]
+          ] as Array<[string, number, (v: number) => void]>
+        ).map(([label, value, set]) => (
           <label key={label} className={s.fieldLabel}>
             {label}
             <input
               className={s.numInput}
               inputMode="numeric"
-              title={title}
               value={Math.round(value)}
               onChange={(e) => set(num(e.target.value, value))}
             />
@@ -111,7 +107,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           )}
           {strokeable && (
             <>
-              <label className={s.check} title="Outline the layer">
+              <label className={s.check}>
                 <input
                   type="checkbox"
                   checked={stroke !== null}
@@ -125,7 +121,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
                     className={s.numInput}
                     style={{ width: 64 }}
                     inputMode="numeric"
-                    title="Stroke width in canvas units"
+                    title="Stroke width"
                     aria-label="Stroke width"
                     value={stroke.width}
                     onChange={(e) => onStroke({ ...stroke, width: Math.max(0, num(e.target.value, stroke.width)) })}
@@ -147,7 +143,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               min={0}
               max={100}
               value={Math.round(layer.opacity * 100)}
-              title="Layer opacity"
               aria-label="Layer opacity"
               onChange={(e) => onOpacity(Number(e.target.value) / 100)}
               style={{ flex: 1 }}
@@ -160,7 +155,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               <input
                 className={s.numInput}
                 inputMode="numeric"
-                title="Corner radius in canvas units"
                 value={radius}
                 onChange={(e) => onRadius(Math.max(0, num(e.target.value, radius)))}
               />
@@ -178,7 +172,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               min={0}
               max={100}
               value={Math.round(layer.opacity * 100)}
-              title="Layer opacity"
               aria-label="Layer opacity"
               onChange={(e) => onOpacity(Number(e.target.value) / 100)}
               style={{ flex: 1 }}
@@ -191,7 +184,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               <input
                 className={s.numInput}
                 inputMode="numeric"
-                title="Corner radius in canvas units"
                 value={radius}
                 onChange={(e) => onRadius(Math.max(0, num(e.target.value, radius)))}
               />
@@ -204,7 +196,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
         <div className={s.section}>
           <div className={s.secLabel}>Media</div>
           {assets.length === 0 ? (
-            <p className={s.note}>Nothing in the media library yet.</p>
+            <p className={s.note}>The media library is empty</p>
           ) : (
             <Select
               value={layer.assetId ?? ''}
@@ -217,7 +209,6 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             <button
               type="button"
               className={s.textBtn}
-              title="Import or choose media"
               onClick={() => onPickMedia(layer.kind === 'video' ? 'video' : 'image')}
             >
               Choose media…
@@ -251,11 +242,11 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           </div>
           {layer.kind === 'video' && (
             <>
-              <label className={s.check} title="Start playing as soon as the slide appears">
+              <label className={s.check}>
                 <input type="checkbox" checked={layer.autoplay} onChange={(e) => onMedia({ autoplay: e.target.checked })} />
                 Autoplay video
               </label>
-              <label className={s.check} title="Repeat the clip while the slide is live">
+              <label className={s.check}>
                 <input type="checkbox" checked={layer.loop} onChange={(e) => onMedia({ loop: e.target.checked })} />
                 Loop
               </label>

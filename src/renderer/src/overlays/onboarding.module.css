@@ -710,25 +710,6 @@
   color: var(--fg-muted);
   overflow-wrap: anywhere;
 }
-/* Allowances are joined into one wrapping line; three list items stack the
-   card too tall for the 440px step column. */
-.planFacts {
-  margin-top: 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.6;
-  color: var(--fg-subtle);
-  /* Mono runs like "15,000 AI credits / month" have few break points. */
-  overflow-wrap: anywhere;
-}
-.planAdds {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--fg-muted);
-}
 .warn {
   margin: 0;
   padding: 10px 12px;
@@ -853,8 +834,13 @@
   font: inherit;
   cursor: pointer;
 }
-.row:hover {
+.row:hover:not(:disabled) {
   border-color: var(--border-hover);
+}
+/* A row the plan does not include: visible, so the operator knows it exists. */
+.row:disabled {
+  cursor: default;
+  opacity: 0.55;
 }
 .rowOn {
   border-color: var(--fg);

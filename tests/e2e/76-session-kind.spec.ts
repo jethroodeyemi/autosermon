@@ -79,11 +79,11 @@ test('a session carries what part of the service it is', async () => {
 
   /* --------------------------- editing a session does not throw the kind away */
 
-  await sermon.getByTitle('Edit session').click()
+  await sermon.getByRole('button', { name: 'Edit', exact: true }).click()
   const dialog = h.page.getByRole('dialog')
   await expect(dialog).toBeVisible()
   // Change something else entirely, the way an operator moving a time would.
-  await dialog.getByTitle('How long the session should run').fill('12')
+  await dialog.getByLabel('Duration (minutes)').fill('12')
   await dialog.getByRole('button', { name: 'Save session' }).click()
   await expect(dialog).toBeHidden()
 

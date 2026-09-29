@@ -143,16 +143,24 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
 
 const COLLECTION_VERSION = 1
 
-/** A soft-deleted item, kept whole so a restore is lossless. */
+/**
+ * A soft-deleted item, playlist or schedule, kept whole so a restore is
+ * lossless. Exactly one of `item`, `playlist` and `schedule` is set.
+ */
 interface TrashEntry {
   id: Id
-  /** The item's own kind ('song', 'presentation', …) so recovery can label it. */
+  /**
+   * The item's own kind ('song', 'presentation', …), or 'playlist' or
+   * 'schedule', so recovery can label it.
+   */
   kind: string
   name: string
   deletedAt: number
-  /** Slide count, denormalised for the recovery list. */
+  /** Slide count, denormalised for the recovery list; 0 for a playlist or schedule. */
   slides: number
-  item: ServiceItem
+  item?: ServiceItem
+  playlist?: Playlist
+  schedule?: Schedule
   /** Playlists the item belonged to, so restoring puts it back in the service. */
   playlistIds: Id[]
 }
@@ -881,7 +889,7 @@ class LibraryStore {
             wrote += 1
           } catch (err) {
             log.error(`library: could not write ${COLLECTION_FILES[name]}`, err)
-            this.ctx.toast('error', `AutoSermon could not save your ${name}. Check disk space.`)
+            this.ctx.toast('error', `Could not save your ${name}. Check disk space.`)
             // Keep it dirty so the next mutation retries the write.
             this.dirty.add(name)
           }
@@ -974,7 +982,13 @@ class LibraryStore {
         kind: entry.kind,
         name: entry.name,
         deletedAt: entry.deletedAt,
-        slides: entry.slides
+        slides: entry.slides,
+        // What a deleted playlist or schedule held, for the recovery list.
+        ...(entry.playlist
+          ? { count: entry.playlist.itemIds.filter((id) => this.getItem(id)).length }
+          : entry.schedule
+            ? { count: entry.schedule.sessions.length }
+            : {})
       }))
     }
   }
@@ -1103,6 +1117,21 @@ class LibraryStore {
 /** Trash rows are our own shape, so validate them here rather than in formats. */
 const coerceTrashEntry = (value: unknown): TrashEntry | null => {
   if (!isRecord(value)) return null
+  const playlist = isRecord(value.playlist) ? coercePlaylist(value.playlist) : null
+  const schedule = !playlist && isRecord(value.schedule) ? coerceSchedule(value.schedule) : null
+  const list = playlist ?? schedule
+  if (list) {
+    return {
+      id: list.id,
+      kind: playlist ? 'playlist' : 'schedule',
+      name: typeof value.name === 'string' ? value.name : list.name,
+      deletedAt: typeof value.deletedAt === 'number' ? value.deletedAt : nowStamp(),
+      slides: 0,
+      ...(playlist ? { playlist } : {}),
+      ...(schedule ? { schedule } : {}),
+      playlistIds: []
+    }
+  }
   const item = coerceItem(value.item)
   if (!item) return null
   return {
@@ -1418,7 +1447,7 @@ const mod: ServiceModule = {
 
     function saveItem(raw: ServiceItem): ServiceItem {
       const incoming = coerceItem(raw)
-      if (!incoming) throw new Error('That item could not be saved because its data was unreadable.')
+      if (!incoming) throw new Error('That item could not be saved.')
       const existing = library.getItem(incoming.id)
       const saved: ServiceItem = {
         ...incoming,
@@ -1469,6 +1498,15 @@ const mod: ServiceModule = {
         return
       }
       const [entry] = library.trash.splice(at, 1)
+      if (entry.playlist || entry.schedule) {
+        restoreList(entry)
+        ctx.toast('success', `"${entry.name}" is back in your library.`)
+        return
+      }
+      if (!entry.item) {
+        library.markDirty('trash')
+        return
+      }
       upsert(library.items, entry.item)
       for (const playlistId of entry.playlistIds) {
         const playlist = library.getPlaylist(playlistId)
@@ -1528,7 +1566,7 @@ const mod: ServiceModule = {
 
     function savePlaylist(raw: Playlist): Playlist {
       const incoming = coercePlaylist(raw)
-      if (!incoming) throw new Error('That service could not be saved because its data was unreadable.')
+      if (!incoming) throw new Error('That service could not be saved.')
       const existing = library.getPlaylist(incoming.id)
       const saved: Playlist = {
         ...incoming,
@@ -1542,10 +1580,62 @@ const mod: ServiceModule = {
 
     ctx.handle('library:savePlaylist', async (playlist) => savePlaylist(playlist))
 
+    /*
+     * To Recovery, like an item.
+     *
+     * A playlist is a church's service order and a schedule its running order,
+     * each of them an evening's work, and both used to go for good on one
+     * click. Its items stay in the library either way.
+     */
     ctx.handle('library:deletePlaylist', async (id) => {
-      if (!removeById(library.playlists, id)) return
-      library.markDirty('playlists')
+      const playlist = removeById(library.playlists, id)
+      if (!playlist) return
+      toRecovery({ playlist })
+      library.markDirty('playlists', 'trash')
+      log.info(`library: playlist "${playlist.name}" moved to recovery`)
     })
+
+    /** Files a deleted playlist or schedule in Recovery, newest first. */
+    function toRecovery(what: { playlist: Playlist } | { schedule: Schedule }): void {
+      const record = 'playlist' in what ? what.playlist : what.schedule
+      library.trash = library.trash.filter((entry) => entry.id !== record.id)
+      library.trash.unshift({
+        id: record.id,
+        kind: 'playlist' in what ? 'playlist' : 'schedule',
+        name: record.name,
+        deletedAt: nowStamp(),
+        slides: 0,
+        ...what,
+        playlistIds: []
+      })
+    }
+
+    /**
+     * Puts a playlist or schedule from Recovery back, under its own id, so
+     * whatever named it (an order of service's Songs, the Timer) finds it again.
+     */
+    function restoreList(entry: TrashEntry): void {
+      if (entry.schedule) {
+        upsert(library.schedules, { ...entry.schedule, updatedAt: nowStamp() })
+        library.markDirty('schedules', 'trash')
+        return
+      }
+      if (!entry.playlist) return
+      const playlist = entry.playlist
+      const headings = new Set((playlist.separators ?? []).map((sep) => sep.id))
+      const itemIds: Id[] = []
+      for (const itemId of playlist.itemIds) {
+        if (headings.has(itemId) || library.getItem(itemId)) {
+          itemIds.push(itemId)
+          continue
+        }
+        // An item deleted since: it rejoins this playlist if it is restored too.
+        const trashed = library.trash.find((other) => other.item && other.id === itemId)
+        if (trashed && !trashed.playlistIds.includes(playlist.id)) trashed.playlistIds.push(playlist.id)
+      }
+      upsert(library.playlists, { ...playlist, itemIds, updatedAt: nowStamp() })
+      library.markDirty('playlists', 'trash')
+    }
 
     /* ---------------------------------------------------------- folders */
 
@@ -1672,8 +1762,11 @@ const mod: ServiceModule = {
     }
 
     ctx.handle('library:deleteSchedule', async (id) => {
-      if (!removeById(library.schedules, id)) return
-      library.markDirty('schedules')
+      const schedule = removeById(library.schedules, id)
+      if (!schedule) return
+      toRecovery({ schedule })
+      library.markDirty('schedules', 'trash')
+      log.info(`library: schedule "${schedule.name}" moved to recovery`)
     })
 
     /* ---------------------------------------------------------- layouts */
@@ -1766,7 +1859,7 @@ const mod: ServiceModule = {
             return { canceled: true, path: null }
           }
           if (ids.length > 1) {
-            ctx.toast('info', 'An item file holds one item — export a service to keep several together.')
+            ctx.toast('info', 'Only one item can be exported at a time. Export a service to include several.')
           }
           const theme = item.themeId ? library.getTheme(item.themeId) : undefined
           const themes = theme ? [theme] : []
@@ -2057,7 +2150,7 @@ const mod: ServiceModule = {
               problems.push(`${basename(file)}: nothing to import.`)
             }
           } else {
-            problems.push(`${basename(file)}: AutoSermon does not know this file type.`)
+            problems.push(`${basename(file)}: unsupported file type.`)
           }
         } catch (err) {
           const message = err instanceof DocumentError ? err.message : errorText(err)
@@ -2182,7 +2275,7 @@ const mod: ServiceModule = {
       if (ok) {
         ctx.toast(
           'success',
-          `${created.schedules.length} service${created.schedules.length === 1 ? '' : 's'}, ` +
+          `Imported ${created.schedules.length} service${created.schedules.length === 1 ? '' : 's'}, ` +
             `${created.playlists.length} playlist${created.playlists.length === 1 ? '' : 's'} and ` +
             `${created.items.length} song${created.items.length === 1 ? '' : 's'}.`
         )
@@ -2234,7 +2327,7 @@ const mod: ServiceModule = {
       }
 
       if (document.body.kind !== 'backup') {
-        const error = 'That file is not an AutoSermon backup. Use Import for single documents.'
+        const error = 'That file is not an AutoSermon backup. Use Import instead.'
         ctx.toast('error', error)
         return { ok: false, created, error }
       }

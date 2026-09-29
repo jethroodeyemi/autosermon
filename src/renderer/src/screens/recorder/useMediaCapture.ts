@@ -141,28 +141,28 @@ const describeError = (err: unknown, kind: CaptureKind): CaptureError => {
     return {
       code: 'denied',
       title: `${device} permission denied`,
-      detail: `Allow ${device.toLowerCase()} access in system settings, then retry.`,
+      detail: 'Allow access in system settings, then retry.',
       raw
     }
   if (name === 'NotFoundError' || name === 'OverconstrainedError' || name === 'DevicesNotFoundError')
     return {
       code: 'notfound',
       title: `No ${device.toLowerCase()} found`,
-      detail: `Connect a ${device.toLowerCase()} or pick a different device above, then retry.`,
+      detail: 'Connect one or choose another device, then retry.',
       raw
     }
   if (name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError')
     return {
       code: 'busy',
       title: `${device} is in use`,
-      detail: `Another application is holding the ${device.toLowerCase()}. Close it, then retry.`,
+      detail: 'Close the app using it, then retry.',
       raw
     }
   if (name === 'TypeError' || name === 'NotSupportedError')
     return {
       code: 'unsupported',
       title: 'Capture is not available',
-      detail: 'This build cannot open capture devices. Check Settings → Permissions.',
+      detail: 'Check Settings → Permissions.',
       raw
     }
   return {
@@ -495,7 +495,7 @@ const startRecording = async (
     return
   }
   if (typeof MediaRecorder === 'undefined') {
-    notify(kind, 'error', 'This build has no media encoder available.')
+    notify(kind, 'error', 'Recording is not available on this computer.')
     return
   }
 
@@ -525,7 +525,7 @@ const startRecording = async (
   try {
     recorder = new MediaRecorder(source, config)
   } catch (err) {
-    notify(kind, 'error', `The encoder rejected this stream. ${err instanceof Error ? err.message : String(err)}`)
+    notify(kind, 'error', `Recording could not start. ${err instanceof Error ? err.message : String(err)}`)
     if (opts.viaIpc) await window.autosermon['recorder:stop'](kind).catch(() => undefined)
     return
   }
@@ -542,7 +542,7 @@ const startRecording = async (
   }
 
   recorder.onerror = (): void => {
-    notify(kind, 'error', `The ${kind} encoder failed. The take was stopped.`)
+    notify(kind, 'error', `The ${kind} recording stopped unexpectedly.`)
     void stopRecording(kind, true)
   }
 
@@ -613,7 +613,7 @@ const pauseRecording = async (kind: CaptureKind, viaIpc: boolean): Promise<void>
     try {
       await window.autosermon['recorder:pause'](kind)
     } catch (err) {
-      notify(kind, 'warn', `The recorder did not acknowledge the pause. ${err instanceof Error ? err.message : ''}`)
+      notify(kind, 'warn', `Could not pause the recording. ${err instanceof Error ? err.message : ''}`)
     }
   }
 }

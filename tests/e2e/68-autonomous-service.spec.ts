@@ -616,8 +616,8 @@ test.describe("what the operator chooses stays chosen", () => {
 
     // The header says so, and hands it back.
     await h.page.locator('[data-tour="auto"]').click()
-    await expect(h.page.getByText(`Held on ${moved.sessions[word - 1].name} by you`)).toBeVisible()
-    await h.page.getByText('Follow the order of service again').click()
+    await expect(h.page.getByText(`Held on ${moved.sessions[word - 1].name}`)).toBeVisible()
+    await h.page.getByText('Resume order of service').click()
     await expect.poll(async () => (await director()).segmentIndex, { timeout: 8000 }).toBe(word)
     expect((await director()).heldByOperator).toBe(false)
   })

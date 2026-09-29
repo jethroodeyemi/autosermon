@@ -9,6 +9,7 @@
 import React, { useCallback, useState } from 'react'
 import type { AiNote, Id } from '@shared/types'
 import { useStore } from '@/store'
+import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { Button, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './service.module.css'
@@ -36,8 +37,9 @@ export const AiNotesPanel: React.FC = () => {
   const { push } = useToast()
   const [starred, setStarred] = useState<Set<Id>>(new Set())
 
-  const provider = providers.find((p) => p.id === defaultProvider)
-  const providerReady = providers.length === 0 || (provider?.configured ?? false)
+  // The provider the notes will actually use: the chosen one, else the first
+  // connected one. Unknown until the list is read, and then not warned about.
+  const providerReady = providers.length === 0 || effectiveAiProvider(providers, defaultProvider) !== null
 
   const toggle = useCallback(() => {
     void patchSettings({ bible: { aiNotes: { enabled: !enabled } } })
@@ -82,49 +84,38 @@ export const AiNotesPanel: React.FC = () => {
     <div className={s.notesTab}>
       <div className={s.sectionHead} style={{ padding: '0 4px' }}>
         <span className="label">AI notes</span>
-        <span className={s.pill} title={enabled ? 'AI notes are running' : 'AI notes are turned off'}>
-          {enabled ? 'On' : 'Off'}
-        </span>
+        <span className={s.pill}>{enabled ? 'On' : 'Off'}</span>
       </div>
 
       {!enabled ? (
         <div className={s.dashed}>
-          <p className={s.dashedText}>
-            AI notes takes notes in real time as the sermon unfolds. Share them live with your congregation.
-          </p>
-          <Button size="md" onClick={toggle} title="Toggle AI notes">
+          <p className={s.dashedText}>Turn the sermon into short notes you can send live</p>
+          <Button size="md" onClick={toggle}>
             Enable AI notes
           </Button>
         </div>
       ) : !providerReady ? (
         <div className={s.dashed}>
-          <p className={s.dashedText}>
-            No AI provider is configured yet, so notes cannot be generated. Add a key or point AutoSermon at a local
-            model.
-          </p>
+          <p className={s.dashedText}>AI notes need an AI provider</p>
           <div style={{ display: 'flex', gap: 8 }}>
-            <Button size="md" variant="primary" onClick={() => setSettingsPage('bible')}>
-              Configure AI
+            <Button size="md" variant="primary" onClick={() => setSettingsPage('ai')}>
+              Set up AI provider
             </Button>
-            <Button size="md" variant="subtle" onClick={toggle} title="Toggle AI notes">
+            <Button size="md" variant="subtle" onClick={toggle}>
               Disable
             </Button>
           </div>
         </div>
       ) : notes.length === 0 ? (
         <div className={s.dashed}>
-          <p className={s.dashedText}>
-            {listening
-              ? 'Listening… notes appear here as soon as there is something worth keeping.'
-              : 'AI notes are ready. Start transcription and notes will collect here as the sermon unfolds.'}
-          </p>
+          <p className={s.dashedText}>{listening ? 'Listening…' : 'No notes yet'}</p>
           <div style={{ display: 'flex', gap: 8 }}>
             {!listening && (
-              <Button size="md" variant="primary" onClick={() => void toggleTranscription()} title="Start transcription">
+              <Button size="md" variant="primary" onClick={() => void toggleTranscription()}>
                 Start transcription
               </Button>
             )}
-            <Button size="md" variant="subtle" onClick={toggle} title="Toggle AI notes">
+            <Button size="md" variant="subtle" onClick={toggle}>
               Disable AI notes
             </Button>
           </div>
@@ -138,7 +129,6 @@ export const AiNotesPanel: React.FC = () => {
                 <article
                   key={note.id}
                   className={s.noteCard}
-                  title="Right-click for options"
                   onContextMenu={(e) => openAt(e, noteMenu(note))}
                 >
                   <p className={s.noteText}>{note.text}</p>
@@ -150,21 +140,21 @@ export const AiNotesPanel: React.FC = () => {
                       refused to send itself.
                     */}
                     {heldBack(note) && (
-                      <span className={s.noteHeld} title="Reads as raw transcript, so it does not go up on its own">
+                      <span className={s.noteHeld} title="Not sent to screens automatically">
                         {HELD_BACK}
                       </span>
                     )}
                     <button
                       type="button"
                       className={cx(s.starBtn, isStarred && s.starOn)}
-                      title={isStarred ? 'Remove star' : 'Star this note'}
+                      title={isStarred ? 'Remove star' : 'Star note'}
                       aria-pressed={isStarred}
                       onClick={() => star(note.id)}
                     >
                       {isStarred ? '★' : '☆'}
                     </button>
                     <span className="spacer" />
-                    <Button variant="golive" title="Send this note to the program output" onClick={() => send(note)}>
+                    <Button variant="golive" onClick={() => send(note)}>
                       Send to output
                     </Button>
                   </div>
@@ -172,7 +162,7 @@ export const AiNotesPanel: React.FC = () => {
               )
             })}
           </div>
-          <Button size="xs" variant="subtle" onClick={toggle} title="Toggle AI notes">
+          <Button size="xs" variant="subtle" onClick={toggle}>
             Disable AI notes
           </Button>
         </>

@@ -1,5 +1,6 @@
 /**
- * The Chat tab: the running search-history conversation plus the composer.
+ * The Search tab: the search history plus the search box. (The store and this
+ * file still call it "chat", which is what the tab was once named.)
  *
  * The composer understands the inline translation syntax from the design —
  * "@NKJV", "/KJV", a trailing "John 3:16 NLT", and "Pro 4:20 NLT/MSG", which
@@ -184,7 +185,6 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
             <Button
               size="xs"
               variant="ghost"
-              title="Clear the search history"
               onClick={() => {
                 clearHistory()
                 useStore.setState({ selectedChatVerse: null })
@@ -199,27 +199,17 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           <div className={s.chatEmpty}>
             {noTranslations ? (
               <>
-                <p className={s.emptyCopy}>
-                  No Bible translation is installed, so there is nothing to search yet.
-                </p>
-                <Button
-                  variant="primary"
-                  size="md"
-                  title="Install Bible translations"
-                  onClick={() => setOverlay({ translationsModal: true })}
-                >
+                <p className={s.emptyCopy}>No translations installed.</p>
+                <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
                   Install translations
                 </Button>
               </>
             ) : (
               <>
-                <p className={s.emptyCopy}>
-                  Search by reference or phrase. Results land here so you can send any verse to the program in one
-                  click.
-                </p>
+                <p className={s.emptyCopy}>Search by reference or phrase.</p>
                 <div className={s.suggestRow}>
                   {SUGGESTIONS.map((q) => (
-                    <Button key={q} size="xs" title={`Search for “${q}”`} onClick={() => void search(q)}>
+                    <Button key={q} size="xs" onClick={() => void search(q)}>
                       {q}
                     </Button>
                   ))}
@@ -257,7 +247,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               <div className={cx(s.stateRow, s.errorRow)}>
                 <span className={s.errorTitle}>Search failed.</span>
                 <span style={{ flex: 1 }}>{entry.error}</span>
-                <Button size="xs" title="Run this search again" onClick={() => void search(entry.query)}>
+                <Button size="xs" onClick={() => void search(entry.query)}>
                   Try again
                 </Button>
               </div>
@@ -265,30 +255,25 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
 
             {!entry.loading && !entry.error && (
               <div className={s.foundLine}>
-                Found {entry.results.length} verses
+                Found {entry.results.length} {entry.results.length === 1 ? 'verse' : 'verses'}
               </div>
             )}
 
             {!entry.loading && !entry.error && entry.results.length === 0 && (
               <div className={s.stateRow}>
                 <span style={{ flex: 1 }}>
-                  Nothing in {translation} matched “{entry.query}”. Lower the threshold, or use Cloud to match
-                  on meaning rather than words.
+                  No matches in {translation}. Try a lower threshold or online search.
                 </span>
                 <Button
                   size="xs"
-                  title={
-                    smartSearch.allowed
-                      ? 'Run this again with AI meaning-matching'
-                      : smartSearch.message
-                  }
+                  title={smartSearch.allowed ? 'Search again, matching by meaning' : smartSearch.message}
                   disabled={!bibleSearchLocal || !smartSearch.allowed}
                   onClick={() => {
                     setBibleSearchLocal(false)
                     void search(entry.query)
                   }}
                 >
-                  Try cloud
+                  Try online
                 </Button>
               </div>
             )}
@@ -321,9 +306,8 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
         <form className={s.composerForm} onSubmit={submit}>
           <input
             className={s.composerInput}
-            title="Search by reference or phrase"
             aria-label="Bible search"
-            placeholder="Bible reference or phrase — e.g. John 3:16, or ‘in the beginning’"
+            placeholder="Bible reference or phrase"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -340,8 +324,8 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
 
         <div className={s.hintRow}>
           <span>
-            Switch translation inline: <span className={s.hintCode}>@NKJV</span> or{' '}
-            <span className={s.hintCode}>Pro 4:20 NLT/MSG</span> to compare
+            <span className={s.hintCode}>@NKJV</span> switches translation ·{' '}
+            <span className={s.hintCode}>Pro 4:20 NLT/MSG</span> compares
           </span>
           <span style={{ flex: 1 }} />
           <Segmented
@@ -364,19 +348,18 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
               {
                 value: 'offline',
                 label: 'Offline',
-                title: 'Word and reference search against the copy on this machine. Instant, works offline.'
+                title: 'Match words and references'
               },
               {
                 value: 'online',
                 label: 'Online',
-                title: smartSearch.allowed
-                  ? 'Adds AI meaning-matching on top of the word search, so a paraphrase finds the verse. Uses your subscription credits.'
-                  : smartSearch.message
+                title: smartSearch.allowed ? 'Also match by meaning with AI (uses credits)' : smartSearch.message
               }
             ]}
           />
-          <OfflineFallback when={!bibleSearchLocal} />
-          <label className={s.threshold} title="Match threshold — edit the value">
+          {/* Only Online search with AI ranking on asks the provider anything. */}
+          <OfflineFallback when={!bibleSearchLocal && settings?.bible.paraphrase.mode !== 'offline'} />
+          <label className={s.threshold} title="Minimum match score">
             Threshold
             <input
               type="number"

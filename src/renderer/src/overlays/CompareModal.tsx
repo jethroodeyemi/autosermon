@@ -106,14 +106,9 @@ export const CompareModal: React.FC = () => {
       onClose={close}
       width={780}
       title={ref || 'Compare translations'}
-      sub="Compare this passage across the translations installed on this computer"
       footer={
         <>
-          <Button
-            disabled={!cards.some((c) => c.verses.length)}
-            onClick={copyAll}
-            title="Copy every translation shown"
-          >
+          <Button disabled={!cards.some((c) => c.verses.length)} onClick={copyAll}>
             Copy all
           </Button>
           <Button onClick={close} title="Close (Esc)">
@@ -125,16 +120,14 @@ export const CompareModal: React.FC = () => {
       <div className={s.stack}>
         {installed.length === 0 ? (
           <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-            No translations are installed yet.{' '}
+            No translations installed.{' '}
             <button
               type="button"
               className={s.linkButton}
-              title="Open the translations manager"
               onClick={() => setOverlay({ translationsModal: true })}
             >
               Install one
-            </button>{' '}
-            to compare this passage.
+            </button>
           </div>
         ) : (
           <>
@@ -147,7 +140,7 @@ export const CompareModal: React.FC = () => {
                     type="button"
                     aria-pressed={on}
                     className={cx(s.pill, on && s.pillOn)}
-                    title={`${t.name}${on ? ' — click to remove' : ' — click to add'}`}
+                    title={t.name}
                     onClick={() =>
                       setChosen((cur) => (on ? cur.filter((x) => x !== t.id) : [...cur, t.id]))
                     }
@@ -161,7 +154,7 @@ export const CompareModal: React.FC = () => {
 
             {chosen.length === 0 && (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                Pick at least one translation above to see this passage.
+                Pick a translation above
               </div>
             )}
 
@@ -175,7 +168,7 @@ export const CompareModal: React.FC = () => {
             {error && (
               <div className={s.errorBox}>
                 <span style={{ flex: 1 }}>Could not load {ref}. {error}</span>
-                <Button size="xs" onClick={() => setReload((n) => n + 1)} title="Try again">
+                <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                   Retry
                 </Button>
               </div>
@@ -205,7 +198,6 @@ export const CompareModal: React.FC = () => {
                         size="xs"
                         variant="primary"
                         disabled={!card.verses.length}
-                        title={`Send the ${card.id} text to your outputs`}
                         onClick={() =>
                           void goLive({
                             type: 'scripture',
@@ -228,7 +220,7 @@ export const CompareModal: React.FC = () => {
                         ))
                       ) : (
                         <span style={{ color: 'var(--fg-subtle)', fontSize: 13 }}>
-                          {card.id} has no text for this reference.
+                          No text for this reference
                         </span>
                       )}
                     </div>

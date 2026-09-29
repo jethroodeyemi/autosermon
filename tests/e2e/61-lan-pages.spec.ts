@@ -24,6 +24,9 @@ const PORT = 19_863
 
 const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
 
+/** The remote's PIN for this spec. The remote stays locked without one. */
+const REMOTE_PIN = '2468'
+
 /** Opens a page and records every request it makes, so leaks are visible. */
 async function open(path: string): Promise<{ page: Page; external: string[] }> {
   const page = await browser.newPage()
@@ -37,10 +40,44 @@ async function open(path: string): Promise<{ page: Page; external: string[] }> {
   return { page, external }
 }
 
+/** Opens the remote the way a phone does: the PIN first, then the controls. */
+async function openRemote(): Promise<{ page: Page; external: string[] }> {
+  const opened = await open('/remote')
+  await opened.page.fill('input[name="pin"]', REMOTE_PIN)
+  await opened.page.locator('button[type="submit"]').click()
+  await expect(opened.page.locator('#live'), 'the remote PIN did not open the remote').toBeVisible({ timeout: 10_000 })
+  return opened
+}
+
+/**
+ * A profile signed in on Standard, so the start page links the web display
+ * (Free is refused it). The account.json the main process keeps after a
+ * gateway sync, so no gateway or token is involved (see spec 32).
+ */
+function standardProfile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-e2e-61-'))
+  writeFileSync(
+    join(dir, 'account.json'),
+    JSON.stringify({
+      version: 1,
+      account: {
+        signedIn: true,
+        email: 'spec61@church.test',
+        plan: 'standard',
+        active: true,
+        usage: { credits: 0, minutes: 0, since: new Date().toISOString(), devices: 1 }
+      },
+      unreported: { credits: 0, minutes: 0 }
+    }),
+    'utf8'
+  )
+  return dir
+}
+
 test.beforeAll(async () => {
-  h = await launch()
+  h = await launch({ userData: standardProfile() })
   await invoke(h.page, 'settings:patch', {
-    network: { port: PORT, remoteMedia: { enabled: true, pin: '' } },
+    network: { port: PORT, remoteMedia: { enabled: true, pin: '' }, remote: { pin: REMOTE_PIN } },
     account: { deviceName: 'Booth Mac' }
   })
   const status = await invoke<ServerStatus>(h.page, 'server:start')
@@ -107,7 +144,7 @@ test('with remote media off the index says so instead of offering a dead link', 
 })
 
 test('the remote still drives the live output', async () => {
-  const { page, external } = await open('/remote')
+  const { page, external } = await openRemote()
   expect(external, 'the remote must not reach outside the building').toEqual([])
 
   await expect(page.locator('#live'), 'the remote never connected').toContainText('Following', {
@@ -133,7 +170,7 @@ test('the remote still drives the live output', async () => {
 })
 
 test('the remote timer transport is all three buttons, not just a toggle', async () => {
-  const { page } = await open('/remote')
+  const { page } = await openRemote()
   await expect(page.locator('#live')).toContainText('Following', { timeout: 10_000 })
 
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
@@ -235,7 +272,7 @@ test('every page is dark, legible and never scrolls sideways on a phone', async 
 })
 
 test('the remote preview shows the words on screen, whatever kind they are', async () => {
-  const { page } = await open('/remote')
+  const { page } = await openRemote()
   await expect(page.locator('#live')).toContainText('Following', { timeout: 10_000 })
 
   // Scripture: the verse text, with the reference under it.
@@ -297,4 +334,49 @@ test('the remote preview shows the words on screen, whatever kind they are', asy
   await invoke(h.page, 'program:clear')
   await expect(page.locator('#now')).toContainText('Nothing on screen', { timeout: 10_000 })
   await page.close()
+})
+
+test('the remote asks for its PIN first, and nothing drives the screens without it', async () => {
+  /*
+   * The remote clears and blacks out every screen. It used to open for anyone
+   * on the church wi-fi who typed the address, and the page itself carried
+   * the key the API accepted.
+   */
+  const { page, external } = await open('/remote')
+  expect(external).toEqual([])
+  await expect(page.locator('form.pinbox')).toBeVisible()
+  expect(await page.content(), 'the PIN page must not carry the remote key').not.toContain('x-autosermon-remote')
+  await expect(page.locator('.lbl'), 'a PIN can be up to eight digits').not.toContainText('4-digit')
+
+  await page.fill('input[name="pin"]', '0000')
+  await page.locator('button[type="submit"]').click()
+  await expect(page.locator('.err'), 'a wrong PIN must say so').toBeVisible({ timeout: 10_000 })
+  expect(await page.locator('#live').count(), 'a wrong PIN must not open the remote').toBe(0)
+  await page.close()
+
+  const guessed = await fetch(`${base}/api/v1/output/blackout`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-autosermon-remote': 'a-guess' },
+    body: '{"on":true}'
+  })
+  expect(guessed.status).toBe(401)
+  expect((await program()).blackout, 'a guessed key blacked out the screens').toBe(false)
+})
+
+test('with no remote PIN set the remote stays locked and says how to open it', async () => {
+  await invoke(h.page, 'settings:patch', { network: { remote: { pin: '' } } })
+  try {
+    const { page } = await open('/remote')
+    await expect(page.locator('body')).toContainText('Set a remote PIN in Settings › Network on Booth Mac.')
+    expect(await page.locator('form.pinbox').count(), 'nothing to unlock with').toBe(0)
+    await page.close()
+
+    const index = await open('/')
+    await expect(index.page.locator('.card.off').filter({ hasText: 'Remote control' })).toContainText(
+      'Set a remote PIN'
+    )
+    await index.page.close()
+  } finally {
+    await invoke(h.page, 'settings:patch', { network: { remote: { pin: REMOTE_PIN } } })
+  }
 })

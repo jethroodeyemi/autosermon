@@ -9,6 +9,7 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
+import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
@@ -33,6 +34,8 @@ export const AssistantDrawer: React.FC = () => {
   const busy = useStore((st) => st.assistantBusy)
   const providers = useStore((st) => st.aiProviders)
   const assistantEnabled = useStore((st) => st.settings?.ai.assistantEnabled)
+  const defaultProvider = useStore((st) => st.settings?.ai.defaultProvider)
+  const patchSettings = useStore((st) => st.patchSettings)
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const sendAssistant = useStore((st) => st.sendAssistant)
@@ -133,7 +136,7 @@ export const AssistantDrawer: React.FC = () => {
   const copyTranscript = async (): Promise<void> => {
     try {
       await window.autosermon['system:clipboardWrite'](transcript())
-      toast.push('success', 'Transcript copied to the clipboard')
+      toast.push('success', 'Transcript copied')
     } catch (err) {
       toast.push('error', `Could not copy the transcript. ${err instanceof Error ? err.message : ''}`.trim())
     }
@@ -159,10 +162,12 @@ export const AssistantDrawer: React.FC = () => {
     { label: 'AI providers…', onSelect: openAiSettings }
   ]
 
-  const configured = providers.some((p) => p.configured)
+  const configured = effectiveAiProvider(providers, defaultProvider) !== null
   const turnedOff = assistantEnabled === false
   const locked = !assistantGate.allowed
-  const showBanner = turnedOff || locked || (probed && !configured)
+  const unconnected = probed && !configured
+  const showBanner = turnedOff || locked || unconnected
+  const blocked = locked || turnedOff || unconnected
 
   if (!open) return null
 
@@ -213,8 +218,8 @@ export const AssistantDrawer: React.FC = () => {
           size="sm"
           variant="subtle"
           icon
-          title="Start a new conversation"
-          aria-label="Start a new conversation"
+          title="New conversation"
+          aria-label="New conversation"
           disabled={messages.length === 0 || busy}
           onClick={clearAssistant}
         >
@@ -245,16 +250,13 @@ export const AssistantDrawer: React.FC = () => {
       <div className={s.body} ref={listRef}>
         {messages.length === 0 && (
           <div className={s.intro}>
-            <p className={s.introCopy}>
-              Ask for slides, verses, timers or settings. The assistant can act across the whole app.
-            </p>
+            <p className={s.introCopy}>Ask for slides, verses, timers or settings</p>
             {CHIPS.map((c) => (
               <button
                 key={c}
                 type="button"
                 className={s.chip}
-                title={`Ask: ${c}`}
-                disabled={busy}
+                disabled={busy || blocked}
                 onClick={() => send(c)}
               >
                 {c}
@@ -272,13 +274,13 @@ export const AssistantDrawer: React.FC = () => {
                   Thinking…
                 </span>
               ) : (
-                m.text || 'The assistant did not send anything back.'
+                m.text || 'No reply'
               )}
             </div>
             {m.actions && m.actions.length > 0 && (
               <div className={s.actions}>
                 {m.actions.map((a, i) => (
-                  <span key={`${a.name}-${i}`} className={s.actionChip} title={`Action: ${a.name}`}>
+                  <span key={`${a.name}-${i}`} className={s.actionChip}>
                     <Dot color="var(--accent)" size={5} />
                     <span>{a.summary}</span>
                   </span>
@@ -293,22 +295,22 @@ export const AssistantDrawer: React.FC = () => {
         <div className={s.banner} role="status">
           <span className={s.bannerBody}>
             {turnedOff
-              ? 'The assistant is switched off in settings, so it cannot act on your service yet.'
+              ? 'The assistant is turned off'
               : locked
                 ? assistantGate.message
-                : 'No AI provider is configured, so the assistant can only answer with what it already knows.'}
+                : 'The assistant needs an AI provider'}
             <span>
-              {locked ? (
-                <Button
-                  size="md"
-                  title="Open the workspace to change plan"
-                  onClick={() => void window.autosermon['account:openWorkspace']('billing')}
-                >
+              {turnedOff ? (
+                <Button size="md" onClick={() => void patchSettings({ ai: { assistantEnabled: true } })}>
+                  Turn on
+                </Button>
+              ) : locked ? (
+                <Button size="md" onClick={() => void window.autosermon['account:openWorkspace']('billing')}>
                   {assistantGate.needs ? `Upgrade to ${assistantGate.needs.name}` : 'See plans'}
                 </Button>
               ) : (
-                <Button size="md" title="Open the AI providers settings page" onClick={openAiSettings}>
-                  Set up AI providers
+                <Button size="md" variant="primary" onClick={openAiSettings}>
+                  Set up AI provider
                 </Button>
               )}
             </span>
@@ -328,9 +330,11 @@ export const AssistantDrawer: React.FC = () => {
           rows={1}
           className={s.input}
           value={draft}
-          placeholder={locked ? 'Included with a paid plan' : 'Ask anything…'}
+          placeholder={
+            locked ? 'Included with a paid plan' : unconnected ? 'Needs an AI provider' : 'Ask anything…'
+          }
           aria-label="Message the assistant"
-          disabled={busy || locked}
+          disabled={busy || blocked}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey) {
@@ -343,7 +347,7 @@ export const AssistantDrawer: React.FC = () => {
           type="submit"
           variant="primary"
           title={locked ? assistantGate.message : busy ? 'Waiting for the assistant…' : 'Send (Enter)'}
-          disabled={busy || locked || draft.trim().length === 0}
+          disabled={busy || blocked || draft.trim().length === 0}
           style={{ height: 36 }}
         >
           {busy ? <Spinner /> : 'Send'}

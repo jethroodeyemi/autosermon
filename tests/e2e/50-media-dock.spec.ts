@@ -51,7 +51,7 @@ test.afterAll(async () => {
 })
 
 const dock = () => h.page.locator('[data-media-dock]')
-const cells = () => dock().locator('button[title*="drag onto the deck"]')
+const cells = () => dock().locator('button[data-asset-id]')
 
 /** The dock's shelf order, read from the store rather than the DOM. */
 const shelfOrder = async (): Promise<string[]> => {

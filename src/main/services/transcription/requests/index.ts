@@ -496,7 +496,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       undosAt = [...undosAt.filter((at) => Date.now() - at < UNDO_STORM_MS), Date.now()]
       if (undosAt.length >= 3 && !quietened) {
         quietened = true
-        ctx.toast('warn', 'Requests from the room are only being suggested now, after three undos.')
+        ctx.toast('warn', 'Requests from the room will now be suggested, not shown.')
         log.warn('requests: three undos in two minutes, dropping to suggest for this session')
       }
       return true
@@ -505,6 +505,13 @@ export const createRequests = (ctx: ServiceContext): Requests => {
     accept(id) {
       const offered = offers.get(id)
       if (!offered) return false
+      /*
+       * A song is only ever offered: it is the band's to start, and the rail
+       * opens it in the library instead of asking for it here. Carrying it
+       * "out" used to offer it again — a second copy of the same line — and
+       * report failure, because an offer is not an act.
+       */
+      if (offered.reading.intent.do === 'song') return false
       offers.delete(id)
       const decided = carry(offered.reading, offered.heardAt)
       announce(offered.reading, offered.heardAt, decided)

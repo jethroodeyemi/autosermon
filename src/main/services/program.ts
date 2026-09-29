@@ -70,12 +70,12 @@ const state: ProgramState = {
 }
 
 /** A surface with nothing configured yet; the operator names it. */
-const newOutput = (name: string, displayId: number | null, windowed = false): Output => ({
+const newOutput = (name: string, displayId: number | null, windowed = false, enabled = true): Output => ({
   id: makeId(),
   name,
   displayId,
   windowed,
-  enabled: true,
+  enabled,
   scriptureLayoutId: null,
   notesLayoutId: null,
   themeId: null,
@@ -192,6 +192,43 @@ const settleOperatorScreen = (): boolean => {
   return changed
 }
 
+/**
+ * The display ids seen at the last reconcile, or null before the first one.
+ *
+ * Tells a monitor that has just been plugged in from one that was there all
+ * along. Only a monitor that has just arrived may take over the output of one
+ * that went away: a screen that was merely freed — an output on it turned
+ * into a placeholder — must not suddenly carry the foyer's output, and with it
+ * a full-screen window over whatever is on that screen.
+ */
+let knownDisplays: Set<number> | null = null
+
+/** The display the operator's own window is on, or null when that cannot be told. */
+const operatorDisplayId = (): number | null => {
+  const main = getMainWindow()
+  if (!main || main.isDestroyed()) return null
+  try {
+    return screen.getDisplayMatching(main.getBounds()).id
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Whether an output can have a window right now.
+ *
+ * A placeholder always can. An output on a monitor can only while that monitor
+ * is connected. An output with no monitor — one whose monitor was unplugged,
+ * or one waiting for a free monitor to pick — gets no window at all. It used to
+ * open full screen on the primary display, which is nearly always the screen
+ * the operator is working on.
+ */
+const openable = (o: Output, connected: ReadonlySet<number> = new Set(displays().map((d) => d.id))): boolean =>
+  o.windowed || (o.displayId !== null && connected.has(o.displayId))
+
+/** Where, and whether, an output shows: when this changes its window is rebuilt. */
+const placement = (o: Output): string => `${o.enabled}|${o.windowed}|${o.displayId}`
+
 const ensureOutputs = (): Output[] => {
   const all = displays()
   let changed = false
@@ -204,61 +241,115 @@ const ensureOutputs = (): Output[] => {
    * a display with no output behind it was a dead entry in every list that
    * offered it.
    *
-   * They arrive switched ON. A screen that is plugged in is a screen the
+   * A new one arrives switched ON. A screen that is plugged in is a screen the
    * church means to use, and going live is already a deliberate act — nothing
-   * appears on any of them until the operator says so.
+   * appears on it until the operator says so. Two exceptions, both so that a
+   * window never lands somewhere nobody asked for one: a monitor plugged in
+   * while the program is on air arrives OFF, waiting to be switched on, and so
+   * does the output on the operator's own screen when there is another.
    */
   const connected = new Set(all.map((d) => d.id))
-  const claimed = new Set<number>()
+  const firstLook = knownDisplays === null
+  const arrived = new Set(all.filter((d) => firstLook || !knownDisplays!.has(d.id)).map((d) => d.id))
+  // A machine that briefly reports no monitors (a laptop lid, a driver reset)
+  // has not lost them: they come back with the same ids, and are not new.
+  if (all.length > 0) knownDisplays = connected
 
+  const claimed = new Set<number>()
   /*
-   * Outputs already sitting on a monitor that is still plugged in keep it.
-   * Anything else is an orphan: either a screen that has genuinely been
-   * unplugged, or — far more often — the same physical screen after Windows
-   * handed it a new display id across a reboot, a driver update or a cable
-   * swap.
+   * Outputs pinned to a monitor that is not connected. Either a screen that
+   * has genuinely been unplugged, or — far more often across a restart — the
+   * same physical screen after Windows handed it a new display id across a
+   * reboot, a driver update or a cable swap.
    */
-  const orphans: Output[] = []
+  const missing: Output[] = []
+  /*
+   * Outputs that want a monitor but have none: "Pick automatically", or an
+   * output that lost its monitor to another one being moved onto it.
+   */
+  const unplaced: Output[] = []
   for (const o of state.outputs) {
     if (o.windowed) continue
-    if (o.displayId !== null && connected.has(o.displayId) && !claimed.has(o.displayId)) {
+    if (o.displayId === null) {
+      unplaced.push(o)
+    } else if (!connected.has(o.displayId)) {
+      missing.push(o)
+    } else if (claimed.has(o.displayId)) {
+      unplaced.push(o)
+    } else {
       claimed.add(o.displayId)
-      continue
     }
-    orphans.push(o)
+  }
+
+  const operator = operatorDisplayId()
+  const free = (): DisplayInfo[] => all.filter((d) => !claimed.has(d.id))
+  const place = (o: Output, display: DisplayInfo): void => {
+    o.displayId = display.id
+    claimed.add(display.id)
+    // Landing on the operator's own screen, with another to use, is never a
+    // reason for a window to cover it: the operator switches it on if they mean it.
+    if (all.length > 1 && display.id === operator) o.enabled = false
+    changed = true
   }
 
   /*
-   * A monitor with no output adopts an orphan before a new output is made.
+   * A monitor that has just arrived takes over an output whose monitor is
+   * missing, before a new output is made for it.
    *
    * Without this, a display id that changed between launches left the old
    * output stranded AND created a fresh one for the same screen, so the
    * operator saw "Display 1" twice — once themed and once not — in the output
    * menu and in Settings. Adoption keeps the name and theme they configured
-   * on the screen those settings were meant for.
+   * on the screen those settings were meant for. Mid-service it is the same
+   * screen coming back on a new id after its cable was pulled.
    */
-  for (const display of all) {
-    if (claimed.has(display.id)) continue
-    const adopt = orphans.shift()
-    if (adopt) {
-      adopt.displayId = display.id
-      claimed.add(display.id)
-      changed = true
-      continue
-    }
-    const first = state.outputs.length === 0
-    state.outputs = [...state.outputs, newOutput(first ? 'Main screen' : display.label, display.id)]
-    claimed.add(display.id)
-    changed = true
+  for (const display of free()) {
+    if (!arrived.has(display.id)) continue
+    const adopt = missing.shift()
+    if (!adopt) break
+    place(adopt, display)
   }
 
   /*
-   * Orphans nobody adopted are screens that really are unplugged.
+   * Outputs with no monitor take whichever is free, and not the operator's
+   * own screen or the primary display while there is another. That is the
+   * answer an operator would give to "pick one for me": not the one they are
+   * working on.
+   */
+  const preference = (d: DisplayInfo): number => (d.id === operator ? 2 : 0) + (d.primary ? 1 : 0)
+  for (const o of unplaced) {
+    const options = free().sort((a, b) => preference(a) - preference(b))
+    if (options[0]) {
+      place(o, options[0])
+    } else if (o.displayId !== null) {
+      // Pushed off a monitor another output was moved onto, with nowhere free.
+      o.displayId = null
+      changed = true
+    }
+  }
+
+  // Anything still free is a monitor with no output at all.
+  for (const display of free()) {
+    const first = state.outputs.length === 0
+    const onOperatorScreen = all.length > 1 && display.id === operator
+    const enabled = !(state.live && !firstLook) && !onOperatorScreen
+    const output = newOutput(first ? 'Main screen' : display.label, display.id, false, enabled)
+    state.outputs = [...state.outputs, output]
+    claimed.add(display.id)
+    changed = true
+    if (!enabled && state.live && !firstLook) {
+      ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs to use it.`)
+    }
+  }
+
+  /*
+   * Outputs whose monitor is still missing keep everything they had,
+   * including which monitor it was, so the same screen plugged back in takes
+   * up where it left off — during a service, a cable that is pulled and pushed
+   * back must not cost a church its setup.
    *
-   * One the operator had themed stays: a church that takes the foyer screen
-   * off for a week must find its look waiting when the cable goes back in,
-   * and the next monitor to appear adopts it. One with nothing on it is
-   * dropped, because an un-themed entry pointing at no monitor is not a
+   * On the first look of a launch, one with nothing configured on it is
+   * dropped instead: an un-themed entry pointing at no monitor is not a
    * setting anybody made — it is the residue of a display id that changed —
    * and leaving it behind is what put a second dead "Display 1" in the menu.
    *
@@ -266,18 +357,11 @@ const ensureOutputs = (): Output[] => {
    * shut reports none, and clearing the operator's setup because a screen
    * blanked would be far worse than carrying a stale entry for one launch.
    */
-  if (all.length > 0) {
-    const themed = (o: Output): boolean =>
-      Boolean(o.themeId || o.scriptureLayoutId || o.notesLayoutId)
-    const keep = orphans.filter(themed)
-    if (keep.length !== orphans.length) {
-      const dropped = new Set(orphans.filter((o) => !themed(o)).map((o) => o.id))
+  if (firstLook && all.length > 0) {
+    const themed = (o: Output): boolean => Boolean(o.themeId || o.scriptureLayoutId || o.notesLayoutId)
+    const dropped = new Set(missing.filter((o) => !themed(o)).map((o) => o.id))
+    if (dropped.size > 0) {
       state.outputs = state.outputs.filter((o) => !dropped.has(o.id))
-      changed = true
-    }
-    for (const orphan of keep) {
-      if (orphan.displayId === null) continue
-      orphan.displayId = null
       changed = true
     }
   }
@@ -335,6 +419,7 @@ const publish = (): void => {
   // These are owned by settings, not by an IPC key; keep them in sync on the fly.
   const display = ctx.settings().display
   state.showTimer = display.timer.show
+  state.timerFontSize = display.timer.fontSize
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   const next = cloneState()
@@ -352,43 +437,13 @@ const displays = (): DisplayInfo[] => {
   }
 }
 
-/**
- * Pick the display the audience window belongs on. Honours an explicit
- * `displayId`, then a screen that is not the operator's own, then the primary.
- * Toasts once when a previously chosen display has gone missing.
- */
-const resolveDisplay = (): DisplayInfo | null => {
-  if (!ctx) return null
-  const all = displays()
-  if (all.length === 0) return null
-  const cfg = ctx.settings().display
-  const wanted = state.displayId ?? cfg.displayId
-  if (wanted !== null && wanted !== undefined) {
-    const found = all.find((d) => d.id === wanted)
-    if (found) return found
-    ctx.toast('warn', 'The chosen output display is no longer connected — using the primary display.')
-  }
-  /*
-   * No pinned display: prefer a screen that is not the operator's own.
-   *
-   * This used to be behind a "Second display" switch, which existed when there
-   * was one audience output. Outputs are a list now and each names its own
-   * monitor, so the only question left here is which screen to auto-pick, and
-   * the answer is the same one an operator would give: not the one they are
-   * working on, if there is another.
-   */
-  const secondary = all.find((d) => !d.primary)
-  if (secondary) return secondary
-  return all.find((d) => d.primary) ?? all[0] ?? null
-}
-
 const currentWindow = (): BrowserWindow | null => {
   const win = getProjectionWindow() ?? ctx?.projectionWindow() ?? null
   return win && !win.isDestroyed() ? win : null
 }
 
 /** Wire a projection window so a reload or a manual close re-syncs state. */
-const attach = (win: BrowserWindow | null): void => {
+const attach = (win: BrowserWindow | null, outputId: string): void => {
   if (!win || win.isDestroyed() || attached.has(win)) return
   attached.add(win)
   win.webContents.on('did-finish-load', () => publish())
@@ -397,31 +452,48 @@ const attach = (win: BrowserWindow | null): void => {
     // Off air only once nothing is left showing, and never mid-rebuild.
     // Closing one of several outputs is an edit to the setup, not the end of
     // the service; closing all of them to move them is not the end either.
-    if (state.live && !rebuilding && projectionWindowList().length === 0) {
-      state.live = false
-      publish()
-    }
+    if (!state.live || rebuilding || projectionWindowList().length > 0) return
+    /*
+     * Nor is a monitor being unplugged. Its window closes because the screen
+     * has gone (windows.ts closes it before this service hears of the change),
+     * and a cable pulled and pushed back mid-service must bring the screen
+     * back as it was — which it cannot do from off air — while the browser
+     * display and the livestream carry on meanwhile.
+     */
+    const output = state.outputs.find((o) => o.id === outputId)
+    if (output && !output.windowed && !openable(output)) return
+    state.live = false
+    publish()
   })
 }
 
+/** Closes these outputs' windows without the last one closing reading as going off air. */
+const closeWindows = (ids: Iterable<string>): void => {
+  rebuilding = true
+  try {
+    for (const id of ids) closeProjectionWindow(id)
+  } finally {
+    rebuilding = false
+  }
+}
+
 /**
- * Opens a window for every enabled output, and closes any that should not be
- * open. Called whenever the set of outputs changes, so adding a screen
- * mid-service does not require going off air.
+ * Opens a window for every enabled output that can have one, and closes any
+ * that should not be open. Called whenever the set of outputs changes, so
+ * adding a screen mid-service does not require going off air.
  */
 const syncOutputs = (): void => {
-  const wanted = ensureOutputs().filter((o) => o.enabled)
+  const connected = new Set(displays().map((d) => d.id))
+  const wanted = ensureOutputs().filter((o) => o.enabled && openable(o, connected))
   const wantedIds = new Set(wanted.map((o) => o.id))
 
-  for (const id of projectionOutputIds()) {
-    if (!wantedIds.has(id)) closeProjectionWindow(id)
-  }
+  closeWindows(projectionOutputIds().filter((id) => !wantedIds.has(id)))
 
   for (const output of wanted) {
     if (getProjectionWindow(output.id)) continue
     try {
       const win = createProjectionWindow(output.id, output.displayId, output.windowed)
-      attach(win)
+      attach(win, output.id)
     } catch (err) {
       ctx?.toast('error', `Could not open "${output.name}": ${errorText(err)}`)
     }
@@ -457,11 +529,19 @@ const setLive = async (live: boolean): Promise<void> => {
    * syncOutputs() filters to enabled outputs, so with every one disabled it
    * opened nothing while `live` still went true: the On air pill lit, the
    * operator's preview painted the slide from state, and the congregation saw
-   * a blank wall with nothing on any screen to say why.
+   * a blank wall with nothing on any screen to say why. The same holds for an
+   * output that is on but whose monitor is unplugged.
    */
-  if (!ensureOutputs().some((o) => o.enabled)) {
+  const outputs = ensureOutputs()
+  if (!outputs.some((o) => o.enabled)) {
     state.live = false
-    ctx.toast('warn', 'Every output is switched off — turn one on in Settings › Display.')
+    ctx.toast('warn', 'All outputs are switched off. Turn one on in Settings → Outputs.')
+    publish()
+    return
+  }
+  if (!outputs.some((o) => o.enabled && openable(o))) {
+    state.live = false
+    ctx.toast('warn', 'No output that is switched on has a display connected. Turn one on in Settings → Outputs.')
     publish()
     return
   }
@@ -511,41 +591,69 @@ const relocate = async (): Promise<void> => {
   publish()
 }
 
+/**
+ * A monitor came, went or changed.
+ *
+ * Unplugging one closes its output's window and nothing else: the output keeps
+ * its name, theme and switch, and the other screens do not blink. It used to be
+ * moved onto the primary display — the operator's own screen — or, with no
+ * theme, deleted outright, leaving its window wherever the system put it with
+ * nothing left for Esc to switch off.
+ *
+ * Plugging one in during a service reopens an output that was waiting for it,
+ * the same screen on the same id or a new one; a monitor nobody has used yet
+ * arrives switched off (ensureOutputs), so no window appears on it until the
+ * operator asks for one.
+ */
 const onDisplaysChanged = (): void => {
   if (!ctx) return
   const all = displays()
   ctx.emit({ type: 'displays:changed', displays: all })
-  // A monitor that has just arrived is a screen the operator can use, so it
-  // gets an output straight away — switched off, waiting to be turned on.
+
+  const connected = new Set(all.map((d) => d.id))
+  // The monitors as they were before this change; ensureOutputs() moves it on.
+  const previous = knownDisplays ?? connected
+  const showing = (o: Output, set: ReadonlySet<number>): boolean => o.enabled && openable(o, set)
+  const before = new Map(state.outputs.map((o) => [o.id, { displayId: o.displayId, showing: showing(o, previous) }]))
+
+  // Outputs whose monitor has just gone. windows.ts has usually closed their
+  // windows already; this makes sure.
+  const lost = state.outputs.filter(
+    (o) => !o.windowed && o.enabled && o.displayId !== null && previous.has(o.displayId) && !connected.has(o.displayId)
+  )
+  closeWindows(lost.map((o) => o.id))
+
   ensureOutputs()
-  if (!state.live) return
 
-  /*
-   * Any output pinned to a display that has just gone is stranded: its window
-   * is on hardware that no longer exists. Unpin those alone and rebuild, so
-   * unplugging the foyer television does not disturb the main projector.
-   */
-  const stranded = state.outputs.filter((o) => o.displayId !== null && !all.some((d) => d.id === o.displayId))
-  if (stranded.length === 0) return
+  if (!state.live) {
+    publish()
+    return
+  }
 
-  const names = stranded.map((o) => o.name).join(', ')
-  ctx.toast('warn', `Display disconnected — ${names} moved to the primary display.`)
-  const strandedIds = new Set(stranded.map((o) => o.id))
-  state.outputs = state.outputs.map((o) => (strandedIds.has(o.id) ? { ...o, displayId: null } : o))
-  rebuilding = true
+  // An output adopted onto a different monitor needs its window rebuilt there.
+  closeWindows(
+    state.outputs
+      .filter((o) => !o.windowed && before.has(o.id) && before.get(o.id)!.displayId !== o.displayId)
+      .map((o) => o.id)
+  )
   try {
-    for (const id of strandedIds) closeProjectionWindow(id)
-  } finally {
-    rebuilding = false
+    syncOutputs()
+  } catch (err) {
+    ctx.toast('error', `Could not open the audience output: ${errorText(err)}`)
   }
-  persistOutputs()
 
-  // Forget the pinned display so the next start does not chase a dead id.
-  if (state.displayId !== null && !all.some((d) => d.id === state.displayId)) {
-    state.displayId = null
-    void ctx.patchSettings({ display: { displayId: null } }).catch(() => undefined)
+  if (lost.length > 0) {
+    const names = lost.map((o) => o.name).join(', ')
+    ctx.toast(
+      'warn',
+      lost.length === 1
+        ? `${names} lost its display. It reopens when the display is back.`
+        : `${names} lost their displays. They reopen when the displays are back.`
+    )
   }
-  void relocate()
+  const back = state.outputs.filter((o) => before.get(o.id)?.showing === false && showing(o, connected))
+  if (back.length > 0) ctx.toast('info', `${back.map((o) => o.name).join(', ')} reconnected.`)
+  publish()
 }
 
 /**
@@ -704,8 +812,6 @@ const show = (
     state.transition = { kind: 'none', duration: 0 }
   } else if (content.type === 'slide' && content.slide?.transition) {
     state.transition = { ...content.slide.transition }
-  } else if (content.type === 'scripture' && !fadesScripture()) {
-    state.transition = { kind: 'none', duration: 0 }
   } else {
     // Not whatever the app's last cut left behind.
     state.transition = { ...DEFAULT_TRANSITION }
@@ -731,18 +837,16 @@ const clear = (): void => {
 }
 
 /*
- * "Fade scripture transition" in Settings → Display.
+ * How the slide layer goes.
  *
- * The switch was on the page and sent to every screen, and nothing on any of
- * them read it: scripture faded whichever way it was set. It decides here,
- * where every transition is chosen, for what an operator puts up and for
- * clearing it again; what the app puts up by itself already cuts (see show).
+ * Whether a verse or an AI note fades on a given screen is that screen's
+ * output theme's to decide ("Fade when content changes"), in ProgramView. The
+ * program only says how a change arrives: faded for what an operator puts up,
+ * cut for what the app puts up by itself (see show). A program-wide "Fade
+ * scripture transition" switch used to decide this for every screen at once,
+ * beside the theme's switch, which decided nothing on any of them.
  */
-const fadesScripture = (): boolean => ctx?.settings().display.fadeScripture !== false
-
-/** How the slide layer goes: a verse without fades is cut away, everything else fades. */
-const clearing = (): Transition =>
-  state.content?.type === 'scripture' && !fadesScripture() ? { kind: 'none', duration: 0 } : { ...DEFAULT_TRANSITION }
+const clearing = (): Transition => ({ ...DEFAULT_TRANSITION })
 
 /** Puts a background on the media layer, under whatever slide is up. */
 const showMedia = (raw: unknown): void => {
@@ -800,6 +904,7 @@ const mod: ServiceModule = {
     const cfg = context.settings().display
     state.displayId = cfg.displayId
     state.showTimer = cfg.timer.show
+    state.timerFontSize = cfg.timer.fontSize
     state.scriptureLayoutId = cfg.scriptureLayoutId
     state.notesLayoutId = cfg.notesLayoutId
 
@@ -850,8 +955,10 @@ const mod: ServiceModule = {
         JSON.stringify(incoming.map(readOutput)) !== mine
       ) {
         state.outputs = incoming.map(readOutput)
-        // An imported list is reconciled like any other: it can name monitors
-        // this machine does not have, or claim one twice.
+        // An imported list is reconciled the way a launch is: it can name
+        // monitors this machine does not have, or claim one twice, and its
+        // screens should land on the monitors that are here.
+        knownDisplays = null
         ensureOutputs()
         if (state.live) syncOutputs()
       }
@@ -993,7 +1100,7 @@ const mod: ServiceModule = {
        * made, so they are the ones an operator can throw away.
        */
       if (!target.windowed) {
-        throw new Error('That is a monitor — switch it off instead, or unplug it.')
+        throw new Error('A connected display cannot be removed. Switch it off instead.')
       }
       state.outputs = outputs.filter((o) => o.id !== id)
       closeProjectionWindow(id)
@@ -1009,23 +1116,31 @@ const mod: ServiceModule = {
       // The id is the output's identity; a patch may not reassign it.
       const { id: _ignored, ...rest } = patch
       const next: Output = { ...current, ...rest }
+      const before = new Map(outputs.map((o) => [o.id, placement(o)]))
       state.outputs = outputs.map((o) => (o.id === id ? next : o))
 
-      // Moving to another display, or switching off, needs the window rebuilt.
-      const moved = next.displayId !== current.displayId || next.enabled !== current.enabled
-      if (moved) {
-        closeProjectionWindow(id)
+      /*
+       * A new placement is settled at once: "Pick automatically" takes a free
+       * monitor now rather than at the next go-live, and a monitor given up by
+       * an output that became a placeholder gets an output of its own.
+       */
+      if (next.displayId !== current.displayId || next.windowed !== current.windowed) ensureOutputs()
+
+      // Moving to another display, becoming a window, or switching off needs the window rebuilt.
+      const moved = state.outputs.filter((o) => before.has(o.id) && before.get(o.id) !== placement(o))
+      if (moved.length > 0) {
+        closeWindows(moved.map((o) => o.id))
         /*
          * The last screen going off is the program going off air. Without
          * this the On air pill and the status line stayed lit with no window
          * open anywhere — the same lie setLive() already refuses to tell.
          */
-        if (state.live && !state.outputs.some((o) => o.enabled)) state.live = false
+        if (state.live && !state.outputs.some((o) => o.enabled && openable(o))) state.live = false
         if (state.live) syncOutputs()
       }
       persistOutputs()
       publish()
-      return { ...next }
+      return { ...(state.outputs.find((o) => o.id === id) ?? next) }
     })
 
     context.handle('program:setDisplay', async (displayId) => {
@@ -1047,18 +1162,32 @@ const mod: ServiceModule = {
        * became a list. The window flashed as it rebuilt and came back where it
        * was.
        *
-       * null means two different things and both have to be honoured. Here it
-       * means "stop pinning a monitor", which auto-picks one; on an Output it
-       * means "a window I place myself". So the pick is resolved to a real
-       * display before it is written, and the operator's own windowed outputs
-       * are left alone.
+       * null is "Pick automatically": the output takes a free monitor, not the
+       * operator's own or the primary while there is another (ensureOutputs).
+       * It never means a floating window; that is `windowed`, which the
+       * operator's own placeholders keep.
+       *
+       * Only the outputs that actually end up somewhere else are rebuilt, so
+       * picking the monitor an output is already on does not flash it. A
+       * monitor that is not connected is not a place to put anything.
        */
+      if (displayId !== null && !displays().some((d) => d.id === displayId)) {
+        await relocate()
+        return
+      }
       const outputs = ensureOutputs()
       const first = outputs[0]
-      if (first && first.displayId !== displayId) {
-        state.outputs = outputs.map((o) => (o.id === first.id ? { ...o, displayId } : o))
-        closeProjectionWindow(first.id)
-        persistOutputs()
+      if (first) {
+        const before = new Map(outputs.map((o) => [o.id, placement(o)]))
+        if (first.displayId !== displayId) {
+          state.outputs = outputs.map((o) => (o.id === first.id ? { ...o, displayId } : o))
+        }
+        ensureOutputs()
+        const moved = state.outputs.filter((o) => before.has(o.id) && before.get(o.id) !== placement(o))
+        if (moved.length > 0) {
+          closeWindows(moved.map((o) => o.id))
+          persistOutputs()
+        }
       }
 
       await relocate()

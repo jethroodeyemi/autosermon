@@ -67,7 +67,7 @@ export const SongsPage: React.FC = () => {
       <PageHead
         id="songs"
         actions={
-          <Button onClick={() => setResetOpen(true)} title="Restore the shipped colours and keys">
+          <Button onClick={() => setResetOpen(true)}>
             Reset groups
           </Button>
         }
@@ -76,20 +76,20 @@ export const SongsPage: React.FC = () => {
         <Card title="Hotkeys">
           <SwitchRow
             label="Enable song section hotkeys"
-            desc="Press a section key to jump straight to that part of the song."
+            desc="Press a section's key to jump to it"
             checked={songs.hotkeysEnabled}
             onChange={(hotkeysEnabled) => void patchSettings({ songs: { hotkeysEnabled } })}
           />
           <SwitchRow
-            label="Only run these keys when the open deck contains lyric sections"
-            desc="Keeps letter keys free while a non-lyric item is open."
+            label="Only when a song is open"
+            desc="Keeps letter keys free in other items"
             checked={songs.onlyWhenLyricDeck}
             disabled={!songs.hotkeysEnabled}
             onChange={(onlyWhenLyricDeck) => void patchSettings({ songs: { onlyWhenLyricDeck } })}
           />
         </Card>
 
-        <Card title="Groups" desc="Colour, shortcut key and availability for each song section.">
+        <Card title="Groups">
           {groups.map((g, i) => (
             <div key={g.name} className={c.songRow}>
               <span className={c.songName}>
@@ -120,7 +120,7 @@ export const SongsPage: React.FC = () => {
               <Button
                 size="sm"
                 variant={arming === i ? 'primary' : 'subtle'}
-                title={arming === i ? 'Press a key, or Escape to cancel' : `Record a shortcut for ${g.name}`}
+                title={arming === i ? 'Press Esc to cancel' : `Record a shortcut for ${g.name}`}
                 onClick={() => setArming(arming === i ? null : i)}
               >
                 {arming === i ? 'Cancel' : 'Set'}
@@ -142,7 +142,7 @@ export const SongsPage: React.FC = () => {
         open={resetOpen}
         title="Reset song groups"
         confirmLabel="Reset"
-        message="Colours, keys and availability go back to the values AutoSermon ships with."
+        message="Colours and keys go back to their defaults."
         onConfirm={() =>
           write(SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== OFF })))
         }

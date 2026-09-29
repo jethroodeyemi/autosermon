@@ -13,6 +13,7 @@ import type {
   AiModelInfo,
   AiProviderId
 } from '@shared/types'
+import { CLOUD_LIVE } from '@shared/cloud'
 import type { ServiceContext } from '../../context'
 import { anthropicProvider } from './anthropic'
 import { cloudProvider } from './cloud'
@@ -96,10 +97,16 @@ export const FAST_MODELS: Partial<Record<AiProviderId, string>> = {
 /** Providers that work with no API key at all. */
 export const KEYLESS_PROVIDERS: ReadonlySet<AiProviderId> = new Set<AiProviderId>(['ollama'])
 
-export const SETTINGS_HINT = 'Settings → Bible & AI'
+export const SETTINGS_HINT = 'Settings → AI providers'
 
-export const CLOUD_NOT_CONNECTED =
-  'AutoSermon Cloud needs a signed-in account with an active subscription. Sign in, or pick your own provider in Settings → AI providers.'
+export const CLOUD_NOT_CONNECTED = CLOUD_LIVE
+  ? 'AutoSermon Cloud needs an active subscription. Sign in, or choose another provider in Settings → AI providers.'
+  : 'AutoSermon Cloud is not available yet. Choose another provider in Settings → AI providers.'
+
+/** Every AI feature's answer when the church has connected no provider at all. */
+export const NO_PROVIDER = 'No AI provider is set up. Add one in Settings → AI providers.'
+
+export const noProviderError = (provider: AiProviderId): AiError => new AiError(provider, NO_PROVIDER)
 
 /**
  * Resolved lazily: this module and the provider modules import each other, so
@@ -273,7 +280,7 @@ const mapStatus = (provider: AiProviderId, status: number, detail: string): AiEr
     })
   }
   if (status === 413) {
-    return new AiError(provider, `${label} rejected the request: it is too large.`, { status })
+    return new AiError(provider, `The request is too large for ${label}.`, { status })
   }
   if (status === 429) {
     return new AiError(provider, `${label} is rate limiting requests. Try again in a moment.`, { status })
@@ -284,7 +291,7 @@ const mapStatus = (provider: AiProviderId, status: number, detail: string): AiEr
   return new AiError(provider, withDetail(`${label} rejected the request.`, detail), { status })
 }
 
-const connectError = (provider: AiProviderId, url: string, cause: unknown): AiError => {
+const connectError = (provider: AiProviderId, url: string, _cause: unknown): AiError => {
   const origin = originOf(url)
   if (provider === 'ollama') {
     return new AiError(
@@ -294,7 +301,7 @@ const connectError = (provider: AiProviderId, url: string, cause: unknown): AiEr
   }
   return new AiError(
     provider,
-    `Could not reach ${PROVIDER_LABELS[provider]} at ${origin}. ${errorMessage(cause)}`
+    `Could not reach ${PROVIDER_LABELS[provider]} at ${origin}. Check the connection.`
   )
 }
 
@@ -331,9 +338,7 @@ export const httpText = async (request: HttpRequest): Promise<string> => {
       if (timeout.aborted) {
         throw new AiError(
           request.provider,
-          `${PROVIDER_LABELS[request.provider]} took too long to respond (${Math.round(
-            timeoutMs / 1000
-          )}s).`
+          `${PROVIDER_LABELS[request.provider]} did not respond in time.`
         )
       }
       throw connectError(request.provider, request.url, cause)
@@ -361,7 +366,7 @@ export const httpJson = async <T>(request: HttpRequest): Promise<T> => {
   } catch {
     throw new AiError(
       request.provider,
-      `${PROVIDER_LABELS[request.provider]} returned a response AutoSermon could not read.`
+      `${PROVIDER_LABELS[request.provider]} sent a reply that could not be read.`
     )
   }
 }

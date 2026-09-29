@@ -7,13 +7,11 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation, Verse } from '@shared/types'
-import { Button, Empty, Segmented, cx, useMenu, useToast } from '@/components/ui'
+import { Button, Empty, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
-import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { BrowsePopover } from './BrowsePopover'
 import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import { verseIsLive } from '@/lib/live'
-import { OfflineFallback } from './OfflineFallback'
 import s from './bible.module.css'
 
 export interface ChapterTabProps {
@@ -36,17 +34,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const chapterVerses = useStore((st) => st.chapterVerses)
   const currentVerseIndex = useStore((st) => st.currentVerseIndex)
   const setCurrentVerse = useStore((st) => st.setCurrentVerse)
-  const bibleSearchLocal = useStore((st) => st.bibleSearchLocal)
-  /*
-   * Only AutoSermon's own hosted tier spends the subscription. A church using
-   * its own OpenAI or Gemini key is paying that bill directly, so gating them
-   * out of Cloud search would be charging them twice for nothing. The main
-   * process draws the same line before it spends anything.
-   */
-  const smartSearch = useAiEntitlement('smartBibleSearch', 'credits')
-  const setBibleSearchLocal = useStore((st) => st.setBibleSearchLocal)
   const settings = useStore((st) => st.settings)
-  const patchSettings = useStore((st) => st.patchSettings)
   const setOverlay = useStore((st) => st.setOverlay)
   const program = useStore((st) => st.program)
 
@@ -60,7 +48,6 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   const currentRef = useRef<HTMLElement>(null)
 
   const general = settings?.bible.general
-  const threshold = settings?.bible.threshold ?? 80
   const installed = useMemo(() => translations.filter((t) => t.installed), [translations])
   const missing = !loading && installed.length > 0 && !installed.some((t) => t.id === translation)
   const noneInstalled = !loading && translations.length > 0 && installed.length === 0
@@ -76,7 +63,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     try {
       const parsed = await window.autosermon['bible:parseRef'](wanted)
       if (!parsed[0]) {
-        setRefError(`“${wanted}” is not a reference we recognise. Try “John 3” or “Psalm 23:1”.`)
+        setRefError(`“${wanted}” is not a valid reference. Try “John 3” or “Psalm 23:1”.`)
         return
       }
       await loadChapter(wanted)
@@ -186,7 +173,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       if (!verse) return
       e.preventDefault()
       if (general?.goLiveOnEnter || e.shiftKey) goLive(verse, currentVerseIndex)
-      else push('info', 'Turn on “Go live on Enter key” in Bible & AI settings, or press Shift+Enter.')
+      else push('info', 'Press Shift+Enter to go live, or turn on “Go live on Enter key” in settings.')
     }
   }
 
@@ -197,12 +184,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
   return (
     <>
       <div className={s.chapterHead}>
-        <div>
-          <div className="label">Chapter browser</div>
-          <div className={s.chapterDesc}>
-            Look up Bible passages and references in your selected translation ({translation}).
-          </div>
-        </div>
+        <div className="label">Chapter browser</div>
 
         <form
           className={s.refForm}
@@ -214,7 +196,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
         >
           <input
             className={cx(s.refInput, refError && s.refInputBad)}
-            title="Type a reference, e.g. John 3 or Psalm 23:1"
+            title="e.g. John 3 or Psalm 23:1"
             aria-label="Bible reference"
             aria-invalid={!!refError}
             placeholder="Book chapter:verse"
@@ -225,65 +207,21 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
             }}
             onBlur={() => setBibleRef(draft)}
           />
-          <Button type="submit" className={s.loadBtn} title="Load this passage" disabled={!draft.trim()}>
+          <Button type="submit" className={s.loadBtn} disabled={!draft.trim()}>
             Load
           </Button>
         </form>
         {refError && <p className={s.refError}>{refError}</p>}
 
+        {/*
+          No Offline/Online switch or Threshold here: they set how the Search
+          tab searches, and this tab does not search. They sit beside the
+          search box, and in Settings › Bible & AI › Search.
+        */}
         <div className={s.ctrlRow}>
-          <Segmented
-            size="sm"
-            className={s.segMd}
-            value={bibleSearchLocal ? 'offline' : 'online'}
-            onChange={(v) => {
-              if (v === 'online' && !smartSearch.allowed) {
-                push('info', smartSearch.message)
-                return
-              }
-              setBibleSearchLocal(v === 'offline')
-            }}
-            options={[
-              /*
-                The same two words Settings uses. They were "Local" and
-                "Cloud" here and "Offline" and "Online" there, for one setting,
-                so the two pages read as different controls.
-              */
-              {
-                value: 'offline',
-                label: 'Offline',
-                title: 'Word and reference search against the copy on this machine. Instant, works offline.'
-              },
-              {
-                value: 'online',
-                label: 'Online',
-                title: smartSearch.allowed
-                  ? 'Adds AI meaning-matching on top of the word search, so a paraphrase finds the verse. Uses your subscription credits.'
-                  : smartSearch.message
-              }
-            ]}
-          />
-          <OfflineFallback when={!bibleSearchLocal} />
-          <label className={s.threshold} title="Match threshold — edit the value">
-            Threshold
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={threshold}
-              aria-label="Match threshold, percent"
-              onChange={(e) =>
-                void patchSettings({
-                  bible: { threshold: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) }
-                })
-              }
-            />
-            <span className={s.thresholdPct}>%</span>
-          </label>
           <span style={{ flex: 1 }} />
           <Button
             size="md"
-            title="Browse books, chapters and verses"
             aria-expanded={browseOpen}
             onClick={() => setBrowseOpen((o) => !o)}
           >
@@ -312,23 +250,19 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       {noneInstalled || missing ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {noneInstalled
-              ? 'No Bible translation is installed yet. Install one to browse chapters and search scripture.'
-              : `${translation} is not installed, so there is nothing to browse.`}
+            {noneInstalled ? 'No translations installed.' : `${translation} is not installed.`}
           </p>
-          <Button variant="primary" size="md" title="Install Bible translations" onClick={() => setOverlay({ translationsModal: true })}>
+          <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
             Install translations
           </Button>
         </Empty>
       ) : chapterVerses.length === 0 ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {loading
-              ? 'Loading translations…'
-              : `Nothing loaded. Type a reference above, or use Browse Bible to pick a passage in ${translation}.`}
+            {loading ? 'Loading translations…' : 'No passage loaded.'}
           </p>
           {!loading && (
-            <Button size="md" title="Browse books, chapters and verses" onClick={() => setBrowseOpen(true)}>
+            <Button size="md" onClick={() => setBrowseOpen(true)}>
               Browse Bible
             </Button>
           )}

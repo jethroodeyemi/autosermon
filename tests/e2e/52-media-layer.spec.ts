@@ -199,7 +199,7 @@ test('clicking a media tile sends it to the media layer, and clicking again is h
   await goTo(h.page, 'service')
   await h.page.waitForTimeout(400)
 
-  const tile = h.page.locator('[data-media-dock] button[title*="media layer"]').first()
+  const tile = h.page.locator('[data-media-dock] button[data-asset-id]').first()
   await expect(tile).toBeVisible({ timeout: 6000 })
 
   await tile.click()
@@ -215,9 +215,11 @@ test('clicking a media tile sends it to the media layer, and clicking again is h
   await h.page.waitForTimeout(400)
   expect((await program()).media?.assetId, 'a second click retracted the media layer').toBe(asset.id)
 
-  // Taking it down is explicit, and leaves the slide layer alone.
-  await invoke(h.page, 'program:clearMedia')
+  // Taking it down is explicit: the tile's own menu. It once sent the media straight back up.
+  await tile.click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: /^Take off the media layer/ }).click()
   await expect.poll(async () => (await program()).media, { timeout: 6000 }).toBeNull()
+  expect((await program()).content, 'taking the media down must not touch the slide layer').toBeNull()
 })
 
 test('dragging a media tile to the deck still makes a slide, not a media layer', async () => {
@@ -234,7 +236,7 @@ test('dragging a media tile to the deck still makes a slide, not a media layer',
 
   const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
   await h.page
-    .locator('[data-media-dock] button[title*="media layer"]')
+    .locator('[data-media-dock] button[data-asset-id]')
     .first()
     .dragTo(h.page.locator('[data-tour="slides"]').first())
 

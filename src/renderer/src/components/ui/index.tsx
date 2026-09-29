@@ -103,7 +103,7 @@ export const Textarea = forwardRef<HTMLTextAreaElement, React.TextareaHTMLAttrib
 
 export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElement>, 'size'> {
   size?: 'sm' | 'md'
-  options?: Array<string | { value: string; label: string }>
+  options?: Array<string | { value: string; label: string; disabled?: boolean }>
 }
 
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
@@ -117,7 +117,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
             const value = typeof o === 'string' ? o : o.value
             const label = typeof o === 'string' ? o : o.label
             return (
-              <option key={value} value={value}>
+              <option key={value} value={value} disabled={typeof o === 'string' ? undefined : o.disabled}>
                 {label}
               </option>
             )
