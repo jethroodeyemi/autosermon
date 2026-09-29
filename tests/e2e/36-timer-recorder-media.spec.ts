@@ -965,16 +965,38 @@ test.describe('recorder', () => {
      * gone. It lives above the screens now.
      */
     await goTo(h.page, 'service')
-    await invoke(h.page, 'recorder:start', 'video')
+    const cameras = await h.page.evaluate(
+      async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput').length
+    )
+    // Started and stopped the way an operator does it, with Shift+R.
+    await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await h.page.keyboard.press('Shift+R')
+    await expect.poll(async () => (await recStatus()).video.state).not.toBe('idle')
     const file = (await recStatus()).video.file!
-    await h.page.waitForTimeout(2500)
-    await invoke(h.page, 'recorder:stop', 'video')
 
-    expect(existsSync(file), 'the take should have been written').toBe(true)
-    expect(
-      statSync(file).size,
-      'a take started away from the Recorder tab captured nothing'
-    ).toBeGreaterThan(0)
+    if (cameras === 0) {
+      /*
+       * No camera at all (a CI machine, WSL). The take used to run its clock
+       * on nothing until someone stopped it; it closes now, and says why.
+       */
+      await expect.poll(async () => (await recStatus()).video.state, { timeout: 10_000 }).toBe('idle')
+      return
+    }
+
+    /*
+     * Stopped after two and a half seconds, which is less than some H.264
+     * encoders take to hand over anything at all: Shift+R used to close the
+     * file first and throw that away, and a short take was empty.
+     */
+    await h.page.waitForTimeout(2500)
+    await h.page.keyboard.press('Shift+R')
+    await expect
+      .poll(async () => (existsSync(file) ? statSync(file).size : 0), {
+        message: 'a take started away from the Recorder tab captured nothing',
+        timeout: 15_000
+      })
+      .toBeGreaterThan(0)
+    await expect.poll(async () => (await recStatus()).video.state).toBe('idle')
   })
 
   test('a chunk arriving while nothing is recording is discarded', async () => {
@@ -993,7 +1015,7 @@ test.describe('recorder', () => {
     const file = (await recStatus()).audio.file!
     await invoke(h.page, 'recorder:stop', 'audio')
 
-    await expect(toast(/captured no data/i)).toBeVisible()
+    await expect(toast(/audio recording captured no data/i)).toBeVisible()
     // Evidence for the report: what the failed take leaves behind on disk.
     console.log(
       `[36] empty take left behind: ${basename(file)} exists=${existsSync(file)} bytes=${

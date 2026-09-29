@@ -583,6 +583,20 @@ const stopRecording = async (kind: CaptureKind, viaIpc: boolean): Promise<void> 
   }
 }
 
+/**
+ * Stops takes the way the Recorder screen's Stop does: the encoder first, so
+ * the last of its data is written, and then the file is closed.
+ *
+ * Shift+R used to ask the main process to close the file first, and whatever
+ * the encoder still held arrived after it was closed and was thrown away: the
+ * last half second of a WebM take, and every byte of a short MP4 one on a
+ * camera whose H.264 encoder takes three seconds and more to hand anything
+ * over (measured on a 1080p capture device).
+ */
+export const stopTakes = async (kinds: CaptureKind[]): Promise<void> => {
+  for (const kind of kinds) await stopRecording(kind, true)
+}
+
 const pauseRecording = async (kind: CaptureKind, viaIpc: boolean): Promise<void> => {
   const e = entries[kind]
   if (!e.recorder) return
@@ -652,6 +666,19 @@ export function useMediaCapture(options: UseMediaCaptureOptions): MediaCapture {
     const e = entries[kind]
     if (desired === lastDesired.current) return
     if (desired === 'recording' && !e.recorder) {
+      /*
+       * The device could not be opened — no camera at all, or one another
+       * program holds. The take the main process opened would run its clock
+       * on nothing until someone stopped it and found an empty file, so it is
+       * closed now, and the operator is told why.
+       */
+      if (e.status === 'error') {
+        lastDesired.current = desired
+        const device = kind === 'video' ? 'camera' : 'microphone'
+        notify(kind, 'error', `Nothing is being recorded: the ${device} could not be opened. ${e.error?.detail ?? ''}`.trim())
+        void window.autosermon['recorder:stop'](kind).catch(() => undefined)
+        return
+      }
       // Wait for the device: this effect re-runs when the status changes.
       if (e.status !== 'live') return
       lastDesired.current = desired

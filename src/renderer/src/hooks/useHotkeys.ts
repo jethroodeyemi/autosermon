@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
-import { pickMimeType } from '@/screens/recorder/useMediaCapture'
+import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /** True when the user is typing, so shortcuts must not steal the keystroke. */
 const isTypingTarget = (t: EventTarget | null): boolean => {
@@ -69,7 +69,7 @@ export function useHotkeys(): void {
         e.preventDefault()
         const running = s.recorder.video.state === 'recording' || s.recorder.audio.state === 'recording'
         if (running) {
-          void window.autosermon['recorder:stop']('both')
+          void stopTakes((['video', 'audio'] as const).filter((k) => s.recorder[k].state !== 'idle'))
         } else {
           /*
            * Name the container the encoder will produce.
