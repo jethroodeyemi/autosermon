@@ -73,6 +73,31 @@ jobs:
       - run: npm test
       - run: npm run build
 
+      # With the Developer ID in the repository's secrets, electron-builder signs
+      # the Mac app with it (hardened runtime, build/entitlements.mac.plist) and
+      # has Apple notarize it, so it opens without Open Anyway and updates
+      # itself. Without them the app is signed ad hoc (scripts/mac-adhoc-sign.cjs).
+      - name: Sign and notarize with the Developer ID, when the repository has one
+        if: matrix.os == 'mac'
+        env:
+          P12: ${{ secrets.MAC_CERTIFICATE_P12 }}
+          P12_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+        run: |
+          if [ -z "$P12" ]; then echo "no Developer ID in the repository: the app is signed ad hoc"; exit 0; fi
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$P8" > "$RUNNER_TEMP/notary-key.p8"
+          {
+            echo "CSC_LINK=$RUNNER_TEMP/developer-id.p12"
+            echo "CSC_KEY_PASSWORD=$P12_PASSWORD"
+            echo "APPLE_API_KEY=$RUNNER_TEMP/notary-key.p8"
+            echo "APPLE_API_KEY_ID=$KEY_ID"
+            echo "APPLE_API_ISSUER=$ISSUER"
+            echo "DEVELOPER_ID=true"
+          } >> "$GITHUB_ENV"
+
       - name: Build the installers
         if: env.PUBLISH != 'true'
         run: npx electron-builder ${{ matrix.targets }} --publish never
@@ -111,7 +136,14 @@ jobs:
       - name: Mac installs the engine and listens, on Apple silicon and on Intel
         if: matrix.os == 'mac'
         run: |
-          codesign -dv --verbose=2 "release/$VERSION/mac-arm64/AutoSermon.app" 2>&1 | grep -E "Signature|Authority|Identifier"
+          for app in "release/$VERSION/mac-arm64/AutoSermon.app" "release/$VERSION/mac/AutoSermon.app"; do
+            codesign -dv --verbose=2 "$app" 2>&1 | grep -E "Signature|Authority=Developer|TeamIdentifier"
+            if [ "$DEVELOPER_ID" = true ]; then
+              # What a Mac's Gatekeeper will say to the downloaded app, and the notarization it carries offline.
+              spctl --assess --type execute -vv "$app"
+              xcrun stapler validate "$app"
+            fi
+          done
           E2E_EXECUTABLE="$PWD/release/$VERSION/mac-arm64/AutoSermon.app/Contents/MacOS/AutoSermon" E2E_ARCH=arm64 \
             NVIDIA_MODELS_KEEP="$RUNNER_TEMP/nvidia" npx playwright test tests/e2e/86-nvidia-fresh-install.spec.ts
           # The Intel build, under Rosetta, with the weights the first run downloaded.
