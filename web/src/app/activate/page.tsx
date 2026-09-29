@@ -17,6 +17,7 @@ import a from './activate.module.css'
 import { LogoMark } from '@/components/LogoMark'
 
 export const dynamic = 'force-dynamic'
+export const metadata = { title: 'Connect a device — AutoSermon' }
 
 async function decide(code: string, approve: boolean): Promise<{ ok: boolean; error?: string }> {
   'use server'
@@ -95,7 +96,7 @@ export default async function ActivatePage({
         <ActivateForm initialCode={code} action={decide} />
 
         <p className={a.foot}>
-          Approving lets that computer use this account&rsquo;s plan, devices and credits.
+          Approving signs that computer in to this account, and it gets this account&rsquo;s plan.
         </p>
       </div>
     </main>

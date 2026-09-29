@@ -7,16 +7,18 @@ import f from './features.module.css'
 
 export const metadata: Metadata = {
   title: 'Features — AutoSermon',
-  description: 'Detection, presentation, service tools and AI — what AutoSermon does during a service.'
+  description:
+    'Verse detection, song following, the order of service, slides, themes, outputs and AI: what AutoSermon 1.0 does, and which parts need a paid plan.'
 }
 
 export default function FeaturesPage(): React.JSX.Element {
   return (
     <>
       <section className={`page ${f.head}`}>
-        <h1 className={f.h1}>Built for the twelve minutes that matter.</h1>
+        <h1 className={f.h1}>What AutoSermon does</h1>
         <p className={s.sectionLede}>
-          Everything here exists because a volunteer had to do it under pressure, with the congregation watching.
+          Everything below is in version 1.0 and free, except where a plan is named. The AI features need an
+          AI provider of your own.
         </p>
       </section>
 

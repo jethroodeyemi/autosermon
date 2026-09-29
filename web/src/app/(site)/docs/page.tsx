@@ -5,7 +5,8 @@ import d from './docs.module.css'
 
 export const metadata: Metadata = {
   title: 'Documentation — AutoSermon',
-  description: 'Quickstart, audio setup, outputs, detection thresholds, translations, devices and plans.'
+  description:
+    'How to install AutoSermon and run a service with it: transcription, verses, songs, the order of service, slides and outputs.'
 }
 
 /**
@@ -51,7 +52,22 @@ export default async function DocsPage({
         {doc.sections.map((section) => (
           <section key={section.h} className={d.section}>
             <h2 className={d.h2}>{section.h}</h2>
-            <p className={d.p}>{section.p}</p>
+            {section.p && <p className={d.p}>{section.p}</p>}
+            {section.steps && (
+              <ol className={d.list}>
+                {section.steps.map((step) => (
+                  <li key={step}>{step}</li>
+                ))}
+              </ol>
+            )}
+            {section.list && (
+              <ul className={d.list}>
+                {section.list.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            )}
+            {section.note && <p className={d.note}>{section.note}</p>}
             {section.code && (
               <pre className={d.code}>
                 <code>{section.code}</code>

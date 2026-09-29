@@ -41,11 +41,7 @@ export interface PlanDef {
 const STANDARD_FEATURES = [
   'cloudTranscription',
   'smartBibleSearch',
-  'paraphraseFull',
   'aiSlideBuilder',
-  'keyPointExtraction',
-  'followAlong',
-  'smartRecorder',
   'proPresenter',
   'webOutput',
   'assistant',
@@ -59,62 +55,58 @@ export const PLANS: Record<PlanId, PlanDef> = {
     id: 'free',
     name: 'Free',
     price: 0,
-    blurb: 'For trying AutoSermon on one device.',
+    blurb: 'Everything that runs on your own computer. No account needed.',
     limits: { devices: 1, aiCredits: 200, creditPeriod: 'week', cloudMinutes: 120, minutePeriod: 'lifetime' },
     features: ['cloudTranscription'],
     available: true,
     bullets: [
-      '1 device',
-      '200 AI credits / week',
-      '2 cloud transcription hours lifetime',
-      'Offline transcription',
-      'Slides, lyrics, media & Bible tools',
-      'Auto Bible detection',
-      'Basic paraphrase detection',
-      'Service timer and schedule',
-      'Audience display'
+      'Live transcription on the computer, offline',
+      'Verses on screen as they are read or quoted',
+      'Order of service run by Auto, songs followed line by line',
+      'Slides, lyrics, media, themes and timers',
+      'Every screen the computer has',
+      'Recorder: camera and microphone to video, plus audio-only',
+      'ProPresenter library and PowerPoint import',
+      'Hotkeys, MIDI and a phone remote',
+      'AI search, notes, slides, schedule photos and assistant with your own AI key',
+      '1 signed-in device',
+      'Cloud transcription, 2 hours (coming soon)',
+      '200 AI credits / week (coming soon)'
     ]
   },
   standard: {
     id: 'standard',
     name: 'Standard',
     price: 14,
-    blurb: 'For small churches and volunteer media teams.',
+    blurb: 'Adds the browser display and ProPresenter output.',
     limits: { devices: 2, aiCredits: 15_000, creditPeriod: 'month', cloudMinutes: 1800, minutePeriod: 'month' },
     features: STANDARD_FEATURES,
     available: true,
     bullets: [
       'Everything in Free',
-      '2 devices',
-      '15,000 AI credits / month',
-      '30 cloud transcription hours / month',
-      'Smart Bible search',
-      'Full paraphrase detection',
-      'AI slide builder (SD images)',
-      'Key point & quote extraction',
-      'Audience follow-along',
-      'Smart recorder & live forms',
-      'ProPresenter and web output',
-      'Global AI assistant',
-      'Schedule importer'
+      '2 signed-in devices',
+      'Web output: the audience screen in any browser on your network',
+      'ProPresenter output: live text files for ProPresenter to show',
+      'Cloud transcription, 30 hours / month (coming soon)',
+      '15,000 AI credits / month for AI features without your own key (coming soon)'
     ]
   },
   pro: {
     id: 'pro',
     name: 'Pro',
     price: 30,
-    blurb: 'For active churches using AutoSermon every week.',
+    blurb: 'Adds 4K slide images and the service summary export.',
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 3600, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: true,
     bullets: [
       'Everything in Standard',
-      '3 devices',
-      '40,000 AI credits / month',
-      '60 cloud transcription hours / month',
-      '4K slide image export',
-      'Automated sermon recap slides',
-      'Service summary export'
+      '3 signed-in devices',
+      '4K slide image export: 3840×2160 PNGs instead of 1920×1080',
+      'Service summary export: outline, quotes, scripture and transcript in one Markdown file',
+      'Sermon recap slides (coming soon)',
+      'Cloud transcription, 60 hours / month (coming soon)',
+      '40,000 AI credits / month (coming soon)'
     ]
   },
   /**
@@ -128,17 +120,11 @@ export const PLANS: Record<PlanId, PlanDef> = {
     id: 'scale',
     name: 'Scale',
     price: 0,
-    blurb: 'For multi-site churches and anything past three devices. Talk to us.',
+    blurb: 'For more than three signed-in devices. Priced with you.',
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false,
-    bullets: [
-      'Everything in Pro',
-      'More than three devices',
-      'Allowances set to your usage',
-      'Multi-site and campus support',
-      'Priority support'
-    ]
+    bullets: ['Everything in Pro', 'More than three signed-in devices', 'Allowances agreed with you', 'Priority support']
   }
 
 }

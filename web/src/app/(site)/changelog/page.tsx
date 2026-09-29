@@ -4,7 +4,7 @@ import c from './changelog.module.css'
 
 export const metadata: Metadata = {
   title: 'Changelog — AutoSermon',
-  description: 'What changed in each AutoSermon release.'
+  description: 'Every AutoSermon release and what changed in it.'
 }
 
 const TONE: Record<string, string> = { NEW: c.new, FIX: c.fix, CHANGE: c.change }
@@ -14,7 +14,7 @@ export default function ChangelogPage(): React.JSX.Element {
     <div className={`page ${c.wrap}`}>
       <header className={c.head}>
         <h1 className={c.h1}>Changelog</h1>
-        <p className={c.lede}>Every release, and what it changed for the person running the desk.</p>
+        <p className={c.lede}>Every release, and what changed in it.</p>
       </header>
 
       {RELEASES.length === 0 && (

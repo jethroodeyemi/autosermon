@@ -54,7 +54,7 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
         <WorkspaceNav />
 
         <div className={w.usage}>
-          <Meter label="Minutes" used={usedMinutes} total={limits.cloudMinutes} unit="" />
+          <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} unit="" />
           <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} unit="" />
           <Link href="/workspace/billing" className={w.upgrade}>
             {plan === 'free' ? 'Upgrade plan' : 'Manage plan'}

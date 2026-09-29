@@ -78,7 +78,10 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
         <section className={w.card}>
           <div className={w.cardHead}>
             <h2 className={w.cardTitle}>Change plan</h2>
-            <p className={w.cardSub}>Yearly billing is 10% less per month.</p>
+            <p className={w.cardSub}>
+              Yearly billing is 10% less per month. Cloud minutes and AI credits are for AutoSermon Cloud, which
+              is coming soon.
+            </p>
           </div>
 
           {!stripeReady && (

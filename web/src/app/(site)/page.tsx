@@ -5,11 +5,18 @@
  * layout rather than a screenshot: it stays honest when the interface moves,
  * and it costs nothing to load.
  */
+import type { Metadata } from 'next'
 import Link from 'next/link'
 import { FAQ, FEATURES, STEPS } from '@/lib/content'
 import { PLANS } from '@/lib/plans'
 import { Faq } from '@/components/Faq'
 import s from './home.module.css'
+
+export const metadata: Metadata = {
+  title: 'AutoSermon — the verse is on screen before the pastor finishes the sentence',
+  description:
+    'AutoSermon transcribes the service on your computer and puts each verse on screen as it is read. It follows the songs, runs the order of service, and does slides, lyrics, media, timers, recording and every screen. Free for Windows, Mac and Linux.'
+}
 
 export default function HomePage(): React.JSX.Element {
   return (
@@ -24,18 +31,19 @@ export default function HomePage(): React.JSX.Element {
         </Link>
         <h1 className={s.h1}>The verse is on screen before the pastor finishes the sentence.</h1>
         <p className={s.lede}>
-          AutoSermon listens to the sermon, detects scripture references and paraphrases, and puts the right
-          verse on your display. Slides, lyrics, timers and recording included.
+          AutoSermon transcribes the service on your computer and puts each verse on screen as it is read,
+          whether the reference is said aloud or the passage is quoted without one. It also follows the songs,
+          runs the order of service, and does the slides, lyrics, media, timers, recording and screens.
         </p>
         <div className={s.heroCta}>
           <Link href="/download" className={s.ctaPrimary}>
             Download for free
           </Link>
           <Link href="/features" className={s.ctaSecondary}>
-            See how it works
+            See the features
           </Link>
         </div>
-        <span className={`mono ${s.heroMeta}`}>macOS · Windows · Linux · No card required</span>
+        <span className={`mono ${s.heroMeta}`}>macOS · Windows · Linux · No account needed</span>
       </section>
 
       <section className={`page ${s.frameWrap}`}>
@@ -47,11 +55,11 @@ export default function HomePage(): React.JSX.Element {
               <span />
             </span>
             <span className={s.frameTabs}>
-              <span className={s.frameTabOn}>Service</span>
-              <span>Bible</span>
+              <span className={s.frameTabOn}>Bible</span>
+              <span>Service</span>
               <span>Timer</span>
               <span>Recorder</span>
-              <span>Settings</span>
+              <span>Assistant</span>
             </span>
             <span className={s.liveChip}>
               <span className={s.liveDot} aria-hidden />
@@ -70,16 +78,16 @@ export default function HomePage(): React.JSX.Element {
                 <div className={s.detectionOn}>
                   <span className={s.detCol}>
                     <strong>Philippians 4:13</strong>
-                    <span className={s.detMeta}>Paraphrase · 94% match · KJV</span>
+                    <span className={s.detMeta}>Quoted · 94% · KJV</span>
                   </span>
-                  <span className={s.showing}>Showing</span>
+                  <span className={s.showing}>Live</span>
                 </div>
                 <div className={s.detection}>
                   <span className={s.detCol}>
-                    <strong className={s.detMuted}>Philippians 1:12–14</strong>
-                    <span className={s.detMeta}>Context · detected 40s ago</span>
+                    <strong className={s.detMuted}>Philippians 1:12</strong>
+                    <span className={s.detMeta}>Reference · 100% · 40s ago</span>
                   </span>
-                  <span className={`mono ${s.detMeta}`}>↵ show</span>
+                  <span className={`mono ${s.detMeta}`}>Go live</span>
                 </div>
               </div>
             </div>
@@ -113,10 +121,8 @@ export default function HomePage(): React.JSX.Element {
 
       <section className={`page ${s.section}`}>
         <div className={s.sectionHead}>
-          <h2 className={s.h2}>Everything the media desk needs, in one window.</h2>
-          <p className={s.sectionLede}>
-            Built for volunteers who get five minutes of training before the service starts.
-          </p>
+          <h2 className={s.h2}>One app for the media desk.</h2>
+          <p className={s.sectionLede}>Bible, Service, Timer, Recorder and Assistant, as tabs in one window.</p>
         </div>
         <div className={s.grid}>
           {FEATURES.map((f) => (
@@ -131,8 +137,10 @@ export default function HomePage(): React.JSX.Element {
 
       <section className={`page ${s.section}`}>
         <div className={s.sectionHead}>
-          <h2 className={s.h2}>Pricing that fits a church budget.</h2>
-          <p className={s.sectionLede}>Start free on one device. Upgrade when the team grows.</p>
+          <h2 className={s.h2}>Free to run.</h2>
+          <p className={s.sectionLede}>
+            Paid plans add web output, ProPresenter output, 4K slide export and more signed-in devices.
+          </p>
         </div>
         <div className={s.miniPlans}>
           {(['free', 'standard', 'pro'] as const).map((id) => {
@@ -155,7 +163,7 @@ export default function HomePage(): React.JSX.Element {
 
       <section className={`page ${s.finalCta}`}>
         <h2 className={s.h2}>Put it on screen this Sunday.</h2>
-        <p className={s.sectionLede}>Free on one device, no card required.</p>
+        <p className={s.sectionLede}>Free to download. No account or card needed.</p>
         <div className={s.heroCta}>
           <Link href="/download" className={s.ctaPrimary}>
             Download AutoSermon

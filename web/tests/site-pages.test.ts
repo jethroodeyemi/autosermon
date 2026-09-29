@@ -491,7 +491,9 @@ describe('docs', () => {
       expect(body, doc.id).toContain(doc.crumb)
       for (const section of doc.sections) {
         expect(body, section.h).toContain(section.h)
-        expect(body, section.h).toContain(norm(section.p))
+        for (const text of [section.p, section.note, ...(section.steps ?? []), ...(section.list ?? [])]) {
+          if (text) expect(body, section.h).toContain(norm(text))
+        }
       }
       const current = await page
         .locator('aside[aria-label="Documentation"] [aria-current="page"]')

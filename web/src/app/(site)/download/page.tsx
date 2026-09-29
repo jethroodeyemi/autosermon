@@ -7,7 +7,7 @@ import d from './download.module.css'
 
 export const metadata: Metadata = {
   title: 'Download — AutoSermon',
-  description: 'AutoSermon for macOS, Windows and Linux. Free on one device, no card required.'
+  description: 'AutoSermon 1.0 for macOS, Windows and Linux. Free, and no account is needed to run it.'
 }
 
 export const dynamic = 'force-dynamic'
@@ -64,7 +64,7 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
       <section className={`page ${d.head}`}>
         <h1 className={d.h1}>Download AutoSermon</h1>
         <p className={s.sectionLede}>
-          Version {APP_VERSION}. Free on one device, no card required. The app updates itself from inside.
+          Version {APP_VERSION}. Free, with no account needed. Installed copies update themselves.
         </p>
       </section>
 
@@ -93,9 +93,7 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
       {!anyLive && (
         <section className={`page ${d.pending}`}>
           <p>
-            No build has been published yet. AutoSermon is in development — the source is here and the
-            desktop app is built from it, but there is nothing to hand you until the first release goes
-            out. <Link href="/contact">Ask to be told</Link> when it does.
+            No build has been published yet. <Link href="/contact">Ask to be told</Link> when one is.
           </p>
         </section>
       )}
@@ -103,17 +101,22 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
       <section className={`page ${d.notes}`}>
         <h2 className={d.h2}>After you install</h2>
         <ol className={d.steps}>
-          <li>Open AutoSermon and work through the four-step setup, or skip it.</li>
           <li>
-            Sign in if you have an account — the desktop app shows a short code and you approve it here in the
-            browser. It never asks for a password.
+            Open AutoSermon. Setup asks for a Bible translation, the screen the congregation sees, microphone
+            and camera permission and a theme. Skip setup to do it later.
           </li>
           <li>
-            Pick an audio input and an audience display in Settings, then press Start on the Bible tab.
+            In Settings → Transcription, install NVIDIA Nemotron + Parakeet (a one-time download) and choose
+            your microphone.
+          </li>
+          <li>Press Start on the Bible tab.</li>
+          <li>
+            For a paid plan, sign in: the app shows a short code and you approve it here in the browser. It
+            never asks for your password.
           </li>
         </ol>
         <p className={d.small}>
-          Stuck? The <Link href="/docs">quickstart</Link> walks through it in about four minutes.
+          Step by step: the <Link href="/docs">quickstart</Link>.
         </p>
       </section>
     </>

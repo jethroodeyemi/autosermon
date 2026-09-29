@@ -6,7 +6,7 @@ import c from './contact.module.css'
 
 export const metadata: Metadata = {
   title: 'Contact — AutoSermon',
-  description: 'Support, partnerships and community.'
+  description: 'Email AutoSermon about support, partnerships or the Scale plan.'
 }
 
 /**
@@ -42,7 +42,8 @@ export default function ContactPage(): React.JSX.Element {
       <div className={c.left}>
         <h1 className={c.h1}>Get in touch</h1>
         <p className={c.lede}>
-          Questions about a service on Sunday get answered first. Everything else within a day or two.
+          For a problem with the app, say which version you run (Settings → Version), which computer it is
+          on, and what happened on screen.
         </p>
 
         <div className={c.contacts}>

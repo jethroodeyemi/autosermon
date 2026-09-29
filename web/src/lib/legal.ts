@@ -20,7 +20,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '4 September 2026'
+export const LEGAL_UPDATED = '29 September 2026'
 
 export interface LegalSection {
   heading: string
@@ -73,8 +73,8 @@ export const PRIVACY: LegalDoc = {
       heading: 'Sermon audio, and when it leaves the room',
       body: [
         'This is the part worth reading closely, because it is your choice and the app does not make it for you.',
-        'In local transcription mode the speech model runs on your own computer and no audio is sent anywhere. In remote mode the audio goes to another machine on your own network that you have paired. In cloud mode the audio is sent to the speech provider you selected — AutoSermon Cloud, Deepgram, OpenAI, Groq or AssemblyAI — and is processed there under that company’s terms.',
-        'The same applies to the AI features. Scripture search, sermon notes, slide generation and the assistant send the text they are working on to whichever provider you chose: AutoSermon Cloud, OpenAI, Anthropic, Google Gemini, Groq, or a model running locally through Ollama, which sends nothing outward at all.'
+        'In local transcription mode the speech model runs on your own computer and no audio is sent anywhere. In remote mode another AutoSermon computer on your own network does the listening and sends this one its transcript. In cloud mode the audio is sent to the speech provider you selected — OpenAI, Groq or Google Gemini, with your own key — and is processed there under that company’s terms. If local transcription cannot start and you have set up a cloud provider, the app switches to it and says so on screen.',
+        'The same applies to the AI features. Scripture search, sermon notes, slide generation and the assistant send the text they are working on to whichever provider you chose: OpenAI, Anthropic, Google Gemini, Groq, or a model running locally through Ollama, which sends nothing outward at all. AutoSermon Cloud, our own provider, is not available yet.'
       ]
     },
     {
@@ -118,7 +118,8 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Changes',
       body: [
-        `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`
+        `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`,
+        'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.'
       ]
     }
   ]
@@ -163,7 +164,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Allowances',
       body: [
-        'Paid plans include an allowance of cloud transcription minutes and AI credits. These are measured as they are used and shown in your workspace and in the app. When an allowance is spent, the features that draw on it stop until the period resets or the plan is changed.',
+        'Plans include an allowance of cloud transcription minutes and AI credits for AutoSermon Cloud. AutoSermon Cloud is not available yet, so nothing is measured against them today. When it is, use will be shown in your workspace and in the app, and when an allowance is spent the features that draw on it stop until the period resets or the plan is changed.',
         'A church using its own provider keys pays that provider directly and spends none of our allowance.'
       ]
     },
@@ -208,7 +209,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Changes and law',
       body: [
-        'These terms change as the product does. Material changes are dated and described rather than slipped in.',
+        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet.',
         `Nothing here removes rights you have under the consumer or data protection law of the country you are in, and those laws apply whatever these terms say. Questions go to ${CONTACT}. Last updated ${LEGAL_UPDATED}.`
       ]
     }

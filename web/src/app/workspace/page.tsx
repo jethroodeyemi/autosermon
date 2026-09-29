@@ -75,7 +75,7 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
         <div className={w.pageHead}>
           <span className={w.eyebrow}>AutoSermon</span>
           <h1 className={w.h1}>Welcome back, {user.name ?? user.email.split('@')[0]}</h1>
-          <p className={w.sub}>Track your transcription minutes, AI credits, and connected devices.</p>
+          <p className={w.sub}>Your plan, its allowances and the computers signed in to it.</p>
         </div>
 
         <div className={w.stats}>
@@ -90,7 +90,7 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
             <span className={w.statLabel}>Minutes left</span>
             <span className={w.statValue}>{Math.max(0, limits.cloudMinutes - usedMinutes)}</span>
             <span className={w.statHint}>
-              {usedMinutes} of {hours(limits.cloudMinutes)} used
+              {usedMinutes} of {hours(limits.cloudMinutes)} used · cloud transcription, coming soon
             </span>
           </div>
           <div className={w.stat}>
@@ -98,7 +98,7 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
             <span className={w.statValue}>{Math.max(0, limits.aiCredits - usedCredits).toLocaleString()}</span>
             <span className={w.statHint}>
               {usedCredits.toLocaleString()} used this {limits.creditPeriod} of{' '}
-              {limits.aiCredits.toLocaleString()}
+              {limits.aiCredits.toLocaleString()} · AutoSermon Cloud, coming soon
             </span>
           </div>
           <div className={w.stat}>
@@ -114,7 +114,7 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
         <section className={w.card}>
           <div className={w.cardHead}>
             <h2 className={w.cardTitle}>Devices</h2>
-            <p className={w.cardSub}>Active sign-ins from your AutoSermon desktop app.</p>
+            <p className={w.cardSub}>Computers signed in to this account from the desktop app.</p>
             <span className={w.cardRight}>
               <span className={`mono ${w.cardSub}`}>
                 {devices.length} / {deviceCap} active
@@ -142,7 +142,7 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
         </section>
 
         <p className={w.sub}>
-          Need more minutes or AI credits?{' '}
+          Need more devices, web output or ProPresenter output?{' '}
           <Link href="/workspace/billing" style={{ textDecoration: 'underline' }}>
             Compare plans →
           </Link>

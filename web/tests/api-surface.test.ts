@@ -198,6 +198,7 @@ describe.skipIf(!up)('the method surface', () => {
     ['GET', '/api/v1/device/refresh'],
     ['GET', '/api/v1/device/revoke'],
     ['GET', '/api/v1/device/exchange'],
+    ['GET', '/api/v1/device/rename'],
     ['PUT', '/api/v1/me'],
     ['DELETE', '/api/v1/me'],
     ['GET', '/api/v1/billing/checkout'],
@@ -252,6 +253,7 @@ describe.skipIf(!up)('callers with no credential', () => {
     ['POST', '/api/v1/me'],
     ['POST', '/api/billing/checkout'],
     ['POST', '/api/billing/portal'],
+    ['POST', '/api/v1/device/rename'],
     ['DELETE', '/api/v1/devices/some-id']
   ]
 
@@ -487,6 +489,35 @@ describe.skipIf(!up)('device grants', () => {
 })
 
 /* ------------------------------------------------------ tenancy separation */
+
+describe.skipIf(!up)('a device renames itself', () => {
+  const alphaRow = () =>
+    prisma.device.findFirst({ where: { organizationId: alpha.orgId, installId: `${TAG}-alpha-1` } })
+
+  it('changes its own row, and the name is cleaned and bounded', async () => {
+    const res = await post('/api/v1/device/rename', { name: '  Sound\u0007 desk   PC  ' }, alphaToken)
+    expect(res.status).toBe(200)
+    expect(res.body.name).toBe('Sound desk PC')
+    expect((await alphaRow())?.name).toBe('Sound desk PC')
+
+    const long = await post('/api/v1/device/rename', { name: 'x'.repeat(200) }, alphaToken)
+    expect(long.body.name).toHaveLength(80)
+  })
+
+  it('refuses an empty name and leaves the row alone', async () => {
+    const before = (await alphaRow())?.name
+    const res = await post('/api/v1/device/rename', { name: '   ' }, alphaToken)
+    expect(res.status).toBe(400)
+    expect((await alphaRow())?.name).toBe(before)
+  })
+
+  it("cannot rename another church's device, whatever the body says", async () => {
+    const before = await prisma.device.findFirst({ where: { organizationId: beta.orgId } })
+    await post('/api/v1/device/rename', { name: 'Taken over', id: before?.id, deviceId: before?.id }, alphaToken)
+    const after = await prisma.device.findFirst({ where: { organizationId: beta.orgId } })
+    expect(after?.name).toBe(before?.name)
+  })
+})
 
 describe.skipIf(!up)('one church cannot reach another', () => {
   it('shows each device only its own account', async () => {

@@ -71,6 +71,26 @@ describe('plan tables agree with the desktop app', () => {
   it('nests each tier inside the next', () => {
     for (const f of PLANS.standard.features) expect(PLANS.pro.features).toContain(f)
   })
+
+  it('unlocks the same features on both sides', () => {
+    const quoted = (text: string): string[] => [...text.matchAll(/'(\w+)'/g)].map((m) => m[1])
+    const list = (name: string): string[] => {
+      const open = source.indexOf('= [', source.indexOf(`const ${name}`))
+      return quoted(source.slice(open, source.indexOf(']', open)))
+    }
+    const standard = list('STANDARD_FEATURES')
+    const pro = [...standard, ...list('PRO_FEATURES')]
+    const free = quoted(source.slice(source.indexOf('  free: {')).match(/features: \[([^\]]*)\]/)![1])
+
+    expect(PLANS.free.features).toEqual(free)
+    expect(PLANS.standard.features).toEqual(standard)
+    expect(PLANS.pro.features).toEqual(pro)
+  })
+
+  it.each<PlanId>(['free', 'standard', 'pro', 'scale'])('%s blurb matches', (id) => {
+    const block = source.slice(source.indexOf(`  ${id}: {`))
+    expect(block.match(/blurb: '([^']*)'/)![1]).toBe(PLANS[id].blurb)
+  })
 })
 
 describe('allowance windows match the desktop', () => {

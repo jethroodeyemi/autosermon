@@ -30,6 +30,17 @@
 .section { display: flex; flex-direction: column; gap: 10px; padding-top: 24px; border-top: 1px solid var(--border); }
 .h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -0.015em; }
 .p { margin: 0; color: var(--fg-muted); line-height: 1.65; text-wrap: pretty; }
+.list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; color: var(--fg-muted); line-height: 1.6; }
+.note {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 2px solid var(--border-strong);
+  background: var(--surface);
+  border-radius: 0 var(--r) var(--r) 0;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
 
 .code {
   margin: 4px 0 0;
