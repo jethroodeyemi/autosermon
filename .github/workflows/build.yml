@@ -16,7 +16,8 @@ name: Build
 # pipeline.
 #
 # Repository secrets: DO_KEY_ID and DO_SECRET_KEY (the bucket's own key) and
-# DATABASE_URL (the site's database), for the publishing steps only.
+# DATABASE_URL (the site's database), for the publishing steps only; the
+# PARTNER_CENTER_* four, which let a release submit to the Microsoft Store.
 
 on:
   push:
@@ -43,6 +44,9 @@ jobs:
     env:
       PUBLISH: ${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-') }}
       TRIAL: ${{ !(startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')) }}
+      # The Microsoft Store product, and whether the repository can submit to it.
+      STORE_ID: 9N3G4N7J0HBM
+      STORE_READY: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET != '' }}
     defaults:
       run:
         shell: bash
@@ -242,6 +246,53 @@ jobs:
           npm ci --prefix web --no-audit --no-fund
           (cd web && npx prisma generate)
           node scripts/publish-release.mjs "release/$VERSION"
+
+      # ----------------------------------------------------- Microsoft Store
+
+      # A release also submits the Store package, with build/release-notes.md
+      # as "What's new", and Microsoft certifies it, usually within a day. It
+      # needs a Microsoft Entra app added in Partner Center with the Manager
+      # role, in four secrets: PARTNER_CENTER_TENANT_ID, _SELLER_ID, _CLIENT_ID
+      # and _CLIENT_SECRET. Without them the autosermon-microsoft-store artifact
+      # is uploaded by hand. A trial signs in and reads the product, nothing more.
+      - name: Set up the Microsoft Store CLI
+        if: matrix.os == 'windows' && env.STORE_READY == 'true'
+        uses: microsoft/microsoft-store-apppublisher@v1.1
+
+      - name: Sign in to Partner Center
+        if: matrix.os == 'windows' && env.STORE_READY == 'true'
+        env:
+          TENANT: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+        run: msstore reconfigure --tenantId "$TENANT" --sellerId "$SELLER" --clientId "$CLIENT" --clientSecret "$SECRET"
+
+      - name: Read the Store product
+        if: matrix.os == 'windows' && env.STORE_READY == 'true' && env.TRIAL == 'true'
+        run: |
+          msstore apps get "$STORE_ID"
+          msstore submission status "$STORE_ID"
+
+      - name: Submit the package to the Microsoft Store
+        if: matrix.os == 'windows' && env.STORE_READY == 'true' && env.PUBLISH == 'true'
+        shell: pwsh
+        run: |
+          $dir = "release/$env:VERSION"
+          # The CLI takes .msix; an .appx is the same package under the older name.
+          $msix = "$dir/AutoSermon-$env:VERSION-x64.msix"
+          Copy-Item "$dir/AutoSermon-$env:VERSION-x64.appx" $msix
+          # A draft first: publishing recreates the draft from the last published
+          # submission, so the notes go on after it and the commit comes last.
+          msstore publish . --inputFile $msix --appId $env:STORE_ID --noCommit
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $notes = (node scripts/store-release-notes.mjs) -join "`n"
+          $submission = msstore submission get $env:STORE_ID | ConvertFrom-Json
+          $submission.Listings.'en-us'.BaseListing.ReleaseNotes = $notes
+          msstore submission update $env:STORE_ID ($submission | ConvertTo-Json -Depth 100 -Compress)
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          msstore submission publish $env:STORE_ID
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - uses: actions/upload-artifact@v4
         if: env.PUBLISH != 'true'
