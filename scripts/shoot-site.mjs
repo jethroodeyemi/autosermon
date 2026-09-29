@@ -15,7 +15,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const ROOT = process.cwd()
-const OUT = resolve(ROOT, 'web/public/shots')
+/*
+ * SHOTS_OUT, SHOTS_SIZE (e.g. 1920x1080) and SHOTS_FULL=1 make the Microsoft
+ * Store's set: its screenshots are whole windows, 1366x768 or larger.
+ */
+const OUT = process.env.SHOTS_OUT ? resolve(process.env.SHOTS_OUT) : resolve(ROOT, 'web/public/shots')
+const [W, H] = (process.env.SHOTS_SIZE ?? '1600x1000').split('x').map(Number)
+const FULL = process.env.SHOTS_FULL === '1'
 mkdirSync(OUT, { recursive: true })
 
 const userData = mkdtempSync(join(tmpdir(), 'autosermon-site-shots-'))
@@ -38,12 +44,12 @@ const page = await app.firstWindow()
 await page.waitForLoadState('domcontentloaded')
 await page.waitForSelector('header', { timeout: 30_000 })
 // 16:10 at 2x: big enough to read, and the proportion the site lays out for.
-await page.setViewportSize({ width: 1600, height: 1000 })
+await page.setViewportSize({ width: W, height: H })
 
 const store = (fn, arg) => page.evaluate(fn, arg)
 const shot = async (name, clip) => {
   await page.waitForTimeout(500)
-  await page.screenshot({ path: join(OUT, `${name}.png`), ...(clip ? { clip } : {}) })
+  await page.screenshot({ path: join(OUT, `${name}.png`), ...(clip && !FULL ? { clip } : {}) })
   console.log('shot', name)
 }
 
