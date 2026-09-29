@@ -189,7 +189,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       driver: null,
       accelerable: false,
       reason:
-        'whisper.cpp publishes no build that uses AMD or Intel graphics on Windows. This computer transcribes on its processor.'
+        'whisper.cpp publishes no build that uses AMD or Intel graphics. This computer transcribes on its processor.'
     }
   }
 

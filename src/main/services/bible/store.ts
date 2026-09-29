@@ -444,7 +444,24 @@ export class BibleStore {
       if (name === MANIFEST_FILE || name.toLowerCase().endsWith('.index.json')) continue
       const id = normaliseId(name.slice(0, -5))
       if (!id) continue
-      const file = join(this.dir, name)
+      let file = join(this.dir, name)
+      /*
+       * Every read goes through filePath(id), "NIV.json". A file dropped in
+       * as "niv.json" was listed and then never found on Linux, where names
+       * differ by case, so it takes the name the reads use — unless a file
+       * already has that name.
+       */
+      if (name !== `${id}.json`) {
+        const canonical = this.filePath(id)
+        if (names.includes(`${id}.json`)) continue
+        try {
+          await rename(file, canonical)
+          file = canonical
+        } catch (err) {
+          log.warn(`bible: could not rename "${name}" to ${id}.json`, err)
+          continue
+        }
+      }
       let info: { size: number; mtimeMs: number }
       try {
         const s = await stat(file)

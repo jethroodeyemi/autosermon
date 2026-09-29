@@ -27,6 +27,8 @@ const PRIVACY_URLS: Record<'darwin' | 'win32', Record<'microphone' | 'camera', s
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const mediaStatus = (kind: 'microphone' | 'camera'): PermissionState['microphone'] => {
+  // Linux gives no program its own say over the microphone or camera: whoever can open the device may.
+  if (process.platform === 'linux') return 'granted'
   if (process.platform !== 'darwin' && process.platform !== 'win32') return 'unknown'
   try {
     switch (systemPreferences.getMediaAccessStatus(kind)) {
@@ -101,7 +103,7 @@ const mod: ServiceModule = {
         } catch (err) {
           context.toast('error', `Could not open the privacy settings: ${errorText(err)}`)
         }
-      } else {
+      } else if (process.platform !== 'linux') {
         context.toast('info', `Grant ${what} access to AutoSermon in your system settings.`)
       }
       return permissions()

@@ -1843,23 +1843,27 @@ const liftBinary = async (dir: string): Promise<string | null> => {
   return (await fileSize(lifted)) > 0 ? lifted : null
 }
 
-/** The first runnable-looking binary in a freshly unpacked directory. */
+/**
+ * The engine in a freshly unpacked directory, by the order of BINARY_NAMES.
+ *
+ * Not the first name the directory lists: the Linux archive carries the
+ * deprecated `main` stub beside `whisper-cli`, the listing order is the
+ * filesystem's, and taking the stub failed the whole install when engineRuns
+ * found it only says "deprecated".
+ */
 const firstBinaryIn = async (dir: string): Promise<string | null> => {
-  const walk = async (at: string, depth: number): Promise<string | null> => {
-    if (depth > 3) return null
-    const entries = await fs.readdir(at, { withFileTypes: true }).catch(() => [])
-    for (const entry of entries) {
+  const found: string[] = []
+  const walk = async (at: string, depth: number): Promise<void> => {
+    if (depth > 3) return
+    for (const entry of await fs.readdir(at, { withFileTypes: true }).catch(() => [])) {
       const full = path.join(at, entry.name)
-      if (entry.isDirectory()) {
-        const deeper = await walk(full, depth + 1)
-        if (deeper) return deeper
-      } else if (BINARY_NAMES.includes(entry.name)) {
-        return full
-      }
+      if (entry.isDirectory()) await walk(full, depth + 1)
+      else if (BINARY_NAMES.includes(entry.name)) found.push(full)
     }
-    return null
   }
-  return walk(dir, 0)
+  await walk(dir, 0)
+  const rank = (file: string): number => BINARY_NAMES.indexOf(path.basename(file))
+  return found.sort((a, b) => rank(a) - rank(b))[0] ?? null
 }
 
 const BINARY_NAMES =

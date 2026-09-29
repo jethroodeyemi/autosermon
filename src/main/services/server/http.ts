@@ -583,7 +583,12 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         return fail(res, 404, 'file missing')
       }
       res.setHeader('Cache-Control', 'public, max-age=300')
-      res.sendFile(full, { dotfiles: 'deny' }, (err) => {
+      /*
+       * Relative to the media root, so only the path inside it is checked for
+       * dotfiles. Given the whole path, send refused every file on Linux, whose
+       * profile lives under ~/.config.
+       */
+      res.sendFile(path.relative(root, full), { root, dotfiles: 'deny' }, (err) => {
         if (err && !res.headersSent) fail(res, 404, 'not found')
       })
     })

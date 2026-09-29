@@ -30,6 +30,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
 import { mediaStore } from '../media'
 import { createHttpApp, orderedSlides, type Controls } from './http'
+import { lanAddresses } from './lan'
 import { SocketHub, isChannel, type Channel } from './sockets'
 import { SyncManager } from './sync'
 import { appVersion } from '../../version'
@@ -69,23 +70,14 @@ const describe = (err: unknown): string => (err instanceof Error ? err.message :
 
 /* --------------------------------------------------------------- network */
 
-/** Every non-internal IPv4 address this machine answers on. */
+/** Every non-internal IPv4 address this machine answers on, the building's network first (lan.ts). */
 const addresses = (): string[] => {
-  const out: string[] = []
   try {
-    for (const entries of Object.values(networkInterfaces())) {
-      for (const entry of entries ?? []) {
-        if (entry.internal) continue
-        // Node <18 reported family as the number 4; both shapes are accepted.
-        if (entry.family !== 'IPv4' && (entry.family as string | number) !== 4) continue
-        if (!entry.address || entry.address.startsWith('169.254.')) continue
-        out.push(entry.address)
-      }
-    }
+    return lanAddresses(networkInterfaces())
   } catch (err) {
     log.warn('server: could not enumerate network interfaces', err)
+    return []
   }
-  return out
 }
 
 const configuredPort = (): number => {

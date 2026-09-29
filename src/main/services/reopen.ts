@@ -24,7 +24,8 @@
  * travels as -EncodedCommand, so no path can break its quoting.
  */
 import { spawn } from 'node:child_process'
-import { basename } from 'node:path'
+// Windows paths, split by Windows' rules wherever this is built or tested.
+import { win32 } from 'node:path'
 
 /** Longest the watcher waits for an installer before opening the app regardless. */
 export const REOPEN_WAIT_MINUTES = 10
@@ -34,7 +35,7 @@ const quoted = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
 /** The watcher's script: wait for the app, then the installer, then open the app. */
 export const reopenScript = (installer: string, exe: string, pid: number): string => {
-  const process = basename(installer).replace(/\.exe$/i, '')
+  const process = win32.basename(installer).replace(/\.exe$/i, '')
   return [
     `Wait-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue`,
     `$until = (Get-Date).AddMinutes(${REOPEN_WAIT_MINUTES})`,

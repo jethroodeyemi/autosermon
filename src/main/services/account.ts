@@ -31,6 +31,7 @@ import {
 import type { ServiceContext, ServiceModule } from '../context'
 import { ClerkError, ClerkSession, type SignInStep } from './clerk'
 import type { FormStep } from '../../shared/ipc'
+import { keychainAvailable } from '../keychain'
 import { log } from '../log'
 import { appVersion } from '../version'
 
@@ -138,7 +139,7 @@ const saveToken = async (token: string | null): Promise<void> => {
       await unlink(tokenFile()).catch(() => undefined)
       return
     }
-    const usable = safeStorage.isEncryptionAvailable()
+    const usable = keychainAvailable()
     const body = usable
       ? JSON.stringify({ enc: true, v: safeStorage.encryptString(token).toString('base64') })
       : JSON.stringify({ enc: false, v: token })

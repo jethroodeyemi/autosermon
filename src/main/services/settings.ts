@@ -16,6 +16,7 @@ import { defaultSettings } from '../../shared/defaults'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
 import type { AppPaths, ServiceContext, ServiceModule } from '../context'
+import { keychainAvailable } from '../keychain'
 import { log } from '../log'
 
 /** Cross-service surface published as `ctx.services.secrets`. */
@@ -235,7 +236,7 @@ function warnPlaintextOnce(): void {
 
 /** Re-encode every stored value when the encryption mode changes. */
 function alignEncryptionMode(): boolean {
-  const available = safeStorage.isEncryptionAvailable()
+  const available = keychainAvailable()
   if (!available) warnPlaintextOnce()
   if (available === secrets.encrypted) return available
 

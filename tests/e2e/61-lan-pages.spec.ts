@@ -56,6 +56,24 @@ test.afterAll(async () => {
   await h?.close()
 })
 
+test('serves the library’s media to the browser display', async () => {
+  // A 1×1 PNG. On Linux the profile lives under ~/.config, and the server once refused every file for that dot.
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64'
+  )
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-asset-')), 'welcome slide.png')
+  writeFileSync(file, png)
+  const [asset] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  expect(asset, 'the picture was not imported').toBeTruthy()
+
+  const res = await fetch(`${base}/asset/${encodeURIComponent(asset.id)}`)
+  expect(res.status).toBe(200)
+  expect(Buffer.from(await res.arrayBuffer()).equals(png), 'the bytes served are not the file').toBe(true)
+  expect((await fetch(`${base}/asset/no-such-asset`)).status).toBe(404)
+  await invoke(h.page, 'media:delete', asset.id).catch(() => undefined)
+})
+
 test('the index names this machine and links to all three pages', async () => {
   const { page, external } = await open('/')
   expect(external, 'a LAN page must not fetch anything from outside the building').toEqual([])
