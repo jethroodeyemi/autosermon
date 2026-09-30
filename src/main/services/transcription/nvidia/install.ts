@@ -237,7 +237,29 @@ const componentInstalled = async (ctx: ServiceContext, c: NvidiaComponent): Prom
 export const modelInstalled = async (ctx: ServiceContext, def: NvidiaModelDef): Promise<boolean> =>
   (await componentInstalled(ctx, def.stream)) && (await componentInstalled(ctx, def.settle))
 
-const fetchTo = async (ctx: ServiceContext, what: { label: string; url: string; bytes: number }, dest: string): Promise<void> => {
+/**
+ * How an install reports itself when something other than toasts shows it.
+ *
+ * The automatic install for a new user (auto-model.ts) draws one bar for the
+ * whole download, so it needs the bytes as they arrive, and a toast for every
+ * quarter of every one of ten files would bury the screen it is drawn on.
+ */
+export interface InstallProgress {
+  /** Bytes as they arrive; a file already on disk is counted once, whole. */
+  onBytes?: (bytes: number) => void
+  /** No toasts: the caller says what is happening. */
+  quiet?: boolean
+}
+
+/** Roughly what the engine's two tarballs weigh together, for a progress bar before their sizes are known. */
+export const ENGINE_BYTES = 20_000_000
+
+const fetchTo = async (
+  ctx: ServiceContext,
+  what: { label: string; url: string; bytes: number },
+  dest: string,
+  progress: InstallProgress = {}
+): Promise<void> => {
   const part = `${dest}.part`
   await fs.mkdir(path.dirname(dest), { recursive: true })
   const res = await fetch(what.url)
@@ -255,6 +277,8 @@ const fetchTo = async (ctx: ServiceContext, what: { label: string; url: string; 
       const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
       seen += chunk.length
       if (!out.write(chunk)) await once(out, 'drain')
+      progress.onBytes?.(chunk.length)
+      if (progress.quiet) continue
       const pct = Math.floor((seen / total) * 100)
       if (pct >= said + 25 && pct < 100) {
         said = pct - (pct % 25)
@@ -300,7 +324,10 @@ export const untar = (gz: Uint8Array): Map<string, Uint8Array> => {
 }
 
 /** The engine: two tarballs, each checked against what npm says it published. */
-export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean; error?: string }> => {
+export const installEngine = async (
+  ctx: ServiceContext,
+  progress: InstallProgress = {}
+): Promise<{ ok: boolean; error?: string }> => {
   const native = nativeFor()
   if (!native) {
     return { ok: false, error: 'The speech engine is not available for this computer.' }
@@ -309,10 +336,10 @@ export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean;
   if (await engineInstalled(ctx)) return { ok: true }
   const dir = engineDir(ctx)
   try {
-    ctx.toast('info', 'Downloading the speech engine…')
+    if (!progress.quiet) ctx.toast('info', 'Downloading the speech engine…')
     for (const tb of tarballs) {
       const tmp = path.join(dir, `${tb.name}-${ENGINE_VERSION}.tgz`)
-      await fetchTo(ctx, { label: 'Speech engine', url: tb.url, bytes: 10_000_000 }, tmp)
+      await fetchTo(ctx, { label: 'Speech engine', url: tb.url, bytes: 10_000_000 }, tmp, progress)
       const bytes = await fs.readFile(tmp)
       await fs.rm(tmp, { force: true })
       const digest = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
@@ -330,22 +357,29 @@ export const installEngine = async (ctx: ServiceContext): Promise<{ ok: boolean;
   }
 }
 
-export const installNvidiaModel = async (ctx: ServiceContext, id: string): Promise<{ ok: boolean; error?: string }> => {
+export const installNvidiaModel = async (
+  ctx: ServiceContext,
+  id: string,
+  progress: InstallProgress = {}
+): Promise<{ ok: boolean; error?: string }> => {
   const def = nvidiaModel(id)
   if (!def) return { ok: false, error: `Unknown speech model "${id}".` }
-  const engine = await installEngine(ctx)
+  const engine = await installEngine(ctx, progress)
   if (!engine.ok) return engine
   try {
     for (const c of [def.stream, def.settle]) {
       for (const [name, bytes] of c.files) {
         const dest = path.join(componentDir(ctx, c), name)
-        if ((await sizeOf(dest)) === bytes) continue
-        await fetchTo(ctx, { label: `${def.name} (${name})`, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest)
+        if ((await sizeOf(dest)) === bytes) {
+          progress.onBytes?.(bytes)
+          continue
+        }
+        await fetchTo(ctx, { label: `${def.name} (${name})`, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, progress)
         const got = await sizeOf(dest)
         if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
       }
     }
-    ctx.toast('success', `${def.name} installed.`)
+    if (!progress.quiet) ctx.toast('success', `${def.name} installed.`)
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }

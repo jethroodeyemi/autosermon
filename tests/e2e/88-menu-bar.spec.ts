@@ -87,15 +87,21 @@ test('"?" opens the shortcuts, as the account menu says, but not while typing', 
   await closeOverlays()
 })
 
-test('Output Theme opens the output theme editor', async () => {
-  await clickMenu('Output', 'Output Theme…')
+test('Scripture Theme opens the theme editor', async () => {
+  await clickMenu('Output', 'Scripture Theme…')
   await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
   await closeOverlays()
 })
 
-test('Go Live, Blackout and Clear Output drive the program', async () => {
+test('Output On, Output Off, Blackout and Clear Output drive the program', async () => {
   await invoke(h.page, 'program:setLive', false)
-  await clickMenu('Output', 'Go Live')
+  await clickMenu('Output', 'Output On')
+  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
+  await expect(h.page.locator('[data-tour="audience"]')).toHaveText('Output on')
+  await clickMenu('Output', 'Output Off')
+  await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(false)
+  await expect(h.page.locator('[data-tour="audience"]')).toHaveText('Output off')
+  await clickMenu('Output', 'Output On')
   await expect.poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).live).toBe(true)
 
   const before = (await invoke<ProgramState>(h.page, 'program:state')).blackout

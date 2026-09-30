@@ -298,6 +298,24 @@ export class SyncManager {
       else await controls.clearMedia()
     }
 
+    /*
+     * The props layer, taken whole: which props, in what order, and when each
+     * went up, so a ticker here runs in step with the other desk's. A peer on
+     * a build from before props sends none, which says nothing about them —
+     * it is not a request to take ours down.
+     */
+    if (Array.isArray(state.props)) {
+      const shape = (list: ProgramState['props'] | undefined): string =>
+        JSON.stringify((list ?? []).map((p) => [p.id, p.at, p.slide]))
+      if (shape(local?.props) !== shape(state.props)) await controls.setProps(state.props)
+    }
+    // Messages the same way, with the values typed and the time each comes down.
+    if (Array.isArray(state.messages)) {
+      const shape = (list: ProgramState['messages'] | undefined): string =>
+        JSON.stringify((list ?? []).map((m) => [m.id, m.at, m.until, m.text, m.values, m.slide]))
+      if (shape(local?.messages) !== shape(state.messages)) await controls.setMessages(state.messages)
+    }
+
     if (local && local.blackout !== state.blackout) await controls.blackout(state.blackout)
   }
 

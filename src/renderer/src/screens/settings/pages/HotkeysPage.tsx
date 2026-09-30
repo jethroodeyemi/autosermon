@@ -31,6 +31,8 @@ const LABELS: Record<string, { label: string; desc?: string }> = {
   clearOutput: { label: 'Clear output' },
   clearSlideLayer: { label: 'Clear slide layer', desc: 'Leaves the background up' },
   clearMediaLayer: { label: 'Clear media layer', desc: 'Leaves the slide up' },
+  clearPropsLayer: { label: 'Clear props' },
+  clearMessagesLayer: { label: 'Clear messages' },
   stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item' },
   toggleStageTimer: { label: 'Start / pause stage timer' },
   quickTimer: { label: 'Quick timer' },

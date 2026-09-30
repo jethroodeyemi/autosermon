@@ -14,6 +14,11 @@
  * than downloading them again, and NVIDIA_MODELS_KEEP a folder to leave a
  * downloaded copy in. The engine is always downloaded, because it is the part
  * that differs. E2E_EXECUTABLE runs it against a packaged build (helpers.ts).
+ *
+ * Last, a new user's install: a second empty profile, launched with the
+ * automatic install on (AUTOSERMON_AUTO_MODEL=1; the harness keeps it off),
+ * fetches the pair by itself, and a Start pressed meanwhile waits for it. It
+ * is handed the weights installed above, so only the engine downloads again.
  */
 import { expect, test } from '@playwright/test'
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,7 +26,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { NVIDIA_DEFAULT, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
-import type { TranscriptLine } from '../../src/shared/types'
+import type { TranscriptLine, TranscriptionStatus } from '../../src/shared/types'
 
 const MODEL = nvidiaModel(NVIDIA_DEFAULT)!
 const CLIP = `https://huggingface.co/${MODEL.stream.repo}/resolve/main/test_wavs/1.wav`
@@ -174,4 +179,64 @@ test('writes down what it hears, through the engine it just installed', async ()
   const share = heardShare(SAID, written)
   console.log(`heard ${(share * 100).toFixed(0)}% of the reading on ${where}: "${written}"`)
   expect(share, `wrote down "${written}"`).toBeGreaterThanOrEqual(0.85)
+})
+
+type Offered = Array<{ id: string; installed: boolean; recommended: boolean }>
+
+test('a new profile installs the pair by itself, and a Start pressed meanwhile waits for it', async () => {
+  test.skip(!(await online()), 'no network to download the engine with')
+  const offered = await invoke<Offered>(h.page, 'transcribe:localModels')
+  const pair = offered.find((m) => m.id === NVIDIA_DEFAULT)
+  // A computer the pair does not fit is given a Whisper model instead, which is not what this proves.
+  test.skip(pair?.recommended !== true, `this computer is recommended ${offered.find((m) => m.recommended)?.id ?? 'nothing'}`)
+  expect(pair?.installed, 'the pair was not installed by the tests above').toBe(true)
+
+  // The weights from the profile above, as NVIDIA_MODELS_FROM does; the engine is left to download.
+  const profile = mkdtempSync(join(tmpdir(), 'autosermon-e2e-'))
+  for (const c of [MODEL.stream, MODEL.settle]) {
+    cpSync(join(h.userData, 'models', 'nvidia', c.dir), join(profile, 'models', 'nvidia', c.dir), { recursive: true })
+  }
+  const started = Date.now()
+  const auto = await launch({ userData: profile, env: { AUTOSERMON_AUTO_MODEL: '1' } })
+  try {
+    const status = (): Promise<TranscriptionStatus> => invoke<TranscriptionStatus>(auto.page, 'transcribe:status')
+    const installed = async (): Promise<boolean> =>
+      (await invoke<Offered>(auto.page, 'transcribe:localModels')).find((m) => m.id === NVIDIA_DEFAULT)?.installed === true
+
+    // Nobody asks: setup is skipped (helpers.ts), so it begins at launch.
+    await expect
+      .poll(async () => (await status()).setup?.state ?? ((await installed()) ? 'installed' : 'nothing'), {
+        message: 'the app did not begin installing the pair by itself',
+        timeout: 30_000
+      })
+      .toMatch(/^(downloading|installed)$/)
+
+    // Start at once, the way a new operator would: no error, and it says it will start.
+    await invoke(auto.page, 'settings:patch', { transcription: { microphoneId: 'no-such-microphone' } })
+    await invoke(auto.page, 'transcribe:start', 'local')
+    const pressed = await status()
+    expect(pressed.state, `Start during the download failed: ${pressed.message ?? ''}`).not.toBe('error')
+    if (pressed.state === 'starting' && pressed.setup) {
+      expect(pressed.setup.state).toBe('downloading')
+      expect(pressed.setup.startsAfter, 'the panel is not told the Start is waiting').toBe(true)
+    }
+
+    // It lands, and the waiting Start begins listening on what it installed.
+    await expect
+      .poll(async () => {
+        const now = await status()
+        return now.state === 'error' ? `error: ${now.message ?? ''}` : now.setup?.state === 'failed' ? `failed: ${now.setup.message}` : now.state
+      }, { message: 'the Start never began listening', timeout: 15 * 60_000, intervals: [1000] })
+      .toBe('listening')
+    console.log(`installed by itself and listening on ${where} in ${((Date.now() - started) / 1000).toFixed(0)} s`)
+    expect(await installed(), 'listening, but the pair is not reported installed').toBe(true)
+    expect((await status()).setup, 'the download finished but the panel still shows it').toBeUndefined()
+    await invoke(auto.page, 'transcribe:stop').catch(() => undefined)
+
+    // Finished, so a model the operator removes later is not fetched again.
+    const record = JSON.parse(readFileSync(join(profile, 'models', 'auto-install.json'), 'utf8')) as { state: string }
+    expect(record.state).toBe('done')
+  } finally {
+    await auto.close()
+  }
 })

@@ -60,7 +60,7 @@ const shelfOrder = async (): Promise<string[]> => {
 }
 
 test('the dock is on screen under the deck, with the media already in it', async () => {
-  await expect(dock(), 'the media dock is not on the Service screen').toBeVisible()
+  await expect(dock(), 'the media dock is not on the Presentation screen').toBeVisible()
   await expect(cells(), 'the dock is not showing the imported media').toHaveCount(3)
   await expect(dock().locator('text=All media')).toBeVisible()
 })

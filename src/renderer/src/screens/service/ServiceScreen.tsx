@@ -17,8 +17,10 @@ import { useAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { liveSlideIndex, programSlideIndex } from '@/lib/live'
+import { slideThemeId, themeItemSlide } from '@/lib/theme'
 import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
 import {
+  Badge,
   Button,
   ConfirmDialog,
   Dot,
@@ -37,8 +39,7 @@ import { DestinationDialog, type Destination } from '@/overlays/DestinationDialo
 import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from './MediaDock'
 import { LibrarySidebar } from './LibrarySidebar'
-import { ProgramPanel } from './ProgramPanel'
-import { TranscriptPanel } from './TranscriptPanel'
+import { RAIL_PANEL, RightRail, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { cloneSlide, slideText, useAssetResolver } from './SlideCard'
 import s from './service.module.css'
@@ -47,7 +48,8 @@ import { isMac, keyLabel } from '@/lib/chord'
 const PANELS: PanelSpec[] = [
   { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
   { id: 'stage', flex: true },
-  { id: 'rail', defaultSize: 360, minSize: 300, maxSize: 560 }
+  // The right column, shared with the Bible screen: see RightRail.
+  RAIL_PANEL
 ]
 const PANEL_IDS = PANELS.map((p) => p.id)
 
@@ -129,6 +131,7 @@ export const ServiceScreen: React.FC = () => {
   const media = useStore((st) => st.media)
   const deleteItem = useStore((st) => st.deleteItem)
   const addSlides = useStore((st) => st.addSlides)
+  const addNewSlides = useStore((st) => st.addNewSlides)
   const updateSlide = useStore((st) => st.updateSlide)
   const updateSlides = useStore((st) => st.updateSlides)
   const removeSlide = useStore((st) => st.removeSlide)
@@ -142,7 +145,7 @@ export const ServiceScreen: React.FC = () => {
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
   const resolveAsset = useAssetResolver()
-  const { initialSizes, onSizes } = useLocalPanelSizes('service', settings?.panels, savePanelSizes, PANEL_IDS)
+  const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS)
   // Its own group id, so the dock's height is remembered apart from the
   // sidebar and rail widths.
   const stagePanels = useLocalPanelSizes('serviceStage', settings?.panels, savePanelSizes, STAGE_PANEL_IDS)
@@ -274,17 +277,18 @@ export const ServiceScreen: React.FC = () => {
   const newSlide = useCallback(
     async (at?: number): Promise<void> => {
       if (!item) return
+      // The preset only shows in an item with no theme; a themed item's own look replaces it.
       const slide = textSlide('New slide', {
         background: gradientBg(PRESET_BACKGROUNDS[item.slides.length % PRESET_BACKGROUNDS.length])
       })
-      await addSlides(item.id, [slide], at)
+      await addNewSlides(item.id, [slide], at)
       const index = at ?? item.slides.length
       setSelection([index])
       anchor.current = index
       selectSlide(index)
       stageRef.current?.focus()
     },
-    [addSlides, item, selectSlide]
+    [addNewSlides, item, selectSlide]
   )
 
   const copySlides = useCallback(
@@ -312,10 +316,11 @@ export const ServiceScreen: React.FC = () => {
         push('info', 'Nothing to paste.')
         return
       }
-      await addSlides(item.id, [textSlide(text)], at)
+      // Copied slides keep their look; plain text becomes a new slide of this item.
+      await addNewSlides(item.id, [textSlide(text)], at)
       push('success', 'Pasted the clipboard as a slide.')
     },
-    [addSlides, item, push]
+    [addNewSlides, addSlides, item, push]
   )
 
   /**
@@ -417,26 +422,67 @@ export const ServiceScreen: React.FC = () => {
 
   /* ----------------------------------------------------------- menus */
 
-  const themeItems = useCallback(
-    (target: ServiceItem | null): MenuItemSpec[] => {
-      /*
-       * The themes ticked "Show in menus" in Settings → Themes, and the one
-       * this item wears even if it is not, so the tick still says what it is.
-       */
-      const shown = themes.filter((t) => t.active || t.id === target?.themeId)
+  const defaultThemeId = settings?.ui.defaultThemeId ?? null
+
+  /**
+   * A Theme submenu: the themes ticked "Show in menus" in Settings → Themes,
+   * and the one ticked here even if it is not, so the tick still says what it
+   * is. The theme new items start with is tagged. Built-ins used to read
+   * "(default)", every one of them, which said nothing about which was.
+   */
+  const themeRows = useCallback(
+    (ticked: string | null, pick: (t: Theme) => void): MenuItemSpec[] => {
+      const shown = themes.filter((t) => t.active || t.id === ticked)
       const rows: MenuItemSpec[] = shown.length
         ? shown.map((t: Theme) => ({
-            label: t.name + (t.system ? ' (default)' : ''),
-            checked: target?.themeId === t.id,
-            onSelect: () => {
-              if (!target) return
-              void applyTheme(target.id, t.id).then(() => push('success', `Applied “${t.name}”.`))
-            }
+            label:
+              t.id === defaultThemeId ? (
+                <>
+                  {t.name} <Badge title="New items start with this theme">Default</Badge>
+                </>
+              ) : (
+                t.name
+              ),
+            checked: ticked === t.id,
+            onSelect: () => pick(t)
           }))
         : [{ label: 'No themes yet', disabled: true }]
       return [...rows, { sep: true }, { label: 'Manage themes…', onSelect: () => setSettingsPage('themes') }]
     },
-    [applyTheme, push, setSettingsPage, themes]
+    [defaultThemeId, setSettingsPage, themes]
+  )
+
+  /** The whole item: every slide, and the theme recorded on it. */
+  const themeItems = useCallback(
+    (target: ServiceItem | null): MenuItemSpec[] =>
+      themeRows(target?.themeId ?? null, (t) => {
+        if (!target) return
+        void applyTheme(target.id, t.id).then(() => push('success', `Applied “${t.name}”.`))
+      }),
+    [applyTheme, push, themeRows]
+  )
+
+  /**
+   * Just these slides. The item keeps its theme, so the slides made in it
+   * later still take the item's look, not this one.
+   *
+   * The tick is the theme the slides are wearing, when all of them wear the
+   * same one and it can be told (see slideThemeId); otherwise nothing is.
+   */
+  const slideThemeItems = useCallback(
+    (target: ServiceItem, indices: number[]): MenuItemSpec[] => {
+      const worn = indices.map((i) => (target.slides[i] ? slideThemeId(target.slides[i], themes, target.themeId) : null))
+      const shared = worn.length > 0 && worn.every((id) => id !== null && id === worn[0]) ? worn[0] : null
+      return themeRows(shared, (t) => {
+        void updateSlides(target.id, indices, (sl) => themeItemSlide(sl, t)).then(() =>
+          push(
+            'success',
+            indices.length === 1 ? `Applied “${t.name}” to the slide.` : `Applied “${t.name}” to ${indices.length} slides.`
+          )
+        )
+      })
+    },
+    [push, themeRows, themes, updateSlides]
   )
 
   const downloadImages = useCallback(
@@ -795,7 +841,8 @@ export const ServiceScreen: React.FC = () => {
          * thumbnail; Presentation default was saved on the item and read by
          * nothing. Both looked like settings and did nothing on a Sunday.
          */
-        { label: 'Theme', items: themeItems(item) },
+        // These slides only; the Theme button and the item's menu restyle the whole item.
+        { label: 'Theme', items: slideThemeItems(item, targets) },
         { sep: true },
         {
           label: many ? `Duplicate ${count} slides` : 'Duplicate',
@@ -826,8 +873,8 @@ export const ServiceScreen: React.FC = () => {
       openEditor,
       selection,
       setOverlay,
+      slideThemeItems,
       splitSlides,
-      themeItems,
       updateSlides
     ]
   )
@@ -1111,10 +1158,7 @@ export const ServiceScreen: React.FC = () => {
           addContentItems={addContentItems}
         />
         {stage}
-        <div className={s.rail}>
-          <ProgramPanel />
-          <TranscriptPanel />
-        </div>
+        <RightRail className={s.rail} />
       </PanelGroup>
 
       <PromptDialog

@@ -66,6 +66,14 @@ export interface Controls {
   showMedia: (media: unknown) => Promise<void>
   clearMedia: () => Promise<void>
   clearSlide: () => Promise<void>
+  /** The props layer: one by id from the library (false when there is no such prop), or all of it. */
+  showProp: (id: Id) => Promise<boolean>
+  hideProp: (id: Id) => Promise<void>
+  clearProps: () => Promise<void>
+  /** The whole props layer, as another desk has it. */
+  setProps: (props: unknown) => Promise<void>
+  /** The whole messages layer, the same way. */
+  setMessages: (messages: unknown) => Promise<void>
   blackout: (on: boolean) => Promise<void>
   step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
   timerStart: (seconds?: number) => Promise<void>
@@ -824,7 +832,10 @@ export const createHttpApp = (deps: HttpDeps): Express => {
              */
             media: program?.media
               ? { type: program.media.type, assetId: program.media.assetId ?? null }
-              : null
+              : null,
+            // The props and messages layers, bottom to top, the way the screens stack them.
+            props: (program.props ?? []).map((p) => ({ id: p.id, name: p.name })),
+            messages: (program.messages ?? []).map((m) => ({ id: m.id, name: m.name, until: m.until }))
           }
         : null,
       timer,
@@ -847,7 +858,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           artist: i.artist ?? null,
           slides: orderedSlides(i).length
         })),
-        media: snap.media.map((m) => ({ id: m.id, name: m.name, kind: m.kind, size: m.size }))
+        media: snap.media.map((m) => ({ id: m.id, name: m.name, kind: m.kind, size: m.size })),
+        props: (snap.props ?? []).map((p) => ({ id: p.id, name: p.name }))
       })
     })
   )
@@ -954,6 +966,36 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     '/output/clear-slide',
     guard(async (_req, res) => {
       await controls.clearSlide()
+      json(res, 200, { ok: true })
+    })
+  )
+
+  /*
+   * The props layer, from a script: one prop on or off by id, or all of them
+   * down. `on` omitted toggles it, which is what a single button on a stream
+   * deck wants.
+   */
+  api.post(
+    '/output/prop',
+    guard(async (req, res) => {
+      const payload = body(req)
+      const id = str(payload.id)
+      if (!id) return fail(res, 400, 'id is required')
+      const up = (controls.programState()?.props ?? []).some((p) => p.id === id)
+      const on = typeof payload.on === 'boolean' ? payload.on : !up
+      if (on) {
+        if (!(await controls.showProp(id))) return fail(res, 404, 'prop not found')
+      } else {
+        await controls.hideProp(id)
+      }
+      json(res, 200, { ok: true, id, on })
+    })
+  )
+
+  api.post(
+    '/output/clear-props',
+    guard(async (_req, res) => {
+      await controls.clearProps()
       json(res, 200, { ok: true })
     })
   )

@@ -51,12 +51,12 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     bindings: [
       { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next item at the end' },
       { name: 'prevSlide', label: 'Previous slide' },
-      { name: 'clearOutput', label: 'Clear / off live' },
+      { name: 'clearOutput', label: 'Clear output' },
       { name: 'blackout', label: 'Blackout', desc: 'Hides the output without clearing it' },
       { name: 'quickImport', label: 'Quick import' },
       {
         label: 'Also advances the deck',
-        desc: 'On the Service and Bible screens',
+        desc: 'On the Presentation and Bible screens',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
     ]

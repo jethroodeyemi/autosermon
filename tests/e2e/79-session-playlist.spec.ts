@@ -112,3 +112,67 @@ test('each part of the service sings from the list it names', async () => {
   await invoke(h.page, 'director:stop')
   await h.close()
 })
+
+/*
+ * "The service's own list" did not say which list that was. The editor now
+ * names it, worked out by the same function the director uses
+ * (@shared/service-playlist), so the two cannot disagree.
+ */
+test('the session editor names the playlist an item with no list sings from', async () => {
+  const h: Harness = await launch()
+
+  const closing = song('The Blessing', ['The Lord bless you and keep you'])
+  await invoke(h.page, 'library:saveItem', closing)
+  const send: Playlist = {
+    id: makeId(),
+    name: 'Closing songs',
+    itemIds: [closing.id],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await invoke(h.page, 'library:savePlaylist', send)
+
+  const schedule: Schedule = {
+    id: makeId(),
+    name: 'Named list',
+    sessions: [session('Welcome', '09:00'), session('Closing Songs', '09:30', { playlistId: send.id })],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await goTo(h.page, 'timer')
+  await h.page.evaluate(async (sch) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } }
+    }).__STORE__
+    await store.getState().saveSchedule(sch)
+  }, schedule)
+
+  const dialog = h.page.getByRole('dialog')
+  // The Songs menu, found by what it offers: its label's accessible name also carries the chosen option.
+  const songs = dialog.locator('select', { has: h.page.locator('option', { hasText: 'Service playlist' }) })
+  const firstSongsOption = songs.locator('option').first()
+
+  // An item with no list sings from the one another item names.
+  const welcome = h.page.locator('[role="row"]', { hasText: 'Welcome' }).first()
+  await expect(welcome, 'the schedule row never appeared').toBeVisible({ timeout: 10_000 })
+  await welcome.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(firstSongsOption).toHaveText('Service playlist (Closing songs)')
+  await expect(songs).toHaveValue('')
+  await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  // And it is the list the director follows.
+  const resolved = await invoke<DirectorState>(h.page, 'director:use', schedule.id, null)
+  expect(resolved.playlistId, 'the editor and the director name different lists').toBe(send.id)
+
+  // Asked of the item that names it, the answer is what the service would sing without it: the library's first.
+  const { playlists } = await invoke<{ playlists: Playlist[] }>(h.page, 'library:snapshot')
+  const closingRow = h.page.locator('[role="row"]', { hasText: 'Closing Songs' }).first()
+  await closingRow.getByRole('button', { name: 'Edit', exact: true }).click()
+  await expect(dialog).toBeVisible()
+  await expect(firstSongsOption).toHaveText(`Service playlist (${playlists[0].name})`)
+  await expect(songs).toHaveValue(send.id)
+
+  await h.close()
+})

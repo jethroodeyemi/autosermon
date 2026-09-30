@@ -11,7 +11,7 @@ test.afterAll(async () => {
   await h?.close()
 })
 
-test('boots into the Service screen with the seeded library', async () => {
+test('boots into the Presentation screen with the seeded library', async () => {
   const { page } = h
 
   await expect(page.locator('header')).toContainText('AutoSermon')
@@ -96,7 +96,8 @@ test('panels are resizable and the size is persisted', async () => {
   const { page } = h
   await goTo(page, 'service')
 
-  const handle = page.locator('[role="separator"]').first()
+  // The screen's own handle, not the divider inside the Library tab, which comes first in the page.
+  const handle = page.locator('[data-panel-group="service"] > [role="separator"]').first()
   await expect(handle).toBeVisible()
 
   const box = await handle.boundingBox()

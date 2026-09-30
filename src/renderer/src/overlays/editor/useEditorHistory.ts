@@ -23,6 +23,8 @@ export interface EditorDoc {
   artist: string
   copyright: string
   ccli: string
+  /** A message theme: the text box its messages' words go in. */
+  messageTextLayerId?: string | null
 }
 
 export const HISTORY_LIMIT = 50

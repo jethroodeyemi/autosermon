@@ -24,7 +24,8 @@ import {
   isNvidia as isNvidiaModel,
   modelBytes as nvidiaBytes,
   modelInstalled as nvidiaInstalled,
-  nativeFor
+  nativeFor,
+  type InstallProgress
 } from './nvidia/install'
 import { log } from '../../log'
 import { CLOUD_LIVE } from '../../../shared/cloud'
@@ -1250,6 +1251,31 @@ const installedWhisper = async (ctx: ServiceContext): Promise<string[]> => {
 }
 
 /**
+ * Whether any model Local mode could run is on this computer.
+ *
+ * NVIDIA's pair counts only where its engine loads, as in listLocalModels:
+ * weights copied onto a Mac too old for the addon are not a model it has.
+ */
+export const anyLocalModelInstalled = async (ctx: ServiceContext): Promise<boolean> => {
+  if ((await installedWhisper(ctx)).length > 0) return true
+  if (!nativeFor()) return false
+  for (const def of NVIDIA_MODELS) if (await nvidiaInstalled(ctx, def)) return true
+  return false
+}
+
+/** A model's name as the operator sees it, whichever engine it is for. */
+export const localModelName = (id: string): string =>
+  LOCAL_MODELS.find((m) => m.id === id)?.name ?? NVIDIA_MODELS.find((m) => m.id === id)?.name ?? id
+
+/** Bytes a model downloads, without its engine. */
+export const localModelBytes = (id: string): number => {
+  const whisper = LOCAL_MODELS.find((m) => m.id === id)
+  if (whisper) return whisper.size
+  const nvidia = NVIDIA_MODELS.find((m) => m.id === id)
+  return nvidia ? nvidiaBytes(nvidia) : 0
+}
+
+/**
  * The model Local mode will actually run, which is not always the one chosen.
  *
  * NVIDIA's pair is the default and hears English only. A church that set
@@ -1562,11 +1588,12 @@ let installing: string | null = null
 const downloadToFile = async (
   ctx: ServiceContext,
   what: { label: string; url: string; expectedBytes: number },
-  dest: string
+  dest: string,
+  progress: InstallProgress = {}
 ): Promise<{ ok: boolean; error?: string }> => {
   const part = `${dest}.part`
   try {
-    ctx.toast('info', `Downloading ${what.label}…`)
+    if (!progress.quiet) ctx.toast('info', `Downloading ${what.label}…`)
     const res = await fetch(what.url)
     if (!res.ok || !res.body) {
       const error = 'Download failed. Check the internet connection.'
@@ -1584,6 +1611,8 @@ const downloadToFile = async (
       const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
       seen += chunk.length
       if (!out.write(chunk)) await once(out, 'drain')
+      progress.onBytes?.(chunk.length)
+      if (progress.quiet) continue
       const pct = Math.floor((seen / total) * 100)
       if (pct >= lastPct + 25 && pct < 100) {
         lastPct = pct - (pct % 25)
@@ -1611,14 +1640,16 @@ const downloadToFile = async (
 
 export const installLocalModel = async (
   ctx: ServiceContext,
-  id: string
+  id: string,
+  /** Progress for a caller that draws its own, and no toasts; see nvidia/install.ts. */
+  progress: InstallProgress = {}
 ): Promise<{ ok: boolean; error?: string }> => {
   if (isNvidiaModel(id)) {
     if (installing) return { ok: false, error: `Already downloading ${installing}.` }
     installing = id
     try {
       // Its own installer: the engine off npm, the weights off Hugging Face.
-      return await installNvidiaModel(ctx, id)
+      return await installNvidiaModel(ctx, id, progress)
     } finally {
       installing = null
     }
@@ -1647,21 +1678,23 @@ export const installLocalModel = async (
      */
     let engineNote: string | undefined
     if (!(await findLocalBinary(ctx))) {
-      const engine = await installLocalEngine(ctx)
+      const engine = await installLocalEngine(ctx, false, false, progress)
       if (!engine.ok) engineNote = engine.error
     }
 
-    const done = await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target)
+    const done = await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target, progress)
     if (!done.ok) {
-      ctx.toast('error', `Could not install ${def.name}: ${done.error ?? 'the download failed.'}`)
+      if (!progress.quiet) ctx.toast('error', `Could not install ${def.name}: ${done.error ?? 'the download failed.'}`)
       return done
     }
-    ctx.toast('success', `${def.name} installed.`)
-    if (engineNote) ctx.toast('warn', engineNote)
+    if (!progress.quiet) {
+      ctx.toast('success', `${def.name} installed.`)
+      if (engineNote) ctx.toast('warn', engineNote)
+    }
     return { ok: true, error: engineNote }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    ctx.toast('error', `Could not install ${def.name}: ${message}`)
+    if (!progress.quiet) ctx.toast('error', `Could not install ${def.name}: ${message}`)
     return { ok: false, error: message }
   } finally {
     installing = null
@@ -1835,7 +1868,8 @@ export const installLocalEngine = async (
    * Without it an engine already on disk ends the call, which left Update
    * engine doing nothing for an engine too old to keep a model loaded.
    */
-  replace = false
+  replace = false,
+  progress: InstallProgress = {}
 ): Promise<{ ok: boolean; error?: string }> => {
   const existing = await findLocalBinary(ctx)
   if (existing && !replace) return { ok: true }
@@ -1854,7 +1888,7 @@ export const installLocalEngine = async (
   const dir = engineDir(ctx)
   const staging = `${dir}.part`
   try {
-    ctx.toast('info', 'Downloading the speech engine…')
+    if (!progress.quiet) ctx.toast('info', 'Downloading the speech engine…')
     const listing = await fetch(ENGINE_RELEASE, { headers: { accept: 'application/vnd.github+json' } })
     if (!listing.ok) {
       return { ok: false, error: 'Could not download the speech engine. Check the internet connection.' }
@@ -1876,7 +1910,8 @@ export const installLocalEngine = async (
     const got = await downloadToFile(
       ctx,
       { label: 'Speech engine', url: asset.browser_download_url, expectedBytes: asset.size ?? 0 },
-      archive
+      archive,
+      progress
     )
     if (!got.ok) return got
 
@@ -1940,7 +1975,7 @@ export const installLocalEngine = async (
 
     await fs.rm(dir, { recursive: true, force: true })
     await fs.rename(staging, dir)
-    ctx.toast('success', 'Speech engine installed.')
+    if (!progress.quiet) ctx.toast('success', 'Speech engine installed.')
     return { ok: true }
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
@@ -3151,8 +3186,14 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
      * never installed an engine. It now names the control that does something.
      */
     throw new DriverStartError(
-      'The speech engine is not installed. ' +
-        'Use “Locate engine” in Settings → Transcription, or switch to Cloud.',
+      /*
+       * A Mac has nothing to download (see ENGINE_TARGETS): Homebrew's build is
+       * the way in, and findLocalBinary finds it where brew puts it.
+       */
+      process.platform === 'darwin'
+        ? 'The speech engine is not installed. Run “brew install whisper-cpp”, or use “Locate engine” in Settings → Transcription.'
+        : 'The speech engine is not installed. ' +
+            'Use “Locate engine” in Settings → Transcription, or switch to Cloud.',
       true
     )
   }

@@ -60,22 +60,23 @@ const STEPS: TourStep[] = [
   {
     id: 'audience',
     target: 'audience',
-    title: 'On air',
-    body: 'Sends the program to your screens, or clears them.',
+    title: 'Output',
+    body: 'Turns your screens on or off.',
     place: 'bottom'
   },
   {
-    id: 'playlist',
-    target: 'playlist',
-    title: 'Playlists',
-    body: 'Click an item to load its slides.',
+    id: 'library',
+    target: 'library',
+    title: 'Library',
+    body: 'Pick a folder or playlist, then click an item to load its slides.',
     place: 'right',
     before: () => {
       const st = useStore.getState()
       st.setScreen('service')
       // The sidebar only renders this pane on its own tab, so a tour that
-      // arrives with Library or Notes open would spotlight nothing.
-      st.setLeftTab('playlist')
+      // arrives with AI notes open would spotlight nothing. It opens on the
+      // running order, which is what the step is about.
+      st.showPlaylist()
     }
   },
   {

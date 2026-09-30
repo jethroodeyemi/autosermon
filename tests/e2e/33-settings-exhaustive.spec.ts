@@ -636,11 +636,11 @@ test.describe('display: timer on the audience output', () => {
 /* ===================================================================== */
 
 test.describe('features: the workspaces 05 and 15 do not cover', () => {
-  test('Slides and Timer each hide their tab and block their screen', async () => {
-    // The Slides workspace is the "Service" tab, so the tab label and the
-    // workspace name are not the same string.
+  test('Presentation and Timer each hide their tab and block their screen', async () => {
+    // The Presentation workspace is the `slides` feature and the `service`
+    // screen, so the setting key, the label and the screen id all differ.
     for (const [key, tab, workspace, screen] of [
-      ['slides', 'Service', 'Slides', 'service'],
+      ['slides', 'Presentation', 'Presentation', 'service'],
       ['timer', 'Timer', 'Timer', 'timer']
     ] as const) {
       await patch({ features: { [key]: false } })

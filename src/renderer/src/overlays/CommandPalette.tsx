@@ -226,7 +226,7 @@ export const CommandPalette: React.FC = () => {
         case 'playlist': {
           const pl = st.playlists.find((p) => p.id === hit.id)
           if (live && pl?.itemIds[0]) await st.goLiveSlide(pl.itemIds[0], 0)
-          else st.setActivePlaylist(hit.id)
+          else st.showPlaylist(hit.id)
           st.setScreen('service')
           break
         }

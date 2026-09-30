@@ -21,7 +21,7 @@ export const FeaturesPage: React.FC = () => {
       <Stack>
         <Card title="Workspaces">
           <SwitchRow
-            label="Slides"
+            label="Presentation"
             checked={f.slides}
             onChange={(slides) => void patchSettings({ features: { slides } })}
           />

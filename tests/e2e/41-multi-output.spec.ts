@@ -597,7 +597,7 @@ test('a monitor’s settings choose its slide theme, and right-clicking them edi
   const menu = h.page.locator('[role="menu"]').last()
   await expect(menu).toBeVisible()
   await expect(menu, 'a monitor cannot be removed, so it must not be offered').not.toContainText('Remove')
-  await menu.getByText(`Edit “${monitor.name}” theme…`).click()
+  await menu.getByText(`Edit “${monitor.name}” scripture theme…`).click()
   await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
   expect(await storeState<string | null>(h.page, 'layoutOutputId'), 'the editor must know which screen').toBe(monitor.id)
   await h.page.evaluate(() =>

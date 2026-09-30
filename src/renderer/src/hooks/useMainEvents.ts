@@ -36,7 +36,8 @@ export function useMainEvents(): void {
           case 'clearOutput':
           case 'output:clear': void s.clearLive(); break
           case 'goLive':
-          case 'output:golive': void s.setAudience(true); break
+          case 'output:on': void s.setAudience(true); break
+          case 'output:off': void s.setAudience(false); break
           case 'blackout':
           case 'output:blackout': void window.autosermon['program:blackout'](!s.program.blackout); break
           case 'output:layouts': setOverlay({ layoutOpen: true }); break

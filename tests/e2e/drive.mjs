@@ -80,12 +80,12 @@ await step('Onboarding', async () => {
 
 // ------------------------------------------------------------------ service
 
-await step('Service screen', async () => {
+await step('Presentation screen', async () => {
   await shot('01-service')
   const cards = page.locator('[data-slide-index]')
   const n = await cards.count()
   console.log(`  slide cards: ${n}`)
-  if (n === 0) note('no slide cards rendered on the Service screen')
+  if (n === 0) note('no slide cards rendered on the Presentation screen')
 })
 
 await step('Select and go live', async () => {

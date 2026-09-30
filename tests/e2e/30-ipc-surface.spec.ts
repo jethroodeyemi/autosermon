@@ -497,7 +497,9 @@ const NEVER_CALLED: Partial<Record<ApiKey, string>> = {
   'propresenter:pickWorkspace':
     'opens a modal folder picker for the ProPresenter workspace and waits for the operator to answer it',
   'transcribe:installLocalEngine':
-    'downloads the whisper.cpp release archive from GitHub — a sweep is not a reason to pull megabytes'
+    'downloads the whisper.cpp release archive from GitHub — a sweep is not a reason to pull megabytes',
+  'transcribe:setupModel':
+    'downloads the speech model Local mode would run, over a gigabyte for NVIDIA’s pair — spec 86 drives the automatic install'
 }
 
 interface Outcome {

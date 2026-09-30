@@ -19,7 +19,9 @@ import type {
   Verse
 } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { coerceOutputLayers } from '@shared/props'
 import { SlideView, bgStyle } from './SlideView'
+import { OverlayStack } from './OverlayStack'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
 import { timerDisplay } from '@/lib/format'
@@ -216,6 +218,11 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
   const height = width * (CANVAS.height / CANVAS.width)
   const scale = width / CANVAS.width
   const content = state.content
+  /*
+   * The layers this screen paints (Settings › Outputs › Layers). The operator's
+   * preview of no particular screen paints all of them.
+   */
+  const layers = coerceOutputLayers(output?.layers)
 
   // Key the fade on the content identity so each change re-triggers the animation.
   const contentKey = contentIdentity(content)
@@ -255,7 +262,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     const media = state.media
     // The same guard body() uses: a blackout has to cut this too, or the
     // most visible thing on the screen is the one thing blackout misses.
-    if (!media || media.type === 'none' || state.blackout || output?.blackout) return null
+    if (!media || media.type === 'none' || state.blackout || output?.blackout || !layers.media) return null
 
     const url = media.assetId ? resolveAsset?.(media.assetId) : media.value || undefined
     return (
@@ -289,7 +296,8 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
 
   const body = (): React.ReactNode => {
     // The program's blackout cuts every screen; an output can also cut itself.
-    if (state.blackout || output?.blackout || !content) return null
+    // Slides covers everything on the slide layer: scripture and notes too.
+    if (state.blackout || output?.blackout || !content || !layers.slides) return null
 
     if (content.type === 'slide') {
       // An output's theme restyles the slide on the way to this screen only.
@@ -298,6 +306,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         <SlideView
           slide={applyThemeToSlide(content.slide, theme)}
           width={width}
+          clock={state.contentAt}
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
           timerActive={timerActive}
@@ -406,7 +415,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
    * nothing — so a theme looked right in the editor and wrong on the wall.
    */
   const backdrop = (): React.ReactNode => {
-    if (blacked || !painted) return null
+    if (blacked || !painted || !layers.slides) return null
     const bg = painted.background
     if (bg.type === 'none' || bg.value === 'transparent') return null
     const url = (bg.type === 'image' || bg.type === 'video') && bg.assetId ? resolveAsset?.(bg.assetId) : undefined
@@ -444,6 +453,53 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
       >
         {body()}
       </div>
+
+      {/*
+        Props, then messages, over the slide and under the timer. Siblings of
+        the keyed content node, so a slide change does not remount them; hidden
+        rather than removed in a blackout, so a ticker picks up where it is.
+      */}
+      {layers.props && (
+        <OverlayStack
+          kind="prop"
+          entries={state.props ?? []}
+          fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+          instant={preview}
+          hidden={blacked}
+          render={(prop) => (
+            <SlideView
+              slide={prop.slide}
+              width={width}
+              clock={prop.at}
+              timerSeconds={timerSeconds}
+              timerLabel={timerLabel}
+              timerActive={timerActive}
+              resolveAsset={resolveAsset}
+            />
+          )}
+        />
+      )}
+      {layers.messages && (
+        <OverlayStack
+          kind="message"
+          entries={state.messages ?? []}
+          fadeMs={state.propsFadeMs ?? DEFAULT_PROPS_FADE_MS}
+          instant={preview}
+          hidden={blacked}
+          render={(message) => (
+            <SlideView
+              slide={message.slide}
+              width={width}
+              clock={message.at}
+              message={{ layerId: message.textLayerId, text: message.text, values: message.values }}
+              timerSeconds={timerSeconds}
+              timerLabel={timerLabel}
+              timerActive={timerActive}
+              resolveAsset={resolveAsset}
+            />
+          )}
+        />
+      )}
 
       {/*
         The screen's own switch decides, and can say no.
@@ -513,6 +569,9 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
 
 /** The timer's size when settings have not said, matching the default setting. */
 const DEFAULT_TIMER_PX = 150
+
+/** The props fade when settings have not said, matching the default setting. */
+const DEFAULT_PROPS_FADE_MS = 600
 
 /** CSS for a media fit, as a background size and as a video's object-fit. */
 const backgroundSize = (fit: Background['fit']): string =>

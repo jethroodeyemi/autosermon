@@ -9,7 +9,7 @@ import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { TimerScreen } from '@/screens/timer/TimerScreen'
 import { RecorderScreen } from '@/screens/recorder/RecorderScreen'
 import { SettingsScreen } from '@/screens/settings/SettingsScreen'
-import { SlideEditor } from '@/overlays/SlideEditor'
+import { OverlayEditor, SlideEditor } from '@/overlays/SlideEditor'
 import { LayoutEditor } from '@/overlays/LayoutEditor'
 import { AssistantDrawer } from '@/overlays/AssistantDrawer'
 import { CommandPalette } from '@/overlays/CommandPalette'
@@ -48,7 +48,7 @@ const ScreenBody: React.FC = () => {
 
   switch (screen) {
     case 'service':
-      return features?.slides === false ? <Disabled name="Slides" /> : <ServiceScreen />
+      return features?.slides === false ? <Disabled name="Presentation" /> : <ServiceScreen />
     case 'verses':
       return features?.bible === false ? <Disabled name="Bible" /> : <BibleScreen />
     case 'timer':
@@ -170,6 +170,7 @@ const AppInner: React.FC = () => {
 
       <AssistantDrawer />
       <SlideEditor />
+      <OverlayEditor />
       <LayoutEditor />
       <CommandPalette />
       <TranslationsModal />

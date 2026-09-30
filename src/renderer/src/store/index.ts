@@ -9,7 +9,7 @@ import { create } from 'zustand'
 import { subscribeWithSelector } from 'zustand/middleware'
 import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
-import { themeItemSlide } from '@/lib/theme'
+import { themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
 import type {
   AiNote,
   AiProviderInfo,
@@ -25,9 +25,12 @@ import type {
   ItemKind,
   MainEvent,
   MediaAsset,
+  Message,
+  MessageTheme,
   Playlist,
   ProgramContent,
   ProgramState,
+  Prop,
   ProPresenterProgress,
   RecorderStatus,
   UpdateStatus,
@@ -54,6 +57,7 @@ import type {
 } from '@shared/ipc'
 import { newId } from '@/lib/id'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
+import { leftTabFrom, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
 
 const api = (): Window['autosermon'] => window.autosermon
 
@@ -226,7 +230,7 @@ const sessionKindNow = (state: AppState): SegmentKind | null => {
 
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
-export type LeftTab = 'playlist' | 'library' | 'notes'
+export type { LeftTab, LibraryView }
 export type VerseTab = 'chat' | 'bible'
 export type DetFilter = 'All' | 'Verses' | 'AI Notes' | 'Starred'
 
@@ -281,11 +285,17 @@ export interface AppState {
   media: MediaAsset[]
   /** Shelves in the media dock; separate from the library's item folders. */
   mediaFolders: Folder[]
+  /** Props, messages and the themes messages are shown in. */
+  props: Prop[]
+  messages: Message[]
+  messageThemes: MessageTheme[]
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
   screen: Screen
   leftTab: LeftTab
+  /** What the Library tab lists under its folders and playlists. */
+  libraryView: LibraryView
   verseTab: VerseTab
   settingsPage: string
   settingsTab: string | null
@@ -394,6 +404,8 @@ export interface AppState {
   tourOpen: boolean
   /** The What's new dialog for the update on offer. */
   updateOpen: boolean
+  /** The editor, open on a prop or a message theme rather than an item. */
+  overlayEditor: { kind: 'prop' | 'messageTheme'; id: Id } | null
 
   /* -------------------------------------------------------- assistant */
   assistantMessages: AssistantMessage[]
@@ -425,7 +437,11 @@ export interface AppActions {
 
   /* navigation */
   setScreen: (screen: Screen) => void
+  /** 'playlist', the tab folded into Library, still arrives from old callers and opens the open playlist. */
   setLeftTab: (tab: LeftTab) => void
+  setLibraryView: (view: LibraryView) => void
+  /** The Library tab with a playlist's items listed; `id` also makes it the open playlist. */
+  showPlaylist: (id?: Id | null) => void
   setVerseTab: (tab: VerseTab) => void
   setSettingsPage: (page: string, tab?: string | null) => void
   setActiveItem: (id: Id | null) => void
@@ -441,8 +457,15 @@ export interface AppActions {
   updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<void>
   deleteItem: (id: Id) => Promise<void>
   duplicateItem: (id: Id) => Promise<void>
+  /**
+   * Makes an item in the default theme (unless `themeId` is given, null
+   * meaning none). The `slides` passed are made for it and take that theme.
+   */
   createItem: (partial?: Partial<ServiceItem> & { playlistId?: Id | null }) => Promise<ServiceItem>
+  /** Inserts slides as they are: copies, pasted slides, media. */
   addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
+  /** Inserts slides made for this item, which take its theme. */
+  addNewSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
   /**
    * Puts slides where the operator said, making the item if it is new and
    * adding it to the chosen playlist. Returns the item they landed in.
@@ -461,6 +484,15 @@ export interface AppActions {
   deletePlaylist: (id: Id) => Promise<void>
   createPlaylist: (name: string) => Promise<Playlist>
   saveTheme: (t: Theme) => Promise<void>
+  /* props and messages */
+  saveProp: (p: Prop) => Promise<Prop>
+  deleteProp: (id: Id) => Promise<void>
+  saveMessage: (m: Message) => Promise<Message>
+  deleteMessage: (id: Id) => Promise<void>
+  saveMessageTheme: (t: MessageTheme) => Promise<MessageTheme>
+  deleteMessageTheme: (id: Id) => Promise<void>
+  openOverlayEditor: (kind: 'prop' | 'messageTheme', id: Id) => void
+  closeOverlayEditor: () => void
   deleteTheme: (id: Id) => Promise<void>
   applyTheme: (itemId: Id, themeId: Id) => Promise<void>
   saveTemplate: (t: TextTemplate) => Promise<void>
@@ -481,6 +513,8 @@ export interface AppActions {
   /** Takes one layer down and leaves the other alone. */
   clearMedia: () => Promise<void>
   clearSlide: () => Promise<void>
+  clearProps: () => Promise<void>
+  clearMessages: () => Promise<void>
   setAudience: (live: boolean) => Promise<void>
   /** The slide the congregation is on, from the program rather than this window. */
   liveSlideAt: () => { itemId: Id | null; index: number }
@@ -538,6 +572,8 @@ export type Store = AppState & AppActions
 const emptyProgram: ProgramState = {
   content: null,
   media: null,
+  props: [],
+  messages: [],
   live: false,
   outputs: [],
   displayId: null,
@@ -547,6 +583,10 @@ const emptyProgram: ProgramState = {
   showTimer: false,
   transition: { kind: 'fade', duration: 220 }
 }
+
+/** A list with this record in place of the one with its id, or added at the end. */
+const upsertBy = <T extends { id: Id }>(list: T[], record: T): T[] =>
+  list.some((x) => x.id === record.id) ? list.map((x) => (x.id === record.id ? record : x)) : [...list, record]
 
 const emptyTimer: TimerState = {
   mode: 'countdown',
@@ -623,12 +663,16 @@ export const useStore = create<Store>()(
     layouts: [],
     media: [],
     mediaFolders: [],
+    props: [],
+    messages: [],
+    messageThemes: [],
     deleted: [],
 
     // Bible, not Service: a service starts with scripture on the screen, and
     // it is the tab an operator reaches for first.
     screen: 'verses',
-    leftTab: 'playlist',
+    leftTab: 'library',
+    libraryView: { kind: 'playlist' },
     verseTab: 'bible',
     settingsPage: 'account',
     settingsTab: null,
@@ -693,6 +737,7 @@ export const useStore = create<Store>()(
     onboardingOpen: false,
     tourOpen: false,
     updateOpen: false,
+    overlayEditor: null,
 
     assistantMessages: [],
     assistantBusy: false,
@@ -728,6 +773,9 @@ export const useStore = create<Store>()(
           layouts: snapshot.layouts,
           media: snapshot.media,
           mediaFolders: snapshot.mediaFolders ?? [],
+          props: snapshot.props ?? [],
+          messages: snapshot.messages ?? [],
+          messageThemes: snapshot.messageThemes ?? [],
           deleted: snapshot.deleted,
           displays,
           program,
@@ -1063,13 +1111,26 @@ export const useStore = create<Store>()(
     /* --------------------------------------------------- navigation */
 
     setScreen: (screen) => set({ screen, searchOpen: false }),
-    setLeftTab: (leftTab) => set({ leftTab }),
+    setLeftTab: (tab) => set(leftTabFrom(tab)),
+    setLibraryView: (libraryView) => set({ libraryView }),
+    showPlaylist: (id) => {
+      // Only a different playlist is opened: re-opening the open one would
+      // put the selected item back to its first.
+      if (id && id !== get().activePlaylistId) get().setActivePlaylist(id)
+      set({ leftTab: 'library', libraryView: { kind: 'playlist' } })
+    },
     setVerseTab: (verseTab) => set({ verseTab }),
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
     setActiveItem: (activeItemId) => set({ activeItemId, selectedSlideIndex: 0 }),
     setActivePlaylist: (activePlaylistId) => {
       const pl = get().playlists.find((p) => p.id === activePlaylistId)
-      set({ activePlaylistId, activeItemId: pl?.itemIds[0] ?? null, selectedSlideIndex: 0 })
+      set({
+        activePlaylistId,
+        activeItemId: pl?.itemIds[0] ?? null,
+        selectedSlideIndex: 0,
+        // Opening a playlist lists its running order in the Library tab.
+        ...(pl ? { libraryView: { kind: 'playlist' } as const } : {})
+      })
     },
     selectSlide: (selectedSlideIndex) => set({ selectedSlideIndex }),
     setView: (view) => {
@@ -1097,6 +1158,9 @@ export const useStore = create<Store>()(
         layouts: snapshot.layouts,
         media: snapshot.media,
         mediaFolders: snapshot.mediaFolders ?? [],
+        props: snapshot.props ?? [],
+        messages: snapshot.messages ?? [],
+        messageThemes: snapshot.messageThemes ?? [],
         deleted: snapshot.deleted,
         /*
          * The loaded schedule follows its library copy: the timer writes an
@@ -1156,6 +1220,17 @@ export const useStore = create<Store>()(
 
     async createItem(partial) {
       const now = Date.now()
+      /*
+       * The default theme, unless the caller names one — and worn, not just
+       * recorded. The id alone used to be stamped on the item while its slides
+       * kept the factory gradient, so a church that chose its look in setup
+       * never saw it on anything it made. A default whose theme has since been
+       * deleted is no theme at all.
+       */
+      const theme = themeById(
+        get().themes,
+        partial?.themeId !== undefined ? partial.themeId : get().settings?.ui.defaultThemeId
+      )
       const item: ServiceItem = {
         id: newId(),
         kind: 'presentation',
@@ -1163,14 +1238,14 @@ export const useStore = create<Store>()(
         color: '#8b9cf5',
         slides: [],
         tags: [],
-        // The look chosen during onboarding, unless the caller names one.
-        themeId: get().settings?.ui.defaultThemeId ?? null,
         arrangement: null,
         folderId: null,
         createdAt: now,
         updatedAt: now,
-        ...partial
+        ...partial,
+        themeId: theme?.id ?? null
       }
+      item.slides = themeNewSlides(item.slides ?? [], theme)
       delete (item as Partial<ServiceItem> & { playlistId?: Id | null }).playlistId
       const saved = await api()['library:saveItem'](item)
       set((st) => ({ items: [...st.items, saved], activeItemId: saved.id, selectedSlideIndex: 0 }))
@@ -1206,7 +1281,8 @@ export const useStore = create<Store>()(
           await get().savePlaylist({ ...pl, itemIds: [...pl.itemIds, target.id] })
         }
       }
-      await get().addSlides(target.id, slides)
+      // A verse, a note or a transcript line made into a slide: made for this item.
+      await get().addNewSlides(target.id, slides)
       const found = get().items.find((i) => i.id === target.id)
       return found ?? target
     },
@@ -1215,6 +1291,15 @@ export const useStore = create<Store>()(
       await get().updateItem(itemId, (item) => {
         const next = item.slides.slice()
         next.splice(at ?? next.length, 0, ...slides)
+        return { ...item, slides: next }
+      })
+    },
+
+    async addNewSlides(itemId, slides, at) {
+      // The theme is read inside the write, so it is the item's as saved, not as last rendered.
+      await get().updateItem(itemId, (item) => {
+        const next = item.slides.slice()
+        next.splice(at ?? next.length, 0, ...themeNewSlides(slides, themeById(get().themes, item.themeId)))
         return { ...item, slides: next }
       })
     },
@@ -1288,7 +1373,12 @@ export const useStore = create<Store>()(
       const now = Date.now()
       const pl: Playlist = { id: newId(), name, itemIds: [], createdAt: now, updatedAt: now }
       const saved = await api()['library:savePlaylist'](pl)
-      set((st) => ({ playlists: [...st.playlists, saved], activePlaylistId: saved.id, activeItemId: null }))
+      set((st) => ({
+        playlists: [...st.playlists, saved],
+        activePlaylistId: saved.id,
+        activeItemId: null,
+        libraryView: { kind: 'playlist' }
+      }))
       return saved
     },
 
@@ -1305,6 +1395,44 @@ export const useStore = create<Store>()(
       await api()['library:deleteTheme'](id)
       set((st) => ({ themes: st.themes.filter((t) => t.id !== id) }))
     },
+
+    /* --------------------------------------------- props and messages */
+
+    async saveProp(p) {
+      const saved = await api()['props:save'](p)
+      set((st) => ({ props: upsertBy(st.props, saved) }))
+      return saved
+    },
+
+    async deleteProp(id) {
+      await api()['props:delete'](id)
+      set((st) => ({ props: st.props.filter((p) => p.id !== id) }))
+    },
+
+    async saveMessage(m) {
+      const saved = await api()['messages:save'](m)
+      set((st) => ({ messages: upsertBy(st.messages, saved) }))
+      return saved
+    },
+
+    async deleteMessage(id) {
+      await api()['messages:delete'](id)
+      set((st) => ({ messages: st.messages.filter((m) => m.id !== id) }))
+    },
+
+    async saveMessageTheme(t) {
+      const saved = await api()['messages:saveTheme'](t)
+      set((st) => ({ messageThemes: upsertBy(st.messageThemes, saved) }))
+      return saved
+    },
+
+    async deleteMessageTheme(id) {
+      await api()['messages:deleteTheme'](id)
+      set((st) => ({ messageThemes: st.messageThemes.filter((t) => t.id !== id) }))
+    },
+
+    openOverlayEditor: (kind, id) => set({ overlayEditor: { kind, id } }),
+    closeOverlayEditor: () => set({ overlayEditor: null }),
 
     async applyTheme(itemId, themeId) {
       const theme = get().themes.find((t) => t.id === themeId)
@@ -1383,6 +1511,14 @@ export const useStore = create<Store>()(
       await api()['program:clearSlide']()
       // Only the slide layer went down, so only the slide pointer is stale.
       set({ liveKey: null })
+    },
+
+    async clearProps() {
+      await api()['program:clearProps']()
+    },
+
+    async clearMessages() {
+      await api()['program:clearMessages']()
     },
 
     async setAudience(live) {
@@ -1695,14 +1831,23 @@ async function runAssistantActions(
           // page when nothing is connected), rather than the first page.
           if (screen === 'settings' && typeof a.args.page === 'string') store.setSettingsPage(a.args.page)
           else store.setScreen(screen)
-          done.push({ name: a.name, summary: `Opened ${screen}` })
+          // "Slides and playlist": the running order, in the Library tab.
+          if (screen === 'service') store.showPlaylist()
+          const tab: Record<string, string> = {
+            service: 'Presentation',
+            verses: 'Bible',
+            timer: 'Timer',
+            recorder: 'Recorder',
+            settings: 'Settings'
+          }
+          done.push({ name: a.name, summary: `Opened ${tab[screen] ?? screen}` })
           break
         }
         case 'create_slides': {
           const slides = a.args.slides as Slide[]
           const name = (a.args.name as string) ?? 'AI slides'
           const item = await store.createItem({ name, kind: 'presentation' })
-          await store.addSlides(item.id, slides)
+          await store.addNewSlides(item.id, slides)
           done.push({ name: a.name, summary: `Created “${name}” with ${slides.length} slides` })
           break
         }

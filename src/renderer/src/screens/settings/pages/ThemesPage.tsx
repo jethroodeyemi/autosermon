@@ -25,8 +25,9 @@ import {
 } from '@/components/ui'
 import { SlideView } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
-import { NoteRow, PageHead, Stack } from '../SettingsScreen'
+import { NoteRow, PageHead, PageTabs, SelectRow, Stack, useSettings, useSettingsTab } from '../SettingsScreen'
 import c from '../settings.module.css'
+import { MessageThemesTab, PropsThemesTab } from './OverlayThemesTabs'
 
 type Filter = 'All' | 'System' | 'My themes'
 
@@ -52,12 +53,29 @@ const newTheme = (over: Partial<Theme> = {}): Theme => {
   }
 }
 
+const THEME_TABS = ['Slides', 'Props', 'Messages']
+
+/**
+ * Themes, in three tabs: slide themes; props, which are designed the same
+ * way; and message themes, the looks messages are shown in.
+ */
 export const ThemesPage: React.FC = () => {
+  const [tab, setTab] = useSettingsTab(THEME_TABS)
+  const tabs = <PageTabs tabs={THEME_TABS} value={tab} onChange={setTab} />
+  if (tab === 'Props') return <PropsThemesTab tabs={tabs} />
+  if (tab === 'Messages') return <MessageThemesTab tabs={tabs} />
+  return <SlideThemesTab tabs={tabs} />
+}
+
+const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
   const themes = useStore((s) => s.themes)
   const saveTheme = useStore((s) => s.saveTheme)
   const deleteTheme = useStore((s) => s.deleteTheme)
   const openThemeEditor = useStore((s) => s.openThemeEditor)
   const refreshLibrary = useStore((s) => s.refreshLibrary)
+  const patchSettings = useStore((s) => s.patchSettings)
+  const settings = useSettings()
+  const defaultThemeId = settings?.ui.defaultThemeId ?? null
   const { push } = useToast()
   const { menu, openAt } = useMenu()
   const resolveAsset = useAssetResolver()
@@ -74,6 +92,15 @@ export const ThemesPage: React.FC = () => {
     'My themes': themes.filter((t) => !t.system).length
   }
   const visible = themes.filter((t) => (filter === 'All' ? true : filter === 'System' ? t.system : !t.system))
+
+  /*
+   * The choice setup offers — the themes shown in menus — plus the current
+   * default if it has since been hidden, so the field still says what it is.
+   */
+  const defaultOptions = [
+    { value: '', label: 'None' },
+    ...themes.filter((t) => t.active || t.id === defaultThemeId).map((t) => ({ value: t.id, label: t.name }))
+  ]
 
   const create = async (): Promise<void> => {
     const theme = newTheme()
@@ -162,6 +189,19 @@ export const ThemesPage: React.FC = () => {
           </>
         }
       />
+      {tabs}
+
+      {/* Above the filters, which only narrow the grid below. */}
+      <div style={{ marginBottom: 20 }}>
+        <Card>
+          <SelectRow
+            label="Default theme for new items"
+            value={defaultOptions.some((o) => o.value === defaultThemeId) ? (defaultThemeId as string) : ''}
+            options={defaultOptions}
+            onChange={(id) => void patchSettings({ ui: { defaultThemeId: id || null } })}
+          />
+        </Card>
+      </div>
 
       <div className={c.pills}>
         {(['All', 'System', 'My themes'] as Filter[]).map((f) => (

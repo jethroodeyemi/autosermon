@@ -54,7 +54,9 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const hotkeys = useStore((st) => st.settings?.hotkeys)
   /** The key an entry actually answers to, so the menu cannot go stale. */
   const hotkey = useCallback(
-    (name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer'): string | undefined => {
+    (
+      name: 'clearOutput' | 'clearSlideLayer' | 'clearMediaLayer' | 'clearPropsLayer' | 'clearMessagesLayer'
+    ): string | undefined => {
       const bound = hotkeys?.[name]
       if (!bound?.enabled || !bound.key) return undefined
       return keyLabel(bound.key)
@@ -65,6 +67,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const clearLive = useStore((st) => st.clearLive)
   const clearSlide = useStore((st) => st.clearSlide)
   const clearMedia = useStore((st) => st.clearMedia)
+  const clearProps = useStore((st) => st.clearProps)
+  const clearMessages = useStore((st) => st.clearMessages)
   const setDisplay = useStore((st) => st.setDisplay)
   const setAudience = useStore((st) => st.setAudience)
   const setOverlay = useStore((st) => st.setOverlay)
@@ -227,9 +231,23 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         dot: program.media ? 'var(--success)' : undefined,
         disabled: !program.media,
         onSelect: () => void clearMedia()
+      },
+      {
+        label: 'Clear props',
+        right: hotkey('clearPropsLayer'),
+        dot: program.props?.length ? 'var(--success)' : undefined,
+        disabled: !program.props?.length,
+        onSelect: () => void clearProps()
+      },
+      {
+        label: 'Clear messages',
+        right: hotkey('clearMessagesLayer'),
+        dot: program.messages?.length ? 'var(--success)' : undefined,
+        disabled: !program.messages?.length,
+        onSelect: () => void clearMessages()
       }
     ],
-    [clearLive, clearMedia, clearSlide, hotkey, program.content, program.media]
+    [clearLive, clearMedia, clearMessages, clearProps, clearSlide, hotkey, program.content, program.media, program.messages, program.props]
   )
 
   const previewItems = useCallback((): MenuItemSpec[] => {
@@ -239,7 +257,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { label: 'Clear output', right: keyLabel('Shift+X'), onSelect: () => void clearLive() },
       { label: 'Clear slide only', disabled: !program.content, onSelect: () => void clearSlide() },
       { label: 'Clear media only', disabled: !program.media, onSelect: () => void clearMedia() },
-      { label: 'Edit output theme', onSelect: () => setOverlay({ layoutOpen: true }) },
+      { label: 'Edit scripture theme', onSelect: () => setOverlay({ layoutOpen: true }) },
       {
         label: target ? `Open on Display ${targetIndex}` : 'No display available',
         disabled: !target,
@@ -273,7 +291,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         <span className="label">{label}</span>
         <div className={s.programBtns}>
           <button type="button" className={s.smallBtn} onClick={() => setOverlay({ layoutOpen: true })}>
-            Output theme
+            Scripture theme
           </button>
           {/*
             Clear takes everything down, as it always has — that is what
@@ -341,7 +359,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           this off the slide alone painted the empty-state sentence over a
           background that was up and playing.
         */}
-        {!program.content && !program.media && !program.blackout && (
+        {!program.content && !program.media && !program.props?.length && !program.messages?.length && !program.blackout && (
           <div className={s.previewEmpty}>
             <span className="pretty">Nothing on screen</span>
           </div>

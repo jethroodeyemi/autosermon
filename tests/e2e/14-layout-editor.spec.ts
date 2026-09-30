@@ -1,5 +1,5 @@
 /**
- * Output theme editor.
+ * Scripture theme editor.
  *
  * This is what the congregation actually sees, so the assertions are about
  * the saved layout document rather than the controls looking right: a font
@@ -26,7 +26,8 @@ async function openLayout(): Promise<void> {
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
   await h.page.waitForTimeout(150)
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
-  await h.page.waitForSelector('text=Output theme', { timeout: 10_000 })
+  // The editor itself: the Program panel behind it has a "Scripture theme" button too.
+  await h.page.waitForSelector('[data-screen-label="Output theme editor"]', { timeout: 10_000 })
 }
 
 async function closeLayout(): Promise<void> {
@@ -48,7 +49,8 @@ test.beforeEach(async () => {
 
 test.describe('opening', () => {
   test('opens with the scripture regions and the full inspector', async () => {
-    await expect(h.page.getByText('Output theme').first()).toBeVisible()
+    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+    await expect(editor.getByText('Scripture theme', { exact: true }).first()).toBeVisible()
     await expect(seg('Scripture').first()).toBeVisible()
     await expect(seg('AI notes').first()).toBeVisible()
 
@@ -245,6 +247,7 @@ test.describe('saving', () => {
     const editor = h.page.locator('[data-screen-label="Output theme editor"]')
 
     await seg('AI notes').first().click()
+    await expect(editor.getByText('AI notes theme', { exact: true }), 'the header names the kind being edited').toBeVisible()
     await expect(editor.getByText('Prayer changes the atmosphere.').first(), 'the notes theme is not loaded').toBeVisible()
     await expect(editor.getByText(/For God so loved the world/), 'the scripture theme is still loaded').toHaveCount(0)
 

@@ -1,5 +1,5 @@
 /**
- * Output theme editor.
+ * Scripture theme editor (and AI notes theme, on the other side of its switch).
  *
  * A full-screen overlay that edits the real DisplayLayout records in the store
  * — the "scripture" and "notes" targets — so whatever the operator arranges on
@@ -585,7 +585,7 @@ const Editor: React.FC = () => {
         <Button variant="subtle" title="Back (Esc)" onClick={requestClose}>
           ← Back
         </Button>
-        <span className={s.title}>Output theme</span>
+        <span className={s.title}>{target === 'scripture' ? 'Scripture theme' : 'AI notes theme'}</span>
         {anyDirty && <Badge>Unsaved</Badge>}
         <span className="spacer" />
         <Segmented value={target} options={TARGETS} onChange={switchKind} />

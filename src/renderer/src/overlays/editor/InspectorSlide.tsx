@@ -20,6 +20,8 @@ export interface SlideMeta {
 
 export interface InspectorSlideProps {
   themeMode: boolean
+  /** The name field for a prop or a message theme, in place of the theme's. */
+  nameField?: { label: string; placeholder: string }
   meta: SlideMeta
   slide: Slide | null
   media: MediaAsset[]
@@ -42,6 +44,7 @@ const isHex = (v: string): boolean => /^#[0-9a-f]{3,8}$/i.test(v.trim())
 
 export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   themeMode,
+  nameField,
   meta,
   slide,
   media,
@@ -90,7 +93,21 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
   return (
     <>
-      {themeMode ? (
+      {nameField ? (
+        <div className={s.section}>
+          <label className={cx(s.fieldLabel, s.fieldLabelCaps)}>
+            {nameField.label}
+            <Input
+              size="md"
+              value={meta.name}
+              placeholder={nameField.placeholder}
+              aria-label={nameField.label}
+              style={{ textTransform: 'none', letterSpacing: 0 }}
+              onChange={(e) => onMeta({ name: e.target.value }, 'meta:name')}
+            />
+          </label>
+        </div>
+      ) : themeMode ? (
         <div className={s.section}>
           <label className={cx(s.fieldLabel, s.fieldLabelCaps)}>
             Theme name

@@ -100,6 +100,13 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
   /** The asset on the media layer right now, if the audience can see it. */
   const liveMediaId =
     program.live && !program.blackout && program.media ? program.media.assetId ?? null : null
+  /*
+   * On the media layer but not on the wall: the output is off, or blacked out.
+   * Marked the way the slide grid marks a held slide, so an operator can see
+   * what will appear the moment the output goes on.
+   */
+  const heldMediaId = !liveMediaId && program.media ? program.media.assetId ?? null : null
+  const heldWhy = program.blackout ? 'blacked out' : 'the output is off'
 
   const countIn = useCallback(
     (id: Id | null) =>
@@ -486,11 +493,18 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlide }) => {
                 s.dockCell,
                 dragId === a.id && s.dockCellDragging,
                 dropOn?.id === a.id && (dropOn.after ? s.dockCellDropAfter : s.dockCellDropBefore),
-                // Green means the congregation is looking at it — the same
-                // rule the slide grid and the chapter browser follow.
-                liveMediaId === a.id && s.dockCellLive
+                // The slide grid's marks: solid when the congregation is
+                // looking at it, dashed when it is up but not showing.
+                liveMediaId === a.id && s.dockCellLive,
+                heldMediaId === a.id && s.dockCellHeld
               )}
-              title={`${a.name} · ${a.kind} · ${bytes(a.size)}`}
+              title={
+                heldMediaId === a.id
+                  ? `${a.name} · on the media layer, but ${heldWhy}`
+                  : `${a.name} · ${a.kind} · ${bytes(a.size)}`
+              }
+              data-media-live={liveMediaId === a.id || undefined}
+              data-media-held={heldMediaId === a.id || undefined}
               data-asset-id={a.id}
               draggable
               onDragStart={onCellDragStart(a.id)}

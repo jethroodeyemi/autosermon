@@ -8,8 +8,36 @@
 import { screen, type BrowserWindow } from 'electron'
 import { claimOf, outranked, type ShowRank } from './screen-rank'
 import type { ServiceContext, ServiceModule } from '../context'
-import type { Background, DisplayInfo, Output, ProgramContent, ProgramState, Transition } from '../../shared/types'
+import type {
+  Background,
+  DisplayInfo,
+  Message,
+  MessageTheme,
+  Output,
+  ProgramContent,
+  ProgramMessage,
+  ProgramProp,
+  ProgramState,
+  Prop,
+  Transition
+} from '../../shared/types'
+import {
+  coerceProgramMessage,
+  expiredMessages,
+  isMessageUp,
+  programMessageOf,
+  withMessageHidden,
+  withMessageShown
+} from '../../shared/messages'
 import { makeId } from '../../shared/defaults'
+import {
+  ALL_LAYERS,
+  coerceOutputLayers,
+  coerceProgramProp,
+  isPropUp,
+  withPropHidden,
+  withPropShown
+} from '../../shared/props'
 import { syncProPresenter } from './propresenter'
 import {
   closeProjectionWindow,
@@ -22,6 +50,9 @@ import {
 } from '../windows'
 
 const DEFAULT_TRANSITION: Transition = { kind: 'fade', duration: 220 }
+
+/** ProPresenter's prop transition, used until settings say otherwise. */
+const DEFAULT_PROPS_FADE_MS = 600
 
 /** Preview snapshots are only used for thumbnails; keep them small. */
 const SNAPSHOT_WIDTH = 640
@@ -59,6 +90,8 @@ let lastTimerShow: boolean | null = null
 const state: ProgramState = {
   content: null,
   media: null,
+  props: [],
+  messages: [],
   live: false,
   outputs: [],
   displayId: null,
@@ -82,7 +115,8 @@ const newOutput = (name: string, displayId: number | null, windowed = false, ena
   blackout: false,
   // Inherit whatever Settings › Display asks for; the switch on this output
   // can then override it for this screen alone.
-  showTimer: ctx?.settings().display.timer.show ?? false
+  showTimer: ctx?.settings().display.timer.show ?? false,
+  layers: { ...ALL_LAYERS }
 })
 
 /**
@@ -108,7 +142,9 @@ const readOutput = (raw: unknown, index: number): Output => {
     notesLayoutId: idOrNull(o.notesLayoutId),
     themeId: idOrNull(o.themeId),
     blackout: o.blackout === true,
-    showTimer: o.showTimer === true
+    showTimer: o.showTimer === true,
+    // A screen saved before layers existed paints all three, as it always did.
+    layers: coerceOutputLayers(o.layers)
   }
 }
 
@@ -406,7 +442,9 @@ const readMedia = (raw: unknown): Background | null => {
 const cloneState = (): ProgramState => ({
   ...state,
   media: state.media ? { ...state.media } : null,
-  outputs: state.outputs.map((o) => ({ ...o })),
+  props: state.props.map((p) => ({ ...p })),
+  messages: state.messages.map((m) => ({ ...m, values: { ...m.values } })),
+  outputs: state.outputs.map((o) => ({ ...o, layers: { ...o.layers } })),
   // Mirrors the primary output rather than being a second source of truth.
   displayId: state.outputs[0]?.displayId ?? null,
   transition: { ...state.transition },
@@ -422,6 +460,7 @@ const publish = (): void => {
   state.timerFontSize = display.timer.fontSize
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
+  state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
   const next = cloneState()
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
@@ -791,6 +830,12 @@ const show = (
   const rank = opts?.rank
   if (outranked(holding, rank)) return false
 
+  /*
+   * When it went up, for scrolling text on the slide. The same slide shown
+   * again — a hold renewed, a peer re-applying it — keeps its clock, so a
+   * ticker on it does not start over.
+   */
+  if (!state.content || contentKey(state.content) !== contentKey(content)) state.contentAt = Date.now()
   state.content = content
   /*
    * Its trip from the room, when the app put it up from something it heard.
@@ -821,18 +866,168 @@ const show = (
   return true
 }
 
+/** What a slide-layer show is, for telling a new one from the same one again. */
+const contentKey = (c: ProgramContent): string => {
+  switch (c.type) {
+    case 'slide':
+      return `slide:${c.itemId}:${c.slideIndex}:${c.slide?.id ?? ''}`
+    case 'scripture':
+      return `scripture:${c.ref}:${c.translation}`
+    case 'note':
+      return `note:${c.note?.id ?? ''}`
+    default:
+      return `message:${c.text}`
+  }
+}
+
 /**
- * Clears everything: the slide and the media beneath it.
+ * The slide and the media beneath it, leaving the props.
  *
- * Kept as "both" because every existing caller means both — the Clear button,
- * Shift+X, the LAN API, the phone remote and a sync peer. The two halves are
- * reachable separately below.
+ * This is the cross-service clear, and what calls it is the app acting by
+ * itself — a voice command, a request from the room. Nothing automatic takes a
+ * prop down: an announcements ticker the operator put up stays up until the
+ * operator takes it down.
  */
 const clear = (): void => {
   releaseHold()
   state.transition = clearing()
   state.content = null
   state.media = null
+  publish()
+}
+
+/**
+ * Everything: the slide, the media and the props.
+ *
+ * What the Clear button, Shift+X, the LAN API, the phone remote and a sync
+ * peer all mean. Each layer is still reachable on its own below.
+ */
+const clearAll = (): void => {
+  releaseHold()
+  state.transition = clearing()
+  state.content = null
+  state.media = null
+  state.props = []
+  state.messages = []
+  settleDismissals()
+  publish()
+}
+
+/* ------------------------------------------------------------- props */
+
+/** Puts a prop up above the others; one already up keeps its place and its clock. */
+const showProp = (prop: Prop): void => {
+  state.props = withPropShown(state.props, prop, Date.now())
+  publish()
+}
+
+const hideProp = (id: string): void => {
+  if (!isPropUp(state.props, id)) return
+  state.props = withPropHidden(state.props, id)
+  publish()
+}
+
+/** Takes every prop down, leaving the slide and the media. */
+const clearProps = (): void => {
+  if (state.props.length === 0) return
+  state.props = []
+  publish()
+}
+
+/** A saved edit reaches the screens when the prop is up; otherwise nothing changes. */
+const refreshProp = (prop: Prop): void => {
+  if (!isPropUp(state.props, prop.id)) return
+  state.props = withPropShown(state.props, prop, Date.now())
+  publish()
+}
+
+/**
+ * The whole layer from another desk.
+ *
+ * Each entry is checked the way `showable` checks a slide: a sync peer is on
+ * the church wi-fi, and an entry no screen can paint is dropped rather than
+ * handed to every projector.
+ */
+const setProps = (raw: unknown): void => {
+  const list = Array.isArray(raw) ? raw.map(coerceProgramProp).filter((p): p is ProgramProp => p !== null) : []
+  // One entry per prop; a list naming one twice keeps its later place.
+  state.props = list.filter((p, i) => !list.slice(i + 1).some((later) => later.id === p.id))
+  publish()
+}
+
+/* ----------------------------------------------------------- messages */
+
+/*
+ * One timer, for whichever message comes down next.
+ *
+ * "After N seconds" is the operator's decision made when the message was set
+ * up, so it is the one thing that takes a message down without being asked
+ * at the time. Kept in main rather than in a window, so it fires with every
+ * window closed and on every screen at once.
+ */
+let dismissTimer: ReturnType<typeof setTimeout> | null = null
+
+const settleDismissals = (): void => {
+  if (dismissTimer) clearTimeout(dismissTimer)
+  dismissTimer = null
+  const next = state.messages.reduce<number | null>(
+    (soonest, m) => (m.until !== null && (soonest === null || m.until < soonest) ? m.until : soonest),
+    null
+  )
+  if (next === null) return
+  dismissTimer = setTimeout(() => {
+    dismissTimer = null
+    const due = new Set(expiredMessages(state.messages, Date.now()))
+    if (due.size > 0) {
+      state.messages = state.messages.filter((m) => !due.has(m.id))
+      publish()
+    }
+    settleDismissals()
+    // setTimeout overflows past about 24 days; a stamp from a peer can say anything.
+  }, Math.min(0x7fffffff, Math.max(0, next - Date.now())))
+  dismissTimer.unref?.()
+}
+
+const showMessage = (message: Message, theme: MessageTheme, values: Record<string, string>): void => {
+  state.messages = withMessageShown(state.messages, programMessageOf(message, theme, values, Date.now()))
+  settleDismissals()
+  publish()
+}
+
+const hideMessage = (id: string): void => {
+  if (!isMessageUp(state.messages, id)) return
+  state.messages = withMessageHidden(state.messages, id)
+  settleDismissals()
+  publish()
+}
+
+/** Takes every message down, leaving everything beneath. */
+const clearMessages = (): void => {
+  if (state.messages.length === 0) return
+  state.messages = []
+  settleDismissals()
+  publish()
+}
+
+/**
+ * A saved message, or a saved theme, reaching a message that is up: new words
+ * and look, the same place, the same clock, the same time left.
+ */
+const refreshMessage = (message: Message, theme: MessageTheme): void => {
+  const current = state.messages.find((m) => m.id === message.id)
+  if (!current) return
+  const fresh = programMessageOf(message, theme, current.values, current.at)
+  state.messages = state.messages.map((m) => (m.id === message.id ? { ...fresh, until: current.until } : m))
+  publish()
+}
+
+/** The whole layer from another desk, checked the way `setProps` checks props. */
+const setMessages = (raw: unknown): void => {
+  const list = Array.isArray(raw)
+    ? raw.map(coerceProgramMessage).filter((m): m is ProgramMessage => m !== null)
+    : []
+  state.messages = list.filter((m, i) => !list.slice(i + 1).some((later) => later.id === m.id))
+  settleDismissals()
   publish()
 }
 
@@ -988,8 +1183,81 @@ const mod: ServiceModule = {
       show(content, opts)
     })
 
+    // The Clear button and Shift+X: every layer, props included.
     context.handle('program:clear', async () => {
-      clear()
+      clearAll()
+    })
+
+    /** The saved prop, or a readable refusal: the renderer names one by id. */
+    const propById = (id: unknown): Prop => {
+      const prop = typeof id === 'string' && id ? context.services.library?.getProp(id) : undefined
+      if (!prop) throw new Error('That prop is no longer in the library.')
+      return prop
+    }
+
+    context.handle('program:showProp', async (id) => {
+      showProp(propById(id))
+    })
+
+    context.handle('program:hideProp', async (id) => {
+      if (typeof id === 'string') hideProp(id)
+    })
+
+    context.handle('program:toggleProp', async (id) => {
+      if (typeof id === 'string' && isPropUp(state.props, id)) {
+        hideProp(id)
+        return false
+      }
+      showProp(propById(id))
+      return true
+    })
+
+    context.handle('program:clearProps', async () => {
+      clearProps()
+    })
+
+    /** A message and the theme it shows in, or a readable refusal. */
+    const messageById = (id: unknown): { message: Message; theme: MessageTheme } => {
+      const library = context.services.library
+      const message = typeof id === 'string' && id ? library?.getMessage(id) : undefined
+      if (!message) throw new Error('That message is no longer in the library.')
+      const theme = library?.messageThemeFor(message)
+      if (!theme) throw new Error('There is no message theme to show it in. Add one in Settings → Themes.')
+      return { message, theme }
+    }
+
+    /** The values typed for the fill-ins, else the ones typed last time. */
+    const valuesFor = (message: Message, raw: unknown): Record<string, string> => {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...message.values }
+      const values: Record<string, string> = {}
+      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof value === 'string') values[key] = value.slice(0, 200)
+      }
+      context.services.library?.rememberMessageValues(message.id, values)
+      return values
+    }
+
+    context.handle('program:showMessage', async (id, values) => {
+      const { message, theme } = messageById(id)
+      showMessage(message, theme, valuesFor(message, values))
+    })
+
+    context.handle('program:hideMessage', async (id) => {
+      if (typeof id === 'string') hideMessage(id)
+    })
+
+    context.handle('program:toggleMessage', async (id, values) => {
+      if (typeof id === 'string' && isMessageUp(state.messages, id)) {
+        hideMessage(id)
+        return false
+      }
+      const { message, theme } = messageById(id)
+      showMessage(message, theme, valuesFor(message, values))
+      return true
+    })
+
+    context.handle('program:clearMessages', async () => {
+      clearMessages()
     })
 
     context.handle('program:showMedia', async (media: unknown) => {
@@ -1116,6 +1384,10 @@ const mod: ServiceModule = {
       // The id is the output's identity; a patch may not reassign it.
       const { id: _ignored, ...rest } = patch
       const next: Output = { ...current, ...rest }
+      // Layers may arrive one at a time ({ props: false }); the others keep what they were.
+      if (rest.layers !== undefined) {
+        next.layers = coerceOutputLayers({ ...current.layers, ...(typeof rest.layers === 'object' ? rest.layers : {}) })
+      }
       const before = new Map(outputs.map((o) => [o.id, placement(o)]))
       state.outputs = outputs.map((o) => (o.id === id ? next : o))
 
@@ -1202,9 +1474,20 @@ const mod: ServiceModule = {
     context.services.program = {
       show,
       clear,
+      clearAll,
       showMedia,
       clearMedia,
       clearSlide,
+      showProp,
+      hideProp,
+      clearProps,
+      refreshProp,
+      setProps,
+      showMessage,
+      hideMessage,
+      clearMessages,
+      refreshMessage,
+      setMessages,
       releaseHold,
       state: cloneState,
       blackout: (on: boolean) => {
@@ -1230,6 +1513,8 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
+    if (dismissTimer) clearTimeout(dismissTimer)
+    dismissTimer = null
     try {
       screen.removeListener('display-added', onDisplaysChanged)
       screen.removeListener('display-removed', onDisplaysChanged)

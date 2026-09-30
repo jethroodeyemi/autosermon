@@ -30,10 +30,18 @@ const order = async (): Promise<string[]> => {
   return playlist.itemIds.map((id) => items.find((i) => i.id === id)?.name ?? id)
 }
 
-const row = (name: string) => h.page.locator('button', { hasText: name }).first()
+/*
+ * A row of the running order, in the Library tab's lower list. Scoped to it
+ * because "Service Assets" is also a folder above, and a text match finds that
+ * first.
+ */
+const row = (name: string) =>
+  h.page
+    .locator('[data-library-region="bottom"][data-shows="playlist"] button', { hasText: name })
+    .first()
 
 test('the sample playlist starts in a known order', async () => {
-  expect(await order()).toEqual(['Service Assets', 'Amazing Grace', 'Untitled item'])
+  expect(await order()).toEqual(['Service Assets', 'Amazing Grace', 'Sample Sermon', 'Untitled item'])
 })
 
 test('dragging the last item onto the first puts it first, not back at the end', async () => {

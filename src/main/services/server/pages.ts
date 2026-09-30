@@ -223,8 +223,14 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
    way to tell this apart from a broken page. */
 #offair{position:fixed;right:18px;bottom:16px;opacity:0;transition:opacity .35s ease;
   font:400 12px/1 Geist,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#666;pointer-events:none}
+/* Props, then messages, over the slide and under the timer. Built one entry at
+   a time and never rebuilt for an unrelated change, so a ticker keeps running. */
+#propl,#msgl{position:absolute;inset:0;pointer-events:none}
+.ov{position:absolute;inset:0}
+@keyframes ovIn{from{opacity:0}to{opacity:1}}
+@keyframes ovOut{from{opacity:1}to{opacity:0}}
 </style></head><body>
-<div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="tbar"></div><div id="black"></div></div>
+<div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="tbar"></div><div id="black"></div></div>
 <div id="net"><i></i><span>reconnecting</span></div>
 <div id="offair"><span></span></div>
 <script>
@@ -241,6 +247,11 @@ var net=document.getElementById('net');
 var disp=(CFG&&CFG.display)||{};
 var prog=null,tmr=null,lastKey='@',clearTimer=0;
 var tBase=0,tAt=0,tRun=false;
+/* This page's clock against the AutoSermon computer's: scrolling text keeps
+   that computer's time, so it runs in step with the screens in the room. */
+var skew=0;
+/* Whether the screen this page mirrors paints a layer (Settings > Outputs > Layers). */
+function layerOn(name){var L=disp&&disp.layers;return !L||L[name]!==false}
 
 function scale(){
   var s=Math.min(window.innerWidth/W,window.innerHeight/H);
@@ -351,13 +362,153 @@ function fitMeta(st){
   if(mode==='off')return {fit:false,max:fs,start:fs};
   return {fit:true,max:mode==='both'?Math.max(fs,fs*2.2):fs,start:fs};
 }
-function layer(l){
+/* ------------------------------------------------- message fill-ins */
+
+/* The same fill-ins as src/shared/messages.ts: {Name} typed before showing,
+   {Timer} and {Clock} live, kept current by paintTimer below. */
+var TOKRX=/\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g;
+function fieldVal(values,name){
+  values=values||{};
+  if(typeof values[name]==='string')return values[name];
+  var k=name.toLowerCase(),key;
+  for(key in values){
+    if(Object.prototype.hasOwnProperty.call(values,key)&&key.toLowerCase()===k&&typeof values[key]==='string')return values[key];
+  }
+  return '';
+}
+function tfmt(sec){
+  var neg=sec<0,s=Math.abs(Math.trunc(isFinite(sec)?sec:0));
+  var body=s>=3600?(Math.floor(s/3600)+':'+p2(Math.floor(s/60)%60)+':'+p2(s%60)):(Math.floor(s/60)+':'+p2(s%60));
+  return (neg?'-':'')+body;
+}
+function clockNow(){return new Date().toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})}
+function tokenNow(key){if(key==='clock')return clockNow();var r=remaining();return tfmt(r===null?0:r)}
+function msgBody(text,values,reserve){
+  text=String(text==null?'':text);
+  var out='',last=0,m;
+  TOKRX.lastIndex=0;
+  while((m=TOKRX.exec(text))!==null){
+    out+=esc(text.slice(last,m.index));
+    var name=m[1].trim(),key=name.toLowerCase();
+    if(key==='timer'||key==='clock'){
+      /* In scrolling text a live value keeps a fixed width, so the loop does
+         not change length every time the timer ticks. */
+      out+='<span class="tok" data-tok="'+key+'" style="'+
+        (reserve?('display:inline-block;min-width:'+(key==='timer'?6:8)+'ch;text-align:center;'):'')+
+        'font-variant-numeric:tabular-nums">'+esc(tokenNow(key))+'</span>';
+    }else out+=esc(fieldVal(values,name));
+    last=m.index+m[0].length;
+  }
+  return out+esc(text.slice(last));
+}
+
+/* ---------------------------------------------------- scrolling text */
+
+/* A port of scrollPlan / scrollTimings in src/shared/props.ts, pinned to the
+   same numbers by the unit tests. Canvas units are this stage's pixels. */
+function sideways(sc){return sc.direction==='left'||sc.direction==='right'}
+function joinLines(t,sc){
+  t=String(t==null?'':t);
+  if(!sideways(sc))return t;
+  if(!sc.joinLines)return t.replace(/[ \t]*\r?\n[ \t]*/g,' ');
+  var ls=t.split(/\r?\n/),out=[],i;
+  for(i=0;i<ls.length;i++){var x=ls[i].trim();if(x)out.push(x)}
+  var sep=String(sc.separator==null?'':sc.separator).trim();
+  return out.join(sep?(' '+sep+' '):'   ');
+}
+function scrollPlan(sc,box,content){
+  var axis=sideways(sc)?'x':'y';
+  var sign=(sc.direction==='left'||sc.direction==='up')?-1:1;
+  var v=Math.min(800,Math.max(1,num(sc.speed,120)));
+  box=Math.max(1,num(box,1));content=Math.max(1,num(content,1));
+  var gap=Math.min(2000,Math.max(0,num(sc.gap,0)));
+  if(sc.repeat){
+    var unit=content+gap;
+    return {axis:axis,copies:Math.ceil(box/unit)+2,
+      entrance:sc.start==='auto'?{from:-sign*box,to:0,seconds:box/v}:null,
+      loop:{from:0,to:sign*unit,seconds:unit/v},lead:0};
+  }
+  return {axis:axis,copies:1,entrance:null,
+    loop:{from:-sign*box,to:sign*content,seconds:(box+content)/v},
+    lead:sc.start==='visible'?box/v:0};
+}
+function secs(n){return (Math.round(n*10000)/10000)+'s'}
+function mv(axis,v){var p=(Math.round(v*1000)/1000)+'px';return axis==='x'?'translate3d('+p+',0,0)':'translate3d(0,'+p+',0)'}
+function frames(axis,from,to){
+  var name=('asScroll'+axis+'_'+from.toFixed(2)+'_'+to.toFixed(2)).replace(/-/g,'m').replace(/\./g,'p');
+  return {name:name,css:'@keyframes '+name+'{from{transform:'+mv(axis,from)+'}to{transform:'+mv(axis,to)+'}}'};
+}
+function feather(sc){
+  var a=Math.min(50,Math.max(0,num(sc.featherStart,0))),b=Math.min(50,Math.max(0,num(sc.featherEnd,0)));
+  if(a<=0&&b<=0)return '';
+  var g='linear-gradient('+(sideways(sc)?'to right':'to bottom')+',transparent 0%,#000 '+a+'%,#000 '+(100-b)+'%,transparent 100%)';
+  return '-webkit-mask-image:'+g+';mask-image:'+g+';';
+}
+/* The box, and one copy of the words off-stage to measure; startScroll lays
+   the moving copies out once they can be measured. */
+function scrollHtml(l,sc,fill,b){
+  var st=l.style||{},x=sideways(sc),r=l.rect||{};
+  var pad=Math.max(0,num(st.padding,0));
+  var fs=st.fontSize!=null?num(st.fontSize,48):
+    (x?Math.max(8,((num(r.h,100)-2*pad)/Math.max(0.5,num(st.lineHeight,1.2)))*0.9):81);
+  var words=joinLines(fill?fill.text:l.text,sc);
+  var body=fill?msgBody(words,fill.values,true):marked(words,l);
+  var ms=x?'position:absolute;left:0;top:0;width:max-content;white-space:pre;visibility:hidden':
+    ('position:absolute;left:'+pad+'px;right:'+pad+'px;top:0;white-space:pre-wrap;overflow-wrap:anywhere;text-align:'+
+    (AL[st.align]?st.align:'center')+';visibility:hidden');
+  return '<div class="ly" style="'+b+'"><div class="scr" data-sc="'+esc(JSON.stringify(sc))+'" data-box="'+
+    (x?num(r.w,W):num(r.h,H))+'" data-pad="'+pad+'" data-va="'+esc(st.verticalAlign||'middle')+
+    '" data-align="'+esc(st.align||'center')+'" style="'+tCss(st)+
+    'padding:0;position:relative;overflow:hidden;width:100%;height:100%;font-size:'+fs+'px">'+
+    '<div class="scr-m" style="'+ms+'">'+body+'</div><div class="scr-v" style="position:absolute;inset:0;overflow:hidden;'+
+    feather(sc)+'"></div></div></div>';
+}
+var VAF={top:'flex-start',middle:'center',bottom:'flex-end'};
+/* Lays out and starts every scrolling box under root, on the clock given
+   (wall-clock ms it went up), or still when there is none. */
+function startScrolls(root,clock){
+  var ns=root.querySelectorAll('.scr');
+  for(var i=0;i<ns.length;i++)startScroll(ns[i],clock);
+}
+function startScroll(el,clock){
+  var sc;
+  try{sc=JSON.parse(el.getAttribute('data-sc'))}catch(e){return}
+  var m=el.querySelector('.scr-m'),v=el.querySelector('.scr-v');
+  if(!sc||!m||!v)return;
+  var x=sideways(sc),rev=(sc.direction==='right'||sc.direction==='down');
+  var pad=num(parseFloat(el.getAttribute('data-pad')),0);
+  var content=x?m.offsetWidth:m.offsetHeight;
+  if(!(content>0)){v.innerHTML='';return}
+  var plan=scrollPlan(sc,parseFloat(el.getAttribute('data-box')),content);
+  var gap=Math.max(0,num(sc.gap,0));
+  var copy=x?('flex:none;width:'+content+'px;white-space:pre'):
+    ('flex:none;height:'+content+'px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:'+css(el.getAttribute('data-align')||'center'));
+  var track=x?('position:absolute;top:'+pad+'px;bottom:'+pad+'px;'+(rev?'right':'left')+':0;display:flex;flex-direction:'+
+      (rev?'row-reverse':'row')+';align-items:'+(VAF[el.getAttribute('data-va')]||'center')+';gap:'+gap+'px'):
+    ('position:absolute;left:'+pad+'px;right:'+pad+'px;'+(rev?'bottom':'top')+':0;display:flex;flex-direction:'+
+      (rev?'column-reverse':'column')+';gap:'+gap+'px');
+  var copies='',k;
+  for(k=0;k<plan.copies;k++)copies+='<div style="'+copy+'">'+m.innerHTML+'</div>';
+  if(typeof clock!=='number'||!isFinite(clock)){v.innerHTML='<div class="scr-t" style="'+track+'">'+copies+'</div>';return}
+  var e=Math.max(0,(Date.now()+skew-clock)/1000);
+  var loop=frames(plan.axis,plan.loop.from,plan.loop.to);
+  var ent=plan.entrance?frames(plan.axis,plan.entrance.from,plan.entrance.to):null;
+  var ld=(plan.entrance?plan.entrance.seconds:0)-e-plan.lead;
+  v.innerHTML='<style>'+loop.css+(ent?ent.css:'')+'</style><div class="scr-e" style="position:absolute;inset:0;'+
+    (ent?('animation:'+ent.name+' '+secs(plan.entrance.seconds)+' linear '+secs(-e)+' 1 both'):'')+
+    '"><div class="scr-t" style="'+track+';will-change:transform;animation:'+loop.name+' '+secs(plan.loop.seconds)+
+    ' linear '+secs(ld)+' infinite both">'+copies+'</div></div>';
+}
+
+function layer(l,fill){
   if(!l||l.visible===false)return '';
   var b=box(l),h='';
   if(l.kind==='text'){
+    var here=fill&&fill.layerId===l.id?fill:null;
+    if(l.scroll&&l.scroll.enabled)return scrollHtml(l,l.scroll,here,b);
     var m=fitMeta(l.style);
     return '<div class="ly" style="'+b+'"><div class="tx'+(m.fit?' fitme':'')+'" data-max="'+m.max+
-      '" style="'+tCss(l.style)+'font-size:'+m.start+'px">'+textBody(l)+'</div></div>';
+      '" style="'+tCss(l.style)+'font-size:'+m.start+'px">'+(here?msgBody(here.text,here.values,false):textBody(l))+'</div></div>';
   }
   if(l.kind==='timer'){
     var mt=fitMeta(l.style);
@@ -400,7 +551,7 @@ function layer(l){
   }
   return '';
 }
-function slideHtml(s){
+function slideHtml(s,fill){
   if(!s)return '';
   var bg=s.background||{},h='<div class="bg" style="'+bgCss(bg)+'"></div>';
   if(bg.type==='video'&&bg.assetId)
@@ -409,7 +560,7 @@ function slideHtml(s){
   var dim=num(bg.dim,0);
   if(dim>0)h+='<div class="dim" style="opacity:'+Math.min(1,dim)+'"></div>';
   var ls=s.layers||[];
-  for(var i=0;i<ls.length;i++)h+=layer(ls[i]);
+  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill);
   return h;
 }
 function scriptureHtml(c){
@@ -448,7 +599,7 @@ function messageHtml(t){
  */
 var mediaKey=null;
 function applyMedia(st){
-  var m=(st&&st.live&&!st.blackout)?st.media:null;
+  var m=(st&&st.live&&!st.blackout&&layerOn('media'))?st.media:null;
   var el=document.getElementById('medial');
   if(!el)return;
   var key=m?[m.type,m.assetId||m.value,m.fit,m.dim].join('|'):'';
@@ -467,7 +618,7 @@ function applyMedia(st){
   el.style.cssText=bgCss(m);
 }
 function sceneHtml(st){
-  if(!st||!st.live||st.blackout||!st.content)return '';
+  if(!st||!st.live||st.blackout||!st.content||!layerOn('slides'))return '';
   var c=st.content;
   if(c.type==='slide')return slideHtml(c.slide);
   if(c.type==='scripture')return scriptureHtml(c);
@@ -496,7 +647,84 @@ function fitAll(root){
   for(var i=0;i<ns.length;i++)fitOne(ns[i]);
 }
 
+/* --------------------------------------------------- props, messages */
+
+/*
+ * The props and messages layers, one element per entry, keyed on the entry's
+ * id and the moment it went up. An entry already on the page is left alone
+ * unless its own contents change, so a ticker in it keeps running through
+ * every unrelated update; one that comes down fades out and is then removed.
+ * Stacking is by z-index, never by moving an element, which would restart it.
+ */
+var ovl={props:{},messages:{}};
+function applyOverlays(kind,list,fade){
+  var host=document.getElementById(kind==='props'?'propl':'msgl');
+  if(!host)return;
+  var held=ovl[kind],want={},order=[],i,key;
+  if(layerOn(kind))for(i=0;i<(list||[]).length;i++){
+    var en=list[i];
+    if(!en||typeof en.id!=='string'||!en.slide)continue;
+    key=en.id+':'+en.at;
+    want[key]=en;order.push(key);
+  }
+  for(key in held){
+    if(!Object.prototype.hasOwnProperty.call(held,key)||want[key])continue;
+    (function(el){
+      if(fade>0){
+        el.style.animation='ovOut '+fade+'ms ease both';
+        window.setTimeout(function(){if(el.parentNode)el.parentNode.removeChild(el)},fade+40);
+      }else if(el.parentNode)el.parentNode.removeChild(el);
+    })(held[key]);
+    delete held[key];
+  }
+  for(i=0;i<order.length;i++){
+    key=order[i];
+    var e=want[key],el=held[key];
+    var fill=kind==='messages'?{layerId:e.textLayerId||firstText(e.slide),text:e.text,values:e.values}:null;
+    var sig=JSON.stringify([e.slide,e.text||'',e.values||{}]);
+    if(!el){
+      el=document.createElement('div');
+      el.className='ov';
+      el.setAttribute('data-'+(kind==='props'?'prop':'message'),e.id);
+      if(fade>0)el.style.animation='ovIn '+fade+'ms ease both';
+      host.appendChild(el);
+      held[key]=el;
+    }
+    el.style.zIndex=String(i+1);
+    if(el.getAttribute('data-sig')===sig)continue;
+    /* New, or edited while up: built again, on the clock it went up on. */
+    el.setAttribute('data-sig',sig);
+    el.setAttribute('data-at',String(e.at));
+    el.innerHTML=slideHtml(e.slide,fill);
+    fitAll(el);
+    startScrolls(el,e.at);
+  }
+}
+/* A font arriving after the first layout changes how long the words are:
+   measure again, on the same clocks, so nothing starts over. */
+if(document.fonts&&document.fonts.ready)document.fonts.ready.then(function(){
+  startScrolls(scenes[cur],prog&&prog.contentAt);
+  var hosts=['props','messages'],j,key;
+  for(j=0;j<hosts.length;j++){
+    var held=ovl[hosts[j]];
+    for(key in held)if(Object.prototype.hasOwnProperty.call(held,key))startScrolls(held[key],parseFloat(held[key].getAttribute('data-at')));
+  }
+});
+function firstText(s){
+  var ls=(s&&s.layers)||[];
+  for(var i=0;i<ls.length;i++)if(ls[i]&&ls[i].kind==='text')return ls[i].id;
+  return null;
+}
+
 /* ------------------------------------------------------------ present */
+
+/* What the scene depends on besides the content: the mirrored screen's
+   settings that change how a slide, a verse or a note is drawn. Not its name,
+   not the clock stamp, not the layers the scene is not. */
+function dispKey(){
+  return JSON.stringify([disp.showTranslationName,disp.showVerseNumber,disp.verseNumberStyle,disp.scriptureFill,
+    disp.showNoteType,disp.fadeScripture,disp.fadeNotes,layerOn('slides')]);
+}
 
 function apply(st){
   prog=st;
@@ -513,7 +741,13 @@ function apply(st){
   // The media layer is independent of the crossfade, so it is applied on
   // every state — a media change with no slide change must still land.
   applyMedia(st);
-  var key=st?JSON.stringify([st.content,st.live,st.blackout]):'null';
+  var ofade=Math.max(0,num(st&&st.propsFadeMs,600));
+  applyOverlays('props',st&&st.props,ofade);
+  applyOverlays('messages',st&&st.messages,ofade);
+  /* Rebuilt only when what it shows changes. It used to be rebuilt on every
+     frame, and the crossfade from a slide to itself dipped the picture each
+     time anything else changed — a prop going up, a screen renamed. */
+  var key=st?JSON.stringify([st.content,st.live,st.blackout,dispKey()]):'null';
   if(key===lastKey){paintTimer();return}
   lastKey=key;
   var tr=(st&&st.transition)||{};
@@ -528,6 +762,7 @@ function apply(st){
   scenes[cur].style.transitionDuration=dur+'ms';
   scenes[back].innerHTML=sceneHtml(st);
   fitAll(scenes[back]);
+  startScrolls(scenes[back],st&&st.contentAt);
   // Seed the incoming scene at its start pose with transitions off, then let
   // the next frame animate it in. Without the reflow the browser coalesces
   // both writes and nothing moves.
@@ -560,7 +795,17 @@ function remaining(){
   if(!tmr)return null;
   return tRun?tBase-(Date.now()-tAt)/1000:tBase;
 }
+/* The live fill-ins in messages: the timer and the time of day. */
+function paintTokens(){
+  var toks=document.querySelectorAll('.tok'),i,now={};
+  for(i=0;i<toks.length;i++){
+    var k=toks[i].getAttribute('data-tok');
+    if(!(k in now))now[k]=tokenNow(k);
+    if(toks[i].textContent!==now[k])toks[i].textContent=now[k];
+  }
+}
 function paintTimer(){
+  paintTokens();
   var rem=remaining();
   var visible=!!(prog&&prog.live&&!prog.blackout&&prog.showTimer&&tmr&&!tmr.hidden&&rem!==null);
   tbar.style.opacity=visible?'1':'0';
@@ -609,7 +854,11 @@ function connect(){
     if(!m||!m.ch)return;
     var d=m.data||{};
     if(m.ch==='hello'){if(d.display)disp=d.display;return}
-    if(m.ch==='program'){if(d.display)disp=d.display;lastKey='@';apply(d.state||null);return}
+    if(m.ch==='program'){
+      if(d.display){disp=d.display;if(typeof disp.serverNow==='number')skew=disp.serverNow-Date.now()}
+      apply(d.state||null);
+      return;
+    }
     if(m.ch==='timer'){setTimer(d.state||d);return}
   };
   ws.onerror=function(){try{ws.close()}catch(e){}};
@@ -668,6 +917,7 @@ body{padding:0}
 .now .ft{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;
   border-top:1px solid var(--line-soft);font-size:11px;color:var(--fg3)}
 .now .ft b{font-weight:400;font-family:var(--mono);white-space:nowrap}
+#nowl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Timer: the value first, its transport beside it. */
 .tmr{flex:none;margin:14px 20px 0;display:flex;align-items:center;justify-content:space-between;gap:12px;
   padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}
@@ -700,7 +950,7 @@ body{padding:0}
 </div>
 <div class="now" id="nowbox">
 <div class="pv"><div><div class="pvt" id="now">nothing</div><div class="pvk" id="nowk"></div></div></div>
-<div class="ft"><span>Now showing</span><b id="nowct"></b></div>
+<div class="ft"><span id="nowl">Now showing</span><b id="nowct"></b></div>
 </div>
 <div class="tmr">
 <div><div class="k">Timer</div><div class="v" id="tv">--:--</div><div class="n" id="tn">idle</div></div>
@@ -807,6 +1057,11 @@ function paint(){
     now.textContent=body;
     nowk.textContent=key;
     nowct.textContent=count;
+    /* Props and messages up over it, by name, so Clear output says what it will take down. */
+    var over=[],ps=prog.props||[],msgs=prog.messages||[],j;
+    for(j=0;j<ps.length;j++)if(ps[j]&&ps[j].name)over.push(String(ps[j].name));
+    for(j=0;j<msgs.length;j++)if(msgs[j]&&msgs[j].name)over.push(String(msgs[j].name));
+    document.getElementById('nowl').textContent='Now showing'+(over.length?' · '+over.join(', '):'');
     if(prog.blackout||!prog.live)nowbox.classList.add('black');else nowbox.classList.remove('black');
     if(prog.blackout)blackBtn.classList.add('lit');else blackBtn.classList.remove('lit');
   }

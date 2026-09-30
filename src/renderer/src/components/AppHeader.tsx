@@ -1,19 +1,19 @@
 /**
  * The 48px application header: brand, primary nav, command palette trigger,
- * audience on-air control, upgrade and the account menu.
+ * output on/off control, upgrade and the account menu.
  */
 import React from 'react'
 import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
 import { LogoMark } from '@/components/LogoMark'
 import { useStore, type Screen } from '@/store'
-import { Button, Dot, Kbd, SearchIcon, useMenu } from '@/components/ui'
+import { Button, Kbd, SearchIcon, useMenu } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
 import { isMac, keyLabel } from '@/lib/chord'
 
 const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'verses', label: 'Bible', tip: 'Scripture search and detected verses' },
-  { id: 'service', label: 'Service', tip: 'Playlists and slides' },
+  { id: 'service', label: 'Presentation', tip: 'Playlists and slides' },
   { id: 'timer', label: 'Timer', tip: 'Countdown and schedule' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
   { id: 'assistant', label: 'Assistant', tip: 'AI assistant (Shift+A)' }
@@ -166,27 +166,28 @@ export const AppHeader: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="audience"
-        title={live ? 'Go off air' : 'Go live'}
+        aria-pressed={live}
+        title={live ? 'Turn the screens off' : 'Turn the screens on'}
         // One button, one job: everything on, or everything off. Choosing an
         // individual screen belongs with the screens, in Settings › Outputs.
+        // Filled when on, like a switch that is on. No red dot: that is the
+        // Auto button's, where it means the app is running the service.
         onClick={() => void setAudience(!live)}
         style={{
           height: 32,
           display: 'flex',
           alignItems: 'center',
-          gap: 8,
           padding: '0 12px',
-          border: `1px solid ${live ? 'rgba(229,72,77,.4)' : 'var(--border-strong)'}`,
+          border: `1px solid ${live ? 'var(--inverted)' : 'var(--border-strong)'}`,
           borderRadius: 6,
-          background: live ? 'rgba(229,72,77,.1)' : 'transparent',
-          color: live ? 'var(--fg)' : 'var(--fg-muted)',
+          background: live ? 'var(--inverted)' : 'transparent',
+          color: live ? 'var(--inverted-fg)' : 'var(--fg-muted)',
           fontSize: 13,
           fontWeight: 500,
           cursor: 'pointer'
         }}
       >
-        <Dot color={live ? 'var(--danger)' : 'var(--fg-ghost)'} pulse={live} size={7} />
-        {live ? 'On air' : 'Output off'}
+        {live ? 'Output on' : 'Output off'}
       </button>
 
       {plan.id === 'free' && (

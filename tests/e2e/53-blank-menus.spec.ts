@@ -31,28 +31,26 @@ async function rightClickBlank(selector: string): Promise<void> {
   await h.page.waitForTimeout(300)
 }
 
-test('the playlist tab offers a menu on its empty space', async () => {
-  await h.page.locator('button:has-text("Playlist")').first().click()
+test('the folders and playlists offer a menu on their empty space', async () => {
+  await h.page.getByRole('tab', { name: 'Library', exact: true }).click()
   await h.page.waitForTimeout(300)
-  await rightClickBlank('[data-tour="playlist"]')
+  await rightClickBlank('[data-library-region="top"]')
 
-  await expect(menu(), 'right-clicking the empty playlist space offered nothing').toBeVisible()
+  await expect(menu(), 'right-clicking the empty space by the folders offered nothing').toBeVisible()
+  await expect(menu()).toContainText('New folder')
   await expect(menu()).toContainText('New playlist')
   await expect(menu(), 'the thing an operator wants there is to add something').toContainText('Add content')
   await h.page.keyboard.press('Escape')
 })
 
-test('the library tab offers a menu on its empty space', async () => {
-  await h.page.locator('button:has-text("Library")').first().click()
-  await h.page.waitForTimeout(300)
+test('the item list offers a menu on its empty space', async () => {
+  // The running order is what the list opens on.
+  await expect(h.page.locator('[data-library-region="bottom"]')).toHaveAttribute('data-shows', 'playlist')
+  await rightClickBlank('[data-library-region="bottom"]')
 
-  const body = h.page.locator('aside [class*="tabBody"]').first()
-  const box = await body.boundingBox()
-  await h.page.mouse.click(box!.x + 6, box!.y + box!.height - 8, { button: 'right' })
-  await h.page.waitForTimeout(300)
-
-  await expect(menu(), 'right-clicking the empty library space offered nothing').toBeVisible()
-  await expect(menu()).toContainText('New folder')
+  await expect(menu(), 'right-clicking the empty item list offered nothing').toBeVisible()
+  await expect(menu()).toContainText('Add content')
+  await expect(menu(), 'a running order takes a heading').toContainText('Section heading')
   await h.page.keyboard.press('Escape')
 })
 

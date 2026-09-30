@@ -56,7 +56,7 @@ import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import { receiveEditorMedia, type EditorMediaPick } from './editor/media-pick'
-import { copiedLayerId } from '@/lib/theme'
+import { copiedLayerId, themeById, themeNewSlides } from '@/lib/theme'
 import s from './editor/editor.module.css'
 import { NOTES_MAX_HEIGHT, NOTES_MIN_HEIGHT, SlideNotes } from './editor/SlideNotes'
 import { keyLabel } from '@/lib/chord'
@@ -320,9 +320,49 @@ export const SlideEditor: React.FC = () => {
   return <EditorShell />
 }
 
-const EditorShell: React.FC = () => {
-  const items = useStore((st) => st.items)
-  const themes = useStore((st) => st.themes)
+/**
+ * The same editor, on a prop or a message theme.
+ *
+ * One slide, usually with no fill, so the canvas's checkerboard shows where
+ * the slides and media will show through; Save writes the prop or the theme.
+ */
+export const OverlayEditor: React.FC = () => {
+  const target = useStore((st) => st.overlayEditor)
+  if (!target) return null
+  return <EditorShell key={`${target.kind}:${target.id}`} overlay={target} />
+}
+
+type OverlayTarget = { kind: 'prop' | 'messageTheme'; id: string }
+
+/** A prop or a message theme as the editor's one-slide document. */
+const overlayDoc = (record: { name: string; slide: Slide; textLayerId?: string | null } | null): EditorDoc | null =>
+  record
+    ? {
+        slides: [record.slide],
+        name: record.name,
+        artist: '',
+        copyright: '',
+        ccli: '',
+        ...(record.textLayerId !== undefined ? { messageTextLayerId: record.textLayerId } : {})
+      }
+    : null
+
+const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
+  const allItems = useStore((st) => st.items)
+  const allThemes = useStore((st) => st.themes)
+  const props = useStore((st) => st.props)
+  const messageThemes = useStore((st) => st.messageThemes)
+  const saveProp = useStore((st) => st.saveProp)
+  const saveMessageTheme = useStore((st) => st.saveMessageTheme)
+  const closeOverlayEditor = useStore((st) => st.closeOverlayEditor)
+  // A prop or a message theme is edited on its own: no item, no slide theme.
+  const items = overlay ? [] : allItems
+  const themes = overlay ? [] : allThemes
+  const prop = overlay?.kind === 'prop' ? (props.find((p) => p.id === overlay.id) ?? null) : null
+  const messageTheme =
+    overlay?.kind === 'messageTheme' ? (messageThemes.find((t) => t.id === overlay.id) ?? null) : null
+  const overlayMode = overlay !== undefined
+  const overlayRecord = prop ?? messageTheme
   const media = useStore((st) => st.media)
   const settings = useStore((st) => st.settings)
   const timer = useStore((st) => st.timer)
@@ -342,18 +382,26 @@ const EditorShell: React.FC = () => {
   const item = items.find((i) => i.id === editorItemId) ?? null
   const theme = themes.find((t) => t.id === editorThemeId) ?? null
   const themeMode = theme !== null
+  // One slide, with no deck around it: a theme, a prop or a message theme.
+  const single = themeMode || overlayMode
+  // The item's theme, which a slide made here takes. A theme being edited has no item.
+  const itemTheme = themeMode ? null : themeById(themes, item?.themeId)
   const { push } = useToast()
   const { menu, openAt, openUnder, close: closeMenu, isOpen: menuOpen } = useMenu()
+  /** Closes this editor: a prop or message theme editor closes on its own. */
+  const close = overlayMode ? closeOverlayEditor : closeOverlays
+  const editorTitle =
+    overlay?.kind === 'prop' ? 'Props editor' : overlay?.kind === 'messageTheme' ? 'Message theme editor' : 'Slide editor'
 
   /* ------------------------------------------------------- document */
 
-  const [seed] = useState<EditorDoc>(() => buildDoc(item, theme))
+  const [seed] = useState<EditorDoc>(() => overlayDoc(overlayRecord) ?? buildDoc(item, theme))
   const history = useEditorHistory(seed)
   const { doc, commit, dirty } = history
   const slides = doc.slides
 
   const [slideIndex, setSlideIndex] = useState(() =>
-    themeMode ? 0 : Math.max(0, Math.min(storeSlideIndex, (item?.slides.length ?? 1) - 1))
+    single ? 0 : Math.max(0, Math.min(storeSlideIndex, (item?.slides.length ?? 1) - 1))
   )
   const [selection, setSelection] = useState<string[]>([])
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null)
@@ -513,7 +561,7 @@ const EditorShell: React.FC = () => {
     (layer: Layer) => {
       const target = slides.length === 0 ? 0 : Math.min(slideIndex, slides.length - 1)
       commitSlides((list) => {
-        const next = list.length === 0 ? [textSlide('')] : list.slice()
+        const next = list.length === 0 ? themeNewSlides([textSlide('')], itemTheme) : list.slice()
         next[target] = { ...next[target], layers: [...next[target].layers, layer] }
         return next
       })
@@ -524,7 +572,7 @@ const EditorShell: React.FC = () => {
       setPop(null)
       // eslint-disable-next-line react-hooks/exhaustive-deps
     },
-    [commitSlides, slideIndex, slides.length]
+    [commitSlides, itemTheme, slideIndex, slides.length]
   )
 
   // Renewed every render, so a pick lands on the slide and layer selected now.
@@ -563,13 +611,19 @@ const EditorShell: React.FC = () => {
     const at = slides.length
     commitSlides((list) => [
       ...list,
-      textSlide('New slide', {
-        background: { type: 'gradient', value: PRESET_BACKGROUNDS[list.length % PRESET_BACKGROUNDS.length] }
-      })
+      // In the item's theme; the preset shows only in an item without one.
+      ...themeNewSlides(
+        [
+          textSlide('New slide', {
+            background: { type: 'gradient', value: PRESET_BACKGROUNDS[list.length % PRESET_BACKGROUNDS.length] }
+          })
+        ],
+        itemTheme
+      )
     ])
     setSlideIndex(at)
     setSelection([])
-  }, [commitSlides, slides.length])
+  }, [commitSlides, itemTheme, slides.length])
 
   const removeSlide = useCallback(
     (index: number) => {
@@ -695,9 +749,9 @@ const EditorShell: React.FC = () => {
       setSlideIndex(i)
       setSelection([])
       setEditingLayerId(null)
-      if (!themeMode) selectSlide(i)
+      if (!single) selectSlide(i)
     },
-    [selectSlide, themeMode]
+    [selectSlide, single]
   )
 
   // Keep the index inside the deck as slides come and go.
@@ -711,7 +765,22 @@ const EditorShell: React.FC = () => {
     async (thenClose: boolean) => {
       setSaving(true)
       try {
-        if (themeMode && theme) {
+        if (overlayMode && doc.slides[0] && (prop || messageTheme)) {
+          const name = doc.name.trim()
+          if (prop) {
+            await saveProp({ ...prop, name: name || prop.name, slide: doc.slides[0], updatedAt: Date.now() })
+            push('success', `Saved “${name || prop.name}”`)
+          } else if (messageTheme) {
+            await saveMessageTheme({
+              ...messageTheme,
+              name: name || messageTheme.name,
+              slide: doc.slides[0],
+              textLayerId: doc.messageTextLayerId ?? null,
+              updatedAt: Date.now()
+            })
+            push('success', `Saved “${name || messageTheme.name}”`)
+          }
+        } else if (themeMode && theme) {
           await saveTheme(themeFrom(theme, doc))
           push('success', `Saved theme “${doc.name || theme.name}”`)
         } else if (item) {
@@ -730,14 +799,29 @@ const EditorShell: React.FC = () => {
           return
         }
         history.markSaved()
-        if (thenClose) closeOverlays()
+        if (thenClose) close()
       } catch (err) {
         push('error', `Could not save: ${err instanceof Error ? err.message : String(err)}`)
       } finally {
         setSaving(false)
       }
     },
-    [closeOverlays, doc, history, item, push, saveTheme, theme, themeMode, updateItem]
+    [
+      close,
+      doc,
+      history,
+      item,
+      messageTheme,
+      overlayMode,
+      prop,
+      push,
+      saveMessageTheme,
+      saveProp,
+      saveTheme,
+      theme,
+      themeMode,
+      updateItem
+    ]
   )
 
   const saveAsTheme = useCallback(
@@ -769,8 +853,8 @@ const EditorShell: React.FC = () => {
 
   const attemptClose = useCallback(() => {
     if (dirty) setConfirmClose(true)
-    else closeOverlays()
-  }, [closeOverlays, dirty])
+    else close()
+  }, [close, dirty])
 
   const exportImages = useCallback(async () => {
     if (!item) return
@@ -837,7 +921,8 @@ const EditorShell: React.FC = () => {
     if (mod && e.key.toLowerCase() === 'd') {
       stop()
       if (selection.length) duplicateSelection()
-      else if (slide) duplicateSlide(slideIndex)
+      // A prop or a theme is one slide; there is no second to make.
+      else if (slide && !single) duplicateSlide(slideIndex)
       return
     }
     if (mod && e.key.toLowerCase() === 'c' && slide) {
@@ -846,7 +931,7 @@ const EditorShell: React.FC = () => {
       push('info', 'Slide copied')
       return
     }
-    if (mod && e.key.toLowerCase() === 'v' && clipboard.current) {
+    if (mod && e.key.toLowerCase() === 'v' && clipboard.current && !single) {
       stop()
       const src = clipboard.current
       commitSlides((list) => {
@@ -897,7 +982,7 @@ const EditorShell: React.FC = () => {
       return
     }
     // T adds a text box, as Add text box on the canvas menu says.
-    if (e.key.toLowerCase() === 't' && !mod && !e.altKey && (item || theme)) {
+    if (e.key.toLowerCase() === 't' && !mod && !e.altKey && (item || theme || overlayRecord)) {
       stop()
       insertLayer(makeText())
       return
@@ -941,7 +1026,7 @@ const EditorShell: React.FC = () => {
         }
       },
       { label: 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => { clipboard.current = target ?? null } },
-      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateSlide(i) },
+      { label: 'Duplicate', right: keyLabel('Mod+D'), disabled: single, onSelect: () => duplicateSlide(i) },
       { sep: true },
       {
         label: 'Group',
@@ -969,11 +1054,11 @@ const EditorShell: React.FC = () => {
       { label: 'Move down', disabled: i >= slides.length - 1, onSelect: () => moveSlide(i, i + 1) },
       {
         label: 'Split on blank lines',
-        disabled: !canSplit,
+        disabled: !canSplit || single,
         onSelect: () => splitSlide(i)
       },
       { sep: true },
-      { label: 'Delete slide', danger: true, disabled: themeMode, onSelect: () => removeSlide(i) }
+      { label: 'Delete slide', danger: true, disabled: single, onSelect: () => removeSlide(i) }
     ]
   }
 
@@ -1021,7 +1106,7 @@ const EditorShell: React.FC = () => {
     {
       label: 'Paste slide',
       right: keyLabel('Mod+V'),
-      disabled: !clipboard.current,
+      disabled: !clipboard.current || single,
       onSelect: () => {
         const src = clipboard.current
         if (!src) return
@@ -1051,7 +1136,7 @@ const EditorShell: React.FC = () => {
   const saveMenuItems: MenuItemSpec[] = [
     // No shortcut: Ctrl+S is Save, and keeps the editor open.
     { label: 'Save and close', onSelect: () => void saveNow(true) },
-    { label: 'Save as theme…', onSelect: () => setThemePrompt(true) },
+    ...(overlayMode ? [] : [{ label: 'Save as theme…', onSelect: () => setThemePrompt(true) }]),
     { sep: true },
     { label: 'Discard changes', danger: true, disabled: !dirty, onSelect: () => setConfirmDiscard(true) }
   ]
@@ -1118,6 +1203,21 @@ const EditorShell: React.FC = () => {
           onDuplicate={duplicateSelection}
           onDelete={deleteSelection}
           onAddText={() => insertLayer(makeText())}
+          onScroll={(scroll, coalesce) => {
+            if (primaryLayer?.kind !== 'text') return
+            updateLayer(primaryLayer.id, (l) => (l.kind === 'text' ? ({ ...l, scroll } as Layer) : l), coalesce)
+          }}
+          messageText={
+            overlay?.kind === 'messageTheme' && primaryLayer?.kind === 'text'
+              ? {
+                  // The box it names, else the first text box: the same rule the screens use.
+                  on:
+                    (layers.find((l) => l.kind === 'text' && l.id === doc.messageTextLayerId) ??
+                      layers.find((l) => l.kind === 'text'))?.id === primaryLayer.id,
+                  onChange: (on) => commit((d) => ({ ...d, messageTextLayerId: on ? primaryLayer.id : null }))
+                }
+              : undefined
+          }
         />
       )
     if (panel === 'html')
@@ -1175,6 +1275,13 @@ const EditorShell: React.FC = () => {
       return (
         <InspectorSlide
           themeMode={themeMode}
+          nameField={
+            overlay?.kind === 'prop'
+              ? { label: 'Prop name', placeholder: 'Untitled prop' }
+              : overlay?.kind === 'messageTheme'
+                ? { label: 'Theme name', placeholder: 'Untitled message theme' }
+                : undefined
+          }
           meta={{ name: doc.name, artist: doc.artist, copyright: doc.copyright, ccli: doc.ccli }}
           slide={slide}
           media={media}
@@ -1207,18 +1314,24 @@ const EditorShell: React.FC = () => {
 
   /* ----------------------------------------------------------- render */
 
-  const noTarget = !item && !theme
+  const noTarget = !item && !theme && !overlayRecord
 
   return (
-    <div className={s.overlay} data-screen-label="Slide editor">
+    <div className={s.overlay} data-screen-label={editorTitle}>
       <header className={s.header}>
-        <button type="button" className={s.ghostBtn} title="Back to service (Esc)" onClick={attemptClose}>
+        <button type="button" className={s.ghostBtn} title="Back (Esc)" onClick={attemptClose}>
           ← Back
         </button>
         <div className={s.titleWrap}>
-          <span className={s.title}>Slide editor</span>
+          <span className={s.title}>{editorTitle}</span>
           <span className={cx(s.sub, 'truncate')}>
-            {themeMode ? doc.name || 'Untitled theme' : doc.name || 'Untitled item'}
+            {overlay?.kind === 'prop'
+              ? doc.name || 'Untitled prop'
+              : overlay?.kind === 'messageTheme'
+                ? doc.name || 'Untitled message theme'
+                : themeMode
+                  ? doc.name || 'Untitled theme'
+                  : doc.name || 'Untitled item'}
           </span>
         </div>
         {themeMode && (
@@ -1452,9 +1565,11 @@ const EditorShell: React.FC = () => {
         <div className={s.errorPane}>
           <div className={s.errorCard}>
             <Badge mono>Nothing to edit</Badge>
-            <p className={s.note}>This item or theme may have been deleted</p>
-            <Button variant="primary" onClick={closeOverlays}>
-              Back to service
+            <p className={s.note}>
+              {overlayMode ? 'It may have been deleted' : 'This item or theme may have been deleted'}
+            </p>
+            <Button variant="primary" onClick={close}>
+              {overlayMode ? 'Back' : 'Back to service'}
             </Button>
           </div>
         </div>
@@ -1475,7 +1590,8 @@ const EditorShell: React.FC = () => {
               slides={slides}
               index={slideIndex}
               liveIndex={liveIndex}
-              themeMode={themeMode}
+              themeMode={single}
+              label={overlay?.kind === 'prop' ? 'Prop' : overlay?.kind === 'messageTheme' ? 'Message theme' : undefined}
               timerSeconds={timer.remaining}
               timerLabel={sessionName}
               timerActive={timer.running}
@@ -1534,7 +1650,7 @@ const EditorShell: React.FC = () => {
               onAddSlide={addSlide}
             />
 
-            {!themeMode && (
+            {!single && (
               <SlideNotes
                 value={slide ? (slide.notes ?? '') : null}
                 height={prefs.notesHeight}
@@ -1624,10 +1740,14 @@ const EditorShell: React.FC = () => {
       <ConfirmDialog
         open={confirmClose}
         title="Discard unsaved changes?"
-        message={`Your changes to ${themeMode ? 'this theme' : `“${doc.name || 'this item'}”`} will be lost.`}
+        message={
+          overlayMode
+            ? `Your changes to “${doc.name || 'this'}” will be lost.`
+            : `Your changes to ${themeMode ? 'this theme' : `“${doc.name || 'this item'}”`} will be lost.`
+        }
         confirmLabel="Discard and close"
         danger
-        onConfirm={closeOverlays}
+        onConfirm={close}
         onClose={() => setConfirmClose(false)}
       />
 
@@ -1638,7 +1758,7 @@ const EditorShell: React.FC = () => {
         confirmLabel="Discard changes"
         danger
         onConfirm={() => {
-          history.reset(buildDoc(item, theme))
+          history.reset(overlayDoc(overlayRecord) ?? buildDoc(item, theme))
           setSelection([])
           setEditingLayerId(null)
           push('info', 'Changes discarded')

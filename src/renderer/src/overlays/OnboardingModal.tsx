@@ -446,7 +446,7 @@ export const OnboardingModal: React.FC = () => {
   }, [step, visible, finish])
 
   /**
-   * The first output — the one going On air shows — created on first use.
+   * The first output — the one turning the output on shows — created on first use.
    *
    * "Not now" used to pin no monitor, which the main process reads as "pick
    * one automatically": full screen, and on a one-screen computer that is the

@@ -102,6 +102,26 @@ const CASES: Case[] = [
     },
     read: async () => (await program()).media === null
   },
+  /*
+   * The props and messages layers, each cleared on its own. Shipped samples
+   * are what goes up, so the case needs nothing made for it.
+   */
+  {
+    name: 'clearPropsLayer',
+    alternative: 'Shift+Alt+J',
+    setup: async () => {
+      await invoke(h.page, 'program:showProp', 'prop-corner-text')
+    },
+    read: async () => ((await program()).props ?? []).length === 0
+  },
+  {
+    name: 'clearMessagesLayer',
+    alternative: 'Shift+Alt+K',
+    setup: async () => {
+      await invoke(h.page, 'program:showMessage', 'msg-announcement')
+    },
+    read: async () => ((await program()).messages ?? []).length === 0
+  },
   {
     name: 'blackout',
     alternative: 'Shift+Alt+Y',

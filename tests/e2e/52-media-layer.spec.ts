@@ -222,6 +222,30 @@ test('clicking a media tile sends it to the media layer, and clicking again is h
   expect((await program()).content, 'taking the media down must not touch the slide layer').toBeNull()
 })
 
+test('the tile on the media layer is marked: held with the output off, live with it on', async () => {
+  /*
+   * The slide grid marks both, solid and dashed. The dock marked only a live
+   * tile, so with the output off nothing showed which background was up.
+   */
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:setLive', false)
+  await goTo(h.page, 'service')
+  const tile = h.page.locator(`[data-media-dock] button[data-asset-id="${asset.id}"]`)
+  await expect(tile).toBeVisible({ timeout: 6000 })
+
+  await tile.click()
+  await expect(tile).toHaveAttribute('data-media-held', 'true')
+  await expect(tile).not.toHaveAttribute('data-media-live', 'true')
+
+  await invoke(h.page, 'program:setLive', true)
+  await expect(tile).toHaveAttribute('data-media-live', 'true')
+  await expect(tile).not.toHaveAttribute('data-media-held', 'true')
+
+  await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:clearMedia')
+  await expect(tile).not.toHaveAttribute('data-media-held', 'true')
+})
+
 test('dragging a media tile to the deck still makes a slide, not a media layer', async () => {
   await invoke(h.page, 'program:clear')
   const items = await storeState<ServiceItem[]>(h.page, 'items')

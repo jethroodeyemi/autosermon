@@ -25,6 +25,7 @@ import { app } from 'electron'
 import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
 import { defaultLayouts } from '../../../shared/defaults'
+import { coerceOutputLayers } from '../../../shared/props'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
 import { mediaStore } from '../media'
@@ -194,10 +195,45 @@ const controls: Controls = {
     program.show(content)
   },
 
+  // Every layer, props included: what Clear means on the desk, the remote and the API.
   clear: async () => {
     const program = ctxOrThrow().services.program
     if (!program) throw new Error('the output service is not ready')
-    program.clear()
+    program.clearAll()
+  },
+
+  setProps: async (props) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.setProps(props)
+  },
+
+  setMessages: async (messages) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.setMessages(messages)
+  },
+
+  showProp: async (id) => {
+    const ctx = ctxOrThrow()
+    const program = ctx.services.program
+    if (!program) throw new Error('the output service is not ready')
+    const prop = ctx.services.library?.getProp(id)
+    if (!prop) return false
+    program.showProp(prop)
+    return true
+  },
+
+  hideProp: async (id) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.hideProp(id)
+  },
+
+  clearProps: async () => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.clearProps()
   },
 
   showMedia: async (media) => {
@@ -308,7 +344,16 @@ const displayConfig = (): Record<string, unknown> => {
      * URL to check it can tell which one they are looking at — and so a black
      * page can say why it is black instead of looking broken.
      */
-    mirroring: mirror?.name ?? ''
+    mirroring: mirror?.name ?? '',
+    // The layers the mirrored screen paints: a browser follows that screen's routing too.
+    layers: coerceOutputLayers(mirror?.layers),
+    /*
+     * This computer's clock as the frame left it. Scrolling text keeps time
+     * from when a prop went up, by this clock; a phone or a smart TV whose own
+     * clock is a few seconds out would otherwise run its ticker out of step
+     * with every other screen in the room.
+     */
+    serverNow: Date.now()
   }
 }
 

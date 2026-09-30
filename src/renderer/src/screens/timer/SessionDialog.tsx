@@ -9,6 +9,8 @@ import React, { useEffect, useMemo, useState } from 'react'
 import type { AutoLiveKind, Playlist, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
+import { servicePlaylist } from '@shared/service-playlist'
+import { useStore } from '@/store'
 import { Button, Input, Modal, Select, Textarea, cx } from '@/components/ui'
 import { minutes, timeRange } from '@/lib/format'
 import css from './timer.module.css'
@@ -127,6 +129,20 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
     () => items.find((i) => i.id === draft.triggerItemId) ?? null,
     [items, draft.triggerItemId]
   )
+
+  /*
+   * What "the service's playlist" is, named, exactly as the director will
+   * choose it (@shared/service-playlist): the order of service loaded in
+   * Timer, with this item as it would be saved with no list of its own.
+   */
+  const schedule = useStore((st) => st.schedule)
+  const serviceList = useMemo(() => {
+    const others = (schedule?.sessions ?? []).filter((x) => x.id !== session?.id)
+    return servicePlaylist(
+      { sessions: [...others, { playlistId: null, triggerItemId: triggerItem?.id ?? null }] },
+      playlists
+    )
+  }, [schedule, session?.id, triggerItem, playlists])
 
   const durationSeconds = Math.max(60, Math.round(Number(draft.durationMin) || 0) * 60)
   const nameError = touched && !draft.name.trim() ? 'Give the session a name.' : null
@@ -343,7 +359,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
               value={draft.playlistId}
               onChange={(e) => patch({ playlistId: e.target.value })}
             >
-              <option value="">The service&rsquo;s own list</option>
+              <option value="">Service playlist ({serviceList?.name ?? 'none'})</option>
               {playlists.map((p) => (
                 <option key={p.id} value={p.id}>
                   {p.name}
@@ -373,7 +389,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </Select>
             <span className={css.formHint}>
               {presentations.length === 0
-                ? 'No presentations yet. Import one on the Service screen'
+                ? 'No presentations yet. Import one on the Presentation screen'
                 : 'Slides advance as the speaker preaches'}
             </span>
           </label>
@@ -393,7 +409,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </div>
           )}
           {draft.playlistId ? null : items.length === 0 ? (
-            <span className={css.formHint}>No service items yet. Add one on the Service screen</span>
+            <span className={css.formHint}>No service items yet. Add one on the Presentation screen</span>
           ) : (
             <div className={css.formRow}>
               <label className={css.formField}>

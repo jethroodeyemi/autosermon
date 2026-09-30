@@ -12,6 +12,8 @@ import { basename, extname } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import { CLOUD_LIVE } from '@shared/cloud'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
+import { coerceScroll } from '@shared/props'
+import { coerceDismiss } from '@shared/messages'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoLiveKind,
@@ -28,7 +30,10 @@ import type {
   Layer,
   LayoutRegion,
   MediaAsset,
+  Message,
+  MessageTheme,
   Playlist,
+  Prop,
   Rect,
   Schedule,
   SegmentKind,
@@ -244,15 +249,19 @@ export const coerceLayer = (v: unknown): Layer | null => {
     locked: bool(v.locked, false)
   }
   switch (kind) {
-    case 'text':
+    case 'text': {
+      // Kept only when there is a setting to keep, so text that never scrolled stays as it was written.
+      const scroll = coerceScroll(v.scroll)
       return {
         ...base,
         kind: 'text',
         text: str(v.text),
         style: coerceTextStyle(v.style),
         highlights: strList(v.highlights),
-        linkedKey: nullableStr(v.linkedKey)
+        linkedKey: nullableStr(v.linkedKey),
+        ...(scroll ? { scroll } : {})
       }
+    }
     case 'timer':
       return {
         ...base,
@@ -334,6 +343,62 @@ export const coerceItem = (v: unknown): ServiceItem | null => {
   else if (v.arrangement === null) item.arrangement = null
   if (typeof v.folderId === 'string' || v.folderId === null) item.folderId = nullableStr(v.folderId)
   return item
+}
+
+/**
+ * A prop, or null when it has no slide to paint.
+ *
+ * A prop is one slide, so a record without one is not a prop that can be
+ * repaired: there is nothing in it to put on a screen.
+ */
+export const coerceProp = (v: unknown): Prop | null => {
+  if (!isRecord(v)) return null
+  const slide = coerceSlide(v.slide)
+  if (!slide) return null
+  const now = Date.now()
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name).trim() || 'Untitled prop',
+    slide,
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+}
+
+/** A message; one with no words at all is still a message the operator can finish. */
+export const coerceMessage = (v: unknown): Message | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  const values: Record<string, string> = {}
+  if (isRecord(v.values)) {
+    for (const [key, value] of Object.entries(v.values)) if (typeof value === 'string') values[key] = value.slice(0, 200)
+  }
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name).trim() || 'Untitled message',
+    text: str(v.text).slice(0, 2000),
+    themeId: nullableStr(v.themeId),
+    dismiss: coerceDismiss(v.dismiss),
+    values,
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+}
+
+/** A message theme, or null when it has no slide to paint. */
+export const coerceMessageTheme = (v: unknown): MessageTheme | null => {
+  if (!isRecord(v)) return null
+  const slide = coerceSlide(v.slide)
+  if (!slide) return null
+  const now = Date.now()
+  return {
+    id: str(v.id) || makeId(),
+    name: str(v.name).trim() || 'Untitled message theme',
+    slide,
+    textLayerId: nullableStr(v.textLayerId),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
 }
 
 export const coercePlaylist = (v: unknown): Playlist | null => {
@@ -617,6 +682,14 @@ export interface BackupPayload {
    * organised and there is nothing to recover the arrangement from.
    */
   mediaFolders?: Folder[]
+  /**
+   * Props. Absent in backups written before props existed, which a restore
+   * reads as "nothing to say about props" rather than "delete them all".
+   */
+  props?: Prop[]
+  /** Messages and their themes; absent in older backups, read the same way as props. */
+  messages?: Message[]
+  messageThemes?: MessageTheme[]
 }
 
 /** Validated document body, discriminated by the manifest kind. */
@@ -730,7 +803,12 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         schedules: arr(raw.schedules).map(coerceSchedule).filter(notNull),
         layouts: arr(raw.layouts).map(coerceLayout).filter(notNull),
         media: arr(raw.media).map(coerceMediaAsset).filter(notNull),
-        mediaFolders: arr(raw.mediaFolders).map(coerceFolder).filter(notNull)
+        mediaFolders: arr(raw.mediaFolders).map(coerceFolder).filter(notNull),
+        ...(Array.isArray(raw.props) ? { props: raw.props.map(coerceProp).filter(notNull) } : {}),
+        ...(Array.isArray(raw.messages) ? { messages: raw.messages.map(coerceMessage).filter(notNull) } : {}),
+        ...(Array.isArray(raw.messageThemes)
+          ? { messageThemes: raw.messageThemes.map(coerceMessageTheme).filter(notNull) }
+          : {})
       }
       return { kind: 'backup', backup }
     }

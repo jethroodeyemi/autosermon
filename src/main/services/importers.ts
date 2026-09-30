@@ -11,7 +11,8 @@ import { basename, dirname, extname, join } from 'node:path'
 import vm from 'node:vm'
 import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
-import type { Schedule, ServiceItem, Session, Slide, TextTemplate } from '@shared/types'
+import { themedItem } from '@shared/theming'
+import type { Schedule, ServiceItem, Session, Slide, TextTemplate, Theme } from '@shared/types'
 import { coerceItem, coerceSchedule, coerceSlide, isRecord, PRESENTATION_EXTENSIONS } from './formats'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
@@ -714,9 +715,11 @@ const parseOpenSongLyrics = (lyrics: string): Array<{ label: string; lines: stri
   return sections
 }
 
-const parseSongXml = (xml: string, name: string): ForeignImport => {
+/** OpenLP and OpenSong songs are words only and take `theme`; a ProPresenter document keeps its own. */
+const parseSongXml = (xml: string, name: string, theme: Theme | null = null): ForeignImport => {
   const result = empty()
   const root = parseXml(xml)
+  const dressed = (item: ServiceItem): ServiceItem => (theme ? themedItem(item, theme) : item)
 
   // OpenLP: <song><properties><titles><title>, <lyrics><verse type="v" label="1">
   const openLpVerses = findAll(root, 'verse')
@@ -741,7 +744,7 @@ const parseSongXml = (xml: string, name: string): ForeignImport => {
       if (author) extra.artist = author
       const ccli = textOf(findFirst(root, 'ccliNo')).trim()
       if (ccli) extra.ccli = ccli
-      result.items.push(makeItem(title, 'song', slidesFromChunks(chunks), extra))
+      result.items.push(dressed(makeItem(title, 'song', slidesFromChunks(chunks), extra)))
       return result
     }
   }
@@ -761,7 +764,7 @@ const parseSongXml = (xml: string, name: string): ForeignImport => {
       if (author) extra.artist = author
       if (copyright) extra.copyright = copyright
       if (ccli) extra.ccli = ccli
-      result.items.push(makeItem(title, 'song', slidesFromChunks(chunks), extra))
+      result.items.push(dressed(makeItem(title, 'song', slidesFromChunks(chunks), extra)))
       return result
     }
   }
@@ -781,7 +784,11 @@ const parseSongXml = (xml: string, name: string): ForeignImport => {
 
 /* ------------------------------------------------------------------ JSON */
 
-const parseJsonImport = (text: string, name: string): ForeignImport => {
+/**
+ * Our own payloads keep the design and theme they were exported with. A bare
+ * list of slides takes the default theme when it is only words.
+ */
+const parseJsonImport = (text: string, name: string, theme: Theme | null = null): ForeignImport => {
   const result = empty()
   let raw: unknown
   try {
@@ -809,6 +816,8 @@ const parseJsonImport = (text: string, name: string): ForeignImport => {
 
   if (result.items.length === 0 && Array.isArray(raw.slides)) {
     const slides: Slide[] = []
+    // Whether any entry was a whole slide, with a look of its own to keep.
+    let designed = false
     for (const entry of raw.slides) {
       if (typeof entry === 'string') {
         slides.push(textSlide(entry))
@@ -817,6 +826,7 @@ const parseJsonImport = (text: string, name: string): ForeignImport => {
       const coerced = coerceSlide(entry)
       if (coerced && coerced.layers.length > 0) {
         slides.push(coerced)
+        designed = true
         continue
       }
       if (isRecord(entry)) {
@@ -835,7 +845,8 @@ const parseJsonImport = (text: string, name: string): ForeignImport => {
       const extra: Partial<ServiceItem> = {}
       if (typeof raw.artist === 'string') extra.artist = raw.artist
       const kind = slides.some((s) => s.group) ? 'song' : 'presentation'
-      result.items.push(makeItem(title, kind, slides, extra))
+      const item = makeItem(title, kind, slides, extra)
+      result.items.push(theme && !designed ? themedItem(item, theme) : item)
     }
   }
 
@@ -1087,7 +1098,6 @@ const parseDocument = (buf: Buffer, name: string, ext: string): ForeignImport =>
 
 /* -------------------------------------------------------------- dispatch */
 
-/** Read one foreign file. Warnings explain anything that could not be parsed. */
 /** The ProPresenter workspace a file sits in: the folder holding both Libraries and Media. */
 const workspaceOf = async (file: string): Promise<string | null> => {
   let dir = dirname(file)
@@ -1147,7 +1157,24 @@ const readProPresenter7 = async (file: string): Promise<ForeignImport | null> =>
   return result
 }
 
-export const importForeignFile = async (file: string): Promise<ForeignImport> => {
+/**
+ * Items read from words alone, in the church's default theme.
+ *
+ * A lyrics file, a song sheet or a page of text carries no design, so the
+ * item is given the one the church chose for everything it makes rather than
+ * the factory gradient. PowerPoint and ProPresenter are designed imports and
+ * are left alone, even where the reader keeps only the words (a ProPresenter
+ * song, a file from before version 7).
+ */
+const inTheme = (read: ForeignImport, theme: Theme | null): ForeignImport =>
+  theme ? { ...read, items: read.items.map((item) => themedItem(item, theme)) } : read
+
+/**
+ * Read one foreign file. Warnings explain anything that could not be parsed.
+ *
+ * `theme` is the default theme, worn by whatever the file gives only words for.
+ */
+export const importForeignFile = async (file: string, theme: Theme | null = null): Promise<ForeignImport> => {
   const name = basename(file)
   const ext = extname(file).replace(/^\./, '').toLowerCase()
   /*
@@ -1191,25 +1218,26 @@ export const importForeignFile = async (file: string): Promise<ForeignImport> =>
 
   try {
     switch (ext) {
+      // ProPresenter counts as a designed import, and is left as it comes, as a ProPresenter 7 file is.
       case 'pro':
       case 'pro4':
       case 'pro5':
       case 'pro6':
         return parseProPresenter(buf, name)
       case 'xml':
-        return parseSongXml(buf.toString('utf8'), name)
+        return parseSongXml(buf.toString('utf8'), name, theme)
       case 'json':
-        return parseJsonImport(buf.toString('utf8'), name)
+        return parseJsonImport(buf.toString('utf8'), name, theme)
       case 'csv':
         return parseScheduleCsv(buf.toString('utf8'), name)
       case 'md':
       case 'markdown':
-        return parsePlainText(buf.toString('utf8'), name, true)
+        return inTheme(parsePlainText(buf.toString('utf8'), name, true), theme)
       case 'pdf':
       case 'docx':
-        return parseDocument(buf, name, ext)
+        return inTheme(parseDocument(buf, name, ext), theme)
       default:
-        return parsePlainText(buf.toString('utf8'), name, false)
+        return inTheme(parsePlainText(buf.toString('utf8'), name, false), theme)
     }
   } catch (err) {
     const failed = empty()

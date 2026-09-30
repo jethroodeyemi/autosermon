@@ -19,6 +19,7 @@ import { Button, InputGroup, SearchIcon, Spinner, cx, useMenu, useToast, type Me
 import { HeardRail } from './HeardRail'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
+import { useModelSetup } from '@/hooks/useModelSetup'
 
 /* -------------------------------------------------------- capture */
 
@@ -453,6 +454,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const { menu, openUnder, openAt } = useMenu()
   const { push } = useToast()
   const capture = useTranscriptionCapture()
+  const { setup, retry: retrySetup } = useModelSetup()
 
   const [showTranscript, setShowTranscript] = useStickyFlag('as.tr.showTranscript', true)
   const [highlightVerses, setHighlightVerses] = useStickyFlag('as.tr.highlightVerses', true)
@@ -460,7 +462,12 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
 
   const listening = transcription.state === 'listening'
-  const busy = transcription.state === 'starting' || transcription.state === 'stopping'
+  /*
+   * A Start kept until the speech model has downloaded (main's start()). The
+   * button stays live, as Cancel, because the wait can be minutes long.
+   */
+  const waiting = transcription.state === 'starting' && setup?.startsAfter === true
+  const busy = (transcription.state === 'starting' || transcription.state === 'stopping') && !waiting
 
   const bodyRef = useRef<HTMLDivElement>(null)
   const lines = useMemo(() => {
@@ -592,13 +599,15 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     [detectionSources, highlightNotes, highlightVerses, noteSources, query, sourceTexts]
   )
 
-  const startStopLabel = busy
-    ? transcription.state === 'starting'
-      ? 'Starting'
-      : 'Stopping'
-    : listening
-      ? 'Stop'
-      : 'Start'
+  const startStopLabel = waiting
+    ? 'Cancel'
+    : busy
+      ? transcription.state === 'starting'
+        ? 'Starting'
+        : 'Stopping'
+      : listening
+        ? 'Stop'
+        : 'Start'
 
   return (
     <div className={s.transcript} data-tour="transcript">
@@ -620,7 +629,9 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           title={
             autoRunning
               ? 'Controlled by Auto'
-              : 'Start / stop transcription (Shift+T)'
+              : waiting
+                ? 'Cancel starting transcription'
+                : 'Start / stop transcription (Shift+T)'
           }
           disabled={busy || autoRunning}
           onClick={() => void toggleTranscription()}
@@ -639,6 +650,48 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
           ···
         </button>
       </div>
+
+      {/*
+        The speech model a new install fetches by itself (main's auto-model.ts).
+        Where the operator is looking when they first press Start, so the wait
+        and anything that went wrong are said here, once.
+      */}
+      {setup && !(setup.state === 'manual' && transcription.state === 'error') && (
+        <div
+          className={cx(s.banner, setup.state === 'failed' && s.bannerDanger)}
+          role={setup.state === 'downloading' ? 'status' : 'alert'}
+          data-testid="model-setup"
+        >
+          {setup.state === 'downloading' ? (
+            <>
+              <p className={s.bannerText}>Downloading the speech model · {setup.percent}%</p>
+              <div
+                role="progressbar"
+                aria-label="Speech model download"
+                aria-valuenow={setup.percent}
+                aria-valuemin={0}
+                aria-valuemax={100}
+                style={{ height: 4, borderRadius: 2, background: 'var(--border)', overflow: 'hidden' }}
+              >
+                <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--accent)' }} />
+              </div>
+              {setup.startsAfter ? <p className={s.bannerText}>Transcription starts when it finishes</p> : null}
+            </>
+          ) : (
+            <>
+              <p className={s.bannerText}>{setup.message}</p>
+              <div className={s.bannerRow}>
+                <Button size="xs" onClick={retrySetup}>
+                  {setup.state === 'failed' ? 'Retry' : 'Check again'}
+                </Button>
+                <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription')}>
+                  Transcription settings
+                </Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {transcription.state === 'error' && (
         <div className={cx(s.banner, s.bannerDanger)} role="alert">

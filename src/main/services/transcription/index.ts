@@ -16,7 +16,8 @@ import { createRequests, type Requests } from './requests'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { TARGET_RATE, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { TARGET_RATE, anyLocalModelInstalled, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { createModelSetup, type ModelSetupController } from './auto-model'
 import { log } from '../../log'
 import { endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -46,6 +47,14 @@ let requestLine: string | null = null
 let driver: TranscriptionDriver | null = null
 let session: TranscriptSession | null = null
 let status: TranscriptionStatus = { state: 'idle', mode: 'local', elapsed: 0, level: 0 }
+/** The speech model a new install fetches by itself (auto-model.ts). */
+let modelSetup: ModelSetupController | null = null
+/**
+ * A Start waiting for that download, and which one: Stop, or a later Start in
+ * another mode, moves the ticket on and the waiting one then does nothing.
+ */
+let waitingToStart = false
+let startTicket = 0
 
 let ticker: NodeJS.Timeout | null = null
 let activeLine: TranscriptLine | null = null
@@ -136,6 +145,10 @@ const publishStatus = (): void => {
   const ctx = ctxRef
   if (!ctx) return
   status = { ...status, elapsed: Math.round(elapsedSeconds()), level: currentLevel() }
+  // Carried on every status, because `start` and `stop` replace the object whole.
+  const setup = modelSetup?.current() ?? null
+  if (setup) status.setup = setup
+  else delete status.setup
   ctx.emit({ type: 'transcription:status', status })
 }
 
@@ -527,13 +540,59 @@ const stopDriver = async (): Promise<void> => {
   }
 }
 
+/** Forgets a Start that was waiting for the speech model, leaving the download running. */
+const cancelWaiting = (): void => {
+  if (!waitingToStart) return
+  waitingToStart = false
+  startTicket += 1
+  modelSetup?.setWaiting(false)
+}
+
 const start = async (mode?: TranscriptionMode): Promise<void> => {
   const ctx = ctxOrThrow()
   const target = mode ?? ctx.settings().transcription.mode
 
+  if (waitingToStart) {
+    if (target === 'local') return
+    cancelWaiting()
+  }
+
   if (driver && (status.state === 'listening' || status.state === 'starting')) {
     if (driver.mode === target) return
     await stopDriver()
+  }
+
+  /*
+   * The speech model is still downloading, on a computer that had none.
+   *
+   * Refusing would be telling a new church to install something that is
+   * already arriving, so the Start is kept and carried out when it lands —
+   * and returns now, because Auto is awaiting it before it can begin the
+   * service. After a failed download, pressing Start tries it again.
+   */
+  const download = target === 'local' && !driver ? (modelSetup?.pending() ?? null) : null
+  if (download) {
+    const ticket = ++startTicket
+    waitingToStart = true
+    modelSetup?.setWaiting(true)
+    status = { state: 'starting', mode: target, elapsed: Math.round(elapsedSeconds()), level: 0 }
+    publishStatus()
+    ctx.toast('info', 'Transcription starts when the speech model has downloaded.')
+    void download.then(async (ok) => {
+      if (ticket !== startTicket) return
+      waitingToStart = false
+      modelSetup?.setWaiting(false)
+      if (!ok) {
+        // The panel shows the failure with Retry; the toast is for whoever pressed Start.
+        status = { state: 'idle', mode: target, elapsed: Math.round(elapsedSeconds()), level: 0 }
+        publishStatus()
+        ctx.toast('error', modelSetup?.current()?.message ?? 'Could not download the speech model.')
+        return
+      }
+      // A failure here has already been published and said; nobody is awaiting this call.
+      await start(target).catch(() => undefined)
+    })
+    return
   }
 
   ensureSession()
@@ -573,6 +632,13 @@ const start = async (mode?: TranscriptionMode): Promise<void> => {
 }
 
 const stop = async (): Promise<void> => {
+  // Nothing has started yet: a Start waiting for the speech model is only forgotten.
+  if (waitingToStart && !driver) {
+    cancelWaiting()
+    status = { state: 'idle', mode: status.mode, elapsed: Math.round(elapsedSeconds()), level: 0 }
+    publishStatus()
+    return
+  }
   if (!driver && status.state === 'idle') return
   setState('stopping')
   stopTicker()
@@ -603,10 +669,26 @@ const mod: ServiceModule = {
     notes = createNotes(ctx, onNote)
     voice = createVoiceCommands(ctx)
     requests = createRequests(ctx)
+    modelSetup = createModelSetup(ctx, publishStatus)
     status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }
 
     ctx.handle('transcribe:start', async (mode?: TranscriptionMode): Promise<void> => {
       await start(mode)
+    })
+
+    /*
+     * For a window that opened after the last status went out: the renderer
+     * starts from "idle" and would otherwise not know a download was under way
+     * until its next percent.
+     */
+    ctx.handle('transcribe:status', async (): Promise<TranscriptionStatus> => {
+      publishStatus()
+      return status
+    })
+
+    // Retry, from the panel or Settings; the progress arrives with the status.
+    ctx.handle('transcribe:setupModel', async (): Promise<void> => {
+      void modelSetup?.run()
     })
 
     ctx.handle('transcribe:stop', async (): Promise<void> => {
@@ -721,15 +803,22 @@ const mod: ServiceModule = {
       }
     })
 
-    ctx.handle('transcribe:removeLocalModel', async (id: string) =>
-      removeLocalModel(ctx, id, driver?.modelId ?? null)
-    )
+    ctx.handle('transcribe:removeLocalModel', async (id: string) => {
+      const result = await removeLocalModel(ctx, id, driver?.modelId ?? null)
+      // Removing the last model is a choice, and the app must not undo it at the next launch.
+      if (result.ok && !(await anyLocalModelInstalled(ctx))) await modelSetup?.declined()
+      return result
+    })
 
     ctx.handle('transcribe:testRemote', async (url: string) => testRemote(typeof url === 'string' ? url : ''))
 
     ctx.handle('transcribe:gpu', async () => detectGpu())
 
-    ctx.handle('transcribe:installLocalModel', async (id: string) => installLocalModel(ctx, id))
+    ctx.handle('transcribe:installLocalModel', async (id: string) => {
+      const result = await installLocalModel(ctx, id)
+      await modelSetup?.refresh()
+      return result
+    })
 
     /*
      * Measured once and remembered, because it costs a few seconds of CPU and
@@ -780,12 +869,15 @@ const mod: ServiceModule = {
       }
 
       await ctx.patchSettings({ transcription: { localBinary: file } })
+      await modelSetup?.refresh()
       return localEngine(ctx)
     })
 
-    ctx.handle('transcribe:installLocalEngine', async (opts?: { replace?: boolean }) =>
-      installLocalEngine(ctx, (await detectGpu()).accelerable, opts?.replace === true)
-    )
+    ctx.handle('transcribe:installLocalEngine', async (opts?: { replace?: boolean }) => {
+      const result = await installLocalEngine(ctx, (await detectGpu()).accelerable, opts?.replace === true)
+      await modelSetup?.refresh()
+      return result
+    })
 
     ctx.handle('transcribe:engineInstallable', async () => engineInstallable())
 
@@ -838,9 +930,13 @@ const mod: ServiceModule = {
         if (wanted !== renamed) await ctx.patchSettings({ transcription: { localModel: wanted } })
       }
     }
+    // And fetches that model by itself, now or once setup is finished (auto-model.ts).
+    modelSetup?.arm()
   },
 
   async dispose(): Promise<void> {
+    cancelWaiting()
+    modelSetup?.dispose()
     stopTicker()
     await stopDriver()
     finaliseActiveLine()

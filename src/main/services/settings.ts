@@ -416,6 +416,7 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   // silently applied to nothing, and a hand-edited file could put 1,000,000pt
   // type on the congregation's screen.
   { path: ['display', 'timer', 'fontSize'], lo: 8, hi: 800 },
+  { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
   { path: ['midi', 'channel'], lo: 1, hi: 16 },
   { path: ['midi', 'note'], lo: 0, hi: 127 },
   { path: ['midi', 'velocity'], lo: 0, hi: 127 },

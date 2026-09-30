@@ -479,6 +479,81 @@ export const sampleSchedule = (): Schedule => {
   }
 }
 
+/* ----------------------------------------------------- sample sermon */
+
+/** The sample sermon's name; the sample schedule's Sermon item is pointed at it. */
+export const SAMPLE_SERMON = 'Sample Sermon'
+
+/*
+ * Each slide's title, words and notes.
+ *
+ * Notes are what the preacher says over the slide, and they are what
+ * presentation-follow listens for (director/deck.ts): preach what the next
+ * slide's notes say and the deck moves on; read a verse a slide's notes cite
+ * and it goes to that slide. The points are titled "1. …" and announced
+ * "number two", which the follower also moves on. The scripture is the King
+ * James text, which anyone may show.
+ */
+const SERMON: Array<{ title: string; text: string; notes: string }> = [
+  {
+    title: 'The Lord Is My Shepherd',
+    text: 'The Lord Is My Shepherd\nPsalm 23',
+    notes:
+      'Please turn with me in your Bibles to Psalm 23. This morning we are looking at one of the best known ' +
+      'passages in all of Scripture, a psalm many of us learned as children: the Lord is my shepherd.'
+  },
+  {
+    title: 'Psalm 23:1-3',
+    text:
+      'The LORD is my shepherd; I shall not want.\n' +
+      'He maketh me to lie down in green pastures:\nhe leadeth me beside the still waters.\n' +
+      'He restoreth my soul.\n\nPsalm 23:1-3 (KJV)',
+    notes:
+      'Let us read Psalm 23:1-3 together. The Lord is my shepherd; I shall not want. He maketh me to lie down ' +
+      'in green pastures: he leadeth me beside the still waters. He restoreth my soul.'
+  },
+  {
+    title: '1. He provides',
+    text: '1. He provides\nI shall not want',
+    notes:
+      'Number one: the shepherd provides. David says I shall not want. A shepherd knows where the grass is and ' +
+      'where the water is, and he leads his sheep to it. Whatever you are lacking this week, your shepherd ' +
+      'already knows what you need.'
+  },
+  {
+    title: '2. He restores',
+    text: '2. He restores\nHe restoreth my soul',
+    notes:
+      'Number two: the shepherd restores. Some of us walked in this morning tired and worn down. A good ' +
+      'shepherd does not drive tired sheep harder. He makes them lie down in green pastures and gives them ' +
+      'rest, and then he restores their soul.'
+  },
+  {
+    title: '3. He walks with us',
+    text: '3. He walks with us\nThou art with me',
+    notes:
+      'Number three: the shepherd walks with us. Yea, though I walk through the valley of the shadow of death, ' +
+      'I will fear no evil, for thou art with me. Notice that the valley does not disappear. What changes is ' +
+      'who is walking through it with you.'
+  },
+  {
+    title: 'Closing',
+    text:
+      'Surely goodness and mercy shall follow me\nall the days of my life:\n' +
+      'and I will dwell in the house of the LORD for ever.\n\nPsalm 23:6 (KJV)',
+    notes:
+      'As we close, hold on to Psalm 23:6. Surely goodness and mercy shall follow me all the days of my life, ' +
+      'and I will dwell in the house of the Lord for ever. Would you stand with me as we pray.'
+  }
+]
+
+/**
+ * The sample sermon's slides, with no fill of their own so the media layer
+ * shows through, like the other seeded slides.
+ */
+export const sampleSermonSlides = (): Slide[] =>
+  SERMON.map(({ title, text, notes }) => textSlide(text, { title, notes, background: { type: 'none', value: '' } }))
+
 /* ---------------------------------------------------------- settings */
 
 export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
@@ -497,6 +572,10 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
    */
   clearSlideLayer: { key: 'Shift+C', enabled: true },
   clearMediaLayer: { key: 'Shift+M', enabled: true },
+  // P for the props layer, the third of the three.
+  clearPropsLayer: { key: 'Shift+P', enabled: true },
+  // E for mEssages: M is already the media layer's.
+  clearMessagesLayer: { key: 'Shift+E', enabled: true },
   stageGoNext: { key: 'Shift+N', enabled: true },
   toggleStageTimer: { key: 'Shift+S', enabled: true },
   quickTimer: { key: 'Shift+Space', enabled: true },
@@ -643,6 +722,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     onlyWhenLyricDeck: true,
     groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
   },
+  // ProPresenter's default prop transition.
+  props: { fadeMs: 600 },
   voice: {
     /*
      * Suggest, until a church has watched it.

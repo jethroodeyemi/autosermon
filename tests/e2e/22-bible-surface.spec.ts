@@ -409,10 +409,10 @@ test.describe('only a search or a detection adds to the search history', () => {
 
 /* ------------------------------------------------------------- header */
 
-test('Bible comes before Service in the header', async () => {
+test('Bible comes before Presentation in the header', async () => {
   const labels = await h.page.locator('header nav button').allTextContents()
   const bible = labels.findIndex((l) => l.trim() === 'Bible')
-  const service = labels.findIndex((l) => l.trim() === 'Service')
+  const service = labels.findIndex((l) => l.trim() === 'Presentation')
   expect(bible).toBeGreaterThanOrEqual(0)
   expect(bible).toBeLessThan(service)
 })

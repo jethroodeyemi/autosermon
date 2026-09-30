@@ -204,7 +204,8 @@ export const QuickImportModal: React.FC = () => {
                 playlistId: playlistId || null
               })
             ).id
-      await st.addSlides(targetId, made)
+      // Made from text, so they take the item's theme — the default one, for a new item.
+      await st.addNewSlides(targetId, made)
       st.setActiveItem(targetId)
       st.setScreen('service')
       push('success', `Imported ${made.length} slide${made.length === 1 ? '' : 's'}.`)

@@ -32,6 +32,7 @@ import type { ServiceContext, ServiceModule } from '../../context'
 import { appendFileSync } from 'node:fs'
 import { makeId } from '@shared/defaults'
 import { segmentKind, segmentSings } from '@shared/types'
+import { servicePlaylist } from '@shared/service-playlist'
 import {
   SUSTAINED_SINGING_WINDOW_MS,
   minutesSince,
@@ -583,19 +584,11 @@ const reload = async (): Promise<void> => {
    *
    * Same failure otherwise: `playlists[0]` is last year's, so the follower
    * spends the morning matching a choir against songs nobody is singing.
+   * Shared with the session editor, whose Songs menu names this list.
    */
-  const owned = schedule
-    ? // An item that names its list says it outright; otherwise the list is
-      // the one holding whatever a session triggers.
-      snapshot.playlists.find((p) => schedule.sessions.some((x) => x.playlistId === p.id)) ??
-      snapshot.playlists.find((p) => {
-        const ids = new Set(p.itemIds)
-        return schedule.sessions.some((x) => x.triggerItemId && ids.has(x.triggerItemId))
-      })
-    : undefined
   const playlist: Playlist | undefined = playlistId
     ? snapshot.playlists.find((p) => p.id === playlistId)
-    : (owned ?? snapshot.playlists[0])
+    : servicePlaylist(schedule, snapshot.playlists)
   playlistId = playlist?.id ?? null
 
   items = new Map(snapshot.items.map((item) => [item.id, item]))

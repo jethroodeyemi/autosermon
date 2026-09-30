@@ -25,8 +25,11 @@ import type {
   Id,
   MainEvent,
   MediaAsset,
+  Message,
+  MessageTheme,
   Playlist,
   ProgramContent,
+  Prop,
   Schedule,
   SearchQuery,
   SearchResult,
@@ -177,6 +180,11 @@ export interface LibrarySnapshot {
   media: MediaAsset[]
   /** Shelves in the media dock. */
   mediaFolders: Folder[]
+  /** Props: what sits above the slides. */
+  props: Prop[]
+  /** Messages, and the themes they are shown in. */
+  messages: Message[]
+  messageThemes: MessageTheme[]
   /**
    * Recovery: deleted items, and deleted playlists and schedules (`kind`
    * 'playlist' / 'schedule', with `count` items or sessions).
@@ -379,6 +387,20 @@ export interface ApiSchema {
   'library:deleteSchedule': (id: Id) => Promise<void>
   'library:saveLayout': (layout: DisplayLayout) => Promise<DisplayLayout>
   'library:deleteLayout': (id: Id) => Promise<void>
+  /* Props, stored with the library. */
+  'props:list': () => Promise<Prop[]>
+  /** Saves a prop; one that is on the screens shows the saved version there. */
+  'props:save': (prop: Prop) => Promise<Prop>
+  /** Deletes a prop, taking it off the screens first. */
+  'props:delete': (id: Id) => Promise<void>
+  /* Messages and message themes, stored with the library. */
+  /** Saves a message; one that is up shows the saved words there. */
+  'messages:save': (message: Message) => Promise<Message>
+  /** Deletes a message, taking it off the screens first. */
+  'messages:delete': (id: Id) => Promise<void>
+  /** Saves a message theme; messages up in it take the new look. */
+  'messages:saveTheme': (theme: MessageTheme) => Promise<MessageTheme>
+  'messages:deleteTheme': (id: Id) => Promise<void>
   'library:search': (q: string) => Promise<
     Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number }>
   >
@@ -528,6 +550,10 @@ export interface ApiSchema {
   /** Whether this platform has a published build to download at all. */
   'transcribe:engineInstallable': () => Promise<boolean>
   'transcribe:installLocalModel': (id: string) => Promise<{ ok: boolean; error?: string }>
+  /** The status as main holds it, with any automatic model install, for a window that opened after the last event. */
+  'transcribe:status': () => Promise<import('./types').TranscriptionStatus>
+  /** Installs the model Local mode will run, the way a new install does by itself (Retry). */
+  'transcribe:setupModel': () => Promise<void>
   /**
    * Times a model over one window of audio on this computer.
    *
@@ -567,6 +593,30 @@ export interface ApiSchema {
   'program:clearMedia': () => Promise<void>
   /** Takes the slide down, leaving the media layer up. */
   'program:clearSlide': () => Promise<void>
+  /**
+   * The props layer, above the slide.
+   *
+   * By id: the main process reads the prop from the library, so what goes on
+   * the screens is what is saved. Showing one that is up leaves it where it is.
+   */
+  'program:showProp': (id: Id) => Promise<void>
+  'program:hideProp': (id: Id) => Promise<void>
+  /** Shows the prop, or hides it if it is up; resolves to whether it is up now. */
+  'program:toggleProp': (id: Id) => Promise<boolean>
+  /** Takes every prop down, leaving the slide and the media. */
+  'program:clearProps': () => Promise<void>
+  /**
+   * The messages layer, above the props.
+   *
+   * By id, with the values typed for its fill-ins; the main process reads the
+   * message and its theme from the library, remembers the values on the
+   * message, and dismisses it on its own when it has a time limit.
+   */
+  'program:showMessage': (id: Id, values?: Record<string, string>) => Promise<void>
+  'program:hideMessage': (id: Id) => Promise<void>
+  /** Shows the message, or hides it if it is up; resolves to whether it is up now. */
+  'program:toggleMessage': (id: Id, values?: Record<string, string>) => Promise<boolean>
+  'program:clearMessages': () => Promise<void>
   'program:setLive': (live: boolean) => Promise<void>
   'program:blackout': (on: boolean) => Promise<void>
   'program:setDisplay': (displayId: number | null) => Promise<void>
@@ -751,6 +801,8 @@ export const API_KEYS: ApiKey[] = [
   'library:deleteFolder', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
   'library:deleteLayout', 'library:search',
+  'props:list', 'props:save', 'props:delete',
+  'messages:save', 'messages:delete', 'messages:saveTheme', 'messages:deleteTheme',
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
@@ -766,8 +818,10 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:benchmarkModel',
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
-  'transcribe:removeLocalModel', 'transcribe:testRemote',
+  'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
   'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
+  'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
   'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment', 'director:resume',

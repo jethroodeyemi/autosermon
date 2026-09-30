@@ -21,6 +21,7 @@ import type {
 import type { ServiceContext } from '../../context'
 import { NO_PROVIDER, asArray, asNumber, asRecord, asString, errorMessage, isCancelled } from './providers'
 import { toDrafts, toSessions, type SlideDraft } from './slides'
+import { themeNewSlides } from '@shared/theming'
 
 export interface AssistantAction {
   name: string
@@ -76,7 +77,7 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'navigate',
     description:
-      'Open one of the main AutoSermon screens: service (slides and playlist), verses (scripture and transcript), timer (schedule and countdown), recorder, settings.',
+      'Open one of the main AutoSermon screens by id: service (the Presentation tab: slides and playlists), verses (the Bible tab: scripture and transcript), timer (the Timer tab: schedule and countdown), recorder (the Recorder tab), settings.',
     parameters: {
       type: 'object',
       properties: { screen: { type: 'string', enum: [...SCREENS] } },
@@ -442,7 +443,9 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     if (!drafts.length) return { ok: false, error: 'slides must contain at least one slide with text.' }
 
     try {
-      const built = deps.buildSlides(drafts)
+      // New slides of this item, so in its theme like any other made in it.
+      const theme = item.themeId ? library.getTheme(item.themeId) : undefined
+      const built = themeNewSlides(deps.buildSlides(drafts), theme)
       const updated: ServiceItem = {
         ...item,
         slides: [...item.slides, ...built],

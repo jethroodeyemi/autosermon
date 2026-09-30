@@ -13,6 +13,7 @@ import { useStore } from '@/store'
 import { effectivePlan } from '@shared/entitlements'
 import { Badge, Button, Card, ConfirmDialog, Empty, Row, Spinner, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { useModelSetup } from '@/hooks/useModelSetup'
 import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
 import {
   ActionRow,
@@ -323,6 +324,20 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
     void load()
   }, [load])
 
+  /*
+   * The model a new install fetches by itself (main's auto-model.ts), shown on
+   * its row and above the list. The list is read again when it stops
+   * downloading, so the row says Installed without the page being reopened.
+   */
+  const { setup, retry: retrySetup } = useModelSetup()
+  const setupState = setup?.state
+  const settingUp = setupState === 'downloading'
+  const lastSetupState = useRef(setupState)
+  useEffect(() => {
+    if (lastSetupState.current === 'downloading' && setupState !== 'downloading') void load()
+    lastSetupState.current = setupState
+  }, [setupState, load])
+
   const install = async (id: string): Promise<void> => {
     setInstalling(id)
     try {
@@ -488,8 +503,23 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
     </div>
   )
 
+  const setupNote =
+    setup && setup.state !== 'downloading' ? (
+      <NoteRow
+        tone="warn"
+        right={
+          <Button size="sm" onClick={retrySetup}>
+            {setup.state === 'failed' ? 'Retry' : 'Check again'}
+          </Button>
+        }
+      >
+        {setup.message}
+      </NoteRow>
+    ) : null
+
   return (
     <>
+      {setupNote}
       {languageNote}
       {engineRow}
       {models.map((m) => (
@@ -515,7 +545,12 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
               {m.active && m.installed && (engine?.path || ownEngine(m.id)) ? <Badge>In use</Badge> : null}
             </span>
             <span className={c.listSub}>
-              {bytes(m.size)} · {m.installed ? 'Installed' : 'Not installed'}
+              {bytes(m.size)} ·{' '}
+              {m.installed
+                ? 'Installed'
+                : settingUp && setup?.model === m.id
+                  ? `Downloading · ${setup.percent}%`
+                  : 'Not installed'}
               {m.installed && speeds[m.id] ? (
                 <>
                   {' · '}
@@ -560,9 +595,9 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
               {m.id === current ? 'Selected' : 'Use'}
             </Button>
           ) : (
-            <Button onClick={() => void install(m.id)} disabled={installing !== null}>
-              {installing === m.id ? <Spinner /> : null}
-              {installing === m.id ? 'Installing…' : 'Install'}
+            <Button onClick={() => void install(m.id)} disabled={installing !== null || settingUp}>
+              {installing === m.id || (settingUp && setup?.model === m.id) ? <Spinner /> : null}
+              {installing === m.id || (settingUp && setup?.model === m.id) ? 'Installing…' : 'Install'}
             </Button>
           )}
         </div>

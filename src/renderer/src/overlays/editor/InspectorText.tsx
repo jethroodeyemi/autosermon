@@ -7,10 +7,20 @@
  * exactly what the audience will get.
  */
 import React from 'react'
-import type { Layer, ListStyle, TextAlign, TextStyle, TextTransform, TimerLayer, VerticalAlign } from '@shared/types'
+import type {
+  Layer,
+  ListStyle,
+  TextAlign,
+  TextScroll,
+  TextStyle,
+  TextTransform,
+  TimerLayer,
+  VerticalAlign
+} from '@shared/types'
 import { ColorField, cx, Select } from '@/components/ui'
 import s from './editor.module.css'
 import { keyLabel } from '@/lib/chord'
+import { InspectorScroll } from './InspectorScroll'
 
 /* ---------------------------------------------------------------- looks */
 
@@ -183,6 +193,10 @@ export interface InspectorTextProps {
   onDuplicate: () => void
   onDelete: () => void
   onAddText: () => void
+  /** Scrolling text for the selected text box. */
+  onScroll?: (scroll: TextScroll, coalesce?: string) => void
+  /** In a message theme: whether this box is where the message's words go. */
+  messageText?: { on: boolean; onChange: (on: boolean) => void }
 }
 
 const ToggleBtn: React.FC<{
@@ -211,7 +225,9 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
   onLinked,
   onDuplicate,
   onDelete,
-  onAddText
+  onAddText,
+  onScroll,
+  messageText
 }) => {
   if (!layer || (layer.kind !== 'text' && layer.kind !== 'timer')) {
     return (
@@ -288,6 +304,15 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
               />
             </label>
           </div>
+        </div>
+      )}
+
+      {messageText && layer.kind === 'text' && (
+        <div className={s.section}>
+          <label className={s.check}>
+            <input type="checkbox" checked={messageText.on} onChange={(e) => messageText.onChange(e.target.checked)} />
+            Message text goes here
+          </label>
         </div>
       )}
 
@@ -565,6 +590,8 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           </div>
         )}
       </div>
+
+      {onScroll && layer.kind === 'text' && <InspectorScroll layer={layer} onScroll={onScroll} />}
 
       <div className={s.actions}>
         <button type="button" className={s.actionBtn} title={`Duplicate element (${keyLabel('Mod+D')})`} onClick={onDuplicate}>

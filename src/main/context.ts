@@ -91,6 +91,12 @@ export interface Services {
     getTemplate: (id: string) => import('../shared/types').TextTemplate | undefined
     getLayout: (id: string) => import('../shared/types').DisplayLayout | undefined
     getSchedule: (id: string) => import('../shared/types').Schedule | undefined
+    getProp: (id: string) => import('../shared/types').Prop | undefined
+    getMessage: (id: string) => import('../shared/types').Message | undefined
+    /** The theme a message is shown in: its own, else the first there is. */
+    messageThemeFor: (message: import('../shared/types').Message) => import('../shared/types').MessageTheme | undefined
+    /** Remembers the values last typed for a message's fill-ins. */
+    rememberMessageValues: (id: string, values: Record<string, string>) => void
     saveSchedule: (
       schedule: import('../shared/types').Schedule
     ) => Promise<import('../shared/types').Schedule>
@@ -159,11 +165,41 @@ export interface Services {
       content: import('../shared/types').ProgramContent,
       opts?: { holdMs?: number; rank?: import('./services/program').ShowRank; heardAt?: number; settled?: boolean }
     ) => boolean
+    /**
+     * The slide and the media, leaving the props up.
+     *
+     * What the app clears by itself — a voice command, a request from the
+     * room — goes through here, and nothing automatic takes a prop down.
+     */
     clear: () => void
+    /** Everything: slide, media and props. What Clear, Shift+X, the LAN API and a sync peer mean. */
+    clearAll: () => void
     /** The media layer beneath the slide: set it, or clear either half. */
     showMedia: (media: unknown) => void
     clearMedia: () => void
     clearSlide: () => void
+    /** The props layer above the slide. */
+    showProp: (prop: import('../shared/types').Prop) => void
+    hideProp: (id: string) => void
+    clearProps: () => void
+    /** A saved prop that is up takes its new slide; one that is not up is left alone. */
+    refreshProp: (prop: import('../shared/types').Prop) => void
+    /** Replaces the whole layer, for a sync peer mirroring another desk; entries no screen can paint are dropped. */
+    setProps: (props: unknown) => void
+    /** The messages layer above the props, the same way round. */
+    showMessage: (
+      message: import('../shared/types').Message,
+      theme: import('../shared/types').MessageTheme,
+      values: Record<string, string>
+    ) => void
+    hideMessage: (id: string) => void
+    clearMessages: () => void
+    /** A saved message, or a saved theme's messages, that are up take the saved version. */
+    refreshMessage: (
+      message: import('../shared/types').Message,
+      theme: import('../shared/types').MessageTheme
+    ) => void
+    setMessages: (messages: unknown) => void
     /**
      * Gives up the app's claim on the screen without clearing it.
      *

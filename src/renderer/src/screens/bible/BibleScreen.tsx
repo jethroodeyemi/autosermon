@@ -10,8 +10,7 @@ import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from '@/screens/service/MediaDock'
 import { Button, Tabs, cx, useToast } from '@/components/ui'
 import { useStore, type VerseTab } from '@/store'
-import { ProgramPanel } from '@/screens/service/ProgramPanel'
-import { TranscriptPanel } from '@/screens/service/TranscriptPanel'
+import { RAIL_PANEL, RightRail, useRailPanelSizes } from '@/screens/service/RightRail'
 import { ChapterTab } from './ChapterTab'
 import { ChatTab } from './ChatTab'
 import { DetectedPanel } from './DetectedPanel'
@@ -21,7 +20,8 @@ import s from './bible.module.css'
 const PANELS: PanelSpec[] = [
   { id: 'detected', defaultSize: 300, minSize: 240, maxSize: 460 },
   { id: 'centre', flex: true },
-  { id: 'rail', defaultSize: 360, minSize: 300, maxSize: 560 }
+  // The right column, shared with the Presentation screen: see RightRail.
+  RAIL_PANEL
 ]
 
 const PANEL_IDS = PANELS.map((p) => p.id)
@@ -64,7 +64,7 @@ export const BibleScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
 
-  const { initialSizes, onSizes } = useLocalPanelSizes('bible', panels, savePanelSizes, PANEL_IDS)
+  const { initialSizes, onSizes } = useRailPanelSizes('bible', PANEL_IDS)
   const centrePanels = useLocalPanelSizes('bibleCentre', panels, savePanelSizes, CENTRE_PANEL_IDS)
 
   /**
@@ -81,7 +81,7 @@ export const BibleScreen: React.FC = () => {
     (asset: MediaAsset) => {
       const item = items.find((i) => i.id === activeItemId)
       if (!item) {
-        push('warn', 'Open a service item in the Service tab first.')
+        push('warn', 'Open a service item in the Presentation tab first.')
         return
       }
       void addSlides(item.id, [slideForAsset(asset)])
@@ -222,10 +222,7 @@ export const BibleScreen: React.FC = () => {
         <MediaDock onAddSlide={addMediaSlide} />
       </PanelGroup>
 
-      <aside className={s.rail}>
-        <ProgramPanel />
-        <TranscriptPanel />
-      </aside>
+      <RightRail className={s.rail} />
     </PanelGroup>
   )
 }

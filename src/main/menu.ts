@@ -131,7 +131,10 @@ export function buildMenu(ctx: ServiceContext): void {
   const outputMenu: MenuItemConstructorOptions = {
     label: '&Output',
     submenu: [
-      { label: 'Go Live', accelerator: 'CmdOrCtrl+Return', click: send('output:golive') },
+      // The header's Output on / off button: every screen on, or every screen off.
+      { label: 'Output On', accelerator: 'CmdOrCtrl+Return', click: send('output:on') },
+      { label: 'Output Off', click: send('output:off') },
+      { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
       {
         label: 'Blackout',
@@ -143,7 +146,7 @@ export function buildMenu(ctx: ServiceContext): void {
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
       { type: 'separator' },
-      { label: 'Output Theme…', click: send('output:layouts') }
+      { label: 'Scripture Theme…', click: send('output:layouts') }
     ]
   }
 

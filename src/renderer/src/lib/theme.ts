@@ -8,56 +8,22 @@
  * and nothing is written back.
  *
  * It matches what the theme editor and the theme preview already produce, so a
- * theme looks the same wherever it is applied.
+ * theme looks the same wherever it is applied. The item side — writing a theme
+ * onto an item's slides — is shared with the main process and lives in
+ * @shared/theming; it is re-exported here for the renderer.
  */
 import type { Layer, Slide, Theme } from '@shared/types'
+import { isThemeLayer, primaryTextId } from '@shared/theming'
 
-/**
- * Layers a theme stamped onto an item's slides carry this in their id.
- *
- * Applying a theme to an item writes its logos and lower thirds onto every
- * slide, and the id is what says whose they are: applying the theme again, or
- * another one, takes the old ones off instead of stacking a second logo.
- */
-const THEME_LAYER = 'theme-layer:'
-
-export const isThemeLayer = (layer: Layer): boolean => layer.id.startsWith(THEME_LAYER)
-
-/**
- * The id a layer gets in a copied slide: a fresh one, except a theme's
- * stamped layer, which keeps its own so the next theme still finds it.
- */
-export const copiedLayerId = (layer: Layer, fresh: () => string): string =>
-  isThemeLayer(layer) ? layer.id : fresh()
-
-/**
- * An item's slide as a theme makes it, for `applyTheme` to write back.
- *
- * Everything the theme card promises: the background, the text style, where
- * the words sit, and the theme's own layers on top. The layers used to be left
- * off, so a logo shown as "added to every slide" was added to none.
- */
-export function themeItemSlide(slide: Slide, theme: Theme): Slide {
-  const own = slide.layers.filter((l) => !isThemeLayer(l))
-  const primary = own.find((l) => l.kind === 'text')?.id ?? null
-  return {
-    ...slide,
-    background: { ...theme.background },
-    layers: [
-      ...own.map((l) =>
-        l.kind === 'text'
-          ? {
-              ...l,
-              style: { ...theme.textStyle },
-              // Only the first text box moves; see applyThemeToSlide.
-              rect: theme.textRect && l.id === primary ? { ...theme.textRect } : l.rect
-            }
-          : l
-      ),
-      ...theme.layers.map((l) => ({ ...l, id: `${THEME_LAYER}${theme.id}:${l.id}` }) as Layer)
-    ]
-  }
-}
+export {
+  copiedLayerId,
+  isThemeLayer,
+  slideThemeId,
+  themeById,
+  themedItem,
+  themeItemSlide,
+  themeNewSlides
+} from '@shared/theming'
 
 export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined): Slide {
   if (!theme) return slide
@@ -88,7 +54,3 @@ export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined)
   ]
   return { ...slide, background: { ...theme.background }, layers }
 }
-
-/** The slide's main body of text: the first text layer, as the editor treats it. */
-const primaryTextId = (slide: Slide): string | null =>
-  slide.layers.find((l) => l.kind === 'text')?.id ?? null

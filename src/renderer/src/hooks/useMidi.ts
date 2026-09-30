@@ -60,6 +60,12 @@ const run = (action: MidiAction): void => {
     case 'clearMediaLayer':
       void s.clearMedia()
       return
+    case 'clearPropsLayer':
+      void s.clearProps()
+      return
+    case 'clearMessagesLayer':
+      void s.clearMessages()
+      return
     case 'blackout':
       void window.autosermon['program:blackout'](!s.program.blackout)
       return

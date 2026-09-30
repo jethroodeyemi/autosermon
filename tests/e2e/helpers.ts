@@ -252,7 +252,7 @@ export async function storeState<T = unknown>(page: Page, path: string): Promise
 }
 
 export const nav = {
-  service: 'header nav button:has-text("Service")',
+  service: 'header nav button:has-text("Presentation")',
   bible: 'header nav button:has-text("Bible")',
   timer: 'header nav button:has-text("Timer")',
   recorder: 'header nav button:has-text("Recorder")',

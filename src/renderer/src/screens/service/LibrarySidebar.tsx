@@ -1,28 +1,33 @@
 /**
- * Left sidebar: the service running order, the library, and live AI notes.
+ * Left sidebar: the library, with the service running order in it, and live AI notes.
  *
- * The Playlist tab is the operator's running order — playlists at the top,
- * the selected playlist's service items below, reorderable by drag. The Library
- * tab is everything ever saved; dragging a library item onto the Playlist tab
- * drops it into the running order.
+ * The Library tab is two lists with a divider between them. Above, one scroll
+ * holds the folders and then the playlists; below, in its own scroll, are the
+ * items of whichever folder or playlist is chosen — a playlist's in its running
+ * order, reorderable by drag — or every item when nothing is. The operator
+ * drags the divider to give either list more room, and the split is kept.
+ *
+ * There used to be a Playlist tab beside Library, and moving an item into the
+ * running order meant dragging it across to that tab and waiting for it to
+ * open. Now the playlists sit above the folder being browsed, so an item is
+ * dropped straight onto the playlist it belongs in.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { Folder, Id, Playlist, PlaylistSeparator, Schedule, ServiceItem } from '@shared/types'
+import type { Folder, Id, Playlist, PlaylistSeparator, ServiceItem } from '@shared/types'
 import { useStore, type LeftTab } from '@/store'
 import { newId } from '@/lib/id'
 import { scheduleForPlaylist } from '@/lib/service'
 import { KIND_FOLDER, folderTree } from '@/lib/folders'
 import {
-  Button,
-  ConfirmDialog,
-  Dot,
-  FolderIcon,
-  PromptDialog,
-  cx,
-  useMenu,
-  useToast,
-  type MenuItemSpec
-} from '@/components/ui'
+  SPLIT_DEFAULT,
+  SPLIT_KEY,
+  SPLIT_STEP,
+  clampSplit,
+  nudgeSplit,
+  readSplit,
+  shownList
+} from '@/lib/librarySidebar'
+import { Button, ConfirmDialog, Dot, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { AiNotesPanel } from './AiNotesPanel'
 import s from './service.module.css'
 
@@ -30,7 +35,6 @@ const ITEM_DRAG = 'application/x-autosermon-playlist-item'
 const LIB_DRAG = 'application/x-autosermon-library-item'
 
 const TABS: Array<{ id: LeftTab; label: string }> = [
-  { id: 'playlist', label: 'Playlist' },
   { id: 'library', label: 'Library' },
   { id: 'notes', label: 'AI notes' }
 ]
@@ -71,6 +75,17 @@ interface ConfirmState {
   name: string
 }
 
+type Row = { kind: 'item'; item: ServiceItem } | { kind: 'separator'; separator: PlaylistSeparator }
+
+/** The disclosure mark on a folder or playlist row: turned down when its items are the ones listed below. */
+const Chevron: React.FC<{ open: boolean }> = ({ open }) => (
+  <span className={cx(s.chevron, open && s.chevronOpen)}>
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--fg-subtle)" strokeWidth={2.5} aria-hidden>
+      <path d="m9 6 6 6-6 6" />
+    </svg>
+  </span>
+)
+
 export interface LibrarySidebarProps {
   /** Opens the shared "+ Add content" dropdown owned by the screen. */
   onAddContent: (e: React.MouseEvent) => void
@@ -83,6 +98,9 @@ export interface LibrarySidebarProps {
 export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, addContentItems }) => {
   const leftTab = useStore((st) => st.leftTab)
   const setLeftTab = useStore((st) => st.setLeftTab)
+  const libraryView = useStore((st) => st.libraryView)
+  const setLibraryView = useStore((st) => st.setLibraryView)
+  const showPlaylist = useStore((st) => st.showPlaylist)
   const playlists = useStore((st) => st.playlists)
   const activePlaylistId = useStore((st) => st.activePlaylistId)
   const setActivePlaylist = useStore((st) => st.setActivePlaylist)
@@ -98,6 +116,8 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   const schedules = useStore((st) => st.schedules)
   const setScreen = useStore((st) => st.setScreen)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
+  const panels = useStore((st) => st.settings?.panels)
+  const savePanelSizes = useStore((st) => st.savePanelSizes)
 
   const { menu, openAt } = useMenu()
   const { push } = useToast()
@@ -112,22 +132,14 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     setPrompt({ kind: 'newPlaylist', value: '' })
   }, [menuRequest])
   const [confirm, setConfirm] = useState<ConfirmState | null>(null)
-  const [folderFilter, setFolderFilter] = useState<Id | null>(null)
   const [dragItem, setDragItem] = useState<Id | null>(null)
   const [dropRow, setDropRow] = useState<{ id: Id; after: boolean } | null>(null)
   const [libDragActive, setLibDragActive] = useState(false)
-  const tabSwitch = useRef<number | null>(null)
+  /** The playlist a library item is being held over, to be dropped into. */
+  const [dropPlaylist, setDropPlaylist] = useState<Id | null>(null)
 
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
-  const playlistItems = useMemo(
-    () =>
-      playlist
-        ? playlist.itemIds
-            .map((id) => items.find((i) => i.id === id))
-            .filter((x): x is ServiceItem => Boolean(x))
-        : items,
-    [playlist, items]
-  )
+  const shown = shownList(libraryView, playlist, folders)
 
   /**
    * The running order as it is shown: songs and the operator's own headings.
@@ -136,19 +148,17 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
    * entry in it like anything else, which is what lets it be dragged about and
    * removed without a second set of rules for doing so.
    */
-  const rows = useMemo(() => {
-    const seps = new Map((playlist?.separators ?? []).map((sep) => [sep.id, sep]))
-    if (!playlist) return items.map((item) => ({ kind: 'item' as const, item }))
+  const rows = useMemo<Row[]>(() => {
+    if (!playlist) return []
+    const seps = new Map((playlist.separators ?? []).map((sep) => [sep.id, sep]))
     return playlist.itemIds
-      .map((id) => {
+      .map((id): Row | null => {
         const sep = seps.get(id)
-        if (sep) return { kind: 'separator' as const, separator: sep }
+        if (sep) return { kind: 'separator', separator: sep }
         const item = items.find((i) => i.id === id)
-        return item ? { kind: 'item' as const, item } : null
+        return item ? { kind: 'item', item } : null
       })
-      .filter((row): row is { kind: 'item'; item: ServiceItem } | { kind: 'separator'; separator: PlaylistSeparator } =>
-        row !== null
-      )
+      .filter((row): row is Row => row !== null)
   }, [playlist, items])
 
   /**
@@ -180,6 +190,20 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     }
     return marks
   }, [playlist, schedules])
+
+  /*
+   * No search box here.
+   *
+   * The header's search already covers folders, playlists, songs, verses and
+   * slides in one place, so a second field that could only find items by name
+   * inside this one tab was a narrower answer to a question already answered
+   * better a few pixels away.
+   */
+  const shownFolderId = shown.kind === 'folder' ? shown.folder.id : null
+  const folderItems = useMemo(
+    () => (shownFolderId ? items.filter((i) => i.folderId === shownFolderId) : items),
+    [items, shownFolderId]
+  )
 
   const itemCount = (id: Id): number => items.find((i) => i.id === id)?.slides.length ?? 0
 
@@ -219,9 +243,9 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
    * next week's order while this week's is on screen.
    */
   const addItemTo = useCallback(
-    (target: Playlist, itemId: Id, at?: number) => {
+    (target: Playlist, itemId: Id) => {
       const itemIds = target.itemIds.filter((x) => x !== itemId)
-      itemIds.splice(at ?? itemIds.length, 0, itemId)
+      itemIds.push(itemId)
       void savePlaylist({ ...target, itemIds, updatedAt: Date.now() })
 
       /*
@@ -231,26 +255,15 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
        * order on screen — and `setActivePlaylist` also resets the selected
        * item to that playlist's first — so an operator building next week's
        * order between songs would lose their place in this week's.
+       *
+       * Neither changes what the list below shows. The playlist is in view
+       * above, with its count, and an operator filing several songs from a
+       * folder would otherwise be taken out of the folder after each one.
        */
-      if (target.id === activePlaylistId) {
-        setActiveItem(itemId)
-        setLeftTab('playlist')
-        return
-      }
+      if (target.id === activePlaylistId) setActiveItem(itemId)
       push('success', `Added to “${target.name}”.`)
     },
-    [activePlaylistId, push, savePlaylist, setActiveItem, setLeftTab]
-  )
-
-  const addToPlaylist = useCallback(
-    (itemId: Id, at?: number) => {
-      if (!playlist) {
-        push('warn', 'Create or select a playlist first.')
-        return
-      }
-      addItemTo(playlist, itemId, at)
-    },
-    [addItemTo, playlist, push]
+    [activePlaylistId, push, savePlaylist, setActiveItem]
   )
 
   const loadIntoSchedule = useCallback(
@@ -333,56 +346,20 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     [duplicatePlaylist, exportPlaylist, loadIntoSchedule]
   )
 
-  /* ----------------------------------------------------------- folders */
-
   /**
-   * The menu for the empty space in a tab.
+   * Shows a playlist's running order below, opening it if it is not the open one.
    *
-   * Right-clicking a row has always offered its options; right-clicking the
-   * space around them offered nothing, so the one gesture an operator reaches
-   * for when they want to ADD something was the one gesture that did nothing.
+   * Choosing the one already listed goes back to every item, as a folder does.
+   * Choosing the open playlist when a folder is listed only lists it: opening
+   * it again would put the selected item back to its first, mid-service.
    */
-  const blankMenu = useCallback(
-    (tab: 'playlist' | 'library'): MenuItemSpec[] =>
-      tab === 'library'
-        ? [
-            { label: 'New folder', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
-            { sep: true },
-            { label: 'Add content', items: addContentItems() }
-          ]
-        : [
-            { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
-            { sep: true },
-            { label: 'Add content', items: addContentItems() },
-            { label: 'Show library', onSelect: () => setLeftTab('library') }
-          ],
-    [addContentItems, setLeftTab]
-  )
+  const choosePlaylist = (p: Playlist): void => {
+    if (shown.kind === 'playlist' && shown.playlist.id === p.id) setLibraryView({ kind: 'all' })
+    else if (p.id !== activePlaylistId) setActivePlaylist(p.id)
+    else setLibraryView({ kind: 'playlist' })
+  }
 
-  const folderMenu = useCallback(
-    (f: Folder): MenuItemSpec[] => [
-      {
-        label: 'Open',
-        onSelect: () => {
-          setFolderFilter(f.id)
-          setLeftTab('library')
-        }
-      },
-      { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
-      { label: 'New folder inside', onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
-      { sep: true },
-      { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
-    ],
-    [setLeftTab]
-  )
-
-  /**
-   * How many things a playlist actually holds.
-   *
-   * Headings ride in the same list, so counting the list counts them — and a
-   * playlist that read "6" beside a panel saying "4 service items" is a
-   * playlist an operator would go looking for two missing songs in.
-   */
+  /** How many things a playlist actually holds. Headings ride in the same list, so they are taken off. */
   const contentCount = (p: Playlist): number => p.itemIds.length - (p.separators?.length ?? 0)
 
   /** Takes a heading out of the running order, record and all. */
@@ -399,12 +376,64 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     [playlist, savePlaylist]
   )
 
+  /* ----------------------------------------------------------- folders */
+
+  const chooseFolder = (f: Folder): void =>
+    setLibraryView(shown.kind === 'folder' && shown.folder.id === f.id ? { kind: 'all' } : { kind: 'folder', id: f.id })
+
+  const folderMenu = useCallback(
+    (f: Folder): MenuItemSpec[] => [
+      { label: 'Open', onSelect: () => setLibraryView({ kind: 'folder', id: f.id }) },
+      { label: 'Rename', onSelect: () => setPrompt({ kind: 'renameFolder', id: f.id, value: f.name }) },
+      { label: 'New folder inside', onSelect: () => setPrompt({ kind: 'newFolder', id: f.id, value: '' }) },
+      { sep: true },
+      { label: 'Delete', danger: true, onSelect: () => setConfirm({ kind: 'folder', id: f.id, name: f.name }) }
+    ],
+    [setLibraryView]
+  )
+
+  /* ------------------------------------------------------ blank space */
+
+  /**
+   * The menus for the empty space around the rows.
+   *
+   * Right-clicking a row has always offered its options; right-clicking the
+   * space around them offered nothing, so the one gesture an operator reaches
+   * for when they want to ADD something was the one gesture that did nothing.
+   */
+  const topMenu = (): MenuItemSpec[] => [
+    { label: 'New folder', onSelect: () => setPrompt({ kind: 'newFolder', value: '' }) },
+    { label: 'New playlist', onSelect: () => setPrompt({ kind: 'newPlaylist', value: '' }) },
+    { sep: true },
+    { label: 'Add content', items: addContentItems() }
+  ]
+
+  const bottomMenu = (): MenuItemSpec[] => [
+    { label: 'Add content', items: addContentItems() },
+    ...(shown.kind === 'playlist'
+      ? [{ label: 'Section heading…', onSelect: () => setPrompt({ kind: 'newSeparator', value: '' }) }]
+      : []),
+    ...(shown.kind !== 'all'
+      ? [{ sep: true }, { label: 'Show all items', onSelect: () => setLibraryView({ kind: 'all' }) }]
+      : [])
+  ]
+
+  /** Opens `build`'s menu only for a right-click on the element itself, so a row's own menu wins. */
+  const onBlank = (build: () => MenuItemSpec[]) => (e: React.MouseEvent) => {
+    if (e.target !== e.currentTarget) return
+    openAt(e, build())
+  }
+
+  /* ----------------------------------------------------------- dialogs */
+
   const submitPrompt = useCallback(
     async (value: string): Promise<void> => {
       if (!prompt) return
       try {
         if (prompt.kind === 'newPlaylist') {
           await createPlaylist(value)
+          // From File ▸ New playlist the sidebar may be on AI notes; show what was made.
+          showPlaylist()
           push('success', `Created “${value}”.`)
         } else if (prompt.kind === 'renamePlaylist') {
           const target = playlists.find((p) => p.id === prompt.id)
@@ -444,7 +473,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         push('error', `That did not work. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
-    [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist]
+    [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist, showPlaylist]
   )
 
   /**
@@ -479,31 +508,33 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         push('success', `Deleted “${confirm.name}”.`)
       } else {
         await window.autosermon['library:deleteFolder'](confirm.id)
-        if (folderFilter === confirm.id) setFolderFilter(null)
+        const view = useStore.getState().libraryView
+        if (view.kind === 'folder' && view.id === confirm.id) setLibraryView({ kind: 'all' })
         await refreshLibrary()
         push('success', `Deleted folder “${confirm.name}”.`)
       }
     } catch (err) {
       push('error', `Delete failed. ${err instanceof Error ? err.message : ''}`.trim())
     }
-  }, [confirm, deletePlaylist, folderFilter, push, refreshLibrary])
+  }, [confirm, deletePlaylist, push, refreshLibrary, setLibraryView])
 
   /* -------------------------------------------------------------- drag */
 
   const onItemDragStart = (id: Id) => (e: React.DragEvent) => {
-    if (!playlist) {
-      e.preventDefault()
-      return
-    }
     e.dataTransfer.effectAllowed = 'move'
     e.dataTransfer.setData(ITEM_DRAG, id)
     setDragItem(id)
   }
 
+  const endItemDrag = (): void => {
+    setDragItem(null)
+    setDropRow(null)
+  }
+
   const onRowDragOver = (id: Id) => (e: React.DragEvent) => {
-    if (!dragItem && !libDragActive) return
+    if (!dragItem) return
     e.preventDefault()
-    e.dataTransfer.dropEffect = dragItem ? 'move' : 'copy'
+    e.dataTransfer.dropEffect = 'move'
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
     const after = e.clientY > r.top + r.height / 2
     setDropRow((prev) => (prev && prev.id === id && prev.after === after ? prev : { id, after }))
@@ -519,23 +550,13 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
      * indicator drew in the right place and the running order ignored it.
      */
     e.stopPropagation()
-    const libId = e.dataTransfer.getData(LIB_DRAG)
     const target = dropRow?.id === id ? dropRow : { id, after: false }
-    setDropRow(null)
-    setLibDragActive(false)
-    if (!playlist) return
+    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
+    endItemDrag()
+    if (!playlist || !from) return
     const baseIds = playlist.itemIds
     const anchor = baseIds.indexOf(id)
     const insertAt = anchor < 0 ? baseIds.length : anchor + (target.after ? 1 : 0)
-
-    if (libId) {
-      setDragItem(null)
-      addToPlaylist(libId, insertAt)
-      return
-    }
-    const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
-    setDragItem(null)
-    if (!from) return
     const without = baseIds.filter((x) => x !== from)
     const shift = baseIds.indexOf(from) < insertAt ? 1 : 0
     without.splice(Math.max(0, insertAt - shift), 0, from)
@@ -544,54 +565,309 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
 
   const onListDrop = (e: React.DragEvent): void => {
     e.preventDefault()
-    const libId = e.dataTransfer.getData(LIB_DRAG)
-    setDropRow(null)
-    setLibDragActive(false)
-    if (libId) {
-      addToPlaylist(libId)
-      return
-    }
     const from = dragItem ?? e.dataTransfer.getData(ITEM_DRAG)
-    setDragItem(null)
+    endItemDrag()
     if (!from || !playlist) return
     const without = playlist.itemIds.filter((x) => x !== from)
     without.push(from)
     persistOrder(without)
   }
 
-  /** Hovering the Playlist tab mid-drag switches to it, so a cross-tab drop works. */
-  const onTabDragOver = (id: LeftTab) => (e: React.DragEvent) => {
-    if (!libDragActive && !dragItem) return
-    e.preventDefault()
-    if (leftTab === id || tabSwitch.current !== null) return
-    tabSwitch.current = window.setTimeout(() => {
-      tabSwitch.current = null
-      setLeftTab(id)
-    }, 250)
+  const endLibDrag = (): void => {
+    setLibDragActive(false)
+    setDropPlaylist(null)
   }
-  const clearTabSwitch = (): void => {
-    if (tabSwitch.current !== null) {
-      window.clearTimeout(tabSwitch.current)
-      tabSwitch.current = null
+
+  /** A library item held over a playlist row goes into that playlist, at the end. */
+  const playlistDropProps = (p: Playlist) => ({
+    onDragOver: (e: React.DragEvent) => {
+      if (!libDragActive) return
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+      if (dropPlaylist !== p.id) setDropPlaylist(p.id)
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if ((e.currentTarget as HTMLElement).contains(e.relatedTarget as Node | null)) return
+      setDropPlaylist((cur) => (cur === p.id ? null : cur))
+    },
+    onDrop: (e: React.DragEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const id = e.dataTransfer.getData(LIB_DRAG)
+      endLibDrag()
+      if (!id) return
+      // Not moved to the end: the operator put it where it is.
+      if (p.itemIds.includes(id)) push('info', `Already in “${p.name}”.`)
+      else addItemTo(p, id)
     }
-  }
+  })
 
-  /* ---------------------------------------------------------- library */
+  /* ------------------------------------------------------------- split */
 
-  /*
-   * No search box here.
-   *
-   * The header's search already covers folders, playlists, songs, verses and
-   * slides in one place, so a second field that could only find items by name
-   * inside this one tab was a narrower answer to a question already answered
-   * better a few pixels away.
-   */
-  const libraryItems = useMemo(
-    () => items.filter((i) => !folderFilter || i.folderId === folderFilter),
-    [items, folderFilter]
+  const splitRef = useRef<HTMLDivElement>(null)
+  const [split, setSplit] = useState(() => readSplit(panels))
+  const [splitTotal, setSplitTotal] = useState(0)
+  const [splitting, setSplitting] = useState(false)
+  /** Where a drag has taken the divider, read when it is let go. */
+  const splitNow = useRef(split)
+  const splitDrag = useRef<{ top: number; height: number } | null>(null)
+
+  // Settings can arrive after the first render; the saved split is taken once.
+  const splitAdopted = useRef(false)
+  useEffect(() => {
+    if (splitAdopted.current || !panels) return
+    splitAdopted.current = true
+    setSplit(readSplit(panels))
+  }, [panels])
+
+  // The height is watched so the limits hold as the window is resized, not only while dragging.
+  useEffect(() => {
+    const el = splitRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => setSplitTotal(el.getBoundingClientRect().height))
+    ro.observe(el)
+    setSplitTotal(el.getBoundingClientRect().height)
+    return () => ro.disconnect()
+  }, [leftTab])
+
+  const saveSplit = useCallback(
+    (ratio: number) => savePanelSizes(SPLIT_KEY, [Math.round(ratio * 1000) / 1000]),
+    [savePanelSizes]
   )
 
+  useEffect(() => {
+    if (!splitting) return
+    const move = (e: PointerEvent): void => {
+      const d = splitDrag.current
+      if (!d) return
+      // Kept in the ref as well, so a release before the next render saves where it was let go.
+      splitNow.current = clampSplit((e.clientY - d.top) / d.height, d.height)
+      setSplit(splitNow.current)
+    }
+    const end = (): void => {
+      splitDrag.current = null
+      setSplitting(false)
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      saveSplit(splitNow.current)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    return () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+    }
+  }, [saveSplit, splitting])
+
+  const shownSplit = clampSplit(split, splitTotal)
+
+  const onSplitPointerDown = (e: React.PointerEvent): void => {
+    if (e.button !== 0) return
+    const box = splitRef.current?.getBoundingClientRect()
+    if (!box || box.height <= 0) return
+    e.preventDefault()
+    ;(e.currentTarget as HTMLElement).focus()
+    splitDrag.current = { top: box.top, height: box.height }
+    splitNow.current = shownSplit
+    setSplit(shownSplit)
+    setSplitting(true)
+    document.body.style.cursor = 'row-resize'
+    document.body.style.userSelect = 'none'
+  }
+
+  /** Arrows move the divider, Shift further; Home puts it back, as a double-click does. */
+  const onSplitKey = (e: React.KeyboardEvent): void => {
+    const step = e.shiftKey ? SPLIT_STEP * 4 : SPLIT_STEP
+    let next: number
+    if (e.key === 'ArrowUp') next = nudgeSplit(shownSplit, -step, splitTotal)
+    else if (e.key === 'ArrowDown') next = nudgeSplit(shownSplit, step, splitTotal)
+    else if (e.key === 'Home') next = clampSplit(SPLIT_DEFAULT, splitTotal)
+    else return
+    e.preventDefault()
+    setSplit(next)
+    saveSplit(next)
+  }
+
+  const resetSplit = (): void => {
+    setSplit(SPLIT_DEFAULT)
+    saveSplit(SPLIT_DEFAULT)
+  }
+
   /* ------------------------------------------------------------ render */
+
+  const listTitle =
+    shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shown.folder.name : 'All items'
+  const listCount =
+    shown.kind === 'playlist' ? rows.filter((r) => r.kind === 'item').length : folderItems.length
+
+  const renderPlaylistRows = (): React.ReactNode =>
+    rows.map((row) => {
+      /*
+       * A heading the operator put there: an entry in the running order like
+       * any other, so it drags, reorders and is removed the same way. The one
+       * below it, from the order of service, is not — it is the schedule
+       * showing through.
+       */
+      if (row.kind === 'separator') {
+        const sep = row.separator
+        const droppingHere = dropRow?.id === sep.id
+        return (
+          <div
+            key={sep.id}
+            className={cx(
+              s.segmentMark,
+              s.segmentMarkOwn,
+              dragItem === sep.id && s.dragging,
+              droppingHere && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
+            )}
+            title={sep.name}
+            draggable
+            onDragStart={onItemDragStart(sep.id)}
+            onDragOver={onRowDragOver(sep.id)}
+            onDrop={onRowDrop(sep.id)}
+            onDragEnd={endItemDrag}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              openAt(e, [
+                {
+                  label: 'Rename heading…',
+                  onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name })
+                },
+                { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
+              ])
+            }}
+          >
+            {sep.name}
+          </div>
+        )
+      }
+      const it = row.item
+      const dropping = dropRow?.id === it.id
+      const startsSegment = segmentStarts.get(it.id)
+      return (
+        <React.Fragment key={it.id}>
+          {/*
+            The heading is not a row: it cannot be clicked, dragged or removed,
+            because it is not in the playlist. It is the order of service
+            showing through.
+          */}
+          {startsSegment && (
+            <div className={s.segmentMark} title={startsSegment}>
+              {startsSegment}
+            </div>
+          )}
+          <button
+            type="button"
+            className={cx(
+              s.libRow,
+              it.id === activeItemId && s.navRowOn,
+              dragItem === it.id && s.dragging,
+              dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
+            )}
+            title={it.name}
+            draggable
+            onDragStart={onItemDragStart(it.id)}
+            onDragOver={onRowDragOver(it.id)}
+            onDrop={onRowDrop(it.id)}
+            onDragEnd={endItemDrag}
+            onClick={() => setActiveItem(it.id)}
+            onContextMenu={(e) =>
+              openAt(e, [
+                // Removes the reference; the item stays in the library.
+                { label: 'Remove from playlist', onSelect: () => removeFromPlaylist(it.id) },
+                { sep: true },
+                /*
+                 * No "Delete from library" here. In a running order the
+                 * destructive-looking entry an operator reaches for means
+                 * "take it out of this service", and it used to mean "delete
+                 * the song and strip it from every other service too". The
+                 * folder lists keep it.
+                 */
+                ...itemMenuFor(it, { canDelete: false })
+              ])
+            }
+          >
+            <Dot color={it.color} />
+            <span className={s.rowName}>{it.name}</span>
+            <span className={s.rowCount}>{it.slides.length}</span>
+          </button>
+        </React.Fragment>
+      )
+    })
+
+  const renderLibraryRows = (): React.ReactNode =>
+    folderItems.map((it) => (
+      <button
+        key={it.id}
+        type="button"
+        className={cx(s.libRow, it.id === activeItemId && s.navRowOn)}
+        title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'copy'
+          e.dataTransfer.setData(LIB_DRAG, it.id)
+          setLibDragActive(true)
+        }}
+        onDragEnd={endLibDrag}
+        onClick={() => setActiveItem(it.id)}
+        onContextMenu={(e) =>
+          openAt(e, [
+            {
+              label: 'Add to playlist',
+              items: playlists.length
+                ? playlists.map((p) => ({
+                    label: p.name,
+                    checked: p.itemIds.includes(it.id),
+                    disabled: p.itemIds.includes(it.id),
+                    onSelect: () => addItemTo(p, it.id)
+                  }))
+                : [{ label: 'No playlists yet', disabled: true }]
+            },
+            { sep: true },
+            ...itemMenuFor(it)
+          ])
+        }
+      >
+        <Dot color={it.color} />
+        <span className={s.rowName}>{it.name}</span>
+        <span className={s.rowCount}>{itemCount(it.id)}</span>
+      </button>
+    ))
+
+  const renderEmptyList = (): React.ReactNode => {
+    if (shown.kind === 'playlist') {
+      return (
+        <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
+          <p className={s.dashedText} style={{ fontSize: 12 }}>
+            This playlist is empty
+          </p>
+          <Button size="xs" onClick={onAddContent}>
+            + Add content
+          </Button>
+        </div>
+      )
+    }
+    return (
+      <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
+        <p className={s.dashedText} style={{ fontSize: 12 }}>
+          {items.length === 0 ? 'Your library is empty' : 'This folder is empty'}
+        </p>
+        {items.length === 0 ? (
+          <Button size="xs" onClick={onAddContent}>
+            + Add content
+          </Button>
+        ) : (
+          <Button size="xs" onClick={() => setLibraryView({ kind: 'all' })}>
+            Show all items
+          </Button>
+        )}
+      </div>
+    )
+  }
+
+  const listEmpty = shown.kind === 'playlist' ? rows.length === 0 : folderItems.length === 0
 
   return (
     <aside className={s.sidebar}>
@@ -605,8 +881,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
               aria-selected={leftTab === t.id}
               className={cx(s.sideTab, leftTab === t.id && s.sideTabOn)}
               onClick={() => setLeftTab(t.id)}
-              onDragOver={onTabDragOver(t.id)}
-              onDragLeave={clearTabSwitch}
             >
               {t.label}
               {leftTab === t.id && <span className={s.sideTabUnderline} />}
@@ -615,18 +889,69 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         </div>
       </div>
 
-      {leftTab === 'playlist' && (
-        <div
-          className={cx(s.tabBody, s.tabBodySplit)}
-          data-tour="playlist"
-          onContextMenu={(e) => {
-            // Only the blank space: a row's own menu wins where there is one.
-            if (e.target !== e.currentTarget) return
-            openAt(e, blankMenu('playlist'))
-          }}
-        >
-          <section className={cx(s.pane, s.panePlaylists)}>
-            <div className={s.sectionHead}>
+      {leftTab === 'library' && (
+        <div className={s.libSplit} ref={splitRef} data-tour="library">
+          <div
+            className={s.libTop}
+            style={{ flex: `${shownSplit} 1 0px` }}
+            data-library-region="top"
+            onContextMenu={onBlank(topMenu)}
+          >
+            <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
+              <span className="label">Folders</span>
+              <button
+                type="button"
+                className={s.plusBtn}
+                title="New folder"
+                aria-label="New folder"
+                onClick={() => setPrompt({ kind: 'newFolder', value: '' })}
+              >
+                +
+              </button>
+            </div>
+
+            {folders.length === 0 ? (
+              <p className={s.subtleNote}>No folders yet</p>
+            ) : (
+              <div className={s.rowList}>
+                {/* Each folder under its parent, indented a step per level. */}
+                {folderTree(folders).map(({ folder: f, depth }) => {
+                  const on = shown.kind === 'folder' && shown.folder.id === f.id
+                  return (
+                    <div
+                      key={f.id}
+                      className={cx(s.folderRow, on && s.folderRowOn)}
+                      data-folder-depth={depth}
+                      data-listed={on || undefined}
+                      style={{ marginLeft: depth * 16 }}
+                      onContextMenu={(e) => openAt(e, folderMenu(f))}
+                    >
+                      <button
+                        type="button"
+                        className={s.folderName}
+                        title={on ? 'Show all items' : `Show only ${f.name}`}
+                        aria-pressed={on}
+                        onClick={() => chooseFolder(f)}
+                      >
+                        <Chevron open={on} />
+                        <span className={s.rowName}>{f.name}</span>
+                      </button>
+                      {/*
+                        No delete button on the row.
+
+                        Deleting a folder re-files everything in it, and a one-click
+                        × sitting a few pixels from the name it labels is far too
+                        easy to hit by accident. Delete lives in the right-click
+                        menu with the rest of the folder actions, behind a confirm.
+                      */}
+                      <span className={s.rowCount}>{items.filter((i) => i.folderId === f.id).length}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className={s.sectionHead} style={{ paddingTop: 12, paddingBottom: 0 }}>
               <span className="label">Playlists</span>
               <button
                 type="button"
@@ -638,43 +963,75 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                 +
               </button>
             </div>
+
             {playlists.length === 0 ? (
-              <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
-                <p className={s.dashedText} style={{ fontSize: 12 }}>
-                  No playlists yet
-                </p>
-                <Button size="xs" onClick={() => setPrompt({ kind: 'newPlaylist', value: '' })}>
-                  New playlist
-                </Button>
-              </div>
+              <p className={s.subtleNote}>No playlists yet</p>
             ) : (
-              <div className={cx(s.rowList, s.paneScroll)}>
-                {playlists.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className={cx(s.navRow, p.id === activePlaylistId && s.navRowOn)}
-                    title={p.name}
-                    onClick={() => setActivePlaylist(p.id)}
-                    onContextMenu={(e) => openAt(e, playlistMenu(p))}
-                  >
-                    <FolderIcon size={14} />
-                    <span className={s.rowName}>{p.name}</span>
-                    <span className={s.rowCount}>{contentCount(p)}</span>
-                  </button>
-                ))}
+              <div className={s.rowList}>
+                {playlists.map((p) => {
+                  const on = shown.kind === 'playlist' && shown.playlist.id === p.id
+                  const open = p.id === activePlaylistId
+                  return (
+                    <div
+                      key={p.id}
+                      className={cx(
+                        s.folderRow,
+                        on && s.folderRowOn,
+                        open && s.folderRowOpen,
+                        dropPlaylist === p.id && s.folderRowDrop
+                      )}
+                      title={p.name}
+                      data-playlist-row={p.id}
+                      data-listed={on || undefined}
+                      aria-current={open ? 'true' : undefined}
+                      onContextMenu={(e) => openAt(e, playlistMenu(p))}
+                      {...playlistDropProps(p)}
+                    >
+                      <button
+                        type="button"
+                        className={s.folderName}
+                        aria-pressed={on}
+                        onClick={() => choosePlaylist(p)}
+                      >
+                        <Chevron open={on} />
+                        <span className={s.rowName}>{p.name}</span>
+                      </button>
+                      <span className={s.rowCount}>{contentCount(p)}</span>
+                    </div>
+                  )
+                })}
               </div>
             )}
-          </section>
+          </div>
 
-          <section className={cx(s.pane, s.paneItems)}>
-            <div className={s.sectionHead}>
-              <div className={s.sectionTitles}>
-                <span className="label truncate">{playlist?.name ?? 'All items'}</span>
-                <span className={s.sectionSub}>
-                  {playlistItems.length} service item{playlistItems.length === 1 ? '' : 's'}
-                </span>
-              </div>
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize library lists"
+            aria-valuemin={Math.round(clampSplit(0, splitTotal) * 100)}
+            aria-valuemax={Math.round(clampSplit(1, splitTotal) * 100)}
+            aria-valuenow={Math.round(shownSplit * 100)}
+            tabIndex={0}
+            className={cx(s.splitHandle, splitting && s.splitHandleActive)}
+            title="Drag to resize · double-click to reset"
+            data-library-split
+            onPointerDown={onSplitPointerDown}
+            onDoubleClick={resetSplit}
+            onKeyDown={onSplitKey}
+          />
+
+          <div
+            className={s.libBottom}
+            style={{ flex: `${1 - shownSplit} 1 0px` }}
+            data-library-region="bottom"
+            data-shows={shown.kind}
+            onContextMenu={onBlank(bottomMenu)}
+          >
+            <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
+              <span className={cx('label', s.listTitle)} data-library-list-title>
+                <span className="truncate">{listTitle}</span>{' '}
+                <span className={s.listCount}>· {listCount}</span>
+              </span>
               <button
                 type="button"
                 className={s.plusBtn}
@@ -685,7 +1042,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                    * A heading is only offered where one can go. Outside a
                    * playlist there is no running order to put it in.
                    */
-                  if (!playlist) {
+                  if (shown.kind !== 'playlist') {
                     onAddContent(e)
                     return
                   }
@@ -703,275 +1060,25 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
               </button>
             </div>
 
-            {playlistItems.length === 0 ? (
+            {listEmpty ? (
+              renderEmptyList()
+            ) : shown.kind === 'playlist' ? (
               <div
-                className={cx(s.dashed, libDragActive && s.dropZone)}
-                style={{ padding: 16, gap: 8 }}
+                className={cx(s.rowList, s.paneScroll)}
                 onDragOver={(e) => {
-                  if (libDragActive) e.preventDefault()
+                  if (dragItem) e.preventDefault()
                 }}
                 onDrop={onListDrop}
+                onContextMenu={onBlank(bottomMenu)}
               >
-                <p className={s.dashedText} style={{ fontSize: 12 }}>
-                  This playlist is empty
-                </p>
-                <Button size="xs" onClick={onAddContent}>
-                  + Add content
-                </Button>
+                {renderPlaylistRows()}
               </div>
             ) : (
-              <div
-                className={cx(s.rowList, s.paneScroll, libDragActive && s.dropZone)}
-                onDragOver={(e) => {
-                  if (libDragActive || dragItem) e.preventDefault()
-                }}
-                onDrop={onListDrop}
-              >
-                {rows.map((row) => {
-                  /*
-                   * A heading the operator put there: an entry in the running
-                   * order like any other, so it drags, reorders and is removed
-                   * the same way. The one below it, from the order of service,
-                   * is not — it is the schedule showing through.
-                   */
-                  if (row.kind === 'separator') {
-                    const sep = row.separator
-                    const droppingHere = dropRow?.id === sep.id
-                    return (
-                      <div
-                        key={sep.id}
-                        className={cx(
-                          s.segmentMark,
-                          s.segmentMarkOwn,
-                          dragItem === sep.id && s.dragging,
-                          droppingHere && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
-                        )}
-                        title={sep.name}
-                        draggable
-                        onDragStart={onItemDragStart(sep.id)}
-                        onDragOver={onRowDragOver(sep.id)}
-                        onDrop={onRowDrop(sep.id)}
-                        onDragEnd={() => {
-                          setDragItem(null)
-                          setDropRow(null)
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault()
-                          openAt(e, [
-                            {
-                              label: 'Rename heading…',
-                              onSelect: () => setPrompt({ kind: 'renameSeparator', id: sep.id, value: sep.name })
-                            },
-                            { label: 'Remove heading', onSelect: () => void removeSeparator(sep.id) }
-                          ])
-                        }}
-                      >
-                        {sep.name}
-                      </div>
-                    )
-                  }
-                  const it = row.item
-                  const dropping = dropRow?.id === it.id
-                  const startsSegment = segmentStarts.get(it.id)
-                  return (
-                    <React.Fragment key={it.id}>
-                      {/*
-                        The heading is not a row: it cannot be clicked, dragged
-                        or removed, because it is not in the playlist. It is the
-                        order of service showing through.
-                      */}
-                      {startsSegment && (
-                        <div className={s.segmentMark} title={startsSegment}>
-                          {startsSegment}
-                        </div>
-                      )}
-                    <button
-                      type="button"
-                      className={cx(
-                        s.navRow,
-                        it.id === activeItemId && s.navRowOn,
-                        dragItem === it.id && s.dragging,
-                        dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
-                      )}
-                      title={it.name}
-                      draggable={Boolean(playlist)}
-                      onDragStart={onItemDragStart(it.id)}
-                      onDragOver={onRowDragOver(it.id)}
-                      onDrop={onRowDrop(it.id)}
-                      onDragEnd={() => {
-                        setDragItem(null)
-                        setDropRow(null)
-                      }}
-                      onClick={() => setActiveItem(it.id)}
-                      onContextMenu={(e) =>
-                        openAt(e, [
-                          ...(playlist
-                            ? [
-                                // Removes the reference; the item stays in the Library.
-                                { label: 'Remove from playlist', onSelect: () => removeFromPlaylist(it.id) },
-                                { sep: true }
-                              ]
-                            : []),
-                          /*
-                           * No "Delete from library" here. In a running order
-                           * the destructive-looking entry an operator reaches
-                           * for means "take it out of this service", and it
-                           * used to mean "delete the song and strip it from
-                           * every other service too". The Library tab keeps it.
-                           *
-                           * With no playlist selected this tab lists the whole
-                           * library, so there it stays.
-                           */
-                          ...itemMenuFor(it, { canDelete: !playlist })
-                        ])
-                      }
-                    >
-                      <span className={s.itemDot} style={{ background: it.color }} />
-                      <span className={s.rowName}>{it.name}</span>
-                      <span className={s.rowCount}>{it.slides.length}</span>
-                    </button>
-                    </React.Fragment>
-                  )
-                })}
+              <div className={cx(s.rowList, s.paneScroll)} onContextMenu={onBlank(bottomMenu)}>
+                {renderLibraryRows()}
               </div>
             )}
-          </section>
-        </div>
-      )}
-
-      {leftTab === 'library' && (
-        <div
-          className={s.tabBody}
-          style={{ gap: 8 }}
-          onContextMenu={(e) => {
-            if (e.target !== e.currentTarget) return
-            openAt(e, blankMenu('library'))
-          }}
-        >
-          <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
-            <span className="label">Folders</span>
-            <button
-              type="button"
-              className={s.plusBtn}
-              title="New folder"
-              aria-label="New folder"
-              onClick={() => setPrompt({ kind: 'newFolder', value: '' })}
-            >
-              +
-            </button>
           </div>
-
-          {folders.length === 0 ? (
-            <p className={s.subtleNote}>No folders yet</p>
-          ) : (
-            <div className={s.rowList}>
-              {/* Each folder under its parent, indented a step per level. */}
-              {folderTree(folders).map(({ folder: f, depth }) => (
-                <div
-                  key={f.id}
-                  className={s.folderRow}
-                  data-folder-depth={depth}
-                  style={{
-                    marginLeft: depth * 16,
-                    ...(folderFilter === f.id ? { borderColor: 'var(--border-strong)' } : {})
-                  }}
-                  onContextMenu={(e) => openAt(e, folderMenu(f))}
-                >
-                  <button
-                    type="button"
-                    className={s.folderName}
-                    title={folderFilter === f.id ? 'Show all items' : `Show only ${f.name}`}
-                    onClick={() => setFolderFilter((cur) => (cur === f.id ? null : f.id))}
-                    style={{ display: 'flex', alignItems: 'center', gap: 10 }}
-                  >
-                    <span style={{ display: 'inline-flex', transform: folderFilter === f.id ? 'rotate(90deg)' : undefined }}>
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--fg-subtle)" strokeWidth={2.5} aria-hidden>
-                        <path d="m9 6 6 6-6 6" />
-                      </svg>
-                    </span>
-                    <span className={s.rowName}>{f.name}</span>
-                  </button>
-                  {/*
-                    No delete button on the row.
-                    
-                    Deleting a folder re-files everything in it, and a one-click
-                    × sitting a few pixels from the name it labels is far too
-                    easy to hit by accident. Delete lives in the right-click
-                    menu with the rest of the folder actions, behind a confirm.
-                  */}
-                  <span className={s.rowCount}>{items.filter((i) => i.folderId === f.id).length}</span>
-                </div>
-              ))}
-            </div>
-          )}
-
-          <div className={s.sectionHead} style={{ paddingTop: 12, paddingBottom: 0 }}>
-            <span className="label">
-              {folders.find((f) => f.id === folderFilter)?.name ?? 'All items'}
-            </span>
-            <span className={s.rowCount}>{libraryItems.length}</span>
-          </div>
-
-          {libraryItems.length === 0 ? (
-            <div className={s.dashed} style={{ padding: 16, gap: 8, flex: 'none' }}>
-              <p className={s.dashedText} style={{ fontSize: 12 }}>
-                {items.length === 0 ? 'Your library is empty' : 'This folder is empty'}
-              </p>
-              {items.length === 0 ? (
-                <Button size="xs" onClick={onAddContent}>
-                  + Add content
-                </Button>
-              ) : (
-                <Button size="xs" onClick={() => setFolderFilter(null)}>
-                  Show all items
-                </Button>
-              )}
-            </div>
-          ) : (
-            <div className={s.rowList}>
-              {libraryItems.map((it) => (
-                <button
-                  key={it.id}
-                  type="button"
-                  className={cx(s.libRow, it.id === activeItemId && s.navRowOn)}
-                  title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
-                  draggable
-                  onDragStart={(e) => {
-                    e.dataTransfer.effectAllowed = 'copy'
-                    e.dataTransfer.setData(LIB_DRAG, it.id)
-                    setLibDragActive(true)
-                  }}
-                  onDragEnd={() => {
-                    setLibDragActive(false)
-                    setDropRow(null)
-                    clearTabSwitch()
-                  }}
-                  onClick={() => setActiveItem(it.id)}
-                  onContextMenu={(e) =>
-                    openAt(e, [
-                      {
-                        label: 'Add to playlist',
-                        items: playlists.length
-                          ? playlists.map((p) => ({
-                              label: p.name,
-                              checked: p.itemIds.includes(it.id),
-                              disabled: p.itemIds.includes(it.id),
-                              onSelect: () => addItemTo(p, it.id)
-                            }))
-                          : [{ label: 'No playlists yet', disabled: true }]
-                      },
-                      { sep: true },
-                      ...itemMenuFor(it)
-                    ])
-                  }
-                >
-                  <Dot color={it.color} />
-                  <span className={s.rowName}>{it.name}</span>
-                  <span className={s.rowCount}>{itemCount(it.id)}</span>
-                </button>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

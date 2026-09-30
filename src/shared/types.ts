@@ -100,6 +100,40 @@ export interface TextLayer extends LayerBase {
   highlights: string[]
   /** When set, this text box mirrors the same-named box on every slide. */
   linkedKey: string | null
+  /** Moves the text through its box, ticker fashion. Absent or off: it stands still. */
+  scroll?: TextScroll | null
+}
+
+export type ScrollDirection = 'left' | 'right' | 'up' | 'down'
+
+/**
+ * Text that travels through its box, the way ProPresenter's scrolling text
+ * does: a news ticker, a credit roll, a line that crawls across the bottom.
+ *
+ * Rendered as a CSS transform animation whose clock starts when the slide or
+ * prop went up (src/shared/props.ts works out the path), so every screen shows
+ * the same place in it and nothing restarts it but a new start.
+ */
+export interface TextScroll {
+  enabled: boolean
+  /** The way the text travels. */
+  direction: ScrollDirection
+  /** Canvas pixels per second (the canvas is 1920 wide). */
+  speed: number
+  /** 'auto' starts just outside the box and scrolls in; 'visible' starts in view. */
+  start: 'auto' | 'visible'
+  /**
+   * Fades at the two ends of the box, each a percentage of its length: the
+   * left and right ends for sideways text, the top and bottom for upward.
+   */
+  featherStart: number
+  featherEnd: number
+  /** Another copy follows each one, `gap` canvas pixels behind, so it never runs dry. */
+  repeat: boolean
+  gap: number
+  /** Sideways text only: the lines join into one, with `separator` between them. */
+  joinLines: boolean
+  separator: string
 }
 
 export interface TimerLayer extends LayerBase {
@@ -241,6 +275,86 @@ export interface Folder {
   id: Id
   name: string
   parentId: Id | null
+}
+
+/* ---------------------------------------------------------------- props */
+
+/**
+ * Something that sits above the slides until it is taken down: a lower third,
+ * an announcements ticker, the church's name in a corner.
+ *
+ * ProPresenter's props. One slide each, usually with no fill so the slide and
+ * the media show through beneath it, and shown and hidden on its own layer so a
+ * slide change never touches it.
+ */
+export interface Prop {
+  id: Id
+  name: string
+  slide: Slide
+  createdAt: number
+  updatedAt: number
+}
+
+/** A prop on the screens. */
+export interface ProgramProp {
+  /** The prop's id in the library. */
+  id: Id
+  name: string
+  /** Its slide as it was when it went up, or when it was last saved while up. */
+  slide: Slide
+  /** Wall-clock time it went up: its fade and any scrolling text keep time from here. */
+  at: number
+}
+
+/* ------------------------------------------------------------- messages */
+
+/**
+ * A line of text put up over everything else for a while: a car with its
+ * lights on, a parent wanted in the nursery, what is up next.
+ *
+ * ProPresenter's messages. The words are the message's own; how they look is
+ * a message theme's. `{Name}` in the text is a fill-in the operator types
+ * before showing it, `{Timer}` is the time left on the app's timer and
+ * `{Clock}` the time of day, both kept current on the screens.
+ */
+export interface Message {
+  id: Id
+  name: string
+  text: string
+  themeId: Id | null
+  /** 'manual' stays up until taken down; a number of seconds takes itself down. */
+  dismiss: 'manual' | number
+  /** The last value typed for each fill-in, offered again next time. */
+  values: Record<string, string>
+  createdAt: number
+  updatedAt: number
+}
+
+/** How a message looks: a slide design with one text box the words go in. */
+export interface MessageTheme {
+  id: Id
+  name: string
+  slide: Slide
+  /** The text box the message's words replace; null means the first text box. */
+  textLayerId: Id | null
+  createdAt: number
+  updatedAt: number
+}
+
+/** A message on the screens, with a copy of its theme so a screen needs nothing else. */
+export interface ProgramMessage {
+  /** The message's id in the library. */
+  id: Id
+  name: string
+  /** The words with their fill-ins still in them; screens fill the live ones as they paint. */
+  text: string
+  values: Record<string, string>
+  slide: Slide
+  textLayerId: Id | null
+  /** Wall-clock time it went up. */
+  at: number
+  /** Wall-clock time it takes itself down, or null for one that waits to be taken down. */
+  until: number | null
 }
 
 /* --------------------------------------------------------------- themes */
@@ -471,6 +585,27 @@ export interface TranscriptionStatus {
   elapsed: number
   /** Input level 0..1 for the meter. */
   level: number
+  /** The speech model being installed without being asked for; absent when there is nothing to say. */
+  setup?: ModelSetup
+}
+
+/**
+ * The speech model a new install downloads by itself (transcription/auto-model.ts).
+ *
+ * 'manual' is where part of it cannot be downloaded — a Mac's whisper engine
+ * comes from Homebrew — and `message` says what the operator has to do.
+ */
+export interface ModelSetup {
+  state: 'downloading' | 'failed' | 'manual'
+  /** The model's id, and its name as Settings shows it. */
+  model: string
+  name: string
+  /** 0..100 while downloading. */
+  percent: number
+  /** Why it failed, or what is left to do. */
+  message?: string
+  /** A press of Start is waiting for this download, and starts when it lands. */
+  startsAfter?: boolean
 }
 
 /* ------------------------------------------------------------ timer */
@@ -822,6 +957,22 @@ export interface Output {
   /** Cuts this screen alone. The program's own blackout cuts all of them. */
   blackout: boolean
   showTimer: boolean
+  /**
+   * Which of the program's layers this screen paints.
+   *
+   * ProPresenter's Looks: a livestream wants the lower third and not the
+   * background video, a stage screen wants the words and not the props.
+   * Everything is on unless the operator turns it off.
+   */
+  layers: OutputLayers
+}
+
+/** The program layers, bottom to top. Slides covers scripture and AI notes as well. */
+export interface OutputLayers {
+  media: boolean
+  slides: boolean
+  props: boolean
+  messages: boolean
 }
 
 /** What the audience is currently seeing. */
@@ -839,7 +990,27 @@ export interface ProgramState {
    * counts as the slide layer, which is why `ProgramContent` is untouched.
    */
   media: Background | null
-  /** Audience output enabled (the "On air" pill). */
+  /**
+   * The props layer, above the slide, in the order they went up: a later one
+   * paints over an earlier one.
+   *
+   * Nothing the app does by itself takes one down — not a slide change, not an
+   * automatic clear, not a request from the room. Only Clear, Clear props, or
+   * hiding it.
+   */
+  props: ProgramProp[]
+  /**
+   * The messages layer, above the props, in the order they went up.
+   *
+   * Like props, nothing automatic takes one down — except a message's own
+   * "after N seconds", which is the operator's choice made in advance.
+   */
+  messages: ProgramMessage[]
+  /** How long a prop or a message takes to fade in or out, in ms; mirrored from settings. */
+  propsFadeMs?: number
+  /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
+  contentAt?: number
+  /** Audience output enabled (the header's "Output on" button). */
   live: boolean
   /**
    * Every configured surface.
@@ -1052,6 +1223,8 @@ export type MidiAction =
   | 'clearOutput'
   | 'clearSlideLayer'
   | 'clearMediaLayer'
+  | 'clearPropsLayer'
+  | 'clearMessagesLayer'
   | 'blackout'
   | 'timerStart'
   | 'timerPause'
@@ -1373,6 +1546,10 @@ export interface Settings {
     hotkeysEnabled: boolean
     onlyWhenLyricDeck: boolean
     groups: Array<{ name: string; color: string; key: string; enabled: boolean }>
+  }
+  props: {
+    /** How long a prop or a message fades in and out, in ms. */
+    fadeMs: number
   }
   voice: {
     /**

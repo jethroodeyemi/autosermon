@@ -166,7 +166,7 @@ test.describe('each step does real work', () => {
     /*
      * It used to pin no monitor, which the main process reads as "pick one":
      * full screen, and on a one-screen computer that is the operator's own,
-     * covered by an always-on-top window the moment they went On air.
+     * covered by an always-on-top window the moment they turned the output on.
      */
     await goToStep(h, 3)
     const notNow = h.page.locator(`${SETUP} [class*="list"] button`).last()
@@ -637,7 +637,7 @@ test.describe('the browser buttons land in three different places', () => {
  * The tour in the order it must run, with the element each step spotlights.
  *
  * Bible leads: detecting scripture from live speech is the headline capability
- * and now the first tab, so the walkthrough opens there rather than on Service.
+ * and now the first tab, so the walkthrough opens there rather than on Presentation.
  *
  * A step whose target never appears is skipped by design, which makes a wrong
  * `before()` hook invisible — the tour just quietly gets shorter. Pinning the
@@ -647,8 +647,8 @@ const TOUR_STEPS = [
   { title: 'Detected verses', target: 'detected', screen: 'verses' },
   { title: 'Transcript', target: 'transcript', screen: 'verses' },
   { title: 'Program', target: 'program', screen: 'verses' },
-  { title: 'On air', target: 'audience', screen: null },
-  { title: 'Playlists', target: 'playlist', screen: 'service' },
+  { title: 'Output', target: 'audience', screen: null },
+  { title: 'Library', target: 'library', screen: 'service' },
   { title: 'Slides', target: 'slides', screen: 'service' },
   { title: 'Workspaces', target: 'nav', screen: null },
   { title: 'Search', target: 'search', screen: null },
@@ -712,7 +712,7 @@ test.describe('the walkthrough starts with Bible', () => {
       const st = window.__STORE__.getState()
       // Two states a tour arriving from a real session has to repair itself:
       // a sidebar on another tab, and no service item open.
-      st.setLeftTab('library')
+      st.setLeftTab('notes')
       st.setActiveItem(null)
     })
     await openTour(page)

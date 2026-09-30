@@ -23,7 +23,9 @@ import {
   defaultLayouts,
   gradientBg,
   makeId,
+  SAMPLE_SERMON,
   sampleSchedule,
+  sampleSermonSlides,
   textSlide,
   timerSlide
 } from '@shared/defaults'
@@ -37,7 +39,10 @@ import type {
   ItemKind,
   Layer,
   MediaAsset,
+  Message,
+  MessageTheme,
   Playlist,
+  Prop,
   Schedule,
   ServiceItem,
   Slide,
@@ -45,6 +50,8 @@ import type {
   TextTemplate,
   Theme
 } from '@shared/types'
+import { sampleProps } from '@shared/props'
+import { sampleMessageThemes, sampleMessages } from '@shared/messages'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
@@ -62,7 +69,10 @@ import {
   coerceFolder,
   coerceItem,
   coerceLayout,
+  coerceMessage,
+  coerceMessageTheme,
   coercePlaylist,
+  coerceProp,
   coerceSchedule,
   coerceTemplate,
   coerceTheme,
@@ -87,6 +97,7 @@ import {
   writeJsonAtomic
 } from './formats'
 import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
+import { themedItem } from '@shared/theming'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { buildService, type SourceDocument } from './docs/service-build'
@@ -128,6 +139,9 @@ type CollectionName =
   | 'templates'
   | 'schedules'
   | 'layouts'
+  | 'props'
+  | 'messages'
+  | 'messageThemes'
   | 'trash'
 
 const COLLECTION_FILES: Record<CollectionName, string> = {
@@ -138,6 +152,9 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   templates: 'templates.json',
   schedules: 'schedules.json',
   layouts: 'layouts.json',
+  props: 'props.json',
+  messages: 'messages.json',
+  messageThemes: 'message-themes.json',
   trash: 'trash.json'
 }
 
@@ -238,7 +255,7 @@ const HYMN_LINES: Array<[string, string]> = [
 /** A slide that paints nothing of its own, so the media layer shows through. */
 const NO_FILL: Background = { type: 'none', value: '' }
 
-const newItem = (over: Partial<ServiceItem> & Pick<ServiceItem, 'name' | 'kind' | 'slides'>): ServiceItem => {
+const newItem =(over: Partial<ServiceItem> & Pick<ServiceItem, 'name' | 'kind' | 'slides'>): ServiceItem => {
   const at = nowStamp()
   return {
     id: makeId(),
@@ -275,7 +292,13 @@ const seedFolders = (): Folder[] =>
 export const folderNameForKind = (kind: ItemKind): string =>
   DEFAULT_FOLDERS.find((f) => f.kinds.includes(kind))?.name ?? 'Presentations'
 
-/** The three items a brand-new library opens with. */
+/**
+ * The four items a brand-new library opens with.
+ *
+ * Slides that are spoken over carry notes, as a church's own would: what the
+ * host or preacher says while the slide is up. The song carries none — a song
+ * is followed by its lyrics, and notes on it would only be read in their place.
+ */
 const seedItems = (folders: Folder[]): ServiceItem[] => {
   const into = (kind: ItemKind): Id | null =>
     folders.find((f) => f.name === folderNameForKind(kind))?.id ?? null
@@ -293,9 +316,25 @@ const seedItems = (folders: Folder[]): ServiceItem[] => {
        * would hide whatever background the operator has just sent. Text on no
        * fill sits on the media if there is any, and on black if there is not.
        */
-      textSlide('Welcome to Church', { title: 'Welcome', background: NO_FILL }),
-      timerSlide(),
-      textSlide('Thank you for joining us', { title: 'Thank you', background: NO_FILL })
+      textSlide('Welcome to Church', {
+        title: 'Welcome',
+        background: NO_FILL,
+        notes:
+          'Good morning, everyone, and welcome. We are so glad you are here with us today. If this is your ' +
+          'first time with us, you are very welcome. Please stay after the service so we can meet you.'
+      }),
+      timerSlide({
+        notes:
+          'We will be starting in just a few minutes. Please find a seat, switch your phone to silent, and ' +
+          'take a moment to get ready to worship.'
+      }),
+      textSlide('Thank you for joining us', {
+        title: 'Thank you',
+        background: NO_FILL,
+        notes:
+          'Thank you for joining us today. Go in peace, have a blessed week, and we look forward to seeing ' +
+          'you again next Sunday.'
+      })
     ]
   })
 
@@ -310,6 +349,14 @@ const seedItems = (folders: Folder[]): ServiceItem[] => {
     )
   })
 
+  const sermon = newItem({
+    kind: 'presentation',
+    name: SAMPLE_SERMON,
+    folderId: into('presentation'),
+    color: '#8b9cf5',
+    slides: sampleSermonSlides()
+  })
+
   const blank = newItem({
     kind: 'presentation',
     name: 'Untitled item',
@@ -318,7 +365,22 @@ const seedItems = (folders: Folder[]): ServiceItem[] => {
     slides: [textSlide('', { background: NO_FILL })]
   })
 
-  return [assets, grace, blank]
+  return [assets, grace, sermon, blank]
+}
+
+/**
+ * Points the sample schedule's sermon at the sample sermon, so running the
+ * sample service shows the deck following the preacher.
+ */
+const linkSampleSermon = (schedule: Schedule, items: ServiceItem[]): Schedule => {
+  const sermon = items.find((item) => item.name === SAMPLE_SERMON && item.kind === 'presentation')
+  if (!sermon) return schedule
+  return {
+    ...schedule,
+    sessions: schedule.sessions.map((session) =>
+      session.kind === 'word' && !session.presentationId ? { ...session, presentationId: sermon.id } : session
+    )
+  }
 }
 
 const seedPlaylist = (items: ServiceItem[]): Playlist => {
@@ -668,6 +730,9 @@ class LibraryStore {
   templates: TextTemplate[] = []
   schedules: Schedule[] = []
   layouts: DisplayLayout[] = []
+  props: Prop[] = []
+  messages: Message[] = []
+  messageThemes: MessageTheme[] = []
   trash: TrashEntry[] = []
 
   private dirty = new Set<CollectionName>()
@@ -722,16 +787,20 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, trash] = await Promise.all([
-      this.loadCollection('items', coerceItem),
-      this.loadCollection('playlists', coercePlaylist),
-      this.loadCollection('folders', coerceFolder),
-      this.loadCollection('themes', coerceTheme),
-      this.loadCollection('templates', coerceTemplate),
-      this.loadCollection('schedules', coerceSchedule),
-      this.loadCollection('layouts', coerceLayout),
-      this.loadCollection('trash', coerceTrashEntry)
-    ])
+    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, trash] =
+      await Promise.all([
+        this.loadCollection('items', coerceItem),
+        this.loadCollection('playlists', coercePlaylist),
+        this.loadCollection('folders', coerceFolder),
+        this.loadCollection('themes', coerceTheme),
+        this.loadCollection('templates', coerceTemplate),
+        this.loadCollection('schedules', coerceSchedule),
+        this.loadCollection('layouts', coerceLayout),
+        this.loadCollection('props', coerceProp),
+        this.loadCollection('messages', coerceMessage),
+        this.loadCollection('messageThemes', coerceMessageTheme),
+        this.loadCollection('trash', coerceTrashEntry)
+      ])
 
     this.items = items.records
     this.playlists = playlists.records
@@ -740,7 +809,31 @@ class LibraryStore {
     this.templates = templates.records
     this.schedules = schedules.records
     this.layouts = layouts.records
+    this.props = props.records
     this.trash = trash.records
+
+    /*
+     * The sample props, once.
+     *
+     * On a new library, and on one written before props existed: either way
+     * there is no props file. A church that has since deleted every prop has an
+     * empty file, and is not handed the samples again.
+     */
+    if (props.missing && this.props.length === 0) {
+      this.props = sampleProps()
+      this.markDirty('props')
+    }
+    // Messages and their themes the same way: once, when there is no file.
+    this.messages = messages.records
+    this.messageThemes = messageThemes.records
+    if (messageThemes.missing && this.messageThemes.length === 0) {
+      this.messageThemes = sampleMessageThemes()
+      this.markDirty('messageThemes')
+    }
+    if (messages.missing && this.messages.length === 0) {
+      this.messages = sampleMessages()
+      this.markDirty('messages')
+    }
 
     // Built-ins are seeded per collection, so a user who has cleared their
     // songs still gets the starter themes when a new install writes them.
@@ -776,7 +869,8 @@ class LibraryStore {
       this.layouts.push(layout)
       this.markDirty('layouts')
     }
-    if (schedules.missing && this.schedules.length === 0) {
+    const seedSchedule = schedules.missing && this.schedules.length === 0
+    if (seedSchedule) {
       this.schedules = [sampleSchedule()]
       this.markDirty('schedules')
     }
@@ -788,6 +882,8 @@ class LibraryStore {
       const seeded = seedItems(this.folders)
       this.items = seeded
       this.playlists = [seedPlaylist(seeded)]
+      // Only a sample schedule seeded alongside: never repoint a church's own.
+      if (seedSchedule) this.schedules = this.schedules.map((schedule) => linkSampleSermon(schedule, seeded))
       this.markDirty('items')
       this.markDirty('playlists')
       log.info('library: first run — seeded the sample service')
@@ -865,6 +961,12 @@ class LibraryStore {
         return this.schedules
       case 'layouts':
         return this.layouts
+      case 'props':
+        return this.props
+      case 'messages':
+        return this.messages
+      case 'messageThemes':
+        return this.messageThemes
       default:
         return this.trash
     }
@@ -939,6 +1041,23 @@ class LibraryStore {
     return this.schedules.find((schedule) => schedule.id === id)
   }
 
+  getProp(id: Id): Prop | undefined {
+    return this.props.find((prop) => prop.id === id)
+  }
+
+  getMessage(id: Id): Message | undefined {
+    return this.messages.find((message) => message.id === id)
+  }
+
+  getMessageTheme(id: Id): MessageTheme | undefined {
+    return this.messageThemes.find((theme) => theme.id === id)
+  }
+
+  /** A message's own theme, else the first one there is: a deleted theme leaves the message showable. */
+  messageThemeFor(message: Message): MessageTheme | undefined {
+    return (message.themeId ? this.getMessageTheme(message.themeId) : undefined) ?? this.messageThemes[0]
+  }
+
   /** True when an incoming document's id already resolves here (built-in or not). */
   knowsId(id: Id): boolean {
     return Boolean(this.getTheme(id) ?? this.getTemplate(id) ?? this.getLayout(id))
@@ -977,6 +1096,9 @@ class LibraryStore {
       layouts: [...this.layouts],
       media,
       mediaFolders,
+      props: [...this.props],
+      messages: [...this.messages],
+      messageThemes: [...this.messageThemes],
       deleted: this.trash.map((entry) => ({
         id: entry.id,
         kind: entry.kind,
@@ -1440,7 +1562,16 @@ const mod: ServiceModule = {
       getTemplate: (id) => library.getTemplate(id),
       getLayout: (id) => library.getLayout(id),
       getSchedule: (id) => library.getSchedule(id),
-      saveSchedule: async (schedule) => saveSchedule(schedule)
+      saveSchedule: async (schedule) => saveSchedule(schedule),
+      getProp: (id) => library.getProp(id),
+      getMessage: (id) => library.getMessage(id),
+      messageThemeFor: (message) => library.messageThemeFor(message),
+      rememberMessageValues: (id, values) => {
+        const message = library.getMessage(id)
+        if (!message || JSON.stringify(message.values) === JSON.stringify(values)) return
+        message.values = { ...values }
+        library.markDirty('messages')
+      }
     }
 
     /* ------------------------------------------------------------ items */
@@ -1720,7 +1851,26 @@ const mod: ServiceModule = {
       }
       library.markDirty('themes')
       if (touchedItems) library.markDirty('items')
+      // Nor may new items keep starting in a theme that is gone.
+      if (ctx.settings().ui.defaultThemeId === id) {
+        try {
+          await ctx.patchSettings({ ui: { defaultThemeId: null } })
+        } catch (err) {
+          log.warn('library: could not clear the default theme setting', err)
+        }
+      }
     })
+
+    /**
+     * The theme new items start in, when it still exists.
+     *
+     * Items imported from words alone — lyrics, song sheets, text — are made
+     * here rather than in the renderer, so they are given it here.
+     */
+    const defaultTheme = (): Theme | null => {
+      const id = ctx.settings().ui.defaultThemeId
+      return (id ? library.getTheme(id) : undefined) ?? null
+    }
 
     /* -------------------------------------------------------- templates */
 
@@ -1796,6 +1946,96 @@ const mod: ServiceModule = {
         } catch (err) {
           log.warn('library: could not repoint the display layout setting', err)
         }
+      }
+    })
+
+    /* ------------------------------------------------------------ props */
+
+    ctx.handle('props:list', async () => [...library.props])
+
+    ctx.handle('props:save', async (raw) => {
+      const incoming = coerceProp(raw)
+      if (!incoming) throw new Error('That prop could not be saved.')
+      const existing = library.getProp(incoming.id)
+      const saved: Prop = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.props, saved)
+      library.markDirty('props')
+      // Edited while it is up: the screens show what was saved, in the same place.
+      ctx.services.program?.refreshProp(saved)
+      return saved
+    })
+
+    ctx.handle('props:delete', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      // Off the screens first: a prop that no longer exists cannot be taken down later.
+      ctx.services.program?.hideProp(id)
+      if (!removeById(library.props, id)) return
+      library.markDirty('props')
+    })
+
+    /* --------------------------------------------------------- messages */
+
+    ctx.handle('messages:save', async (raw) => {
+      const incoming = coerceMessage(raw)
+      if (!incoming) throw new Error('That message could not be saved.')
+      const existing = library.getMessage(incoming.id)
+      const saved: Message = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.messages, saved)
+      library.markDirty('messages')
+      const theme = library.messageThemeFor(saved)
+      if (theme) ctx.services.program?.refreshMessage(saved, theme)
+      return saved
+    })
+
+    ctx.handle('messages:delete', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      ctx.services.program?.hideMessage(id)
+      if (!removeById(library.messages, id)) return
+      library.markDirty('messages')
+    })
+
+    ctx.handle('messages:saveTheme', async (raw) => {
+      const incoming = coerceMessageTheme(raw)
+      if (!incoming) throw new Error('That message theme could not be saved.')
+      const existing = library.getMessageTheme(incoming.id)
+      const saved: MessageTheme = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      upsert(library.messageThemes, saved)
+      library.markDirty('messageThemes')
+      // Messages up in this theme take the new look where they stand.
+      for (const up of ctx.services.program?.state().messages ?? []) {
+        const message = library.getMessage(up.id)
+        if (message && library.messageThemeFor(message)?.id === saved.id) {
+          ctx.services.program?.refreshMessage(message, saved)
+        }
+      }
+      return saved
+    })
+
+    ctx.handle('messages:deleteTheme', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      if (!removeById(library.messageThemes, id)) return
+      library.markDirty('messageThemes')
+      /*
+       * Its messages keep pointing at it and are shown in the first theme
+       * left (messageThemeFor), so none of them stops working; one that is up
+       * now changes to that look.
+       */
+      for (const up of ctx.services.program?.state().messages ?? []) {
+        const message = library.getMessage(up.id)
+        const theme = message ? library.messageThemeFor(message) : undefined
+        if (message && theme && message.themeId === id) ctx.services.program?.refreshMessage(message, theme)
       }
     })
 
@@ -2122,7 +2362,7 @@ const mod: ServiceModule = {
           } else if (FOREIGN_EXTENSIONS.includes(extOf(file))) {
             // PowerPoint takes some seconds to open a deck and draw it; say it has started.
             if (PRESENTATION_EXTENSIONS.includes(extOf(file))) ctx.toast('info', `Importing ${basename(file)}…`)
-            const foreign = await importForeignFile(file)
+            const foreign = await importForeignFile(file, defaultTheme())
             // Into the folder the file names, made if the library has none of that name.
             let folderId: Id | null = null
             if (foreign.folder) {
@@ -2249,8 +2489,10 @@ const mod: ServiceModule = {
 
       const created = emptyCreated()
 
+      // Songs read off a sheet are words only, so they take the default theme.
+      const theme = defaultTheme()
       for (const item of built.items) {
-        upsert(library.items, item)
+        upsert(library.items, theme ? themedItem(item, theme) : item)
         created.items.push(item.id)
       }
       // Songs arrive with no folder; this files them where songs live, and is
@@ -2351,6 +2593,8 @@ const mod: ServiceModule = {
       for (const item of backup.items) retargetSlides(item.slides, assetMap)
       for (const theme of backup.themes) retargetTheme(theme, assetMap)
       for (const layout of backup.layouts) retargetBackground(layout.background, assetMap)
+      for (const prop of backup.props ?? []) retargetSlides([prop.slide], assetMap)
+      for (const theme of backup.messageThemes ?? []) retargetSlides([theme.slide], assetMap)
 
       library.items = backup.items
       library.playlists = backup.playlists
@@ -2359,6 +2603,28 @@ const mod: ServiceModule = {
       library.templates = backup.templates.length > 0 ? backup.templates : builtInTemplates()
       library.schedules = backup.schedules
       library.layouts = backup.layouts.length > 0 ? backup.layouts : defaultLayouts()
+      // A backup from before props existed says nothing about them: the ones here stay.
+      if (backup.props) {
+        library.props = backup.props
+        // Anything on the screens that the restored library no longer has comes down.
+        const program = ctx.services.program
+        for (const up of program?.state().props ?? []) {
+          const kept = library.getProp(up.id)
+          if (kept) program?.refreshProp(kept)
+          else program?.hideProp(up.id)
+        }
+      }
+      if (backup.messageThemes) library.messageThemes = backup.messageThemes
+      if (backup.messages) library.messages = backup.messages
+      if (backup.messages || backup.messageThemes) {
+        const program = ctx.services.program
+        for (const up of program?.state().messages ?? []) {
+          const kept = library.getMessage(up.id)
+          const theme = kept ? library.messageThemeFor(kept) : undefined
+          if (kept && theme) program?.refreshMessage(kept, theme)
+          else program?.hideMessage(up.id)
+        }
+      }
       library.trash = []
 
       /*
@@ -2379,6 +2645,9 @@ const mod: ServiceModule = {
         'templates',
         'schedules',
         'layouts',
+        'props',
+        'messages',
+        'messageThemes',
         'trash'
       )
       await library.flush()
@@ -2547,7 +2816,7 @@ const mod: ServiceModule = {
     log.info(
       `library: ${library.items.length} item(s), ${library.playlists.length} service(s), ` +
         `${library.themes.length} theme(s), ${library.templates.length} template(s), ` +
-        `${library.schedules.length} schedule(s), ${library.trash.length} in recovery`
+        `${library.schedules.length} schedule(s), ${library.props.length} prop(s), ${library.trash.length} in recovery`
     )
   },
 
@@ -2590,7 +2859,10 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     media,
     // Without this a restore unfiles every asset and there is nothing left to
     // recover the arrangement from.
-    mediaFolders: mediaStore()?.folders() ?? []
+    mediaFolders: mediaStore()?.folders() ?? [],
+    props: library.props,
+    messages: library.messages,
+    messageThemes: library.messageThemes
   }
 }
 

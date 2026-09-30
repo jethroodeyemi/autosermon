@@ -111,7 +111,7 @@ export const OutputsCard: React.FC = () => {
   /** Right-click on a monitor or a placeholder: design it, or switch it off. */
   const surfaceMenu = (o: Output | null, label: string): MenuItemSpec[] => [
     {
-      label: `Edit “${label}” theme…`,
+      label: `Edit “${label}” scripture theme…`,
       onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: o?.id ?? null })
     },
     ...(o

@@ -8,10 +8,31 @@
  * at every size — the reason a 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Autofit, Background, Layer, Slide, TextStyle } from '@shared/types'
+import type { Autofit, Background, Layer, Slide, TextLayer } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { activeScroll, scrollingText } from '@shared/props'
+import {
+  fieldValue,
+  fillMessage,
+  formatClock,
+  formatTimer,
+  liveTokenWidth,
+  messageParts,
+  type LiveToken
+} from '@shared/messages'
 import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
+import { textStyleToCss } from './textCss'
+import { ScrollingText } from './ScrollingText'
+
+/** A message's words, going into one text box of its theme. */
+export interface MessageFill {
+  /** The text box they replace; null is the first. */
+  layerId: string | null
+  /** The words with their fill-ins still in them. */
+  text: string
+  values: Record<string, string>
+}
 
 export interface SlideViewProps {
   slide: Slide
@@ -23,6 +44,13 @@ export interface SlideViewProps {
   timerActive?: boolean
   /** Resolves a media asset id to a loadable URL. */
   resolveAsset?: (id: string) => string | undefined
+  /**
+   * When this went up, in wall-clock ms: scrolling text moves, in step with
+   * every other screen. Absent (thumbnails, the editor) it stands still.
+   */
+  clock?: number
+  /** A message's words, filled into its theme. */
+  message?: MessageFill
   /** Editor affordances. */
   selectedLayerId?: string | null
   onSelectLayer?: (id: string) => void
@@ -58,24 +86,60 @@ export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | 
   return { background: '#000' }
 }
 
-const textStyleToCss = (st: TextStyle, scale: number): React.CSSProperties => ({
-  fontFamily: st.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${st.fontFamily}, Geist, sans-serif`,
-  fontWeight: st.fontWeight,
-  fontStyle: st.italic ? 'italic' : 'normal',
-  textDecoration: [st.underline && 'underline', st.strikethrough && 'line-through'].filter(Boolean).join(' ') || 'none',
-  color: st.color,
-  textAlign: st.align,
-  lineHeight: st.lineHeight,
-  letterSpacing: st.letterSpacing ? `${st.letterSpacing}em` : undefined,
-  textTransform: st.textTransform === 'none' ? undefined : st.textTransform,
-  padding: st.padding * scale,
-  justifyContent: st.verticalAlign === 'top' ? 'flex-start' : st.verticalAlign === 'bottom' ? 'flex-end' : 'center',
-  background: st.boxBackground ?? undefined,
-  WebkitTextStroke: st.stroke ? `${st.stroke.width * scale}px ${st.stroke.color}` : undefined,
-  textShadow: st.shadow
-    ? `${st.shadow.x * scale}px ${st.shadow.y * scale}px ${st.shadow.blur * scale}px ${st.shadow.color}`
-    : undefined
-})
+/** The time of day, kept current by itself so nothing else re-renders each minute. */
+const ClockValue: React.FC<{ reserve: boolean }> = ({ reserve }) => {
+  const [value, setValue] = useState(() => formatClock(new Date()))
+  useEffect(() => {
+    const id = window.setInterval(() => setValue(formatClock(new Date())), 1000)
+    return () => window.clearInterval(id)
+  }, [])
+  return <LiveValue token="clock" value={value} reserve={reserve} />
+}
+
+/**
+ * A value that changes while it is up. In scrolling text it keeps a fixed
+ * width (see liveTokenWidth), so the loop's length does not change every
+ * time the timer ticks.
+ */
+const LiveValue: React.FC<{ token: LiveToken; value: string; reserve: boolean }> = ({ token, value, reserve }) => (
+  <span
+    data-token={token}
+    style={
+      reserve
+        ? {
+            display: 'inline-block',
+            minWidth: `${liveTokenWidth(token, value)}ch`,
+            textAlign: 'center',
+            fontVariantNumeric: 'tabular-nums'
+          }
+        : { fontVariantNumeric: 'tabular-nums' }
+    }
+  >
+    {value}
+  </span>
+)
+
+/** A message's words with every fill-in filled: typed values as they are, the timer and clock live. */
+const MessageBody: React.FC<{
+  text: string
+  values: Record<string, string>
+  timerSeconds: number
+  reserve: boolean
+}> = ({ text, values, timerSeconds, reserve }) => (
+  <>
+    {messageParts(text).map((part, i) =>
+      part.kind === 'text' ? (
+        <React.Fragment key={i}>{part.text}</React.Fragment>
+      ) : part.kind === 'field' ? (
+        <React.Fragment key={i}>{fieldValue(values, part.name)}</React.Fragment>
+      ) : part.token === 'timer' ? (
+        <LiveValue key={i} token="timer" value={formatTimer(timerSeconds)} reserve={reserve} />
+      ) : (
+        <ClockValue key={i} reserve={reserve} />
+      )
+    )}
+  </>
+)
 
 /**
  * Splits text so highlight phrases can be painted in the accent colour without
@@ -159,12 +223,59 @@ function useAutofit(
   return size
 }
 
+/**
+ * A text box: standing still, or scrolling when it is set to.
+ *
+ * `message` puts a message's words in place of the box's own, which is how a
+ * message theme's marked box shows the message.
+ */
 const TextLayerView: React.FC<{
-  layer: Extract<Layer, { kind: 'text' }>
+  layer: TextLayer
   scale: number
   editing: boolean
   onEditText?: (id: string, text: string) => void
-}> = ({ layer, scale, editing, onEditText }) => {
+  clock?: number
+  message?: { text: string; values: Record<string, string> }
+  timerSeconds: number
+}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds }) => {
+  const scroll = editing ? null : activeScroll(layer)
+  if (scroll) {
+    const words = scrollingText(message ? message.text : layer.text, scroll)
+    const body = message ? (
+      <MessageBody text={words} values={message.values} timerSeconds={timerSeconds} reserve />
+    ) : (
+      renderHighlighted(words, layer.highlights, layer.style.highlightColor)
+    )
+    return <ScrollingText layer={layer} scroll={scroll} scale={scale} body={body} clock={clock} />
+  }
+  return (
+    <StillText
+      layer={layer}
+      scale={scale}
+      editing={editing}
+      onEditText={onEditText}
+      message={message}
+      timerSeconds={timerSeconds}
+    />
+  )
+}
+
+const StillText: React.FC<{
+  layer: TextLayer
+  scale: number
+  editing: boolean
+  onEditText?: (id: string, text: string) => void
+  message?: { text: string; values: Record<string, string> }
+  timerSeconds: number
+}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds }) => {
+  /*
+   * A message's words stand in for the box's own. For fitting, the live
+   * values count as placeholders of their usual width: the fit follows what
+   * was typed, not every tick of the timer.
+   */
+  const layer: TextLayer = message
+    ? { ...authored, text: fillMessage(message.text, message.values, { timer: '00:00', clock: '00:00 AM' }) }
+    : authored
   const boxRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
   const baseSize = layer.style.fontSize ?? Math.round(CANVAS.height * 0.075)
@@ -234,7 +345,9 @@ const TextLayerView: React.FC<{
           width: '100%'
         }}
       >
-        {layer.style.list === 'none'
+        {message ? (
+          <MessageBody text={message.text} values={message.values} timerSeconds={timerSeconds} reserve={false} />
+        ) : layer.style.list === 'none'
           ? renderHighlighted(layer.text, layer.highlights, layer.style.highlightColor)
           : (
               <ul
@@ -264,10 +377,22 @@ const LayerView: React.FC<{
   resolveAsset?: (id: string) => string | undefined
   editing: boolean
   onEditText?: (id: string, text: string) => void
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText }) => {
+  clock?: number
+  message?: { text: string; values: Record<string, string> }
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message }) => {
   switch (layer.kind) {
     case 'text':
-      return <TextLayerView layer={layer} scale={scale} editing={editing} onEditText={onEditText} />
+      return (
+        <TextLayerView
+          layer={layer}
+          scale={scale}
+          editing={editing}
+          onEditText={onEditText}
+          clock={clock}
+          message={message}
+          timerSeconds={timerSeconds}
+        />
+      )
 
     case 'timer': {
       if (layer.hideWhenInactive && !timerActive) return null
@@ -407,12 +532,19 @@ export const SlideView: React.FC<SlideViewProps> = ({
   showSafeArea,
   editingLayerId,
   onEditText,
+  clock,
+  message,
   className,
   style
 }) => {
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
   const background = useMemo(() => bgStyle(slide.background, resolveAsset), [slide.background, resolveAsset])
+  // The box a message's words go in: the one named, else the first text box.
+  const messageLayerId = message
+    ? (slide.layers.find((l) => l.kind === 'text' && l.id === message.layerId) ??
+        slide.layers.find((l) => l.kind === 'text'))?.id ?? null
+    : null
   const videoBg =
     slide.background.type === 'video'
       ? slide.background.assetId
@@ -486,6 +618,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
               resolveAsset={resolveAsset}
               editing={editingLayerId === layer.id}
               onEditText={onEditText}
+              clock={clock}
+              message={message && layer.id === messageLayerId ? message : undefined}
             />
           </div>
         ))}
