@@ -606,6 +606,9 @@ export const ServiceScreen: React.FC = () => {
           if (res.error) push('error', res.error)
           return
         }
+        // The new items first: updateItem skips one it has not loaded, so filing
+        // before this left every import in its default folder.
+        await refreshLibrary()
         if (destination) {
           for (const id of res.created.items) {
             await updateItem(id, (it) => ({ ...it, folderId: destination.folderId }))
@@ -618,7 +621,6 @@ export const ServiceScreen: React.FC = () => {
             }
           }
         }
-        await refreshLibrary()
         const created = res.created.items.length
         push('success', created ? `Imported ${created} item${created === 1 ? '' : 's'}.` : 'Import finished.')
         if (res.created.items[0]) setActiveItem(res.created.items[0])

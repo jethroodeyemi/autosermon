@@ -2770,7 +2770,17 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {
-      if (isE2E()) return { canceled: true, paths: [] } satisfies OpenDialogResult
+      if (isE2E()) {
+        // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
+        let paths: string[] = []
+        try {
+          const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+          if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
+        } catch {
+          paths = []
+        }
+        return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
+      }
       const safeFilters = Array.isArray(filters)
         ? filters
             .filter((entry): entry is { name: string; extensions: string[] } => isRecord(entry))

@@ -69,6 +69,38 @@ test.describe('without PowerPoint', () => {
         'Tell the story of the fig tree before reading verse 22.'
     )
   })
+
+  test('+ Add content → PowerPoint… files the deck in the folder chosen', async () => {
+    /*
+     * The folder asked for was ignored: items were filed before the library had
+     * loaded them, and updateItem skips an item it has not loaded, so every
+     * import stayed in its default folder while its pictures showed up in Media.
+     */
+    const before = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
+    const songs = before.folders.find((f) => f.name === 'Songs')!
+    const known = new Set(before.items.map((i) => i.id))
+    await h.app.evaluate((_, paths) => {
+      process.env.AUTOSERMON_E2E_OPEN_PATHS = paths
+    }, JSON.stringify([DECK]))
+    try {
+      await goTo(h.page, 'service')
+      await h.page.getByRole('button', { name: /Add content/ }).first().click()
+      await h.page.getByRole('menuitem', { name: 'PowerPoint…' }).click()
+      await h.page.selectOption('select[aria-label="Library folder"]', songs.id)
+      await h.page.getByRole('button', { name: 'Continue', exact: true }).click()
+
+      await expect
+        .poll(async () => (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => !known.has(i.id))?.folderId, {
+          message: 'the imported deck was not filed in the folder chosen',
+          timeout: 30_000
+        })
+        .toBe(songs.id)
+    } finally {
+      await h.app.evaluate(() => {
+        delete process.env.AUTOSERMON_E2E_OPEN_PATHS
+      })
+    }
+  })
 })
 
 test.describe('with PowerPoint', () => {
