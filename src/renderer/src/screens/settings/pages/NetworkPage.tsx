@@ -35,6 +35,9 @@ import c from '../settings.module.css'
  */
 const DOC_URL = 'https://autosermon.app/docs?p=integrations'
 
+/** The phone page for messages, beside the remote on the same server. */
+const messagesUrl = (remoteUrl: string): string => remoteUrl.replace(/\/remote\/?$/, '') + '/messages'
+
 export const NetworkPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -215,15 +218,27 @@ export const NetworkPage: React.FC = () => {
           {!net.remote.pin ? (
             <NoteRow tone="warn">Locked until a PIN is set</NoteRow>
           ) : server.running && server.remoteUrl ? (
-            <InfoRow
-              label="Remote page"
-              value={server.remoteUrl}
-              right={
-                <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'URL')}>
-                  Copy
-                </Button>
-              }
-            />
+            <>
+              <InfoRow
+                label="Remote page"
+                value={server.remoteUrl}
+                right={
+                  <Button size="sm" onClick={() => void copy(server.remoteUrl as string, 'URL')}>
+                    Copy
+                  </Button>
+                }
+              />
+              {/* The phone page for messages opens with the same PIN. */}
+              <InfoRow
+                label="Messages page"
+                value={messagesUrl(server.remoteUrl)}
+                right={
+                  <Button size="sm" onClick={() => void copy(messagesUrl(server.remoteUrl as string), 'URL')}>
+                    Copy
+                  </Button>
+                }
+              />
+            </>
           ) : (
             <NoteRow tone="warn">Start the local server to reach this page</NoteRow>
           )}

@@ -101,6 +101,11 @@ input[type=text],input[type=password]{width:100%;background:var(--surface);borde
 .mono{font-family:var(--mono)}
 `
 
+/** The Messages tile: a speech bubble, drawn like the other tiles in the text colour. */
+const BUBBLE =
+  '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
+  'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H10l-6 4z"/></svg>'
+
 /* ------------------------------------------------------------- landing */
 
 export interface LandingVars {
@@ -128,6 +133,7 @@ const LANDING = String.raw`<!doctype html><html lang="en"><head>
 <div class="list">
 __DISPLAY__
 __REMOTE__
+__MESSAGES__
 __MEDIA__
 </div>
 <div class="panel">
@@ -145,19 +151,25 @@ export const landingPage = (v: LandingVars): string =>
     DEVICE: escapeHtml(v.deviceName),
     DISPLAY: v.display
       ? '<a class="card" href="/display"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
-        '<span class="s">Full-screen output for a TV or laptop browser.</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Full-screen output for a TV or laptop browser</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
         `<span class="s">${escapeHtml(v.displayNote)}</span></span></div>`,
     REMOTE: v.remote
       ? '<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Control slides and the timer from a phone.</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Control slides and the timer from a phone</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Set a remote PIN in Settings &rsaquo; Network.</span></span></div>',
+        '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
+    // Behind the same PIN as the remote, so offered on the same terms.
+    MESSAGES: v.remote
+      ? `<a class="card" href="/messages"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
+        '<span class="s">Put a message on the screens from a phone</span></span><span class="go">&rsaquo;</span></a>'
+      : `<div class="card off"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
+        '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
     MEDIA: v.remoteMedia
       ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Send photos and videos to the media library.</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Send photos and videos to the media library</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Turn on remote media in Settings &rsaquo; Network.</span></span></div>',
+        '<span class="s">Turn on remote media in Settings &rsaquo; Network</span></span></div>',
     ADDRESSES:
       v.addresses.length === 0
         ? '<span class="pill">No network connection</span>'
@@ -1267,6 +1279,332 @@ export const mediaPage = (v: MediaVars): string =>
     VERSION: escapeHtml(v.version)
   })
 
+/* ------------------------------------------------------------ messages */
+
+/** A message as the phone page and GET /api/v1/messages list it. */
+export interface PhoneMessage {
+  id: string
+  name: string
+  /** The words, with their fill-ins still in them. */
+  text: string
+  /** The fill-ins to type a value for. {Timer} and {Clock} fill themselves and are not among them. */
+  fields: string[]
+  up: boolean
+}
+
+export interface MessagesVars {
+  version: string
+  /** The remote session, sent back with each request as the remote page does. */
+  token: string
+  deviceName: string
+  /** Only the messages marked for the phone page. */
+  messages: PhoneMessage[]
+}
+
+/*
+ * The phone page for messages: the nursery or the welcome desk types a name
+ * and puts a message up without walking to the booth.
+ *
+ * Each message is a card with a field for each fill-in and Show / Hide. The
+ * cards are built from the list the page is served with and refreshed from
+ * the API when the phone wakes, so a name being typed survives a refresh; the
+ * program feed says which are up, the way the remote follows the output.
+ */
+const MESSAGES = String.raw`<!doctype html><html lang="en"><head>
+<meta charset="utf-8">${ICON}<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050505"><title>AutoSermon Messages</title><style>__CSS__
+body{padding:0}
+.wrap{max-width:430px;gap:0;padding:0 0 calc(8px + env(safe-area-inset-bottom))}
+.mhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:calc(10px + env(safe-area-inset-top)) 20px 10px;border-bottom:1px solid var(--line-soft)}
+.mhead .t{flex:none;font-weight:500;font-size:14px}
+.live{display:flex;align-items:center;gap:8px;min-width:0;font-size:12px;color:var(--fg2)}
+.live i{display:block;width:6px;height:6px;border-radius:50%;background:var(--line-hi);flex:none}
+.live.on i{background:var(--ok)}
+.live span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list{flex:1;display:flex;flex-direction:column;gap:10px;padding:16px 20px}
+.msg{display:flex;flex-direction:column;gap:12px;padding:14px;min-width:0;
+  border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.msg.up.live{border-color:rgba(70,167,88,.6)}
+.msg .top{display:flex;align-items:center;justify-content:space-between;gap:10px;min-width:0}
+.msg .n{min-width:0;font-weight:500;font-size:15px;overflow-wrap:anywhere}
+.msg .st{flex:none;display:none;align-items:center;gap:6px;font-size:11px;color:var(--fg2)}
+.msg .st i{display:block;width:6px;height:6px;border-radius:50%;background:var(--line-hi)}
+.msg.up .st{display:flex}
+.msg.up.live .st{color:var(--ok)}
+.msg.up.live .st i{background:var(--ok)}
+.msg .pv{font-size:13px;line-height:1.45;color:var(--fg2);overflow-wrap:anywhere}
+.msg label{display:flex;flex-direction:column;gap:6px;font-size:11px;color:var(--fg3)}
+.msg input.bad{border-color:var(--dan)}
+.msg .keys{display:grid;grid-template-columns:2fr 1fr;gap:8px}
+.msg .keys button{height:48px;padding:0 10px}
+.msg .e{font-size:12px;color:#fca5a5;line-height:1.4}
+.msg .e:empty{display:none}
+.empty{display:flex;flex-direction:column;gap:6px;padding:28px 16px;text-align:center;
+  border:1px dashed var(--line);border-radius:12px}
+.empty b{font-weight:500;font-size:14px}
+.empty span{font-size:12px;color:var(--fg3)}
+.rfoot{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:14px 20px 8px;font-size:11px;color:var(--fg3)}
+</style></head><body>
+<div class="wrap">
+<div class="mhead"><span class="t">Messages</span><span class="live" id="live"><i></i><span>__DEVICE__</span></span></div>
+<div id="list"></div>
+<div class="rfoot"><span>v__VERSION__</span><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+</div>
+<script>
+(function(){
+'use strict';
+var TOKEN=__TOKEN__;
+var LIST=__LIST__;
+var list=document.getElementById('list'),live=document.getElementById('live');
+var cards={},prog=null,skew=0,empty=null;
+/* The fill-ins as src/shared/messages.ts reads them, for the preview. */
+var TOKRX=/\{([A-Za-z0-9][A-Za-z0-9 _-]{0,31})\}/g;
+
+function call(method,path,body){
+  return fetch('/api/v1'+path,{
+    method:method,
+    headers:{'content-type':'application/json','x-autosermon-remote':TOKEN},
+    credentials:'same-origin',
+    body:body===undefined?undefined:JSON.stringify(body)
+  }).then(function(r){
+    /* The PIN changed, or the server restarted: back to the PIN page. */
+    if(r.status===401){window.location.reload();return null}
+    return r.json().catch(function(){return {}}).then(function(j){
+      if(!r.ok)throw new Error((j&&j.error)||('HTTP '+r.status));
+      return j;
+    });
+  });
+}
+function el(tag,cls,text){
+  var e=document.createElement(tag);
+  if(cls)e.className=cls;
+  if(text!=null)e.textContent=text;
+  return e;
+}
+function values(c){
+  var v={},i;
+  for(i=0;i<c.inputs.length;i++)v[c.inputs[i].getAttribute('data-field')]=c.inputs[i].value.trim();
+  return v;
+}
+/* The words as they will read, with what has been typed so far. */
+function preview(c){
+  var v=values(c),fields=c.m.fields;
+  c.pv.textContent=String(c.m.text||'').replace(TOKRX,function(all,name){
+    var k=name.trim().toLowerCase(),i;
+    for(i=0;i<fields.length;i++)if(fields[i].toLowerCase()===k)return v[fields[i]]||all;
+    return all;
+  });
+}
+function build(m){
+  var c={m:m,inputs:[]},i;
+  c.box=el('div','msg');
+  c.box.setAttribute('data-message',m.id);
+  var top=el('div','top');
+  c.name=el('span','n',m.name);
+  c.st=el('span','st');
+  c.st.appendChild(el('i'));
+  c.stt=el('span');
+  c.st.appendChild(c.stt);
+  top.appendChild(c.name);
+  top.appendChild(c.st);
+  c.box.appendChild(top);
+  c.pv=el('div','pv');
+  c.box.appendChild(c.pv);
+  for(i=0;i<m.fields.length;i++){
+    var lab=el('label',null,m.fields[i]);
+    var inp=document.createElement('input');
+    inp.type='text';
+    inp.maxLength=200;
+    inp.autocomplete='off';
+    inp.setAttribute('data-field',m.fields[i]);
+    inp.addEventListener('input',function(){this.classList.remove('bad');c.err.textContent='';preview(c)});
+    inp.addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();show(c)}});
+    lab.appendChild(inp);
+    c.box.appendChild(lab);
+    c.inputs.push(inp);
+  }
+  var keys=el('div','keys');
+  c.show=el('button','primary','Show');
+  c.show.type='button';
+  c.hide=el('button',null,'Hide');
+  c.hide.type='button';
+  keys.appendChild(c.show);
+  keys.appendChild(c.hide);
+  c.box.appendChild(keys);
+  c.err=el('div','e');
+  c.box.appendChild(c.err);
+  c.show.addEventListener('click',function(){show(c)});
+  c.hide.addEventListener('click',function(){hide(c)});
+  preview(c);
+  return c;
+}
+/* Cards for the list: one kept is left where it is, so a name being typed survives. */
+function render(ms){
+  var seen={},i,j,c,m,kept;
+  for(i=0;i<ms.length;i++){
+    m=ms[i];
+    seen[m.id]=1;
+    c=cards[m.id];
+    kept=null;
+    if(c&&c.m.fields.join('\n')!==m.fields.join('\n')){
+      kept=values(c);
+      if(c.box.parentNode)c.box.parentNode.removeChild(c.box);
+      c=null;
+    }
+    if(!c){
+      c=build(m);
+      cards[m.id]=c;
+      if(kept)for(j=0;j<c.inputs.length;j++)c.inputs[j].value=kept[c.inputs[j].getAttribute('data-field')]||'';
+    }
+    c.m=m;
+    c.name.textContent=m.name;
+    preview(c);
+    if(list.children[i]!==c.box)list.insertBefore(c.box,list.children[i]||null);
+  }
+  for(var id in cards){
+    if(!Object.prototype.hasOwnProperty.call(cards,id)||seen[id])continue;
+    if(cards[id].box.parentNode)cards[id].box.parentNode.removeChild(cards[id].box);
+    delete cards[id];
+  }
+  if(ms.length===0&&!empty){
+    empty=el('div','empty');
+    empty.appendChild(el('b',null,'No messages'));
+    empty.appendChild(el('span',null,'Turn on Phone page for a message in the Messages tab'));
+    list.appendChild(empty);
+  }else if(ms.length>0&&empty){
+    if(empty.parentNode)empty.parentNode.removeChild(empty);
+    empty=null;
+  }
+  paint();
+}
+/* The entry for a message on the screens: the program feed's, else the list's. */
+function upEntry(c){
+  if(prog){
+    var ms=prog.messages||[],i;
+    for(i=0;i<ms.length;i++)if(ms[i]&&ms[i].id===c.m.id)return ms[i];
+    return null;
+  }
+  return c.m.up?{id:c.m.id,until:null}:null;
+}
+function paint(){
+  var onWall=!prog||(!!prog.live&&!prog.blackout);
+  for(var id in cards){
+    if(!Object.prototype.hasOwnProperty.call(cards,id))continue;
+    var c=cards[id],e=upEntry(c);
+    c.box.classList.toggle('up',!!e);
+    c.box.classList.toggle('live',!!e&&onWall);
+    c.box.setAttribute('data-up',e?'true':'false');
+    if(!c.busy){c.show.textContent=e?'Update':'Show';c.hide.disabled=!e}
+    if(!e){c.stt.textContent='';continue}
+    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Up, but blacked out':'Up, but the output is off';continue}
+    var left=typeof e.until==='number'?Math.max(0,Math.ceil((e.until-(Date.now()+skew))/1000)):null;
+    c.stt.textContent='On screen'+(left===null?'':' · '+left+'s');
+  }
+}
+function busy(c,on){
+  c.busy=on;
+  c.show.disabled=on;
+  c.hide.disabled=on;
+  if(!on)paint();
+}
+/* Says what went wrong on the card, and fetches the list again: a refusal usually means it changed. */
+function failed(c,e){
+  c.err.textContent=String((e&&e.message)||e);
+  refresh();
+}
+/* Marks a message up or down at once, before the feed confirms it. */
+function mark(id,up){
+  if(!prog)return;
+  var ms=(prog.messages||[]).filter(function(x){return x&&x.id!==id});
+  if(up){
+    var had=null,i,old=prog.messages||[];
+    for(i=0;i<old.length;i++)if(old[i]&&old[i].id===id)had=old[i];
+    ms.push(had||{id:id,until:null});
+  }
+  prog.messages=ms;
+}
+function show(c){
+  var v=values(c),i,f;
+  for(i=0;i<c.inputs.length;i++){
+    f=c.inputs[i].getAttribute('data-field');
+    if(!v[f]){
+      c.inputs[i].classList.add('bad');
+      c.inputs[i].focus();
+      c.err.textContent='Fill in '+f;
+      return;
+    }
+  }
+  if(navigator.vibrate)navigator.vibrate(8);
+  c.err.textContent='';
+  busy(c,true);
+  call('POST','/messages/show',{id:c.m.id,values:v}).then(function(j){
+    if(j){c.m.up=true;mark(c.m.id,true)}
+  }).catch(function(e){failed(c,e)}).then(function(){busy(c,false)});
+}
+function hide(c){
+  if(navigator.vibrate)navigator.vibrate(8);
+  c.err.textContent='';
+  busy(c,true);
+  call('POST','/messages/hide',{id:c.m.id}).then(function(j){
+    if(j){c.m.up=false;mark(c.m.id,false)}
+  }).catch(function(e){failed(c,e)}).then(function(){busy(c,false)});
+}
+function refresh(){
+  call('GET','/messages').then(function(j){if(j&&j.messages)render(j.messages)}).catch(function(){});
+}
+
+render(LIST);
+window.setInterval(paint,500);
+window.setInterval(refresh,30000);
+
+var ws=null,backoff=600,retryId=0;
+function connect(){
+  try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')}catch(e){again();return}
+  ws.onopen=function(){
+    backoff=600;
+    live.classList.add('on');
+    try{ws.send('{"sub":["program"]}')}catch(e){}
+    refresh();
+  };
+  ws.onmessage=function(ev){
+    var m=null;
+    try{m=JSON.parse(ev.data)}catch(e){return}
+    if(!m||m.ch!=='program')return;
+    var d=m.data||{};
+    if(d.display&&typeof d.display.serverNow==='number')skew=d.display.serverNow-Date.now();
+    prog=d.state||null;
+    paint();
+  };
+  ws.onerror=function(){try{ws.close()}catch(e){}};
+  ws.onclose=function(){live.classList.remove('on');again()};
+}
+function again(){
+  window.clearTimeout(retryId);
+  var wait=Math.min(12000,backoff)+Math.random()*250;
+  backoff=Math.min(12000,Math.round(backoff*1.7));
+  retryId=window.setTimeout(connect,wait);
+}
+document.addEventListener('visibilitychange',function(){
+  if(document.hidden)return;
+  refresh();
+  if(!ws||ws.readyState>1){backoff=600;window.clearTimeout(retryId);connect()}
+});
+connect();
+})();
+</script></body></html>`
+
+export const messagesPage = (v: MessagesVars): string =>
+  fill(MESSAGES, {
+    CSS: SHELL_CSS,
+    VERSION: escapeHtml(v.version),
+    DEVICE: escapeHtml(v.deviceName),
+    TOKEN: embed(v.token),
+    // Last: nothing substituted after it can reach into the words of a message.
+    LIST: embed(v.messages)
+  })
+
 /* ------------------------------------------------------------- pin gate */
 
 const PIN = String.raw`<!doctype html><html lang="en"><head>
@@ -1292,10 +1630,10 @@ __ERROR__
 </div></body></html>`
 
 export interface PinVars {
-  /** The page being unlocked: "Upload media", "Remote control". */
+  /** The page being unlocked: "Upload media", "Remote control", "Messages". */
   title: string
-  /** Where the form posts: /media/pin, /remote/pin. */
-  action: '/media/pin' | '/remote/pin'
+  /** Where the form posts: /media/pin, /remote/pin, /messages/pin. */
+  action: '/media/pin' | '/remote/pin' | '/messages/pin'
   error?: string
 }
 

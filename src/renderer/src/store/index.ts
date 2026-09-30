@@ -1076,9 +1076,16 @@ export const useStore = create<Store>()(
         case 'update:status':
           set({ update: e.status })
           break
-        case 'account:changed':
+        case 'account:changed': {
+          const was = get().account
           set({ account: e.account })
+          // AutoSermon Cloud is a usable provider only while signed in on an
+          // active plan, so the provider list changes with the account.
+          if (was.signedIn !== e.account.signedIn || was.active !== e.account.active) {
+            void get().refreshProviders()
+          }
           break
+        }
         default:
           break
       }

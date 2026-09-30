@@ -14,7 +14,7 @@ import { effectivePlan } from '@shared/entitlements'
 import { Badge, Button, Card, ConfirmDialog, Empty, Row, Spinner, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import { useModelSetup } from '@/hooks/useModelSetup'
-import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
+import { CLOUD_TRANSCRIPTION_LIVE, CLOUD_SOON } from '@shared/cloud'
 import {
   ActionRow,
   NoteRow,
@@ -44,7 +44,7 @@ const TABS = ['Transcription', 'Microphone', 'Advanced']
 type CloudProvider = Settings['transcription']['cloudProvider']
 
 const CLOUD_PROVIDERS: Array<{ value: CloudProvider; label: string; disabled?: boolean }> = [
-  { value: 'autosermon', label: CLOUD_LIVE ? 'AutoSermon Cloud' : `AutoSermon Cloud (${CLOUD_SOON.toLowerCase()})`, disabled: !CLOUD_LIVE },
+  { value: 'autosermon', label: CLOUD_TRANSCRIPTION_LIVE ? 'AutoSermon Cloud' : `AutoSermon Cloud (${CLOUD_SOON.toLowerCase()})`, disabled: !CLOUD_TRANSCRIPTION_LIVE },
   { value: 'openai', label: 'OpenAI' },
   { value: 'groq', label: 'Groq' },
   { value: 'gemini', label: 'Google Gemini' }
@@ -167,7 +167,7 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
         options={CLOUD_PROVIDERS}
         onChange={(next) => void patchSettings({ transcription: { cloudProvider: next as CloudProvider } })}
       />
-      {provider === 'autosermon' && CLOUD_LIVE ? (
+      {provider === 'autosermon' && CLOUD_TRANSCRIPTION_LIVE ? (
         /*
          * Read from the account service, not from settings.
          *

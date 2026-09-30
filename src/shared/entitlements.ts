@@ -24,16 +24,21 @@ export type PlanId = 'free' | 'standard' | 'pro' | 'scale'
 
 export const PLAN_IDS: readonly PlanId[] = ['free', 'standard', 'pro', 'scale']
 
-/** Everything a plan can unlock. Keep in step with the pricing page copy. */
+/**
+ * Everything a plan can unlock. Keep in step with the pricing page copy.
+ *
+ * The AI features (search by meaning, the slide builder, the assistant, the
+ * schedule importer) are not here. They were Standard-only while they could
+ * only run on AutoSermon Cloud, as a way to ration it; credits ration Cloud
+ * now, on every plan, and on the church's own provider they never cost us
+ * anything. Recap slides stay a Pro feature, and on Cloud the gateway checks
+ * that too (`cloudAiGate` below, and the gateway's own copy).
+ */
 export type FeatureId =
   | 'cloudTranscription'
-  | 'smartBibleSearch'
-  | 'aiSlideBuilder'
   | 'aiImagesHd'
   | 'proPresenter'
   | 'webOutput'
-  | 'assistant'
-  | 'scheduleImporter'
   | 'recapSlides'
   | 'advancedExport'
 
@@ -62,15 +67,7 @@ export interface Plan {
   available: boolean
 }
 
-const STANDARD_FEATURES: readonly FeatureId[] = [
-  'cloudTranscription',
-  'smartBibleSearch',
-  'aiSlideBuilder',
-  'proPresenter',
-  'webOutput',
-  'assistant',
-  'scheduleImporter'
-]
+const STANDARD_FEATURES: readonly FeatureId[] = ['cloudTranscription', 'proPresenter', 'webOutput']
 
 const PRO_FEATURES: readonly FeatureId[] = [
   ...STANDARD_FEATURES,
@@ -131,13 +128,9 @@ export const PLANS: Record<PlanId, Plan> = {
 /** Human labels for the upgrade prompts, so no screen invents its own wording. */
 export const FEATURE_LABELS: Record<FeatureId, string> = {
   cloudTranscription: 'Cloud transcription',
-  smartBibleSearch: 'Smart Bible search',
-  aiSlideBuilder: 'AI slide builder',
   aiImagesHd: '4K slide image export',
   proPresenter: 'ProPresenter output',
   webOutput: 'Web output',
-  assistant: 'Global AI assistant',
-  scheduleImporter: 'Schedule importer',
   recapSlides: 'Sermon recap slides',
   advancedExport: 'Service summary export'
 }
@@ -295,6 +288,57 @@ export const gate = (
     }
   }
 
+  return ALLOW
+}
+
+/* ------------------------------------------------------ AutoSermon Cloud AI */
+
+/** Why a signed-out app cannot use Cloud, and the two ways forward. */
+export const CLOUD_SIGN_IN = 'Sign in for AutoSermon Cloud, or add an AI provider key.'
+
+/** A lapsed subscription is refused Cloud rather than dropped to Free's credits. */
+export const CLOUD_INACTIVE = 'Your AutoSermon subscription is inactive; update billing in the workspace.'
+
+/** The refusal once the window's credits are gone. The gateway sends the same words. */
+export const creditsSpentMessage = (plan: Plan): string => {
+  const up = nextPlanUp(plan)
+  const window = `This ${plan.limits.creditPeriod}’s AI credits are used up`
+  return up
+    ? `${window}; upgrade to ${up.name} or add an AI provider key.`
+    : `${window}; add an AI provider key to keep going.`
+}
+
+/**
+ * Whether an AI request may go to AutoSermon Cloud right now.
+ *
+ * Cloud AI is on every plan and rationed by credits, not by tier, so this asks
+ * three things: is there an account to bill, is it paid up, and are there
+ * credits left in this window. `feature` names a plan feature the request
+ * serves (only recap slides is one), which must also be on the plan.
+ *
+ * Advisory like every gate here: the gateway asks the same questions of its
+ * own records before it forwards anything.
+ */
+export const cloudAiGate = (account: AccountState, feature?: FeatureId): GateResult => {
+  if (!account.signedIn) return { allowed: false, reason: 'signin', needs: null, message: CLOUD_SIGN_IN }
+  if (!account.active) return { allowed: false, reason: 'upgrade', needs: null, message: CLOUD_INACTIVE }
+
+  const plan = effectivePlan(account)
+  if (feature && !planIncludes(plan.id, feature)) {
+    const needs = lowestPlanWith(feature)
+    return {
+      allowed: false,
+      reason: 'upgrade',
+      needs,
+      message: needs
+        ? `${FEATURE_LABELS[feature]} is included with ${needs.name}.`
+        : `${FEATURE_LABELS[feature]} is not available on ${plan.name}.`
+    }
+  }
+
+  if (remaining(account, 'credits') <= 0) {
+    return { allowed: false, reason: 'quota', needs: nextPlanUp(plan), message: creditsSpentMessage(plan) }
+  }
   return ALLOW
 }
 

@@ -6,9 +6,9 @@
  * for an engine nobody publishes for it, and "fetch failed" shown to a church.
  * The download itself is proven end to end by spec 86.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   MAC_ENGINE_ADVICE,
@@ -21,7 +21,13 @@ import {
   wantsAutoInstall,
   type SetupRecord
 } from '../../src/main/services/transcription/auto-model'
-import { NVIDIA_DEFAULT } from '../../src/main/services/transcription/nvidia/install'
+import { NVIDIA_DEFAULT, componentDir, engineDir, nativeFor, nvidiaModel } from '../../src/main/services/transcription/nvidia/install'
+import {
+  anyLocalModelRunnable,
+  findLocalBinary,
+  listLocalModels,
+  modelRunnable
+} from '../../src/main/services/transcription/modes'
 import { defaultSettings } from '../../src/shared/defaults'
 import type { ServiceContext } from '../../src/main/context'
 import type { Settings } from '../../src/shared/types'
@@ -38,7 +44,7 @@ describe('whether the app installs a model by itself', () => {
     enabled: true,
     onboarded: true,
     mode: 'local' as const,
-    anyInstalled: false,
+    anyRunnable: false,
     record: null as SetupRecord | null
   }
 
@@ -49,7 +55,7 @@ describe('whether the app installs a model by itself', () => {
   })
 
   it('leaves a computer that has a model alone', () => {
-    expect(wantsAutoInstall({ ...facts, anyInstalled: true })).toBe(false)
+    expect(wantsAutoInstall({ ...facts, anyRunnable: true })).toBe(false)
   })
 
   it('leaves a church transcribing in the cloud or from another computer alone', () => {
@@ -168,5 +174,78 @@ describe('the controller, without the network', () => {
     expect(await readRecord(ctx)).toBeNull()
     await setup.declined()
     expect((await readRecord(ctx))?.state).toBe('declined')
+  })
+})
+
+/*
+ * Files are not a model Local mode can start. A profile holding NVIDIA's
+ * weights and no sherpa-onnx was listed Installed, so the automatic install
+ * never fetched the engine and Start failed with "is not installed" — spec 86
+ * found it by copying the weights into a new profile.
+ */
+describe('weights without their engine', () => {
+  it('are not runnable, for either engine', () => {
+    const none = { files: true, nvidiaEngine: false, whisperEngine: false }
+    expect(modelRunnable(NVIDIA_DEFAULT, none)).toBe(false)
+    expect(modelRunnable('whisper-small', none)).toBe(false)
+    // Each needs its own engine, and never the other's.
+    expect(modelRunnable(NVIDIA_DEFAULT, { ...none, whisperEngine: true })).toBe(false)
+    expect(modelRunnable(NVIDIA_DEFAULT, { ...none, nvidiaEngine: true })).toBe(true)
+    expect(modelRunnable('whisper-small', { ...none, nvidiaEngine: true })).toBe(false)
+    expect(modelRunnable('whisper-small', { ...none, whisperEngine: true })).toBe(true)
+    expect(modelRunnable(NVIDIA_DEFAULT, { files: false, nvidiaEngine: true, whisperEngine: true })).toBe(false)
+  })
+
+  let dir = ''
+  afterEach(() => {
+    if (dir) rmSync(dir, { recursive: true, force: true })
+    dir = ''
+  })
+
+  const profile = (): ServiceContext => {
+    dir = mkdtempSync(join(tmpdir(), 'autosermon-runnable-'))
+    const settings = defaultSettings()
+    return { paths: { models: join(dir, 'models') }, settings: () => settings } as unknown as ServiceContext
+  }
+
+  /** A file of the exact size a model lists, without writing a byte of it: truncate leaves it sparse or lazily allocated. */
+  const placeholder = (file: string, size: number): void => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, '')
+    truncateSync(file, size)
+  }
+  const touch = (file: string): void => {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, 'x')
+  }
+
+  it.runIf(nativeFor() !== null)('leave NVIDIA’s pair not installed until its engine is there', async () => {
+    const ctx = profile()
+    const def = nvidiaModel(NVIDIA_DEFAULT)!
+    for (const c of [def.stream, def.settle]) for (const [name, size] of c.files) placeholder(join(componentDir(ctx, c), name), size)
+    const listed = async (): Promise<boolean | undefined> =>
+      (await listLocalModels(ctx)).find((m) => m.id === NVIDIA_DEFAULT)?.installed
+
+    expect(await anyLocalModelRunnable(ctx), 'weights alone counted as a model that can start').toBe(false)
+    expect(await listed(), 'weights alone were listed Installed').toBe(false)
+    // So the automatic install goes ahead, and fetches the engine.
+    expect(wantsAutoInstall({ enabled: true, onboarded: true, mode: 'local', anyRunnable: false, record: null })).toBe(true)
+
+    const native = nativeFor()!
+    for (const file of ['sherpa-onnx-node/sherpa-onnx.js', `${native.package.name}/sherpa-onnx.node`, `${native.package.name}/${native.runtime}`]) {
+      touch(join(engineDir(ctx), file))
+    }
+    expect(await anyLocalModelRunnable(ctx)).toBe(true)
+    expect(await listed()).toBe(true)
+  })
+
+  it('leave a Whisper model unable to start until there is a Whisper engine', async () => {
+    const ctx = profile()
+    // A build of whisper.cpp this machine already has would make the profile runnable from the start.
+    const found = await findLocalBinary(ctx)
+    placeholder(join(ctx.paths.models, 'ggml-base.bin'), 147_951_465)
+    if (!found) expect(await anyLocalModelRunnable(ctx), 'a Whisper model alone counted as one that can start').toBe(false)
+    touch(join(ctx.paths.models, 'bin', process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli'))
+    expect(await anyLocalModelRunnable(ctx)).toBe(true)
   })
 })

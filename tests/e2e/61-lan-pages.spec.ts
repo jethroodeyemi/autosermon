@@ -120,10 +120,12 @@ test('the index names this machine and links to all three pages', async () => {
   const links = await page.locator('a.card').evaluateAll((els) =>
     els.map((el) => ({ href: el.getAttribute('href'), text: (el as HTMLElement).innerText }))
   )
-  expect(links.map((l) => l.href)).toEqual(['/display', '/remote', '/media'])
-  expect(links[0].text).toContain('Audience display')
-  expect(links[1].text).toContain('Remote control')
-  expect(links[2].text).toContain('Upload media')
+  // The messages page between the remote and the uploader is spec 97's.
+  expect(links.map((l) => l.href).filter((href) => href !== '/messages')).toEqual(['/display', '/remote', '/media'])
+  const text = (href: string): string => links.find((l) => l.href === href)?.text ?? ''
+  expect(text('/display')).toContain('Audience display')
+  expect(text('/remote')).toContain('Remote control')
+  expect(text('/media')).toContain('Upload media')
 
   // The address a volunteer is meant to type into another device.
   await expect(page.locator('.pill').first()).toContainText(`:${PORT}`)
@@ -137,7 +139,7 @@ test('the index names this machine and links to all three pages', async () => {
 test('with remote media off the index says so instead of offering a dead link', async () => {
   await invoke(h.page, 'settings:patch', { network: { remoteMedia: { enabled: false } } })
   const { page } = await open('/')
-  expect(await page.locator('a.card').count(), 'the upload link must not be clickable').toBe(2)
+  expect(await page.locator('a.card[href="/media"]').count(), 'the upload link must not be clickable').toBe(0)
   await expect(page.locator('.card.off')).toContainText('Turn on remote media')
   await page.close()
   await invoke(h.page, 'settings:patch', { network: { remoteMedia: { enabled: true } } })

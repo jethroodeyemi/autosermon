@@ -39,7 +39,7 @@ import { basename, join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
 import type { ServerStatus } from '../../src/shared/ipc'
 import type { RecorderStatus, Settings } from '../../src/shared/types'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 
 let h: Harness
 let scratch: string
@@ -124,12 +124,15 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
   {
     path: ['transcription', 'cloudProvider'],
-    values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
+    values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
-  // '' is "no provider chosen". Cloud is not a value while it is not live.
-  { path: ['ai', 'defaultProvider'], values: ['', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+  // '' is "no provider chosen". Cloud is a value only while Cloud AI is live.
+  {
+    path: ['ai', 'defaultProvider'],
+    values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
+  },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
   { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
 ]

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CLOUD_INACTIVE,
+  CLOUD_SIGN_IN,
+  FEATURE_LABELS,
   PLANS,
   atDeviceLimit,
+  cloudAiGate,
   effectivePlan,
   emptyUsage,
   gate,
@@ -93,7 +97,7 @@ describe('feature gates', () => {
   })
 
   it('asks a Free user to upgrade', () => {
-    const g = gate(account({ plan: 'free' }), 'aiSlideBuilder')
+    const g = gate(account({ plan: 'free' }), 'webOutput')
     expect(g.reason).toBe('upgrade')
     expect(g.needs?.id).toBe('standard')
   })
@@ -116,7 +120,7 @@ describe('feature gates', () => {
 describe('metered gates', () => {
   it('refuses on quota, not on tier, when a paid plan is spent', () => {
     const spent = account({ plan: 'pro', usage: { ...emptyUsage(), credits: 40_000 } })
-    const g = gate(spent, 'aiSlideBuilder', 'credits')
+    const g = cloudAiGate(spent)
     expect(g.allowed).toBe(false)
     expect(g.reason).toBe('quota')
     expect(g.message).toContain('AI credit')
@@ -197,5 +201,62 @@ describe('allowance windows', () => {
 
   it('treats an unparseable stamp as expired rather than trusting it', () => {
     expect(windowElapsed('month', 'not-a-date')).toBe(true)
+  })
+})
+
+describe('AI features are on every plan', () => {
+  it('sells no AI feature by tier except recap slides', () => {
+    // Search by meaning, the slide builder, the assistant and the schedule
+    // importer were Standard-only to ration AutoSermon Cloud. Credits ration
+    // it now, so no plan sells them.
+    expect(Object.keys(FEATURE_LABELS).sort()).toEqual(
+      ['advancedExport', 'aiImagesHd', 'cloudTranscription', 'proPresenter', 'recapSlides', 'webOutput'].sort()
+    )
+    expect([...PLANS.free.features]).toEqual(['cloudTranscription'])
+    expect([...PLANS.standard.features]).toEqual(['cloudTranscription', 'proPresenter', 'webOutput'])
+  })
+})
+
+describe('AutoSermon Cloud AI gate', () => {
+  const now = (): string => new Date().toISOString()
+
+  it('asks a signed-out app to sign in or bring a key', () => {
+    const g = cloudAiGate(signedOutAccount())
+    expect(g).toMatchObject({ allowed: false, reason: 'signin', needs: null, message: CLOUD_SIGN_IN })
+    expect(CLOUD_SIGN_IN).toBe('Sign in for AutoSermon Cloud, or add an AI provider key.')
+  })
+
+  it('opens on every plan, Free included, while credits last', () => {
+    for (const plan of ['free', 'standard', 'pro'] as PlanId[]) {
+      expect(cloudAiGate(account({ plan })).allowed, plan).toBe(true)
+    }
+  })
+
+  it('refuses a lapsed subscription rather than dropping it to Free credits', () => {
+    const g = cloudAiGate(account({ plan: 'pro', active: false }))
+    expect(g).toMatchObject({ allowed: false, reason: 'upgrade', needs: null, message: CLOUD_INACTIVE })
+  })
+
+  it('refuses spent credits with the way out, naming the next plan when there is one', () => {
+    const free = cloudAiGate(account({ plan: 'free', usage: { ...emptyUsage(), since: now(), credits: 200 } }))
+    expect(free).toMatchObject({ allowed: false, reason: 'quota' })
+    expect(free.needs?.id).toBe('standard')
+    expect(free.message).toBe('This week’s AI credits are used up; upgrade to Standard or add an AI provider key.')
+
+    const pro = cloudAiGate(account({ plan: 'pro', usage: { ...emptyUsage(), since: now(), credits: 40_000 } }))
+    expect(pro.needs).toBeNull()
+    expect(pro.message).toBe('This month’s AI credits are used up; add an AI provider key to keep going.')
+  })
+
+  it('lets the last credit be spent', () => {
+    const one = account({ plan: 'free', usage: { ...emptyUsage(), since: now(), credits: 199 } })
+    expect(cloudAiGate(one).allowed).toBe(true)
+  })
+
+  it('keeps recap slides on Cloud a Pro feature', () => {
+    const g = cloudAiGate(account({ plan: 'standard' }), 'recapSlides')
+    expect(g).toMatchObject({ allowed: false, reason: 'upgrade', message: 'Sermon recap slides is included with Pro.' })
+    expect(g.needs?.id).toBe('pro')
+    expect(cloudAiGate(account({ plan: 'pro' }), 'recapSlides').allowed).toBe(true)
   })
 })

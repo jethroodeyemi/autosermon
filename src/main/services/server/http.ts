@@ -23,6 +23,7 @@ import type { ServiceContext } from '../../context'
 import type { LibrarySnapshot } from '../../../shared/ipc'
 import type {
   Id,
+  Message,
   ProgramContent,
   ProgramState,
   ServiceItem,
@@ -31,8 +32,19 @@ import type {
   TimerState,
   VerseRef
 } from '../../../shared/types'
+import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
 import type { SocketHub } from './sockets'
-import { displayPage, errorPage, landingPage, mediaPage, noticePage, pinPage, remotePage } from './pages'
+import {
+  displayPage,
+  errorPage,
+  landingPage,
+  mediaPage,
+  messagesPage,
+  noticePage,
+  pinPage,
+  remotePage,
+  type PhoneMessage
+} from './pages'
 
 /* --------------------------------------------------------------- limits */
 
@@ -74,6 +86,15 @@ export interface Controls {
   setProps: (props: unknown) => Promise<void>
   /** The whole messages layer, the same way. */
   setMessages: (messages: unknown) => Promise<void>
+  /** The library's messages, for the API and the phone page. */
+  messages: () => Message[]
+  /**
+   * Puts a message up by id with these values for its fill-ins, and keeps
+   * them as the ones typed last. False when there is no such message.
+   */
+  showMessage: (id: Id, values: Record<string, string>) => Promise<boolean>
+  hideMessage: (id: Id) => Promise<void>
+  clearMessages: () => Promise<void>
   blackout: (on: boolean) => Promise<void>
   step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
   timerStart: (seconds?: number) => Promise<void>
@@ -525,46 +546,106 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   const mayTryPin = (req: Request, page: string): boolean =>
     pinTries.take(`${page}:${req.ip ?? req.socket.remoteAddress ?? 'unknown'}`)
 
-  const remoteLocked = (): string =>
-    noticePage('Remote control', `Set a remote PIN in Settings › Network on ${ctx.settings().account.deviceName}.`)
+  /*
+   * Two pages open with the remote PIN: the remote itself and the messages
+   * page. One PIN, so one session and one allowance of tries between them —
+   * a wrong guess on either page counts against both, or the second page
+   * would double what anyone could try against the one PIN.
+   */
+  const REMOTE_PIN_PAGES = {
+    '/remote': { title: 'Remote control', action: '/remote/pin' },
+    '/messages': { title: 'Messages', action: '/messages/pin' }
+  } as const
+  type RemotePinPage = keyof typeof REMOTE_PIN_PAGES
 
-  const remotePin = (error?: string): string =>
-    pinPage({ title: 'Remote control', action: '/remote/pin', error })
+  const remoteLocked = (page: RemotePinPage): string =>
+    noticePage(
+      REMOTE_PIN_PAGES[page].title,
+      `Set a remote PIN in Settings › Network on ${ctx.settings().account.deviceName}.`
+    )
 
-  app.get('/remote', (req, res) => {
-    const s = ctx.settings()
+  const remotePin = (page: RemotePinPage, error?: string): string => pinPage({ ...REMOTE_PIN_PAGES[page], error })
+
+  /** The session a phone holds for the remote PIN, or null (and the answer sent) when it holds none. */
+  const remoteSessionFor = (req: Request, res: Response, page: RemotePinPage): string | null => {
     if (!remotePinSet()) {
-      res.status(403).type('html').send(remoteLocked())
-      return
+      res.status(403).type('html').send(remoteLocked(page))
+      return null
     }
     const token = cookies(req)['as_remote']
-    if (!remoteSessionValid(deps.remoteSessions, token, s)) {
-      res.type('html').send(remotePin())
-      return
+    if (!token || !remoteSessionValid(deps.remoteSessions, token, ctx.settings())) {
+      res.type('html').send(remotePin(page))
+      return null
     }
-    res.type('html').send(remotePage({ version: deps.version, token: token!, deviceName: s.account.deviceName }))
+    return token
+  }
+
+  const unlockWithRemotePin =
+    (page: RemotePinPage): RequestHandler =>
+    (req, res) => {
+      const pin = ctx.settings().network.remote.pin.trim()
+      if (!pin) {
+        res.status(403).type('html').send(remoteLocked(page))
+        return
+      }
+      if (!mayTryPin(req, 'remote')) {
+        res.status(429).type('html').send(remotePin(page, 'Too many tries. Wait a minute, then try again.'))
+        return
+      }
+      const given = String(body(req).pin ?? '').trim()
+      if (!safeEqual(given, pin)) {
+        res.status(401).type('html').send(remotePin(page, 'Incorrect PIN. Try again.'))
+        return
+      }
+      const token = randomUUID()
+      deps.remoteSessions.set(token, pin)
+      res.setHeader('Set-Cookie', `as_remote=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
+      res.redirect(303, page)
+    }
+
+  app.get('/remote', (req, res) => {
+    const token = remoteSessionFor(req, res, '/remote')
+    if (!token) return
+    res.type('html').send(remotePage({ version: deps.version, token, deviceName: ctx.settings().account.deviceName }))
   })
 
-  app.post('/remote/pin', express.urlencoded({ extended: false, limit: '4kb' }), (req, res) => {
-    const pin = ctx.settings().network.remote.pin.trim()
-    if (!pin) {
-      res.status(403).type('html').send(remoteLocked())
-      return
-    }
-    if (!mayTryPin(req, 'remote')) {
-      res.status(429).type('html').send(remotePin('Too many tries. Wait a minute, then try again.'))
-      return
-    }
-    const given = String(body(req).pin ?? '').trim()
-    if (!safeEqual(given, pin)) {
-      res.status(401).type('html').send(remotePin('Incorrect PIN. Try again.'))
-      return
-    }
-    const token = randomUUID()
-    deps.remoteSessions.set(token, pin)
-    res.setHeader('Set-Cookie', `as_remote=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
-    res.redirect(303, '/remote')
+  app.post('/remote/pin', express.urlencoded({ extended: false, limit: '4kb' }), unlockWithRemotePin('/remote'))
+
+  /* --------------------------------------------------------- messages */
+
+  /** A message as the API and the phone page list it: what to type for it, and whether it is up. */
+  const listedMessage = (message: Message, up: readonly { id: Id }[]): PhoneMessage => ({
+    id: message.id,
+    name: message.name,
+    text: message.text,
+    fields: messageFields(message.text),
+    up: up.some((m) => m.id === message.id)
   })
+
+  /** The messages a caller may see: every one with the API token, the phone page's with a remote session. */
+  const messagesFor = (phoneOnly: boolean): Message[] =>
+    controls.messages().filter((m) => !phoneOnly || m.phonePage === true)
+
+  /*
+   * The phone page: ProPresenter's web notifications, for the nursery or the
+   * welcome desk. Behind the remote PIN, and listing only the messages the
+   * operator marked for it.
+   */
+  app.get('/messages', (req, res) => {
+    const token = remoteSessionFor(req, res, '/messages')
+    if (!token) return
+    const up = controls.programState()?.messages ?? []
+    res.type('html').send(
+      messagesPage({
+        version: deps.version,
+        token,
+        deviceName: ctx.settings().account.deviceName,
+        messages: messagesFor(true).map((m) => listedMessage(m, up))
+      })
+    )
+  })
+
+  app.post('/messages/pin', express.urlencoded({ extended: false, limit: '4kb' }), unlockWithRemotePin('/messages'))
 
   /* ------------------------------------------------------------ media */
 
@@ -742,7 +823,15 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     })
   }
 
-  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|clear-media|clear-slide|media|blackout|next|previous))$/
+  /*
+   * What a remote session may reach. The message routes are here for the
+   * phone page, and a session only ever sees the messages marked for it
+   * (`phoneOnly` below); clearing every message stays with the token.
+   */
+  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|clear-media|clear-slide|media|blackout|next|previous)|messages(?:\/(?:show|hide))?)$/
+
+  /** Whether this request came in on a remote session rather than the API token. */
+  const phoneOnly = (res: Response): boolean => res.locals.remoteSession === true
 
   api.use(express.json({ limit: '256kb' }))
 
@@ -761,6 +850,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     }
     const remote = String(req.headers['x-autosermon-remote'] ?? '')
     if (remote && remoteSessionValid(deps.remoteSessions, remote, s) && REMOTE_PATHS.test(req.path)) {
+      res.locals.remoteSession = true
       next()
       return
     }
@@ -996,6 +1086,79 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     '/output/clear-props',
     guard(async (_req, res) => {
       await controls.clearProps()
+      json(res, 200, { ok: true })
+    })
+  )
+
+  /*
+   * The library's messages, by id, from a script or the phone page.
+   *
+   * `/output/message` already means a line of text on the slide layer, so
+   * these live under /messages. A fill-in is never put up empty: "Parent of ,
+   * please come to the nursery" helps nobody, and a phone page that sent it
+   * would have no way to know.
+   */
+  api.get('/messages', (_req, res) => {
+    const up = controls.programState()?.messages ?? []
+    json(res, 200, { ok: true, messages: messagesFor(phoneOnly(res)).map((m) => listedMessage(m, up)) })
+  })
+
+  /** The message a request names, or null (and the refusal sent) when the caller may not have it. */
+  const namedMessage = (req: Request, res: Response): Message | null => {
+    const id = str(body(req).id)
+    if (!id) {
+      fail(res, 400, 'id is required')
+      return null
+    }
+    const message = controls.messages().find((m) => m.id === id)
+    if (!message) {
+      fail(res, 404, 'message not found')
+      return null
+    }
+    if (phoneOnly(res) && message.phonePage !== true) {
+      fail(res, 403, 'that message is not on the phone page')
+      return null
+    }
+    return message
+  }
+
+  api.post(
+    '/messages/show',
+    guard(async (req, res) => {
+      const message = namedMessage(req, res)
+      if (!message) return
+      const raw = body(req).values
+      /*
+       * No values: the ones typed last time, the way a click on the desk
+       * shows it. Never on a phone, which sends its own: the name typed last
+       * is some other family's child.
+       */
+      const values =
+        raw == null && !phoneOnly(res)
+          ? messageValuesFrom(message.text, message.values)
+          : messageValuesFrom(message.text, raw ?? {})
+      if (!values) return fail(res, 400, 'values must be an object')
+      const missing = missingFields(message.text, values)
+      if (missing.length > 0) return fail(res, 400, `a value is needed for ${missing.join(', ')}`)
+      if (!(await controls.showMessage(message.id, values))) return fail(res, 404, 'message not found')
+      json(res, 200, { ok: true, id: message.id, values })
+    })
+  )
+
+  api.post(
+    '/messages/hide',
+    guard(async (req, res) => {
+      const message = namedMessage(req, res)
+      if (!message) return
+      await controls.hideMessage(message.id)
+      json(res, 200, { ok: true, id: message.id })
+    })
+  )
+
+  api.post(
+    '/output/clear-messages',
+    guard(async (_req, res) => {
+      await controls.clearMessages()
       json(res, 200, { ok: true })
     })
   )

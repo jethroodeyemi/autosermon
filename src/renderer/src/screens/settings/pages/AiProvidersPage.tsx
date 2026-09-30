@@ -5,19 +5,24 @@
  * never read back; Test really calls the provider and reports the round trip;
  * the model list is whatever the provider actually returned.
  *
- * AutoSermon Cloud is listed but cannot be chosen while it is not live
- * (`CLOUD_LIVE`): it has no key field, no test and no "Make default", only a
- * "Coming soon" badge. A fresh install has no default provider at all, so the
- * first provider the church connects is the one every AI feature uses.
+ * AutoSermon Cloud has no key: it runs on the signed-in account's AI credits,
+ * so its card shows the credits left and a way to sign in instead. A fresh
+ * install has no default provider; AI features then use the church's own
+ * connected provider first, and Cloud only when there is none (see
+ * `pickAiProvider`). While Cloud AI is not live (`CLOUD_AI_LIVE`) its card is
+ * a "Coming soon" badge and nothing else.
  */
 import React, { useEffect, useState } from 'react'
 import type { AiModelInfo, AiProviderId, Settings } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
-import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
+import { CLOUD_AI_LIVE, CLOUD_SOON } from '@shared/cloud'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
+import { useAllowance, usePlan } from '@/hooks/useEntitlement'
 import { Badge, Button, Card, Dot, Row, Spinner, useToast } from '@/components/ui'
 import {
+  ActionRow,
+  InfoRow,
   NoteRow,
   PageBusy,
   PageHead,
@@ -57,13 +62,13 @@ const PROVIDERS: ProviderMeta[] = [
   {
     id: 'cloud',
     name: 'AutoSermon Cloud',
-    blurb: CLOUD_LIVE ? 'Included with your AutoSermon plan' : undefined,
-    placeholder: 'Organisation key (optional)'
+    blurb: CLOUD_AI_LIVE ? 'Uses your plan’s AI credits, no key needed' : undefined,
+    placeholder: ''
   }
 ]
 
-/** Whether a provider can be picked at all. Cloud cannot until it is live. */
-const choosable = (id: AiProviderId): boolean => id !== 'cloud' || CLOUD_LIVE
+/** Whether a provider can be picked at all. Cloud cannot until Cloud AI is live. */
+const choosable = (id: AiProviderId): boolean => id !== 'cloud' || CLOUD_AI_LIVE
 
 interface TestResult {
   ok: boolean
@@ -75,6 +80,10 @@ export const AiProvidersPage: React.FC = () => {
   const providers = useStore((s) => s.aiProviders)
   const refreshProviders = useStore((s) => s.refreshProviders)
   const patchSettings = useStore((s) => s.patchSettings)
+  const setSettingsPage = useStore((s) => s.setSettingsPage)
+  const account = useStore((s) => s.account)
+  const credits = useAllowance('credits')
+  const plan = usePlan()
   const [results, setResults] = useState<Partial<Record<AiProviderId, TestResult>>>({})
   const [models, setModels] = useState<Partial<Record<AiProviderId, AiModelInfo[]>>>({})
   const [busy, setBusy] = useState<AiProviderId | null>(null)
@@ -226,6 +235,58 @@ export const AiProvidersPage: React.FC = () => {
           const tone: StatusTone = result ? (result.ok ? 'ok' : 'bad') : state.configured ? 'warn' : 'idle'
           const status = result ? (result.ok ? 'Connected' : 'Failed') : state.configured ? 'Configured' : 'Not configured'
 
+          const makeDefaultRow = (
+            <Row label="Use for everything">
+              <span className={c.controls}>
+                <Button variant={isDefault ? 'ghost' : 'default'} disabled={isDefault} onClick={() => makeDefault(p.id)}>
+                  {isDefault ? 'Default provider' : 'Make default'}
+                </Button>
+              </span>
+            </Row>
+          )
+
+          if (p.id === 'cloud') {
+            return (
+              <Card
+                key={p.id}
+                title={
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <Dot color={tone === 'ok' ? 'var(--success)' : tone === 'bad' ? 'var(--danger)' : state.configured ? 'var(--warning)' : 'var(--fg-ghost)'} />
+                    {p.name}
+                    {isDefault ? <Badge title="Used unless a template overrides it">Default</Badge> : null}
+                  </span>
+                }
+                desc={p.blurb}
+              >
+                {account.signedIn ? (
+                  <>
+                    <InfoRow
+                      label="AI credits"
+                      value={
+                        <span className="mono" data-testid="cloud-credits">
+                          {credits.left.toLocaleString()} of {credits.cap.toLocaleString()} left this {plan.limits.creditPeriod}
+                        </span>
+                      }
+                    />
+                    {!account.active ? <NoteRow tone="warn">Subscription inactive</NoteRow> : null}
+                    <StatusRow
+                      label="Connection"
+                      desc={result?.text ?? state.error}
+                      status={status}
+                      tone={tone}
+                      button="Test"
+                      busy={busy === p.id}
+                      onClick={() => void test(p.id)}
+                    />
+                  </>
+                ) : (
+                  <ActionRow label="Account" desc="Not signed in" button="Sign in" onClick={() => setSettingsPage('account')} />
+                )}
+                {makeDefaultRow}
+              </Card>
+            )
+          }
+
           return (
             <Card
               key={p.id}
@@ -249,7 +310,7 @@ export const AiProvidersPage: React.FC = () => {
               ) : (
                 <SecretRow
                   label="API key"
-                  desc={cfg?.hasKey ? undefined : p.id === 'cloud' ? 'Optional with an AutoSermon account' : 'Stored encrypted'}
+                  desc={cfg?.hasKey ? undefined : 'Stored encrypted'}
                   provider={p.id}
                   hasKey={cfg?.hasKey ?? false}
                   placeholder={p.placeholder}

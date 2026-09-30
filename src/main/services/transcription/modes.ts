@@ -28,7 +28,7 @@ import {
   type InstallProgress
 } from './nvidia/install'
 import { log } from '../../log'
-import { CLOUD_LIVE } from '../../../shared/cloud'
+import { CLOUD_TRANSCRIPTION_LIVE } from '../../../shared/cloud'
 import { once } from 'node:events'
 import { createWriteStream } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -1251,14 +1251,29 @@ const installedWhisper = async (ctx: ServiceContext): Promise<string[]> => {
 }
 
 /**
- * Whether any model Local mode could run is on this computer.
+ * Whether a model can run here: its files, and the engine that reads them.
+ *
+ * Files alone are not a model Local mode can start. NVIDIA's weights with no
+ * sherpa-onnx beside them failed Start with "is not installed" while the list
+ * said Installed, and the automatic install, counting the same files, never
+ * fetched the engine that was missing. NVIDIA's pair needs its own engine and
+ * never whisper's; Base and Small need whisper's.
+ */
+export const modelRunnable = (
+  id: string,
+  have: { files: boolean; nvidiaEngine: boolean; whisperEngine: boolean }
+): boolean => have.files && (isNvidiaModel(id) ? have.nvidiaEngine : have.whisperEngine)
+
+/**
+ * Whether any model Local mode could start is on this computer, engine and
+ * all (modelRunnable).
  *
  * NVIDIA's pair counts only where its engine loads, as in listLocalModels:
  * weights copied onto a Mac too old for the addon are not a model it has.
  */
-export const anyLocalModelInstalled = async (ctx: ServiceContext): Promise<boolean> => {
-  if ((await installedWhisper(ctx)).length > 0) return true
-  if (!nativeFor()) return false
+export const anyLocalModelRunnable = async (ctx: ServiceContext): Promise<boolean> => {
+  if ((await installedWhisper(ctx)).length > 0 && (await findLocalBinary(ctx))) return true
+  if (!nativeFor() || !(await nvidiaEngineInstalled(ctx))) return false
   for (const def of NVIDIA_MODELS) if (await nvidiaInstalled(ctx, def)) return true
   return false
 }
@@ -1325,7 +1340,9 @@ export const listLocalModels = async (
   const describe = (
     def: { id: string; name: string; tag: string },
     size: number,
-    installed: boolean
+    installed: boolean,
+    /** Files on disk, which Remove can delete whether or not they can run. */
+    onDisk = installed
   ): LocalModelInfo => ({
     id: def.id,
     name: def.name,
@@ -1334,8 +1351,13 @@ export const listLocalModels = async (
     installed,
     recommended: def.id === recommended,
     active: def.id === running,
-    removable: installed && !held.has(def.id) && installing !== def.id && installing !== def.name
+    removable: onDisk && !held.has(def.id) && installing !== def.id && installing !== def.name
   })
+  /*
+   * Whisper's models are their file. The engine they share is a row of its
+   * own above them, which says Needed and offers Get engine when it is
+   * missing, so a model on disk still reads Installed there.
+   */
   const whisper = await Promise.all(
     LOCAL_MODELS.map(async (def) =>
       describe(def, def.size, sizeLooksComplete(await fileSize(modelPath(ctx, def)), def.size))
@@ -1343,8 +1365,15 @@ export const listLocalModels = async (
   )
   /* And NVIDIA's pair: a different engine, on the processor, and the default. */
   // Not offered where its engine cannot load.
+  // Installed only with its engine, which has no row of its own: Install then fetches what is missing.
+  const nvidiaEngine = nativeFor() ? await nvidiaEngineInstalled(ctx) : false
   const nvidia = nativeFor()
-    ? await Promise.all(NVIDIA_MODELS.map(async (def) => describe(def, nvidiaBytes(def), await nvidiaInstalled(ctx, def))))
+    ? await Promise.all(
+        NVIDIA_MODELS.map(async (def) => {
+          const files = await nvidiaInstalled(ctx, def)
+          return describe(def, nvidiaBytes(def), modelRunnable(def.id, { files, nvidiaEngine, whisperEngine: false }), files)
+        })
+      )
     : []
   // The default first, then the whisper models for the computers it does not fit.
   return [...nvidia, ...whisper]
@@ -1661,7 +1690,9 @@ export const installLocalModel = async (
   }
 
   const target = modelPath(ctx, def)
-  if (sizeLooksComplete(await fileSize(target), def.size)) return { ok: true }
+  // Done only when it can run: a model already on disk still gets the engine it lacks (modelRunnable).
+  const onDisk = sizeLooksComplete(await fileSize(target), def.size)
+  if (onDisk && (await findLocalBinary(ctx))) return { ok: true }
 
   installing = def.name
   try {
@@ -1682,7 +1713,9 @@ export const installLocalModel = async (
       if (!engine.ok) engineNote = engine.error
     }
 
-    const done = await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target, progress)
+    const done: { ok: boolean; error?: string } = onDisk
+      ? { ok: true }
+      : await downloadToFile(ctx, { label: def.name, url: def.url, expectedBytes: def.size }, target, progress)
     if (!done.ok) {
       if (!progress.quiet) ctx.toast('error', `Could not install ${def.name}: ${done.error ?? 'the download failed.'}`)
       return done
@@ -3073,7 +3106,7 @@ const createCloudDriver = async (host: DriverHost): Promise<TranscriptionDriver>
   // Our own hosted ASR is authorised by the subscription, not by a key the
   // operator pastes in. Everything else stays bring-your-own-key.
   if (provider === 'autosermon') {
-    if (!CLOUD_LIVE) {
+    if (!CLOUD_TRANSCRIPTION_LIVE) {
       throw new DriverStartError(
         'AutoSermon Cloud is not available yet. Choose another provider in Settings → Transcription.',
         true

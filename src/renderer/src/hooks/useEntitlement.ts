@@ -9,9 +9,10 @@
  * that lapses mid-service must not blank the projector.
  */
 import { useStore } from '@/store'
-import { CLOUD_LIVE } from '@shared/cloud'
+import { effectiveAiProvider } from '@/lib/aiProvider'
 import {
   atDeviceLimit,
+  cloudAiGate,
   effectivePlan,
   gate,
   remaining,
@@ -28,26 +29,27 @@ export function useEntitlement(feature: FeatureId, metered?: 'credits' | 'minute
   return gate(account, feature, metered)
 }
 
+const OPEN: GateResult = { allowed: true, reason: 'ok', needs: null, message: '' }
+
 /**
  * The gate for a feature whose cost is an AI completion.
  *
- * Only AutoSermon's own hosted tier spends the subscription. A church using
- * its own OpenAI or Gemini key is paying that bill directly, so gating them
- * would be charging them twice for nothing — and the main process already
- * draws this line before it spends anything, gating a completion only when
- * the provider is `cloud`.
+ * Only AutoSermon's own hosted tier spends the subscription, so only a request
+ * that would go to Cloud is gated, on Cloud's terms: signed in, paid up and
+ * credits left, on any plan (`cloudAiGate`). A church using its own OpenAI or
+ * Gemini key is paying that bill directly and is never gated; the main process
+ * draws the same line before it spends anything.
  *
- * The Bible tabs each carried their own copy of this; the assistant did not,
- * so a church on its own key found the assistant locked with "Included with a
- * paid plan" while the very same key answered in the Bible tab beside it.
+ * `feature` names a plan feature the work also needs on Cloud (recap slides).
+ * Cloud is "in use" by the same rule the main process follows, so a church
+ * with no default chosen is gated exactly when its requests would go there.
  */
-export function useAiEntitlement(feature: FeatureId, metered?: 'credits' | 'minutes'): GateResult {
+export function useAiEntitlement(feature?: FeatureId): GateResult {
   const account = useStore((s) => s.account)
-  // Cloud is only ever in use while it is live; until then no AI feature is
-  // plan-locked, and an unconnected one says it needs a provider instead.
-  const usesOurCloud = useStore((s) => CLOUD_LIVE && s.settings?.ai.defaultProvider === 'cloud')
-  const verdict = gate(account, feature, metered)
-  return usesOurCloud ? verdict : { ...verdict, allowed: true }
+  const onCloud = useStore(
+    (s) => effectiveAiProvider(s.aiProviders, s.settings?.ai.defaultProvider)?.id === 'cloud'
+  )
+  return onCloud ? cloudAiGate(account, feature) : OPEN
 }
 
 /** Convenience for the common `allowed` check. */

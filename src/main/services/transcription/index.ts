@@ -16,7 +16,7 @@ import { createRequests, type Requests } from './requests'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
-import { TARGET_RATE, anyLocalModelInstalled, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
+import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { createModelSetup, type ModelSetupController } from './auto-model'
 import { log } from '../../log'
 import { endsParagraph } from './paragraphs'
@@ -806,7 +806,7 @@ const mod: ServiceModule = {
     ctx.handle('transcribe:removeLocalModel', async (id: string) => {
       const result = await removeLocalModel(ctx, id, driver?.modelId ?? null)
       // Removing the last model is a choice, and the app must not undo it at the next launch.
-      if (result.ok && !(await anyLocalModelInstalled(ctx))) await modelSetup?.declined()
+      if (result.ok && !(await anyLocalModelRunnable(ctx))) await modelSetup?.declined()
       return result
     })
 

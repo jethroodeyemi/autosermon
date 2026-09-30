@@ -14,7 +14,7 @@
 import { expect, test } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
 import type { Settings } from '../../src/shared/types'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 
 let h: Harness
 
@@ -178,12 +178,15 @@ test.describe('every setting round-trips', () => {
       { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
       {
         path: ['transcription', 'cloudProvider'],
-        values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
+        values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
       },
       { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
       { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
-      // '' is "no provider chosen". Cloud is not a value while it is not live.
-      { path: ['ai', 'defaultProvider'], values: ['', 'openai', 'anthropic', 'gemini', 'groq', 'ollama'] },
+      // '' is "no provider chosen". Cloud is a value only while Cloud AI is live.
+      {
+        path: ['ai', 'defaultProvider'],
+        values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
+      },
       { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
       { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
     ]
@@ -201,11 +204,14 @@ test.describe('every setting round-trips', () => {
     expect(failures, failures.join('\n')).toEqual([])
   })
 
-  test('a default provider of AutoSermon Cloud becomes no provider while Cloud is not live', async () => {
-    // The old shipped default. A file or a patch that still names it must not
-    // leave every AI feature failing against a service that is not there.
+  test('a default provider of AutoSermon Cloud is kept exactly while Cloud AI is live', async () => {
+    // While Cloud AI is not live a patch naming it must not leave every AI
+    // feature failing against a service that is not there. Once it is live,
+    // choosing it is a real choice and sticks. (A file saved before Cloud AI
+    // went live, where it was the shipped default, is cleared by migration 3.)
     const after = await patch({ ai: { defaultProvider: 'cloud' } })
-    expect(after.ai.defaultProvider).toBe('')
+    expect(after.ai.defaultProvider).toBe(CLOUD_AI_LIVE ? 'cloud' : '')
+    await patch({ ai: { defaultProvider: '' } })
   })
 
   test('an invalid enum value is rejected rather than stored', async () => {

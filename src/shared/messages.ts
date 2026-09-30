@@ -79,6 +79,35 @@ export const fieldValue = (values: Record<string, string>, name: string): string
   return found ? values[found] : ''
 }
 
+/** Longest value kept for one fill-in, the same cap the desk saves with. */
+export const FIELD_VALUE_MAX = 200
+
+/**
+ * Values for a message's fill-ins from outside the desk: the LAN API and the
+ * phone page.
+ *
+ * One per fill-in, stored under the fill-in's own name whatever case the
+ * caller used, trimmed and capped. Anything that is not one of the message's
+ * fill-ins is dropped, so nothing a caller on the church wi-fi makes up ends
+ * up saved with the message. A number is read as its digits (a room number
+ * from a script). Null when `raw` is not an object at all.
+ */
+export const messageValuesFrom = (text: string, raw: unknown): Record<string, string> | null => {
+  if (!isRecord(raw)) return null
+  const out: Record<string, string> = {}
+  for (const field of messageFields(text)) {
+    const key = Object.keys(raw).find((k) => k === field) ?? Object.keys(raw).find((k) => k.toLowerCase() === field.toLowerCase())
+    const value = key === undefined ? undefined : raw[key]
+    const typed = typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : ''
+    out[field] = typed.trim().slice(0, FIELD_VALUE_MAX)
+  }
+  return out
+}
+
+/** The fill-ins with nothing typed for them, in the order they appear. */
+export const missingFields = (text: string, values: Record<string, string>): string[] =>
+  messageFields(text).filter((field) => !fieldValue(values, field).trim())
+
 /** The timer as the screens show it: 4:05, 1:02:03, -0:12. */
 export const formatTimer = (seconds: number): string => {
   const neg = seconds < 0

@@ -17,7 +17,7 @@ import type {
   Theme
 } from './types'
 import { segmentKind } from './types'
-import { CLOUD_LIVE } from './cloud'
+import { CLOUD_TRANSCRIPTION_LIVE } from './cloud'
 
 export const CANVAS = { width: 1920, height: 1080 } as const
 
@@ -589,14 +589,14 @@ export const DEFAULT_HOTKEYS: Settings['hotkeys'] = {
 }
 
 export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
-  version: 3,
+  version: 4,
   account: {
     deviceName: 'This computer',
     deviceId: makeId()
   },
   transcription: {
     mode: 'local',
-    cloudProvider: CLOUD_LIVE ? 'autosermon' : 'openai',
+    cloudProvider: CLOUD_TRANSCRIPTION_LIVE ? 'autosermon' : 'openai',
     localModel: 'nvidia-nemotron-parakeet',
     modelSpeed: {},
     localBinary: '',

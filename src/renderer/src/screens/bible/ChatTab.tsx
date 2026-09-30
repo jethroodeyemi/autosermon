@@ -77,7 +77,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
    * out of Cloud search would be charging them twice for nothing. The main
    * process draws the same line before it spends anything.
    */
-  const smartSearch = useAiEntitlement('smartBibleSearch', 'credits')
+  const smartSearch = useAiEntitlement()
   const setBibleSearchLocal = useStore((st) => st.setBibleSearchLocal)
   const updateHistory = useStore((st) => st.updateHistory)
   const settings = useStore((st) => st.settings)

@@ -12,7 +12,7 @@ import { dialog, safeStorage } from 'electron'
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CLOUD_LIVE } from '../../shared/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
@@ -37,7 +37,7 @@ declare module '../context' {
 }
 
 /** Bump when `migrations` gains a step; must match `defaultSettings().version`. */
-const SETTINGS_VERSION = 3
+const SETTINGS_VERSION = 4
 const WRITE_DEBOUNCE_MS = 250
 
 const PROVIDERS: AiProviderId[] = ['cloud', 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
@@ -170,6 +170,24 @@ const migrations: Record<number, Migration> = {
         recorder.naming = 'timestamp'
       }
       delete recorder.includeSessionName
+    }
+    return data
+  },
+  3: (data) => {
+    /*
+     * A saved "AutoSermon Cloud" default is the old shipped default, not a
+     * choice.
+     *
+     * 1.0.0 shipped with Cloud as the default provider when Cloud did not
+     * exist, and nobody could have picked it since. Now that Cloud AI is live
+     * and spends the plan's credits, keeping that value would send a church
+     * that has connected its own key to Cloud instead. Cleared to "none", the
+     * church's own provider is used first and Cloud only when it has none.
+     */
+    const ai = isRecord(data.ai) ? data.ai : null
+    if (ai && ai.defaultProvider === 'cloud') {
+      ai.defaultProvider = ''
+      ai.defaultModel = ''
     }
     return data
   }
@@ -433,19 +451,19 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     path: ['transcription', 'cloudProvider'],
     // Deepgram and AssemblyAI were listed but never usable, and Cloud only counts
     // while it is live; a file naming any of them falls back to the default.
-    values: [...(CLOUD_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
+    values: [...(CLOUD_TRANSCRIPTION_LIVE ? ['autosermon'] : []), 'openai', 'groq', 'gemini']
   },
   { path: ['bible', 'searchMode'], values: ['online', 'offline'] },
   { path: ['bible', 'paraphrase', 'mode'], values: ['online', 'offline'] },
   /*
-   * '' is "no provider chosen". Cloud is only a value while it is live: a file
-   * that still names it (the old default) falls back to '' here, on load and on
-   * every patch, so AI features stop failing against a service that is not
-   * there and say that a provider is needed instead.
+   * '' is "no provider chosen". Cloud is only a value while Cloud AI is live:
+   * a file that names it then falls back to '' here, on load and on every
+   * patch. (A file from before Cloud AI went live named it as the shipped
+   * default, not as a choice; migration 3 clears that once.)
    */
   {
     path: ['ai', 'defaultProvider'],
-    values: ['', ...(CLOUD_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
+    values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
   { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },

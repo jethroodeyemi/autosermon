@@ -3,9 +3,11 @@
  *
  * Free is covered elsewhere. What is easy to get wrong — and expensive when it
  * is — lives above it: a church that pays $30 a month must get every one of
- * the fourteen features it was sold, a church on $14 must get exactly eleven,
- * and a subscription that lapses must fall back to Free's allowances without
- * pretending the account never existed.
+ * the six features it was sold, a church on $14 must get exactly three, and a
+ * subscription that lapses must fall back to Free's allowances without
+ * pretending the account never existed. (The AI features are sold by no tier:
+ * AutoSermon Cloud's credits ration them, and the Cloud AI tests below run
+ * them against a stand-in gateway.)
  *
  * Three things this file insists on that no other test does:
  *
@@ -29,9 +31,12 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { signedInProfile, startCloudGateway, STAND_IN_ANSWER, type CloudGateway } from './cloud-gateway'
+import { CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 import {
+  CLOUD_INACTIVE,
   FEATURE_LABELS,
+  cloudAiGate,
   PLANS,
   atDeviceLimit,
   effectivePlan,
@@ -55,15 +60,7 @@ import {
  * agree with any table, including a wrong one. These are the pricing page's
  * bullets, transcribed once.
  */
-const STANDARD_UNLOCKS: FeatureId[] = [
-  'cloudTranscription',
-  'smartBibleSearch',
-  'aiSlideBuilder',
-  'proPresenter',
-  'webOutput',
-  'assistant',
-  'scheduleImporter'
-]
+const STANDARD_UNLOCKS: FeatureId[] = ['cloudTranscription', 'proPresenter', 'webOutput']
 
 /** What Pro adds over Standard. */
 const PRO_ADDS: FeatureId[] = ['aiImagesHd', 'recapSlides', 'advancedExport']
@@ -98,14 +95,14 @@ const used = (plan: PlanId, over: Partial<AccountState['usage']>, active = true)
 /* ================================================================== gates */
 
 test.describe('gate(): every feature, every paid tier', () => {
-  test('the catalogue is exactly the fourteen features this file knows about', () => {
+  test('the catalogue is exactly the features this file knows about', () => {
     // FEATURE_LABELS is a Record<FeatureId, string>, so its keys are the whole
-    // type. A sixteenth feature must be assigned to a tier here deliberately,
+    // type. A new feature must be assigned to a tier here deliberately,
     // not inherited by whichever list someone edited last.
     expect(Object.keys(FEATURE_LABELS).sort()).toEqual([...EVERY_FEATURE].sort())
   })
 
-  test('Standard unlocks its eleven and refuses the three Pro adds', () => {
+  test('Standard unlocks its three and refuses the three Pro adds', () => {
     const standard = account({ plan: 'standard' })
 
     for (const feature of STANDARD_UNLOCKS) {
@@ -128,7 +125,7 @@ test.describe('gate(): every feature, every paid tier', () => {
     }
   })
 
-  test('Pro unlocks all fourteen', () => {
+  test('Pro unlocks all six', () => {
     const pro = account({ plan: 'pro' })
     for (const feature of EVERY_FEATURE) {
       expect(gate(pro, feature).allowed, `Pro should include ${feature}`).toBe(true)
@@ -208,13 +205,14 @@ test.describe('paid allowances', () => {
     for (const plan of PAID) {
       const { credits, minutes } = PAID_LIMITS[plan]
 
+      // AI credits are AutoSermon Cloud's, gated by cloudAiGate on every plan.
       const nearlyOut = used(plan, { credits: credits - 1, minutes: minutes - 1 })
-      expect(gate(nearlyOut, 'assistant', 'credits').allowed, `${plan} last credit`).toBe(true)
+      expect(cloudAiGate(nearlyOut).allowed, `${plan} last credit`).toBe(true)
       expect(remaining(nearlyOut, 'credits')).toBe(1)
       expect(gate(nearlyOut, 'cloudTranscription', 'minutes').allowed, `${plan} last minute`).toBe(true)
 
       const spent = used(plan, { credits, minutes })
-      const g = gate(spent, 'assistant', 'credits')
+      const g = cloudAiGate(spent)
       expect(g.allowed, `${plan} spent credits`).toBe(false)
       // Refused for the right reason: a Pro account out of credits cannot buy
       // its way out of the message, so an upgrade prompt would be a lie.
@@ -237,13 +235,13 @@ test.describe('paid allowances', () => {
 
   test('a spent Standard is pointed at Pro; a spent Pro is pointed at nothing', () => {
     const standard = used('standard', { credits: PAID_LIMITS.standard.credits })
-    expect(gate(standard, 'assistant', 'credits').needs?.id).toBe('pro')
+    expect(cloudAiGate(standard).needs?.id).toBe('pro')
 
     for (const plan of ['pro', 'scale'] as PlanId[]) {
       const spent = used(plan, { credits: PAID_LIMITS.pro.credits })
       // There is nothing above Pro on sale, so the prompt offers none. This is
       // the assertion that stops "Upgrade to Scale" ever being rendered.
-      expect(gate(spent, 'assistant', 'credits').needs, `${plan} has no upgrade`).toBeNull()
+      expect(cloudAiGate(spent).needs, `${plan} has no upgrade`).toBeNull()
     }
   })
 })
@@ -351,18 +349,21 @@ test.describe('the account page reports each paid tier honestly', () => {
   /**
    * Every number the operator is shown, per tier, read off the real page.
    *
-   * Only devices: the AI credit and cloud transcription meters measured
-   * AutoSermon Cloud, which is not live, and are gone from the page.
+   * Devices and AI credits. There is no cloud transcription meter: cloud
+   * transcription is not live.
    */
-  const EXPECTED: Record<'standard' | 'pro' | 'scale', { name: string; devices: string }> = {
-    standard: { name: 'Standard', devices: '0 / 2' },
-    pro: { name: 'Pro', devices: '0 / 3' },
-    scale: { name: 'Scale', devices: '0 / 3' }
+  const EXPECTED: Record<'standard' | 'pro' | 'scale', { name: string; devices: string; credits: string }> = {
+    standard: { name: 'Standard', devices: '0 / 2', credits: '0 / 15,000' },
+    pro: { name: 'Pro', devices: '0 / 3', credits: '0 / 40,000' },
+    scale: { name: 'Scale', devices: '0 / 3', credits: '0 / 40,000' }
   }
 
-  /** Devices are the one meter left; 38 covers the cap itself. */
+  /** 38 covers the device cap itself. */
   const seatMeter = (): Locator =>
     h.page.locator('[class*="listRow"]').filter({ hasText: 'Devices signed in' })
+
+  const creditMeter = (period: 'week' | 'month'): Locator =>
+    h.page.locator('[class*="listRow"]').filter({ hasText: `AI credits this ${period}` })
 
   for (const plan of PAID) {
     test(`${plan} shows its own allowances, not another tier's`, async () => {
@@ -373,8 +374,9 @@ test.describe('the account page reports each paid tier honestly', () => {
       await expect(h.page.getByText('spec32+paid@church.test')).toBeVisible()
       // A cap read from the wrong tier is the whole bug this catches.
       await expect(seatMeter()).toContainText(want.devices)
-      // Nothing on the page promises AutoSermon Cloud.
-      await expect(h.page.getByText(/AI credits|Cloud transcription/)).toHaveCount(0)
+      await expect(creditMeter('month')).toContainText(want.credits)
+      // Nothing on the page promises cloud transcription, which is not live.
+      await expect(h.page.getByText(/Cloud transcription/)).toHaveCount(0)
       // A live subscription says nothing about being inactive.
       await expect(h.page.getByText('subscription inactive')).toBeHidden()
     })
@@ -384,8 +386,9 @@ test.describe('the account page reports each paid tier honestly', () => {
     await asPlan('pro', { active: false })
     await openSettings('account')
 
-    // Free's seat, not Pro's three.
+    // Free's seat, not Pro's three, and Free's weekly credits.
     await expect(seatMeter()).toContainText('0 / 1')
+    await expect(creditMeter('week')).toContainText('0 / 200')
     await expect(h.page.getByText('subscription inactive')).toBeVisible()
 
     // The account is not lost: the operator is still signed in as themselves.
@@ -428,11 +431,10 @@ interface Surface {
 }
 
 /*
- * The AI slide builder, the assistant and the schedule importer are not here. They were plan-gated
- * only because they spent AutoSermon Cloud's credits, and Cloud is not live
- * (`CLOUD_LIVE`): they run on the church's own provider on every plan, and
- * without one they say so. `the AI features ask for a provider` below covers
- * them.
+ * The AI slide builder, the assistant and the schedule importer are not here.
+ * They were plan-gated only to ration AutoSermon Cloud; credits do that now,
+ * on every plan, and on the church's own provider they cost us nothing. The
+ * Cloud AI tests at the end of this file cover them on Cloud.
  */
 const SURFACES: Surface[] = [
   {
@@ -518,10 +520,10 @@ test.describe('what the paid tiers actually unlock in the app', () => {
 
   test('Online Bible search is not plan-locked, and without a provider says it needs one', async () => {
     /*
-     * Online search spent Cloud credits once. Cloud is not live, so it runs on
-     * the church's own provider whatever the plan — a lapsed Pro switches it
-     * on as readily as Standard — and with no provider connected the chip
-     * beside the switch says so and opens Settings → AI providers.
+     * Online search is not sold by any plan: a lapsed Pro switches it on as
+     * readily as Standard. The main process here is signed out, so AutoSermon
+     * Cloud is not a provider, and with no key connected the chip beside the
+     * switch says so and opens Settings → AI providers.
      */
     await asPlan('pro', { active: false })
     await goTo(h.page, 'bible')
@@ -543,7 +545,7 @@ test.describe('what the paid tiers actually unlock in the app', () => {
     await expect(searchChip).toHaveCount(0)
   })
 
-  test('spent Cloud credits lock nothing while Cloud is not live', async () => {
+  test('spent credits lock nothing while Cloud is not the provider in use', async () => {
     await asPlan('pro', { usage: { ...emptyUsage(), since: new Date().toISOString(), credits: 40_000 } })
     await h.page.evaluate(() => {
       const store = (
@@ -552,7 +554,9 @@ test.describe('what the paid tiers actually unlock in the app', () => {
       store.getState().setOverlay({ assistantOpen: true })
     })
 
-    // What the assistant is missing is a provider, not credits or a plan.
+    // The store says Pro with every credit spent, but main is signed out, so
+    // Cloud is not in use: what the assistant is missing is a provider, not
+    // credits or a plan.
     const banner = h.page.getByRole('status').filter({ hasText: /assistant/ })
     await expect(banner).toContainText('The assistant needs an AI provider')
     await expect(banner).not.toContainText('credit')
@@ -586,8 +590,8 @@ test.describe('the renderer cannot grant itself a plan', () => {
       message = err.message
     })
 
-    // Cloud is not live, so main refuses every Cloud completion whatever the
-    // store claims — and with no provider connected it says what to add.
+    // Main is signed out, so it refuses a Cloud completion whatever the store
+    // claims, and with no provider connected it says what to add.
     expect(message, 'main must refuse a cloud completion').toContain('No AI provider is set up')
     expect(message).not.toContain('Standard')
     await asPlan('free', { signedIn: false, active: false, email: null })
@@ -629,7 +633,9 @@ async function launchSeeded(seed: AccountState): Promise<Harness> {
       NODE_ENV: 'test',
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,
-      AUTOSERMON_SKIP_ONBOARDING: '1'
+      AUTOSERMON_SKIP_ONBOARDING: '1',
+      // No token here, and never the real site if there were one.
+      AUTOSERMON_GATEWAY: 'http://127.0.0.1:9'
     },
     timeout: 60_000
   })
@@ -650,7 +656,7 @@ async function launchSeeded(seed: AccountState): Promise<Harness> {
 }
 
 /** What every AI request answers while no provider is connected (ai/providers.ts). */
-const NO_PROVIDER = 'No AI provider is set up. Add one in Settings → AI providers.'
+const NO_PROVIDER = 'No AI provider is set up; sign in for AutoSermon Cloud or add a key in Settings → AI providers.'
 
 /** The error a cloud completion comes back with, or '' when it succeeds. */
 const cloudCompletionError = async (page: Page): Promise<string> => {
@@ -676,19 +682,13 @@ const cloudTranscribeError = async (page: Page): Promise<string> => {
 }
 
 test.describe('main enforces the plan it actually holds', () => {
-  test('an active Pro snapshot passes the gate and fails only for want of a sign-in', async () => {
-    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
+  test('an active Pro snapshot with no token fails cloud transcription only for want of a sign-in', async () => {
+    test.skip(!CLOUD_TRANSCRIPTION_LIVE, 'AutoSermon Cloud transcription is not live')
     const seeded = await launchSeeded(account({ plan: 'pro' }))
     try {
       const state = await invoke<AccountState>(seeded.page, 'account:state')
       expect(state.plan).toBe('pro')
       expect(state.active).toBe(true)
-
-      // Cloud AI is not live, so a paid plan unlocks no Cloud completion:
-      // what is missing is a provider of the church's own, never a plan.
-      const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain(NO_PROVIDER)
-      expect(ai).not.toContain('needs an account on Standard')
 
       const asr = await cloudTranscribeError(seeded.page)
       expect(asr).toContain('Sign in to use AutoSermon Cloud transcription')
@@ -708,25 +708,21 @@ test.describe('main enforces the plan it actually holds', () => {
       expect(state.signedIn).toBe(true)
       expect(effectivePlan(state).id).toBe('free')
 
-      // And a Cloud completion is refused for want of a provider, not a plan.
+      // And a Cloud completion is refused because the plan is paused, with
+      // the way to fix it, rather than dropping to Free's credits.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain(NO_PROVIDER)
+      expect(ai).toContain(CLOUD_INACTIVE)
     } finally {
       await seeded.close()
     }
   })
 
-  test('a Standard snapshot with the month spent is refused on quota, not on tier', async () => {
-    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
+  test('a Standard snapshot with the month spent refuses cloud transcription on quota, not on tier', async () => {
+    test.skip(!CLOUD_TRANSCRIPTION_LIVE, 'AutoSermon Cloud transcription is not live')
     const seeded = await launchSeeded(
       used('standard', { credits: PAID_LIMITS.standard.credits, minutes: PAID_LIMITS.standard.minutes })
     )
     try {
-      // Spent Cloud credits lock nothing while Cloud is not live.
-      const ai = await cloudCompletionError(seeded.page)
-      expect(ai).toContain(NO_PROVIDER)
-      expect(ai).not.toContain('needs an account')
-
       const asr = await cloudTranscribeError(seeded.page)
       expect(asr).toContain('You have used every cloud transcription minute on Standard.')
     } finally {
@@ -758,11 +754,11 @@ test.describe('main enforces the plan it actually holds', () => {
       expect(state.usage.credits, 'last month’s credits must not carry over').toBe(0)
       expect(state.usage.minutes).toBe(0)
 
-      // And the gate opens again: the refusal is gone, and what is left is the
-      // missing credential.
+      // And the gate opens again: the refusal is gone, and what is left is
+      // reaching the gateway, which this profile has no token for.
       const ai = await cloudCompletionError(seeded.page)
-      expect(ai).not.toContain('every AI credit')
-      expect(ai).toContain(NO_PROVIDER)
+      expect(ai).not.toContain('credits are used up')
+      expect(ai).toContain('Could not reach AutoSermon Cloud')
     } finally {
       await seeded.close()
     }
@@ -779,6 +775,134 @@ test.describe('main enforces the plan it actually holds', () => {
     } finally {
       await seeded.close()
     }
+  })
+})
+
+/* ------------------------------------ AutoSermon Cloud AI, stood in */
+
+/**
+ * Paid plans on AutoSermon Cloud AI, against a stand-in gateway
+ * (./cloud-gateway.ts) — never the real site or DigitalOcean.
+ *
+ * One app, signed in with a token the stand-in accepts and no AI key of its
+ * own. The plan and the credits are changed on the stand-in's snapshot and
+ * read back with `account:refresh`, the way a real sync would.
+ */
+test.describe('AutoSermon Cloud AI on the paid plans', () => {
+  let gw: CloudGateway
+  let cloudApp: Harness
+
+  const setPlan = async (plan: PlanId, credits = 0): Promise<void> => {
+    gw.snapshot.plan = plan
+    gw.snapshot.active = true
+    gw.snapshot.usage.credits = credits
+    await invoke(cloudApp.page, 'account:refresh')
+    await expect
+      .poll(async () => {
+        const a = await invoke<AccountState>(cloudApp.page, 'account:state')
+        return `${a.plan}:${a.usage.credits}`
+      })
+      .toBe(`${plan}:${credits}`)
+  }
+
+  const complete = async (feature?: string): Promise<{ text: string; error: string }> => {
+    let error = ''
+    const res = await invoke<{ text: string }>(cloudApp.page, 'ai:complete', {
+      model: '',
+      messages: [{ role: 'user', content: 'One sentence on Psalm 23.' }],
+      ...(feature ? { feature } : {})
+    }).catch((err: Error) => {
+      error = err.message
+      return { text: '' }
+    })
+    return { text: res.text, error }
+  }
+
+  test.beforeAll(async () => {
+    gw = await startCloudGateway('pro')
+    cloudApp = await launch({ userData: signedInProfile(gw), env: { ...NO_AI_KEYS, AUTOSERMON_GATEWAY: gw.url } })
+    // A local Ollama must not count as the church's own provider here.
+    await invoke(cloudApp.page, 'settings:patch', { ai: { providers: { ollama: { baseUrl: 'http://127.0.0.1:9' } } } })
+    await expect
+      .poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).syncedAt, { timeout: 20_000 })
+      .toBeTruthy()
+    await invoke(cloudApp.page, 'ai:providers')
+  })
+
+  test.afterAll(async () => {
+    await cloudApp?.close()
+    await gw?.close()
+  })
+
+  test('an active Pro account is answered by AutoSermon Cloud, through the gateway, with the device token', async () => {
+    await setPlan('pro')
+    const before = gw.chats.length
+    const { text, error } = await complete()
+    expect(error).toBe('')
+    expect(text).toBe(STAND_IN_ANSWER)
+    expect(gw.chats.length).toBe(before + 1)
+    const chat = gw.chats[gw.chats.length - 1]
+    expect(chat.path).toBe('/api/v1/ai/chat')
+    expect(chat.auth).toBe(`Bearer ${gw.token}`)
+    // The gateway's count is the one the app shows.
+    await expect
+      .poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).usage.credits)
+      .toBe(gw.snapshot.usage.credits)
+  })
+
+  test('a Standard account with the month spent is refused on quota before anything is sent', async () => {
+    await setPlan('standard', PAID_LIMITS.standard.credits)
+    const before = gw.chats.length
+    const { error } = await complete()
+    expect(error).toContain('This month’s AI credits are used up; upgrade to Pro or add an AI provider key.')
+    expect(error).not.toContain('needs an account')
+    expect(gw.chats.length).toBe(before)
+  })
+
+  test('a spent Pro account is offered no upgrade, only its own key', async () => {
+    await setPlan('pro', PAID_LIMITS.pro.credits)
+    const { error } = await complete()
+    expect(error).toContain('This month’s AI credits are used up; add an AI provider key to keep going.')
+    expect(error).not.toMatch(/Scale/)
+  })
+
+  test('recap slides on Cloud stay a Pro feature, and the gateway is told which feature it is', async () => {
+    await setPlan('standard')
+    const before = gw.chats.length
+    const refused = await complete('recapSlides')
+    expect(refused.error).toContain('Sermon recap slides is included with Pro.')
+    expect(gw.chats.length).toBe(before)
+
+    await setPlan('pro')
+    const allowed = await complete('recapSlides')
+    expect(allowed.error).toBe('')
+    expect(gw.chats[gw.chats.length - 1].feature).toBe('recapSlides')
+    // A request for no plan feature names none.
+    await complete()
+    expect(gw.chats[gw.chats.length - 1].feature).toBeNull()
+  })
+
+  test('a lapsed subscription pauses Cloud with the way to fix it', async () => {
+    gw.snapshot.active = false
+    await invoke(cloudApp.page, 'account:refresh')
+    await expect.poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).active).toBe(false)
+    const before = gw.chats.length
+    const { error } = await complete()
+    expect(error).toContain(CLOUD_INACTIVE)
+    expect(gw.chats.length).toBe(before)
+    await setPlan('pro')
+  })
+
+  test('the account page shows the credits the gateway counted', async () => {
+    await setPlan('standard', 1234)
+    await cloudApp.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+        .getState()
+        .setSettingsPage('account')
+    )
+    await expect(
+      cloudApp.page.locator('[class*="listRow"]').filter({ hasText: 'AI credits this month' })
+    ).toContainText('1,234 / 15,000')
   })
 })
 

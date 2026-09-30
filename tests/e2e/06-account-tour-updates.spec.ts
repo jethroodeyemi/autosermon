@@ -380,8 +380,9 @@ test.describe('feature gating', () => {
   })
 
   test('the AI slide builder names no plan, and asks for a provider on every plan', async () => {
-    // AutoSermon Cloud is not live, so AI runs on the church's own provider
-    // whatever the plan; with none connected the button says so.
+    // The plan here is the renderer's only; main is signed out, so AutoSermon
+    // Cloud is not a provider and no plan stands in for one. With no key
+    // connected the button says so.
     const { page } = h
     await goTo(page, 'service')
 

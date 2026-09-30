@@ -10,7 +10,6 @@
 import { readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
-import { CLOUD_LIVE } from '@shared/cloud'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
 import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
@@ -380,6 +379,8 @@ export const coerceMessage = (v: unknown): Message | null => {
     themeId: nullableStr(v.themeId),
     dismiss: coerceDismiss(v.dismiss),
     values,
+    // Only an explicit true: a message reaches the phone page when someone chose that.
+    ...(v.phonePage === true ? { phonePage: true } : {}),
     createdAt: num(v.createdAt, now),
     updatedAt: num(v.updatedAt, now)
   }
@@ -556,10 +557,11 @@ export const coerceTemplate = (v: unknown): TextTemplate | null => {
      * and on every load: the option could not be chosen, and the shipped
      * templates lost it on second launch.
      */
-    // New templates used to pin 'cloud'. While Cloud is not live such a pin
-    // follows the operator's default instead of failing every time it runs.
+    // New templates used to pin 'cloud' by default, so a pin to it is never a
+    // choice: it follows the operator's default instead. Cloud AI spends the
+    // plan's credits, and an old template must not start doing that on its own.
     aiProvider:
-      v.aiProvider === '' || (v.aiProvider === 'cloud' && !CLOUD_LIVE) ? '' : oneOf<(typeof PROVIDERS)[number] | ''>(v.aiProvider, PROVIDERS, ''),
+      v.aiProvider === '' || v.aiProvider === 'cloud' ? '' : oneOf<(typeof PROVIDERS)[number] | ''>(v.aiProvider, PROVIDERS, ''),
     aiModel: str(v.aiModel),
     layouts: arr(v.layouts)
       .filter((n): n is number => typeof n === 'number')

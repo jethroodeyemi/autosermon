@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
 import type { AccountState } from '../../src/shared/entitlements'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 import type {
   Detection,
   ProgramState,
@@ -1000,7 +1000,7 @@ test.describe('the removed browser mode cannot come back', () => {
     // Deepgram and AssemblyAI were listed as "not supported yet": no key could be saved for them.
     const picker = h.page.locator('select', { has: h.page.locator('option', { hasText: 'AutoSermon Cloud' }) }).first()
     const offered = (await picker.locator('option').allInnerTexts()).map((o) => o.trim())
-    expect(offered).toEqual([CLOUD_LIVE ? 'AutoSermon Cloud' : 'AutoSermon Cloud (coming soon)', 'OpenAI', 'Groq', 'Google Gemini'])
+    expect(offered).toEqual([CLOUD_TRANSCRIPTION_LIVE ? 'AutoSermon Cloud' : 'AutoSermon Cloud (coming soon)', 'OpenAI', 'Groq', 'Google Gemini'])
     await expect(h.page.getByText(/not supported yet/i)).toHaveCount(0)
     // AutoSermon Cloud runs on the account; the key field it showed was read by nothing.
     await expect(h.page.getByText('AutoSermon Cloud API key')).toHaveCount(0)
@@ -1013,7 +1013,7 @@ test.describe('the removed browser mode cannot come back', () => {
 
     // A settings file from before still names a removed provider: it is taken back to one that exists.
     await invoke(h.page, 'settings:patch', { transcription: { cloudProvider: 'deepgram' } })
-    expect((await invoke<Saved>(h.page, 'settings:get')).transcription.cloudProvider).toBe(CLOUD_LIVE ? 'autosermon' : 'openai')
+    expect((await invoke<Saved>(h.page, 'settings:get')).transcription.cloudProvider).toBe(CLOUD_TRANSCRIPTION_LIVE ? 'autosermon' : 'openai')
 
     await invoke(h.page, 'settings:patch', { transcription: { mode: before.mode, cloudProvider: before.cloudProvider } })
   })
@@ -1370,7 +1370,7 @@ test.describe('session history and export', () => {
  * pre-seeded user-data directory and a gateway it controls.
  */
 test.describe('cloud minutes and entitlements', () => {
-  test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
+  test.skip(!CLOUD_TRANSCRIPTION_LIVE, 'AutoSermon Cloud transcription is not live')
   let seeded: { page: Page; close: () => Promise<void> } | null = null
 
   test.beforeAll(async () => {

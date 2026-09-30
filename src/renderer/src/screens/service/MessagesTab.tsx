@@ -17,6 +17,7 @@ import {
   PromptDialog,
   Segmented,
   Select,
+  Toggle,
   cx,
   useMenu,
   useToast,
@@ -390,6 +391,19 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
           />
           <span>s</span>
         </span>
+      </div>
+
+      {/* Listed at /messages on the LAN, behind the remote PIN, for the nursery or the welcome desk. */}
+      <div className={r.inline} style={{ justifyContent: 'space-between', gap: 10 }}>
+        <span className={r.field}>
+          Phone page
+          <span className={r.hint}>Staff can show it from a phone</span>
+        </span>
+        <Toggle
+          checked={message.phonePage === true}
+          aria-label="Phone page"
+          onChange={(on) => save({ phonePage: on })}
+        />
       </div>
 
       <div className={r.inline} style={{ justifyContent: 'flex-end' }}>

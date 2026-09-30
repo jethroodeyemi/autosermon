@@ -34,7 +34,6 @@ import {
 import { SlideView } from '@/components/slide/SlideView'
 import { AiProviderNeeded } from '@/components/AiProviderNeeded'
 import { effectiveAiProvider } from '@/lib/aiProvider'
-import { CLOUD_LIVE, CLOUD_SOON } from '@shared/cloud'
 import c from '../settings.module.css'
 
 const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
@@ -431,14 +430,13 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                       // default, so a template does not go stale when they
                       // switch providers.
                       { value: '', label: 'Default provider' },
-                      ...(Object.keys(PROVIDER_NAMES) as AiProviderId[]).map((id) => {
-                        const soon = id === 'cloud' && !CLOUD_LIVE
-                        return {
-                          value: id,
-                          label: soon ? `${PROVIDER_NAMES[id]} (${CLOUD_SOON})` : PROVIDER_NAMES[id],
-                          disabled: soon
-                        }
-                      })
+                      // Not AutoSermon Cloud: a template pinned to it would
+                      // spend credits whatever the default says, and old
+                      // templates pinned it without anyone choosing (see
+                      // coerceTemplate in formats.ts). Default reaches Cloud.
+                      ...(Object.keys(PROVIDER_NAMES) as AiProviderId[])
+                        .filter((id) => id !== 'cloud')
+                        .map((id) => ({ value: id, label: PROVIDER_NAMES[id] }))
                     ]}
                   />
                 </label>

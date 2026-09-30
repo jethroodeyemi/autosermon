@@ -772,7 +772,8 @@ test.describe('setup fits its panel', () => {
     for (let i = 0; i < 8; i += 1) {
       await goToStep(h, i)
       const worst = await h.page.evaluate(() => {
-        const body = document.querySelector('[class*="_body_"]')
+        // Setup's own body: the screen behind it has panes with _body_ classes too.
+        const body = document.querySelector('[role="dialog"][aria-label="Set up AutoSermon"] [class*="_body_"]')
         if (!body) return { scroll: 0, over: 0 }
         const panel = body.getBoundingClientRect()
         let over = 0

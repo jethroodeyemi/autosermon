@@ -159,8 +159,9 @@ const Illustration: React.FC = () => (
  *
  * Each card is the plan's name, price and blurb from the shared entitlements
  * table, which say what the plan adds in the website's own words. The derived
- * "Adds …" feature list and the AI credit and cloud minute allowances are
- * gone: they promised AutoSermon Cloud, which is not live.
+ * "Adds …" feature list and the allowances are not repeated here: AI credits
+ * show on Settings → Account and the AutoSermon Cloud card once signed in, and
+ * cloud transcription minutes are not live.
  */
 const PlanStep: React.FC = () => {
   const account = useStore((st) => st.account)

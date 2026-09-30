@@ -49,7 +49,7 @@ export const QuickImportModal: React.FC = () => {
   const open = useStore((st) => st.quickImportOpen)
   const setOverlay = useStore((st) => st.setOverlay)
   const templates = useStore((st) => st.templates)
-  const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
+  const slideBuilder = useAiEntitlement()
   const ai = useAiProvider()
   const items = useStore((st) => st.items)
   const activeItemId = useStore((st) => st.activeItemId)

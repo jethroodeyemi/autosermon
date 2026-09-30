@@ -31,12 +31,14 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, startFakeAsr, storeState, type FakeAsr } from './helpers'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { NO_AI_KEYS, goTo, invoke, launch, startFakeAsr, storeState, type FakeAsr, type Harness } from './helpers'
+import { signedInProfile, startCloudGateway, STAND_IN_ANSWER, type CloudGateway } from './cloud-gateway'
+import { CLOUD_TRANSCRIPTION_LIVE } from '../../src/shared/cloud'
 import {
   FEATURE_LABELS,
   PLANS,
   atDeviceLimit,
+  cloudAiGate,
   effectivePlan,
   emptyUsage,
   gate,
@@ -113,7 +115,10 @@ async function launchWithAccount(account: AccountState): Promise<void> {
       NODE_ENV: 'test',
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,
-      AUTOSERMON_SKIP_ONBOARDING: '1'
+      AUTOSERMON_SKIP_ONBOARDING: '1',
+      // Never the real site: this profile has no token, but nothing here
+      // should be able to find the live gateway if it had one.
+      AUTOSERMON_GATEWAY: 'http://127.0.0.1:9'
     },
     timeout: 60_000
   })
@@ -185,18 +190,9 @@ test.describe('what Free is, feature by feature', () => {
   test('the feature list is the one this file has verdicts for', () => {
     // A new FeatureId with no decision below would otherwise be silently
     // untested — and an untested feature is one nobody gated.
-    expect(FEATURES).toEqual([
-      'cloudTranscription',
-      'smartBibleSearch',
-      'aiSlideBuilder',
-      'aiImagesHd',
-      'proPresenter',
-      'webOutput',
-      'assistant',
-      'scheduleImporter',
-      'recapSlides',
-      'advancedExport'
-    ])
+    // The AI features are not here: credits ration AutoSermon Cloud on every
+    // plan, so no tier sells them (section 7 covers Cloud AI on Free).
+    expect(FEATURES).toEqual(['cloudTranscription', 'aiImagesHd', 'proPresenter', 'webOutput', 'recapSlides', 'advancedExport'])
   })
 
   test('Free unlocks cloud transcription and nothing else', () => {
@@ -297,25 +293,19 @@ test.describe('the Free limits, exactly', () => {
     expect(usedFraction(freeAccount({ credits: 100 }), 'credits')).toBeCloseTo(0.5, 5)
   })
 
-  test('the weekly credit allowance is currently unreachable on Free', () => {
+  test('the weekly credit allowance is Free’s to spend, on AutoSermon Cloud', () => {
     /*
-     * Every credit-metered call site keys on a feature Free does not have:
-     * ai/index.ts gates cloud completions on 'assistant', the Bible tabs on
-     * 'smartBibleSearch', the slide builder on 'aiSlideBuilder' and the
-     * schedule importer on 'scheduleImporter'. The tier gate therefore always
-     * refuses first and the quota branch is never reached — a Free account can
-     * hold 200 credits for ever with no way to spend one.
-     *
-     * Asserted rather than assumed, because the pricing page sells "200 AI
-     * credits / week" on Free. If a credit-metered feature is ever added to
-     * Free this fails, and the quota path below it then needs its own cover.
+     * The pricing page sells "200 AI credits / week" on Free. Cloud AI used to
+     * be gated on features Free did not have, so those credits could never be
+     * spent; now Cloud gates on the account and the credits alone, so the
+     * quota branch is what stops a Free account, at exactly 200.
      */
-    const meteredFeatures: FeatureId[] = ['assistant', 'smartBibleSearch', 'aiSlideBuilder', 'scheduleImporter']
-    for (const feature of meteredFeatures) {
-      const spent = gate(freeAccount({ credits: 200 }), feature, 'credits')
-      expect(spent.reason, `${feature} should be refused on tier, before quota`).toBe('upgrade')
-    }
-    expect(PLANS.free.features.some((f) => meteredFeatures.includes(f))).toBe(false)
+    expect(cloudAiGate(freeAccount({ credits: 199 })).allowed).toBe(true)
+    const spent = cloudAiGate(freeAccount({ credits: 200 }))
+    expect(spent.allowed).toBe(false)
+    expect(spent.reason).toBe('quota')
+    expect(spent.needs?.id).toBe('standard')
+    expect(spent.message).toBe('This week’s AI credits are used up; upgrade to Standard or add an AI provider key.')
   })
 
   test('120 cloud minutes, and the gate turns at exactly 120', () => {
@@ -372,7 +362,7 @@ test.describe('the app honours a spent Free allowance', () => {
   })
 
   test('starting AutoSermon Cloud transcription is refused, and says which allowance is gone', async () => {
-    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
+    test.skip(!CLOUD_TRANSCRIPTION_LIVE, 'AutoSermon Cloud transcription is not live')
     await invoke(page, 'transcribe:stop').catch(() => undefined)
     const before = (await invoke<AccountState>(page, 'account:state')).usage.minutes
 
@@ -419,13 +409,6 @@ test.describe('the app honours a spent Free allowance', () => {
     expect(slides.length).toBeGreaterThan(0)
   })
 
-  test('the assistant with no AI provider asks for one instead of answering', async () => {
-    // AutoSermon Cloud is not live, so nothing is answered on our account: the
-    // church's own provider is the only way the assistant runs, on any plan.
-    const reply = await invoke<{ text: string }>(page, 'ai:assistant', 'Summarise the sermon', {}, 'spec31-conv')
-    expect(reply.text).toMatch(/No AI provider is set up/)
-  })
-
   test('unmetered work still runs, because Free is not a lock-out', async () => {
     // The whole point of falling back to Free rather than locking the account
     // is that the church still runs on Sunday. Remote transcription draws on
@@ -456,8 +439,16 @@ test.describe('signed out', () => {
     expect(account.usage.credits).toBe(0)
   })
 
+  test('the assistant signed out, with no provider, asks for a sign-in or a key instead of answering', async () => {
+    // Signed out there is nobody to bill, so AutoSermon Cloud is never used:
+    // the reply names both ways to get an AI provider.
+    const reply = await invoke<{ text: string }>(page, 'ai:assistant', 'Summarise the sermon', {}, 'spec31-conv')
+    expect(reply.text).toMatch(/No AI provider is set up/)
+    expect(reply.text).toMatch(/sign in for AutoSermon Cloud/i)
+  })
+
   test('cloud transcription is refused for want of an account, not for want of minutes', async () => {
-    test.skip(!CLOUD_LIVE, 'AutoSermon Cloud is not live')
+    test.skip(!CLOUD_TRANSCRIPTION_LIVE, 'AutoSermon Cloud transcription is not live')
     // Free includes the feature and the allowance is now untouched, so the tier
     // gate opens — and the app must still refuse, because there is no account
     // to bill. Getting this the wrong way round would tell a brand new operator
@@ -689,8 +680,8 @@ test.describe('the UI blocks what Free cannot start', () => {
       return label
     }
 
-    // AutoSermon Cloud is not live, so a stale 'cloud' choice is read as none,
-    // and nothing here is sold on a plan.
+    // Signed out, a choice of AutoSermon Cloud cannot be used, and nothing
+    // here is sold on a plan either way.
     await invoke(page, 'settings:patch', { ai: { defaultProvider: 'cloud' } })
     await page.waitForTimeout(300)
     expect(await importerLabel()).not.toContain('Standard')
@@ -814,5 +805,132 @@ test.describe('a gate never interrupts work already on screen', () => {
   test('clearing the output stays the operator’s decision, never the gate’s', async () => {
     await invoke(page, 'program:clear')
     expect((await invoke<ProgramState>(page, 'program:state')).content).toBeNull()
+  })
+})
+
+/* ------------------------------------ 7. AutoSermon Cloud AI on Free */
+
+/**
+ * Cloud AI on the Free plan, against a stand-in gateway (./cloud-gateway.ts),
+ * never the real site or DigitalOcean.
+ *
+ * A second app, signed in on Free with a token the stand-in accepts and no AI
+ * key of its own, so the only provider that can answer is AutoSermon Cloud.
+ */
+test.describe('AutoSermon Cloud AI on Free', () => {
+  let gw: CloudGateway
+  let cloudApp: Harness
+
+  test.beforeAll(async () => {
+    gw = await startCloudGateway('free')
+    cloudApp = await launch({
+      userData: signedInProfile(gw),
+      env: { ...NO_AI_KEYS, AUTOSERMON_GATEWAY: gw.url }
+    })
+    // A local Ollama must not count as the church's own provider here.
+    await invoke(cloudApp.page, 'settings:patch', { ai: { providers: { ollama: { baseUrl: 'http://127.0.0.1:9' } } } })
+    await expect
+      .poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).syncedAt, { timeout: 20_000 })
+      .toBeTruthy()
+    await invoke(cloudApp.page, 'ai:providers')
+  })
+
+  test.afterAll(async () => {
+    await cloudApp?.close()
+    await gw?.close()
+  })
+
+  const ask = async (): Promise<{ text: string; error: string }> => {
+    let error = ''
+    const res = await invoke<{ text: string }>(cloudApp.page, 'ai:complete', {
+      model: '',
+      messages: [{ role: 'user', content: 'Two lines about grace.' }]
+    }).catch((err: Error) => {
+      error = err.message
+      return { text: '' }
+    })
+    return { text: res.text, error }
+  }
+
+  test('with no key of its own, a signed-in Free account is answered by AutoSermon Cloud', async () => {
+    const providers = await invoke<Array<{ id: string; configured: boolean }>>(cloudApp.page, 'ai:providers')
+    expect(providers.find((p) => p.id === 'cloud')?.configured).toBe(true)
+
+    const before = gw.chats.length
+    const { text, error } = await ask()
+    expect(error).toBe('')
+    expect(text).toBe(STAND_IN_ANSWER)
+    expect(gw.chats.length).toBe(before + 1)
+    const chat = gw.chats[gw.chats.length - 1]
+    expect(chat.path).toBe('/api/v1/ai/chat')
+    expect(chat.auth, 'the device token, not an API key').toBe(`Bearer ${gw.token}`)
+  })
+
+  test('the gateway meters the credits once, and the app shows its total', async () => {
+    const used = gw.snapshot.usage.credits
+    await expect
+      .poll(async () => (await invoke<AccountState>(cloudApp.page, 'account:state')).usage.credits)
+      .toBe(used)
+    // Metered by the gateway as it answered, so never reported again: a
+    // second report would charge the church twice for one request.
+    await invoke(cloudApp.page, 'account:refresh')
+    expect(gw.reports.every((r) => !Number(r.usedCredits ?? 0))).toBe(true)
+    expect(gw.snapshot.usage.credits).toBe(used)
+  })
+
+  test('a spent week is refused before anything is sent, with the way out', async () => {
+    gw.snapshot.usage.credits = PLANS.free.limits.aiCredits
+    await invoke(cloudApp.page, 'account:refresh')
+    const before = gw.chats.length
+    const { error } = await ask()
+    expect(error).toContain('This week’s AI credits are used up; upgrade to Standard or add an AI provider key.')
+    expect(gw.chats.length, 'nothing reaches the gateway once the week is spent').toBe(before)
+  })
+
+  test('the gateway’s own refusal reaches the operator in its own words', async () => {
+    gw.snapshot.usage.credits = 0
+    await invoke(cloudApp.page, 'account:refresh')
+    const sentence = 'Your Free plan covers 1 device for AutoSermon Cloud; sign one out in the workspace or upgrade.'
+    gw.refuseNext(403, sentence, 'device_limit')
+    expect((await ask()).error).toContain(sentence)
+  })
+
+  test('a key of the church’s own comes first when no provider is chosen', async () => {
+    await invoke(cloudApp.page, 'settings:setSecret', 'openai', 'sk-spec31-own-key')
+    await invoke(cloudApp.page, 'settings:patch', { ai: { providers: { openai: { baseUrl: `${gw.url}/v1` } } } })
+    try {
+      const cloudBefore = gw.chats.length
+      const ownBefore = gw.ownKey.length
+      expect((await ask()).text).toBe(STAND_IN_ANSWER)
+      expect(gw.ownKey.length, 'the church’s own provider answered').toBe(ownBefore + 1)
+      expect(gw.chats.length, 'and no credits were spent').toBe(cloudBefore)
+
+      // Choosing Cloud explicitly wins over the key.
+      await invoke(cloudApp.page, 'settings:patch', { ai: { defaultProvider: 'cloud' } })
+      await ask()
+      expect(gw.chats.length).toBe(cloudBefore + 1)
+    } finally {
+      await invoke(cloudApp.page, 'settings:patch', { ai: { defaultProvider: '' } })
+      await invoke(cloudApp.page, 'settings:clearSecret', 'openai')
+      // Re-reads the keychain, so the removed key stops counting at once.
+      await invoke(cloudApp.page, 'ai:providers')
+    }
+  })
+
+  test('the AI providers page shows the credits left, and signing out takes Cloud away', async () => {
+    await cloudApp.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
+        .getState()
+        .setSettingsPage('ai')
+    )
+    const left = PLANS.free.limits.aiCredits - gw.snapshot.usage.credits
+    await expect(cloudApp.page.getByTestId('cloud-credits')).toContainText(`${left.toLocaleString()} of 200 left this week`)
+
+    await invoke(cloudApp.page, 'account:signOut')
+    const before = gw.chats.length
+    const { error } = await ask()
+    expect(error).toMatch(/No AI provider is set up/)
+    expect(error).toMatch(/sign in for AutoSermon Cloud/i)
+    expect(gw.chats.length, 'signed out, nothing goes to Cloud').toBe(before)
   })
 })

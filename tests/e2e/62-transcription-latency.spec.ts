@@ -237,6 +237,8 @@ test('a spoken line reaches the transcript within a few seconds of being said', 
    * window, the queue and the inference together.
    */
   const delay = (seenAt[0] - audioStarted) / 1000
+  // Both numbers, pass or fail, so a slower build shows before it fails.
+  console.log(`latency: first line after ${delay.toFixed(2)}s, stamped ${first.t}s`)
   expect(delay, `the first line took ${delay.toFixed(1)}s to appear`).toBeLessThan(6)
 
   /*

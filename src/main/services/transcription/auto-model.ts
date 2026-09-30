@@ -26,7 +26,7 @@ import type { ServiceContext } from '../../context'
 import type { ModelSetup, TranscriptionMode } from '../../../shared/types'
 import { log } from '../../log'
 import {
-  anyLocalModelInstalled,
+  anyLocalModelRunnable,
   engineInstallable,
   findLocalBinary,
   installLocalEngine,
@@ -76,13 +76,17 @@ export const wantsAutoInstall = (facts: {
   /** Setup finished or skipped; it is where the sermon language is chosen. */
   onboarded: boolean
   mode: TranscriptionMode
-  anyInstalled: boolean
+  /**
+   * A model that can start, engine and all (modes.ts modelRunnable). Weights
+   * without their engine do not count: the install then fetches the engine.
+   */
+  anyRunnable: boolean
   record: SetupRecord | null
 }): boolean =>
   facts.enabled &&
   facts.onboarded &&
   facts.mode === 'local' &&
-  !facts.anyInstalled &&
+  !facts.anyRunnable &&
   (facts.record === null || facts.record.state === 'started')
 
 /** Said where the Whisper engine cannot be downloaded, once the model is in place. */
@@ -272,7 +276,7 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
       enabled: autoInstallEnabled(),
       onboarded: settings.ui.onboardingDone,
       mode: settings.transcription.mode,
-      anyInstalled: await anyLocalModelInstalled(ctx),
+      anyRunnable: await anyLocalModelRunnable(ctx),
       record: await readRecord(ctx)
     })
     if (go) void run()
@@ -317,7 +321,7 @@ export const createModelSetup = (ctx: ServiceContext, onChange: () => void): Mod
 
     refresh: async () => {
       if (active || !setup) return
-      if (setup.state === 'failed' && (await anyLocalModelInstalled(ctx))) show(null)
+      if (setup.state === 'failed' && (await anyLocalModelRunnable(ctx))) show(null)
       else if (setup.state === 'manual' && (await findLocalBinary(ctx))) show(null)
     },
 

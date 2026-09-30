@@ -1,48 +1,79 @@
 /**
- * AutoSermon Cloud — the hosted tier.
+ * AutoSermon Cloud — AI on the plan's credits.
  *
- * The service is not live (see `CLOUD_LIVE`), so this provider has no models
- * and every completion fails with a sentence that tells the operator to
- * choose another provider. Nothing selects it by default: the settings
- * sanitizer moves a saved choice of Cloud to "no provider". Once it is live
- * the endpoint speaks the OpenAI dialect at https://api.autosermon.app/v1/chat.
+ * Talks to the site's gateway (the account's own, see `baseUrlFor`) with the
+ * device's short-lived bearer token instead of an API key:
+ *
+ *   POST {gateway}/api/v1/ai/chat     an OpenAI-shaped chat body
+ *   GET  {gateway}/api/v1/ai/models   one model, and the Test button
+ *
+ * The gateway chooses the model, caps the answer, checks the plan and credits
+ * and meters the tokens, so this sends the request as it is and reads back
+ * what it cost. A refusal (credits spent, subscription inactive, too many
+ * requests) arrives as one sentence that names the fix, and `mapStatus` in
+ * providers.ts shows it as it is.
  */
 import type { AiCompletionResponse, AiModelInfo } from '@shared/types'
-import { CLOUD_LIVE } from '@shared/cloud'
-import { openaiComplete, openaiListModels, type OpenAiCompatible } from './openai'
+import { fromOpenAi, openaiBody, type WireChatResponse } from './openai'
 import {
   AiError,
   CLOUD_NOT_CONNECTED,
   DEFAULT_BASE_URLS,
-  DEFAULT_MODELS,
+  asArray,
+  asNumber,
+  asRecord,
+  asString,
+  httpJson,
   trimBase,
-  type Provider,
-  type ProviderKey
+  type Provider
 } from './providers'
 
-const options = (key: ProviderKey, baseUrl?: string): OpenAiCompatible => ({
-  provider: 'cloud',
-  baseUrl: trimBase(baseUrl, DEFAULT_BASE_URLS.cloud),
-  key,
-  chatPath: '/chat',
-  modelsPath: '/models'
-})
+interface CloudBill {
+  autosermon?: { credits?: unknown; used?: unknown }
+}
+
+const base = (baseUrl?: string): string => trimBase(baseUrl, DEFAULT_BASE_URLS.cloud)
 
 export const cloudProvider: Provider = {
   id: 'cloud',
   name: 'AutoSermon Cloud',
 
   listModels: async (key, baseUrl): Promise<AiModelInfo[]> => {
-    // No service, or no account: an empty list is the truthful answer.
-    if (!CLOUD_LIVE || !key) return []
-    const models = await openaiListModels(options(key, baseUrl))
-    return models.length
-      ? models
-      : [{ id: DEFAULT_MODELS.cloud, name: 'AutoSermon Standard', vision: true }]
+    if (!key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
+    const res = await httpJson<{ data?: unknown }>({
+      provider: 'cloud',
+      url: `${base(baseUrl)}/ai/models`,
+      headers: { authorization: `Bearer ${key}` },
+      timeoutMs: 20_000
+    })
+    const models: AiModelInfo[] = []
+    for (const entry of asArray(res.data)) {
+      const record = asRecord(entry)
+      const id = asString(record?.id)
+      if (!id) continue
+      models.push({ id, name: asString(record?.name) || id, vision: record?.vision === true, embedding: false })
+    }
+    return models
   },
 
   complete: async (req, key, baseUrl, signal): Promise<AiCompletionResponse> => {
-    if (!CLOUD_LIVE || !key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
-    return openaiComplete(options(key, baseUrl), req, signal)
+    if (!key) throw new AiError('cloud', CLOUD_NOT_CONNECTED)
+    const res = await httpJson<WireChatResponse & CloudBill>({
+      provider: 'cloud',
+      url: `${base(baseUrl)}/ai/chat`,
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${key}`,
+        ...(req.feature ? { 'x-autosermon-feature': req.feature } : {})
+      },
+      body: openaiBody(req),
+      signal
+    })
+    const charged = asNumber(res.autosermon?.credits)
+    const used = asNumber(res.autosermon?.used)
+    return {
+      ...fromOpenAi(res, req),
+      ...(charged !== null && used !== null ? { credits: { charged, used } } : {})
+    }
   }
 }

@@ -326,6 +326,8 @@ export interface Message {
   dismiss: 'manual' | number
   /** The last value typed for each fill-in, offered again next time. */
   values: Record<string, string>
+  /** Listed on the /messages phone page, behind the remote PIN. Off unless set. */
+  phonePage?: boolean
   createdAt: number
   updatedAt: number
 }
@@ -1299,6 +1301,8 @@ export interface AiCompletionRequest {
   json?: Record<string, unknown>
   tools?: Array<{ name: string; description: string; parameters: Record<string, unknown> }>
   signalId?: string
+  /** The plan feature this request serves, which AutoSermon Cloud also checks. */
+  feature?: import('./entitlements').FeatureId
 }
 
 export interface AiCompletionResponse {
@@ -1307,6 +1311,8 @@ export interface AiCompletionResponse {
   usage?: { input: number; output: number }
   model: string
   provider: AiProviderId
+  /** AutoSermon Cloud only: credits this request cost, and the window's total after it. */
+  credits?: { charged: number; used: number }
 }
 
 /* ------------------------------------------------------------- settings */

@@ -1565,6 +1565,7 @@ const mod: ServiceModule = {
       saveSchedule: async (schedule) => saveSchedule(schedule),
       getProp: (id) => library.getProp(id),
       getMessage: (id) => library.getMessage(id),
+      messages: () => [...library.messages],
       messageThemeFor: (message) => library.messageThemeFor(message),
       rememberMessageValues: (id, values) => {
         const message = library.getMessage(id)

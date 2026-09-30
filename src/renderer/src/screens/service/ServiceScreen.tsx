@@ -100,7 +100,7 @@ const replaceFirstText = (slide: Slide, text: string): Slide => {
 }
 
 export const ServiceScreen: React.FC = () => {
-  const slideBuilder = useAiEntitlement('aiSlideBuilder', 'credits')
+  const slideBuilder = useAiEntitlement()
   const aiProvider = useAiProvider()
   /* ------------------------------------------------------------ store */
   const settings = useStore((st) => st.settings)

@@ -11,6 +11,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
 import { useStore } from '@/store'
+import { CLOUD_AI_LIVE } from '@shared/cloud'
 import { useLocalPanelSizes } from '@/components/layout/Panels'
 import { Button, Dot, Spinner, Textarea, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import s from './assistant/assistant.module.css'
@@ -39,11 +40,12 @@ export const AssistantDrawer: React.FC = () => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const sendAssistant = useStore((st) => st.sendAssistant)
-  const assistantGate = useAiEntitlement('assistant', 'credits')
+  const assistantGate = useAiEntitlement()
   const clearAssistant = useStore((st) => st.clearAssistant)
   const setOverlay = useStore((st) => st.setOverlay)
   const setSettingsPage = useStore((st) => st.setSettingsPage)
   const refreshProviders = useStore((st) => st.refreshProviders)
+  const signedIn = useStore((st) => st.account.signedIn)
 
   const toast = useToast()
   const { menu, openUnder } = useMenu()
@@ -124,7 +126,7 @@ export const AssistantDrawer: React.FC = () => {
     const value = text.trim()
     if (!value || busy) return
     // Only our hosted tier is gated. A church on its own key pays its own
-    // bill, and `gate` returns allowed for it.
+    // bill, and `useAiEntitlement` returns allowed for it.
     if (!assistantGate.allowed) return
     setDraft('')
     void sendAssistant(value)
@@ -305,13 +307,33 @@ export const AssistantDrawer: React.FC = () => {
                   Turn on
                 </Button>
               ) : locked ? (
-                <Button size="md" onClick={() => void window.autosermon['account:openWorkspace']('billing')}>
-                  {assistantGate.needs ? `Upgrade to ${assistantGate.needs.name}` : 'See plans'}
-                </Button>
+                // Locked only on AutoSermon Cloud: out of credits, or a lapsed plan.
+                assistantGate.reason === 'quota' && !assistantGate.needs ? (
+                  <Button size="md" onClick={openAiSettings}>
+                    AI providers
+                  </Button>
+                ) : (
+                  <Button size="md" onClick={() => void window.autosermon['account:openWorkspace']('billing')}>
+                    {assistantGate.needs ? `Upgrade to ${assistantGate.needs.name}` : 'Update billing'}
+                  </Button>
+                )
               ) : (
-                <Button size="md" variant="primary" onClick={openAiSettings}>
-                  Set up AI provider
-                </Button>
+                <>
+                  {CLOUD_AI_LIVE && !signedIn ? (
+                    <Button
+                      size="md"
+                      onClick={() => {
+                        setOverlay({ assistantOpen: false })
+                        setSettingsPage('account')
+                      }}
+                    >
+                      Sign in
+                    </Button>
+                  ) : null}
+                  <Button size="md" variant="primary" onClick={openAiSettings}>
+                    Set up AI provider
+                  </Button>
+                </>
               )}
             </span>
           </span>
@@ -331,7 +353,13 @@ export const AssistantDrawer: React.FC = () => {
           className={s.input}
           value={draft}
           placeholder={
-            locked ? 'Included with a paid plan' : unconnected ? 'Needs an AI provider' : 'Ask anything…'
+            locked
+              ? assistantGate.reason === 'quota'
+                ? 'No AI credits left'
+                : 'Subscription inactive'
+              : unconnected
+                ? 'Needs an AI provider'
+                : 'Ask anything…'
           }
           aria-label="Message the assistant"
           disabled={busy || blocked}

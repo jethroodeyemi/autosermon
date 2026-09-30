@@ -29,7 +29,9 @@ import type {
   Session,
   Slide
 } from '@shared/types'
-import { CLOUD_LIVE } from '@shared/cloud'
+import { CLOUD_AI_LIVE } from '@shared/cloud'
+import { pickAiProvider } from '@shared/ai-choice'
+import { CLOUD_INACTIVE } from '@shared/entitlements'
 import { makeId } from '@shared/defaults'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
@@ -37,6 +39,8 @@ import { createAssistant, type Assistant } from './assistant'
 import { pingOllama } from './ollama'
 import {
   AiError,
+  CLOUD_NOT_CONNECTED,
+  CLOUD_UNREACHABLE,
   DEFAULT_MODELS,
   hasEnvKey,
   KEYLESS_PROVIDERS,
@@ -91,9 +95,9 @@ const ctxOrThrow = (): ServiceContext => {
 const isConfigured = (provider: AiProviderId): boolean => {
   if (provider === 'ollama') return ollamaReachable
   if (provider === 'cloud') {
-    // Never while the service is not live, whatever the account says: a paid
+    // Never while Cloud AI is not live, whatever the account says: a paid
     // plan would otherwise make it the fallback and every request would fail.
-    if (!CLOUD_LIVE) return false
+    if (!CLOUD_AI_LIVE) return false
     // Usable exactly when the account is signed in on a live subscription.
     const account = ctxRef?.services.account?.state()
     return Boolean(account?.signedIn && account.active)
@@ -118,7 +122,7 @@ const resolveKey = async (provider: AiProviderId): Promise<string | null> => {
   // AutoSermon Cloud is not a BYO-key provider: it rides the signed-in
   // account's subscription, so its "key" is a short-lived account bearer.
   if (provider === 'cloud') {
-    if (!CLOUD_LIVE) return null
+    if (!CLOUD_AI_LIVE) return null
     const token = (await ctxRef?.services.account?.token()) ?? null
     noteKey('cloud', token)
     return token
@@ -185,24 +189,27 @@ const modelFor = (provider: AiProviderId): string => {
 const UNCONNECTED: AiProviderId = 'openai'
 
 /**
- * The provider/model a caller gets when it does not pick one: the operator's
- * choice when that provider is usable, otherwise the first provider that is.
- * '' means the operator has not chosen one, which is how a fresh install
- * starts: the first provider the church connects is then the one used.
+ * The provider/model a caller gets when it does not pick one (`pickAiProvider`
+ * in shared/ai-choice.ts): the operator's choice when that provider is usable,
+ * otherwise the church's own connected provider, otherwise AutoSermon Cloud
+ * when signed in and nothing else was chosen. '' means the operator has not
+ * chosen one, which is how a fresh install starts.
  */
 const defaults = (): { provider: AiProviderId; model: string } => {
   const settings = ctxRef?.settings()
   const chosen = settings?.ai.defaultProvider || null
   const chosenModel = settings?.ai.defaultModel?.trim()
 
-  if (chosen && isConfigured(chosen)) {
-    return { provider: chosen, model: chosenModel || modelFor(chosen) }
+  const picked = pickAiProvider(chosen, isConfigured)
+  if (picked) {
+    return { provider: picked, model: picked === chosen && chosenModel ? chosenModel : modelFor(picked) }
   }
-  const fallback = PROVIDER_IDS.find(isConfigured)
-  if (fallback) return { provider: fallback, model: modelFor(fallback) }
-  // Nothing is connected. Answer with the operator's own choice so error
-  // messages name the provider they expect to be using.
-  const named = chosen && (chosen !== 'cloud' || CLOUD_LIVE) ? chosen : UNCONNECTED
+  // Nothing usable. Answer with the operator's own choice so error messages
+  // name the provider they expect to be using; with none, Cloud when the
+  // account is signed in but its plan has lapsed, so the refusal says that.
+  const account = ctxRef?.services.account?.state()
+  const paused = CLOUD_AI_LIVE && account?.signedIn === true && !account.active
+  const named = chosen && (chosen !== 'cloud' || CLOUD_AI_LIVE) ? chosen : paused ? 'cloud' : UNCONNECTED
   return { provider: named, model: chosenModel || modelFor(named) }
 }
 
@@ -262,29 +269,33 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
    */
   if (!isConfigured(provider) && !configured()) {
     await refreshConfigured().catch(() => undefined)
-    if (!isConfigured(provider) && !configured()) throw noProviderError(provider)
+    if (!isConfigured(provider) && !configured()) {
+      // Signed in on a lapsed plan: Cloud is there but paused, and saying
+      // "sign in" to someone who is signed in would send them the wrong way.
+      const account = ctx.services.account?.state()
+      if (provider === 'cloud' && CLOUD_AI_LIVE && account?.signedIn && !account.active) {
+        throw new AiError('cloud', CLOUD_INACTIVE)
+      }
+      throw noProviderError(provider)
+    }
   }
 
   // Only our own hosted tier draws on the subscription. A church using its
   // own OpenAI key is spending its own money and is never gated or metered.
-  if (provider === 'cloud' && !CLOUD_LIVE) throw missingKeyError('cloud')
+  if (provider === 'cloud' && !CLOUD_AI_LIVE) throw missingKeyError('cloud')
   if (provider === 'cloud') {
-    const verdict = ctx.services.account?.gate('assistant', 'credits')
-    if (verdict && !verdict.allowed) {
-      // The gate is keyed on a feature, but this path serves slides, notes and
-      // the assistant alike, so the message names the tier rather than
-      // whichever feature happened to key the lookup.
-      const needs = verdict.needs ? ` on ${verdict.needs.name}` : ''
-      throw new AiError(
-        'cloud',
-        verdict.reason === 'quota'
-          ? verdict.message
-          : `AutoSermon Cloud needs an account${needs}. You can choose another provider in Settings → AI providers.`
-      )
-    }
+    // Signed in, paid up, credits left, and the plan feature if one is named.
+    // Every plan has Cloud AI; credits are the ration, not the tier.
+    const verdict = ctx.services.account?.cloudGate(req.feature)
+    if (verdict && !verdict.allowed) throw new AiError('cloud', verdict.message)
   }
 
   const key = await resolveKey(provider)
+  if (!key && provider === 'cloud') {
+    // Signed in but no bearer means the refresh could not reach the gateway.
+    const signedIn = ctx.services.account?.state().signedIn === true
+    throw new AiError('cloud', signedIn ? CLOUD_UNREACHABLE : CLOUD_NOT_CONNECTED)
+  }
   if (!key && !KEYLESS_PROVIDERS.has(provider)) throw missingKeyError(provider)
 
   // Anonymous requests still get an id so `dispose()` can abort them; named
@@ -299,10 +310,10 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
       lease.signal
     )
     noteReach(true, null)
-    if (provider === 'cloud') {
-      // The gateway's own ledger is authoritative; this keeps the local view
-      // honest between syncs so an offline operator still sees credits fall.
-      ctx.services.account?.meter('credits', creditsFor(res))
+    if (provider === 'cloud' && res.credits) {
+      // The gateway metered this request itself and says where the window
+      // now stands; the local view takes its number rather than adding one.
+      ctx.services.account?.syncCredits(res.credits.used)
     }
     return res
   } catch (err) {
@@ -311,16 +322,6 @@ const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse>
   } finally {
     lease.release()
   }
-}
-
-/**
- * Credits billed for one completion. The gateway charges on real token counts;
- * when a provider omits usage we bill a floor of 1 so a burst of untracked
- * calls can still exhaust an allowance rather than running free.
- */
-const creditsFor = (res: AiCompletionResponse): number => {
-  const total = res.usage ? res.usage.input + res.usage.output : 0
-  return Math.max(1, Math.ceil(total / 1000))
 }
 
 /* --------------------------------------------------------------- models */
@@ -501,9 +502,9 @@ const mod: ServiceModule = {
        * A recap on the church's own provider, or on none (it is composed from
        * the service's own points and verses), is theirs on every plan.
        */
-      const onCloud = CLOUD_LIVE && ctx.settings().ai.defaultProvider === 'cloud'
+      const onCloud = configured() && defaults().provider === 'cloud'
       if (onCloud) {
-        const verdict = ctx.services.account?.gate('recapSlides', 'credits')
+        const verdict = ctx.services.account?.cloudGate('recapSlides')
         if (verdict && !verdict.allowed) {
           ctx.toast('info', verdict.message)
           return []
@@ -542,7 +543,8 @@ const mod: ServiceModule = {
               },
               { role: 'user', content: [`Sermon: ${title}`, '', ...points].join(NEWLINE) }
             ],
-            temperature: 0.2
+            temperature: 0.2,
+            feature: 'recapSlides'
           })
           const lines = res.text
             .split(NEWLINE)
@@ -556,9 +558,8 @@ const mod: ServiceModule = {
         ctx.toast('info', 'Nothing to recap. No points or verses were found in this service.')
         return []
       }
-      // A recap costs one credit only when Cloud polished it; a church's own
-      // provider bills the church directly and is never metered here.
-      if (onCloud && configured()) ctx.services.account?.meter('credits', 1)
+      // Cloud's polish was metered by the gateway as it answered; a church's
+      // own provider bills the church directly and is never metered here.
       return slides
     })
 

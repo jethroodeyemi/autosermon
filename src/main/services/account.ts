@@ -16,6 +16,7 @@ import { app, shell, safeStorage } from 'electron'
 import { readFile, writeFile, rename, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
+  cloudAiGate,
   emptyUsage,
   gate as gateFor,
   planOf,
@@ -710,6 +711,22 @@ const mod: ServiceModule = {
           credits: unreported.credits + (metered === 'credits' ? amount : 0),
           minutes: unreported.minutes + (metered === 'minutes' ? amount : 0)
         }
+        publish()
+      },
+      cloudGate: (feature) => {
+        rollWindows()
+        return cloudAiGate(state, feature)
+      },
+      /*
+       * Cloud AI is metered by the gateway as it answers, not reported later
+       * like offline usage: the count it sends back is the ledger's own, so it
+       * replaces the local one and never joins `unreported` (that would charge
+       * the same request twice at the next sync).
+       */
+      syncCredits: (used) => {
+        if (!Number.isFinite(used) || used < 0) return
+        rollWindows()
+        state = { ...state, usage: { ...state.usage, credits: used } }
         publish()
       },
       token: accessToken,

@@ -217,7 +217,7 @@ export const TimerScreen: React.FC = () => {
   const [networkPeers, setNetworkPeers] = useState<Array<{ name: string; url: string }> | null>(null)
   // A church on its own AI key is not spending the plan's credits, as for
   // every other AI feature.
-  const imageGate = useAiEntitlement('scheduleImporter', 'credits')
+  const imageGate = useAiEntitlement()
 
   const [fields, setFields] = useState(() => splitDuration(timer.duration))
   const typing = useRef(false)
@@ -672,7 +672,7 @@ export const TimerScreen: React.FC = () => {
             { label: 'Start new schedule', onSelect: () => void startNewSchedule() },
             { label: 'From file…', onSelect: () => void scheduleFromFile() },
             {
-              label: imageGate.allowed ? 'From image (AI)' : 'From image (AI) — Standard',
+              label: 'From image (AI)',
               disabled: importing,
               onSelect: () => void scheduleFromImage()
             },

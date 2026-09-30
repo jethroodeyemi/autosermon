@@ -33,7 +33,7 @@ export const TranscriptHistoryModal: React.FC = () => {
    * Pro, but only where the recap would spend AutoSermon's own AI: a church on
    * its own key pays that bill directly (see useAiEntitlement).
    */
-  const recapGate = useAiEntitlement('recapSlides', 'credits')
+  const recapGate = useAiEntitlement('recapSlides')
   const { menu, openUnder } = useMenu()
   const { push } = useToast()
 

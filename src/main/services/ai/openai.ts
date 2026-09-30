@@ -64,7 +64,7 @@ interface WireMessage {
   name?: string
 }
 
-interface WireChatResponse {
+export interface WireChatResponse {
   model?: string
   choices?: Array<{
     message?: { content?: string | null; tool_calls?: WireToolCall[] }
@@ -153,13 +153,8 @@ const readToolCalls = (calls: WireToolCall[] | undefined): AiToolCall[] => {
 
 /* ------------------------------------------------------------ requests */
 
-export const openaiComplete = async (
-  o: OpenAiCompatible,
-  req: AiCompletionRequest,
-  signal: AbortSignal
-): Promise<AiCompletionResponse> => {
-  if (!o.key && o.provider !== 'ollama') throw missingKeyError(o.provider)
-
+/** The chat-completions body for a request, shared with AutoSermon Cloud. */
+export const openaiBody = (req: AiCompletionRequest): Record<string, unknown> => {
   const body: Record<string, unknown> = {
     model: req.model,
     messages: toOpenAiMessages(req.messages)
@@ -174,16 +169,11 @@ export const openaiComplete = async (
     body.tool_choice = 'auto'
   }
   if (req.json) body.response_format = { type: 'json_object' }
+  return body
+}
 
-  const res = await httpJson<WireChatResponse>({
-    provider: o.provider,
-    url: `${o.baseUrl}${o.chatPath ?? '/chat/completions'}`,
-    method: 'POST',
-    headers: headersFor(o),
-    body,
-    signal
-  })
-
+/** Reads a chat-completions answer into the app's shape. */
+export const fromOpenAi = (res: WireChatResponse, req: AiCompletionRequest): AiCompletionResponse => {
   const message = res.choices?.[0]?.message
   return {
     text: asString(message?.content ?? '').trim(),
@@ -194,6 +184,24 @@ export const openaiComplete = async (
     model: res.model ?? req.model,
     provider: req.provider
   }
+}
+
+export const openaiComplete = async (
+  o: OpenAiCompatible,
+  req: AiCompletionRequest,
+  signal: AbortSignal
+): Promise<AiCompletionResponse> => {
+  if (!o.key && o.provider !== 'ollama') throw missingKeyError(o.provider)
+
+  const res = await httpJson<WireChatResponse>({
+    provider: o.provider,
+    url: `${o.baseUrl}${o.chatPath ?? '/chat/completions'}`,
+    method: 'POST',
+    headers: headersFor(o),
+    body: openaiBody(req),
+    signal
+  })
+  return fromOpenAi(res, req)
 }
 
 export const openaiListModels = async (o: OpenAiCompatible): Promise<AiModelInfo[]> => {

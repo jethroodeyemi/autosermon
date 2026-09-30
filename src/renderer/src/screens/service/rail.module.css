@@ -304,6 +304,9 @@
 .seconds:disabled {
   opacity: 0.5;
 }
+.hint {
+  color: var(--fg-faint);
+}
 
 /* The transcript below keeps its own header; the seam above it is the handle's line. */
 .transcriptSlot {

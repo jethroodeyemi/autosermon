@@ -13,7 +13,7 @@ import type {
   AiModelInfo,
   AiProviderId
 } from '@shared/types'
-import { CLOUD_LIVE } from '@shared/cloud'
+import { CLOUD_SIGN_IN } from '@shared/entitlements'
 import type { ServiceContext } from '../../context'
 import { anthropicProvider } from './anthropic'
 import { cloudProvider } from './cloud'
@@ -57,8 +57,13 @@ export const PROVIDER_LABELS: Record<AiProviderId, string> = {
   ollama: 'Ollama'
 }
 
+/**
+ * Cloud's entry is only a fallback: `baseUrlFor` always takes Cloud from the
+ * signed-in account's gateway (AUTOSERMON_GATEWAY in a dev build or a test),
+ * so a saved address can never send the device token anywhere else.
+ */
 export const DEFAULT_BASE_URLS: Record<AiProviderId, string> = {
-  cloud: 'https://api.autosermon.app/v1',
+  cloud: 'https://autosermon.app/api/v1',
   openai: 'https://api.openai.com/v1',
   anthropic: 'https://api.anthropic.com/v1',
   gemini: 'https://generativelanguage.googleapis.com/v1beta',
@@ -72,7 +77,8 @@ export const DEFAULT_BASE_URLS: Record<AiProviderId, string> = {
  * meets that failure mid-service rather than at install time.
  */
 export const DEFAULT_MODELS: Record<AiProviderId, string> = {
-  cloud: 'autosermon-standard',
+  // A name, not a choice: the gateway picks the model and ignores this.
+  cloud: 'autosermon',
   openai: 'gpt-4o-mini',
   anthropic: 'claude-sonnet-5',
   gemini: 'gemini-flash-latest',
@@ -99,12 +105,15 @@ export const KEYLESS_PROVIDERS: ReadonlySet<AiProviderId> = new Set<AiProviderId
 
 export const SETTINGS_HINT = 'Settings → AI providers'
 
-export const CLOUD_NOT_CONNECTED = CLOUD_LIVE
-  ? 'AutoSermon Cloud needs an active subscription. Sign in, or choose another provider in Settings → AI providers.'
-  : 'AutoSermon Cloud is not available yet. Choose another provider in Settings → AI providers.'
+/** A Cloud request from an app that is not signed in. */
+export const CLOUD_NOT_CONNECTED = CLOUD_SIGN_IN
+
+/** A Cloud request from a signed-in app whose sign-in could not be renewed: the network. */
+export const CLOUD_UNREACHABLE = 'Could not reach AutoSermon Cloud; check the internet connection.'
 
 /** Every AI feature's answer when the church has connected no provider at all. */
-export const NO_PROVIDER = 'No AI provider is set up. Add one in Settings → AI providers.'
+export const NO_PROVIDER =
+  'No AI provider is set up; sign in for AutoSermon Cloud or add a key in Settings → AI providers.'
 
 export const noProviderError = (provider: AiProviderId): AiError => new AiError(provider, NO_PROVIDER)
 
@@ -263,8 +272,24 @@ const readErrorDetail = async (res: Response): Promise<string> => {
 const withDetail = (base: string, detail: string): string =>
   detail ? `${base} (${detail.replace(/\s+/g, ' ').trim().slice(0, 180)})` : base
 
+/**
+ * The gateway words every refusal as one sentence that names the fix (credits
+ * spent, subscription inactive, too many requests), so its own error is what
+ * the operator reads. A body that is not one of those, say a proxy's HTML
+ * page, falls through to the generic sentences below.
+ */
+const gatewaySentence = (detail: string): string | null => {
+  const text = detail.trim()
+  return text.length <= 200 && /^[A-Z][^<>{}]*[.!?]$/.test(text) ? text : null
+}
+
 const mapStatus = (provider: AiProviderId, status: number, detail: string): AiError => {
   const label = PROVIDER_LABELS[provider]
+  if (provider === 'cloud') {
+    const said = gatewaySentence(detail)
+    if (said) return new AiError(provider, said, { status })
+    if (status === 401) return new AiError(provider, 'Sign in again to use AutoSermon Cloud.', { status })
+  }
   if (status === 401 || status === 403) {
     return new AiError(
       provider,
@@ -299,6 +324,7 @@ const connectError = (provider: AiProviderId, url: string, _cause: unknown): AiE
       `Ollama is not running at ${origin}. Start Ollama, or pick another provider in ${SETTINGS_HINT}.`
     )
   }
+  if (provider === 'cloud') return new AiError(provider, CLOUD_UNREACHABLE)
   return new AiError(
     provider,
     `Could not reach ${PROVIDER_LABELS[provider]} at ${origin}. Check the connection.`
@@ -348,7 +374,9 @@ export const httpText = async (request: HttpRequest): Promise<string> => {
 
     const detail = await readErrorDetail(res)
     const error = mapStatus(request.provider, res.status, detail)
-    if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+    // Cloud's 429 is its own per-device limit, which a retry only feeds.
+    const limited = res.status === 429 && request.provider !== 'cloud'
+    if (attempt === 0 && (limited || res.status >= 500)) {
       retryable = error
       continue
     }
@@ -564,6 +592,10 @@ export const trimBase = (baseUrl: string | undefined, fallback: string): string 
   (baseUrl && baseUrl.trim() ? baseUrl.trim() : fallback).replace(/\/+$/, '')
 
 export const baseUrlFor = (ctx: ServiceContext, provider: AiProviderId): string => {
+  if (provider === 'cloud') {
+    const gateway = ctx.services.account?.gateway()
+    return gateway ? `${trimBase(gateway, '')}/api/v1` : DEFAULT_BASE_URLS.cloud
+  }
   const configured = ctx.settings().ai.providers[provider]?.baseUrl
   return trimBase(configured, DEFAULT_BASE_URLS[provider])
 }

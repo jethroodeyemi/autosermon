@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AiProviderInfo } from '../../src/shared/types'
 import { defaultSettings } from '../../src/shared/defaults'
-import { CLOUD_LIVE } from '../../src/shared/cloud'
+import { CLOUD_AI_LIVE } from '../../src/shared/cloud'
 import { recordingBaseName, sanitizeRecordingName } from '../../src/shared/recording-name'
 import { migrateSettings } from '../../src/main/services/settings'
 import { cleanDeviceName, computerName, LEGACY_DEVICE_NAME } from '../../src/main/services/device-name'
@@ -94,8 +94,8 @@ describe('the AI provider in use', () => {
     expect(effectiveAiProvider([info('openai', true), info('groq', false)], 'groq')?.id).toBe('openai')
   })
 
-  it('is never AutoSermon Cloud while Cloud is not live, whatever the account says', () => {
+  it('is AutoSermon Cloud only while Cloud AI is live, whatever the account says', () => {
     const got = effectiveAiProvider([info('cloud', true)], 'cloud')
-    expect(got === null).toBe(!CLOUD_LIVE)
+    expect(got === null).toBe(!CLOUD_AI_LIVE)
   })
 })

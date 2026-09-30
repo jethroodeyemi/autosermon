@@ -93,6 +93,8 @@ export interface Services {
     getSchedule: (id: string) => import('../shared/types').Schedule | undefined
     getProp: (id: string) => import('../shared/types').Prop | undefined
     getMessage: (id: string) => import('../shared/types').Message | undefined
+    /** Every message, in the library's order: the LAN API and the phone page list them. */
+    messages: () => import('../shared/types').Message[]
     /** The theme a message is shown in: its own, else the first there is. */
     messageThemeFor: (message: import('../shared/types').Message) => import('../shared/types').MessageTheme | undefined
     /** Remembers the values last typed for a message's fill-ins. */
@@ -263,6 +265,10 @@ export interface Services {
     ) => import('../shared/entitlements').GateResult
     /** Records local consumption so quota holds while offline. */
     meter: (metered: 'credits' | 'minutes', amount: number) => void
+    /** Whether an AI request may go to AutoSermon Cloud; advisory, like `gate`. */
+    cloudGate: (feature?: import('../shared/entitlements').FeatureId) => import('../shared/entitlements').GateResult
+    /** Takes the gateway's own count of AI credits used, after it metered a request. */
+    syncCredits: (used: number) => void
     /** Bearer token for gateway calls, or null when signed out. */
     token: () => Promise<string | null>
     /** Base URL of the AutoSermon Cloud gateway. */

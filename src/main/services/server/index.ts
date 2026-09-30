@@ -214,6 +214,39 @@ const controls: Controls = {
     program.setMessages(messages)
   },
 
+  messages: () => ctxRef?.services.library?.messages() ?? [],
+
+  // The way the desk shows one (program:showMessage): its theme, else the first; the values kept for next time.
+  showMessage: async (id, values) => {
+    const ctx = ctxOrThrow()
+    const program = ctx.services.program
+    const library = ctx.services.library
+    if (!program || !library) throw new Error('the output service is not ready')
+    const message = library.getMessage(id)
+    if (!message) return false
+    const theme = library.messageThemeFor(message)
+    if (!theme) {
+      throw Object.assign(new Error('there is no message theme to show it in; add one in Settings › Themes'), {
+        status: 409
+      })
+    }
+    library.rememberMessageValues(id, values)
+    program.showMessage(message, theme, values)
+    return true
+  },
+
+  hideMessage: async (id) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.hideMessage(id)
+  },
+
+  clearMessages: async () => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('the output service is not ready')
+    program.clearMessages()
+  },
+
   showProp: async (id) => {
     const ctx = ctxOrThrow()
     const program = ctx.services.program

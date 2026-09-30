@@ -5,16 +5,18 @@
  * a code by email, Google or a new account in the browser, and the browser
  * device-code flow as the fallback). It used to offer only the browser.
  *
- * Everything shown here — plan and devices — comes from the entitlement
- * snapshot the main process keeps, so it stays correct offline. The AI credit
- * and cloud transcription meters are gone: they measured AutoSermon Cloud,
- * which is not live.
+ * Everything shown here — plan, AI credits and devices — comes from the
+ * entitlement snapshot the main process keeps, so it stays correct offline.
+ * AI credits are what AutoSermon Cloud spends; the gateway sends the new total
+ * with every Cloud answer. There is no cloud transcription meter while cloud
+ * transcription is not live.
  */
 import React, { useCallback, useState } from 'react'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
+import { CLOUD_AI_LIVE } from '@shared/cloud'
 import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
-import { useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
+import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
 import { SignInForm } from '@/overlays/SignInForm'
 import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, TextRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
@@ -86,6 +88,7 @@ export const AccountPage: React.FC = () => {
 
   const plan = effectivePlan(account)
   const seats = useDeviceSeats()
+  const credits = useAllowance('credits')
 
   const signOut = useCallback(async () => {
     const next = await window.autosermon['account:signOut']()
@@ -162,6 +165,14 @@ export const AccountPage: React.FC = () => {
             }
           />
           <InfoRow label="Signed in as" value={account.email ?? 'Not signed in'} />
+          {CLOUD_AI_LIVE && account.signedIn && (
+            <Meter
+              label={`AI credits this ${plan.limits.creditPeriod}`}
+              used={count(credits.used)}
+              cap={count(credits.cap)}
+              fraction={credits.fraction}
+            />
+          )}
           {account.offlineReason && (
             <NoteRow tone="warn">Showing last known plan — {account.offlineReason}</NoteRow>
           )}
