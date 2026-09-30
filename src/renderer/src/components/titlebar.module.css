@@ -1,0 +1,19 @@
+/* The window's title bar on Windows and Linux (TitleBar.tsx). */
+
+.menu {
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+.menu:hover,
+.menuOpen {
+  background: var(--hover);
+  color: var(--fg);
+}

@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
+import { explorerPath } from '../paths'
+import { appMenuModel, runAppMenuItem } from '../menu'
 import { appVersion } from '../version'
 import { notesOf } from './update-notes'
 import { reopenAfterInstall } from './reopen'
@@ -319,7 +321,8 @@ const mod: ServiceModule = {
       platform: process.platform,
       arch: process.arch,
       store: FROM_STORE,
-      paths: {
+      // Where the files really are, which for the Store copy is not where the app thinks (paths.ts).
+      paths: Object.fromEntries(Object.entries({
         ...shellPaths(),
         root: ctx.paths.root,
         library: ctx.paths.library,
@@ -335,8 +338,17 @@ const mod: ServiceModule = {
         electron: process.versions.electron ?? '',
         node: process.versions.node ?? '',
         chrome: process.versions.chrome ?? ''
-      }
+      }).map(([key, value]) => [key, explorerPath(value)]))
     }))
+
+    /*
+     * The application menu for the title bar that draws it on Windows and
+     * Linux (TitleBar.tsx): read from the menu, and run through it.
+     */
+    ctx.handle('app:menu', async () => appMenuModel())
+    ctx.handle('app:menuClick', async (path) => {
+      runAppMenuItem(Array.isArray(path) ? path.map(Number) : [], ctx.mainWindow())
+    })
 
     /* ----- lifecycle ----- */
 
@@ -381,7 +393,7 @@ const mod: ServiceModule = {
         ctx.toast('warn', 'That file is no longer on disk.')
         throw new Error(`Nothing to reveal at "${target}"`)
       }
-      shell.showItemInFolder(target)
+      shell.showItemInFolder(explorerPath(target))
     })
 
     ctx.handle('app:openPath', async (target) => {
@@ -396,7 +408,7 @@ const mod: ServiceModule = {
         ctx.toast('warn', 'That location is no longer on disk.')
         throw new Error(`Nothing to open at "${target}"`)
       }
-      const failure = await shell.openPath(target)
+      const failure = await shell.openPath(explorerPath(target))
       if (failure) {
         log.error(`app: openPath failed for ${target}: ${failure}`)
         ctx.toast('error', `Could not open "${target}".`)

@@ -4,6 +4,8 @@
 import React, { useEffect } from 'react'
 import { useStore } from '@/store'
 import { AppHeader } from '@/components/AppHeader'
+import { TitleBar } from '@/components/TitleBar'
+import { isMac } from '@/lib/chord'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { TimerScreen } from '@/screens/timer/TimerScreen'
@@ -97,6 +99,18 @@ const Boot: React.FC = () => (
   </div>
 )
 
+/**
+ * A screen with the window's title bar above it, on Windows and Linux
+ * (TitleBar.tsx): loading and a failed start too, so the window can still be
+ * moved, and closed from its menu, before the library is in.
+ */
+const Framed: React.FC<React.PropsWithChildren> = ({ children }) => (
+  <div style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}>
+    {!isMac && <TitleBar />}
+    <div style={{ flex: 1, minHeight: 0 }}>{children}</div>
+  </div>
+)
+
 const AppInner: React.FC = () => {
   const ready = useStore((s) => s.ready)
   const bootError = useStore((s) => s.bootError)
@@ -122,33 +136,41 @@ const AppInner: React.FC = () => {
     if (settings && !settings.ui.onboardingDone) setOverlay({ onboardingOpen: true })
   }, [settings?.ui.onboardingDone]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!ready) return <Boot />
+  if (!ready) {
+    return (
+      <Framed>
+        <Boot />
+      </Framed>
+    )
+  }
 
   if (bootError) {
     return (
-      <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 40 }}>
-        <div style={{ maxWidth: 460, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <h1 style={{ margin: 0, fontSize: 18 }}>AutoSermon could not start</h1>
-          <p style={{ margin: 0, color: 'var(--fg-muted)', lineHeight: 1.6 }} className="pretty">
-            {bootError}
-          </p>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            style={{
-              height: 32,
-              border: '1px solid var(--inverted)',
-              borderRadius: 6,
-              background: 'var(--inverted)',
-              color: 'var(--inverted-fg)',
-              cursor: 'pointer',
-              fontWeight: 500
-            }}
-          >
-            Reload
-          </button>
+      <Framed>
+        <div style={{ height: '100%', display: 'grid', placeItems: 'center', padding: 40 }}>
+          <div style={{ maxWidth: 460, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <h1 style={{ margin: 0, fontSize: 18 }}>AutoSermon could not start</h1>
+            <p style={{ margin: 0, color: 'var(--fg-muted)', lineHeight: 1.6 }} className="pretty">
+              {bootError}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              style={{
+                height: 32,
+                border: '1px solid var(--inverted)',
+                borderRadius: 6,
+                background: 'var(--inverted)',
+                color: 'var(--inverted-fg)',
+                cursor: 'pointer',
+                fontWeight: 500
+              }}
+            >
+              Reload
+            </button>
+          </div>
         </div>
-      </div>
+      </Framed>
     )
   }
 
@@ -165,6 +187,7 @@ const AppInner: React.FC = () => {
        */
       style={{ height: '100vh', display: 'flex', flexDirection: 'column', background: 'var(--bg)', overflow: 'hidden' }}
     >
+      {!isMac && <TitleBar />}
       <AppHeader />
       <Screens />
 

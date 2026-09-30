@@ -18,6 +18,7 @@ import type { ServiceContext, ServiceModule } from '../context'
 import { makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
 import { log } from '../log'
+import { explorerPath } from '../paths'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
 import { assetsInUse, assetsOnScreen, powerPointPictures, unusedInternal } from './media-use'
 
@@ -1043,7 +1044,7 @@ const mod: ServiceModule = {
         ctx.toast('warn', 'That media file is no longer in the library.')
         return
       }
-      shell.showItemInFolder(store.absPath(asset))
+      shell.showItemInFolder(explorerPath(store.absPath(asset)))
     })
   },
 

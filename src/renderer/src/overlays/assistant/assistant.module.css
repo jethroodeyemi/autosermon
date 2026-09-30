@@ -9,7 +9,7 @@
 
 .drawer {
   position: fixed;
-  top: 48px;
+  top: calc(48px + var(--titlebar-h));
   right: 0;
   bottom: 0;
   background: var(--surface);

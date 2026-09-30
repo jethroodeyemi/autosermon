@@ -16,6 +16,7 @@ import { access, mkdir, rm, statfs } from 'node:fs/promises'
 import { join } from 'node:path'
 import { shell } from 'electron'
 import { log } from '../log'
+import { explorerPath } from '../paths'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { RecorderStatus } from '../../shared/types'
 import { recordingBaseName, sanitizeRecordingName } from '../../shared/recording-name'
@@ -423,7 +424,7 @@ const mod: ServiceModule = {
       const dir = outputRoot()
       try {
         await mkdir(dir, { recursive: true })
-        const err = await shell.openPath(dir)
+        const err = await shell.openPath(explorerPath(dir))
         if (err) context.toast('error', `Could not open the recordings folder: ${err}`)
       } catch (err) {
         context.toast('error', `Could not open the recordings folder: ${errorText(err)}`)

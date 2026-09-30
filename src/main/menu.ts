@@ -7,7 +7,8 @@
  * The menu is rebuilt whenever the display topology changes so the
  * Output ▸ Choose display submenu stays truthful.
  */
-import { app, Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import type { AppMenuItem } from '../shared/chrome'
 import type { ServiceContext } from './context'
 import { log } from './log'
 import { listDisplays, onDisplaysChanged } from './windows'
@@ -205,6 +206,85 @@ export function buildMenu(ctx: ServiceContext): void {
     Menu.setApplicationMenu(Menu.buildFromTemplate(template))
   } catch (err) {
     log.error('menu: could not build the application menu', err)
+  }
+}
+
+/* ------------------------------------------------------ the title bar */
+
+/** "CmdOrCtrl+Shift+N" as the operator presses it here: "Ctrl+Shift+N". */
+const shortcutLabel = (accelerator: string): string =>
+  accelerator
+    .split('+')
+    .map((key) => {
+      if (/^(CmdOrCtrl|CommandOrControl)$/i.test(key)) return process.platform === 'darwin' ? '⌘' : 'Ctrl'
+      if (/^(Cmd|Command)$/i.test(key)) return '⌘'
+      if (/^Control$/i.test(key)) return 'Ctrl'
+      if (/^Return$/i.test(key)) return 'Enter'
+      if (/^Plus$/i.test(key)) return '+'
+      return key.length === 1 ? key.toUpperCase() : key
+    })
+    .join('+')
+
+/** A role's own shortcut (Undo's Ctrl+Z), which the item does not carry itself. */
+const accelOf = (item: MenuItem): string | undefined => {
+  const own = typeof item.accelerator === 'string' ? item.accelerator : undefined
+  const role = (item as unknown as { getDefaultRoleAccelerator?: () => string | undefined }).getDefaultRoleAccelerator?.()
+  const found = own ?? role
+  return found ? shortcutLabel(found) : undefined
+}
+
+/**
+ * The application menu as the renderer's title bar draws it (TitleBar.tsx).
+ *
+ * Read from the menu itself each time, so a tick that moved — Blackout, the
+ * display chosen — is shown as it is now, and nothing is written down twice.
+ */
+export function appMenuModel(): AppMenuItem[] {
+  const walk = (items: MenuItem[], at: number[]): AppMenuItem[] =>
+    items.flatMap((item, i): AppMenuItem[] => {
+      if (!item.visible) return []
+      const path = [...at, i]
+      if (item.type === 'separator') return [{ label: '', type: 'separator', enabled: false, path }]
+      const raw = item.label ?? ''
+      const mnemonic = /&([^&])/.exec(raw)?.[1]?.toUpperCase()
+      const label = raw.replace(/&(.)/g, '$1')
+      const sub = item.submenu?.items
+      if (sub) return [{ label, mnemonic, type: 'submenu', enabled: item.enabled, path, submenu: walk(sub, path) }]
+      return [
+        {
+          label,
+          mnemonic,
+          accelerator: accelOf(item),
+          type: item.type === 'checkbox' || item.type === 'radio' ? item.type : 'normal',
+          ...(item.type === 'checkbox' || item.type === 'radio' ? { checked: item.checked } : {}),
+          enabled: item.enabled,
+          path
+        }
+      ]
+    })
+  return walk(Menu.getApplicationMenu()?.items ?? [], [])
+}
+
+/**
+ * Runs the entry at `path` as choosing it from the system menu would: its own
+ * action, or its role's — Undo, Paste, Toggle Full Screen — on the main
+ * window, whose focus the title bar never takes.
+ */
+export function runAppMenuItem(path: readonly number[], win: BrowserWindow | null): boolean {
+  let items = Menu.getApplicationMenu()?.items ?? []
+  let item: MenuItem | undefined
+  for (const i of path) {
+    item = Number.isInteger(i) ? items[i] : undefined
+    if (!item) return false
+    items = item.submenu?.items ?? []
+  }
+  if (!item || !item.enabled || item.submenu || item.type === 'separator') return false
+  try {
+    item.click(undefined, win ?? undefined, win?.webContents)
+    return true
+  } catch (err) {
+    log.error(`menu: "${item.label}" failed`, err)
+    return false
   }
 }
 

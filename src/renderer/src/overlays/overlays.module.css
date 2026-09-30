@@ -9,7 +9,8 @@
 
 .palBackdrop {
   position: fixed;
-  inset: 0;
+  /* Below the window’s own title bar, which stays in view (TitleBar.tsx). */
+  inset: var(--titlebar-h) 0 0;
   background: rgba(0, 0, 0, 0.6);
   backdrop-filter: blur(6px);
   z-index: var(--z-modal);

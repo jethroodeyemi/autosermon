@@ -364,7 +364,8 @@ export const RUNNING: DocGroup = {
           list: [
             'Windows and the Linux AppImage replace themselves and reopen on the new version.',
             'A Mac does the same. If a Mac copy cannot replace itself, the button reads Download instead: it opens the new version in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications.',
-            'A copy from the Microsoft Store is kept up to date by the Store. Settings → Version says Updates are installed by the Microsoft Store.'
+            'A copy from the Microsoft Store is kept up to date by the Store. Settings → Version says Updates are installed by the Microsoft Store.',
+            'A copy from the Microsoft Store keeps its data in the Store’s own folder for the app, which Settings → Version → App data folder opens. Uninstalling it deletes that folder, so use File → Back Up… first.'
           ]
         }
       ]

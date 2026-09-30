@@ -17,6 +17,7 @@ import {
   closeProjectionWindow,
   createMainWindow,
   getMainWindow,
+  setTitleBarTheme,
   getProjectionWindow,
   initWindows,
   registerAssetSchemePrivileges
@@ -119,6 +120,13 @@ async function start(): Promise<void> {
   const context = ctx
 
   store.onChange((settings) => context.emit({ type: 'settings:changed', settings }))
+  // The window buttons, drawn over the renderer's title row, follow its theme.
+  let theme = store.get().ui.theme
+  store.onChange((settings) => {
+    if (settings.ui.theme === theme) return
+    theme = settings.ui.theme
+    setTitleBarTheme(theme)
+  })
   initWindows({ paths, emit: (event) => context.emit(event) })
 
   for (const service of MODULES) {
@@ -137,7 +145,7 @@ async function start(): Promise<void> {
     log.warn(`ipc: ${missing.length} API key(s) have no handler — ${missing.join(', ')}`)
   }
 
-  createMainWindow()
+  createMainWindow(context.settings().ui.theme)
   buildMenu(context)
 
   for (const service of MODULES) {
@@ -221,7 +229,7 @@ if (!app.requestSingleInstanceLock()) {
       win.show()
       win.focus()
     } else if (app.isReady()) {
-      createMainWindow()
+      createMainWindow(ctx?.settings().ui.theme)
     }
   })
 
@@ -231,7 +239,7 @@ if (!app.requestSingleInstanceLock()) {
 
   // The Dock icon brings the operator's window back, even while outputs and the offscreen renderer are open.
   app.on('activate', () => {
-    if (app.isReady() && !getMainWindow()) createMainWindow()
+    if (app.isReady() && !getMainWindow()) createMainWindow(ctx?.settings().ui.theme)
   })
 
   app.on('browser-window-created', (_event, win) => {

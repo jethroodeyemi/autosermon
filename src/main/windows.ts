@@ -12,6 +12,7 @@ import { extname, join, resolve, sep } from 'node:path'
 import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
+import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
 import type { AppPaths } from './context'
 import { log } from './log'
 
@@ -116,7 +117,21 @@ function hardenNavigation(win: BrowserWindow): void {
 
 /* ------------------------------------------------------------ main window */
 
-export function createMainWindow(): BrowserWindow {
+/**
+ * The main window's title bar follows the app's theme: the system's window
+ * buttons are drawn over the renderer's own title row (shared/chrome.ts), so
+ * they take its colours. Nothing to do on a Mac, where they are the system's.
+ */
+export function setTitleBarTheme(theme: 'dark' | 'light'): void {
+  if (process.platform === 'darwin' || !mainWindow || mainWindow.isDestroyed()) return
+  try {
+    mainWindow.setTitleBarOverlay({ ...titleBarColors(theme), height: TITLE_BAR_HEIGHT })
+  } catch (err) {
+    log.warn('windows: could not recolour the title bar', err)
+  }
+}
+
+export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindow {
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (mainWindow.isMinimized()) mainWindow.restore()
     mainWindow.focus()
@@ -133,9 +148,18 @@ export function createMainWindow(): BrowserWindow {
     backgroundColor: '#000000',
     show: false,
     title: 'AutoSermon',
-    titleBarStyle: isMac ? 'hiddenInset' : 'default',
-    // Centred on the renderer's 40-pixel header, which leaves them room (AppHeader.tsx).
-    ...(isMac ? { trafficLightPosition: { x: 16, y: 14 } } : {}),
+    /*
+     * No system title bar or menu strip on Windows and Linux: the renderer
+     * draws one row with the menus in it (TitleBar.tsx), and the system's
+     * minimise, maximise and close are laid over its right end, in its
+     * colours (shared/chrome.ts). A Mac keeps its menu at the top of the
+     * screen, and its buttons sit in the header.
+     */
+    titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
+    ...(isMac
+      ? // Centred on the renderer's 40-pixel header, which leaves them room (AppHeader.tsx).
+        { trafficLightPosition: { x: 16, y: 14 } }
+      : { titleBarOverlay: { ...titleBarColors(theme), height: TITLE_BAR_HEIGHT } }),
     webPreferences: {
       preload: preloadPath(),
       sandbox: false,
@@ -165,6 +189,12 @@ export function createMainWindow(): BrowserWindow {
      */
     if (process.platform !== 'darwin') app.quit()
   })
+
+  /*
+   * The menu stays the application's, so every shortcut in it still works;
+   * only its strip is hidden, the title bar drawing the menus instead.
+   */
+  if (!isMac) win.setMenuBarVisibility(false)
 
   hardenNavigation(win)
   loadPage(win, 'index')
