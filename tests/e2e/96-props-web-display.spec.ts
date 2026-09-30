@@ -11,6 +11,8 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
+import { writePictureDeck } from './pptx-fixture'
+import type { LibrarySnapshot } from '../../src/shared/ipc'
 import type { Output, ServerStatus } from '../../src/shared/types'
 
 let h: Harness
@@ -43,7 +45,8 @@ function standardProfile(): string {
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
-  h = await launch({ userData: standardProfile() })
+  // A deck is built from the file, not drawn by PowerPoint: quick, and the same on any machine.
+  h = await launch({ userData: standardProfile(), env: { AUTOSERMON_NO_POWERPOINT: '1' } })
   await invoke(h.page, 'settings:patch', { network: { port: PORT } })
   const status = await invoke<ServerStatus>(h.page, 'server:start')
   expect(status.running, 'the local server did not start').toBe(true)
@@ -178,4 +181,49 @@ test('the control API reports the props and messages up, and puts a prop up and 
   res = await api('GET', '/status')
   expect(res.json.output.messages).toEqual([])
   await invoke(h.page, 'settings:patch', { network: { api: { enabled: false, token: '' } } })
+})
+
+test('a PowerPoint slide paints in the browser from the picture kept for it, which the API does not list', async () => {
+  /*
+   * A deck's pictures are left out of every list of media a person browses,
+   * the API's included, and the browser still paints the slide from them: it
+   * fetches them by id from /asset like any other.
+   */
+  const file = join(mkdtempSync(join(tmpdir(), 'autosermon-e2e-96-deck-')), '96-announcements.pptx')
+  writePictureDeck(file, 'Faith that moves mountains is faith that speaks to them')
+  const result = await invoke<{ created: { items: string[] }; error?: string }>(h.page, 'doc:import', [file])
+  expect(result.error ?? null).toBeNull()
+  const snap = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
+  const item = snap.items.find((i) => i.id === result.created.items[0])!
+  const bg = item.slides[0]!.background.assetId!
+  expect(snap.media.find((a) => a.id === bg)?.internal).toBe(true)
+
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
+  const painted = (): Promise<string> =>
+    display.evaluate(async (id) => {
+      const want = '/asset/' + encodeURIComponent(id)
+      const scenes = Array.from(document.querySelectorAll('.scene'))
+      const hit = [...scenes, ...scenes.flatMap((sc) => Array.from(sc.querySelectorAll('*')))].find((el) =>
+        getComputedStyle(el).backgroundImage.includes(want)
+      )
+      if (!hit) return 'not painted'
+      const width = await new Promise<number>((resolve) => {
+        const img = new Image()
+        img.onload = () => resolve(img.naturalWidth)
+        img.onerror = () => resolve(0)
+        img.src = want
+      })
+      return width === 64 ? 'painted' : `did not load (${width})`
+    }, bg)
+  await expect.poll(painted, { timeout: 10_000 }).toBe('painted')
+
+  const token = 'spec-96-deck-token'
+  await invoke(h.page, 'settings:patch', { network: { api: { enabled: true, token } } })
+  const res = await fetch(`http://127.0.0.1:${PORT}/api/v1/library`, { headers: { authorization: `Bearer ${token}` } })
+  const body = (await res.json()) as { media: Array<{ id: string }> }
+  expect(res.status).toBe(200)
+  const pictures = new Set(snap.media.filter((a) => a.internal).map((a) => a.id))
+  expect(body.media.filter((m) => pictures.has(m.id)), 'the API lists a deck’s pictures as media').toEqual([])
+  await invoke(h.page, 'settings:patch', { network: { api: { enabled: false, token: '' } } })
+  await invoke(h.page, 'program:clear')
 })

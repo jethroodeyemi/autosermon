@@ -342,6 +342,14 @@
   color: var(--fg-subtle);
 }
 
+.themeBtn {
+  composes: transBtn;
+  flex: none;
+  margin-left: 6px;
+  font-family: inherit;
+  white-space: nowrap;
+}
+
 /* Starred translations get quick buttons; they yield space first. */
 .quickWrap {
   display: flex;

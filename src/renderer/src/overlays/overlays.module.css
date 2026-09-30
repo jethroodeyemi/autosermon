@@ -246,6 +246,20 @@
   color: var(--fg-subtle);
   font-family: var(--font-mono);
 }
+/* A licensed translation's copyright notice, as its publisher words it. */
+.transNotice {
+  font-size: 11px;
+  color: var(--fg-subtle);
+  line-height: 1.45;
+  text-wrap: pretty;
+}
+/* Not a button: what the store says when there is nothing to press. */
+.transState {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
 
 /* ------------------------------------------------------- media */
 

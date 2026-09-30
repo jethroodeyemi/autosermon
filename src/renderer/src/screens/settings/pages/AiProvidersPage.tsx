@@ -49,7 +49,7 @@ interface ProviderMeta {
 
 const PROVIDERS: ProviderMeta[] = [
   { id: 'openai', name: 'OpenAI', placeholder: 'sk-…', keyUrl: 'https://platform.openai.com/api-keys' },
-  { id: 'anthropic', name: 'Anthropic', placeholder: 'sk-ant-…', keyUrl: 'https://console.anthropic.com/settings/keys' },
+  { id: 'anthropic', name: 'Anthropic', placeholder: 'sk-ant-…', keyUrl: 'https://platform.claude.com/settings/keys' },
   { id: 'gemini', name: 'Gemini', placeholder: 'AIza…', keyUrl: 'https://aistudio.google.com/app/apikey' },
   { id: 'groq', name: 'Groq', placeholder: 'gsk_…', keyUrl: 'https://console.groq.com/keys' },
   {

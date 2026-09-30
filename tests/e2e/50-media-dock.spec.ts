@@ -7,7 +7,7 @@
  * check the parts that have to survive a restart actually do.
  */
 import { expect, test } from '@playwright/test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
@@ -220,6 +220,237 @@ test('dragging a media tile onto the deck makes a slide from it', async () => {
     .toBe(before.slides.length + 1)
 })
 
+/* ------------------------------------------------------------ selecting */
+
+/*
+ * "Unable to drag over to highlight multiple media items." The dock could only
+ * ever hold one file in hand: no box to drag, no Ctrl or Shift, so clearing a
+ * shelf or filing a batch of backgrounds was one file at a time.
+ */
+
+/** The ids of the tiles marked selected, in the order the dock shows them. */
+const selectedIds = (): Promise<string[]> =>
+  dock()
+    .locator('[role="option"][aria-selected="true"]')
+    .evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.assetId ?? ''))
+
+/** The ids of every tile, in the order the dock shows them. */
+const tileIds = (): Promise<string[]> =>
+  cells().evaluateAll((els) => els.map((el) => (el as HTMLElement).dataset.assetId ?? ''))
+
+const grid = () => dock().locator('[data-dock-grid]')
+
+/** A point in the grid's empty space, under the row of tiles and clear of the scrollbar. */
+const emptySpace = async (x?: number): Promise<{ x: number; y: number }> => {
+  const box = (await grid().boundingBox())!
+  const last = (await cells().last().boundingBox())!
+  const y = Math.min(box.y + box.height - 8, last.y + last.height + 24)
+  expect(y, 'the dock has no empty space under its tiles to start a box in').toBeGreaterThan(last.y + last.height + 4)
+  return { x: x ?? box.x + box.width - 40, y }
+}
+
+/** Clears the selection the way an operator would: a click on the empty space. */
+const deselect = async (): Promise<void> => {
+  const at = await emptySpace()
+  await h.page.mouse.click(at.x, at.y)
+  expect(await selectedIds()).toEqual([])
+}
+
+const setActive = async (id: string): Promise<void> => {
+  await h.page.evaluate((itemId) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { setActiveItem: (i: string) => void } }
+    }).__STORE__
+    store.getState().setActiveItem(itemId)
+  }, id)
+  await h.page.waitForTimeout(400)
+}
+
+test('dragging across the empty space selects every tile it touches, as it moves', async () => {
+  await dock().locator('button:has-text("All media")').click()
+  await h.page.waitForTimeout(300)
+  await expect(cells()).toHaveCount(3)
+  const ids = await tileIds()
+  const first = (await cells().nth(0).boundingBox())!
+  const second = (await cells().nth(1).boundingBox())!
+
+  // From under the second tile, up and left into the first: the box touches those two.
+  const start = await emptySpace(second.x + second.width / 2)
+  await h.page.mouse.move(start.x, start.y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(first.x + first.width / 2, first.y + first.height / 2, { steps: 12 })
+  await expect(dock().locator('[data-dock-marquee]'), 'no box is drawn while dragging').toBeVisible()
+  expect(await selectedIds(), 'the tiles were not selected while the box was still being drawn').toEqual(ids.slice(0, 2))
+  await h.page.mouse.up()
+  await expect(dock().locator('[data-dock-marquee]'), 'the box stayed after the button came up').toHaveCount(0)
+  expect(await selectedIds()).toEqual(ids.slice(0, 2))
+
+  // The whole row, from the far corner.
+  const corner = await emptySpace()
+  await h.page.mouse.move(corner.x, corner.y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(first.x + 4, first.y + 4, { steps: 12 })
+  await h.page.mouse.up()
+  expect(await selectedIds(), 'a box across the row did not take every tile in it').toEqual(ids)
+
+  // Selected tiles are marked, and a click on the empty space clears them.
+  await expect(cells().first()).toHaveClass(/dockCellSelected/)
+  await h.page.mouse.click(corner.x, corner.y)
+  expect(await selectedIds(), 'a click on the empty space left tiles selected').toEqual([])
+})
+
+test('Ctrl and Shift build a selection without putting anything on the screens', async () => {
+  await invoke(h.page, 'program:clearMedia')
+  const ids = await tileIds()
+
+  await cells().nth(0).click({ modifiers: ['ControlOrMeta'] })
+  expect(await selectedIds()).toEqual([ids[0]])
+  await cells().nth(2).click({ modifiers: ['ControlOrMeta'] })
+  expect(await selectedIds(), 'Ctrl-click did not add a tile').toEqual([ids[0], ids[2]])
+  await cells().nth(0).click({ modifiers: ['ControlOrMeta'] })
+  expect(await selectedIds(), 'Ctrl-click did not take a selected tile back out').toEqual([ids[2]])
+  // Shift takes the run from the last tile clicked, the first one.
+  await cells().nth(2).click({ modifiers: ['Shift'] })
+  expect(await selectedIds(), 'Shift-click did not select the range').toEqual(ids)
+
+  const state = await invoke<{ media: unknown }>(h.page, 'program:state')
+  expect(state.media, 'selecting with a modifier put a file on the media layer').toBeNull()
+
+  await h.page.keyboard.press('Escape')
+  expect(await selectedIds(), 'Esc did not clear the selection').toEqual([])
+  await h.page.keyboard.press('ControlOrMeta+A')
+  expect(await selectedIds(), 'Ctrl+A in the dock did not select every tile').toEqual(ids)
+  await h.page.keyboard.press('Escape')
+
+  // A plain click is still one tile, and still onto the media layer.
+  await cells().nth(1).click()
+  expect(await selectedIds()).toEqual([ids[1]])
+  await expect
+    .poll(async () => ((await invoke<{ media: { assetId?: string } | null }>(h.page, 'program:state')).media?.assetId) ?? null)
+    .toBe(ids[1])
+  await invoke(h.page, 'program:clearMedia')
+  await deselect()
+})
+
+test('several selected tiles are deleted together, after one question that counts them', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
+  const files = ['50-doomed-a.png', '50-doomed-b.png'].map((name, i) => {
+    const file = join(dir, name)
+    writeFileSync(file, Buffer.concat([PNG, Buffer.from(`50-doomed-${i}`)]))
+    return file
+  })
+  const doomed = await invoke<MediaAsset[]>(h.page, 'media:import', files)
+  expect(doomed).toHaveLength(2)
+  await expect(cells()).toHaveCount(5)
+
+  const tile = (a: MediaAsset) => dock().locator(`[data-asset-id="${a.id}"]`)
+  await tile(doomed[0]).click({ modifiers: ['ControlOrMeta'] })
+  await tile(doomed[1]).click({ modifiers: ['ControlOrMeta'] })
+  await tile(doomed[1]).click({ button: 'right' })
+
+  // The selection's menu: what makes sense for many, and nothing that holds only one.
+  await expect(h.page.getByRole('menuitem', { name: /^Add 2 as slides/ })).toBeVisible()
+  await expect(h.page.getByRole('menuitem', { name: /^Move 2 files to/ })).toBeVisible()
+  await expect(h.page.getByRole('menuitem', { name: /Send to media layer/ })).toHaveCount(0)
+  await expect(h.page.getByRole('menuitem', { name: /Show in folder/ })).toHaveCount(0)
+  await h.page.getByRole('menuitem', { name: /^Delete 2 files/ }).click()
+
+  const ask = h.page.getByRole('dialog', { name: 'Delete 2 media files?' })
+  await expect(ask, 'deleting a selection did not ask first, with the count').toBeVisible()
+  await expect(ask).toContainText('2 files will be removed from the media library')
+  await ask.getByRole('button', { name: 'Delete', exact: true }).click()
+
+  await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)
+  const left = await invoke<MediaAsset[]>(h.page, 'media:list')
+  expect(left.some((a) => doomed.some((d) => d.id === a.id)), 'a selected file survived the delete').toBe(false)
+  const info = await invoke<{ paths: { media: string } }>(h.page, 'app:info')
+  for (const a of doomed) expect(existsSync(join(info.paths.media, a.file)), `${a.name} is still on disk`).toBe(false)
+})
+
+test('a drag carries the selection: onto the deck as slides, and to a new place on the shelf', async () => {
+  const items = await storeState<ServiceItem[]>(h.page, 'items')
+  const target = items.find((i) => i.slides.length > 0)!
+  await setActive(target.id)
+  const ids = await tileIds()
+
+  await cells().nth(0).click({ modifiers: ['ControlOrMeta'] })
+  await cells().nth(1).click({ modifiers: ['ControlOrMeta'] })
+  const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  await cells().nth(1).dragTo(h.page.locator('[data-tour="slides"]').first())
+  await expect
+    .poll(
+      async () => (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
+      { timeout: 8000, message: 'dropping two selected tiles on the deck did not add two slides' }
+    )
+    .toBe(before.slides.length + 2)
+  const after = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  expect(after.slides.slice(-2).map((s) => s.background.assetId), 'the slides are not the selection, in order').toEqual(
+    ids.slice(0, 2)
+  )
+  await deselect()
+
+  /*
+   * Reordering All media, with one of the files filed on a shelf: All media
+   * is every shelf at once, and a drop there used to unfile everything it
+   * reordered.
+   */
+  await invoke(h.page, 'media:saveFolder', { id: '50-keep', name: '50 Keep', parentId: null })
+  await invoke(h.page, 'media:move', [ids[2]], '50-keep')
+  await h.page.waitForTimeout(400)
+  await dock().locator('button:has-text("All media")').click()
+  await h.page.waitForTimeout(300)
+
+  await cells().nth(1).click({ modifiers: ['ControlOrMeta'] })
+  await cells().nth(2).click({ modifiers: ['ControlOrMeta'] })
+  const firstBox = (await cells().nth(0).boundingBox())!
+  await cells().nth(2).dragTo(cells().nth(0), { targetPosition: { x: 6, y: firstBox.height / 2 } })
+  await expect
+    .poll(tileIds, { timeout: 8000, message: 'the two selected tiles did not move together before the first' })
+    .toEqual([ids[1], ids[2], ids[0]])
+
+  const media = await storeState<MediaAsset[]>(h.page, 'media')
+  expect(media.find((a) => a.id === ids[2])?.folderId, 'reordering All media took a file off its shelf').toBe('50-keep')
+  expect(media.find((a) => a.id === ids[1])?.folderId ?? null).toBeNull()
+  await deselect()
+  await invoke(h.page, 'media:deleteFolder', '50-keep')
+})
+
+test('a box drawn to the edge scrolls the shelf and keeps selecting what comes into view', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-media-'))
+  const files = Array.from({ length: 36 }, (_, i) => {
+    const file = join(dir, `50-many-${String(i).padStart(2, '0')}.png`)
+    writeFileSync(file, Buffer.concat([PNG, Buffer.from(`50-many-${i}`)]))
+    return file
+  })
+  const many = await invoke<MediaAsset[]>(h.page, 'media:import', files)
+  try {
+    await expect(cells()).toHaveCount(39)
+    const scroller = await grid().evaluate((el) => ({ client: el.clientHeight, scroll: el.scrollHeight }))
+    expect(scroller.scroll, 'the shelf does not scroll, so there is nothing to test').toBeGreaterThan(scroller.client + 40)
+
+    // The padding right of the first row is empty space; draw from there down past the bottom edge.
+    const box = (await grid().boundingBox())!
+    const width = await grid().evaluate((el) => el.clientWidth)
+    const first = (await cells().first().boundingBox())!
+    await h.page.mouse.move(box.x + width - 4, first.y + 10)
+    await h.page.mouse.down()
+    await h.page.mouse.move(box.x + 20, box.y + box.height - 4, { steps: 10 })
+    await expect
+      .poll(() => grid().evaluate((el) => el.scrollTop + el.clientHeight >= el.scrollHeight - 1), {
+        timeout: 8000,
+        message: 'holding the box at the bottom edge did not scroll the shelf to its end'
+      })
+      .toBe(true)
+    await h.page.mouse.up()
+    const last = await tileIds()
+    expect(await selectedIds(), 'the tiles scrolled into the box were not selected').toContain(last[last.length - 1])
+    expect((await selectedIds()).length).toBe(39)
+  } finally {
+    await invoke(h.page, 'media:delete', many.map((a) => a.id))
+    await expect(cells()).toHaveCount(3)
+  }
+})
+
 test('deck hotkeys do not fire from inside the dock', async () => {
   /*
    * The dock lives inside the section that owns the deck's key handler, so
@@ -246,6 +477,12 @@ test('deck hotkeys do not fire from inside the dock', async () => {
     h.page.locator('text=Delete slides'),
     'Delete on a media tile opened the deck’s delete-slides dialog'
   ).toHaveCount(0)
+  // It is the dock's own Delete now: the selected file, after asking.
+  const ask = h.page.getByRole('dialog', { name: 'Delete this media file?' })
+  await expect(ask, 'Delete on a selected tile did not ask to delete it').toBeVisible()
+  await ask.getByRole('button', { name: 'Cancel' }).click()
+  await expect(ask).toHaveCount(0)
+  await invoke(h.page, 'program:clearMedia')
   expect(
     (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
     'a keystroke aimed at the dock removed slides from the deck'

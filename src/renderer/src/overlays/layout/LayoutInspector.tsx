@@ -18,6 +18,7 @@ import type {
   VerticalAlign
 } from '@shared/types'
 import { PRESET_BACKGROUNDS } from '@shared/defaults'
+import { isBrowsable } from '@shared/media'
 import {
   Button,
   ColorField,
@@ -213,7 +214,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
     onLayout((l) => ({ ...l, background: { ...l.background, ...patch } }))
 
   const mediaKind = bg.type === 'video' ? 'video' : 'image'
-  const pool = media.filter((m) => m.kind === mediaKind)
+  const pool = media.filter((m) => m.kind === mediaKind && (isBrowsable(m) || m.id === bg.assetId))
   const chosen = pool.find((m) => m.id === bg.assetId) ?? null
   const mediaItems: MenuItemSpec[] = [
     ...(pool.length === 0

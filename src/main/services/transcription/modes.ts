@@ -1913,7 +1913,7 @@ export const installLocalEngine = async (
       ok: false,
       error:
         process.platform === 'darwin'
-          ? 'No speech engine is available to download for macOS. Install one with “brew install whisper-cpp”.'
+          ? 'No speech engine is available to download for macOS. Install one with “brew install whisper.cpp”.'
           : 'No speech engine is available to download for this platform. Use “Locate engine” in Settings → Transcription.'
     }
   }
@@ -2102,7 +2102,7 @@ export const findLocalBinary = async (ctx: ServiceContext): Promise<string | nul
    * Where a package manager puts one.
    *
    * whisper.cpp publishes no runnable build for macOS at all — its only Apple
-   * asset is a library — so `brew install whisper-cpp` is the way in there, and
+   * asset is a library — so `brew install whisper.cpp` is the way in there, and
    * on Apple Silicon that build uses Metal. Looking in the two places brew
    * installs to saves the operator a file dialog they had no way to know they
    * needed. Linuxbrew's build is Vulkan-enabled, which is the only accelerated
@@ -3224,7 +3224,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
        * the way in, and findLocalBinary finds it where brew puts it.
        */
       process.platform === 'darwin'
-        ? 'The speech engine is not installed. Run “brew install whisper-cpp”, or use “Locate engine” in Settings → Transcription.'
+        ? 'The speech engine is not installed. Run “brew install whisper.cpp”, or use “Locate engine” in Settings → Transcription.'
         : 'The speech engine is not installed. ' +
             'Use “Locate engine” in Settings → Transcription, or switch to Cloud.',
       true

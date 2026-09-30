@@ -33,6 +33,8 @@ import type {
   VerseRef
 } from '../../../shared/types'
 import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
+import { browsableMedia } from '../../../shared/media'
+import { LAN_LICENSED_PER_REQUEST, VerseBudget } from '../bible/licensed'
 import type { SocketHub } from './sockets'
 import {
   displayPage,
@@ -948,7 +950,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           artist: i.artist ?? null,
           slides: orderedSlides(i).length
         })),
-        media: snap.media.map((m) => ({ id: m.id, name: m.name, kind: m.kind, size: m.size })),
+        // What a person browses: a deck's slide pictures are the slides' own, not media.
+        media: browsableMedia(snap.media).map((m) => ({ id: m.id, name: m.name, kind: m.kind, size: m.size })),
         props: (snap.props ?? []).map((p) => ({ id: p.id, name: p.name }))
       })
     })
@@ -1251,6 +1254,19 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     })
   )
 
+  /*
+   * A licensed translation is served a passage at a time, never whole.
+   *
+   * Its publisher licensed it for this church's screens, not for copying off
+   * over the network, and a script asking for Genesis 1, then Genesis 2, ...
+   * would otherwise walk the whole text out. So each answer holds at most a
+   * passage of it, and each caller gets a budget an hour that a service never
+   * comes near (bible/licensed.ts). Open translations are untouched.
+   */
+  const licensedBudget = new VerseBudget()
+  const callerOf = (req: Request): string => req.ip ?? req.socket.remoteAddress ?? 'unknown'
+  const LICENSED_LIMIT = 'licensed translation limit reached; try again later'
+
   api.get(
     '/bible/search',
     guard(async (req, res) => {
@@ -1259,16 +1275,25 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const bible = ctx.services.bible
       if (!bible) return fail(res, 503, 'bible service not ready')
       const s = ctx.settings()
-      const results = await bible.search({
+      let results = await bible.search({
         text: q,
         translation: query(req, 'translation') ?? s.bible.defaultTranslation,
         mode: 'auto',
         threshold: s.bible.threshold,
         limit: Math.min(100, Number(query(req, 'limit') ?? 25) || 25)
       })
+      const licensed = results.filter((r) => bible.isLicensed?.(r.verse.translation) === true).length
+      let limited = false
+      if (licensed > 0) {
+        let granted = licensedBudget.take(callerOf(req), Math.min(licensed, LAN_LICENSED_PER_REQUEST))
+        if (granted === 0) return fail(res, 429, LICENSED_LIMIT)
+        limited = granted < licensed
+        results = results.filter((r) => bible.isLicensed?.(r.verse.translation) !== true || granted-- > 0)
+      }
       json(res, 200, {
         ok: true,
-        results: results.map((r) => ({ verse: r.verse, score: r.score, matchedBy: r.matchedBy }))
+        results: results.map((r) => ({ verse: r.verse, score: r.score, matchedBy: r.matchedBy })),
+        ...(limited ? { limited: true } : {})
       })
     })
   )
@@ -1283,8 +1308,15 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const translation = query(req, 'translation') ?? ctx.settings().bible.defaultTranslation
       const parsed = bible.parse(ref)
       if (parsed.length === 0) return fail(res, 400, `could not read "${ref}" as a scripture reference`)
-      const verses = bible.verses(translation, parsed[0])
-      json(res, 200, { ok: true, ref: formatRef(parsed[0]), translation, verses })
+      let verses = bible.verses(translation, parsed[0])
+      let limited = false
+      if (verses.length > 0 && bible.isLicensed?.(translation) === true) {
+        const granted = licensedBudget.take(callerOf(req), Math.min(verses.length, LAN_LICENSED_PER_REQUEST))
+        if (granted === 0) return fail(res, 429, LICENSED_LIMIT)
+        limited = granted < verses.length
+        verses = verses.slice(0, granted)
+      }
+      json(res, 200, { ok: true, ref: formatRef(parsed[0]), translation, verses, ...(limited ? { limited: true } : {}) })
     })
   )
 

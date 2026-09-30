@@ -627,6 +627,8 @@ export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
   if (typeof v.height === 'number') asset.height = v.height
   if (typeof v.duration === 'number') asset.duration = v.duration
   if (typeof v.thumb === 'string') asset.thumb = v.thumb
+  // Only ever true: an absent flag is ordinary media, which is what every older index holds.
+  if (v.internal === true) asset.internal = true
   return asset
 }
 
@@ -718,6 +720,8 @@ export interface DocumentAsset {
   file: string
   mime: string
   bytes: Uint8Array
+  /** The asset's own flag; undefined for a document written before it existed. */
+  internal?: boolean
 }
 
 export interface ReadDocumentResult {
@@ -860,7 +864,14 @@ const validateManifest = (raw: unknown): DocumentManifest => {
       const id = str(entry.id)
       const file = basename(str(entry.file).replace(/\\/g, '/'))
       if (!id || !file || file === '.' || file === '..') return acc
-      acc.push({ id, file, mime: str(entry.mime, 'application/octet-stream'), size: num(entry.size) })
+      const asset: DocumentManifest['assets'][number] = {
+        id,
+        file,
+        mime: str(entry.mime, 'application/octet-stream'),
+        size: num(entry.size)
+      }
+      if (typeof entry.internal === 'boolean') asset.internal = entry.internal
+      acc.push(asset)
       return acc
     }, [])
   }
@@ -910,7 +921,13 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
     const data = entries[`assets/${entry.file}`]
     if (!data || seen.has(entry.id)) continue
     seen.add(entry.id)
-    assets.push({ id: entry.id, file: entry.file, mime: entry.mime, bytes: data })
+    assets.push({
+      id: entry.id,
+      file: entry.file,
+      mime: entry.mime,
+      bytes: data,
+      ...(typeof entry.internal === 'boolean' ? { internal: entry.internal } : {})
+    })
   }
   if (assets.length === 0) {
     for (const [name, data] of Object.entries(entries)) {
@@ -929,7 +946,7 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
 
 /** Resolves a media library id to the bytes bundled into `assets/`. */
 export interface AssetBundleSource {
-  read: (id: Id) => Promise<{ file: string; mime: string; bytes: Uint8Array } | null>
+  read: (id: Id) => Promise<{ file: string; mime: string; bytes: Uint8Array; internal?: boolean } | null>
 }
 
 export interface WriteDocumentResult {
@@ -1001,7 +1018,14 @@ export const writeDocument = async (
       if (!found) continue
       const name = basename(found.file.replace(/\\/g, '/')) || `${id}.bin`
       files[`assets/${name}`] = [found.bytes, { level: 0 }]
-      manifest.assets.push({ id, file: name, mime: found.mime, size: found.bytes.byteLength })
+      // Written either way, so a reader can tell "ordinary media" from "a document too old to say".
+      manifest.assets.push({
+        id,
+        file: name,
+        mime: found.mime,
+        size: found.bytes.byteLength,
+        internal: found.internal === true
+      })
     }
   }
 

@@ -239,7 +239,7 @@ test('a blackout hides the props, marks them held, and they come back as they we
   await invoke(h.page, 'program:clear')
 })
 
-test('Clear takes every layer down; Clear one layer › Clear props takes only the props', async () => {
+test('Clear takes every layer down; the Props button takes only the props', async () => {
   await invoke(h.page, 'program:showMedia', backdrop())
   await invoke(h.page, 'program:show', message(`${P} CLEAR`))
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
@@ -252,9 +252,21 @@ test('Clear takes every layer down; Clear one layer › Clear props takes only t
   await invoke(h.page, 'program:showMedia', backdrop())
   await invoke(h.page, 'program:show', message(`${P} CLEAR ONE`))
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
-  await h.page.locator('button[aria-label="Clear one layer"]').first().click()
-  await h.page.getByRole('menuitem', { name: /Clear props/ }).click()
+  await goTo(h.page, 'service')
+  const strip = h.page.locator('[role="toolbar"][aria-label="Clear"]').first()
+  // Top to bottom, as the layers stack; lit where something is up.
+  await expect(strip.locator('button[data-layer]')).toHaveCount(4)
+  expect(await strip.locator('button[data-layer]').evaluateAll((bs) => bs.map((b) => b.getAttribute('data-layer')))).toEqual([
+    'messages',
+    'props',
+    'slide',
+    'media'
+  ])
+  await expect(strip.locator('button[data-layer="props"]')).toHaveAttribute('data-up', 'true')
+  await expect(strip.locator('button[data-layer="messages"]')).toHaveAttribute('aria-disabled', 'true')
+  await strip.locator('button[data-layer="props"]').click()
   await expect.poll(upIds).toEqual([])
+  await expect(strip.locator('button[data-layer="props"]')).not.toHaveAttribute('data-up', 'true')
   st = await program()
   expect(st.content, 'Clear props took the slide down too').not.toBeNull()
   expect(st.media?.assetId, 'Clear props took the media down too').toBe(asset.id)

@@ -327,7 +327,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       >
         {/* 878, not 880: the modal's own border takes the other two pixels, and a
             slide one pixel wider than its body puts a scrollbar under it. */}
-        {previewing && <SlideView slide={sampleSlide(previewing)} width={878} resolveAsset={resolveAsset} />}
+        {previewing && <SlideView transparency slide={sampleSlide(previewing)} width={878} resolveAsset={resolveAsset} />}
       </Modal>
 
       <PromptDialog

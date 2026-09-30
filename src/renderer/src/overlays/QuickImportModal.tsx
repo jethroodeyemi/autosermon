@@ -409,7 +409,7 @@ export const QuickImportModal: React.FC = () => {
             {slides.map((slide, i) => (
               <div key={slide.id} className={s.qiThumb}>
                 <span className={s.qiThumbFrame}>
-                  <SlideView slide={slide} width={THUMB} />
+                  <SlideView transparency slide={slide} width={THUMB} />
                 </span>
                 <span className={s.qiThumbLabel}>{String(i + 1).padStart(2, '0')}</span>
               </div>

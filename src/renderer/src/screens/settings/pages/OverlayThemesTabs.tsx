@@ -24,12 +24,7 @@ const CHECKER: React.CSSProperties = {
   aspectRatio: '16 / 9',
   overflow: 'hidden',
   lineHeight: 0,
-  backgroundColor: '#0b0b0b',
-  backgroundImage:
-    'linear-gradient(45deg, #141414 25%, transparent 25%), linear-gradient(-45deg, #141414 25%, transparent 25%),' +
-    'linear-gradient(45deg, transparent 75%, #141414 75%), linear-gradient(-45deg, transparent 75%, #141414 75%)',
-  backgroundSize: '12px 12px',
-  backgroundPosition: '0 0, 0 6px, 6px -6px, -6px 0'
+  background: 'var(--checker)'
 }
 
 /** One design in the grid: a preview with Edit and Duplicate on hover, and its name. */
@@ -46,7 +41,7 @@ const DesignCard: React.FC<{
   return (
     <div className={c.themeCard} data-design={id} title="Right-click for options" onContextMenu={menu}>
       <div style={CHECKER}>
-        <SlideViewAuto
+        <SlideViewAuto transparency
           slide={slide}
           resolveAsset={resolveAsset}
           message={message ? { layerId: message.layerId, text: message.text, values: {} } : undefined}

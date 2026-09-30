@@ -135,7 +135,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       onContextMenu={(e) => onContext(index, e)}
     >
       <div className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}>
-        <SlideView
+        <SlideView transparency
           slide={slide}
           width={width - 2}
           timerSeconds={timerSeconds}

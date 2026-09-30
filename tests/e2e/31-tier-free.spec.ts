@@ -112,6 +112,10 @@ async function launchWithAccount(account: AccountState): Promise<void> {
     args: [join(ROOT, 'out/main/index.js'), '--disable-gpu', '--no-sandbox', `--user-data-dir=${userData}`],
     env: {
       ...env,
+      // A church on the Free plan with no provider of its own. Specs 07 and 10
+      // put a Gemini key into this worker's environment for their live tests,
+      // and it reached this app when they ran first.
+      ...NO_AI_KEYS,
       NODE_ENV: 'test',
       AUTOSERMON_E2E: '1',
       AUTOSERMON_USER_DATA: userData,

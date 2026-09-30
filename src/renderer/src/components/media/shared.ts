@@ -15,8 +15,20 @@ export const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif', 'bmp']
 // What Chromium plays; the importer refuses AVI, MKV and the rest (main/services/media.ts).
 export const VIDEO_EXT = ['mp4', 'mov', 'webm', 'm4v']
 
-/** Drag payload for media inside the app. See SlideGrid for the convention. */
+/**
+ * Drag payload for media inside the app. See SlideGrid for the convention.
+ *
+ * The data is the asset ids, one per line: a drag from the dock carries the
+ * whole selection when the tile picked up is part of one.
+ */
 export const MEDIA_DRAG = 'application/x-autosermon-media'
+
+/** The asset ids a MEDIA_DRAG payload carries, in order. */
+export const mediaDragIds = (data: string): string[] =>
+  data
+    .split(/\r?\n/)
+    .map((id) => id.trim())
+    .filter(Boolean)
 
 /** Media files are served to the renderer over the asset:// protocol. */
 export const assetUrl = (a: MediaAsset): string => `asset://media/${encodeURIComponent(a.file)}`

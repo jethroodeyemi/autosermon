@@ -821,6 +821,20 @@ const show = (
   }
 
   /*
+   * A licensed translation is shown with its abbreviation on every output —
+   * the publisher's licence asks for the attribution, and a layout with the
+   * translation name switched off must not drop it. Decided here from the
+   * translation store, so no caller can switch it off; a caller may only
+   * switch it on, which is how a sync peer's licensed verse keeps its
+   * attribution on a computer that does not have the translation itself.
+   */
+  if (content.type === 'scripture') {
+    const licensed = content.licensed === true || ctx?.services.bible?.isLicensed?.(content.translation) === true
+    content = { ...content, licensed }
+    if (!licensed) delete content.licensed
+  }
+
+  /*
    * A lower-ranked automatic show waits rather than interrupts.
    *
    * Refused outright, not queued: by the time the verse comes down, a point

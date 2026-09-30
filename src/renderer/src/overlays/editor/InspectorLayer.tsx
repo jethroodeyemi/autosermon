@@ -7,6 +7,7 @@ import React from 'react'
 import type { Layer, MediaAsset, MediaFit, Rect } from '@shared/types'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
 import { LAYER_GLYPH } from './LayerList'
+import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
 import { keyLabel } from '@/lib/chord'
 
@@ -57,7 +58,12 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   const strokeable = layer.kind === 'shape' || layer.kind === 'text' || layer.kind === 'timer'
   const radius = layer.kind === 'shape' || layer.kind === 'image' || layer.kind === 'video' ? layer.radius : null
   const isMedia = layer.kind === 'image' || layer.kind === 'video'
-  const assets = media.filter((m) => m.kind === (layer.kind === 'video' ? 'video' : 'image'))
+  // What a person browses, and the file this layer already shows even when it is a deck's own picture.
+  const assets = media.filter(
+    (m) =>
+      m.kind === (layer.kind === 'video' ? 'video' : 'image') &&
+      (isBrowsable(m) || ((layer.kind === 'image' || layer.kind === 'video') && m.id === layer.assetId))
+  )
 
   const setRect = (patch: Partial<Rect>, key: string): void =>
     onRect({ ...layer.rect, ...patch }, `${key}:${layer.id}`)

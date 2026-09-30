@@ -33,7 +33,7 @@ import c from '../settings.module.css'
  * from the package — and then fall back to a /docs/http-api URL the site does
  * not serve. Both roads led nowhere in a shipped build.
  */
-const DOC_URL = 'https://autosermon.app/docs?p=integrations'
+const DOC_URL = 'https://autosermon.app/docs?p=integrations#http-api'
 
 /** The phone page for messages, beside the remote on the same server. */
 const messagesUrl = (remoteUrl: string): string => remoteUrl.replace(/\/remote\/?$/, '') + '/messages'

@@ -85,7 +85,7 @@ describe('what is left to do after the model is in place', () => {
     expect(engineAdvice({ model: 'whisper-small', whisperEngine: false, engineInstallable: false, platform: 'darwin' })).toBe(
       MAC_ENGINE_ADVICE
     )
-    expect(MAC_ENGINE_ADVICE).toContain('brew install whisper-cpp')
+    expect(MAC_ENGINE_ADVICE).toContain('brew install whisper.cpp')
     expect(engineAdvice({ model: 'whisper-base', whisperEngine: false, engineInstallable: false, platform: 'win32' })).toBe(
       NO_ENGINE_ADVICE
     )

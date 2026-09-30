@@ -4,6 +4,11 @@
    ============================================================ */
 
 :root {
+  /*
+   * Behind a slide with no fill: the usual sign of transparency. Dark in both
+   * themes, as slides are, and strong enough not to pass for a black fill.
+   */
+  --checker: #121212 repeating-conic-gradient(#2b2b2b 0 25%, transparent 0 50%) 0 0 / 14px 14px;
   --bg: #000000;
   --surface: #0a0a0a;
   --sunken: #050505;

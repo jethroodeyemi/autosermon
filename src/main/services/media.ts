@@ -16,7 +16,10 @@ import type { NativeImage } from 'electron'
 import type { Folder, Id, MediaAsset } from '@shared/types'
 import type { ServiceContext, ServiceModule } from '../context'
 import { makeId } from '@shared/defaults'
+import { browsableMedia } from '@shared/media'
+import { log } from '../log'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
+import { assetsInUse, assetsOnScreen, powerPointPictures, unusedInternal } from './media-use'
 
 /* ----------------------------------------------------------------- mime */
 
@@ -293,6 +296,13 @@ const THUMB_MAX_BYTES = 12_000_000
 
 /* ------------------------------------------------------------ the store */
 
+/*
+ * 2: PowerPoint pictures are internal. An index at 1 was written before the
+ * flag, and its PowerPoint shelves are migrated once on load (see
+ * `migratePowerPoint`); writing 2 is what makes that once.
+ */
+const INDEX_VERSION = 2
+
 interface MediaIndexFile {
   version: number
   assets: MediaAsset[]
@@ -304,22 +314,40 @@ export interface MediaBytes {
   file: string
   mime: string
   bytes: Uint8Array
+  /** Carried into documents, so a restore keeps a deck's pictures out of the dock. */
+  internal?: boolean
+}
+
+export interface ImportBufferOptions {
+  /**
+   * Keep the file out of every media list: a picture an item's slides are
+   * drawn from, not one a person chose. A file already in the library keeps
+   * what it is, so a church's own background that a deck happens to contain
+   * stays in the dock.
+   */
+  internal?: boolean
 }
 
 export interface MediaStore {
+  /** Every asset, internal ones included: what backups, documents and renders read. */
   list: () => MediaAsset[]
+  /** What a person browses: every asset but the internal ones. */
+  browsable: () => MediaAsset[]
   folders: () => Folder[]
   saveFolder: (folder: Folder) => Folder
   deleteFolder: (id: Id) => void
   update: (id: Id, patch: Partial<MediaAsset>) => MediaAsset | undefined
-  reorder: (ids: Id[], folderId: Id | null) => void
+  /** `folderId` undefined keeps each file on its own shelf; see `reorder`. */
+  reorder: (ids: Id[], folderId?: Id | null) => void
   get: (id: Id) => MediaAsset | undefined
   has: (id: Id) => boolean
   absPath: (asset: MediaAsset) => string
   url: (id: Id) => string
   bytes: (id: Id) => Promise<MediaBytes | null>
   importPaths: (paths: string[]) => Promise<MediaAsset[]>
-  importBuffer: (name: string, bytes: Uint8Array, mime?: string) => Promise<MediaAsset>
+  importBuffer: (name: string, bytes: Uint8Array, mime?: string, options?: ImportBufferOptions) => Promise<MediaAsset>
+  /** Marks assets internal and takes them off their shelves. */
+  markInternal: (ids: Iterable<Id>) => number
   remove: (id: Id) => Promise<void>
   flush: () => Promise<void>
 }
@@ -341,6 +369,8 @@ class MediaStoreImpl implements MediaStore {
   private timer: NodeJS.Timeout | null = null
   private writing: Promise<void> = Promise.resolve()
   private renderer = new OffscreenRenderer()
+  /** The version the index was read at; below INDEX_VERSION means it still needs migrating. */
+  loadedVersion = INDEX_VERSION
 
   constructor(private ctx: ServiceContext) {}
 
@@ -362,6 +392,7 @@ class MediaStoreImpl implements MediaStore {
       return
     }
     const raw = read.value
+    this.loadedVersion = isRecord(raw) && typeof raw.version === 'number' ? raw.version : 1
     const rows = isRecord(raw) && Array.isArray(raw.assets) ? raw.assets : []
     for (const row of rows) {
       const asset = coerceMediaAsset(row)
@@ -385,6 +416,10 @@ class MediaStoreImpl implements MediaStore {
       if (ao !== bo) return ao - bo
       return b.createdAt - a.createdAt
     })
+  }
+
+  browsable(): MediaAsset[] {
+    return browsableMedia(this.list())
   }
 
   folders(): Folder[] {
@@ -467,15 +502,19 @@ class MediaStoreImpl implements MediaStore {
    *
    * Only the named ids move, and only within the shelf they were dropped on,
    * so reordering the root cannot renumber what is filed away in a folder.
+   *
+   * `folderId` undefined leaves every file on its own shelf. That is All
+   * media: it shows every shelf at once, and a drop there filed the whole
+   * library onto no shelf at all, because every id it named was given null.
    */
-  reorder(ids: Id[], folderId: Id | null): void {
+  reorder(ids: Id[], folderId?: Id | null): void {
     let n = 0
     for (const id of Array.isArray(ids) ? ids : []) {
       if (typeof id !== 'string') continue
       const asset = this.assets.get(id)
       if (!asset) continue
       asset.order = n++
-      asset.folderId = folderId
+      if (folderId !== undefined) asset.folderId = folderId
     }
     this.schedule()
   }
@@ -502,7 +541,7 @@ class MediaStoreImpl implements MediaStore {
     if (!asset) return null
     try {
       const data = await readFile(this.absPath(asset))
-      return { file: asset.file, mime: asset.mime, bytes: data }
+      return { file: asset.file, mime: asset.mime, bytes: data, ...(asset.internal ? { internal: true } : {}) }
     } catch {
       return null
     }
@@ -517,7 +556,13 @@ class MediaStoreImpl implements MediaStore {
   }
 
   private persist(): Promise<void> {
-    const payload: MediaIndexFile = { version: 1, assets: this.list(), folders: this.folderList }
+    /*
+     * Still at the version it was read at until the migration has run: an
+     * import landing before it (none can, but a write is a write) must not
+     * mark an unmigrated index as done.
+     */
+    const version = Math.min(this.loadedVersion, INDEX_VERSION)
+    const payload: MediaIndexFile = { version, assets: this.list(), folders: this.folderList }
     this.writing = this.writing
       .then(() => writeJsonAtomic(this.indexFile, payload))
       .catch((err: unknown) => {
@@ -575,7 +620,7 @@ class MediaStoreImpl implements MediaStore {
   private nextOrder(): number {
     let min = 0
     for (const asset of this.assets.values()) {
-      if (typeof asset.order === 'number') min = Math.min(min, asset.order)
+      if (typeof asset.order === 'number' && !asset.internal) min = Math.min(min, asset.order)
     }
     return min - 1
   }
@@ -585,7 +630,8 @@ class MediaStoreImpl implements MediaStore {
     fileName: string,
     displayName: string,
     mime: string,
-    size: number
+    size: number,
+    internal = false
   ): Promise<MediaAsset> {
     const kind = kindFor(fileName, mime)
     const asset: MediaAsset = {
@@ -596,11 +642,13 @@ class MediaStoreImpl implements MediaStore {
       mime,
       size,
       tags: [],
-      createdAt: Date.now(),
-      // Newest lands at the top of the shelf it was imported into, which is
-      // where an operator who just added it will look for it.
-      order: this.nextOrder()
+      createdAt: Date.now()
     }
+    // Newest lands at the top of the shelf it was imported into, which is
+    // where an operator who just added it will look for it. An internal
+    // picture is on no shelf and in no order.
+    if (internal) asset.internal = true
+    else asset.order = this.nextOrder()
     if (kind === 'image') {
       const abs = join(this.dir, fileName)
       const head = await this.readHead(abs, 64 * 1024)
@@ -609,12 +657,86 @@ class MediaStoreImpl implements MediaStore {
         asset.width = dims.width
         asset.height = dims.height
       }
-      const thumb = await this.makeThumb(abs, mime, size)
-      if (thumb) asset.thumb = thumb
+      /*
+       * No thumbnail for an internal picture: nothing lists it, and forty
+       * slide pictures a deck would put forty data URLs in the index that
+       * every window reads. One is made if it is ever brought into the dock.
+       */
+      if (!internal) {
+        const thumb = await this.makeThumb(abs, mime, size)
+        if (thumb) asset.thumb = thumb
+      }
     }
     this.assets.set(id, asset)
     this.schedule()
     return asset
+  }
+
+  /**
+   * An internal picture a person has now added themselves: it joins the dock.
+   *
+   * Content hashing hands back the asset already here for the same bytes, so
+   * without this, importing a file a deck happened to contain said "Added 1
+   * file" and showed nothing. It takes the name of the file the person
+   * picked: the one it had was the importer's, "<deck> image2.png".
+   */
+  private async promote(asset: MediaAsset, name?: string): Promise<MediaAsset> {
+    if (!asset.internal) return asset
+    const next: MediaAsset = { ...asset, name: name || asset.name, order: this.nextOrder(), folderId: null }
+    delete next.internal
+    if (next.kind === 'image' && !next.thumb) {
+      const thumb = await this.makeThumb(this.absPath(next), next.mime, next.size)
+      if (thumb) next.thumb = thumb
+    }
+    this.assets.set(next.id, next)
+    this.schedule()
+    return next
+  }
+
+  markInternal(ids: Iterable<Id>): number {
+    let marked = 0
+    for (const id of ids) {
+      const asset = this.assets.get(id)
+      if (!asset || asset.internal) continue
+      const next: MediaAsset = { ...asset, internal: true, folderId: null }
+      delete next.order
+      delete next.thumb
+      this.assets.set(id, next)
+      marked += 1
+    }
+    if (marked) this.schedule()
+    return marked
+  }
+
+  /**
+   * The one-time move of earlier PowerPoint imports out of the dock.
+   *
+   * Their pictures become internal and the "PowerPoint" shelves they were
+   * filed on go, unless a church has put something of its own there. See
+   * `powerPointPictures` for which pictures count as a deck's own.
+   */
+  migratePowerPoint(holders: Parameters<typeof powerPointPictures>[2]): { marked: Id[]; shelves: number } {
+    const found = powerPointPictures(this.list(), this.folderList, holders)
+    this.markInternal(found.internal)
+    let shelves = 0
+    for (const id of found.emptyShelves) {
+      if (!this.folderList.some((f) => f.id === id)) continue
+      this.deleteFolder(id)
+      shelves += 1
+    }
+    this.loadedVersion = INDEX_VERSION
+    this.schedule()
+    return { marked: [...found.internal], shelves }
+  }
+
+  /**
+   * Deletes the internal pictures among `candidates` that nothing uses, from
+   * the index and the disk. Never a file a person added: that is theirs.
+   */
+  async sweep(inUse: ReadonlySet<Id>, candidates: Iterable<Id>): Promise<number> {
+    const doomed = unusedInternal(this.list(), inUse, candidates)
+    for (const asset of doomed) await this.remove(asset.id, { quiet: true })
+    return doomed.length
   }
 
   async importPaths(paths: string[]): Promise<MediaAsset[]> {
@@ -638,7 +760,8 @@ class MediaStoreImpl implements MediaStore {
         const id = hash.slice(0, 32)
         const existing = this.assets.get(id)
         if (existing) {
-          out.push(existing)
+          // A person picked this file, so it is theirs to browse even if a deck brought it in first.
+          out.push(await this.promote(existing, basename(src)))
           continue
         }
         const ext = cleanExt(src) || EXT_BY_MIME[mimeFor(src)] || 'bin'
@@ -678,7 +801,14 @@ class MediaStoreImpl implements MediaStore {
     return out
   }
 
-  async importBuffer(name: string, bytes: Uint8Array, mime?: string): Promise<MediaAsset> {
+  /**
+   * Bytes from a document or a deck rather than a file a person picked.
+   *
+   * A file already here is handed back as it is — internal or not — so a
+   * deck or a document never pulls a church's own background out of the dock,
+   * and never pushes a deck's picture into it.
+   */
+  async importBuffer(name: string, bytes: Uint8Array, mime?: string, options: ImportBufferOptions = {}): Promise<MediaAsset> {
     const id = hashBytes(bytes).slice(0, 32)
     const existing = this.assets.get(id)
     if (existing) return existing
@@ -689,10 +819,10 @@ class MediaStoreImpl implements MediaStore {
     const tmp = `${dest}.tmp`
     await writeFile(tmp, bytes)
     await rename(tmp, dest)
-    return this.record(id, fileName, basename(name) || fileName, resolvedMime, bytes.byteLength)
+    return this.record(id, fileName, basename(name) || fileName, resolvedMime, bytes.byteLength, options.internal === true)
   }
 
-  async remove(id: Id): Promise<void> {
+  async remove(id: Id, opts: { quiet?: boolean } = {}): Promise<void> {
     const asset = this.assets.get(id)
     if (!asset) return
     this.assets.delete(id)
@@ -701,7 +831,7 @@ class MediaStoreImpl implements MediaStore {
       await unlink(this.absPath(asset))
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
-      if (code !== 'ENOENT') {
+      if (code !== 'ENOENT' && !opts.quiet) {
         this.ctx.toast('warn', `Removed ${asset.name} from the library, but the file is still on disk.`)
       }
     }
@@ -739,7 +869,77 @@ const mod: ServiceModule = {
       ctx.toast('error', `The media library could not be opened: ${(err as Error).message}`)
     }
 
-    ctx.handle('media:list', async () => store.list())
+    /**
+     * Removes the internal pictures among `candidates` that nothing uses: not
+     * the library, not an item in Recovery, not the screens right now.
+     *
+     * Always a named set, never "whatever looks unused": see
+     * LibraryStore.purgedAssets for why. Without the library there is no way
+     * to know what is used, so nothing goes.
+     */
+    const sweepInternal = async (candidates: Iterable<Id>): Promise<number> => {
+      const library = ctx.services.library
+      const named = [...candidates]
+      if (!library || named.length === 0) return 0
+      const used = assetsInUse(library.assetHolders())
+      for (const id of assetsOnScreen(ctx.services.program?.state())) used.add(id)
+      const removed = await store.sweep(used, named)
+      if (removed > 0) {
+        log.info(`media: removed ${removed} internal picture(s) nothing uses`)
+        await store.flush()
+        ctx.emit({ type: 'library:changed' })
+      }
+      return removed
+    }
+
+    /*
+     * Opening an index written before PowerPoint pictures were internal: move
+     * them out of the dock, once. The library registers first, so its items
+     * are here to say which pictures are a deck's.
+     *
+     * The pictures of decks already deleted go too — but only from a library
+     * that read cleanly. With items.json parked as damaged, or missing, every
+     * deck's pictures would look unused.
+     */
+    const leftovers: Id[] = []
+    if (store.loadedVersion < INDEX_VERSION && ctx.services.library) {
+      try {
+        const moved = store.migratePowerPoint(ctx.services.library.assetHolders())
+        await store.flush()
+        if (moved.marked.length || moved.shelves) {
+          log.info(`media: ${moved.marked.length} PowerPoint picture(s) made internal, ${moved.shelves} shelf(s) removed`)
+        }
+        if (ctx.services.library.intact()) leftovers.push(...moved.marked)
+      } catch (err) {
+        log.error('media: the PowerPoint migration failed', err)
+      }
+    }
+    /*
+     * And the pictures of items that left Recovery while the app was shut:
+     * they expire as the library loads, before this store is open to sweep.
+     */
+    try {
+      await sweepInternal([...(ctx.services.library?.takePurgedAssets() ?? []), ...leftovers])
+    } catch (err) {
+      log.error('media: the sweep on load failed', err)
+    }
+
+    // What a person browses. Every other reader wants all of it: see media:urls.
+    ctx.handle('media:list', async () => store.browsable())
+
+    /*
+     * Every asset's URL, internal ones included, in one call.
+     *
+     * The output windows resolve slide pictures from this up front, so a
+     * slide going live paints complete. It used to be media:list and then one
+     * media:url per asset; the list is now only what the dock shows, and a
+     * deck's slide pictures are exactly what the output needs.
+     */
+    ctx.handle('media:urls', async () => {
+      const out: Record<Id, string> = {}
+      for (const asset of store.list()) out[asset.id] = store.url(asset.id)
+      return out
+    })
 
     ctx.handle('media:import', async (paths?: string[]) => {
       let chosen = paths ?? []
@@ -768,8 +968,10 @@ const mod: ServiceModule = {
       return imported
     })
 
-    ctx.handle('media:delete', async (id: Id) => {
-      await store.remove(id)
+    // One id, or a selection from the dock: written and announced once either way.
+    ctx.handle('media:delete', async (id: Id | Id[]) => {
+      const ids = (Array.isArray(id) ? id : [id]).filter((x): x is Id => typeof x === 'string' && x !== '')
+      for (const one of ids) await store.remove(one)
       await store.flush()
       ctx.emit({ type: 'library:changed' })
     })
@@ -796,8 +998,18 @@ const mod: ServiceModule = {
       settled(store.update(id, patch) ?? null)
     )
 
-    ctx.handle('media:reorder', async (ids: Id[], folderId: Id | null) => {
-      store.reorder(Array.isArray(ids) ? ids : [], folderId ?? null)
+    ctx.handle('media:reorder', async (ids: Id[], folderId?: Id | null) => {
+      // Undefined is All media, which keeps every file on its shelf; null is the unfiled shelf.
+      store.reorder(Array.isArray(ids) ? ids : [], folderId === undefined ? undefined : folderId ?? null)
+      await settled(null)
+    })
+
+    /** Files a selection onto one shelf in one write; null is Unfiled. */
+    ctx.handle('media:move', async (ids: Id[], folderId: Id | null) => {
+      const shelf = typeof folderId === 'string' && folderId ? folderId : null
+      for (const id of Array.isArray(ids) ? ids : []) {
+        if (typeof id === 'string') store.update(id, { folderId: shelf })
+      }
       await settled(null)
     })
 
@@ -820,7 +1032,9 @@ const mod: ServiceModule = {
       importPaths: (paths) => store.importPaths(paths),
       saveFolder: (folder) => store.saveFolder(folder),
       update: (id, patch) => store.update(id, patch),
-      flush: () => store.flush()
+      flush: () => store.flush(),
+      markInternal: (ids) => store.markInternal(ids),
+      sweepInternal
     }
 
     ctx.handle('media:reveal', async (id: Id) => {

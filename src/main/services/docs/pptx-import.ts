@@ -43,27 +43,18 @@ const labelFor = (slide: PptxSlide): string => {
 }
 
 /**
- * The shelf a deck's pictures are filed on: its own, under "PowerPoint".
+ * Keeps one of the deck's pictures: a slide PowerPoint drew, or a picture on
+ * a slide.
  *
- * A deck of forty slides is forty pictures, and dropped loose into the media
- * dock they bury the backgrounds a church actually chooses from.
+ * Internal, so it is in no media list. A deck of forty slides is forty
+ * pictures, and the media dock is where a church keeps the backgrounds it
+ * chose; they were filed on a "PowerPoint/<deck>" shelf there, and still
+ * buried them. They are the slides' own, and go when the last item using
+ * them is removed for good. A church's own file with the same bytes is
+ * handed back as it is and stays in the dock.
  */
-const shelfFor = (store: MediaStore, deckName: string): string => {
-  const folders = store.folders()
-  const root =
-    folders.find((f) => f.parentId === null && f.name === 'PowerPoint') ??
-    store.saveFolder({ id: makeId(), name: 'PowerPoint', parentId: null })
-  const own =
-    folders.find((f) => f.parentId === root.id && f.name === deckName) ??
-    store.saveFolder({ id: makeId(), name: deckName, parentId: root.id })
-  return own.id
-}
-
-const file = async (store: MediaStore, name: string, bytes: Uint8Array, shelf: string): Promise<MediaAsset> => {
-  const asset = await store.importBuffer(name, bytes)
-  if (asset.folderId !== shelf) store.update(asset.id, { folderId: shelf })
-  return asset
-}
+const file = (store: MediaStore, name: string, bytes: Uint8Array): Promise<MediaAsset> =>
+  store.importBuffer(name, bytes, undefined, { internal: true })
 
 /* ------------------------------------------------------------ built from the file */
 
@@ -164,7 +155,6 @@ const buildSlide = async (
   deck: PptxDeck,
   source: PptxSlide,
   store: MediaStore,
-  shelf: string,
   deckName: string,
   said: { title: string; notes: string }
 ): Promise<Slide> => {
@@ -172,7 +162,7 @@ const buildSlide = async (
   let background: Background = { type: 'solid', value: source.background?.color ?? '#ffffff' }
   const bgBytes = source.background?.media ? deck.part(source.background.media) : undefined
   if (bgBytes && SHOWABLE.test(source.background?.media ?? '')) {
-    const asset = await file(store, `${deckName} background${extname(source.background?.media ?? '.png')}`, bgBytes, shelf)
+    const asset = await file(store, `${deckName} background${extname(source.background?.media ?? '.png')}`, bgBytes)
     background = { type: 'image', value: '', assetId: asset.id, fit: 'cover' }
   }
 
@@ -193,7 +183,7 @@ const buildSlide = async (
     } else if (shape.box && SHOWABLE.test(shape.media)) {
       const bytes = deck.part(shape.media)
       if (!bytes) continue
-      const asset = await file(store, `${deckName} ${basename(shape.media)}`, bytes, shelf)
+      const asset = await file(store, `${deckName} ${basename(shape.media)}`, bytes)
       layers.push({
         ...baseLayer(shape.name, shape.box, at),
         kind: 'image',
@@ -329,7 +319,6 @@ export const importPresentation = async (
     const pictures = drawn && drawn.images.length === deck.slides.length ? drawn : null
 
     const warnings: string[] = []
-    const shelf = shelfFor(store, deckName)
     const saidOn = await readSlides(deck, pictures?.images ?? null, work)
     const wordless = deck.slides.filter((s, i) => !s.hidden && !pictures?.hidden[i] && !saidOn(i, s).notes).length
     if (wordless) {
@@ -347,7 +336,7 @@ export const importPresentation = async (
       const said = saidOn(i, source)
       const image = pictures?.images[i]
       if (image) {
-        const asset = await file(store, `${deckName} — slide ${source.number}.png`, new Uint8Array(await readFile(image)), shelf)
+        const asset = await file(store, `${deckName} — slide ${source.number}.png`, new Uint8Array(await readFile(image)))
         slides.push({
           id: makeId(),
           kind: 'image',
@@ -358,7 +347,7 @@ export const importPresentation = async (
           notes: said.notes || undefined
         })
       } else {
-        slides.push(await buildSlide(deck, source, store, shelf, deckName, said))
+        slides.push(await buildSlide(deck, source, store, deckName, said))
       }
     }
 

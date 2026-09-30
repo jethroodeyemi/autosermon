@@ -10,7 +10,7 @@ import React, { useState } from 'react'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
-import { MEDIA_DRAG } from '@/components/media/shared'
+import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
 import s from './service.module.css'
 
 const DRAG_TYPE = 'application/x-autosermon-slide'
@@ -45,8 +45,8 @@ export interface SlideGridProps {
   onNewSlide: () => void
   onMove: (from: number, to: number) => void
   onClearFilter: () => void
-  /** A media asset was dropped onto the deck; it becomes a slide at the end. */
-  onDropMedia?: (assetId: string) => void
+  /** Media dropped onto the deck: one asset, or the dock's selection. Each becomes a slide at the end. */
+  onDropMedia?: (assetIds: string[]) => void
   onAddContent: (e: React.MouseEvent) => void
 }
 
@@ -99,12 +99,12 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
 
   const dropMedia = (e: React.DragEvent): boolean => {
     if (!onDropMedia) return false
-    const id = e.dataTransfer.getData(MEDIA_DRAG)
+    const ids = mediaDragIds(e.dataTransfer.getData(MEDIA_DRAG))
     setMediaOver(false)
-    if (!id) return false
+    if (ids.length === 0) return false
     e.preventDefault()
     e.stopPropagation()
-    onDropMedia(id)
+    onDropMedia(ids)
     return true
   }
 

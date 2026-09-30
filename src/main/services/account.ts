@@ -91,6 +91,18 @@ let unsubscribeName: (() => void) | null = null
 let unreported: { credits: number; minutes: number } = { credits: 0, minutes: 0 }
 /** Identifies the current unsent report, so a retry is recognised as one. */
 let reportId: string | null = null
+/** Told when the gateway, not the operator, signs this computer out. */
+const revokedListeners = new Set<() => void>()
+
+const notifyRevoked = (): void => {
+  for (const listener of revokedListeners) {
+    try {
+      listener()
+    } catch (err) {
+      log.warn('account: a sign-out listener failed', err)
+    }
+  }
+}
 
 const stateFile = (): string => join(ctxRef!.paths.root, 'account.json')
 const tokenFile = (): string => join(ctxRef!.paths.root, 'account.token')
@@ -289,6 +301,7 @@ const accessToken = async (): Promise<string | null> => {
     if (status === 401 || status === 403) {
       log.warn('account: the stored sign-in was rejected; signing out')
       await hardSignOut('Your session expired. Sign in again.')
+      notifyRevoked()
     }
     return null
   }
@@ -348,6 +361,7 @@ const syncEntitlements = async (): Promise<AccountState> => {
       log.warn('account: this device was signed out from the workspace')
       access = null
       await hardSignOut('This device was signed out from your workspace.')
+      notifyRevoked()
       return state
     }
     const message = err instanceof Error ? err.message : String(err)
@@ -730,7 +744,13 @@ const mod: ServiceModule = {
         publish()
       },
       token: accessToken,
-      gateway: () => GATEWAY
+      gateway: () => GATEWAY,
+      onRevoked: (listener) => {
+        revokedListeners.add(listener)
+        return () => {
+          revokedListeners.delete(listener)
+        }
+      }
     }
   },
 

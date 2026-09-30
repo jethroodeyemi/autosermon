@@ -517,14 +517,16 @@ export const ServiceScreen: React.FC = () => {
    * than inventing an item behind the operator's back — see DestinationDialog
    * for why that guess is the wrong one.
    */
-  const addMediaSlide = useCallback(
-    (asset: MediaAsset) => {
+  /** A slide per asset, in the order given: a dock tile, or the dock's selection. */
+  const addMediaSlides = useCallback(
+    (assets: MediaAsset[]) => {
+      if (assets.length === 0) return
       if (!item) {
         push('warn', 'Open a service item first.')
         return
       }
-      void addSlides(item.id, [slideForAsset(asset)])
-      push('success', `“${asset.name}” added as a slide.`)
+      void addSlides(item.id, assets.map(slideForAsset))
+      push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
     },
     [addSlides, item, push]
   )
@@ -1113,9 +1115,9 @@ export const ServiceScreen: React.FC = () => {
           onMove={(from, to) => void moveSlide(item.id, from, to)}
             onClearFilter={() => setSlideFilter('')}
             onAddContent={openAddContent}
-            onDropMedia={(assetId) => {
-              const asset = media.find((a) => a.id === assetId)
-              if (asset) addMediaSlide(asset)
+            onDropMedia={(assetIds) => {
+              const byId = new Map(media.map((a) => [a.id, a]))
+              addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []))
             }}
           />
         ) : (
@@ -1140,7 +1142,7 @@ export const ServiceScreen: React.FC = () => {
           </div>
         )}
 
-        <MediaDock onAddSlide={addMediaSlide} />
+        <MediaDock onAddSlides={addMediaSlides} />
       </PanelGroup>
     </section>
   )

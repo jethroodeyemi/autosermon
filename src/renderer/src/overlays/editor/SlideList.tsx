@@ -142,7 +142,7 @@ export const SlideList: React.FC<SlideListProps> = ({
                   ⋮⋮
                 </span>
                 <div className={cx(s.thumb, i === index && s.thumbOn, liveIndex === i && s.thumbLive)}>
-                  <SlideViewAuto
+                  <SlideViewAuto transparency
                     slide={slide}
                     timerSeconds={timerSeconds}
                     timerLabel={timerLabel}

@@ -585,7 +585,8 @@ function scriptureHtml(c){
     body+=esc(v.text)+' ';
   }
   if(!body)body=esc(c.ref||'');
-  var tr=(disp.showTranslationName!==false&&c.translation)?'<span class="tr">'+esc(c.translation)+'</span>':'';
+  /* A licensed translation keeps its abbreviation whatever the layout says. */
+  var tr=((disp.showTranslationName!==false||c.licensed===true)&&c.translation)?'<span class="tr">'+esc(c.translation)+'</span>':'';
   var sbg=(disp.scriptureFill==='none')?'':'<div class="bg" style="background:#000"></div>';
   return sbg+'<div class="script"><div class="vwrap">'+
     '<div class="verses fitme" data-max="118">'+body+'</div></div>'+

@@ -556,7 +556,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 }
               >
                 {previewSlide && (
-                  <SlideView
+                  <SlideView transparency
                     slide={previewSlide}
                     width={docW}
                     timerSeconds={timerSeconds}

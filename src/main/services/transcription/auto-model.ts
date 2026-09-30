@@ -90,7 +90,7 @@ export const wantsAutoInstall = (facts: {
   (facts.record === null || facts.record.state === 'started')
 
 /** Said where the Whisper engine cannot be downloaded, once the model is in place. */
-export const MAC_ENGINE_ADVICE = 'Install the speech engine from Homebrew: run “brew install whisper-cpp” in Terminal.'
+export const MAC_ENGINE_ADVICE = 'Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.'
 export const NO_ENGINE_ADVICE =
   'No speech engine is available to download for this computer. Use “Locate engine” in Settings → Transcription.'
 

@@ -17,6 +17,7 @@ import type {
   AiToolResult,
   AutoSermonDocKind,
   BibleBook,
+  BibleBuyResult,
   BibleTranslation,
   Detection,
   DisplayInfo,
@@ -447,14 +448,24 @@ export interface ApiSchema {
   'propresenter:cancelSync': () => Promise<void>
 
   /* ----- media ----- */
+  /** The media a person browses: internal pictures (a PowerPoint deck's slides) are left out. */
   'media:list': () => Promise<MediaAsset[]>
+  /** Every asset's URL by id, internal ones included: what a slide is painted from. */
+  'media:urls': () => Promise<Record<Id, string>>
   'media:import': (paths?: string[]) => Promise<MediaAsset[]>
-  'media:delete': (id: Id) => Promise<void>
+  /** One file, or a selection, removed in one write. */
+  'media:delete': (id: Id | Id[]) => Promise<void>
   'media:url': (id: Id) => Promise<string>
   /** Renames an asset or moves it to another shelf. */
   'media:update': (id: Id, patch: Partial<MediaAsset>) => Promise<MediaAsset | null>
-  /** Writes the manual order of one shelf, in the order given. */
-  'media:reorder': (ids: Id[], folderId: Id | null) => Promise<void>
+  /** Files a selection onto one shelf; null is Unfiled. */
+  'media:move': (ids: Id[], folderId: Id | null) => Promise<void>
+  /**
+   * Writes the manual order of one shelf, in the order given, filing each
+   * file onto `folderId`. Absent keeps every file on its own shelf: the order
+   * of All media.
+   */
+  'media:reorder': (ids: Id[], folderId?: Id | null) => Promise<void>
   /** Creates or renames a media shelf. */
   'media:saveFolder': (folder: Folder) => Promise<Folder>
   /** Removes a shelf; what was on it moves up rather than vanishing. */
@@ -472,6 +483,12 @@ export interface ApiSchema {
   'bible:translations': () => Promise<BibleTranslation[]>
   'bible:catalog': (sourceUrl?: string) => Promise<BibleTranslation[]>
   'bible:install': (id: string) => Promise<BibleTranslation>
+  /**
+   * Opens Stripe Checkout for a licensed translation in the operator's
+   * browser. `signIn` when this computer needs an account first; the
+   * purchase itself shows up in the next `bible:catalog`.
+   */
+  'bible:buy': (id: string) => Promise<BibleBuyResult>
   'bible:uninstall': (id: string) => Promise<void>
   'bible:importFile': (paths?: string[]) => Promise<BibleTranslation[]>
   'bible:books': (translation: string) => Promise<BibleBook[]>
@@ -806,11 +823,12 @@ export const API_KEYS: ApiKey[] = [
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
-  'media:list', 'media:import', 'media:delete', 'media:url', 'media:reveal',
-  'media:update', 'media:reorder', 'media:saveFolder', 'media:deleteFolder',
+  'media:list', 'media:urls', 'media:import', 'media:delete', 'media:url', 'media:reveal',
+  'media:update', 'media:move', 'media:reorder', 'media:saveFolder', 'media:deleteFolder',
   'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
+  'bible:buy',
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
   'transcribe:requestUndo', 'transcribe:requestAccept',
   'transcribe:sessions', 'transcribe:session', 'transcribe:deleteSession', 'transcribe:exportSession',

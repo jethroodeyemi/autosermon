@@ -8,6 +8,7 @@
 import React, { useState } from 'react'
 import type { Background, MediaAsset, MediaFit, Slide } from '@shared/types'
 import { PRESET_BACKGROUNDS } from '@shared/defaults'
+import { isBrowsable } from '@shared/media'
 import { ColorField, cx, Input, Select } from '@/components/ui'
 import s from './editor.module.css'
 
@@ -72,13 +73,16 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   // solid/transparent is what this checkbox wrote before 'none' existed.
   const filled = !(bg?.type === 'none' || (bg?.type === 'solid' && bg.value === 'transparent'))
   const kind = bg?.type ?? 'solid'
-  const assets = media.filter((m) => m.kind === (kind === 'video' ? 'video' : 'image'))
+  // What a person browses, and the picture this slide already has even when it is a deck's own.
+  const assets = media.filter(
+    (m) => m.kind === (kind === 'video' ? 'video' : 'image') && (isBrowsable(m) || m.id === bg?.assetId)
+  )
 
   const setKind = (next: Background['type']): void => {
     if (next === 'solid') onBackground({ type: 'solid', value: isHex(bg?.value ?? '') ? (bg as Background).value : '#000000' })
     else if (next === 'gradient') onBackground({ type: 'gradient', value: PRESET_BACKGROUNDS[0] })
     else {
-      const first = media.find((m) => m.kind === (next === 'video' ? 'video' : 'image'))
+      const first = media.find((m) => m.kind === (next === 'video' ? 'video' : 'image') && isBrowsable(m))
       onBackground({
         type: next,
         value: '',

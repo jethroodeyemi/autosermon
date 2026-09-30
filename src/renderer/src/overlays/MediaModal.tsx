@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import type { HtmlLayer, Id, MediaAsset, MediaLayer, Slide } from '@shared/types'
 import { CANVAS, makeId } from '@shared/defaults'
+import { browsableMedia } from '@shared/media'
 import { useStore } from '@/store'
 import { Badge, Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
@@ -113,7 +114,9 @@ interface Choice {
 export const MediaModal: React.FC = () => {
   const target = useStore((st) => st.mediaModal)
   const editorOpen = useStore((st) => st.editorOpen)
-  const media = useStore((st) => st.media)
+  // A PowerPoint deck's slide pictures are the slides' own, and are not listed here.
+  const allMedia = useStore((st) => st.media)
+  const media = useMemo(() => browsableMedia(allMedia), [allMedia])
   const server = useStore((st) => st.server)
   const setOverlay = useStore((st) => st.setOverlay)
   const refreshServer = useStore((st) => st.refreshServer)

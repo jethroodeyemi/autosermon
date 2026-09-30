@@ -137,7 +137,7 @@ test('on a platform with nothing to download, the install refuses and says where
   test.skip(process.platform !== 'darwin', 'this is the macOS case')
   const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:installLocalEngine')
   expect(res.ok, 'there is no macOS build, so this cannot succeed').toBe(false)
-  expect(res.error, 'and the operator must be told how to get one').toMatch(/brew install whisper-cpp/i)
+  expect(res.error, 'and the operator must be told how to get one').toMatch(/brew install whisper\.cpp/i)
 })
 
 test('an installed engine is never described as shipped with the build', async () => {

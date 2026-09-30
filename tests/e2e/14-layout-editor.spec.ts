@@ -9,7 +9,7 @@
  * effects — with a save at the end to prove the changes persist.
  */
 import { expect, test } from '@playwright/test'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import type { DisplayLayout } from '../../src/shared/types'
 
 let h: Harness
@@ -26,7 +26,7 @@ async function openLayout(): Promise<void> {
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: false }))
   await h.page.waitForTimeout(150)
   await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
-  // The editor itself: the Program panel behind it has a "Scripture theme" button too.
+  // The editor itself: the Bible pane behind it has a "Scripture theme" button too.
   await h.page.waitForSelector('[data-screen-label="Output theme editor"]', { timeout: 10_000 })
 }
 
@@ -48,6 +48,20 @@ test.beforeEach(async () => {
 })
 
 test.describe('opening', () => {
+  test('opens from the Bible pane, and the program no longer carries the button', async () => {
+    await closeLayout()
+    await goTo(h.page, 'bible')
+    const program = h.page.locator('[data-tour="program"]')
+    await expect(program).toBeVisible()
+    await expect(program.getByRole('button', { name: 'Scripture theme', exact: true })).toHaveCount(0)
+    // One on the screen, beside the translation.
+    const theme = h.page.getByRole('button', { name: 'Scripture theme', exact: true })
+    await expect(theme).toHaveCount(1)
+    await theme.click()
+    await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
+    await expect(h.page.locator('[data-screen-label="Output theme editor"]')).toBeVisible()
+  })
+
   test('opens with the scripture regions and the full inspector', async () => {
     const editor = h.page.locator('[data-screen-label="Output theme editor"]')
     await expect(editor.getByText('Scripture theme', { exact: true }).first()).toBeVisible()

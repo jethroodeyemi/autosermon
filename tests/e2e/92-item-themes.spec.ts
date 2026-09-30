@@ -284,3 +284,49 @@ test('the Theme menu tags the default, not every built-in', async () => {
   await expect(tagged, 'only the default theme is tagged').toHaveCount(1)
   await h.page.keyboard.press('Escape')
 })
+
+test('a slide with no fill shows as see-through in the grid, and stays see-through on the program', async () => {
+  /*
+   * Reported on a walk through the app: slides with no fill drew over the
+   * tile's own black, so they looked as if they had a black background. The
+   * grid shows the checkerboard the editors use; the program keeps no fill,
+   * or the media layer could not show behind them.
+   */
+  const CLEAR = theme('clear', 'transparent', {
+    background: { type: 'none', value: '' },
+    textStyle: defaultTextStyle({ color: '#ffffff' })
+  })
+  await saveThemes([CLEAR])
+  await goTo(h.page, 'service')
+
+  /** Whether anything in the element, or the element itself, is drawn with the checkerboard. */
+  const checkered = (selector: string): Promise<boolean | null> =>
+    h.page.evaluate((sel) => {
+      const root = document.querySelector(sel)
+      if (!root) return null
+      return [root, ...Array.from(root.querySelectorAll('*'))].some((el) =>
+        getComputedStyle(el).backgroundImage.includes('conic-gradient')
+      )
+    }, selector)
+  const firstCard = '[data-tour="slides"] [data-slide-index="0"]'
+
+  const solid = await createItem({ name: 'E2E92 solid tiles', themeId: BLUE.id, playlistId: null })
+  await setActiveItem(solid.id)
+  await newSlideButton().click()
+  await expect.poll(async () => (await itemById(solid.id)).slides.length).toBe(1)
+  await expect.poll(() => checkered(firstCard), { message: 'a filled slide was drawn over the checkerboard' }).toBe(false)
+
+  const clear = await createItem({ name: 'E2E92 clear tiles', themeId: CLEAR.id, playlistId: null })
+  await setActiveItem(clear.id)
+  await newSlideButton().click()
+  await expect.poll(async () => (await itemById(clear.id)).slides.length).toBe(1)
+  expect((await itemById(clear.id)).slides[0]!.background.type).toBe('none')
+  await expect.poll(() => checkered(firstCard), { message: 'a slide with no fill looked black in the grid' }).toBe(true)
+
+  await h.page.locator(firstCard).getByRole('button', { name: 'Go live' }).click()
+  await expect.poll(async () => (await invoke<{ content: unknown }>(h.page, 'program:state')).content).not.toBeNull()
+  await expect
+    .poll(() => checkered('[data-program-content]'), { message: 'the program drew the checkerboard over the media layer' })
+    .toBe(false)
+  await invoke(h.page, 'program:clear')
+})

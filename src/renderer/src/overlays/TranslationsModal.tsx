@@ -6,10 +6,18 @@
  *
  * Removing follows the rule the service enforces, the same one Settings shows:
  * anything but the last installed translation.
+ *
+ * Licensed translations (NIV, NKJV, …) sit in Official translations beside the
+ * free ones, with their publisher and what the store says: Buy, Install once
+ * bought, or not yet available — no Buy at all until the publisher's licence
+ * is in place. Buy opens Stripe Checkout in the browser; the window then asks
+ * the store again when it regains focus and every few seconds, so Install
+ * appears as soon as the payment lands, without a restart.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
 import { useStore } from '@/store'
+import { SignInForm } from './SignInForm'
 import {
   Badge,
   Button,
@@ -53,48 +61,88 @@ const LANGUAGES: Record<string, string> = {
 
 const languageName = (code: string): string => LANGUAGES[code.toLowerCase()] ?? code
 
+/** "$12.99" from minor units. */
+const price = (minor: number, currency: string): string => {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency: currency.toUpperCase() }).format(minor / 100)
+  } catch {
+    return `${(minor / 100).toFixed(2)} ${currency.toUpperCase()}`
+  }
+}
+
+/** How often the window asks the store after Buy, and for how long. */
+const OWNED_POLL_MS = 5_000
+const OWNED_POLL_FOR_MS = 15 * 60_000
+
+/**
+ * The catalogue's row with what is installed laid over it. A licensed row only
+ * takes a licensed install: an import of the operator's own under the same id
+ * is not the translation the store sold.
+ */
+const withInstalled = (row: BibleTranslation, installed: BibleTranslation | undefined): BibleTranslation => {
+  if (!installed || (row.licensed && !installed.licensed)) return row
+  return { ...row, ...installed, store: row.store, publisher: installed.publisher ?? row.publisher, copyright: row.copyright || installed.copyright }
+}
+
 interface RowProps {
   t: BibleTranslation
   busy: boolean
+  buying: boolean
   starred: boolean
   isDefault: boolean
   onInstall: () => void
+  onBuy: () => void
   onMenu: (e: React.MouseEvent) => void
 }
 
-const TranslationRow: React.FC<RowProps> = ({ t, busy, starred, isDefault, onInstall, onMenu }) => (
-  <div className={s.transRow}>
-    <span className={s.transMain}>
-      <span className={s.transName}>
-        {t.name}
-        {starred && (
-          <span title="Starred" style={{ color: 'var(--warning)', marginLeft: 6 }}>
-            ★
-          </span>
+const TranslationRow: React.FC<RowProps> = ({ t, busy, buying, starred, isDefault, onInstall, onBuy, onMenu }) => {
+  const offer = t.licensed && !t.installed ? t.store : undefined
+  return (
+    <div className={s.transRow} data-translation={t.id}>
+      <span className={s.transMain}>
+        <span className={s.transName}>
+          {t.name}
+          {starred && (
+            <span title="Starred" style={{ color: 'var(--warning)', marginLeft: 6 }}>
+              ★
+            </span>
+          )}
+        </span>
+        <span className={s.transMeta}>
+          {t.id} · {t.licensed && t.publisher ? t.publisher : t.language.toLowerCase()}
+          {t.installed && t.size ? ` · ${bytes(t.size)}` : ''}
+        </span>
+        {t.licensed && t.copyright && (t.installed || offer?.state === 'owned') && (
+          <span className={s.transNotice}>{t.copyright}</span>
         )}
       </span>
-      <span className={s.transMeta}>
-        {t.id} · {t.language.toLowerCase()}
-        {t.installed && t.size ? ` · ${bytes(t.size)}` : ''}
-      </span>
-    </span>
-    {isDefault && <Badge>Default</Badge>}
-    {t.installed ? (
-      <Button size="sm" onClick={onMenu} title={`Manage ${t.name}`}>
-        Installed ▾
-      </Button>
-    ) : busy ? (
-      <Button size="sm" disabled>
-        <Spinner />
-        Installing…
-      </Button>
-    ) : (
-      <Button size="sm" variant="primary" onClick={onInstall}>
-        Install
-      </Button>
-    )}
-  </div>
-)
+      {isDefault && <Badge>Default</Badge>}
+      {t.installed ? (
+        <Button size="sm" onClick={onMenu} title={`Manage ${t.name}`}>
+          Installed ▾
+        </Button>
+      ) : busy ? (
+        <Button size="sm" disabled>
+          <Spinner />
+          Installing…
+        </Button>
+      ) : offer?.state === 'buy' && offer.price !== undefined ? (
+        <Button size="sm" variant="primary" disabled={buying} onClick={onBuy}>
+          {buying ? <Spinner /> : null}
+          Buy {price(offer.price, offer.currency ?? 'usd')}
+        </Button>
+      ) : offer?.state === 'unavailable' ? (
+        <span className={s.transState}>Not yet available</span>
+      ) : offer?.state === 'unreachable' ? (
+        <span className={s.transState}>Offline</span>
+      ) : (
+        <Button size="sm" variant="primary" onClick={onInstall}>
+          Install
+        </Button>
+      )}
+    </div>
+  )
+}
 
 export const TranslationsModal: React.FC = () => {
   const open = useStore((st) => st.translationsModal)
@@ -119,6 +167,12 @@ export const TranslationsModal: React.FC = () => {
   const [thirdError, setThirdError] = useState<string | null>(null)
   const [confirmRemove, setConfirmRemove] = useState<BibleTranslation | null>(null)
   const [reload, setReload] = useState(0)
+  /** A licensed translation whose checkout is open in the browser. */
+  const [awaiting, setAwaiting] = useState<{ id: string; since: number } | null>(null)
+  const [buying, setBuying] = useState<string | null>(null)
+  /** Buy was pressed while signed out: sign in, then carry on to checkout. */
+  const [signInFor, setSignInFor] = useState<BibleTranslation | null>(null)
+  const signedIn = useStore((st) => st.account.signedIn)
 
   const { menu, openUnder } = useMenu()
   const { push } = useToast()
@@ -128,6 +182,18 @@ export const TranslationsModal: React.FC = () => {
   /** The last installed translation cannot be removed. */
   const installedCount = useMemo(() => catalog.filter((t) => t.installed).length, [catalog])
 
+  /** The catalogue with what is installed laid over it. Throws for the caller to report. */
+  const readCatalog = useCallback(async (): Promise<BibleTranslation[]> => {
+    const [cat, installed] = await Promise.all([
+      window.autosermon['bible:catalog'](),
+      window.autosermon['bible:translations']()
+    ])
+    const byId = new Map(installed.map((t) => [t.id, t]))
+    const merged = cat.map((t) => withInstalled(t, byId.get(t.id)))
+    for (const t of installed) if (!merged.some((m) => m.id === t.id)) merged.push(t)
+    return merged
+  }, [])
+
   /* The catalogue is a screen-local read; the store does not carry it. */
   useEffect(() => {
     if (!open) return
@@ -136,15 +202,8 @@ export const TranslationsModal: React.FC = () => {
     setError(null)
     void (async () => {
       try {
-        const [cat, installed] = await Promise.all([
-          window.autosermon['bible:catalog'](),
-          window.autosermon['bible:translations']()
-        ])
-        if (!alive) return
-        const byId = new Map(installed.map((t) => [t.id, t]))
-        const merged = cat.map((t) => byId.get(t.id) ?? t)
-        for (const t of installed) if (!merged.some((m) => m.id === t.id)) merged.push(t)
-        setCatalog(merged)
+        const merged = await readCatalog()
+        if (alive) setCatalog(merged)
       } catch (err) {
         if (alive) setError(err instanceof Error ? err.message : String(err))
       } finally {
@@ -154,7 +213,51 @@ export const TranslationsModal: React.FC = () => {
     return () => {
       alive = false
     }
-  }, [open, reload])
+  }, [open, reload, readCatalog])
+
+  /** Asks again without the spinner: after Buy, on focus, and on the poll below. */
+  const refreshing = useRef(false)
+  const refresh = useCallback(async () => {
+    if (refreshing.current) return
+    refreshing.current = true
+    try {
+      setCatalog(await readCatalog())
+    } catch {
+      // The list on screen stays; the next refresh tries again.
+    } finally {
+      refreshing.current = false
+    }
+  }, [readCatalog])
+
+  /*
+   * After Buy, the purchase arrives through the store, not through this
+   * window: ask again whenever the operator comes back to the app from the
+   * browser, and every few seconds while a checkout is open.
+   */
+  useEffect(() => {
+    if (!open) return
+    const onFocus = (): void => void refresh()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [open, refresh])
+
+  useEffect(() => {
+    if (!open || !awaiting) return
+    const timer = setInterval(() => {
+      if (Date.now() - awaiting.since > OWNED_POLL_FOR_MS) setAwaiting(null)
+      else void refresh()
+    }, OWNED_POLL_MS)
+    return () => clearInterval(timer)
+  }, [open, awaiting, refresh])
+
+  useEffect(() => {
+    if (!awaiting) return
+    const row = catalog.find((t) => t.id === awaiting.id)
+    if (row && (row.installed || row.store?.state === 'owned')) {
+      setAwaiting(null)
+      push('success', `${row.name} is ready to install.`)
+    }
+  }, [catalog, awaiting, push])
 
   useEffect(() => {
     if (open) return
@@ -162,14 +265,47 @@ export const TranslationsModal: React.FC = () => {
     setQuery('')
     setThirdParty(null)
     setThirdError(null)
+    setSignInFor(null)
   }, [open])
+
+  const buy = useCallback(
+    async (t: BibleTranslation) => {
+      setBuying(t.id)
+      try {
+        const res = await window.autosermon['bible:buy'](t.id)
+        if (res.signIn) {
+          setSignInFor(t)
+          return
+        }
+        if (!res.ok) {
+          push('error', `Could not open checkout. ${res.error ?? ''}`.trim())
+          return
+        }
+        setAwaiting({ id: t.id, since: Date.now() })
+        push('info', 'Finish checkout in your browser.')
+      } catch (err) {
+        push('error', `Could not open checkout. ${err instanceof Error ? err.message : ''}`.trim())
+      } finally {
+        setBuying(null)
+      }
+    },
+    [push]
+  )
+
+  /* Signed in from the Buy prompt: carry straight on to checkout. */
+  useEffect(() => {
+    if (!signInFor || !signedIn) return
+    const t = signInFor
+    setSignInFor(null)
+    void buy(t)
+  }, [signInFor, signedIn, buy])
 
   const install = useCallback(
     async (t: BibleTranslation) => {
       setInstalling((x) => [...x, t.id])
       try {
         const done = await window.autosermon['bible:install'](t.id)
-        setCatalog((list) => list.map((x) => (x.id === done.id ? done : x)))
+        setCatalog((list) => list.map((x) => (x.id === done.id ? withInstalled(x, done) : x)))
         setThirdParty((list) => list?.map((x) => (x.id === done.id ? done : x)) ?? null)
         push('success', `${done.name} installed.`)
       } catch (err) {
@@ -304,9 +440,11 @@ export const TranslationsModal: React.FC = () => {
       key={`${t.source}-${t.id}`}
       t={t}
       busy={installing.includes(t.id)}
+      buying={buying === t.id}
       starred={starred.includes(t.id)}
       isDefault={defaultTranslation === t.id}
       onInstall={() => void install(t)}
+      onBuy={() => void buy(t)}
       onMenu={(e) => rowMenu(e, t)}
     />
   )
@@ -409,7 +547,7 @@ export const TranslationsModal: React.FC = () => {
                   onKeyDown={(e) => {
                     if (e.key === 'Enter') void addSource()
                   }}
-                  placeholder="https://example.com/bibles.xml"
+                  placeholder="https://example.com/bibles.json"
                   aria-label="Catalog source URL"
                   style={{ flex: 1 }}
                 />
@@ -476,6 +614,17 @@ export const TranslationsModal: React.FC = () => {
         }}
         onClose={() => setConfirmRemove(null)}
       />
+
+      {/* Buy while signed out: the same sign-in as Settings → Account, then on to checkout. */}
+      <Modal
+        open={open && signInFor !== null}
+        onClose={() => setSignInFor(null)}
+        width={440}
+        zIndex={96}
+        title={signInFor ? `Sign in to buy ${signInFor.id}` : 'Sign in'}
+      >
+        <SignInForm />
+      </Modal>
 
       {menu}
     </>

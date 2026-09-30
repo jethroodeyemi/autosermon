@@ -165,7 +165,9 @@ const FitText: React.FC<{
 const ScriptureBody: React.FC<{
   verses: Verse[]
   layout: DisplayLayout
-}> = ({ verses, layout }) => (
+  /** A licensed translation's abbreviation, when no reference is shown to carry it. */
+  attribution?: string
+}> = ({ verses, layout, attribution }) => (
   <span>
     {verses.map((v, i) => (
       <React.Fragment key={`${v.ref}-${i}`}>
@@ -180,6 +182,7 @@ const ScriptureBody: React.FC<{
         {i < verses.length - 1 ? ' ' : ''}
       </React.Fragment>
     ))}
+    {attribution && <span style={{ opacity: 0.7, fontSize: '.6em', marginLeft: '.4em' }}>({attribution})</span>}
   </span>
 )
 
@@ -320,12 +323,18 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
       if (!layout) return null
       const scripture = layout.regions.find((r) => r.kind === 'scripture')
       const reference = layout.regions.find((r) => r.kind === 'reference')
+      /*
+       * A licensed translation always carries its abbreviation: beside the
+       * reference, or after the verses when this layout shows no reference.
+       */
+      const licensed = content.licensed === true
+      const attribution = licensed && !reference?.visible ? content.translation : undefined
       return (
         <>
           {scripture && (
             <div style={regionStyle(scripture, scale)}>
               <FitText base={regionFontBase(scripture, height, scale)} deps={[contentKey, width, layout]}>
-                <ScriptureBody verses={content.verses} layout={layout} />
+                <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
               </FitText>
             </div>
           )}
@@ -334,7 +343,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
               <FitText base={regionFontBase(reference, height, scale)} deps={[contentKey, width, layout]}>
                 <span>
                   {content.ref}
-                  {layout.showTranslationName ? ` (${content.translation})` : ''}
+                  {layout.showTranslationName || licensed ? ` (${content.translation})` : ''}
                 </span>
               </FitText>
             </div>

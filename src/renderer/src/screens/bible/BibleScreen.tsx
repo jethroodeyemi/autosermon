@@ -58,6 +58,7 @@ export const BibleScreen: React.FC = () => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const translationsModal = useStore((st) => st.translationsModal)
+  const setOverlay = useStore((st) => st.setOverlay)
 
   const [translations, setTranslations] = useState<BibleTranslation[]>([])
   const [loading, setLoading] = useState(true)
@@ -77,15 +78,16 @@ export const BibleScreen: React.FC = () => {
   const activeItemId = useStore((st) => st.activeItemId)
   const addSlides = useStore((st) => st.addSlides)
   const { push } = useToast()
-  const addMediaSlide = useCallback(
-    (asset: MediaAsset) => {
+  const addMediaSlides = useCallback(
+    (assets: MediaAsset[]) => {
+      if (assets.length === 0) return
       const item = items.find((i) => i.id === activeItemId)
       if (!item) {
         push('warn', 'Open a service item in the Presentation tab first.')
         return
       }
-      void addSlides(item.id, [slideForAsset(asset)])
-      push('success', `“${asset.name}” added as a slide.`)
+      void addSlides(item.id, assets.map(slideForAsset))
+      push('success', assets.length === 1 ? `“${assets[0].name}” added as a slide.` : `Added ${assets.length} slides.`)
     },
     [activeItemId, addSlides, items, push]
   )
@@ -186,6 +188,11 @@ export const BibleScreen: React.FC = () => {
             {translation} <span className={s.caret}>▾</span>
           </button>
 
+          {/* How verses look on the outputs belongs beside the verses, not under the program. */}
+          <button type="button" className={s.themeBtn} onClick={() => setOverlay({ layoutOpen: true })}>
+            Scripture theme
+          </button>
+
           {verseTab === 'chat' && (
             <label className={s.checkLabel} title="Add searched verses to history" style={{ marginLeft: 8 }}>
               <input type="checkbox" checked={updateHistory} onChange={(e) => setUpdateHistory(e.target.checked)} />
@@ -219,7 +226,7 @@ export const BibleScreen: React.FC = () => {
         )}
       </section>
 
-        <MediaDock onAddSlide={addMediaSlide} />
+        <MediaDock onAddSlides={addMediaSlides} />
       </PanelGroup>
 
       <RightRail className={s.rail} />

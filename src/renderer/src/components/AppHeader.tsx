@@ -220,7 +220,7 @@ export const AppHeader: React.FC = () => {
             { label: 'Keyboard shortcuts', right: '?', onSelect: () => setOverlay({ shortcutsOpen: true }) },
             { label: 'Run setup again', onSelect: () => setOverlay({ onboardingOpen: true }) },
             { label: 'Interactive tour', onSelect: () => setOverlay({ tourOpen: true }) },
-            { label: 'Report issue', onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/support') },
+            { label: 'Report issue', onSelect: () => void window.autosermon['app:openExternal']('https://autosermon.app/contact') },
             { sep: true },
             {
               label: settings?.ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',

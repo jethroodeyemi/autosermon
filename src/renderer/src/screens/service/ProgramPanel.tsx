@@ -200,63 +200,38 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   ])
 
   /**
-   * The two layers, cleared on their own.
+   * Every layer, top to bottom, the way they stack on the screens.
    *
-   * ProPresenter's model: media below, slide above. An operator who wants the
-   * verse gone but the background to stay had only one control, and it took
-   * both. Entries disable themselves when there is nothing on that layer, so
-   * the menu also says what is currently up.
+   * Out in the open rather than behind a caret: taking the props or a message
+   * down mid-service should be one click, and a lit button says which layers
+   * have something on them without opening anything (ProPresenter's column).
    */
-  const clearItems = useCallback(
-    (): MenuItemSpec[] => [
-      { label: 'Clear all', right: hotkey('clearOutput'), onSelect: () => void clearLive() },
-      { sep: true },
-      /*
-       * A dot on the layers that are actually on screen.
-       *
-       * The menu doubles as the only readout of what is up: an operator
-       * glancing at it should be able to tell that the background is live and
-       * the slide is not, without taking anything down to find out.
-       */
-      {
-        label: 'Clear slide',
-        right: hotkey('clearSlideLayer'),
-        dot: program.content ? 'var(--success)' : undefined,
-        disabled: !program.content,
-        onSelect: () => void clearSlide()
-      },
-      {
-        label: 'Clear media',
-        right: hotkey('clearMediaLayer'),
-        dot: program.media ? 'var(--success)' : undefined,
-        disabled: !program.media,
-        onSelect: () => void clearMedia()
-      },
-      {
-        label: 'Clear props',
-        right: hotkey('clearPropsLayer'),
-        dot: program.props?.length ? 'var(--success)' : undefined,
-        disabled: !program.props?.length,
-        onSelect: () => void clearProps()
-      },
-      {
-        label: 'Clear messages',
-        right: hotkey('clearMessagesLayer'),
-        dot: program.messages?.length ? 'var(--success)' : undefined,
-        disabled: !program.messages?.length,
-        onSelect: () => void clearMessages()
-      }
-    ],
-    [clearLive, clearMedia, clearMessages, clearProps, clearSlide, hotkey, program.content, program.media, program.messages, program.props]
-  )
+  const layers: Array<{
+    key: 'messages' | 'props' | 'slide' | 'media'
+    name: string
+    key2: 'clearMessagesLayer' | 'clearPropsLayer' | 'clearSlideLayer' | 'clearMediaLayer'
+    up: boolean
+    clear: () => Promise<void> | void
+    icon: React.ReactNode
+  }> = [
+    { key: 'messages', name: 'messages', key2: 'clearMessagesLayer', up: Boolean(program.messages?.length), clear: clearMessages, icon: <MessageIcon /> },
+    { key: 'props', name: 'props', key2: 'clearPropsLayer', up: Boolean(program.props?.length), clear: clearProps, icon: <PropsIcon /> },
+    { key: 'slide', name: 'slide', key2: 'clearSlideLayer', up: Boolean(program.content), clear: clearSlide, icon: <SlideIcon /> },
+    { key: 'media', name: 'media', key2: 'clearMediaLayer', up: Boolean(program.media), clear: clearMedia, icon: <MediaIcon /> }
+  ]
+  const titled = (what: string, key: string | undefined): string => (key ? `${what} (${key})` : what)
 
   const previewItems = useCallback((): MenuItemSpec[] => {
     const target = displays.find((d) => d.id === program.displayId) ?? displays.find((d) => !d.primary) ?? displays[0]
     const targetIndex = target ? displays.indexOf(target) + 1 : 0
     return [
-      { label: 'Clear output', right: keyLabel('Shift+X'), onSelect: () => void clearLive() },
-      { label: 'Clear slide only', disabled: !program.content, onSelect: () => void clearSlide() },
-      { label: 'Clear media only', disabled: !program.media, onSelect: () => void clearMedia() },
+      { label: 'Clear all', right: hotkey('clearOutput'), onSelect: () => void clearLive() },
+      ...layers.map((l) => ({
+        label: `Clear ${l.name}`,
+        right: hotkey(l.key2),
+        disabled: !l.up,
+        onSelect: () => void l.clear()
+      })),
       { label: 'Edit scripture theme', onSelect: () => setOverlay({ layoutOpen: true }) },
       {
         label: target ? `Open on Display ${targetIndex}` : 'No display available',
@@ -269,7 +244,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { sep: true },
       { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
-  }, [clearLive, displays, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage])
+  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage])
 
   /*
    * Only says something when there is something to say.
@@ -289,33 +264,36 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     <div className={s.programWrap} data-tour="program">
       <div className={s.programHead}>
         <span className="label">{label}</span>
-        <div className={s.programBtns}>
-          <button type="button" className={s.smallBtn} onClick={() => setOverlay({ layoutOpen: true })}>
-            Scripture theme
-          </button>
-          {/*
-            Clear takes everything down, as it always has — that is what
-            Shift+X, the LAN API and the phone remote all mean. The caret
-            reaches the two layers on their own.
-          */}
+      </div>
+
+      {/* Clear all takes everything down, as Shift+X, the LAN API and the phone remote all mean. */}
+      <div className={s.clearStrip} role="toolbar" aria-label="Clear">
+        <button
+          type="button"
+          className={s.clearAll}
+          title={titled('Clear all', hotkey('clearOutput'))}
+          onClick={() => void clearLive()}
+        >
+          <ClearIcon />
+          Clear all
+        </button>
+        {layers.map((l) => (
           <button
+            key={l.key}
             type="button"
-            className={s.smallBtn}
-            title="Clear program output (Shift+X)"
-            onClick={() => void clearLive()}
+            className={s.clearLayer}
+            data-layer={l.key}
+            data-up={l.up || undefined}
+            aria-disabled={!l.up}
+            aria-label={`Clear ${l.name}`}
+            title={l.up ? titled(`Clear ${l.name}`, hotkey(l.key2)) : `Nothing on ${l.name}`}
+            onClick={() => {
+              if (l.up) void l.clear()
+            }}
           >
-            Clear
+            {l.icon}
           </button>
-          <button
-            type="button"
-            className={s.smallBtn}
-            title="Clear one layer"
-            aria-label="Clear one layer"
-            onClick={(e) => openUnder(e, clearItems(), 190)}
-          >
-            ▾
-          </button>
-        </div>
+        ))}
       </div>
 
       <div
@@ -388,3 +366,17 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     </div>
   )
 }
+
+/* ------------------------------------------------------------ layer icons */
+
+const glyph = (children: React.ReactNode): React.JSX.Element => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {children}
+  </svg>
+)
+const ClearIcon = (): React.JSX.Element => glyph(<><circle cx="12" cy="12" r="9" /><path d="M9 9l6 6M15 9l-6 6" /></>)
+const MessageIcon = (): React.JSX.Element => glyph(<path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />)
+const PropsIcon = (): React.JSX.Element => glyph(<><path d="M12 3l9 5-9 5-9-5 9-5z" /><path d="M3 13l9 5 9-5" /></>)
+const SlideIcon = (): React.JSX.Element => glyph(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10h10M7 14h6" /></>)
+const MediaIcon = (): React.JSX.Element => glyph(<><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="10" r="2" /><path d="M21 16l-5-5-9 9" /></>)
+

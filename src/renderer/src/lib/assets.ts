@@ -25,12 +25,14 @@ const loadAll = async (): Promise<void> => {
   if (inFlight) return inFlight
   inFlight = (async () => {
     try {
-      const assets = await window.autosermon['media:list']()
+      /*
+       * Every asset, internal ones included, in one call. media:list is only
+       * what a person browses, and leaves out the pictures a PowerPoint deck's
+       * slides are drawn from — the very ones a slide going live needs.
+       */
+      const urls = await window.autosermon['media:urls']()
       const next: Record<string, string> = {}
-      for (const asset of assets) {
-        const url = await window.autosermon['media:url'](asset.id)
-        if (url) next[asset.id] = url
-      }
+      for (const [id, url] of Object.entries(urls)) if (url) next[id] = url
       cache = next
       loaded = true
       announce()

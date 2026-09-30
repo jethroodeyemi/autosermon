@@ -102,10 +102,28 @@ export interface Services {
     saveSchedule: (
       schedule: import('../shared/types').Schedule
     ) => Promise<import('../shared/types').Schedule>
+    /** Everything that can hold a media id, Recovery included: a used picture from a leftover one. */
+    assetHolders: () => import('./services/media-use').AssetHolders
+    /**
+     * Whether every collection read cleanly from an items file on disk. When
+     * not, a picture only a parked or missing file uses would look unused.
+     */
+    intact: () => boolean
+    /**
+     * Media ids of items that have left Recovery for good since last asked;
+     * the media store removes the internal ones nothing else uses.
+     */
+    takePurgedAssets: () => import('../shared/types').Id[]
   }
   bible?: {
     parse: (text: string) => import('../shared/types').VerseRef[]
     verses: (translation: string, ref: import('../shared/types').VerseRef) => import('../shared/types').Verse[]
+    /**
+     * Whether the translation a request resolves to was bought under a
+     * publisher's licence: served a passage at a time over the LAN, never
+     * whole, and shown with its abbreviation on every output.
+     */
+    isLicensed: (translation: string) => boolean
     search: (q: import('../shared/types').SearchQuery) => Promise<import('../shared/types').SearchResult[]>
     installed: () => import('../shared/types').BibleTranslation[]
     /** Semantic match used by paraphrase detection. */
@@ -153,6 +171,10 @@ export interface Services {
       patch: Partial<import('../shared/types').MediaAsset>
     ) => import('../shared/types').MediaAsset | undefined
     flush: () => Promise<void>
+    /** Keeps these out of every media list; for a document's PowerPoint pictures. */
+    markInternal: (ids: Iterable<import('../shared/types').Id>) => number
+    /** Deletes the internal pictures among `candidates` that nothing uses any more; says how many went. */
+    sweepInternal: (candidates: Iterable<import('../shared/types').Id>) => Promise<number>
   }
   program?: {
     /**
@@ -273,6 +295,12 @@ export interface Services {
     token: () => Promise<string | null>
     /** Base URL of the AutoSermon Cloud gateway. */
     gateway: () => string
+    /**
+     * Called when the gateway signs this computer out — revoked in the
+     * workspace, or a session it will no longer refresh — but not when the
+     * operator signs out here. Returns an unsubscribe.
+     */
+    onRevoked: (listener: () => void) => () => void
   }
   server?: {
     status: () => import('../shared/ipc').ServerStatus

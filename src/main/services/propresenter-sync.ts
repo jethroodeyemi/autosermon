@@ -26,6 +26,7 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { dialog } from 'electron'
 import { makeId } from '@shared/defaults'
+import { browsableMedia } from '@shared/media'
 import type {
   Folder,
   Id,
@@ -679,7 +680,8 @@ const syncMedia = async (
   if (chosen.length === 0) return
 
   const snapshot = await deps.snapshot()
-  const held = new Set(snapshot.media.map((asset) => `${asset.name}\0${asset.size}`))
+  // A deck's internal picture of the same name and size is not the church's file: that one is imported and shown.
+  const held = new Set(browsableMedia(snapshot.media).map((asset) => `${asset.name}\0${asset.size}`))
   const shelves = new Map(
     snapshot.mediaFolders.map((folder) => [folder.name.trim().toLowerCase(), folder])
   )

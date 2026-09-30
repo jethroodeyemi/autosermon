@@ -640,7 +640,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
                * Claiming otherwise would send an operator looking for a
                * download that does not exist.
                */
-              'Without an engine, Local falls back to Cloud. On a Mac, run “brew install whisper-cpp”, then Locate engine.'}
+              'Without an engine, Local falls back to Cloud. On a Mac, run “brew install whisper.cpp”, then Locate engine.'}
         </NoteRow>
       )}
       <ConfirmDialog

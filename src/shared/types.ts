@@ -399,10 +399,41 @@ export interface BibleTranslation {
   installed: boolean
   /** Bytes on disk. */
   size?: number
-  /** Where it came from. */
-  source: 'builtin' | 'download' | 'import' | 'thirdparty'
+  /** Where it came from. `licensed`: bought in the store, under its publisher's licence. */
+  source: 'builtin' | 'download' | 'import' | 'thirdparty' | 'licensed'
   copyright?: string
   starred?: boolean
+  /**
+   * Sold under a publisher's licence: stored encrypted, never exported,
+   * shared as a file, synced or served whole, and shown with its abbreviation.
+   */
+  licensed?: boolean
+  publisher?: string
+  /** For a translation the store sells: what this account can do with it. */
+  store?: BibleStoreOffer
+}
+
+/**
+ * The store's word on one licensed translation.
+ *
+ * `buy`: on sale, not owned. `owned`: bought by this account, so it can be
+ * installed. `unavailable`: not on sale (no licence yet). `unreachable`: the
+ * store could not be asked.
+ */
+export interface BibleStoreOffer {
+  state: 'buy' | 'owned' | 'unavailable' | 'unreachable'
+  /** Minor units (cents), with `currency`, when on sale. */
+  price?: number
+  currency?: string
+  /** Computers the licence covers, when it sets a limit. */
+  deviceLimit?: number
+}
+
+/** What `bible:buy` did: opened checkout, or needs a signed-in account first. */
+export interface BibleBuyResult {
+  ok: boolean
+  signIn?: boolean
+  error?: string
 }
 
 export interface BibleBook {
@@ -904,6 +935,17 @@ export interface MediaAsset {
    * The index file is written in list() order, so a drag is durable.
    */
   order?: number
+  /**
+   * A picture the app keeps for an item's slides rather than one a person
+   * chose: each slide PowerPoint drew, and the pictures inside a deck.
+   *
+   * It stays in the store because the slides are drawn from it, and it is
+   * left out of every list a person browses — the media dock, the media
+   * window, the pickers, the LAN API. Media is for backgrounds a church put
+   * there itself, and forty slide pictures per deck buried them. Removed with
+   * the last item that uses it (see media-use.ts). Absent means ordinary media.
+   */
+  internal?: boolean
 }
 
 /* -------------------------------------------------------------- output */
@@ -1158,7 +1200,18 @@ export interface DirectorState {
 
 export type ProgramContent =
   | { type: 'slide'; itemId: Id; slideIndex: number; slide: Slide }
-  | { type: 'scripture'; verses: Verse[]; ref: string; translation: string }
+  | {
+      type: 'scripture'
+      verses: Verse[]
+      ref: string
+      translation: string
+      /**
+       * Set by the program service, never by a caller: the translation is
+       * licensed, so every output shows its abbreviation with the reference
+       * whatever the layout's "Show translation name" says.
+       */
+      licensed?: boolean
+    }
   | { type: 'note'; note: AiNote }
   | { type: 'message'; text: string }
 
@@ -1762,8 +1815,14 @@ export interface DocumentManifest {
   createdAt: number
   /** Set for documents exported from a signed-in account. */
   author?: string
-  /** Media files bundled alongside the payload. */
-  assets: Array<{ id: Id; file: string; mime: string; size: number }>
+  /**
+   * Media files bundled alongside the payload.
+   *
+   * `internal` is the asset's own flag (see MediaAsset), written true or
+   * false for every file. Absent means a document from before the flag, whose
+   * PowerPoint pictures the importer has to recognise for itself.
+   */
+  assets: Array<{ id: Id; file: string; mime: string; size: number; internal?: boolean }>
 }
 
 export type AutoSermonDocKind =

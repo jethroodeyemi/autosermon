@@ -468,6 +468,9 @@ test.describe('library:changed', () => {
 
 test.describe('server:status', () => {
   test('starting and stopping the LAN server pushes both transitions', async () => {
+    // A port of its own, as the other LAN specs have: an AutoSermon already
+    // open on this computer holds the default one, and this one never started.
+    await invoke(h.page, 'settings:patch', { network: { port: 9839 } })
     await clearEvents(h.page)
     await invoke(h.page, 'server:start')
 

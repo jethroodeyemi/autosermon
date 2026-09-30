@@ -726,11 +726,6 @@
   gap: 8px;
 }
 
-.programBtns {
-  display: flex;
-  gap: 6px;
-}
-
 .smallBtn {
   height: 24px;
   padding: 0 8px;
@@ -1144,6 +1139,14 @@
   padding: 8px 10px;
   /* Vertical only: a wide shelf wraps rather than panning sideways. */
   overflow: hidden auto;
+  /* The box a drag across the empty space draws is placed in here, and scrolls with the tiles. */
+  position: relative;
+  /* A drag across the grid selects tiles, not the words under them. */
+  user-select: none;
+}
+/* Focus is shown on the tiles; the grid takes it only so Ctrl+A and Esc reach it. */
+.dockGrid:focus {
+  outline: none;
 }
 
 .dockCell {
@@ -1175,6 +1178,31 @@
 }
 .dockCellDragging {
   opacity: 0.4;
+}
+/*
+ * Selected: the slide grid's ring on the thumbnail, and the tile tinted. The
+ * live and held marks below come after this, so a selected tile on the wall
+ * still shows red, solid or dashed, inside the tint.
+ *
+ * The tint is the text colour rather than --selected, which sits too close to
+ * the dock's own ground to read on a tile; this reads in both themes.
+ */
+.dockCellSelected {
+  background: color-mix(in srgb, var(--fg) 10%, transparent);
+  color: var(--fg);
+}
+.dockCellSelected .dockThumb {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
+}
+/* The box drawn by a drag across the empty space. */
+.dockMarquee {
+  position: absolute;
+  z-index: 1;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
 }
 /* The seam the tile would land on, drawn on the neighbour it was dropped by. */
 .dockCellDropBefore::before,
@@ -1251,6 +1279,10 @@
 .dockCellHeld .dockThumb {
   border-style: dashed;
   border-color: var(--danger);
+}
+/* Held and selected: the dashes alone, not the selection ring around them. */
+.dockCellSelected.dockCellHeld .dockThumb {
+  box-shadow: none;
 }
 
 /* Files from the desktop, hovering over the dock. */
@@ -1555,4 +1587,48 @@
 }
 .heardSaid {
   color: var(--fg);
+}
+
+/* Clear all, then one button per layer, top to bottom. A lit button has
+   something on its layer: the same red the slide grid marks live with. */
+.clearStrip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.clearAll,
+.clearLayer {
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.clearAll {
+  padding: 0 10px;
+  margin-right: auto;
+}
+.clearLayer {
+  width: 30px;
+}
+.clearAll:hover,
+.clearLayer[data-up]:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.clearLayer[data-up] {
+  border-color: var(--danger);
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.clearLayer[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
 }

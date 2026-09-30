@@ -102,6 +102,7 @@ import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
 import { buildService, type SourceDocument } from './docs/service-build'
 import { OffscreenRenderer, mediaStore } from './media'
+import { itemAssets, powerPointOnly, type AssetHolders } from './media-use'
 import { appVersion } from '../version'
 
 /* --------------------------------------------------------------- tunables */
@@ -765,6 +766,7 @@ class LibraryStore {
       // Never silently discard a church's work: park the bad file, start this
       // collection from the built-ins, and say where the original went.
       log.error(`library: ${COLLECTION_FILES[name]} is unreadable (${read.error})`)
+      this.whole = false
       const parked = `${file}.corrupt-${Date.now()}`
       try {
         await rename(file, parked)
@@ -803,6 +805,8 @@ class LibraryStore {
       ])
 
     this.items = items.records
+    // No items file: a first run, or a library folder gone missing. Either way nothing to vouch for pictures.
+    if (items.missing) this.whole = false
     this.playlists = playlists.records
     this.folders = folders.records
     this.themes = themes.records
@@ -1072,8 +1076,60 @@ class LibraryStore {
     const keep = this.trash.filter((entry) => entry.deletedAt >= cutoff)
     if (keep.length === this.trash.length) return
     log.info(`library: purged ${this.trash.length - keep.length} expired item(s) from recovery`)
+    this.forget(this.trash.filter((entry) => entry.deletedAt < cutoff))
     this.trash = keep
     this.markDirty('trash')
+  }
+
+  /**
+   * Media ids of items that have left Recovery for good, waiting for the
+   * media store to remove the internal pictures nothing else uses.
+   *
+   * Only these are ever swept, never "every picture nothing uses": a restore
+   * replaces the library and its safety copy carries no media, so a picture
+   * the old library used has to survive in case that copy is restored.
+   */
+  private purgedAssets = new Set<Id>()
+
+  /** Notes the pictures of Recovery entries being dropped for good. */
+  forget(entries: TrashEntry[]): void {
+    for (const entry of entries) {
+      if (entry.item) for (const id of itemAssets(entry.item)) this.purgedAssets.add(id)
+    }
+  }
+
+  /** The pictures noted by `forget` since last asked, cleared as they are handed over. */
+  takePurgedAssets(): Id[] {
+    const out = [...this.purgedAssets]
+    this.purgedAssets.clear()
+    return out
+  }
+
+  /**
+   * False when a collection could not be read this session, or there was no
+   * items file to read: pictures only a parked or missing file uses would look
+   * unused. See the media store's one-time PowerPoint migration.
+   */
+  private whole = true
+
+  intact(): boolean {
+    return this.whole
+  }
+
+  /** A restore replaced every collection, so what was unreadable is no longer the library. */
+  markWhole(): void {
+    this.whole = true
+  }
+
+  /** Everything that holds a media id, the items waiting in Recovery included. */
+  assetHolders(): AssetHolders {
+    return {
+      items: [...this.items, ...this.trash.flatMap((entry) => (entry.item ? [entry.item] : []))],
+      themes: this.themes,
+      layouts: this.layouts,
+      props: this.props,
+      messageThemes: this.messageThemes
+    }
   }
 
   /* ------------------------------------------------------------ snapshot */
@@ -1385,15 +1441,35 @@ const bundleSource = (): AssetBundleSource => ({
   }
 })
 
-/** Copy bundled media into the library; hashing means identical bytes keep their id. */
-const absorbAssets = async (assets: DocumentAsset[]): Promise<Map<Id, Id>> => {
+interface AbsorbedAssets {
+  /** Document id → library id. */
+  map: Map<Id, Id>
+  /**
+   * Files this import added that the document said nothing about — one
+   * written before the internal flag. Its PowerPoint pictures are found by
+   * which items use them, once those items are in (`markPowerPointOnly`).
+   */
+  unflagged: Set<Id>
+}
+
+/**
+ * Copy bundled media into the library; hashing means identical bytes keep their id.
+ *
+ * Each file keeps its internal flag, so restoring a backup or importing a
+ * PowerPoint item does not put the deck's slide pictures into the dock.
+ */
+const absorbAssets = async (assets: DocumentAsset[]): Promise<AbsorbedAssets> => {
   const map = new Map<Id, Id>()
+  const unflagged = new Set<Id>()
   const store = mediaStore()
-  if (!store || assets.length === 0) return map
+  if (!store || assets.length === 0) return { map, unflagged }
+  const had = new Set(store.list().map((a) => a.id))
   for (const asset of assets) {
     try {
-      const imported = await store.importBuffer(asset.file, asset.bytes, asset.mime)
+      const imported = await store.importBuffer(asset.file, asset.bytes, asset.mime, { internal: asset.internal === true })
       map.set(asset.id, imported.id)
+      if (asset.internal === undefined && !had.has(imported.id)) unflagged.add(imported.id)
+      had.add(imported.id)
     } catch (err) {
       log.warn(`library: bundled media "${asset.file}" could not be imported`, err)
     }
@@ -1403,7 +1479,22 @@ const absorbAssets = async (assets: DocumentAsset[]): Promise<Map<Id, Id>> => {
   } catch (err) {
     log.warn('library: media index flush after import failed', err)
   }
-  return map
+  return { map, unflagged }
+}
+
+/** Marks the unflagged files only the given PowerPoint items use as internal. */
+const markPowerPointOnly = async (
+  unflagged: Set<Id>,
+  items: ServiceItem[],
+  holders: AssetHolders
+): Promise<void> => {
+  const store = mediaStore()
+  if (!store || unflagged.size === 0) return
+  const marked = store.markInternal(powerPointOnly(unflagged, items, holders))
+  if (marked > 0) {
+    log.info(`library: ${marked} PowerPoint picture(s) from an older document made internal`)
+    await store.flush()
+  }
 }
 
 const retargetBackground = (background: Background, map: Map<Id, Id>): void => {
@@ -1572,7 +1663,10 @@ const mod: ServiceModule = {
         if (!message || JSON.stringify(message.values) === JSON.stringify(values)) return
         message.values = { ...values }
         library.markDirty('messages')
-      }
+      },
+      assetHolders: () => library.assetHolders(),
+      intact: () => library.intact(),
+      takePurgedAssets: () => library.takePurgedAssets()
     }
 
     /* ------------------------------------------------------------ items */
@@ -1650,18 +1744,30 @@ const mod: ServiceModule = {
       ctx.toast('success', `"${entry.name}" is back in your library.`)
     })
 
+    /*
+     * Gone for good, so a PowerPoint deck's pictures go with it — the ones no
+     * other item, theme or screen still uses. Until now they were kept, since
+     * an item in Recovery can be put back and must come back whole.
+     */
     ctx.handle('library:purgeDeleted', async (id) => {
       if (typeof id === 'string' && id) {
         const before = library.trash.length
+        library.forget(library.trash.filter((entry) => entry.id === id))
         library.trash = library.trash.filter((entry) => entry.id !== id)
         if (library.trash.length === before) return
         library.markDirty('trash')
+        // Written first: a crash between the two must not leave Recovery holding an item whose pictures are gone.
+        await library.flush()
+        await ctx.services.media?.sweepInternal(library.takePurgedAssets())
         return
       }
       if (library.trash.length === 0) return
       const count = library.trash.length
+      library.forget(library.trash)
       library.trash = []
       library.markDirty('trash')
+      await library.flush()
+      await ctx.services.media?.sweepInternal(library.takePurgedAssets())
       ctx.toast('info', `Removed ${count} item${count === 1 ? '' : 's'} permanently.`)
     })
 
@@ -2223,8 +2329,9 @@ const mod: ServiceModule = {
       created: ImportResult['created']
     ): Promise<void> => {
       const remap = createRemap()
-      const assetMap = await absorbAssets(document.assets)
-      for (const [oldId, newId] of assetMap) remap.keep(oldId, newId)
+      const absorbed = await absorbAssets(document.assets)
+      for (const [oldId, newId] of absorbed.map) remap.keep(oldId, newId)
+      const addedItems: ServiceItem[] = []
 
       const importCtx: ImportContext = {
         remap,
@@ -2248,6 +2355,7 @@ const mod: ServiceModule = {
           created.items.push(item.id)
         }
         if (cloned.length > 0) library.markDirty('items')
+        addedItems.push(...cloned)
         return cloned
       }
 
@@ -2346,6 +2454,7 @@ const mod: ServiceModule = {
         default:
           throw new DocumentError('Bible translations are installed from the Bible tab, not imported here.')
       }
+      await markPowerPointOnly(absorbed.unflagged, addedItems, library.assetHolders())
     }
 
     const importFiles = async (paths: string[]): Promise<ImportResult> => {
@@ -2590,7 +2699,8 @@ const mod: ServiceModule = {
         log.warn('library: could not write the pre-restore snapshot', err)
       }
 
-      const assetMap = await absorbAssets(document.assets)
+      const absorbed = await absorbAssets(document.assets)
+      const assetMap = absorbed.map
       for (const item of backup.items) retargetSlides(item.slides, assetMap)
       for (const theme of backup.themes) retargetTheme(theme, assetMap)
       for (const layout of backup.layouts) retargetBackground(layout.background, assetMap)
@@ -2638,6 +2748,10 @@ const mod: ServiceModule = {
         const store = mediaStore()
         if (store) for (const folder of shelves) store.saveFolder(folder)
       }
+      // Every collection is the backup's now, whatever could not be read before.
+      library.markWhole()
+      // A backup from before the internal flag: its decks' pictures stay out of the dock all the same.
+      await markPowerPointOnly(absorbed.unflagged, library.items, library.assetHolders())
       library.markDirty(
         'items',
         'playlists',

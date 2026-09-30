@@ -20,10 +20,12 @@ import {
   type EmbedDeps
 } from './embed'
 import { dropTextIndex, neighboursToResults, runSearch, type SemanticFn } from './search'
+import { REVALIDATE_RETRY_MS, revalidationDue, verdicts } from './licensed'
 import { log } from '../../log'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   BibleBook,
+  BibleBuyResult,
   BibleTranslation,
   SearchQuery,
   SearchResult,
@@ -40,6 +42,81 @@ const INDEX_WARMUP_MS = 1200
 let store: BibleStore | null = null
 let deps: EmbedDeps | null = null
 let ctxRef: ServiceContext | null = null
+
+/* ----------------------------------------------------- licensed upkeep */
+
+/** When a revalidation last reached the store, and when one was last tried. */
+let lastCheckOk: number | null = null
+let lastCheckTry: number | null = null
+let checkTimer: NodeJS.Timeout | null = null
+let checking = false
+let unsubscribeRevoked: (() => void) | null = null
+
+/**
+ * Removes a licensed translation the server has taken back. Follows the
+ * uninstall rule for the default (it moves to what is left), but not the
+ * "never the last one" rule: a translation the church no longer holds a
+ * licence for cannot stay just because it is the only one.
+ */
+const removeLicensed = async (ctx: ServiceContext, active: BibleStore, id: string, notice: string): Promise<void> => {
+  const key = normaliseId(id)
+  if (!active.isLicensed(key)) return
+  dropTextIndex(key)
+  dropIndex(key)
+  await active.uninstall(key)
+  ctx.emit({ type: 'library:changed' })
+  if (normaliseId(ctx.settings().bible.defaultTranslation) === key) {
+    const next = active.resolve('')
+    if (next) await ctx.patchSettings({ bible: { defaultTranslation: next } })
+  }
+  // It was the only one: put a public-domain KJV back rather than leave no Bible at all.
+  if (active.installed().length === 0) void active.ensureAny()
+  ctx.toast('info', notice)
+  log.info(`bible: removed licensed ${key} (${notice})`)
+}
+
+/**
+ * Asks the store what this church still holds, and acts on the answer.
+ *
+ * Runs at start and then daily. Only an explicit refunded or revoked removes a
+ * translation; a store that cannot be reached, or a computer that is signed
+ * out, changes nothing — a church must be able to run a service offline.
+ */
+const revalidate = async (ctx: ServiceContext, active: BibleStore): Promise<void> => {
+  if (checking || active.licensedInstalled().length === 0) return
+  if (!ctx.services.account?.state().signedIn) return
+  checking = true
+  lastCheckTry = Date.now()
+  try {
+    const answer = await active.askStore()
+    if (!answer) return
+    lastCheckOk = Date.now()
+    if (!answer.signedIn) return
+    await applyStoreAnswer(ctx, active, answer.entries)
+  } catch (err) {
+    log.warn('bible: licence check failed', err)
+  } finally {
+    checking = false
+  }
+}
+
+const applyStoreAnswer = async (
+  ctx: ServiceContext,
+  active: BibleStore,
+  entries: Parameters<typeof verdicts>[1]
+): Promise<void> => {
+  const verdict = verdicts(active.licensedInstalled(), entries)
+  for (const update of verdict.refresh) await active.refreshLicensed(update)
+  for (const { id, reason } of verdict.remove) {
+    await removeLicensed(
+      ctx,
+      active,
+      id,
+      reason === 'refunded' ? `${id} was refunded and has been removed.` : `${id} is no longer licensed and has been removed.`
+    )
+  }
+  if (verdict.refresh.length > 0) ctx.emit({ type: 'library:changed' })
+}
 
 /* ------------------------------------------------------------- semantic */
 
@@ -90,7 +167,16 @@ const mod: ServiceModule = {
 
     ctx.handle('bible:catalog', async (sourceUrl?: string): Promise<BibleTranslation[]> => {
       try {
-        return await active.catalog(sourceUrl)
+        if (typeof sourceUrl === 'string' && sourceUrl.trim()) return await active.catalog(sourceUrl)
+        /*
+         * Opening the window is a licence check too: the store's answer comes
+         * with what this church holds, and a refund it reports is acted on
+         * now rather than at the next daily check.
+         */
+        const answer = await active.askStore()
+        if (answer) lastCheckOk = Date.now()
+        if (answer?.signedIn) await applyStoreAnswer(ctx, active, answer.entries)
+        return await active.catalog(undefined, answer)
       } catch (err) {
         log.error('bible: catalog failed', err)
         // A named source failing is the operator's problem to see; the built-in
@@ -107,6 +193,9 @@ const mod: ServiceModule = {
       ctx.emit({ type: 'library:changed' })
       return installed
     })
+
+    /* Checkout opens in the browser; the purchase arrives through the store's next answer. */
+    ctx.handle('bible:buy', async (id: string): Promise<BibleBuyResult> => active.buy(id))
 
     /*
      * One rule, and Settings and the translations window both follow it: any
@@ -227,6 +316,8 @@ const mod: ServiceModule = {
           return []
         }
       },
+      /** The translation a request resolves to is licensed: served a passage at a time, shown with its abbreviation. */
+      isLicensed: (translation: string): boolean => active.isLicensed(active.resolve(translation ?? '')),
       search: (q: SearchQuery): Promise<SearchResult[]> => runSearch(embedDeps, q, semanticSearch),
       installed: (): BibleTranslation[] => active.installed(),
       semantic: (
@@ -260,9 +351,37 @@ const mod: ServiceModule = {
         }
       })
       .catch((err) => log.error('bible: background setup failed', err))
+
+    /*
+     * Licensed translations: checked with the store shortly after start, then
+     * whenever a day has passed since the last answer — tried hourly, so a
+     * computer that was offline checks soon after it is back.
+     */
+    const tick = (): void => {
+      if (!revalidationDue(lastCheckOk, lastCheckTry, Date.now())) return
+      void revalidate(ctx, active)
+    }
+    setTimeout(tick, 5_000)
+    checkTimer = setInterval(tick, REVALIDATE_RETRY_MS)
+
+    /*
+     * Signed out BY THE SERVER — revoked in the workspace, which is what frees
+     * this computer's place on a licence — the licensed copies go too. The
+     * operator's own sign-out keeps them: the place is still held.
+     */
+    unsubscribeRevoked =
+      ctx.services.account?.onRevoked(() => {
+        for (const t of active.licensedInstalled()) {
+          void removeLicensed(ctx, active, t.id, `${t.id} was removed because this computer was signed out.`)
+        }
+      }) ?? null
   },
 
   dispose(): void {
+    if (checkTimer) clearInterval(checkTimer)
+    checkTimer = null
+    unsubscribeRevoked?.()
+    unsubscribeRevoked = null
     const active = store
     if (active) {
       for (const translation of active.installed()) {

@@ -205,7 +205,7 @@ test('nothing else the app does takes a message down', async () => {
   await invoke(h.page, 'program:clear')
 })
 
-test('Clear takes messages down; so do Clear one layer › Clear messages and Shift+E', async () => {
+test('Clear takes messages down; so do the Messages button and Shift+E', async () => {
   await invoke(h.page, 'program:showMessage', `${P}-msg`)
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
   await invoke(h.page, 'program:clear')
@@ -214,8 +214,8 @@ test('Clear takes messages down; so do Clear one layer › Clear messages and Sh
 
   await invoke(h.page, 'program:showMessage', `${P}-msg`)
   await invoke(h.page, 'program:showProp', 'prop-corner-text')
-  await h.page.locator('button[aria-label="Clear one layer"]').first().click()
-  await h.page.getByRole('menuitem', { name: /Clear messages/ }).click()
+  await goTo(h.page, 'service')
+  await h.page.locator('[role="toolbar"][aria-label="Clear"] button[data-layer="messages"]').first().click()
   await expect.poll(upIds).toEqual([])
   expect((await program()).props.map((p) => p.id), 'Clear messages took the props too').toEqual(['prop-corner-text'])
 

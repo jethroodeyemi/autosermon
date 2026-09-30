@@ -45,6 +45,12 @@ export interface SlideViewProps {
   /** Resolves a media asset id to a loadable URL. */
   resolveAsset?: (id: string) => string | undefined
   /**
+   * Shows a slide with no fill over a checkerboard, so it does not pass for a
+   * black one. For thumbnails and previews only: on the program and the
+   * outputs the media layer has to show through.
+   */
+  transparency?: boolean
+  /**
    * When this went up, in wall-clock ms: scrolling text moves, in step with
    * every other screen. Absent (thumbnails, the editor) it stands still.
    */
@@ -526,6 +532,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
   timerLabel,
   timerActive = false,
   resolveAsset,
+  transparency,
   selectedLayerId,
   onSelectLayer,
   onLayerPointerDown,
@@ -539,7 +546,10 @@ export const SlideView: React.FC<SlideViewProps> = ({
 }) => {
   const scale = width / CANVAS.width
   const height = width * (CANVAS.height / CANVAS.width)
-  const background = useMemo(() => bgStyle(slide.background, resolveAsset), [slide.background, resolveAsset])
+  const background = useMemo((): React.CSSProperties => {
+    const own = bgStyle(slide.background, resolveAsset)
+    return transparency && Object.keys(own).length === 0 ? { background: 'var(--checker)' } : own
+  }, [slide.background, resolveAsset, transparency])
   // The box a message's words go in: the one named, else the first text box.
   const messageLayerId = message
     ? (slide.layers.find((l) => l.kind === 'text' && l.id === message.layerId) ??

@@ -13,7 +13,7 @@ import { log } from './log'
 import { listDisplays, onDisplaysChanged } from './windows'
 
 const DOCS_URL = 'https://autosermon.app/docs'
-const ISSUES_URL = 'https://autosermon.app/support'
+const ISSUES_URL = 'https://autosermon.app/contact'
 
 let unsubscribeDisplays: (() => void) | null = null
 let unsubscribeSettings: (() => void) | null = null

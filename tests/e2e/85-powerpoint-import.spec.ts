@@ -11,6 +11,7 @@
  */
 import { test, expect } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { ServiceItem, Slide } from '../../src/shared/types'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
@@ -111,7 +112,7 @@ test.describe('with PowerPoint', () => {
   })
   test.afterAll(async () => h?.close())
 
-  test('has PowerPoint draw each slide, and files the pictures on a shelf of their own', async () => {
+  test('has PowerPoint draw each slide, and keeps the pictures out of the media library', async () => {
     test.setTimeout(180_000)
     const item = await importDeck(h)
     expect(shownSlides(item)).toHaveLength(4)
@@ -122,17 +123,24 @@ test.describe('with PowerPoint', () => {
     }
     expect(item.slides[3]!.notes).toContain('believe that ye receive them')
 
+    /*
+     * The pictures are the slides' own. They were filed on a
+     * "PowerPoint/<deck>" shelf in the media dock, where forty slides a deck
+     * buried the backgrounds a church keeps there.
+     */
     const snapshot = await invoke<LibrarySnapshot>(h.page, 'library:snapshot')
-    const root = snapshot.mediaFolders.find((f) => f.name === 'PowerPoint' && f.parentId === null)
-    const shelf = snapshot.mediaFolders.find((f) => f.parentId === root?.id && f.name === 'faith-sermon')
-    expect(shelf).toBeTruthy()
-    const assets = await invoke<Array<{ id: string; folderId?: string | null; width?: number; height?: number }>>(
-      h.page,
-      'media:list'
-    )
-    const pictures = item.slides.map((s) => assets.find((a) => a.id === s.background.assetId))
-    expect(pictures.every((a) => a?.folderId === shelf?.id)).toBe(true)
-    expect(pictures[0]).toMatchObject({ width: 1920, height: 1080 })
+    expect(snapshot.mediaFolders.map((f) => f.name)).not.toContain('PowerPoint')
+    expect(snapshot.mediaFolders.map((f) => f.name)).not.toContain('faith-sermon')
+    const ids = item.slides.map((s) => s.background.assetId!)
+    const kept = ids.map((id) => snapshot.media.find((a) => a.id === id))
+    expect(kept.every((a) => a?.internal === true), 'a slide picture is not kept as the slide’s own').toBe(true)
+    expect(kept[0]).toMatchObject({ width: 1920, height: 1080 })
+
+    const listed = await invoke<Array<{ id: string }>>(h.page, 'media:list')
+    expect(listed.filter((a) => ids.includes(a.id)), 'media:list offers the slide pictures').toEqual([])
+    await goTo(h.page, 'service')
+    for (const id of ids) await expect(h.page.locator(`[data-media-dock] [data-asset-id="${id}"]`)).toHaveCount(0)
+    await expect(h.page.locator('[data-media-dock] [class*="shelf"]', { hasText: 'PowerPoint' })).toHaveCount(0)
   })
 
   test('shows the notes under the canvas in the slide editor, and keeps what is typed there', async () => {
@@ -158,5 +166,86 @@ test.describe('with PowerPoint', () => {
         return after.items.find((i) => i.id === item.id)?.slides[2]?.notes ?? ''
       })
       .toContain('Point to Mark 11:23.')
+  })
+
+  test('paints the slides from those pictures, in the deck and on the output', async () => {
+    test.setTimeout(90_000)
+    const { page } = h
+    const snapshot = await invoke<LibrarySnapshot>(page, 'library:snapshot')
+    const item = snapshot.items.find((i) => i.name === 'faith-sermon')!
+    const picture = snapshot.media.find((a) => a.id === item.slides[0]!.background.assetId)!
+    const url = `asset://media/${encodeURIComponent(picture.file)}`
+
+    /** Whether a page paints an element with this picture as its background, and the picture loads there. */
+    const paints = (target: typeof page, scope: string) =>
+      target.evaluate(
+        async ([sel, want]) => {
+          const root = document.querySelector(sel)
+          if (!root) return 'no root'
+          const hit = [root, ...Array.from(root.querySelectorAll('*'))].find((el) =>
+            getComputedStyle(el).backgroundImage.includes(want)
+          )
+          if (!hit) return 'not painted'
+          const loaded = await new Promise<number>((resolve) => {
+            const img = new Image()
+            img.onload = () => resolve(img.naturalWidth)
+            img.onerror = () => resolve(0)
+            img.src = want
+          })
+          return loaded === 1920 ? 'painted' : `did not load (${loaded})`
+        },
+        [scope, url] as const
+      )
+
+    // The deck's own thumbnail, once the editor the notes were typed in is closed.
+    await page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__
+        .getState()
+        .closeOverlays()
+    )
+    await expect(page.locator('[data-screen-label="Slide editor"]')).toHaveCount(0)
+    await goTo(page, 'service')
+    await page.evaluate(
+      (id) =>
+        (window as unknown as { __STORE__: { getState: () => { setActiveItem: (i: string) => void } } }).__STORE__
+          .getState()
+          .setActiveItem(id),
+      item.id
+    )
+    await expect.poll(() => paints(page, '[data-slide-index="0"]'), { timeout: 15_000 }).toBe('painted')
+
+    // The output.
+    await invoke(page, 'program:setDisplay', null)
+    await invoke(page, 'program:setLive', true)
+    await invoke(page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
+    let output: typeof page | undefined
+    await expect
+      .poll(() => (output = h.app.windows().find((w) => w.url().includes('projection.html'))) !== undefined, {
+        timeout: 20_000
+      })
+      .toBe(true)
+    await expect.poll(() => paints(output!, '[data-program-content]'), { timeout: 15_000 }).toBe('painted')
+    await invoke(page, 'program:clear')
+    await invoke(page, 'program:setLive', false)
+  })
+
+  test('takes its pictures with it once it is deleted for good, not while it can be restored', async () => {
+    const { page } = h
+    const snapshot = await invoke<LibrarySnapshot>(page, 'library:snapshot')
+    const item = snapshot.items.find((i) => i.name === 'faith-sermon')!
+    const files = item.slides.map((s) => snapshot.media.find((a) => a.id === s.background.assetId)!.file)
+    const info = await invoke<{ paths: { media: string } }>(page, 'app:info')
+    const onDisk = (): boolean[] => files.map((f) => existsSync(join(info.paths.media, f)))
+    expect(onDisk().every(Boolean)).toBe(true)
+
+    // In Recovery it can be put back, so its slides must come back whole.
+    await invoke(page, 'library:deleteItem', item.id)
+    await page.waitForTimeout(500)
+    expect(onDisk().every(Boolean), 'the pictures went while the item could still be restored').toBe(true)
+
+    await invoke(page, 'library:purgeDeleted', item.id)
+    await expect.poll(() => onDisk().some(Boolean), { timeout: 10_000 }).toBe(false)
+    const after = await invoke<LibrarySnapshot>(page, 'library:snapshot')
+    expect(after.media.filter((a) => item.slides.some((s) => s.background.assetId === a.id))).toEqual([])
   })
 })

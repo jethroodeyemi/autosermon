@@ -12,9 +12,17 @@
  * Also answers /v1/chat/completions as a plain OpenAI-compatible provider, so
  * a spec can connect the church's "own key" to the same process and see which
  * of the two a request went to.
+ *
+ * And the Bible store: the catalogue (/api/v1/bibles), checkout and the text
+ * route, in the gateway's shapes. It sells one translation, TST — a few
+ * public-domain KJV chapters relabelled (fixtures/tst-bible.json) — and lists
+ * the six licensed translations as not on sale, exactly as the real store does
+ * until a publisher's licence is in place. `bibles.own` and `bibles.refund`
+ * stand in for the Stripe webhook.
  */
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AccountState, PlanId } from '../../src/shared/entitlements'
@@ -28,8 +36,74 @@ export interface CloudChat {
   body: Record<string, unknown>
 }
 
+/** One translation as the store's catalogue lists it. */
+export interface StandInBible {
+  id: string
+  name: string
+  publisher: string
+  language: string
+  copyright: string
+  price: number | null
+  currency: string
+  onSale: boolean
+  deviceLimit: number | null
+}
+
+export interface StandInBibleStore {
+  catalogue: StandInBible[]
+  /** What each church holds; this stand-in serves one church. */
+  licences: Record<string, 'owned' | 'refunded' | 'revoked' | 'none'>
+  /** Every checkout the app started, with the bearer it sent. */
+  checkouts: Array<{ id: string; auth: string }>
+  /** Every text download, with the bearer it sent and the answer. */
+  downloads: Array<{ id: string; auth: string; status: number }>
+  /** What the webhook does on a paid checkout. */
+  own: (id: string) => void
+  /** What the webhook does on a full refund. */
+  refund: (id: string) => void
+}
+
+/** The fixture's text, as the owner's upload would store it. */
+export const TST_TEXT = readFileSync(join(__dirname, 'fixtures', 'tst-bible.json'), 'utf8')
+export const TST_NOTICE = 'Test Translation. Public-domain King James text relabelled for tests.'
+export const TST_CHECKOUT = 'https://checkout.stripe.test/pay/TST'
+
+const standInCatalogue = (): StandInBible[] => [
+  ...[
+    ['NKJV', 'New King James Version', 'Thomas Nelson (HarperCollins Christian Publishing)'],
+    ['NIV', 'New International Version', 'Biblica'],
+    ['NLT', 'New Living Translation', 'Tyndale House Publishers'],
+    ['MSG', 'The Message', 'NavPress'],
+    ['AMP', 'Amplified Bible', 'The Lockman Foundation'],
+    ['AMPC', 'Amplified Bible, Classic Edition', 'The Lockman Foundation']
+  ].map(([id, name, publisher]) => ({
+    id,
+    name,
+    publisher,
+    language: 'en',
+    copyright: '',
+    price: null,
+    currency: 'usd',
+    onSale: false,
+    deviceLimit: null
+  })),
+  {
+    id: 'TST',
+    name: 'Test Translation',
+    publisher: 'Test House',
+    language: 'en',
+    copyright: TST_NOTICE,
+    price: 100,
+    currency: 'usd',
+    onSale: true,
+    deviceLimit: 2
+  }
+]
+
 export interface CloudGateway {
   url: string
+  /** The stand-in Bible store. */
+  bibles: StandInBibleStore
   /** The bearer the stand-in issues on refresh; Cloud requests must carry it. */
   token: string
   /** What /api/v1/me answers with. Change it, then `account:refresh`. */
@@ -55,6 +129,18 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
 
   const gw: CloudGateway = {
     url: '',
+    bibles: {
+      catalogue: standInCatalogue(),
+      licences: {},
+      checkouts: [],
+      downloads: [],
+      own(id) {
+        this.licences[id] = 'owned'
+      },
+      refund(id) {
+        this.licences[id] = 'refunded'
+      }
+    },
     token,
     snapshot: {
       email: 'cloud-ai@church.test',
@@ -130,6 +216,55 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
             }
           })
         )
+      }
+
+      /* ------------------------------------------------------ Bible store */
+
+      const signedIn = auth === `Bearer ${token}`
+      const store = gw.bibles
+      if (path.endsWith('/api/v1/bibles')) {
+        return json(200, {
+          ok: true,
+          signedIn,
+          translations: store.catalogue.map((t) => {
+            const licence = store.licences[t.id] ?? 'none'
+            return {
+              ...t,
+              price: t.onSale ? t.price : null,
+              ...(signedIn ? { licence, owned: licence === 'owned' } : {})
+            }
+          })
+        })
+      }
+      if (path.endsWith('/api/v1/bibles/checkout')) {
+        if (!signedIn) return json(401, { ok: false, error: 'This device is signed out.', code: 'signed_out' })
+        const id = String(body.id ?? '').toUpperCase()
+        const entry = store.catalogue.find((t) => t.id === id)
+        if (!entry) return json(404, { ok: false, error: 'That translation is not in the store.', code: 'not_found' })
+        if (!entry.onSale) return json(409, { ok: false, error: 'That translation is not available yet.', code: 'not_on_sale' })
+        if (store.licences[id] === 'owned') {
+          return json(409, { ok: false, error: 'Your church already owns that translation.', code: 'owned' })
+        }
+        store.checkouts.push({ id, auth })
+        return json(200, { ok: true, url: `https://checkout.stripe.test/pay/${id}` })
+      }
+      const wanted = /\/api\/v1\/bibles\/([^/]+)\/text$/.exec(path)
+      if (wanted) {
+        const id = decodeURIComponent(wanted[1]).toUpperCase()
+        const refuse = (status: number, error: string, code: string): void => {
+          store.downloads.push({ id, auth, status })
+          json(status, { ok: false, error, code })
+        }
+        if (!signedIn) return refuse(401, 'This device is signed out.', 'signed_out')
+        if (store.licences[id] !== 'owned') return refuse(403, 'Your church has not bought that translation.', 'not_owned')
+        if (id !== 'TST') return refuse(503, 'That translation cannot be downloaded right now; try again later.', 'unavailable')
+        store.downloads.push({ id, auth, status: 200 })
+        res.writeHead(200, {
+          'content-type': 'application/json; charset=utf-8',
+          'x-autosermon-sha256': createHash('sha256').update(TST_TEXT).digest('hex')
+        })
+        res.end(TST_TEXT)
+        return
       }
 
       if (path.endsWith('/v1/chat/completions')) {
