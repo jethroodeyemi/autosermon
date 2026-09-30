@@ -11,9 +11,10 @@ import { appUrl, isPaidPlan, priceFor, stripe, type BillingPeriod, type PaidPlan
  * Ensures the organization has a Stripe customer, and returns its id.
  *
  * Created lazily on the first checkout rather than at sign-up, so a church
- * that never pays leaves nothing behind in Stripe.
+ * that never pays leaves nothing behind in Stripe. Shared with the Bible
+ * store's checkout (lib/bibles.ts), so one church is one Stripe customer.
  */
-async function customerFor(organizationId: string, email: string, name: string): Promise<string> {
+export async function customerFor(organizationId: string, email: string, name: string): Promise<string> {
   const sub = await prisma.subscription.findUnique({ where: { organizationId } })
   if (sub?.stripeCustomerId) return sub.stripeCustomerId
 

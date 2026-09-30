@@ -14,7 +14,7 @@ export const GETTING_STARTED: DocGroup = {
           p: 'Download from autosermon.app/download. AutoSermon is free on one computer, with no card needed.',
           list: [
             'Windows 10 (64-bit) or later.',
-            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon or macOS 15 on Intel; on an older Mac, AutoSermon installs a Whisper model instead, and its engine comes from Homebrew (brew install whisper-cpp).',
+            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon or macOS 15 on Intel; on an older Mac, AutoSermon installs a Whisper model instead, and its engine comes from Homebrew (brew install whisper.cpp).',
             'Linux: Ubuntu 22.04 or later, or an equivalent distribution.',
             'Transcription runs on the computer. The default speech model needs at least 6 GB of memory and four processor cores; on a smaller computer, AutoSermon installs a lighter model.'
           ],

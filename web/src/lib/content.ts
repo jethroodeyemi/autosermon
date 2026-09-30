@@ -249,6 +249,8 @@ export interface Download {
   cta: string
   /** What the system says the first time the app opens, and the way past it. */
   firstOpen?: string
+  /** The same app from the platform's own store, which installs without that warning. */
+  store?: string
 }
 
 export const DOWNLOADS: Download[] = [
@@ -263,7 +265,8 @@ export const DOWNLOADS: Download[] = [
     meta: `v${APP_VERSION} · .exe`,
     req: 'Windows 10 (64-bit) or later.',
     cta: 'Download for Windows',
-    firstOpen: 'If Windows says it protected your PC, choose More info, then Run anyway.'
+    firstOpen: 'If Windows says it protected your PC, choose More info, then Run anyway. The Microsoft Store copy installs without this.',
+    store: 'https://apps.microsoft.com/detail/9n3g4n7j0hbm'
   },
   {
     os: 'Linux',

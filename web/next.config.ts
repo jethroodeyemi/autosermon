@@ -15,6 +15,15 @@ const config: NextConfig = {
   // The desktop app calls the gateway from a file:// origin, so those routes
   // set their own CORS headers; nothing else is cross-origin.
   poweredByHeader: false,
+  /*
+   * Links shipped desktop builds still open.
+   *
+   * 1.0.0's Help → Report an Issue and the header's Report issue opened
+   * /support, which was never a page; later builds open /contact directly.
+   */
+  async redirects() {
+    return [{ source: '/support', destination: '/contact', permanent: true }]
+  },
   eslint: { ignoreDuringBuilds: true },
   typescript: { ignoreBuildErrors: false }
 }

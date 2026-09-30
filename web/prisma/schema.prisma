@@ -33,6 +33,7 @@ model User {
   usageEvents    UsageEvent[]
   deviceCodes    DeviceCode[]
   deviceSessions DeviceSession[]
+  biblePurchases BiblePurchase[]
 
   @@index([email])
 }
@@ -55,6 +56,8 @@ model Organization {
   apiKeys        ApiKey[]
   deviceCodes    DeviceCode[]
   deviceSessions DeviceSession[]
+  biblePurchases BiblePurchase[]
+  bibleInstalls  BibleInstall[]
 
   @@index([slug])
 }
@@ -203,9 +206,10 @@ model Device {
   revokedAt      DateTime?
   createdAt      DateTime       @default(now())
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  usageEvents  UsageEvent[]
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usageEvents   UsageEvent[]
+  bibleInstalls BibleInstall[]
 
   @@unique([organizationId, installId])
   @@index([organizationId, revokedAt])
@@ -337,4 +341,112 @@ model DeviceSession {
 
   @@index([organizationId, revokedAt])
   @@index([deviceId])
+}
+
+/**
+ * -------------------------------------------------- licensed Bible translations
+ * Copyrighted translations sold in the app, one product each. Selling a copy
+ * before the publisher has signed a licence is infringement whatever is paid
+ * afterwards, so nothing is buyable until the owner has recorded the licence,
+ * a price, royalty terms and the publisher's copyright notice, and uploaded
+ * the publisher's own text (scripts/bible-product.mjs). lib/bibles.ts decides
+ * that in one place (`saleProblems`); the routes only ask it.
+ */
+
+/// One translation the store can sell. `id` is its abbreviation, as the app shows it.
+model BibleProduct {
+  /// "NIV", "NKJV": uppercase letters and digits, at most 12, the app's own id rule.
+  id           String    @id
+  name         String
+  publisher    String
+  language     String    @default("en")
+  /// Shown with the text wherever the app lists it, worded as the licence requires.
+  copyright    String    @default("")
+  /// Price per organization in the currency's minor unit (cents); null until set.
+  price        Int?
+  /// ISO 4217, lower case, as Stripe takes it.
+  currency     String    @default("usd")
+  /// Royalty owed per copy: hundredths of a percent of net (1250 = 12.5%) ...
+  royaltyBps   Int       @default(0)
+  /// ... and/or a fixed amount per copy, in the same minor unit as the price.
+  royaltyFixed Int       @default(0)
+  /// Computers per organization, when the licence caps it; null for no cap.
+  deviceLimit  Int?
+  /// Set by the owner once the publisher's licence is signed; never by a route.
+  licensedAt   DateTime?
+  /// The owner's reference for that licence (agreement number, date), for reports.
+  licenceRef   String?
+  onSale       Boolean   @default(false)
+  /// Private object key of the converted text in Spaces. Never public.
+  storageKey   String?
+  /// SHA-256 of the stored bytes, hex; the app checks what it downloads against it.
+  textSha256   String?
+  textBytes    Int?
+  verseCount   Int?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  purchases BiblePurchase[]
+  installs  BibleInstall[]
+}
+
+enum BiblePurchaseStatus {
+  PAID
+  /// Stripe refunded the whole charge; the translation leaves the church's computers.
+  REFUNDED
+  /// Withdrawn by the owner (a disputed charge, a licence ended).
+  REVOKED
+}
+
+/// One paid checkout. The Checkout Session id makes the webhook idempotent.
+model BiblePurchase {
+  id                    String              @id @default(cuid())
+  organizationId        String
+  productId             String
+  /// Who started the checkout, when a person rather than a device did.
+  userId                String?
+  stripeSessionId       String              @unique
+  stripePaymentIntentId String?             @unique
+  /// What Stripe charged, in the currency's minor unit.
+  amount                Int
+  currency              String
+  /// Refunded so far, same unit. Equal to `amount` once REFUNDED.
+  amountRefunded        Int                 @default(0)
+  /// Stripe's processing fee, when it could be read; in `feeCurrency`.
+  stripeFee             Int?
+  feeCurrency           String?
+  receiptUrl            String?
+  status                BiblePurchaseStatus @default(PAID)
+  paidAt                DateTime            @default(now())
+  refundedAt            DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  /// Restrict, not Cascade: a sale is a financial record the royalty report
+  /// and the publisher's audit rely on, and must outlive the account.
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  product      BibleProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, productId])
+  @@index([productId, paidAt])
+}
+
+/// A computer that downloaded a translation. Enforces the device limit and
+/// gives the owner install counts for publisher reports.
+model BibleInstall {
+  id             String   @id @default(cuid())
+  organizationId String
+  productId      String
+  deviceId       String
+  firstAt        DateTime @default(now())
+  lastAt         DateTime @default(now())
+  downloads      Int      @default(1)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  product      BibleProduct @relation(fields: [productId], references: [id], onDelete: Restrict)
+  device       Device       @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, productId, deviceId])
+  @@index([productId, firstAt])
 }

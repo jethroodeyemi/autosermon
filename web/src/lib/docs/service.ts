@@ -52,7 +52,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slides and going live',
-          p: 'Click a slide to send it live; the live slide is outlined in green. Each slide also has Go live and Edit buttons, and ▶ Present sends the first slide and turns the output on. If the output is off or blacked out, the slide is marked as held instead; hover it to see why.',
+          p: 'Click a slide to send it live; the live slide is outlined in red. Each slide also has Go live and Edit buttons, and ▶ Present sends the first slide and turns the output on. If the output is off or blacked out, the slide is marked as held instead; hover it to see why.',
           list: [
             'Space, → or Page Down: next slide, continuing into the next item at the end.',
             'Backspace (⌫ on Mac), ← or Page Up: previous slide.',
@@ -295,12 +295,14 @@ export const SERVICE: DocGroup = {
           list: [
             'Click Add media, or drag files from your desktop onto the dock. They go onto the shelf that is open.',
             'The + after the shelves makes a new one. Right-click a shelf to rename or delete it; its files stay in All media.',
-            'Drag a tile onto a shelf to move it there, or drag tiles along a shelf to reorder them.'
+            'Drag across the empty space around the tiles to select every tile the box touches. Ctrl-click (⌘-click on Mac) adds or removes a tile, Shift-click selects a range, and Ctrl+A (⌘A) selects the whole shelf. Esc, or a click on the empty space, clears the selection.',
+            'Drag a tile onto a shelf to move it there, onto the slides to add it, or along a shelf to reorder it. Dragging a selected tile takes the whole selection with it.',
+            'Right-click a selection to add it as slides, move it to a shelf, or delete it.'
           ]
         },
         {
           h: 'The media layer',
-          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in green while the congregation can see it. Video on the media layer plays muted and loops.',
+          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while the congregation can see it. Video on the media layer plays muted and loops.',
           list: [
             'Clear ▾ → Clear media (Shift+M), in the Program panel, takes the media down and leaves the slide.',
             'Clear ▾ → Clear slide (Shift+C) takes the slide down and leaves the media.',
@@ -335,7 +337,7 @@ export const SERVICE: DocGroup = {
             'Video: MP4, M4V, MOV and WebM.',
             'Audio files can be kept in the media library but do not show in the dock.'
           ],
-          note: 'AVI, MKV, MPEG, WMV and HEIC files do not play in AutoSermon and are not added; convert them to MP4, WebM, JPG or PNG first. Delete on a tile\'s right-click menu asks first, and slides that use the file lose their background.'
+          note: 'AVI, MKV, MPEG, WMV and HEIC files do not play in AutoSermon and are not added; convert them to MP4, WebM, JPG or PNG first. Delete on a tile\'s right-click menu, or the Delete key (⌘⌫ on Mac), asks first, and slides that use the file lose their background.'
         }
       ]
     },
@@ -371,7 +373,8 @@ export const SERVICE: DocGroup = {
           h: 'PowerPoint',
           p: "+ Add content → PowerPoint… imports .pptx, .ppsx, .ppt and .pps files into the folder you choose. Hidden slides are left out. Each slide's words and speaker notes go into its notes, which is how the app follows the deck as it is preached.",
           list: [
-            'With PowerPoint installed on Windows, PowerPoint draws each slide and the slide is that picture, exactly as it looks in PowerPoint. The pictures go on a media shelf under PowerPoint.',
+            'With PowerPoint installed on Windows, PowerPoint draws each slide and the slide is that picture, exactly as it looks in PowerPoint.',
+            'A deck\'s slide pictures belong to its slides and are not in the media dock. They are deleted with the presentation once it is removed from Recovery.',
             'Without PowerPoint, and on Mac and Linux, the slides are built from the file with editable text boxes and pictures. Fonts, effects and SmartArt can differ, so check the deck before the service.',
             'Old .ppt and .pps files need PowerPoint on Windows. Anywhere else, save them as .pptx first.'
           ]

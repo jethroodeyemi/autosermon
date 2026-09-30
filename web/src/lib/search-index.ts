@@ -11,6 +11,7 @@
  * section (its heading and everything under it), each FAQ answer, and each
  * feature. Doc sections link to their heading's anchor on /docs.
  */
+import { BIBLE_SOURCES, IMPORT_FORMATS, OFFICIAL_TRANSLATIONS, PUBLISHERS } from './bible-sources'
 import { CONTACTS, DOC_GROUPS, DOWNLOADS, FAQ, FEATURES, FEATURE_ROWS, RELEASES, type DocSection } from './content'
 import { LEGAL_DOCS } from './legal'
 import { PLANS, PLAN_IDS } from './plans'
@@ -56,6 +57,22 @@ function pages(): SearchEntry[] {
       RELEASES.flatMap((r) => [r.v, r.title, ...r.items.map((i) => i.text)])
     ),
     page('Contact', '/contact', CONTACTS.map((c) => c.k)),
+    page('Bible sources', '/bibles', [
+      'Where to get Bible text for AutoSermon, and how to import it.',
+      ...OFFICIAL_TRANSLATIONS.map((t) => t.name),
+      ...BIBLE_SOURCES.flatMap((s) => [s.name, s.about, s.download]),
+      ...IMPORT_FORMATS.map((f) => f.name),
+      'Copyrighted translations',
+      ...PUBLISHERS.flatMap((p) => [p.translations, p.name])
+    ]),
+    page('Translation catalogues', '/bibles/catalogs', [
+      'A catalogue is a JSON file that lists translations and where to download each one.',
+      'Third party',
+      'Catalog source URL',
+      'Catalogue format',
+      'Translation files',
+      'Hosting a catalogue'
+    ]),
     page('Privacy', '/privacy', legal('privacy')),
     page('Terms', '/terms', legal('terms'))
   ]

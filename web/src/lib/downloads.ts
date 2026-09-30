@@ -37,5 +37,6 @@ export function downloadButtons(dl: Download, archs: Set<string>): Array<{ href:
     ...(archs.has('arm64') ? [{ href: `${base}&arch=arm64`, label: 'Download for Apple silicon' }] : []),
     ...(archs.has('x64') ? [{ href: `${base}&arch=x64`, label: 'Download for Intel Mac' }] : [])
   ]
-  return os === 'macos' && chips.length ? chips : [{ href: base, label: dl.cta }]
+  const own = os === 'macos' && chips.length ? chips : [{ href: base, label: dl.cta }]
+  return dl.store ? [...own, { href: dl.store, label: 'Get it from Microsoft Store' }] : own
 }

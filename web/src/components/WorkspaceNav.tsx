@@ -7,6 +7,7 @@ import w from '@/app/workspace/workspace.module.css'
 const ITEMS: Array<{ href: string; label: string; icon: string }> = [
   { href: '/workspace', label: 'Overview', icon: '▦' },
   { href: '/workspace/billing', label: 'Plan & billing', icon: '▤' },
+  { href: '/workspace/bibles', label: 'Bible translations', icon: '✚' },
   { href: '/workspace/download', label: 'Download app', icon: '↓' }
 ]
 

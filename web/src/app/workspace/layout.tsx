@@ -2,12 +2,11 @@
  * Workspace shell: sidebar with the plan and its live Cloud allowances (AI
  * credits; cloud minutes once cloud transcription is live), breadcrumb header.
  *
- * Everything under /workspace requires a signed-in user; the layout redirects
- * rather than each page repeating the check.
+ * Everything under /workspace requires a signed-in user. Each page redirects
+ * to sign-in with its own address, so signing in lands back on it.
  */
 import type { ReactNode } from 'react'
 import Link from 'next/link'
-import { redirect } from 'next/navigation'
 import { clerkClientConfigured, currentUser, devIdentity } from '@/lib/auth'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
@@ -30,8 +29,14 @@ import { LogoMark } from '@/components/LogoMark'
 export const dynamic = 'force-dynamic'
 
 export default async function WorkspaceLayout({ children }: { children: ReactNode }): Promise<React.JSX.Element> {
+  /*
+   * Signed out: no shell, and no redirect from here. A layout is not told
+   * which page was asked for, so its redirect sent every visitor back to the
+   * overview after signing in. Each page sends them to sign-in with its own
+   * address instead.
+   */
   const user = await currentUser()
-  if (!user) redirect('/sign-in?next=%2Fworkspace')
+  if (!user) return <>{children}</>
 
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id },

@@ -25,12 +25,12 @@ export default async function BillingPage(): Promise<React.JSX.Element> {
   // Guarded like the overview: a gap between layout and page must redirect,
   // not throw on a null user or membership.
   const user = await currentUser()
-  if (!user) redirect('/sign-in?next=%2Fworkspace')
+  if (!user) redirect('/sign-in?next=%2Fworkspace%2Fbilling')
   const membership = await prisma.membership.findFirst({
     where: { userId: user.id },
     include: { organization: { include: { subscription: true } } }
   })
-  if (!membership) redirect('/sign-in?next=%2Fworkspace')
+  if (!membership) redirect('/sign-in?next=%2Fworkspace%2Fbilling')
 
   const sub = membership.organization.subscription
   const billed = fromDbPlan(sub?.plan ?? 'FREE')

@@ -6,6 +6,8 @@
  * gets one button per chip.
  */
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
+import { currentUser } from '@/lib/auth'
 import { APP_VERSION, DOWNLOADS } from '@/lib/content'
 import { downloadButtons, publishedBuilds } from '@/lib/downloads'
 import w from '../workspace.module.css'
@@ -14,6 +16,7 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Download app — AutoSermon' }
 
 export default async function WorkspaceDownloadPage(): Promise<React.JSX.Element> {
+  if (!(await currentUser())) redirect('/sign-in?next=%2Fworkspace%2Fdownload')
   const live = await publishedBuilds()
 
   return (

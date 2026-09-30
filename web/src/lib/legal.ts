@@ -20,7 +20,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '29 September 2026'
+export const LEGAL_UPDATED = '30 September 2026'
 
 export interface LegalSection {
   heading: string
@@ -66,7 +66,8 @@ export const PRIVACY: LegalDoc = {
         'Your church’s workspace name, and which people belong to it and in what role.',
         'Your plan, its status, whether it bills monthly or yearly, and the identifiers Stripe uses for the subscription.',
         'One record per signed-in computer: an installation id the app generates on first run, a device name, the platform and app version, and when it was last seen. This is what enforces the device limit on your plan.',
-        'Usage counts — the AI credits each AutoSermon Cloud request used, and seconds of cloud transcription once it is available — with the computer and the model they were spent on, so an allowance can be measured. The text, images and answers of those requests are not stored, and neither is anything transcribed.'
+        'Usage counts — the AI credits each AutoSermon Cloud request used, and seconds of cloud transcription once it is available — with the computer and the model they were spent on, so an allowance can be measured. The text, images and answers of those requests are not stored, and neither is anything transcribed.',
+        'For each Bible translation your church buys: the amount, currency, date and status of the purchase, Stripe’s identifiers and fee for it, who started it, and which of your computers have downloaded the translation. This is what enforces the translation’s licence and what the royalty owed to its publisher is worked out from.'
       ]
     },
     {
@@ -81,7 +82,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Payments',
       body: [
-        'Payments are handled entirely by Stripe. Card numbers are never sent to AutoSermon, never pass through our servers, and are never stored by us. We keep only the identifiers Stripe gives us for your customer record and subscription, so we know which plan you are on.'
+        'Payments are handled entirely by Stripe. Card numbers are never sent to AutoSermon, never pass through our servers, and are never stored by us. We keep only the identifiers Stripe gives us for your customer record, your subscription and any Bible translation you buy — with, for a translation, the amount, Stripe’s fee and a link to Stripe’s receipt — so we know which plan you are on and what your church owns.'
       ]
     },
     {
@@ -100,7 +101,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'How long it is kept',
       body: [
-        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account.',
+        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account. Records of Bible translation purchases are financial records: they are kept after an account is deleted, for as long as tax and the publishers’ licences require.',
         'What sits on your own computer is yours to keep or delete. Uninstalling AutoSermon does not remove your library; the app has a setting that shows you exactly where it lives so you can remove it yourself.'
       ]
     },
@@ -121,7 +122,8 @@ export const PRIVACY: LegalDoc = {
       body: [
         `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`,
         'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.',
-        'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.'
+        'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.',
+        'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.'
       ]
     }
   ]
@@ -176,7 +178,16 @@ export const TERMS: LegalDoc = {
       heading: 'What you put into it',
       body: [
         'Your slides, sermons, recordings, transcripts and everything else you create remain yours. We claim no ownership of them and no right to use them.',
-        'You are responsible for having the right to use what you display — song lyrics, images, video and Bible translations all carry their own licences, and AutoSermon does not grant them.'
+        'You are responsible for having the right to use what you display — song lyrics, images, video and Bible translations all carry their own licences, and AutoSermon does not grant them, except for the Bible translations you buy through it, below.'
+      ]
+    },
+    {
+      heading: 'Bible translations you buy',
+      body: [
+        'Some copyrighted Bible translations can be bought in the app or in your workspace. Each is sold under a licence from its publisher, and is only offered once that licence is in place.',
+        'Buying one gives your church a licence to use it in worship on its own computers, signed in to its account, up to any limit shown with the translation. It is not a copy to redistribute: it cannot be exported, shared as a file or copied to another computer, and the app shows the publisher’s copyright notice with it. The publisher keeps the copyright.',
+        'The translation is stored encrypted on each computer and works offline. Each computer checks the purchase with your account from time to time. If a purchase is refunded or revoked, or a computer is signed out from your workspace, the translation is removed from it at its next check.',
+        `Refunds follow the rest of these terms: if a charge is wrong, write to ${CONTACT} and it will be put right.`
       ]
     },
     {
@@ -213,7 +224,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Changes and law',
       body: [
-        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet. Later that day it changed again: AI credits are measured now that AutoSermon Cloud’s AI is available, a failed payment pauses it, and cloud transcription minutes are not available yet.',
+        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet. Later that day it changed again: AI credits are measured now that AutoSermon Cloud’s AI is available, a failed payment pauses it, and cloud transcription minutes are not available yet. On 30 September 2026 a section was added for Bible translations bought in the app.',
         `Nothing here removes rights you have under the consumer or data protection law of the country you are in, and those laws apply whatever these terms say. Questions go to ${CONTACT}. Last updated ${LEGAL_UPDATED}.`
       ]
     }

@@ -10,8 +10,13 @@
  * desktop's shared/entitlements.ts. Nothing about money is written twice.
  *
  *   node scripts/stripe-setup.mjs            # create/verify, print the ids
- *   node scripts/stripe-setup.mjs --webhook  # also register the webhook endpoint
+ *   node scripts/stripe-setup.mjs --webhook  # also register the webhook endpoint,
+ *                                            # or add missing events to it
  *   ... --prod                               # the live account, from web/.env.production
+ *
+ * Bible translations need no Stripe products or prices: their checkout sends
+ * the price from the database (scripts/bible-product.mjs), so the only Stripe
+ * setting they need is the two extra webhook events --webhook adds.
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -141,18 +146,35 @@ if (process.argv.includes('--webhook')) {
     console.log('and put the whsec_… it prints into STRIPE_WEBHOOK_SECRET.')
     console.log('Re-run this with --webhook once NEXT_PUBLIC_APP_URL is a public address.')
   } else {
+    /*
+     * Every event the handler acts on. The last two are the Bible store's: a
+     * translation paid by a delayed method completes later, and a refund is
+     * what takes a translation back off a church's computers.
+     */
+    const EVENTS = [
+      'checkout.session.completed',
+      'customer.subscription.updated',
+      'customer.subscription.deleted',
+      'checkout.session.async_payment_succeeded',
+      'charge.refunded'
+    ]
+    const eventFields = Object.fromEntries(EVENTS.map((name, i) => [`enabled_events[${i}]`, name]))
     const existing = await api('/webhook_endpoints?limit=100')
     const already = existing.data.find((e) => e.url === url)
     if (already) {
       console.log(`webhook already registered: ${already.id} -> ${url}`)
+      const missing = EVENTS.filter((name) => !already.enabled_events.includes(name) && !already.enabled_events.includes('*'))
+      if (missing.length) {
+        // Updating the events keeps the endpoint and its signing secret.
+        await api(`/webhook_endpoints/${already.id}`, eventFields)
+        console.log(`  added events: ${missing.join(', ')}`)
+      }
       console.log('Stripe only reveals a signing secret at creation. Delete it in the dashboard and')
       console.log('re-run if you need a fresh one.')
     } else {
       const hook = await api('/webhook_endpoints', {
         url,
-        'enabled_events[0]': 'checkout.session.completed',
-        'enabled_events[1]': 'customer.subscription.updated',
-        'enabled_events[2]': 'customer.subscription.deleted',
+        ...eventFields,
         description: 'AutoSermon subscription sync'
       })
       console.log(`created webhook ${hook.id} -> ${url}`)

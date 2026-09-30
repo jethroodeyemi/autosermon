@@ -51,6 +51,14 @@ import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly 
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../src/lib/cloud'
 import { effectivePlanId } from '../src/lib/gateway'
 import { LEGAL_DOCS } from '../src/lib/legal'
+import {
+  BIBLE_SOURCES,
+  CATALOG_EXAMPLE,
+  CATALOG_FIELDS,
+  IMPORT_FORMATS,
+  OFFICIAL_TRANSLATIONS,
+  PUBLISHERS
+} from '../src/lib/bible-sources'
 
 const BASE = process.env.TEST_BASE_URL ?? 'http://localhost:3000'
 const prisma = new PrismaClient()
@@ -233,6 +241,8 @@ describe('every public page renders', () => {
     ['/changelog', 'Changelog — AutoSermon'],
     ['/contact', 'Contact — AutoSermon'],
     ['/download', 'Download — AutoSermon'],
+    ['/bibles', 'Bible sources — AutoSermon'],
+    ['/bibles/catalogs', 'Translation catalogues — AutoSermon'],
     ['/sign-in', 'Sign in — AutoSermon'],
     ['/sign-up', 'Create account — AutoSermon'],
     ['/sso-callback', 'Signing in — AutoSermon']
@@ -900,12 +910,13 @@ describe('auth pages', () => {
 })
 
 describe('signed-out visitors cannot reach the workspace', () => {
-  it.skipIf(!up).each(['/workspace', '/workspace/billing', '/workspace/download'])(
-    '%s redirects to sign-in',
+  // Back to the page that was asked for, not the overview: the layout's guard sent everyone to /workspace.
+  it.skipIf(!up).each(['/workspace', '/workspace/billing', '/workspace/download', '/workspace/bibles'])(
+    '%s redirects to sign-in, and back to itself',
     async (path) => {
       const res = await raw(path)
       expect(res.status, path).toBe(307)
-      expect(res.location, path).toBe('/sign-in?next=%2Fworkspace')
+      expect(res.location, path).toBe(`/sign-in?next=${encodeURIComponent(path)}`)
     },
     LONG
   )
@@ -1210,6 +1221,40 @@ describe('device activation, signed in', () => {
   }, SLOW)
 })
 
+describe('pages the desktop opens', () => {
+  it.skipIf(!up)('/bibles lists the Official translations, each source, the import formats and the publishers', async () => {
+    const html = decode((await raw('/bibles')).body)
+    for (const t of OFFICIAL_TRANSLATIONS) expect(html, t.name).toContain(t.name)
+    for (const source of BIBLE_SOURCES) {
+      expect(html, source.name).toContain(source.name)
+      expect(html, source.href).toContain(`href="${source.href}"`)
+    }
+    for (const format of IMPORT_FORMATS) expect(html, format.name).toContain(format.name)
+    for (const p of PUBLISHERS) {
+      expect(html, p.name).toContain(p.name)
+      if (p.href) expect(html, p.href).toContain(`href="${p.href}"`)
+    }
+    expect(html).toContain('href="/bibles/catalogs"')
+    expect(html).toContain('href="/docs?p=translations#importing-your-own-files"')
+  }, LONG)
+
+  it.skipIf(!up)('/bibles/catalogs documents every catalogue field and shows the example', async () => {
+    const html = decode((await raw('/bibles/catalogs')).body)
+    for (const field of CATALOG_FIELDS) {
+      expect(html, field.name).toContain(field.rule)
+      for (const alias of field.aliases) expect(html, alias).toContain(alias)
+    }
+    // The example is shown as written, so a church can copy it.
+    expect(norm(html)).toContain(norm(CATALOG_EXAMPLE))
+  }, LONG)
+
+  it.skipIf(!up)('/support, which 1.0.0 opens to report an issue, lands on the contact page', async () => {
+    const res = await raw('/support')
+    expect([301, 308], `/support answered ${res.status}`).toContain(res.status)
+    expect(res.location).toBe('/contact')
+  }, LONG)
+})
+
 describe('links the pages themselves promise', () => {
   /**
    * Whatever a page links to has to resolve.
@@ -1221,7 +1266,7 @@ describe('links the pages themselves promise', () => {
    * This asserts the general rule instead: no internal link on the auth pages
    * may 404, whether or not the terms come back.
    */
-  for (const path of ['/sign-in', '/sign-up']) {
+  for (const path of ['/sign-in', '/sign-up', '/bibles', '/bibles/catalogs']) {
     it.skipIf(!up)(`every internal link on ${path} resolves`, async () => {
       const html = (await raw(path)).body
       const hrefs = [...html.matchAll(/href="(\/[a-z0-9/-]*)"/g)]

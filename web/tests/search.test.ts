@@ -199,6 +199,8 @@ describe('the site index', () => {
       ['Download', '/download'],
       ['Changelog', '/changelog'],
       ['Contact', '/contact'],
+      ['Bible sources', '/bibles'],
+      ['Translation catalogues', '/bibles/catalogs'],
       ['Privacy', '/privacy'],
       ['Terms', '/terms']
     ])

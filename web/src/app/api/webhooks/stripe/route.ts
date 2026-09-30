@@ -10,8 +10,14 @@
  * Events are attributed by the organizationId stamped on the Checkout Session
  * and repeated on the subscription, so a customer id alone is never trusted to
  * identify who is paying.
+ *
+ * It is also the only place a licensed Bible translation is sold: a completed
+ * checkout of that kind records a purchase (lib/bibles.ts), idempotently on
+ * the session, and `charge.refunded` for its charge marks it refunded — which
+ * the desktop reads at its next check and removes the translation.
  */
 import type Stripe from 'stripe'
+import { isBibleSession, recordBiblePurchase, recordBibleRefund } from '@/lib/bibles'
 import { prisma } from '@/lib/db'
 import {
   periodOfSubscription,
@@ -50,8 +56,19 @@ export async function POST(req: Request): Promise<Response> {
 
   try {
     switch (event.type) {
-      case 'checkout.session.completed': {
+      case 'checkout.session.completed':
+      case 'checkout.session.async_payment_succeeded': {
         const session = event.data.object
+        /*
+         * A Bible translation is a one-off payment, not a subscription: it is
+         * recorded as a purchase for the organization and nothing about the
+         * plan changes. Recognised by the kind this app stamped on it.
+         */
+        if (isBibleSession(session)) {
+          await recordBiblePurchase(session)
+          break
+        }
+        if (event.type !== 'checkout.session.completed') break
         const orgId = session.client_reference_id ?? session.metadata?.organizationId
         const subId = typeof session.subscription === 'string' ? session.subscription : session.subscription?.id
         if (!orgId || !subId) break
@@ -68,6 +85,12 @@ export async function POST(req: Request): Promise<Response> {
         const orgId = sub.metadata?.organizationId
         if (!orgId) break
         await applySubscription(orgId, sub, { adopt: false })
+        break
+      }
+      case 'charge.refunded': {
+        // Only a charge behind a Bible purchase is acted on; any other refund
+        // (a subscription's) is Stripe's and the portal's business.
+        await recordBibleRefund(event.data.object)
         break
       }
       default:

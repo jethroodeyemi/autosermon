@@ -110,7 +110,7 @@ export const TRANSCRIPTION: DocGroup = {
         {
           h: 'Locate engine',
           p: 'Use Locate engine to choose a Whisper engine program already on the computer. Once one is set the button reads Change engine, and Clear forgets it. There is no download for a Mac: install the engine with Homebrew, then press Locate engine.',
-          code: 'brew install whisper-cpp'
+          code: 'brew install whisper.cpp'
         },
         {
           h: 'Graphics cards',
