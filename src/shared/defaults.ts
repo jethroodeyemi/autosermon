@@ -76,6 +76,8 @@ export const defaultTextStyle = (over: Partial<TextStyle> = {}): TextStyle => ({
 
 export const solidBg = (value = '#000000'): Background => ({ type: 'solid', value })
 export const gradientBg = (value: string): Background => ({ type: 'gradient', value })
+/** No fill: whatever is on the media layer, or the screen's own black, shows through. */
+export const noFill = (): Background => ({ type: 'none', value: '' })
 
 let counter = 0
 /** Deterministic-enough id: time + counter + entropy. Safe in both processes. */
@@ -181,7 +183,7 @@ export const builtInThemes = (): Theme[] => {
      */
     screen(
       'Stage',
-      solidBg('#000000'),
+      noFill(),
       { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
       'Sing hallelujah oh my soul will sing',
       { fontWeight: 700, lineHeight: 1.15 }
@@ -196,7 +198,7 @@ export const builtInThemes = (): Theme[] => {
      */
     screen(
       'Back screen',
-      solidBg('#000000'),
+      noFill(),
       { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
       'Sing hallelujah oh my soul will sing',
       { fontWeight: 700, lineHeight: 1.15 }
@@ -249,7 +251,7 @@ export const builtInThemes = (): Theme[] => {
      */
     screen(
       'Audience',
-      gradientBg(PRESET_BACKGROUNDS[0]),
+      noFill(),
       { x: 100, y: 70, w: CANVAS.width - 200, h: Math.round(CANVAS.height / 2) - 90 },
       'Sing hallelujah oh my soul will sing',
       { fontWeight: 700, verticalAlign: 'middle' }
@@ -309,7 +311,7 @@ export const defaultLayouts = (): DisplayLayout[] => {
       name: 'Scripture',
       target: 'scripture',
       preset: 'full',
-      background: gradientBg(PRESET_BACKGROUNDS[4]),
+      background: noFill(),
       regions: [
         { kind: 'scripture', rect: { x: 6, y: 30, w: 88, h: 40 }, style: scriptureStyle, visible: true },
         { kind: 'reference', rect: { x: 6, y: 72, w: 88, h: 11 }, style: refStyle, visible: true }
@@ -364,18 +366,19 @@ const screenLayouts = (): DisplayLayout[] => {
   const pair = (
     key: string,
     name: string,
-    background: Background,
+    notesBackground: Background,
     scripture: Rect,
     reference: Rect,
     note: Rect,
-    style: Partial<TextStyle> = {}
+    style: Partial<TextStyle> = {},
+    scriptureBackground: Background = noFill()
   ): DisplayLayout[] => [
     {
       id: `layout-${key}-scripture`,
       name: `${name} scripture`,
       target: 'scripture',
       preset: 'custom',
-      background,
+      background: scriptureBackground,
       regions: [
         { kind: 'scripture', rect: scripture, style: body(style), visible: true },
         { kind: 'reference', rect: reference, style: ref(style), visible: true }
@@ -391,7 +394,7 @@ const screenLayouts = (): DisplayLayout[] => {
       name: `${name} notes`,
       target: 'notes',
       preset: 'custom',
-      background,
+      background: notesBackground,
       regions: [{ kind: 'note', rect: note, style: body(style), visible: true }],
       showTranslationName: false,
       showVerseNumber: false,
@@ -434,7 +437,9 @@ const screenLayouts = (): DisplayLayout[] => {
       { x: 6, y: 67, w: 88, h: 20 },
       { x: 6, y: 87, w: 88, h: 7 },
       { x: 6, y: 72, w: 88, h: 16 },
-      { align: 'left', padding: 24, boxBackground: 'rgba(8,12,20,.82)' }
+      { align: 'left', padding: 24, boxBackground: 'rgba(8,12,20,.82)' },
+      // Keyed out downstream: the one scripture theme that keeps its fill.
+      solidBg('#00b140')
     ),
     // Audience: above the midline, where the back of the room can see it.
     ...pair(
@@ -446,6 +451,25 @@ const screenLayouts = (): DisplayLayout[] => {
       { x: 6, y: 10, w: 88, h: 30 }
     )
   ]
+}
+
+/**
+ * The fills the built-ins that now ship with none were shipped with, by id.
+ *
+ * Every scripture theme but the livestream's, and the Stage, Back screen and
+ * Audience slide themes, ship with no fill since 30 Sep 2026, so a background
+ * from the media dock shows behind them. A library written before then still
+ * holds these; it clears one only while it is exactly this (library.ts), so a
+ * church that chose its own keeps it.
+ */
+export const SHIPPED_FILLS: Readonly<Record<string, Background>> = {
+  'theme-stage': solidBg('#000000'),
+  'theme-back-screen': solidBg('#000000'),
+  'theme-audience': gradientBg(PRESET_BACKGROUNDS[0]),
+  'layout-scripture': gradientBg(PRESET_BACKGROUNDS[4]),
+  'layout-stage-scripture': solidBg('#000000'),
+  'layout-back-scripture': solidBg('#000000'),
+  'layout-audience-scripture': gradientBg(PRESET_BACKGROUNDS[4])
 }
 
 /* ---------------------------------------------------------- schedule */
@@ -679,6 +703,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
         'Capture the teaching as it unfolds. One idea per note, written as a complete sentence in plain English. Skip filler, greetings and repetition.'
     },
     general: {
+      followNamedVersion: true,
       followNewDetections: false,
       addDetectedToHistory: true,
       addDetectedToChatOnGoLive: true,

@@ -138,6 +138,15 @@ const DetectionTab: React.FC = () => {
           onCommit={(priorChunks) => void patchSettings({ bible: { paraphrase: { priorChunks } } })}
         />
       </Card>
+      {/* The version the preacher reads from, when they name one that is installed (version-named.ts). */}
+      <Card title="Versions">
+        <SwitchRow
+          label="Switch to a version the preacher names"
+          desc="With Auto live on, the verse on screen switches too"
+          checked={settings.bible.general.followNamedVersion}
+          onChange={(followNamedVersion) => void patchSettings({ bible: { general: { followNamedVersion } } })}
+        />
+      </Card>
     </Stack>
   )
 }

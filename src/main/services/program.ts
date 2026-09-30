@@ -19,8 +19,10 @@ import type {
   ProgramProp,
   ProgramState,
   Prop,
-  Transition
+  Transition,
+  Verse
 } from '../../shared/types'
+import { passageOf } from '../../shared/passage'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -804,6 +806,40 @@ export const showable = (content: unknown): content is ProgramContent => {
  * screens. Forty-five seconds later its idle-clear took down the verse the
  * congregation actually was reading.
  */
+/**
+ * The scripture on screen, in another version, in place.
+ *
+ * When the preacher names the version they are reading from (version-named.ts)
+ * the verse already up follows it — as a change of words, not a new show: its
+ * hold, its claim and its clock stay as they were, so a verse the app put up
+ * still comes down when it would have, and one an operator put up still stays.
+ */
+const retranslate = (translation: string): boolean => {
+  const content = state.content
+  if (!content || content.type !== 'scripture' || !content.verses.length) return false
+  if (content.translation.toLowerCase() === translation.toLowerCase()) return false
+  const bible = ctx?.services.bible
+  if (!bible) return false
+  // An installed version by its own id: a lookup falls back to the default for anything else.
+  const target = bible.installed().find((t) => t.id.toLowerCase() === translation.trim().toLowerCase())
+  if (!target) return false
+  translation = target.id
+  let verses: Verse[] = []
+  try {
+    verses = bible.verses(translation, passageOf(content.verses))
+  } catch {
+    return false
+  }
+  // A passage the version numbers differently stays as it is, not half-changed.
+  if (verses.length !== content.verses.length) return false
+  const next: ProgramContent = { ...content, verses, translation }
+  if (bible.isLicensed?.(translation) === true) next.licensed = true
+  else delete next.licensed
+  state.content = next
+  publish()
+  return true
+}
+
 const show = (
   content: ProgramContent,
   opts?: { holdMs?: number; rank?: ShowRank; heardAt?: number; settled?: boolean }
@@ -1196,6 +1232,8 @@ const mod: ServiceModule = {
     context.handle('program:show', async (content, opts) => {
       show(content, opts)
     })
+
+    context.handle('program:retranslate', async (translation: string) => retranslate(String(translation ?? '')))
 
     // The Clear button and Shift+X: every layer, props included.
     context.handle('program:clear', async () => {

@@ -1534,6 +1534,12 @@ export interface Settings {
     }
     aiNotes: { enabled: boolean; guidance: string }
     general: {
+      /**
+       * A version the preacher names ("in the New Living Translation"), when
+       * it is installed, becomes the one in use; with Auto live on, the verse
+       * on screen follows it.
+       */
+      followNamedVersion: boolean
       followNewDetections: boolean
       addDetectedToHistory: boolean
       addDetectedToChatOnGoLive: boolean
@@ -1758,6 +1764,8 @@ export type MainEvent =
   | { type: 'transcription:note'; note: AiNote }
   /** Something the room asked the desk for, and what the app did about it. */
   | { type: 'transcription:request'; request: HeardRequest }
+  /** The preacher named an installed version, and it is now the one in use (version-named.ts). */
+  | { type: 'transcription:version'; id: string; said: string; at: number }
   | { type: 'program:state'; state: ProgramState }
   | { type: 'director:state'; state: DirectorState }
   | { type: 'timer:state'; state: TimerState }

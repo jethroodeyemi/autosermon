@@ -8,6 +8,7 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import type { AiNote, Detection, SearchResult, Verse } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, makeId, textSlide } from '@shared/defaults'
+import { passageOf } from '@shared/passage'
 import { Button, cx, useToast, type MenuItemSpec } from '@/components/ui'
 import { noteSlide } from '@/lib/heldNotes'
 import { useStore } from '@/store'
@@ -113,8 +114,23 @@ export function useVerseActions(): VerseActions {
         push('warn', `${ref} has no verse text in ${st.translation}.`)
         return
       }
+      /*
+       * A detected verse goes up in the version in use now, which may not be
+       * the one it was found in: the preacher named another since, or the
+       * words were another version's. A search result or a chapter row is the
+       * version the operator asked for, and stays it.
+       *
+       * Either way it is labelled with the version of the words shown. It
+       * used to take the label from the version in use and the words from the
+       * card, so a card found before a switch went up as KJV words under "NLT".
+       */
+      let shown = verses
+      if (source === 'detection' && verses[0].translation !== st.translation) {
+        const again = await window.autosermon['bible:verses'](st.translation, passageOf(verses)).catch(() => [])
+        if (again.length === verses.length) shown = again
+      }
       try {
-        await st.goLive({ type: 'scripture', verses, ref, translation: st.translation }, null)
+        await st.goLive({ type: 'scripture', verses: shown, ref, translation: shown[0].translation || st.translation }, null)
       } catch (err) {
         push('error', `Could not send ${ref} to the output. ${err instanceof Error ? err.message : ''}`.trim())
         return

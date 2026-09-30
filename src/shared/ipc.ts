@@ -604,6 +604,11 @@ export interface ApiSchema {
     opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean }
   ) => Promise<void>
   'program:clear': () => Promise<void>
+  /**
+   * The scripture on screen, in another installed version, keeping when it
+   * went up and when it comes down. False when nothing changed.
+   */
+  'program:retranslate': (translation: string) => Promise<boolean>
   /** Puts a background on the media layer, or clears it when given null. */
   'program:showMedia': (media: Background | null) => Promise<void>
   /** Takes the media layer down, leaving whatever slide is up. */
@@ -837,7 +842,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:localEngine', 'transcribe:gpu', 'transcribe:chooseLocalEngine', 'transcribe:clearLocalEngine',
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
-  'program:show', 'program:clear', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:show', 'program:clear', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',

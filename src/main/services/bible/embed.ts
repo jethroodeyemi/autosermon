@@ -8,8 +8,10 @@
  * written to `<ID>.index.bin` with a small `<ID>.index.json` header beside it,
  * so the cost is paid once per translation rather than once per launch.
  *
- * Scoring is a tight loop over that single block, touching only the dimensions
- * the query actually set. Nothing in the query path allocates per verse.
+ * In memory the block is held as postings (see `Postings`), a quarter of its
+ * size, so every installed translation can be held ready. Scoring walks
+ * only the dimensions the query set. Nothing in the query path allocates per
+ * verse.
  */
 import { readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { log } from '../../log'
@@ -29,8 +31,13 @@ const CHUNK = 400
  * KJV, dropping them takes top-1 recall from 18/20 to 14/20.
  */
 const TRIGRAM_WEIGHT = 0.6
-/** One 61 MB block resident at a time is plenty. */
-const MAX_RESIDENT = 1
+/**
+ * Translations whose vectors stay in memory, so switching versions mid-service
+ * — one the preacher names (transcription/version-named.ts), or one the
+ * operator picks — finds its index ready. At about 15 MB of postings each,
+ * eight is a generous church.
+ */
+export const MAX_RESIDENT = 8
 
 export interface EmbedDeps {
   ctx: ServiceContext
@@ -58,10 +65,58 @@ interface IndexHeader {
   df: Record<string, number>
 }
 
+/**
+ * The vectors as a query reads them: for each dimension, the verses that set
+ * it and by how much.
+ *
+ * About 78 of a verse's 512 dimensions are set (measured over the KJV), so the
+ * dense block spent three quarters of its 61 MB on zeros. Postings keep only
+ * what is set, about 15 MB, which is what lets every installed version stay
+ * ready for a switch, and a query reads only the dimensions it set. The file
+ * on disk stays dense; this is how it is held.
+ */
+export interface Postings {
+  /** Where each dimension's run starts in `rows` and `weights`; DIMS + 1 entries. */
+  start: Uint32Array
+  /** Verse rows, ascending within each dimension's run. */
+  rows: Uint16Array | Uint32Array
+  weights: Float32Array
+}
+
 interface ResidentIndex {
   header: IndexHeader
-  vectors: Float32Array
+  postings: Postings
 }
+
+/** Dense vectors, one row of DIMS per verse, to postings. */
+export const toPostings = (vectors: Float32Array, count: number): Postings => {
+  const sizes = new Uint32Array(DIMS)
+  for (let i = 0; i < count; i++) {
+    const base = i * DIMS
+    for (let d = 0; d < DIMS; d++) if (vectors[base + d] !== 0) sizes[d] += 1
+  }
+  const start = new Uint32Array(DIMS + 1)
+  for (let d = 0; d < DIMS; d++) start[d + 1] = start[d] + sizes[d]
+  const total = start[DIMS]
+  const rows = count <= 0x10000 ? new Uint16Array(total) : new Uint32Array(total)
+  const weights = new Float32Array(total)
+  const fill = start.slice(0, DIMS)
+  for (let i = 0; i < count; i++) {
+    const base = i * DIMS
+    for (let d = 0; d < DIMS; d++) {
+      const value = vectors[base + d]
+      if (value === 0) continue
+      const at = fill[d]
+      fill[d] = at + 1
+      rows[at] = i
+      weights[at] = value
+    }
+  }
+  return { start, rows, weights }
+}
+
+/** Per-verse scores, reused by every query: the scoring below never awaits. */
+let scratch = new Float64Array(0)
 
 /* ------------------------------------------------------------- hashing */
 
@@ -230,11 +285,13 @@ const loadIndex = async (deps: EmbedDeps, id: string, doc: LoadedBible): Promise
     const info = await stat(files.vectors)
     if (info.size !== header.count * DIMS * 4) return null
     const bytes = await readFile(files.vectors)
-    const vectors = new Float32Array(
-      bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
-    )
+    // A view where the bytes allow one: the block is read once, into postings.
+    const vectors =
+      bytes.byteOffset % 4 === 0
+        ? new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4)
+        : new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength))
     if (vectors.length !== header.count * DIMS) return null
-    return keep(id, { header, vectors })
+    return keep(id, { header, postings: toPostings(vectors, header.count) })
   } catch {
     return null
   }
@@ -321,7 +378,7 @@ export async function buildIndex(
       // The index is still usable this session even if it could not be saved.
     }
 
-    keep(id, { header, vectors })
+    keep(id, { header, postings: toPostings(vectors, total) })
     failed.delete(id)
     onProgress?.(100, `Verse matching ready for ${doc.translation.name}.`)
     return { ok: true, vectors: total }
@@ -378,15 +435,21 @@ export async function ensureIndex(
  * Kick a build off in the background after the app has settled. Never awaited,
  * never blocks startup, and only ever runs once per translation.
  */
-export const scheduleIndex = (deps: EmbedDeps, translationId: string, delayMs = 6000): void => {
+export const scheduleIndex = (deps: EmbedDeps, translationId: string, delayMs = 6000, quiet = false): void => {
   const id = deps.store.resolve(translationId)
   if (!id || resident.has(id) || building.has(id) || failed.has(id) || scheduled.has(id)) return
   const timer = setTimeout(() => {
     scheduled.delete(id)
-    void ensureIndex(deps, id, (percent, message) => {
-      // Only the endpoints are worth interrupting the operator for.
-      if (percent === 0 || percent === 100) deps.ctx.toast('info', message)
-    })
+    void ensureIndex(
+      deps,
+      id,
+      quiet
+        ? undefined
+        : (percent, message) => {
+            // Only the endpoints are worth interrupting the operator for.
+            if (percent === 0 || percent === 100) deps.ctx.toast('info', message)
+          }
+    )
   }, delayMs)
   timer.unref?.()
   scheduled.set(id, timer)
@@ -432,7 +495,7 @@ export async function query(
     if (!index) return []
   }
 
-  const { header, vectors } = index
+  const { header, postings } = index
   const probe = new Float32Array(DIMS)
   embedInto(probe, 0, text, header.df, Math.max(1, header.count))
 
@@ -450,16 +513,39 @@ export async function query(
   if (dims.length === 0) return []
 
   const want = Math.max(1, Math.min(200, Math.trunc(k) || 1))
+  return scorePostings(postings, header.count, dims, values, want)
+}
+
+/**
+ * The `want` best rows for a query's set dimensions and their values.
+ *
+ * Dimension by dimension, in the order the dense loop added them, so every
+ * verse's score is the same sum it always was; exported for the test that
+ * holds it to that loop.
+ */
+export const scorePostings = (
+  postings: Postings,
+  count: number,
+  dims: readonly number[],
+  values: readonly number[],
+  want: number
+): Neighbour[] => {
   const bestRow = new Int32Array(want).fill(-1)
   const bestScore = new Float32Array(want)
   let worst = 0
 
-  const count = header.count
-  const width = dims.length
+  if (scratch.length < count) scratch = new Float64Array(count)
+  const scores = scratch
+  scores.fill(0, 0, count)
+  const { start, rows, weights } = postings
+  for (let j = 0; j < dims.length; j++) {
+    const d = dims[j]
+    const value = values[j]
+    const end = start[d + 1]
+    for (let p = start[d]; p < end; p++) scores[rows[p]] += weights[p] * value
+  }
   for (let i = 0; i < count; i++) {
-    const base = i * DIMS
-    let score = 0
-    for (let j = 0; j < width; j++) score += vectors[base + dims[j]] * values[j]
+    const score = scores[i]
     if (score <= worst) continue
 
     // Insertion sort into the top-k; `want` is small so this stays cheap.

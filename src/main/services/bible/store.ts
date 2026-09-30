@@ -59,8 +59,12 @@ import type { BibleBook, BibleBuyResult, BibleDocument, BibleTranslation, Verse,
 
 /* ------------------------------------------------------------- constants */
 
-/** Documents resident in memory at once. */
-const MAX_RESIDENT = 3
+/**
+ * Documents resident in memory at once, about 6 MB each: every installed
+ * version held ready for a switch mid-service (embed.ts MAX_RESIDENT), and one
+ * for a comparison. A version read cold from disk stalls the verse lookup.
+ */
+const MAX_RESIDENT = 9
 /** Hard ceiling on one `bible:verses` call so a silly range cannot hang the UI. */
 const MAX_RANGE_VERSES = 500
 /** A translation file larger than this is not a translation. */

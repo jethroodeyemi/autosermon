@@ -23,7 +23,9 @@ import {
   defaultLayouts,
   gradientBg,
   makeId,
+  noFill,
   SAMPLE_SERMON,
+  SHIPPED_FILLS,
   sampleSchedule,
   sampleSermonSlides,
   textSlide,
@@ -160,6 +162,20 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
 }
 
 const COLLECTION_VERSION = 1
+
+/**
+ * Collections whose files have moved on a version.
+ *
+ * Themes and layouts are at 2: a file written before it gets the built-ins
+ * that now ship with no fill cleared, once (see load()). Once, because a
+ * church that later picks the old fill again has chosen it.
+ */
+const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 2 }
+const versionOf = (name: CollectionName): number => COLLECTION_VERSIONS[name] ?? COLLECTION_VERSION
+
+/** The same fill as one that shipped: nothing picked, dimmed or pointed at a file since. */
+const sameFill = (a: Background, b: Background): boolean =>
+  a.type === b.type && (a.value ?? '') === (b.value ?? '') && !a.assetId && !a.dim
 
 /**
  * A soft-deleted item, playlist or schedule, kept whole so a restore is
@@ -758,11 +774,11 @@ class LibraryStore {
   private async loadCollection<T>(
     name: CollectionName,
     coerce: (value: unknown) => T | null
-  ): Promise<{ records: T[]; missing: boolean }> {
+  ): Promise<{ records: T[]; missing: boolean; version: number }> {
     const file = this.file(name)
     const read = await readJsonFile(file)
     if (!read.ok) {
-      if (read.missing) return { records: [], missing: true }
+      if (read.missing) return { records: [], missing: true, version: 0 }
       // Never silently discard a church's work: park the bad file, start this
       // collection from the built-ins, and say where the original went.
       log.error(`library: ${COLLECTION_FILES[name]} is unreadable (${read.error})`)
@@ -776,14 +792,15 @@ class LibraryStore {
         log.error('library: could not park the damaged file', err)
         this.ctx.toast('error', `${COLLECTION_FILES[name]} is damaged and could not be read.`)
       }
-      return { records: [], missing: true }
+      return { records: [], missing: true, version: 0 }
     }
     const records: T[] = []
     for (const raw of recordsOf(read.value)) {
       const record = coerce(raw)
       if (record) records.push(record)
     }
-    return { records, missing: false }
+    const version = isRecord(read.value) && typeof read.value.version === 'number' ? read.value.version : 0
+    return { records, missing: false, version }
   }
 
   async load(): Promise<void> {
@@ -871,6 +888,27 @@ class LibraryStore {
     for (const layout of defaultLayouts()) {
       if (this.layouts.some((existing) => existing.id === layout.id)) continue
       this.layouts.push(layout)
+      this.markDirty('layouts')
+    }
+
+    /*
+     * Built-ins that now ship with no fill, so a background from the media
+     * dock shows behind them: every scripture theme but the livestream's
+     * green, and the Stage, Back screen and Audience slide themes. A library
+     * written before holds the fills they shipped with (SHIPPED_FILLS); each
+     * one still exactly that is cleared, and anything a church chose stays.
+     */
+    const clearShipped = <T extends { id: Id; background: Background }>(list: T[]): T[] =>
+      list.map((entry) => {
+        const shipped = SHIPPED_FILLS[entry.id]
+        return shipped && sameFill(entry.background, shipped) ? { ...entry, background: noFill() } : entry
+      })
+    if (themes.version < versionOf('themes')) {
+      this.themes = clearShipped(this.themes)
+      this.markDirty('themes')
+    }
+    if (layouts.version < versionOf('layouts')) {
+      this.layouts = clearShipped(this.layouts)
       this.markDirty('layouts')
     }
     const seedSchedule = schedules.missing && this.schedules.length === 0
@@ -988,7 +1026,7 @@ class LibraryStore {
         for (const name of pending) {
           try {
             await writeJsonAtomic(this.file(name), {
-              version: COLLECTION_VERSION,
+              version: versionOf(name),
               savedAt: nowStamp(),
               records: this.snapshotOf(name)
             })

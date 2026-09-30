@@ -55,6 +55,7 @@ import type {
   ProPresenterSyncResult,
   ServerStatus
 } from '@shared/ipc'
+import { passageOf } from '@shared/passage'
 import { newId } from '@/lib/id'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
 import { leftTabFrom, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
@@ -934,7 +935,8 @@ export const useStore = create<Store>()(
                 type: 'scripture',
                 verses: e.detection.verses,
                 ref: e.detection.ref,
-                translation: get().translation
+                // The version of the words, which is the one in use when they were found.
+                translation: e.detection.verses[0]?.translation || get().translation
               },
               null,
               {
@@ -946,6 +948,37 @@ export const useStore = create<Store>()(
             )
           }
           break
+        case 'transcription:version': {
+          /*
+           * The preacher named the version they are reading from, and it is
+           * now the one in use (the setting has already changed in main).
+           *
+           * Recent cards follow it, so the one clicked next goes up in the
+           * words being read. And with Auto live on, the verse on screen
+           * follows too — in place, keeping when it goes up and comes down;
+           * with Auto live off the screen is the operator's, and stays as it is.
+           */
+          const id = e.id
+          const recent = get().detections.filter((d) => e.at - d.at < REPEAT_DETECTION_MS && d.verses.length)
+          void Promise.all(
+            recent.map(async (d) => {
+              const verses = await api()['bible:verses'](id, passageOf(d.verses)).catch(() => [] as Verse[])
+              return verses.length === d.verses.length ? { id: d.id, verses } : null
+            })
+          ).then((found) => {
+            const next = new Map(found.filter((f): f is { id: string; verses: Verse[] } => f !== null).map((f) => [f.id, f.verses]))
+            if (next.size === 0) return
+            set((st) => ({
+              detections: st.detections.map((d) => (next.has(d.id) ? { ...d, verses: next.get(d.id)! } : d))
+            }))
+          })
+          const live = get().program.content
+          const singingNow = get().director?.enabled === true && get().director?.singingNow === true
+          if (get().autoLive && !singingNow && live?.type === 'scripture' && live.translation !== id) {
+            void api()['program:retranslate'](id)
+          }
+          break
+        }
         case 'transcription:request':
           /*
            * Every request writes a line, including the ones that changed

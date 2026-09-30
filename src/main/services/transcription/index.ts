@@ -13,6 +13,7 @@ import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { createRequests, type Requests } from './requests'
+import { createVersionFollower, type VersionFollower } from './version-named'
 import { dialog } from 'electron'
 import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
@@ -41,6 +42,7 @@ let detector: Detector | null = null
 let notes: NotesEngine | null = null
 let voice: VoiceCommands | null = null
 let requests: Requests | null = null
+let versions: VersionFollower | null = null
 /** The paragraph the request layer answered, so voice.ts leaves it alone. */
 let requestLine: string | null = null
 
@@ -270,9 +272,14 @@ const scanParagraph = (id: string, paragraph: string, added: string, heardAt?: n
     .filter((l) => at - l.at < DETECT_WINDOW_MS)
     .slice(-DETECT_PARAGRAPHS)
   const forDetector = recentFinals.map((l) => l.text).join(' ')
+  const fresh = added.replace(/\s+/g, ' ').trim()
+  /*
+   * A version named in these words first, so a reference in the same breath
+   * — "John 3:16 in the New Living Translation" — comes out in it.
+   */
+  if (fresh) versions?.observe(text, fresh)
   trace('feed-detector', { text: forDetector.slice(-90), has: Boolean(detector) })
   detector?.onFinalLine(forDetector, heardAt)
-  const fresh = added.replace(/\s+/g, ' ').trim()
   /*
    * And what the room asked the desk for, out of the same window.
    *
@@ -669,6 +676,7 @@ const mod: ServiceModule = {
     notes = createNotes(ctx, onNote)
     voice = createVoiceCommands(ctx)
     requests = createRequests(ctx)
+    versions = createVersionFollower(ctx)
     modelSetup = createModelSetup(ctx, publishStatus)
     status = { state: 'idle', mode: ctx.settings().transcription.mode, elapsed: 0, level: 0 }
 
