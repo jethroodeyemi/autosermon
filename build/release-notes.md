@@ -1,8 +1,13 @@
-## The first release
-- Transcribes the service on this computer, with no account and no internet.
-- Puts a verse on screen as it is read, whether the reference is said or the passage is quoted.
-- Follows the song the room is singing, line by line, from the service playlist.
-- Runs the order of service, holds a singing item while the room still sings, and follows the sermon's slides.
-- Slides, lyrics, media, timers and recording on every screen the church has.
-- Runs on Windows, on Mac (Apple silicon and Intel) and on Linux.
-- Updates itself from the header when a new version is out.
+## Props, messages and a library that holds the playlists
+- Props: lower thirds, logos and scrolling tickers that stay above the slides until you take them down, made in the props editor.
+- Messages: a line over everything else for a while, with blanks you fill in, sent from the desk or from a phone.
+- Each screen can show its own layers: media, slides, props and messages.
+- Clear buttons for each layer, in the order they stack, beside Clear all.
+- The Library tab holds the playlists beside the folders.
+- Select several media files at once, and move, delete or add them as slides together.
+- Sign in, and AI works through AutoSermon Cloud without a key of your own.
+- When the preacher names an installed Bible version, it becomes the one in use.
+- The built-in scripture, AI notes and screen themes have no background, so the media layer shows behind them.
+- On Windows and Linux, the menus sit in the window's own title bar.
+- The Service tab is now Presentation, and Scripture theme is on the Bible screen.
+- Fixes: PowerPoint imports go to the folder you choose, setup no longer picks your own screen for the output, and a slide's Theme changes that slide only.

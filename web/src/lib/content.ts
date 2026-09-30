@@ -240,7 +240,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.0'
+export const APP_VERSION = '1.0.1'
 
 export interface Download {
   os: string
@@ -321,6 +321,28 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.1',
+    date: 'September 30, 2026',
+    title: 'Props, messages and a library that holds the playlists',
+    items: [
+      { kind: 'NEW', text: 'Props: lower thirds, logos and scrolling tickers that stay above the slides until you take them down, made in the props editor.' },
+      { kind: 'NEW', text: 'Messages: a line over everything else for a while, with blanks you fill in, sent from the desk or from a phone.' },
+      { kind: 'NEW', text: 'Each screen can show its own layers: media, slides, props and messages.' },
+      { kind: 'NEW', text: 'Clear buttons for each layer, in the order they stack, beside Clear all.' },
+      { kind: 'NEW', text: 'Sign in, and AI works through AutoSermon Cloud without a key of your own.' },
+      { kind: 'NEW', text: 'When the preacher names an installed Bible version, it becomes the one in use.' },
+      { kind: 'NEW', text: 'Select several media files at once, and move, delete or add them as slides together.' },
+      { kind: 'CHANGE', text: 'The Library tab holds the playlists beside the folders.' },
+      { kind: 'CHANGE', text: 'The built-in scripture, AI notes and screen themes have no background, so the media layer shows behind them. Livestream keeps its green.' },
+      { kind: 'CHANGE', text: 'On Windows and Linux, the menus sit in the window’s own title bar.' },
+      { kind: 'CHANGE', text: 'The Service tab is now Presentation, and Scripture theme is on the Bible screen.' },
+      { kind: 'FIX', text: 'PowerPoint imports go to the library folder you choose, and their slide pictures stay out of Media.' },
+      { kind: 'FIX', text: 'Setup no longer picks the operator’s own screen for the output.' },
+      { kind: 'FIX', text: 'A slide’s own Theme entry changes that slide only.' },
+      { kind: 'FIX', text: 'In the Microsoft Store version, Show in folder and the recordings and log folders open where the files are.' }
+    ]
+  },
   {
     v: '1.0.0',
     date: 'September 28, 2026',
