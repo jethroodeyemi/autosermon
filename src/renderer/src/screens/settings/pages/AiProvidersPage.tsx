@@ -67,6 +67,14 @@ const PROVIDERS: ProviderMeta[] = [
   }
 ]
 
+/**
+ * The cards in page order. Live, Cloud comes first: it is the one that needs no
+ * key. Until then it sits last, as the one that cannot be chosen.
+ */
+const CARDS: ProviderMeta[] = CLOUD_AI_LIVE
+  ? [...PROVIDERS.filter((p) => p.id === 'cloud'), ...PROVIDERS.filter((p) => p.id !== 'cloud')]
+  : PROVIDERS
+
 /** Whether a provider can be picked at all. Cloud cannot until Cloud AI is live. */
 const choosable = (id: AiProviderId): boolean => id !== 'cloud' || CLOUD_AI_LIVE
 
@@ -212,7 +220,7 @@ export const AiProvidersPage: React.FC = () => {
           />
         </Card>
 
-        {PROVIDERS.map((p) => {
+        {CARDS.map((p) => {
           if (!choosable(p.id)) {
             return (
               <Card

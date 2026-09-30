@@ -85,6 +85,12 @@ async function check() {
     process.exit(1)
   }
   console.log(`  model list: ok, ${MODEL} available`)
+  // The model list needs no balance; every request does. --no-requests stores
+  // a valid key before the team's Serverless Inference prepayment is added.
+  if (process.argv.includes('--no-requests')) {
+    console.log('  requests: skipped (--no-requests); they need a Serverless Inference balance')
+    return
+  }
 
   const results = []
   const plain = await call('plain text, reasoning off', {
