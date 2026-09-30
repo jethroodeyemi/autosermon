@@ -27,7 +27,7 @@
  * `ui.tourDone`: dismissing setup used to mark the walkthrough as seen, so
  * closing this window with Escape silently burned the tour forever.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { BibleTranslation, DisplayInfo, Theme } from '@shared/types'
 import type { PermissionState } from '@shared/ipc'
@@ -503,6 +503,33 @@ export const OnboardingModal: React.FC = () => {
     }
   }, [patchSettings, refreshServer, webGate.allowed])
 
+  /** The screen AutoSermon itself is on, where the congregation should not be sent. */
+  const operatorScreenId = displays.find((d) => d.operator)?.id ?? displays.find((d) => d.primary)?.id ?? null
+
+  /*
+   * The first time the Output step opens, it never leaves the operator's own
+   * screen chosen: most people press Continue, and turning the output on would
+   * then cover AutoSermon with an always-on-top window. Another monitor when
+   * there is one, a non-primary first; otherwise a movable window. A choice
+   * already made elsewhere (a movable window, the web display, another
+   * screen) is left alone.
+   */
+  const defaulted = useRef(false)
+  useEffect(() => {
+    if (!open) {
+      defaulted.current = false
+      return
+    }
+    if (step !== STEP.display || defaulted.current || displays.length === 0) return
+    defaulted.current = true
+    if (webChosen || firstWindowed) return
+    if (currentDisplayId !== null && currentDisplayId !== operatorScreenId) return
+    const others = displays.filter((d) => d.id !== operatorScreenId)
+    const pick = others.find((d) => !d.primary) ?? others[0]
+    if (pick) void chooseDisplay(pick.id)
+    else void chooseWindow()
+  }, [open, step, displays, webChosen, firstWindowed, currentDisplayId, operatorScreenId, chooseDisplay, chooseWindow])
+
   const request = useCallback(
     async (what: 'microphone' | 'camera') => {
       setAsking(what)
@@ -729,7 +756,7 @@ export const OnboardingModal: React.FC = () => {
                           {d.scaleFactor !== 1 ? ` · ${d.scaleFactor}x` : ''}
                         </span>
                       </span>
-                      {d.primary && <span className={s.badge}>This screen</span>}
+                      {d.id === operatorScreenId && <span className={s.badge}>This screen</span>}
                     </button>
                   ))}
 

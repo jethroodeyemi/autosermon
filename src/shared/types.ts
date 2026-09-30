@@ -916,6 +916,8 @@ export interface DisplayInfo {
   bounds: { x: number; y: number; width: number; height: number }
   primary: boolean
   scaleFactor: number
+  /** The screen AutoSermon's own window is on: not where the congregation should look. */
+  operator?: boolean
 }
 
 /**

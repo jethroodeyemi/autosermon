@@ -324,12 +324,20 @@ export function closeProjectionWindow(outputId?: string): void {
 
 export function listDisplays(): DisplayInfo[] {
   const primaryId = screen.getPrimaryDisplay().id
+  const main = getMainWindow()
+  let operatorId: number | null = null
+  try {
+    if (main && !main.isDestroyed()) operatorId = screen.getDisplayMatching(main.getBounds()).id
+  } catch {
+    // No window yet, or one being torn down: nothing is marked.
+  }
   return screen.getAllDisplays().map((d, index) => ({
     id: d.id,
     label: d.label && d.label.trim() ? d.label.trim() : `Display ${index + 1}`,
     bounds: { x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height },
     primary: d.id === primaryId,
-    scaleFactor: d.scaleFactor
+    scaleFactor: d.scaleFactor,
+    operator: d.id === operatorId
   }))
 }
 

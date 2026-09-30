@@ -191,6 +191,35 @@ test.describe('each step does real work', () => {
   })
 })
 
+test.describe('the Output step never defaults to the operator’s own screen', () => {
+  test('another monitor is chosen, or a movable window when there is none', async () => {
+    /*
+     * It used to show the screen AutoSermon is on as chosen. Most people press
+     * Continue, and turning the output on then covered the app with an
+     * always-on-top window.
+     */
+    const h = await freshRun()
+    try {
+      await goToStep(h, 3)
+      const rows = h.page.locator(`${SETUP} [class*="list"] button`)
+      await expect(rows.first()).toBeVisible()
+      const displays = await h.page.evaluate(() => window.autosermon['program:displays']())
+      const chosen = h.page.locator(`${SETUP} [class*="list"] button[aria-pressed="true"]`)
+      await expect(chosen).toHaveCount(1)
+      await expect(chosen, 'the screen AutoSermon is on was left chosen').not.toContainText('This screen')
+      if (displays.length < 2) {
+        await expect(chosen).toContainText('Not now')
+        await expect.poll(() => storeState<boolean>(h.page, 'program.outputs.0.windowed')).toBe(true)
+      } else {
+        const operator = displays.find((d: { operator?: boolean }) => d.operator)
+        expect(await storeState<number | null>(h.page, 'program.displayId')).not.toBe(operator?.id)
+      }
+    } finally {
+      await h.close()
+    }
+  })
+})
+
 test.describe('handing off to the walkthrough', () => {
   test('working through to the end starts the tour', async () => {
     const h = await freshRun()
