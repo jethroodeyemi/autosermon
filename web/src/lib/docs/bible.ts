@@ -49,7 +49,16 @@ export const BIBLE: DocGroup = {
         {
           h: 'Paraphrases',
           p: 'The Paraphrase switch in the Detected panel finds passages quoted without a reference. The percentage beside it is the lowest score that reaches the list, 75 by default. Raise it if loose matches appear.',
-          note: 'Quotes are matched against the wording of your default translation, so set it to the version your preacher reads from.'
+          note: 'Quotes are matched against the wording of the version in use, so set it to the version your preacher reads from.'
+        },
+        {
+          h: 'Versions the preacher names',
+          p: 'When the preacher names a version you have installed, such as “turn to John 3:16 in the New Living Translation” or “the Amplified puts it this way”, it becomes the version in use, as if you had picked it. Verses found after that come in its words, and cards from the last two minutes change to it.',
+          list: [
+            'With Auto live on, the verse on the screens changes to the named version too, and still comes down when it would have. With Auto live off, the screens stay as you left them.',
+            'Only installed versions are followed. Everyday words such as “the message this morning”, “the good news” or “on the web” do not switch anything.',
+            'Turn it off with Switch to a version the preacher names, in Settings → Bible & AI → Detection, under Versions.'
+          ]
         },
         {
           h: 'Detection settings',
@@ -59,7 +68,8 @@ export const BIBLE: DocGroup = {
             'Match threshold: the lowest score for a quoted passage to reach the list, 75 by default. It is the same number as the percentage beside Paraphrase.',
             'Strict matching: requires closer wording before a verse is suggested. On by default.',
             'Chunk words (min / max): how many words are checked together. 6, with no maximum, by default.',
-            'Context lines: how many earlier transcript lines are checked with each new one, so a quote broken by a pause still matches. 3 by default.'
+            'Context lines: how many earlier transcript lines are checked with each new one, so a quote broken by a pause still matches. 3 by default.',
+            'Switch to a version the preacher names, under Versions: see Versions the preacher names above. On by default.'
           ]
         },
         {
@@ -88,7 +98,7 @@ export const BIBLE: DocGroup = {
           h: 'Layout',
           p: 'Open Bible in the top bar. Detected verses run down the left, the Search and Bible tabs fill the middle with the media library below them, and the right-hand rail holds the Program preview and the live transcript.',
           list: [
-            'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list.',
+            'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list, and Scripture theme beside that opens the scripture theme editor.',
             'Update history, on the Search tab, keeps every search. Turn it off to keep only the latest.',
             'Settings → Features hides the whole screen if your church does not use it.'
           ]
@@ -236,7 +246,7 @@ export const BIBLE: DocGroup = {
           h: 'A scripture theme for each screen',
           p: 'Each screen can show scripture its own way, such as a lower third on the livestream and full screen on the projector.',
           steps: [
-            'Press Scripture theme above the Program preview, or right-click a screen in Settings → Outputs → Screens and choose to edit its theme.',
+            'Press Scripture theme beside the translation button on the Bible screen, or right-click a screen in Settings → Outputs → Screens and choose to edit its theme.',
             'Choose Scripture at the top of the editor.',
             'Pick a theme on the left, or press + to copy the one shown.',
             'Under Attached to, tick the screens that should use it. A screen with none ticked uses the default scripture theme.',

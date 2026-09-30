@@ -190,7 +190,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Scripture themes',
-          p: 'Click Scripture theme in the Program panel, or right-click a screen in Settings → Outputs. Switch between Scripture and AI notes at the top; the list on the left holds your looks for that kind.',
+          p: 'Click Scripture theme on the Bible screen, beside the translation button, or right-click a screen in Settings → Outputs. Switch between Scripture and AI notes at the top; the list on the left holds your looks for that kind.',
           steps: [
             'Pick a theme in the list, or right-click one and choose Duplicate to start a new look.',
             'Choose the part to edit (Scripture text, Reference, AI note, Timer or Message), drag it into place on the preview, and set its font, size, colour, outline, shadow and box.',

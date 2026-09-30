@@ -25,7 +25,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Placeholders',
           p: 'Add placeholder creates an output in a window with no monitor behind it. You can move and resize it like any other window, to rehearse on one screen or to give a capture program something to pick up.',
           list: [
-            'Set up four screens adds Stage, Back screen, Livestream and Audience as placeholders, each with its own slide theme and scripture theme. The timer is on for Stage and Back screen.',
+            'Set up four screens adds Stage, Back screen, Livestream and Audience as placeholders, each with its own slide theme and scripture theme. The timer is on for Stage and Back screen. Their themes have no background, so the media layer shows behind them, except Livestream’s green.',
             'Running Set up four screens again updates those four rather than adding more.',
             'Only a placeholder can be removed. A monitor’s output can only be switched off.'
           ]
@@ -87,7 +87,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Open the editor',
           p: 'A scripture theme lays out verses on a screen, and an AI notes theme lays out notes. Slides keep their own design, and Settings → Themes is where slide themes live.',
           list: [
-            'Scripture theme, above the Program panel.',
+            'Scripture theme, beside the translation button on the Bible screen.',
             'Output → Scripture Theme… in the menu bar.',
             'Right-click a screen in Settings → Outputs → Screens and choose its Edit … theme item. The editor opens on that screen’s theme.'
           ],
@@ -101,7 +101,8 @@ export const OUTPUTS: DocGroup = {
             'A screen with nothing ticked uses the Default themes, chosen in Settings → Outputs → Screens.',
             'Click + to duplicate the theme you are editing. New themes start as copies.',
             'Right-click a theme to attach it to a screen, duplicate it or delete it. You cannot delete the last theme of each kind.',
-            'The built-in themes are Scripture and AI notes, plus a scripture and a notes theme each for Stage, Back screen, Livestream and Audience.'
+            'The built-in themes are Scripture and AI notes, plus a scripture and a notes theme each for Stage, Back screen, Livestream and Audience.',
+            'The built-in scripture themes have no background, so the media layer shows behind the verse, or black when it is empty. Livestream keeps its green, for keying.'
           ]
         },
         {
