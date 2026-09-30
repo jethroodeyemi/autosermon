@@ -11,7 +11,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { CLOUD_LIVE } from '../src/lib/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../src/lib/cloud'
 import { PLAN_IDS, PLANS, windowStart, yearlyMonthly, type PlanId } from '../src/lib/plans'
 
 const DESKTOP = resolve(process.cwd(), '..', 'src', 'shared', 'entitlements.ts')
@@ -98,29 +98,38 @@ describe('plan tables agree with the desktop app', () => {
 })
 
 /*
- * Whether AutoSermon Cloud is live is one decision, made in the desktop app.
+ * Whether each half of AutoSermon Cloud is live is a decision made in the
+ * desktop app, one flag per half.
  *
- * The app refuses to offer Cloud while its flag is false; if the site's copy
- * said otherwise the workspace would show minutes and credits the app will
- * not spend, or hide them once the app does.
+ * The app refuses to offer a half while its flag is false; if the site's copy
+ * said otherwise the workspace would show minutes or credits the app will not
+ * spend, or hide them once the app does.
  */
-describe('AutoSermon Cloud flag agrees with the desktop app', () => {
-  const desktopFlag = /export const CLOUD_LIVE(?:\s*:\s*boolean)?\s*=\s*(true|false)\b/.exec(cloudSource)
+describe('AutoSermon Cloud flags agree with the desktop app', () => {
+  const desktopFlag = (name: string): RegExpExecArray | null =>
+    new RegExp(`export const ${name}(?:\\s*:\\s*boolean)?\\s*=\\s*(true|false)\\b`).exec(cloudSource)
 
-  it('finds the desktop flag', () => {
-    expect(desktopFlag, 'src/shared/cloud.ts no longer declares CLOUD_LIVE as a literal').not.toBeNull()
+  it.each([
+    ['CLOUD_AI_LIVE', CLOUD_AI_LIVE],
+    ['CLOUD_TRANSCRIPTION_LIVE', CLOUD_TRANSCRIPTION_LIVE]
+  ] as const)('%s is live on both sides or on neither', (name, web) => {
+    const desktop = desktopFlag(name)
+    expect(desktop, `src/shared/cloud.ts no longer declares ${name} as a literal`).not.toBeNull()
+    expect(web).toBe(desktop![1] === 'true')
   })
 
-  it('is live on both sides or on neither', () => {
-    expect(CLOUD_LIVE).toBe(desktopFlag![1] === 'true')
+  it('has no single Cloud flag left for a caller to read by mistake', () => {
+    expect(cloudSource).not.toMatch(/export const CLOUD_LIVE\b/)
   })
 
-  it('marks Cloud allowances coming soon exactly while Cloud is not live', () => {
-    const cloudBullets = PLAN_IDS.flatMap((id) =>
-      PLANS[id].bullets.filter((b) => /cloud transcription|ai credits/i.test(b))
-    )
-    expect(cloudBullets.length).toBeGreaterThan(0)
-    for (const b of cloudBullets) expect(b.endsWith('(coming soon)'), b).toBe(!CLOUD_LIVE)
+  it('marks each Cloud allowance coming soon exactly while its half is not live', () => {
+    const bullets = PLAN_IDS.flatMap((id) => PLANS[id].bullets)
+    const credits = bullets.filter((b) => /ai credits/i.test(b))
+    const minutes = bullets.filter((b) => /cloud transcription/i.test(b))
+    expect(credits.length).toBeGreaterThan(0)
+    expect(minutes.length).toBeGreaterThan(0)
+    for (const b of credits) expect(b.endsWith('(coming soon)'), b).toBe(!CLOUD_AI_LIVE)
+    for (const b of minutes) expect(b.endsWith('(coming soon)'), b).toBe(!CLOUD_TRANSCRIPTION_LIVE)
   })
 })
 

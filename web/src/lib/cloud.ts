@@ -1,12 +1,15 @@
 /**
- * Whether AutoSermon Cloud — hosted transcription minutes and AI credits — is
- * live.
+ * Which parts of AutoSermon Cloud are live: AI credits and hosted
+ * transcription minutes, each on its own flag.
  *
- * Mirrors the desktop app's `src/shared/cloud.ts`, which is what decides
- * whether the app offers Cloud at all; `tests/plans.test.ts` reads that file
- * and fails if the two disagree. While this is false the workspace shows no
- * Cloud usage (no minutes or credits meters), and the plan bullets that name a
- * Cloud allowance say it is coming soon. Flipping it brings all of that back
- * with no other change.
+ * Mirrors the desktop app's `src/shared/cloud.ts`, which decides what the app
+ * offers; `tests/plans.test.ts` reads that file and fails if the two disagree.
+ * A half that is not live has no meter in the workspace, and the plan bullets
+ * that name its allowance say it is coming soon.
  */
-export const CLOUD_LIVE: boolean = false
+
+/** AI credits, spent through /api/v1/ai/chat. */
+export const CLOUD_AI_LIVE: boolean = true
+
+/** Hosted transcription minutes. Not offered yet. */
+export const CLOUD_TRANSCRIPTION_LIVE: boolean = false

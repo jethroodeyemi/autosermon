@@ -253,7 +253,7 @@ export const GETTING_STARTED: DocGroup = {
       sections: [
         {
           h: 'Without an account',
-          p: 'AutoSermon works on one computer without an account: transcription, verse detection, songs, slides, output to connected screens, the timer and recording all run locally. AI features need an AI provider of your own, added in Settings → AI providers; there is none until you add one, and each AI feature says so with Set up AI provider. Signed out, Free plan limits apply.'
+          p: 'AutoSermon works on one computer without an account: transcription, verse detection, songs, slides, output to connected screens, the timer and recording all run locally. AI features need an AI provider: sign in for AutoSermon Cloud, or add your own in Settings → AI providers. Until then each AI feature says so, with Set up AI provider. Signed out, Free plan limits apply.'
         },
         {
           h: 'Sign in and out',
@@ -300,18 +300,26 @@ export const GETTING_STARTED: DocGroup = {
           list: [
             'Standard and above: Web output and ProPresenter output.',
             'Pro: Service summary export (Transcript history → Export) and 4K slide image export, which saves slide images at twice the size.',
-            'AI features — AI notes, the AI slide builder, Online Bible search, the assistant and the schedule importer (Timer → Load schedule → From image (AI)) — work on any plan with your own AI provider. None of them names a plan.'
+            'AI features — AI notes, the AI slide builder, Online Bible search, the assistant and the schedule importer (Timer → Load schedule → From image (AI)) — work on every plan, on AutoSermon Cloud’s AI credits or with your own AI provider. None of them names a plan.'
           ]
         },
         {
-          h: 'AutoSermon Cloud',
-          p: 'AutoSermon Cloud, coming later, will run cloud transcription and AI features on AutoSermon’s own service. It is not available yet: Settings → AI providers lists it as Coming soon, and it cannot be chosen. Until then, transcribe on the computer and add your own AI provider in Settings → AI providers.'
+          h: 'AutoSermon Cloud and AI providers',
+          p: 'AutoSermon Cloud runs the AI features on your plan’s AI credits, with no key of your own. Sign in and it is ready: Settings → AI providers shows it with the credits left, and Settings → Account shows them too.',
+          list: [
+            'Credits: 200 a week on Free, 15,000 a month on Standard, 40,000 a month on Pro. A credit is 1,000 tokens sent or 250 written back; every request costs at least one.',
+            'Which provider answers: the Default provider in Settings → AI providers. With none set, your own connected provider comes first, and AutoSermon Cloud only when you have none. Your own key uses no credits.',
+            'When the credits run out, AI features on AutoSermon Cloud stop until the next week or month. Add your own key, or upgrade, to carry on.',
+            'Sermon recap slides on AutoSermon Cloud need Pro. With your own key they work on any plan.',
+            'Signed out, AutoSermon Cloud is not available; add your own key instead.',
+            'Cloud transcription is coming soon. Transcription runs on the computer.'
+          ]
         },
         {
           h: 'The workspace',
           p: 'Your plan, billing and devices are managed in the browser. Settings → Account → Plans and billing (See plans or Manage) opens it.',
           list: [
-            'Overview: your plan and the devices signed in, each with Sign out.',
+            'Overview: your plan, the AI credits left and the devices signed in, each with Sign out.',
             'Plan & billing: status and renewal date. Choose or Change a plan, billed monthly or yearly (10% less per month). Manage opens billing, where you update the card, see invoices or cancel.',
             'Download app: the installers, and Enter a code to approve a sign-in by hand.',
             'After a plan change, press Refresh on Settings → Account if the app still shows the old plan.',

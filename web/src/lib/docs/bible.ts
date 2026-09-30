@@ -98,7 +98,7 @@ export const BIBLE: DocGroup = {
           p: 'The Search tab holds your search history. Type a reference or a phrase in the box at the bottom and press Enter. Matching verses appear as cards, best first, with the matched words highlighted.',
           list: [
             'Offline matches references and words in the current translation, on this computer.',
-            'Online also matches by meaning. With AI ranking on, your AI provider ranks those matches: add a key in Settings → AI providers; it then works on any plan.',
+            'Online also matches by meaning. With AI ranking on, your AI provider ranks those matches: AutoSermon Cloud when signed in, or your own key in Settings → AI providers. It works on any plan.',
             'Threshold hides results below that score, 80 by default, in both modes. With no matches, lower it or press Try online.',
             'An Offline results chip means the AI provider could not be reached, so the results are not AI-ranked.',
             'Settings → Bible & AI → Search holds the same Mode and Threshold (as Match threshold), with AI ranking and AI ranking model.'

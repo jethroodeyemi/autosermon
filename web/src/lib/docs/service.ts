@@ -210,7 +210,7 @@ export const SERVICE: DocGroup = {
             'AI: a prompt sent to your AI provider, with a provider and model for this template if you want one.',
             'Scripture settings: insert the verse text for references found in the text, in a chosen translation.'
           ],
-          note: 'AI templates run on the church\'s own AI key. Add one in Settings → AI providers. Templates export and import as .astpl files.'
+          note: 'AI templates run on your default AI provider: AutoSermon Cloud when signed in, or your own key from Settings → AI providers. Templates export and import as .astpl files.'
         }
       ]
     },
@@ -381,7 +381,7 @@ export const SERVICE: DocGroup = {
           p: 'Quick import (Shift+I, or + Add content → Quick import) turns pasted text, or a dropped .txt or .md file, into slides. Choose a template, choose whether to append to the open item or make a new one, check the preview, and click Import.',
           list: [
             'With No template, each blank line starts a new slide.',
-            'Other templates, set up in Settings → Text import templates, split text other ways. An AI template needs Preview with AI and your own AI key in Settings → AI providers.',
+            'Other templates, set up in Settings → Text import templates, split text other ways. An AI template needs Preview with AI and an AI provider: sign in for AutoSermon Cloud, or add your own key in Settings → AI providers.',
             'Section names such as [Chorus] or Verse 2: on their own line become the slides\' sections.',
             'AI slide builder, above the slides, opens Quick import with an AI template chosen.',
             '+ Add content → Song files… imports song files instead: text with labelled sections, OpenLP and OpenSong .xml, and ProPresenter .pro, .pro6 and .pro5 files.'
@@ -408,7 +408,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Plans',
-          p: 'Every import on this page works on every plan, Free included. AI templates, AI reading of run sheets and Load schedule → From image (AI) on the Timer screen work on any plan with your own AI key; on AutoSermon Cloud they need Standard. ProPresenter output, in Settings → Integrations → Services, needs Standard and above.'
+          p: 'Every import on this page works on every plan, Free included. AI templates, AI reading of run sheets and Load schedule → From image (AI) on the Timer screen work on every plan, on AutoSermon Cloud’s AI credits or with your own AI key. ProPresenter output, in Settings → Integrations → Services, needs Standard and above.'
         }
       ]
     }

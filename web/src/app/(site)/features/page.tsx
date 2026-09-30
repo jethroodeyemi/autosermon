@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { FEATURE_ROWS } from '@/lib/content'
+import { slug } from '@/lib/search'
 import s from '../home.module.css'
 import f from './features.module.css'
 
@@ -23,7 +24,8 @@ export default function FeaturesPage(): React.JSX.Element {
       </section>
 
       {FEATURE_ROWS.map((row, i) => (
-        <section key={row.title} className={`page ${f.row} ${i % 2 === 1 ? f.rowFlip : ''}`}>
+        // Anchored by title: search results link to /features#<slug>.
+        <section key={row.title} id={slug(row.title)} className={`page ${f.row} ${i % 2 === 1 ? f.rowFlip : ''}`}>
           <div className={f.copy}>
             <span className={`mono ${s.tag}`}>{row.tag}</span>
             <h2 className={f.h2}>{row.title}</h2>

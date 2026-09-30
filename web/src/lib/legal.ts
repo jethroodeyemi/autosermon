@@ -66,7 +66,7 @@ export const PRIVACY: LegalDoc = {
         'Your church’s workspace name, and which people belong to it and in what role.',
         'Your plan, its status, whether it bills monthly or yearly, and the identifiers Stripe uses for the subscription.',
         'One record per signed-in computer: an installation id the app generates on first run, a device name, the platform and app version, and when it was last seen. This is what enforces the device limit on your plan.',
-        'Usage counts — seconds of cloud transcription and AI credits — with the provider they were spent on, so an allowance can be measured. The text that was transcribed is not stored with them.'
+        'Usage counts — the AI credits each AutoSermon Cloud request used, and seconds of cloud transcription once it is available — with the computer and the model they were spent on, so an allowance can be measured. The text, images and answers of those requests are not stored, and neither is anything transcribed.'
       ]
     },
     {
@@ -74,7 +74,8 @@ export const PRIVACY: LegalDoc = {
       body: [
         'This is the part worth reading closely, because it is your choice and the app does not make it for you.',
         'In local transcription mode the speech model runs on your own computer and no audio is sent anywhere. In remote mode another AutoSermon computer on your own network does the listening and sends this one its transcript. In cloud mode the audio is sent to the speech provider you selected — OpenAI, Groq or Google Gemini, with your own key — and is processed there under that company’s terms. If local transcription cannot start and you have set up a cloud provider, the app switches to it and says so on screen.',
-        'The same applies to the AI features. Scripture search, sermon notes, slide generation and the assistant send the text they are working on to whichever provider you chose: OpenAI, Anthropic, Google Gemini, Groq, or a model running locally through Ollama, which sends nothing outward at all. AutoSermon Cloud, our own provider, is not available yet.'
+        'The same applies to the AI features. Scripture search, sermon notes, slide generation, reading an order of service and the assistant send the text they are working on to the AI provider in use: AutoSermon Cloud, or your own OpenAI, Anthropic, Google Gemini or Groq key, or a model running locally through Ollama, which sends nothing outward at all. Your own provider is always used before AutoSermon Cloud unless you choose Cloud, and a signed-out app never uses Cloud.',
+        'With AutoSermon Cloud, each request — the text, and the photo when an order of service is read from one — goes to our gateway at autosermon.app and from there to DigitalOcean’s serverless inference service, which runs the model on DigitalOcean’s own servers and sends back the answer. The model is Z.ai’s GLM-5.3 Flash, which DigitalOcean runs itself, so the request goes to no other company. We keep a count of the credits each request used, not the text, images or answers.'
       ]
     },
     {
@@ -93,7 +94,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Why we are allowed to hold it',
       body: [
-        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, and answering your emails. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode and can withdraw by selecting another.'
+        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, and answering your emails. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode or provider, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another.'
       ]
     },
     {
@@ -106,7 +107,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Where it is processed',
       body: [
-        'Our providers — the authentication service, Stripe, and whichever speech or model provider you choose — may process data outside the UK and the EEA, including in the United States. They do so under the transfer safeguards each of them publishes. If this matters to your church, local transcription mode and a locally-run model keep everything inside your building.'
+        'Our providers — the authentication service, Stripe, DigitalOcean (which hosts the site and runs AutoSermon Cloud’s AI), and whichever speech or model provider you choose — may process data outside the UK and the EEA, including in the United States. They do so under the transfer safeguards each of them publishes. If this matters to your church, local transcription mode and a locally-run model keep everything inside your building.'
       ]
     },
     {
@@ -119,7 +120,8 @@ export const PRIVACY: LegalDoc = {
       heading: 'Changes',
       body: [
         `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`,
-        'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.'
+        'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.',
+        'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.'
       ]
     }
   ]
@@ -157,14 +159,16 @@ export const TERMS: LegalDoc = {
       body: [
         'Free is free and stays free. Paid plans bill monthly or yearly, in advance, through Stripe. Yearly is charged as a single payment for twelve months at the discounted rate shown on the pricing page.',
         'A subscription renews automatically until you cancel it. You cancel in the billing portal, reachable from your workspace; cancelling stops the next renewal and leaves the plan running until the end of the period you have already paid for.',
-        'If a payment fails, the plan is marked past due and the allowances fall back to the free tier until it is settled. Nothing you have created is deleted because of a failed payment.',
+        'If a payment fails, the plan is marked past due until it is settled: AutoSermon Cloud’s AI is paused, and the other allowances fall back to the free tier. Nothing you have created is deleted because of a failed payment.',
         `If a charge is wrong, write to ${CONTACT} and it will be put right.`
       ]
     },
     {
       heading: 'Allowances',
       body: [
-        'Plans include an allowance of cloud transcription minutes and AI credits for AutoSermon Cloud. AutoSermon Cloud is not available yet, so nothing is measured against them today. When it is, use will be shown in your workspace and in the app, and when an allowance is spent the features that draw on it stop until the period resets or the plan is changed.',
+        'Every plan includes AI credits for AutoSermon Cloud: 200 a week on Free, 15,000 a month on Standard and 40,000 a month on Pro. Each request is measured by the tokens it used — a credit is 1,000 tokens sent or 250 written back, and every request costs at least one — and use is shown in your workspace and in the app. When the credits for a period are spent, AI features on AutoSermon Cloud stop until the period resets or the plan is changed. Unused credits do not carry over.',
+        'AutoSermon Cloud needs a signed-in account on an active subscription, on a computer the plan covers, and limits how many requests one computer can make a minute.',
+        'Plans also list cloud transcription minutes. Cloud transcription is not available yet, so no minutes are measured.',
         'A church using its own provider keys pays that provider directly and spends none of our allowance.'
       ]
     },
@@ -209,7 +213,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Changes and law',
       body: [
-        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet.',
+        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet. Later that day it changed again: AI credits are measured now that AutoSermon Cloud’s AI is available, a failed payment pauses it, and cloud transcription minutes are not available yet.',
         `Nothing here removes rights you have under the consumer or data protection law of the country you are in, and those laws apply whatever these terms say. Questions go to ${CONTACT}. Last updated ${LEGAL_UPDATED}.`
       ]
     }

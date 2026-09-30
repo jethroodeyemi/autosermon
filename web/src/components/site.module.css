@@ -77,6 +77,21 @@
   font-weight: 500;
 }
 .btnPrimary:hover { background: var(--inverted-hover); border-color: var(--inverted-hover); }
+.navLink, .btnGhost, .btnPrimary { white-space: nowrap; }
+
+/* Phones: the page gutter, and room for Search beside the account buttons. */
+@media (max-width: 720px) {
+  .navInner { padding: 0 16px; }
+  .brand { margin-right: 12px; }
+}
+@media (max-width: 400px) {
+  .navRight { gap: 4px; }
+  .btnGhost { padding: 0 10px; }
+}
+/* The smallest phones show the mark without the name; the link keeps its label. */
+@media (max-width: 359px) {
+  .brand { font-size: 0; gap: 0; }
+}
 
 /* ------------------------------------------------------------- footer */
 

@@ -198,7 +198,8 @@ export const OUTPUTS: DocGroup = {
             'Add token puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
-            'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box the words go in. New libraries start with Bottom ticker and Top banner.'
+            'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box the words go in. New libraries start with Bottom ticker and Top banner.',
+            'Phone page lists the message on the messages page for phones. See Web display and phone pages.'
           ],
           note: 'Nothing takes a manual message down except Clear, Clear messages (Shift+E) or a click.'
         }
@@ -208,11 +209,11 @@ export const OUTPUTS: DocGroup = {
       id: 'browser-display',
       title: 'Web display and phone pages',
       crumb: 'Screens and outputs / Web display and phone pages',
-      lede: 'Show the program in any browser on your network, and use the remote control and media upload pages from a phone.',
+      lede: 'Show the program in any browser on your network, and use the remote control, messages and media upload pages from a phone.',
       sections: [
         {
           h: 'The local server',
-          p: 'AutoSermon’s local server provides the web display, the remote and the upload page. Its home page links to each of them and lists this computer’s addresses.',
+          p: 'AutoSermon’s local server provides the web display, the remote, the messages page and the upload page. Its home page links to each of them and lists this computer’s addresses.',
           list: [
             'Start or stop the server in Settings → Network → Local server. Turn on Auto-start server when app opens to have it running every time.',
             'Local IP address, on the same card, is the address other devices use to reach this computer.',
@@ -261,6 +262,22 @@ export const OUTPUTS: DocGroup = {
           ],
           note: 'The phone asks for the PIN again after the PIN changes or the server restarts. After five wrong tries, wait a minute.',
           code: 'http://192.168.1.24:9876/remote'
+        },
+        {
+          h: 'Messages from a phone',
+          p: 'Nursery or welcome staff can put a message up from a phone. The page lists only the messages with Phone page on, and opens with the remote PIN.',
+          steps: [
+            'Set a PIN in Settings → Network → Remote control, if there is none.',
+            'In the Messages tab, open a message with the pencil and turn on Phone page.',
+            'Copy the Messages page address from Settings → Network → Remote control. On the phone, open it and enter the PIN.'
+          ],
+          list: [
+            'Type a value for each fill-in, such as the child’s name, then tap Show. Timer and Clock fill themselves in.',
+            'Update shows new values on a message that is already up; Hide takes it down.',
+            'A message set to go after some seconds shows how long it has left.'
+          ],
+          note: 'A phone signed in to the remote can open the messages page too. Wrong PINs on either page count together.',
+          code: 'http://192.168.1.24:9876/messages'
         },
         {
           h: 'Upload media from a phone',
@@ -336,6 +353,9 @@ export const OUTPUTS: DocGroup = {
             'POST /output/media with {"type": "image", "assetId": "…"} puts a background on the media layer. Use "video" for a video.',
             'POST /output/clear, /output/clear-slide and /output/clear-media clear every layer, the slide, or the background.',
             'POST /output/prop with {"id": "…", "on": true} puts a prop up or takes it down; with no on, it toggles. POST /output/clear-props takes every prop down.',
+            'GET /messages: every message, with its id, name, text, the fill-ins it needs (fields) and whether it is up.',
+            'POST /messages/show with {"id": "…", "values": {"Child": "Sam"}} shows a message. Give one value per fill-in; with no values, the ones typed last are used. A fill-in left empty is refused.',
+            'POST /messages/hide with {"id": "…"} takes a message down. POST /output/clear-messages takes every message down and leaves the props.',
             'POST /output/blackout with {"on": true} or {"on": false}. With no body, it toggles blackout.',
             'GET /timer returns the timer. POST /timer/start, /timer/pause and /timer/reset control it, and start and reset take an optional {"seconds": 300}. POST /timer/session with {"sessionId": "…"} starts a schedule item.',
             'GET /schedule: the schedule loaded on the Timer screen.',

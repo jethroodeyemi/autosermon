@@ -10,6 +10,7 @@ import { useAuth } from '@clerk/nextjs'
 import { NAV } from '@/lib/content'
 import s from './site.module.css'
 import { LogoMark } from '@/components/LogoMark'
+import { SiteSearch } from '@/components/SiteSearch'
 
 /** Workspace for a signed-in visitor, Sign in and Get started for everyone else. */
 function AuthButtons({ signedIn }: { signedIn: boolean }): React.JSX.Element {
@@ -70,6 +71,7 @@ export function SiteNav({ signedIn, clerk }: { signedIn: boolean; clerk: boolean
         </nav>
 
         <div className={s.navRight}>
+          <SiteSearch />
           {/* Clerk's hooks need its provider, which is only mounted with a key. */}
           {clerk ? <LiveAuthButtons serverSignedIn={signedIn} /> : <AuthButtons signedIn={signedIn} />}
         </div>

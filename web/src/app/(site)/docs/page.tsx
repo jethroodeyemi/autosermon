@@ -1,6 +1,8 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { ALL_DOCS, DOC_GROUPS } from '@/lib/content'
+import { sectionIds } from '@/lib/search'
+import { SearchField } from '@/components/SiteSearch'
 import d from './docs.module.css'
 
 export const metadata: Metadata = {
@@ -23,10 +25,13 @@ export default async function DocsPage({
 }): Promise<React.JSX.Element> {
   const { p } = await searchParams
   const doc = ALL_DOCS.find((x) => x.id === p) ?? ALL_DOCS[0]
+  // Anchors for each heading; search results link to /docs?p=<doc>#<id>.
+  const ids = sectionIds(doc.sections)
 
   return (
     <div className={`page ${d.wrap}`}>
       <aside className={d.side} aria-label="Documentation">
+        <SearchField />
         {DOC_GROUPS.map((group) => (
           <div key={group.name} className={d.group}>
             <span className={d.groupName}>{group.name}</span>
@@ -49,9 +54,11 @@ export default async function DocsPage({
         <h1 className={d.h1}>{doc.title}</h1>
         <p className={d.lede}>{doc.lede}</p>
 
-        {doc.sections.map((section) => (
+        {doc.sections.map((section, i) => (
           <section key={section.h} className={d.section}>
-            <h2 className={d.h2}>{section.h}</h2>
+            <h2 id={ids[i]} className={d.h2}>
+              {section.h}
+            </h2>
             {section.p && <p className={d.p}>{section.p}</p>}
             {section.steps && (
               <ol className={d.list}>

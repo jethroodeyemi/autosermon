@@ -67,21 +67,12 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
       <section className={`page ${d.notes}`}>
         <h2 className={d.h2}>After you install</h2>
         <ol className={d.steps}>
-          <li>
-            Open AutoSermon. Setup asks for a Bible translation, the screen the congregation sees, microphone
-            and camera permission and a theme. Skip setup to do it later.
-          </li>
-          <li>
-            In Settings → Transcription, install NVIDIA Nemotron + Parakeet (a one-time download) and choose
-            your microphone.
-          </li>
-          <li>Press Start on the Bible tab.</li>
-          <li>
-            For a paid plan, sign in from Settings → Account, with your email and password or in the browser.
-          </li>
+          <li>Open AutoSermon and finish setup, or skip it. The speech model then downloads by itself.</li>
+          <li>Press Start in the Live transcription panel and say a reference, such as “John 3:16”.</li>
+          <li>For a paid plan, sign in from Settings → Account.</li>
         </ol>
         <p className={d.small}>
-          Step by step: the <Link href="/docs">quickstart</Link>.
+          Step by step: the <Link href="/docs?p=quickstart">quickstart</Link>.
         </p>
       </section>
     </>

@@ -86,8 +86,8 @@ export const FEATURES: Feature[] = [
   },
   {
     tag: 'AI',
-    title: 'AI with your own key',
-    body: 'Connect OpenAI, Anthropic, Gemini, Groq or a local Ollama model for sermon notes, search by meaning, text-to-slides and an assistant that can operate the app. AutoSermon Cloud, on your plan’s credits, is coming soon.'
+    title: 'AI on your plan or your own key',
+    body: 'Sermon notes, search by meaning, text-to-slides and an assistant that can operate the app. Sign in and they run on your plan’s AI credits through AutoSermon Cloud, or connect OpenAI, Anthropic, Gemini, Groq or a local Ollama model and use no credits.'
   }
 ]
 
@@ -175,14 +175,14 @@ export const FEATURE_ROWS: FeatureRow[] = [
   },
   {
     tag: 'AI',
-    title: 'AI with your own key',
-    body: 'Connect OpenAI, Anthropic, Gemini or Groq with your own key, or a model running on your own computer through Ollama. The AI features then work on every plan, Free included.',
+    title: 'AI on your plan or your own key',
+    body: 'Every plan includes AI credits for AutoSermon Cloud, Free included: sign in and the AI features work with no key. Or connect OpenAI, Anthropic, Gemini or Groq with your own key, or a model on your own computer through Ollama, and no credits are used.',
     points: [
       'AI notes: points, quotes and applications from the sermon as it is preached',
       'Bible search by meaning',
       'AI slide builder: text into slides',
       'An assistant that can build slides, show scripture, set the timer and change settings',
-      'AutoSermon Cloud, AI on your plan’s credits without a key of your own: coming soon'
+      'An order of service read from a photo of the run sheet'
     ],
     shot: 'AI settings with provider dropdown',
     image: '/shots/ai-providers.png'
@@ -192,11 +192,11 @@ export const FEATURE_ROWS: FeatureRow[] = [
 export const FAQ: Array<[string, string]> = [
   [
     'Does it need the internet?',
-    'Not during a service. Transcription, verse detection, song following, slides and every screen run on the computer once the transcription model is downloaded. The internet is used to download models and Bible translations, for updates, and for any cloud transcription or AI provider you choose other than Ollama.'
+    'Not during a service. Transcription, verse detection, song following, slides and every screen run on the computer once the transcription model is downloaded. The internet is used to download models and Bible translations, for updates, and for AutoSermon Cloud or any cloud transcription or AI provider you choose other than Ollama.'
   ],
   [
     'Does it need an account?',
-    'No. The app runs without one. An account carries a paid plan to a computer: sign in from Settings → Account, with your email and password or in the browser, and that computer gets the plan.'
+    'No. The app runs without one. An account carries your plan to a computer, with its AI credits for AutoSermon Cloud: sign in from Settings → Account, with your email and password or in the browser, and that computer gets the plan.'
   ],
   [
     'Does a verse go on screen by itself?',
@@ -216,11 +216,11 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Which AI features work today?',
-    'Bible search by meaning, AI notes, the AI slide builder, the assistant and reading an order of service from a photo work on every plan with your own key for OpenAI, Anthropic, Gemini or Groq, or a local Ollama model: add it in Settings → AI providers. AutoSermon Cloud, which will run these on your plan’s credits with no key, is coming soon.'
+    'Bible search by meaning, AI notes, the AI slide builder, the assistant and reading an order of service from a photo. They work on every plan, Free included, two ways: signed in, on your plan’s AI credits through AutoSermon Cloud, with no key; or with your own key for OpenAI, Anthropic, Gemini or Groq, or a local Ollama model, which uses no credits. Add a key in Settings → AI providers.'
   ],
   [
     'What is AutoSermon Cloud?',
-    'AutoSermon’s own cloud transcription and AI, paid for by the minutes and credits in each plan. It is not live yet, and nothing that works today depends on it.'
+    'AutoSermon’s own AI service, paid for by the AI credits in each plan: 200 a week on Free, 15,000 a month on Standard and 40,000 on Pro. Sign in and the AI features run on it with no key of your own. A credit is 1,000 tokens sent or 250 written back, and most requests cost a few. Cloud transcription is coming soon; until then, transcription runs on the computer.'
   ],
   [
     'How many computers can use it?',

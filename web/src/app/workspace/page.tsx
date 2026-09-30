@@ -1,14 +1,15 @@
 /**
- * Workspace overview: plan, devices, and Cloud allowances once Cloud is live.
+ * Workspace overview: plan, AI credits, devices, and Cloud minutes once cloud
+ * transcription is live.
  *
  * Everything shown is read from the same tables the gateway enforces against,
  * so the numbers here and the numbers the desktop app is refused on cannot
- * disagree. Cloud minutes and AI credits measure AutoSermon Cloud, which is
- * not live (lib/cloud.ts); like the app, the page leaves them out until it is.
+ * disagree. Each Cloud allowance is shown only while its half of Cloud is live
+ * (lib/cloud.ts): AI credits are, cloud transcription minutes are not yet.
  */
 import { currentUser } from '@/lib/auth'
 import { redirect } from 'next/navigation'
-import { CLOUD_LIVE } from '@/lib/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
 import { platformName } from '@/lib/devices'
 import { PLANS, fromDbPlan, windowStart, yearlyMonthly } from '@/lib/plans'
@@ -47,12 +48,12 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
   const limits = PLANS[plan].limits
 
   const [credits, minutes, devices] = await Promise.all([
-    CLOUD_LIVE
+    CLOUD_AI_LIVE
       ? prisma.usagePeriod.findFirst({
           where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
         })
       : null,
-    CLOUD_LIVE
+    CLOUD_TRANSCRIPTION_LIVE
       ? prisma.usagePeriod.findFirst({
           where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
         })
@@ -98,24 +99,24 @@ export default async function OverviewPage(): Promise<React.JSX.Element> {
             <span className={w.statValue}>{current.name}</span>
             {planHint && <span className={w.statHint}>{planHint}</span>}
           </div>
-          {CLOUD_LIVE && (
-            <>
-              <div className={w.stat}>
-                <span className={w.statLabel}>Minutes left</span>
-                <span className={w.statValue}>{Math.max(0, limits.cloudMinutes - usedMinutes)}</span>
-                <span className={w.statHint}>
-                  {usedMinutes} min of {hours(limits.cloudMinutes)} used
-                </span>
-              </div>
-              <div className={w.stat}>
-                <span className={w.statLabel}>AI credits</span>
-                <span className={w.statValue}>{Math.max(0, limits.aiCredits - usedCredits).toLocaleString()}</span>
-                <span className={w.statHint}>
-                  {usedCredits.toLocaleString()} of {limits.aiCredits.toLocaleString()} used this{' '}
-                  {limits.creditPeriod}
-                </span>
-              </div>
-            </>
+          {CLOUD_TRANSCRIPTION_LIVE && (
+            <div className={w.stat}>
+              <span className={w.statLabel}>Minutes left</span>
+              <span className={w.statValue}>{Math.max(0, limits.cloudMinutes - usedMinutes)}</span>
+              <span className={w.statHint}>
+                {usedMinutes} min of {hours(limits.cloudMinutes)} used
+              </span>
+            </div>
+          )}
+          {CLOUD_AI_LIVE && (
+            <div className={w.stat}>
+              <span className={w.statLabel}>AI credits</span>
+              <span className={w.statValue}>{Math.max(0, limits.aiCredits - usedCredits).toLocaleString()}</span>
+              <span className={w.statHint}>
+                {usedCredits.toLocaleString()} of {limits.aiCredits.toLocaleString()} used this{' '}
+                {limits.creditPeriod}
+              </span>
+            </div>
           )}
           <div className={w.stat}>
             <span className={w.statLabel}>Active devices</span>

@@ -1,6 +1,6 @@
 /**
- * Workspace shell: sidebar with the plan (and Cloud usage once Cloud is live),
- * breadcrumb header.
+ * Workspace shell: sidebar with the plan and its live Cloud allowances (AI
+ * credits; cloud minutes once cloud transcription is live), breadcrumb header.
  *
  * Everything under /workspace requires a signed-in user; the layout redirects
  * rather than each page repeating the check.
@@ -9,7 +9,7 @@ import type { ReactNode } from 'react'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { clerkClientConfigured, currentUser, devIdentity } from '@/lib/auth'
-import { CLOUD_LIVE } from '@/lib/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { prisma } from '@/lib/db'
 import { PLANS, fromDbPlan, windowStart } from '@/lib/plans'
 import { effectivePlanId } from '@/lib/gateway'
@@ -42,19 +42,22 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
   const { plan } = effectivePlanId(billed, membership?.organization.subscription?.status ?? 'ACTIVE')
   const limits = PLANS[plan].limits
 
-  // Cloud usage is only read, and only shown, once Cloud is live.
+  // Each Cloud allowance is only read, and only shown, while its half is live.
   const orgId = membership?.organizationId
-  const [credits, minutes] =
-    CLOUD_LIVE && orgId
-      ? await Promise.all([
-          prisma.usagePeriod.findFirst({
-            where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
-          }),
-          prisma.usagePeriod.findFirst({
-            where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
-          })
-        ])
-      : [null, null]
+  const [credits, minutes] = orgId
+    ? await Promise.all([
+        CLOUD_AI_LIVE
+          ? prisma.usagePeriod.findFirst({
+              where: { organizationId: orgId, kind: 'AI_CREDIT', periodStart: windowStart(limits.creditPeriod) }
+            })
+          : null,
+        CLOUD_TRANSCRIPTION_LIVE
+          ? prisma.usagePeriod.findFirst({
+              where: { organizationId: orgId, kind: 'TRANSCRIPTION', periodStart: windowStart(limits.minutePeriod) }
+            })
+          : null
+      ])
+    : [null, null]
 
   const usedCredits = credits?.used ?? 0
   const usedMinutes = Math.round((minutes?.used ?? 0) / 60)
@@ -77,12 +80,10 @@ export default async function WorkspaceLayout({ children }: { children: ReactNod
             <span>Plan</span>
             <span>{PLANS[plan].name}</span>
           </div>
-          {CLOUD_LIVE && (
-            <>
-              <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} />
-              <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} />
-            </>
+          {CLOUD_TRANSCRIPTION_LIVE && (
+            <Meter label="Cloud minutes" used={usedMinutes} total={limits.cloudMinutes} />
           )}
+          {CLOUD_AI_LIVE && <Meter label="AI credits" used={usedCredits} total={limits.aiCredits} />}
           <Link href="/workspace/billing" className={w.upgrade}>
             {plan === 'free' ? 'Upgrade plan' : 'Manage plan'}
           </Link>

@@ -26,7 +26,7 @@ export const RUNNING: DocGroup = {
           p: 'You can also bring a running order in from elsewhere. The first four are under Load schedule ▾ → Load schedule.',
           list: [
             'From file… loads a schedule file (.assched), or the schedule in a service file (.assvc).',
-            'From image (AI) reads a photo or screenshot of a printed run sheet. With your own AI key it works on any plan; with AutoSermon Cloud as the AI provider it needs Standard and uses AI credits.',
+            'From image (AI) reads a photo or screenshot of a printed run sheet. It works on every plan, on AutoSermon Cloud’s AI credits or with your own AI key.',
             'From network… finds other AutoSermon computers on your network and loads the schedule one of them has, as a new schedule. The one you had loaded stays in the list.',
             'Build one from a playlist makes a new schedule with one timed item per playlist item, named after the playlist with “(songs)” added. A playlist’s right-click menu has the same thing as Load into timer schedule.',
             'File → Import… with a run sheet (Word, PDF or text) makes a schedule for each service on the sheet. Import the song sheets in the same pick and each service gets its own playlist.'

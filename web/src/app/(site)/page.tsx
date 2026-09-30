@@ -23,7 +23,6 @@ export default function HomePage(): React.JSX.Element {
     <>
       <section className={`page ${s.hero}`}>
         <Link href="/changelog" className={s.pill}>
-          <span className={s.pillDot} aria-hidden />
           AutoSermon 1.0 is out
           <span className={s.pillArrow} aria-hidden>
             →
@@ -60,10 +59,6 @@ export default function HomePage(): React.JSX.Element {
               <span>Timer</span>
               <span>Recorder</span>
               <span>Assistant</span>
-            </span>
-            <span className={s.liveChip}>
-              <span className={s.liveDot} aria-hidden />
-              Live
             </span>
           </div>
           <div className={s.frameBody}>

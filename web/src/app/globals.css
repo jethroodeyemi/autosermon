@@ -147,6 +147,11 @@ textarea {
   color: var(--fg-subtle);
 }
 
+/* A linked heading or section lands below the sticky header, not under it. */
+main [id] {
+  scroll-margin-top: 80px;
+}
+
 /* Wide content must scroll inside its own box, never the page. */
 .scrollX {
   overflow-x: auto;

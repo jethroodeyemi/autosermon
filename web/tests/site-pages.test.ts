@@ -38,6 +38,7 @@ import {
   CONTACTS,
   DOC_GROUPS,
   DOWNLOADS,
+  FAQ,
   FEATURES,
   FEATURE_ROWS,
   FOOTER,
@@ -45,8 +46,9 @@ import {
   RELEASES,
   STEPS
 } from '../src/lib/content'
+import { faqId, sectionIds } from '../src/lib/search'
 import { CONTACT_EMAIL, PLANS, PLAN_IDS, fromDbPlan, windowStart, yearlyMonthly } from '../src/lib/plans'
-import { CLOUD_LIVE } from '../src/lib/cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../src/lib/cloud'
 import { effectivePlanId } from '../src/lib/gateway'
 import { LEGAL_DOCS } from '../src/lib/legal'
 
@@ -511,6 +513,187 @@ describe('docs', () => {
   }, LONG)
 })
 
+describe('site search', () => {
+  /*
+   * A section below the fold of a doc that is not the default one: the last
+   * section of the longest doc. Picked from content.ts, so editing the docs
+   * moves the target rather than breaking the test.
+   */
+  const doc = [...ALL_DOCS.slice(1)].sort((a, b) => b.sections.length - a.sections.length)[0]
+  const section = doc.sections[doc.sections.length - 1]
+  const anchor = sectionIds(doc.sections)[doc.sections.length - 1]
+  const href = `/docs?p=${doc.id}#${anchor}`
+
+  const trigger = (page: Page): Locator => page.locator('header').getByRole('button', { name: 'Search' })
+  const dialogOf = (page: Page): Locator => page.getByRole('dialog', { name: 'Search' })
+  /** Matches a URL by path, query and hash. */
+  const is =
+    (target: string) =>
+    (url: URL): boolean =>
+      url.pathname + url.search + url.hash === target
+
+  /** Clicks the header's Search button once React is listening, and returns the dialog. */
+  const openFromHeader = async (page: Page): Promise<Locator> => {
+    await hydrated(trigger(page))
+    await trigger(page).click()
+    const dialog = dialogOf(page)
+    await dialog.waitFor()
+    return dialog
+  }
+
+  /** Types a query, then walks the active result down to `target` with the arrow keys. */
+  const arrowTo = async (dialog: Locator, query: string, target: string): Promise<void> => {
+    const box = dialog.getByRole('combobox')
+    await box.fill(query)
+    await dialog.locator(`[role="option"] a[href="${target}"]`).waitFor({ timeout: 15_000 })
+    const hrefs = await dialog
+      .locator('[role="option"] a')
+      .evaluateAll((els) => els.map((e) => e.getAttribute('href')))
+    const index = hrefs.indexOf(target)
+    for (let i = 0; i < index; i++) await box.press('ArrowDown')
+    const option = dialog.getByRole('option').nth(index)
+    expect(await option.getAttribute('aria-selected')).toBe('true')
+    expect(await box.getAttribute('aria-activedescendant')).toBe(await option.getAttribute('id'))
+  }
+
+  /** Waits until the page has scrolled the element into view, clear of the sticky header. */
+  const landedOn = async (page: Page, id: string): Promise<void> => {
+    await page.waitForFunction(
+      (target) => {
+        const box = document.getElementById(target)?.getBoundingClientRect()
+        return !!box && window.scrollY > 0 && box.top >= 56 && box.top <= window.innerHeight - 40
+      },
+      id,
+      { timeout: 15_000 }
+    )
+  }
+
+  it.skipIf(!up)('opens from the header, finds a doc section and lands on its heading', async () => {
+    const page = await anonPage('/features')
+    const dialog = await openFromHeader(page)
+    const box = dialog.getByRole('combobox')
+    expect(await box.evaluate((el) => el === document.activeElement), 'focus starts in the field').toBe(true)
+    // Before anything is typed, the pages are listed.
+    await dialog.getByRole('option', { name: 'Pricing' }).waitFor({ timeout: 15_000 })
+
+    await arrowTo(dialog, section.h, href)
+    const option = dialog.locator(`[role="option"]:has(a[href="${href}"])`)
+    // Where the result sits, and the words that matched.
+    expect(norm(await option.innerText())).toContain(doc.crumb)
+    expect(await option.locator('mark').count()).toBeGreaterThan(0)
+
+    await box.press('Enter')
+    await page.waitForURL(is(href), { timeout: 30_000 })
+    await page.locator('h1', { hasText: doc.title }).waitFor({ timeout: 30_000 })
+    expect(norm(await page.locator(`h2[id="${anchor}"]`).innerText())).toBe(section.h)
+    await landedOn(page, anchor)
+    expect(await dialog.isVisible()).toBe(false)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(!up)('from another doc, a clicked result switches the article and scrolls to the section', async () => {
+    const start = ALL_DOCS.find((d) => d.id !== doc.id)!
+    const page = await anonPage(`/docs?p=${start.id}`)
+    // The field at the top of the docs sidebar opens the same dialog.
+    const field = page.locator('aside[aria-label="Documentation"]').getByRole('button', { name: 'Search' })
+    await hydrated(field)
+    await field.click()
+    const dialog = dialogOf(page)
+    await dialog.getByRole('combobox').fill(section.h)
+    await dialog.locator(`[role="option"] a[href="${href}"]`).click()
+
+    await page.waitForURL(is(href), { timeout: 30_000 })
+    await page.locator('h1', { hasText: doc.title }).waitFor({ timeout: 30_000 })
+    await landedOn(page, anchor)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(!up)('Ctrl+K and / open it, Esc closes it, and focus goes back to the button', async () => {
+    const page = await anonPage('/contact')
+    const dialog = await openFromHeader(page)
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    expect(await trigger(page).evaluate((el) => el === document.activeElement)).toBe(true)
+
+    await page.keyboard.press('Control+KeyK')
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await page.keyboard.press('/')
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+
+    // A / typed into a form field is text, not a shortcut.
+    const name = page.getByLabel('Name')
+    await name.click()
+    await page.keyboard.type('a/b')
+    expect(await name.inputValue()).toBe('a/b')
+    expect(await dialog.isVisible()).toBe(false)
+    await page.close()
+  }, SLOW)
+
+  it.skipIf(!up)('says so when nothing matches', async () => {
+    const page = await anonPage('/')
+    const dialog = await openFromHeader(page)
+    // The pages are listed once the index has loaded.
+    await dialog.getByRole('option', { name: 'Pricing' }).waitFor({ timeout: 15_000 })
+    await dialog.getByRole('combobox').fill('zzqxv')
+    // The first is on screen; the second is the live region that announces it.
+    await dialog.getByText('No results for “zzqxv”').first().waitFor()
+    expect(await dialog.getByRole('option').count()).toBe(0)
+    await page.close()
+  }, LONG)
+
+  it.skipIf(!up)('an FAQ result opens its answer, from another page and on the same one', async () => {
+    // Not the first question: that one is open anyway.
+    for (const [from, [question, answer]] of [
+      ['/features', FAQ[1]],
+      ['/pricing', FAQ[FAQ.length - 1]]
+    ] as const) {
+      const page = await anonPage(from)
+      const target = `/pricing#${faqId(question)}`
+      const dialog = await openFromHeader(page)
+      await arrowTo(dialog, question, target)
+      await dialog.getByRole('combobox').press('Enter')
+      await page.waitForURL(is(target), { timeout: 30_000 })
+      const item = page.locator(`[id="${faqId(question)}"]`)
+      await item.getByRole('button', { expanded: true }).waitFor({ timeout: 15_000 })
+      expect(norm(await item.innerText()), question).toContain(norm(answer))
+      await landedOn(page, faqId(question))
+      await page.close()
+    }
+  }, SLOW)
+
+  it.skipIf(!up)('fits a phone: no sideways scroll, and the dialog is a full-width sheet', async () => {
+    const phone = await browser!.newContext({ viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })
+    const page = await phone.newPage()
+    for (const path of ['/', '/docs', `/docs?p=${doc.id}`, '/pricing']) {
+      await page.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' })
+      await hydrated(trigger(page))
+      const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth])
+      expect(scroll, `${path} scrolls sideways`).toBeLessThanOrEqual(inner)
+    }
+
+    await trigger(page).click()
+    const dialog = dialogOf(page)
+    await dialog.waitFor()
+    await dialog.getByRole('combobox').fill(section.h)
+    await dialog.locator(`[role="option"] a[href="${href}"]`).waitFor({ timeout: 15_000 })
+    const box = await dialog.boundingBox()
+    expect(box?.x).toBe(0)
+    expect(box?.width).toBe(360)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360)
+
+    // No Esc key on a phone: Cancel closes it.
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await phone.close()
+  }, SLOW)
+})
+
 describe('changelog', () => {
   it.skipIf(!up)('every release is on the page with all of its entries', async () => {
     const page = await anonPage('/changelog')
@@ -820,15 +1003,20 @@ describe('signed in', () => {
 
     expect((await stat('Current plan'))[1]).toBe(PLANS[plan].name)
     /*
-     * Minutes and credits measure AutoSermon Cloud. While it is not live the
-     * app offers neither, so the workspace must not meter them anywhere —
-     * not as a stat, and not in the sidebar.
+     * Minutes and credits measure the two halves of AutoSermon Cloud. A half
+     * that is not live is not offered by the app, so the workspace must not
+     * meter it anywhere — not as a stat, and not in the sidebar.
      */
-    if (CLOUD_LIVE) {
-      expect((await stat('Minutes left'))[1]).toBe(String(Math.max(0, limits.cloudMinutes - usedMinutes)))
+    if (CLOUD_AI_LIVE) {
       expect((await stat('AI credits'))[1]).toBe(Math.max(0, limits.aiCredits - usedCredits).toLocaleString())
+      expect(await count(page.locator('aside').getByText('AI credits', { exact: true }))).toBe(1)
     } else {
-      for (const label of ['Minutes left', 'AI credits', 'Cloud minutes']) {
+      expect(await count(page.getByText('AI credits', { exact: true })), 'AI credits').toBe(0)
+    }
+    if (CLOUD_TRANSCRIPTION_LIVE) {
+      expect((await stat('Minutes left'))[1]).toBe(String(Math.max(0, limits.cloudMinutes - usedMinutes)))
+    } else {
+      for (const label of ['Minutes left', 'Cloud minutes']) {
         expect(await count(page.getByText(label, { exact: true })), label).toBe(0)
       }
     }

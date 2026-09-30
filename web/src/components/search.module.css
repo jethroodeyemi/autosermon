@@ -1,0 +1,220 @@
+/* Site search: the header button, the docs sidebar field, and the dialog. */
+
+.trigger {
+  height: 32px;
+  width: 168px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 5px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: 13px;
+  cursor: pointer;
+}
+.trigger:hover { border-color: var(--border-hover); color: var(--fg-muted); }
+.triggerLabel { flex: 1; text-align: left; }
+
+.icon { width: 14px; height: 14px; flex: none; }
+
+.kbd {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+}
+
+/* ------------------------------------------------------ docs sidebar */
+
+.field {
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--fg-subtle);
+  font-size: 13px;
+  text-align: left;
+  cursor: text;
+}
+.field:hover { border-color: var(--border-hover); }
+.fieldLabel { flex: 1; }
+
+/* ------------------------------------------------------------ dialog */
+
+.dialog {
+  width: min(640px, calc(100% - 32px));
+  max-width: none;
+  max-height: min(580px, calc(88vh - 32px));
+  margin: 12vh auto auto;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.7);
+  overflow: hidden;
+}
+.dialog[open] { display: flex; flex-direction: column; animation: rise 0.12s ease-out; }
+.dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+
+@keyframes rise {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+.bar {
+  flex: none;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px 0 16px;
+  border-bottom: 1px solid var(--border);
+}
+.barIcon { width: 16px; height: 16px; flex: none; color: var(--fg-subtle); }
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 15px;
+  outline: none;
+}
+.input::placeholder { color: var(--fg-subtle); }
+.input:focus-visible { outline: none; }
+
+.cancel {
+  display: none;
+  height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px; }
+
+.group {
+  padding: 6px 12px 8px;
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.list[hidden] { display: none; }
+
+.option { border-radius: var(--r); }
+.option[aria-selected='true'] { background: var(--hover); }
+
+.link { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 9px 12px; }
+.crumb {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--fg-subtle);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.title { font-size: 14px; font-weight: 500; color: var(--fg); overflow-wrap: anywhere; }
+.snippet {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}
+.mark { background: rgba(237, 237, 237, 0.14); color: var(--fg); border-radius: 2px; }
+
+.none { margin: 0; padding: 40px 16px; text-align: center; color: var(--fg-muted); overflow-wrap: anywhere; }
+
+.foot {
+  flex: none;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 16px;
+  border-top: 1px solid var(--border);
+  color: var(--fg-subtle);
+  font-size: 12px;
+}
+.foot span { display: inline-flex; align-items: center; gap: 4px; }
+.foot span .kbd:last-of-type { margin-right: 2px; }
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* The header has no room for the label once the nav links are hidden. */
+@media (max-width: 960px) {
+  .trigger {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: transparent;
+    color: var(--fg-muted);
+  }
+  .trigger:hover { color: var(--fg); background: var(--surface); border-color: transparent; }
+  .triggerLabel,
+  .trigger .kbd { display: none; }
+}
+
+/* A full-screen sheet on phones. */
+@media (max-width: 640px) {
+  .dialog {
+    width: 100%;
+    height: 100%;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .dialog[open] { animation: none; }
+  .input { font-size: 16px; } /* smaller text makes iOS zoom in on focus */
+  .cancel { display: block; }
+  .foot { display: none; }
+}
+
+/* Touch screens have no keyboard to hint at. */
+@media (hover: none) {
+  .field .kbd { display: none; }
+}

@@ -7,16 +7,18 @@
  * disagreement through a support ticket.
  */
 import type { Plan as DbPlan } from '@prisma/client'
-import { CLOUD_LIVE } from './cloud'
+import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from './cloud'
 
 /**
- * A bullet naming an AutoSermon Cloud allowance.
+ * Bullets naming an AutoSermon Cloud allowance.
  *
- * Marked "coming soon" for exactly as long as Cloud is not live, so flipping
- * CLOUD_LIVE updates the pricing page and the workspace together rather than
- * leaving a stale marker behind in either.
+ * Each is marked "coming soon" for exactly as long as its half of Cloud is not
+ * live, so flipping a flag in lib/cloud.ts updates the pricing page and the
+ * workspace together rather than leaving a stale marker behind in either.
  */
-const cloud = (text: string): string => (CLOUD_LIVE ? text : `${text} (coming soon)`)
+const soon = (live: boolean) => (text: string): string => (live ? text : `${text} (coming soon)`)
+const aiCredits = soon(CLOUD_AI_LIVE)
+const cloudMinutes = soon(CLOUD_TRANSCRIPTION_LIVE)
 
 /** Mirrors shared/entitlements.ts; the drift test keeps the two equal. */
 export const CONTACT_EMAIL = 'hello@autosermon.app'
@@ -48,15 +50,12 @@ export interface PlanDef {
   bullets: readonly string[]
 }
 
-const STANDARD_FEATURES = [
-  'cloudTranscription',
-  'smartBibleSearch',
-  'aiSlideBuilder',
-  'proPresenter',
-  'webOutput',
-  'assistant',
-  'scheduleImporter'
-] as const
+/*
+ * AI features are on every plan: credits ration AutoSermon Cloud now, so the
+ * four that were Standard-only (search by meaning, the slide builder, the
+ * assistant, the schedule importer) are no longer features a tier sells.
+ */
+const STANDARD_FEATURES = ['cloudTranscription', 'proPresenter', 'webOutput'] as const
 
 const PRO_FEATURES = [...STANDARD_FEATURES, 'aiImagesHd', 'recapSlides', 'advancedExport'] as const
 
@@ -78,10 +77,11 @@ export const PLANS: Record<PlanId, PlanDef> = {
       'Recorder: camera and microphone to video, plus audio-only',
       'ProPresenter library and PowerPoint import',
       'Hotkeys, MIDI and a phone remote',
-      'AI search, notes, slides, schedule photos and assistant with your own AI key',
+      'AI search, notes, slides, schedule photos and assistant',
       '1 signed-in device',
-      cloud('Cloud transcription, 2 hours'),
-      cloud('200 AI credits / week')
+      cloudMinutes('Cloud transcription, 2 hours'),
+      aiCredits('200 AI credits / week with a free account'),
+      'Your own AI key uses no credits'
     ]
   },
   standard: {
@@ -97,8 +97,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '2 signed-in devices',
       'Web output: the audience screen in any browser on your network',
       'ProPresenter output: live text files for ProPresenter to show',
-      cloud('Cloud transcription, 30 hours / month'),
-      cloud('15,000 AI credits / month for AI features without your own key')
+      cloudMinutes('Cloud transcription, 30 hours / month'),
+      aiCredits('15,000 AI credits / month')
     ]
   },
   pro: {
@@ -115,8 +115,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '4K slide image export: 3840×2160 PNGs instead of 1920×1080',
       'Service summary export: outline, quotes, scripture and transcript in one Markdown file',
       'Sermon recap slides (coming soon)',
-      cloud('Cloud transcription, 60 hours / month'),
-      cloud('40,000 AI credits / month')
+      cloudMinutes('Cloud transcription, 60 hours / month'),
+      aiCredits('40,000 AI credits / month')
     ]
   },
   /**
