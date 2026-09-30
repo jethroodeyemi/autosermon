@@ -194,7 +194,7 @@ export const BIBLE: DocGroup = {
       sections: [
         {
           h: 'Sending a verse live',
-          p: 'Scripture reaches the screens only while the top bar reads On air. With Output off it shows in the Program preview alone.',
+          p: 'Scripture reaches the screens only while the top bar reads Output on. With Output off it shows in the Program preview alone.',
           list: [
             'Click a card in the Detected panel, a search result, or a verse in the chapter browser.',
             'Select a search result, a verse in the chapter browser or a card in the Detected panel and press Shift+Enter. In the chapter browser, Enter works too.',
@@ -227,16 +227,16 @@ export const BIBLE: DocGroup = {
           h: 'Clearing the screen',
           list: [
             'Clear, above the Program preview, or Shift+X takes everything down.',
-            'The ▾ beside Clear offers Clear slide (Shift+C), which leaves the background, and Clear media (Shift+M), which leaves the verse.',
+            'The ▾ beside Clear offers Clear slide (Shift+C), Clear media (Shift+M), Clear props (Shift+P) and Clear messages (Shift+E).',
             'Shift+B blacks out every screen; press it again to bring them back.',
-            'With Screen commands on, saying “clear screen” does the same as Clear.'
+            'With Screen commands on, saying “clear screen” clears the slide and the background; props and messages stay.'
           ]
         },
         {
           h: 'A scripture theme for each screen',
           p: 'Each screen can show scripture its own way, such as a lower third on the livestream and full screen on the projector.',
           steps: [
-            'Press Output theme above the Program preview, or right-click a screen in Settings → Outputs → Screens and choose to edit its theme.',
+            'Press Scripture theme above the Program preview, or right-click a screen in Settings → Outputs → Screens and choose to edit its theme.',
             'Choose Scripture at the top of the editor.',
             'Pick a theme on the left, or press + to copy the one shown.',
             'Under Attached to, tick the screens that should use it. A screen with none ticked uses the default scripture theme.',

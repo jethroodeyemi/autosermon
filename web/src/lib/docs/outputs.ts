@@ -25,7 +25,7 @@ export const OUTPUTS: DocGroup = {
           h: 'Placeholders',
           p: 'Add placeholder creates an output in a window with no monitor behind it. You can move and resize it like any other window, to rehearse on one screen or to give a capture program something to pick up.',
           list: [
-            'Set up four screens adds Stage, Back screen, Livestream and Audience as placeholders, each with its own theme and output themes. The timer is on for Stage and Back screen.',
+            'Set up four screens adds Stage, Back screen, Livestream and Audience as placeholders, each with its own slide theme and scripture theme. The timer is on for Stage and Back screen.',
             'Running Set up four screens again updates those four rather than adding more.',
             'Only a placeholder can be removed. A monitor’s output can only be switched off.'
           ]
@@ -34,38 +34,44 @@ export const OUTPUTS: DocGroup = {
           h: 'Going live',
           p: 'You can send slides and verses while the output is off. The Program panel shows them, but the screens stay dark until you go live.',
           steps: [
-            'Click Output off in the header, or press Ctrl+Enter (Cmd+Enter on a Mac). The button changes to On air, and every enabled output opens full screen.',
-            'Click On air to take every screen off air.'
+            'Click Output off in the header, or press Ctrl+Enter (Cmd+Enter on a Mac). The button changes to Output on, and every enabled output opens full screen.',
+            'Click Output on to turn every screen off.'
           ],
           note: 'To switch off one screen from the screen itself, move the mouse over it and press Esc, or click the ✕ that appears.'
         },
         {
           h: 'Clearing and blackout',
-          p: 'The program has two layers: a slide or verse on top, and a background on the media layer beneath it. Clear in the Program panel takes both down, and the arrow next to it clears one layer at a time.',
+          p: 'The program has four layers, bottom to top: media, the slide or verse, props and messages. Clear in the Program panel takes them all down, and the arrow next to it clears one layer at a time.',
           list: [
-            'Clear all (Shift+X) clears the slide and the media layer.',
+            'Clear all (Shift+X) clears every layer.',
             'Clear slide (Shift+C) clears the slide or verse and keeps the background.',
             'Clear media (Shift+M) clears the background and keeps the slide.',
-            'Blackout (Shift+B) hides everything on every screen without clearing it. Press it again to bring the screens back.',
+            'Clear props (Shift+P) takes the props down.',
+            'Clear messages (Shift+E) takes the messages down.',
+            'Blackout (Shift+B) hides everything on every screen, props and messages included, without clearing it. Press it again to bring the screens back.',
             'Clear after, in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds. The default is 120, and 0 turns it off. What you put up yourself stays.'
           ]
         },
         {
           h: 'A different look on each screen',
-          p: 'Each output lays out scripture and AI notes with its own output theme. Slides appear as they were designed unless the screen has a Slide theme. Set up four screens gives each of its four screens one.',
+          p: 'Each output lays out scripture and AI notes with its own themes. Slides appear as they were designed unless the screen has a Slide theme. Set up four screens gives each of its four screens one.',
           list: [
             'To change a screen’s look, right-click its monitor or its settings in Settings → Outputs → Screens and choose its Edit … theme item. The editor opens on that screen’s theme.',
-            'Default output theme, above the screens, sets the scripture and AI notes themes for every screen without its own.',
+            'Default themes, above the screens, sets the scripture and AI notes themes for every screen without its own.',
             'To check every screen at once, open the menu under the Program preview and choose All outputs. Pick one output to watch just that one.'
           ]
         },
         {
+          h: 'Layers',
+          p: 'Settings → Outputs → Screens → Layers chooses which layers each screen shows: Messages, Props, Slides and Media. Slides includes scripture and AI notes. The web display follows the layers of the screen it mirrors.'
+        },
+        {
           h: 'Plugging and unplugging monitors',
           list: [
-            'Unplugging a monitor closes its screen’s window. The output keeps its name, theme and settings, the other screens carry on, and the program stays on air.',
+            'Unplugging a monitor closes its screen’s window. The output keeps its name, theme and settings, the other screens carry on, and the output stays on.',
             'While its monitor is unplugged, an output does not open anywhere else, even when you go live again.',
-            'Plug the same monitor back in, or another one in its place, and the output takes it up again. On air, its window reopens by itself.',
-            'An output with no output theme whose monitor is still unplugged the next time AutoSermon opens is removed.',
+            'Plug the same monitor back in, or another one in its place, and the output takes it up again. With the output on, its window reopens by itself.',
+            'An output with no scripture theme whose monitor is still unplugged the next time AutoSermon opens is removed.',
             'A new monitor plugged in during a service arrives switched off. Switch it on under Enabled and its window opens straight away. Plugged in before you go live, it arrives switched on.'
           ]
         }
@@ -73,16 +79,16 @@ export const OUTPUTS: DocGroup = {
     },
     {
       id: 'layouts',
-      title: 'Output themes',
-      crumb: 'Screens and outputs / Output themes',
+      title: 'Scripture themes',
+      crumb: 'Screens and outputs / Scripture themes',
       lede: 'Choose where verses and AI notes sit on each screen and how they look, and put a timer on the screens that need one.',
       sections: [
         {
           h: 'Open the editor',
-          p: 'An output theme lays out scripture or AI notes on a screen. Slides keep their own design, and Settings → Themes is where slide themes live.',
+          p: 'A scripture theme lays out verses on a screen, and an AI notes theme lays out notes. Slides keep their own design, and Settings → Themes is where slide themes live.',
           list: [
-            'Output theme, above the Program panel.',
-            'Output → Output Theme… in the menu bar.',
+            'Scripture theme, above the Program panel.',
+            'Output → Scripture Theme… in the menu bar.',
             'Right-click a screen in Settings → Outputs → Screens and choose its Edit … theme item. The editor opens on that screen’s theme.'
           ],
           note: 'Switch between Scripture and AI notes at the top of the editor to load a theme of that kind, then click the theme you want in the list on the left. Save theme keeps your changes. Cancel or Esc discards them.'
@@ -92,7 +98,7 @@ export const OUTPUTS: DocGroup = {
           p: 'The list on the left shows the scripture themes or the AI notes themes. Each screen uses one of each, and one theme can be on several screens.',
           list: [
             'Attached to: tick the screens this theme paints. The change applies straight away.',
-            'A screen with nothing ticked uses the Default output theme, chosen in Settings → Outputs → Screens.',
+            'A screen with nothing ticked uses the Default themes, chosen in Settings → Outputs → Screens.',
             'Click + to duplicate the theme you are editing. New themes start as copies.',
             'Right-click a theme to attach it to a screen, duplicate it or delete it. You cannot delete the last theme of each kind.',
             'The built-in themes are Scripture and AI notes, plus a scripture and a notes theme each for Stage, Back screen, Livestream and Audience.'
@@ -127,7 +133,7 @@ export const OUTPUTS: DocGroup = {
           p: 'A stage display is an output like any other, with its own theme and a timer.',
           steps: [
             'Plug in the stage monitor, find its output in Settings → Outputs → Screens, and name it Stage.',
-            'Open the output theme editor. Under Scripture, click Stage scripture and tick Stage under Attached to.',
+            'Open the scripture theme editor. Under Scripture, click Stage scripture and tick Stage under Attached to.',
             'Switch to AI notes, click Stage notes and tick Stage again.',
             'Back in Settings → Outputs → Screens, switch on Timer on this screen for Stage.'
           ]
@@ -141,6 +147,60 @@ export const OUTPUTS: DocGroup = {
             'Timer font size, in Settings → Outputs → Timer, sets the countdown’s size on every screen and the web display, in pixels on a 1920×1080 screen.',
             'Hide from display, on the Timer screen, takes the countdown off every screen until you choose Show on display.'
           ]
+        }
+      ]
+    },
+    {
+      id: 'props-messages',
+      title: 'Props and messages',
+      crumb: 'Screens and outputs / Props and messages',
+      lede: 'Put lower thirds, tickers and notices over whatever is on the screens, and take them down when you choose.',
+      sections: [
+        {
+          h: 'Props',
+          p: 'A prop is a design that sits above the slides: a lower third, an announcements bar, your church’s name in a corner. Props are in the Props tab, between the Program preview and Live transcription on the Presentation and Bible screens.',
+          list: [
+            'Click a prop to put it up, and again to take it down. Several can be up at once; the last one put up is on top.',
+            'A red outline means it is on the screens. A dashed outline means it is up but the output is off or blacked out.',
+            'Right-click a prop to show or hide, edit, duplicate, rename or delete it. + makes a new prop and opens the Props editor.',
+            'Transition sets how long props and messages take to fade in and out. The default is 0.6 seconds.',
+            'New libraries start with Announcements bar, Lower third and Corner text, all editable.'
+          ],
+          note: 'Slide changes, automatic clearing and requests from the room never take a prop down. Clear, Clear props (Shift+P) or a click does.'
+        },
+        {
+          h: 'Designing a prop',
+          p: 'The Props editor is the slide editor on one slide. The checkerboard shows where the slides and media show through.',
+          list: [
+            'Save writes the prop. If it is up, the screens show the change.',
+            'Settings → Themes → Props lists every prop, with new, edit, duplicate, delete and the transition.'
+          ]
+        },
+        {
+          h: 'Scrolling text',
+          p: 'Any text box on a slide or a prop can scroll. Select it and turn on Scrolling in the Text panel.',
+          list: [
+            'Direction: left, right, up or down.',
+            'Start: Off screen scrolls in from the edge; On screen starts in view.',
+            'Speed: how fast it moves.',
+            'Feather: fades the text at each end of the box, as a percentage of the box.',
+            'Repeat: another copy follows each one, Gap pixels behind.',
+            'Replace line returns: sideways text becomes one line, with the separator between the lines.'
+          ],
+          note: 'Every screen and the web display show the same point in the scroll. A new slide underneath does not restart it.'
+        },
+        {
+          h: 'Messages',
+          p: 'A message is a line shown over everything else: a car with its lights on, a parent wanted in the nursery. Messages are in the Messages tab, beside Props.',
+          list: [
+            'Click a message to show it, and again to take it down. Several can be up at once, above the props.',
+            'The pencil opens the message below the list: name, text, theme and Dismiss.',
+            'Add token puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
+            'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
+            'Update shows new values on a message that is already up.',
+            'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box the words go in. New libraries start with Bottom ticker and Top banner.'
+          ],
+          note: 'Nothing takes a manual message down except Clear, Clear messages (Shift+E) or a click.'
         }
       ]
     },
@@ -174,10 +234,10 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'What it shows',
-          p: 'The web display follows the program: slides as designed, verses, AI notes and the media layer. It stays black while the output is off or blacked out, with a small note in the corner saying why.',
+          p: 'The web display follows the program: slides as designed, verses, AI notes, the media layer, props and messages. It stays black while the output is off or blacked out, with a small note in the corner saying why.',
           list: [
-            'Mirrors picks the screen whose output theme options it follows: verse numbers, translation name, note type, and whether verses and notes fade. The default is First active screen.',
-            'Verses and notes use the web display’s own layout. Output themes change only the options above.',
+            'Mirrors picks the screen whose theme options it follows: verse numbers, translation name, note type, and whether verses and notes fade. The default is First active screen.',
+            'Verses and notes use the web display’s own layout. Its themes change only the options above.',
             'The timer appears along the bottom when Show timer is on in Settings → Outputs → Timer, at the Timer font size set there.',
             'If the connection drops, the page shows reconnecting in the corner and reconnects by itself.'
           ]
@@ -267,21 +327,22 @@ export const OUTPUTS: DocGroup = {
           h: 'Endpoints',
           p: 'Paths are relative to the Base URL. POST bodies are JSON.',
           list: [
-            'GET /status: whether the output is live or blacked out, what is on screen, the timer and transcription.',
+            'GET /status: whether the output is live or blacked out, what is on screen, the props and messages up, the timer and transcription.',
             'GET /library: playlists, items and media, with the ids the other calls take.',
             'POST /output/slide with {"itemId": "…", "slideIndex": 0} shows a slide. Slides are numbered from 0.',
             'POST /output/scripture with {"ref": "John 3:16", "translation": "KJV"} shows a passage. The translation is optional.',
             'POST /output/message with {"text": "…"} shows a line of text.',
             'POST /output/next and /output/previous step through the presentation on screen.',
             'POST /output/media with {"type": "image", "assetId": "…"} puts a background on the media layer. Use "video" for a video.',
-            'POST /output/clear, /output/clear-slide and /output/clear-media clear both layers, the slide, or the background.',
+            'POST /output/clear, /output/clear-slide and /output/clear-media clear every layer, the slide, or the background.',
+            'POST /output/prop with {"id": "…", "on": true} puts a prop up or takes it down; with no on, it toggles. POST /output/clear-props takes every prop down.',
             'POST /output/blackout with {"on": true} or {"on": false}. With no body, it toggles blackout.',
             'GET /timer returns the timer. POST /timer/start, /timer/pause and /timer/reset control it, and start and reset take an optional {"seconds": 300}. POST /timer/session with {"sessionId": "…"} starts a schedule item.',
             'GET /schedule: the schedule loaded on the Timer screen.',
             'GET /bible/verses?ref=John%203:16 reads verses, and GET /bible/search?q=… searches the Bible. Both take an optional translation.',
             'GET /transcript?limit=100: the latest transcript lines.'
           ],
-          note: 'The API cannot put the output on air, so go live in the app. Each address can make up to 20 requests a second.'
+          note: 'The API cannot turn the output on, so do that in the app. Each address can make up to 20 requests a second.'
         },
         {
           h: 'Example',

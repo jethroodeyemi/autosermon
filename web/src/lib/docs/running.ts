@@ -41,7 +41,8 @@ export const RUNNING: DocGroup = {
             'Check the Type. It is read from the name, and you can change it if the guess is wrong.',
             'Set a Start time if the item has one. Leave it empty and the item follows the one before.',
             'Set the Duration in minutes and, if you like, the Minister.',
-            'For a singing item, pick the playlist under Songs. For a sermon with slides, pick it under Presentation.',
+            'For a singing item, pick the playlist under Songs, or keep Service playlist (…), the list the rest of the service sings from. For a sermon with slides, pick it under Presentation.',
+            'Service playlist is a playlist another item names; with none, the playlist holding the items’ triggers; with neither, the first playlist in the library.',
             'Press Add session.'
           ],
           list: [
@@ -205,9 +206,11 @@ export const RUNNING: DocGroup = {
           h: 'Default shortcuts',
           p: 'These work from any screen unless noted. On a Mac the Shift keys are the same, shown as ⇧.',
           list: [
-            'Next slide: Space. → and PageDown do the same. Service and Bible screens.',
-            'Previous slide: Backspace. ← and PageUp do the same. Service and Bible screens.',
-            'Clear output: Shift+X.',
+            'Next slide: Space. → and PageDown do the same. Presentation and Bible screens.',
+            'Previous slide: Backspace. ← and PageUp do the same. Presentation and Bible screens.',
+            'Clear output: Shift+X. Every layer.',
+            'Clear props: Shift+P.',
+            'Clear messages: Shift+E.',
             'Clear slide layer: Shift+C. Leaves the background up.',
             'Clear media layer: Shift+M. Leaves the slide up.',
             'Blackout: Shift+B.',
@@ -250,7 +253,7 @@ export const RUNNING: DocGroup = {
         },
         {
           h: 'Song-section keys',
-          p: 'On the Service screen, with a song open, one key sends the first slide of that section live.',
+          p: 'On the Presentation screen, with a song open, one key sends the first slide of that section live.',
           list: [
             'V: Verse. 1 to 4: Verse 1 to Verse 4.',
             'C: Chorus. B: Bridge. P: Pre-Chorus. T: Tag.',
@@ -263,7 +266,7 @@ export const RUNNING: DocGroup = {
           list: [
             'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (Ctrl+Alt+B), Restore from Backup…, Settings… (Ctrl+,).',
             'Edit: Find Slide… (Ctrl+K).',
-            'Output: Go Live (Ctrl+Enter), Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display, Output Theme….',
+            'Output: Output On (Ctrl+Enter), Output Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display, Scripture Theme….',
             'Help: Keyboard Shortcuts (Ctrl+/), Documentation, Report an Issue, Check for Updates…, Open Log Folder.'
           ],
           note: 'On a Mac, use ⌘ for Ctrl and ⌥ for Alt. Settings… and Check for Updates… are in the AutoSermon menu there.'
@@ -279,7 +282,7 @@ export const RUNNING: DocGroup = {
             'Choose the action from the list beside it.'
           ],
           list: [
-            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Blackout on / off, Start timer, Pause timer, Reset timer, Stage go next, Start / stop transcription.',
+            'Actions: Next slide, Previous slide, Clear output, Clear slide layer, Clear media layer, Clear props, Clear messages, Blackout on / off, Start timer, Pause timer, Reset timer, Stage go next, Start / stop transcription.',
             'Press the button of a mapping to teach it a different control. Remove deletes it.'
           ]
         },
@@ -424,7 +427,7 @@ export const RUNNING: DocGroup = {
           list: [
             'Songs are only followed while Auto is running. Check the header.',
             'The item’s type must be Songs or Thanksgiving. Check the tag on its Timer row and change the Type if it is wrong.',
-            'The song must be in the playlist named under the item’s Songs. With none named, it must be in the service’s own playlist.',
+            'The song must be in the playlist named under the item’s Songs. With none named, it must be in the service playlist, the first choice under Songs.',
             'The song must be a song item with its lyrics on slides.',
             'If the Auto menu shows Held on, the service stays on the item you chose until its time is up. Choose Resume order of service to go back to the printed times now.'
           ]

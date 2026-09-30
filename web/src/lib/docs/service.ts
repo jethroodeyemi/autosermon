@@ -11,22 +11,22 @@ export const SERVICE: DocGroup = {
       lede: "Keep every song and presentation in the library, and build each service's running order as a playlist.",
       sections: [
         {
-          h: 'The Service screen',
-          p: 'The Service screen has three panes; drag the edges between them to resize. On the left are the Playlist, Library and AI notes tabs. In the middle are the slides of the open item with the media dock under them, and on the right the program preview and the live transcript.'
+          h: 'The Presentation screen',
+          p: 'The Presentation screen has three panes; drag the edges between them to resize. On the left are the Library and AI notes tabs. The Library tab lists folders and playlists at the top and, below them, the items of the one you click; drag the line between the two to give either more room, and double-click it to reset. In the middle are the slides of the open item with the media dock under them, and on the right the program preview and the live transcript.',
         },
         {
           h: 'Items and folders',
           p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder, and a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric; Enter opens the result and Shift+Enter sends it live.',
           list: [
             'New folder: on the Library tab, click the + beside Folders.',
-            'Click a folder to show only its items, and click it again to show all.',
+            'Click a folder to list its items below, and click it again to list every item.',
             'Right-click a folder to open, rename or delete it, or to make a folder inside it. A folder inside another is shown indented under it.'
           ],
           note: 'Deleting a folder never deletes its items. Items in a folder inside another move up to that folder; items in a top-level folder go back to the folder for their kind, such as Songs.'
         },
         {
           h: 'Adding content',
-          p: 'Use + Add content above the slides, or right-click empty space in either tab. Anything new asks which library folder it goes in and, optionally, which playlist.',
+          p: 'Use + Add content above the slides, or right-click empty space in the Library tab. Anything new asks which library folder it goes in and, optionally, which playlist.',
           list: [
             'New song: paste the lyrics and make a song. Section names such as [Chorus] or Verse 2: on their own line become the slides\' sections.',
             'New presentation: an empty presentation. File → New Item (Ctrl+N, ⌘N on Mac) does the same.',
@@ -42,8 +42,9 @@ export const SERVICE: DocGroup = {
           h: 'Playlists',
           p: 'A playlist is one service\'s running order. It points at library items, so editing a song in a playlist edits the song in the library. Headings from the order of service loaded in Timer also show in the list; they cannot be moved or removed here.',
           steps: [
-            'On the Playlist tab, click the + beside Playlists and name it. File → New Playlist (Ctrl+Shift+N, ⇧⌘N on Mac) does the same.',
-            'Add items with the + beside the item count, by dragging an item from the Library tab onto the Playlist tab, or by right-clicking a library item and choosing Add to playlist.',
+            'On the Library tab, click the + beside Playlists and name it. File → New Playlist (Ctrl+Shift+N, ⇧⌘N on Mac) does the same.',
+            'Click a playlist to open it and list its items below, in running order.',
+            'Add items with the + beside the item count, by dragging an item from a folder onto a playlist, or by right-clicking a library item and choosing Add to playlist.',
             'Drag rows to reorder them.',
             'To divide the list, choose Section heading… from the + menu and drag the heading into place.'
           ],
@@ -73,8 +74,8 @@ export const SERVICE: DocGroup = {
         {
           h: 'Removing and restoring',
           list: [
-            'Remove from playlist, on the Playlist tab\'s right-click menu, takes the item out of this service only.',
-            'Delete from library, on the Library tab\'s right-click menu or under ··· above the slides, deletes the item and takes it out of every playlist that uses it.',
+            'Remove from playlist, on the right-click menu of an item listed under a playlist, takes the item out of this service only.',
+            'Delete from library, on the right-click menu of an item listed under a folder or All items, or under ··· above the slides, deletes the item and takes it out of every playlist that uses it.',
             'Deleted items wait in Settings → Recovery, for 60 days unless you change Keep deleted items for. Restore puts an item back in the library and in the playlists it was in.'
           ],
           note: 'Recovery holds items only. Deleted slides, playlists and folders cannot be restored there.'
@@ -130,7 +131,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Quick edit',
-          p: 'To change only the words, right-click a slide on the Service screen and choose Quick edit, or select it and press Enter. It shows every text box on the slide and leaves everything else alone. Ctrl+Enter (⌘Enter on Mac) saves.'
+          p: 'To change only the words, right-click a slide on the Presentation screen and choose Quick edit, or select it and press Enter. It shows every text box on the slide and leaves everything else alone. Ctrl+Enter (⌘Enter on Mac) saves.'
         },
         {
           h: 'Saving, closing and exporting',
@@ -141,7 +142,7 @@ export const SERVICE: DocGroup = {
             'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac).',
             'The ↓ button above the slide list exports the slides as PNG images, saving first. You choose a folder, and the images go in a folder named after the item.'
           ],
-          note: 'Images are 1920×1080, or 3840×2160 on Pro. ··· → Download slide images on the Service screen exports without opening the editor.'
+          note: 'Images are 1920×1080, or 3840×2160 on Pro. ··· → Download slide images on the Presentation screen exports without opening the editor.'
         }
       ]
     },
@@ -157,16 +158,17 @@ export const SERVICE: DocGroup = {
           h: 'Three different things',
           list: [
             'A theme is a slide look: a background, a text style and any extra layers such as a logo. You apply it to an item.',
-            'An output theme sets how scripture and AI notes look on a screen. You attach it to outputs.',
+            'Scripture and AI notes themes set how verses and notes look on a screen. You attach them to outputs.',
             'A text import template decides how Quick import splits text into slides.'
           ]
         },
         {
           h: 'Applying a theme to an item',
           steps: [
-            'Open the item on the Service screen.',
-            'Click Theme ▾ above the slides. It is also under ··· → Theme and on a slide\'s right-click menu. The menus list the themes with Show in menus ticked in Settings → Themes.',
-            'Choose a theme. Every slide in the item takes its background, text style and text position, and the theme\'s own layers, such as a logo.'
+            'Open the item on the Presentation screen.',
+            'Click Theme ▾ above the slides, or ··· → Theme. The menus list the themes with Show in menus ticked in Settings → Themes; the one new items start with is tagged Default.',
+            'Choose a theme. Every slide in the item takes its background, text style and text position, and the theme\'s own layers, such as a logo.',
+            'To restyle only some slides, select them, right-click one and choose Theme. The item keeps its theme.'
           ],
           note: 'Applying a theme changes the slides themselves, so choosing another theme later replaces it, layers included. Screens made with Set up four screens in Settings → Outputs also restyle slides with their own theme, on that screen only; there the screen\'s theme layers take the place of the item theme\'s.'
         },
@@ -177,7 +179,9 @@ export const SERVICE: DocGroup = {
             '+ New theme opens a new theme in the slide editor.',
             'Save as theme…, in the slide editor\'s Save ▾ menu, makes a theme from the slide you are on.',
             'Import brings in .astheme files; Export writes one.',
-            'Show in menus decides whether a theme is offered in the Theme menus on the Service screen.'
+            'Show in menus decides whether a theme is offered in the Theme menus on the Presentation screen.',
+            'Default theme for new items, at the top, sets the theme new items start with. Items you make, and lyrics, song files, text and Import a service songs you import, start in it. PowerPoint and ProPresenter imports keep their own design.',
+            'Slides made in an item take its theme: New slide, the editor\'s Add slide, text pasted as a slide, Add as slide and Quick import. Duplicated and pasted slides keep their look.'
           ]
         },
         {
@@ -185,8 +189,8 @@ export const SERVICE: DocGroup = {
           p: 'A theme opens in the slide editor as one sample slide. Set the background in the Slide tab and the text style in the Text tab, add any layers, and save; the background and text style become the theme\'s defaults.'
         },
         {
-          h: 'Output themes',
-          p: 'Click Output theme in the Program panel, or right-click a screen in Settings → Outputs. Switch between Scripture and AI notes at the top; the list on the left holds your looks for that kind.',
+          h: 'Scripture themes',
+          p: 'Click Scripture theme in the Program panel, or right-click a screen in Settings → Outputs. Switch between Scripture and AI notes at the top; the list on the left holds your looks for that kind.',
           steps: [
             'Pick a theme in the list, or right-click one and choose Duplicate to start a new look.',
             'Choose the part to edit (Scripture text, Reference, AI note, Timer or Message), drag it into place on the preview, and set its font, size, colour, outline, shadow and box.',
@@ -237,7 +241,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Section hotkeys',
-          p: 'On the Service screen, press a section\'s key and the first slide of that section in the open item goes live. The keys are V for Verse, 1 to 4 for Verse 1 to 4, C for Chorus, B for Bridge, P for Pre-Chorus, T for Tag, I for Intro, E for Ending and O for Outro. Change them in Settings → Songs & lyrics.',
+          p: 'On the Presentation screen, press a section\'s key and the first slide of that section in the open item goes live. The keys are V for Verse, 1 to 4 for Verse 1 to 4, C for Chorus, B for Bridge, P for Pre-Chorus, T for Tag, I for Intro, E for Ending and O for Outro. Change them in Settings → Songs & lyrics.',
           list: [
             'Enable song section hotkeys turns them all on or off.',
             'Only when a song is open keeps letter keys free in items that have no sections.',
@@ -245,7 +249,7 @@ export const SERVICE: DocGroup = {
             'The checkbox at the end of a row turns that key on or off, and the colour sets the section\'s label colour.',
             'Reset groups restores the default keys and colours.'
           ],
-          note: 'Section keys come before the Service screen\'s own letter keys, so while E is the Ending key, F2 opens the slide editor.'
+          note: 'Section keys come before the Presentation screen\'s own letter keys, so while E is the Ending key, F2 opens the slide editor.'
         },
         {
           h: 'Following the singing',
@@ -287,7 +291,7 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The media dock',
-          p: 'The dock sits under the slides on the Service screen; drag the divider up for more room. Its shelves run along the top: Stock, All media, then your own.',
+          p: 'The dock sits under the slides on the Presentation screen; drag the divider up for more room. Its shelves run along the top: Stock, All media, then your own.',
           list: [
             'Click Add media, or drag files from your desktop onto the dock. They go onto the shelf that is open.',
             'The + after the shelves makes a new one. Right-click a shelf to rename or delete it; its files stay in All media.',
@@ -396,7 +400,7 @@ export const SERVICE: DocGroup = {
             '.assvc: a whole service, with its playlist, items, themes, media and order of service. File → Export… (Ctrl+Shift+E, ⇧⌘E on Mac) saves the open playlist as one.',
             '.asitem: one song or presentation, from Export… under ··· above the slides or on the item\'s right-click menu.',
             '.astheme and .astpl: a theme or a text import template, exported from Settings → Themes and Settings → Text import templates.',
-            '.assched: an order of service. .aslayout: an output theme, from Export… on its right-click menu in the output theme editor.',
+            '.assched: an order of service. .aslayout: a scripture or AI notes theme, from Export… on its right-click menu in the theme editor.',
             '.asbak: the whole library, from File → Back Up… (Ctrl+Alt+B, ⌥⌘B on Mac).',
             '.asbible: a Bible translation, installed from the Bible screen rather than here.'
           ],

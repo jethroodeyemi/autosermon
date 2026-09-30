@@ -56,7 +56,7 @@ export default function HomePage(): React.JSX.Element {
             </span>
             <span className={s.frameTabs}>
               <span className={s.frameTabOn}>Bible</span>
-              <span>Service</span>
+              <span>Presentation</span>
               <span>Timer</span>
               <span>Recorder</span>
               <span>Assistant</span>
@@ -122,7 +122,7 @@ export default function HomePage(): React.JSX.Element {
       <section className={`page ${s.section}`}>
         <div className={s.sectionHead}>
           <h2 className={s.h2}>One app for the media desk.</h2>
-          <p className={s.sectionLede}>Bible, Service, Timer, Recorder and Assistant, as tabs in one window.</p>
+          <p className={s.sectionLede}>Bible, Presentation, Timer, Recorder and Assistant, as tabs in one window.</p>
         </div>
         <div className={s.grid}>
           {FEATURES.map((f) => (

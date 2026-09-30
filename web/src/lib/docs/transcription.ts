@@ -83,6 +83,7 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Install a model',
+          p: 'A new install downloads the Recommended model by itself once setup is finished; its row shows the progress. Install another model here.',
           steps: [
             'Open Settings → Transcription and set Mode to Local.',
             'Press Install beside the model. The engine it needs downloads with it.',
@@ -145,7 +146,7 @@ export const TRANSCRIPTION: DocGroup = {
       sections: [
         {
           h: 'Start and stop',
-          p: 'The Live transcription panel sits on the right of the Service and Bible screens. Press Start, or Shift+T, and press Stop to end. Transcription carries on while you work on other screens.',
+          p: 'The Live transcription panel sits on the right of the Presentation and Bible screens. Press Start, or Shift+T, and press Stop to end. Transcription carries on while you work on other screens.',
           note: 'While Auto runs the service, the button reads Controlled by Auto and transcription stays on.'
         },
         {

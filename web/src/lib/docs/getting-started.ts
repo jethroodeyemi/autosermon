@@ -14,9 +14,9 @@ export const GETTING_STARTED: DocGroup = {
           p: 'Download from autosermon.app/download. AutoSermon is free on one computer, with no card needed.',
           list: [
             'Windows 10 (64-bit) or later.',
-            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon or macOS 15 on Intel; on an older Mac, Settings offers the Whisper models instead.',
+            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon or macOS 15 on Intel; on an older Mac, AutoSermon installs a Whisper model instead, and its engine comes from Homebrew (brew install whisper-cpp).',
             'Linux: Ubuntu 22.04 or later, or an equivalent distribution.',
-            'Transcription runs on the computer. The default speech model needs at least 6 GB of memory and four processor cores; on a smaller computer, Settings recommends a lighter model.'
+            'Transcription runs on the computer. The default speech model needs at least 6 GB of memory and four processor cores; on a smaller computer, AutoSermon installs a lighter model.'
           ],
           code: 'https://autosermon.app/download'
         },
@@ -82,7 +82,7 @@ export const GETTING_STARTED: DocGroup = {
             'Bible: the translation for detected verses, and the sermon language.',
             'Display: the screen the congregation sees.',
             'Permissions: microphone, camera and network.',
-            'Theme: the look new service items start with.',
+            'Theme: the look new service items start with. Change it later in Settings → Themes.',
             'Ready: a summary of your choices, then Open AutoSermon.'
           ]
         },
@@ -113,9 +113,9 @@ export const GETTING_STARTED: DocGroup = {
           h: 'Display',
           p: 'Choose where the output goes. Each connected screen is listed with its resolution; the one marked This screen is the one AutoSermon is on.',
           list: [
-            'A screen: the output fills it when you go on air.',
+            'A screen: the output fills it when you turn the output on.',
             'Web display: the output in a browser on another device on your network. Choosing it starts the web display. It needs Standard or above; on another plan the row names the plan and cannot be chosen.',
-            'Not now: the output opens in a movable window you place yourself. Choose this on a computer with only one screen, such as a laptop, so going on air does not cover AutoSermon. Pick a screen later in Settings → Outputs.'
+            'Not now: the output opens in a movable window you place yourself. Choose this on a computer with only one screen, such as a laptop, so turning the output on does not cover AutoSermon. Pick a screen later in Settings → Outputs.'
           ]
         },
         {
@@ -125,7 +125,7 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Theme and finishing',
-          p: 'Default theme sets the look new service items start with. Open AutoSermon on the last step closes setup and starts a short tour of the main screen.',
+          p: 'Default theme sets the look new service items start with; change it later in Settings → Themes. Open AutoSermon on the last step closes setup and starts a short tour of the main screen.',
           list: [
             'Skip setup, or Esc, closes setup without the tour.',
             'Run setup again and Interactive tour are in the account menu, the round button at the right of the header, and in Settings → Version.'
@@ -148,20 +148,19 @@ export const GETTING_STARTED: DocGroup = {
           ]
         },
         {
-          h: '2. Get the speech model',
-          p: 'Transcription runs on this computer and needs a speech model, downloaded once. Settings is in the account menu at the right of the header, or press Ctrl+, (⌘, on a Mac).',
+          h: '2. Check the microphone',
+          p: 'Transcription runs on this computer with a speech model. When setup is finished, AutoSermon downloads the right one for this computer and sermon language, and the Live transcription panel shows its progress. It can be over 1 GB, so allow a few minutes. Settings is in the account menu at the right of the header, or press Ctrl+, (⌘, on a Mac).',
           steps: [
-            'Open Settings → Transcription. On the Transcription tab, check that Mode is Local.',
-            'Press Install beside the model marked Recommended. The download can be over 1 GB, so allow a few minutes.',
-            'On the Microphone tab, choose your input, press Test and speak. The Input level bar should move. Press Stop test.'
-          ]
+            'Open Settings → Transcription. On the Microphone tab, choose your input, press Test and speak. The Input level bar should move. Press Stop test.'
+          ],
+          note: 'If the download fails, press Retry in the Live transcription panel or in Settings → Transcription.'
         },
         {
           h: '3. Put a verse on the screen',
           steps: [
             'Open Bible in the header.',
-            'Click Output off in the header. It changes to On air and the output screen opens.',
-            'In the Live transcription panel on the right, press Start (Shift+T).',
+            'Click Output off in the header. It changes to Output on and the output screen opens.',
+            'In the Live transcription panel on the right, press Start (Shift+T). If the speech model is still downloading, transcription starts when it finishes.',
             'Say a reference out loud, such as “John 3:16”.',
             'The verse appears in the Detected panel on the left. Click it to send it to the screen. The Program panel shows what the congregation sees.',
             'To send detected verses without clicking, turn on Auto live at the top of the Detected panel.'
@@ -169,20 +168,20 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: '4. Follow a song',
-          p: 'Songs are followed by Auto in the header, which runs the order of service loaded in Timer. A new install has a playlist, Sample Service, holding Amazing Grace, and an order of service, Sunday morning, whose Worship & Praise item follows the songs in it.',
+          p: 'Songs are followed by Auto in the header, which runs the order of service loaded in Timer. A new install has a playlist, Sample Service, holding Amazing Grace and a Sample Sermon, and an order of service, Sunday morning. Its Worship & Praise item follows the songs, and its Sermon item turns the Sample Sermon\'s slides as their notes are preached.',
           steps: [
             'Click Auto in the header and choose Start — Sunday morning. This starts transcription and turns on Auto live.',
             'Click Auto again. It now shows the item the service is on; choose Worship & Praise.',
             'Sing or play the first line of Amazing Grace. Its slide goes up, and the slides move on as the lines are sung.'
           ],
-          note: 'Only songs in the item’s playlist are followed. To follow your own, add them to a playlist on the Service screen with + Add content: New song opens Quick import set up for a song, and labels such as [Chorus] or Verse 2: in the pasted words become its sections; Song files… imports song files. Then choose that playlist under Songs when you edit the Timer item.'
+          note: 'Only songs in the item’s playlist are followed. To follow your own, add them to a playlist on the Presentation screen with + Add content: New song opens Quick import set up for a song, and labels such as [Chorus] or Verse 2: in the pasted words become its sections; Song files… imports song files. Then choose that playlist under Songs when you edit the Timer item.'
         },
         {
           h: '5. Stop',
           steps: [
             'Click Auto and choose Stop running the service.',
             'Press Stop in the Live transcription panel.',
-            'Click On air to take the screens off.'
+            'Click Output on to turn the screens off.'
           ]
         }
       ]
@@ -230,7 +229,7 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'What else affects accuracy',
           list: [
-            'Recognition language, on the Transcription tab of Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, transcribes English only. For another language, install Small or Base; a model is selected when it installs.',
+            'Recognition language, on the Transcription tab of Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, transcribes English only. For a language chosen in setup, AutoSermon installs Small or Base itself; after changing the language later, install Small or Base, and a model is selected when it installs.',
             'A model that keeps up. Check speed times a Small or Base model and says whether it runs comfortably on this computer. A model that falls behind drops audio.',
             'Other work on the computer. Streaming or video software running at the same time can slow transcription down.',
             'Sample rate. Match the rate your audio interface runs at; 48 kHz, the default, suits most USB interfaces.'

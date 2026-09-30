@@ -72,7 +72,7 @@ export const FEATURES: Feature[] = [
   {
     tag: 'OUTPUT',
     title: 'Every screen',
-    body: 'One output per monitor, plus movable windows, each with its own theme: stage, back screen, livestream, audience. Show the timer or black out on any one of them, or on all.'
+    body: 'One output per monitor, plus movable windows, each with its own theme and its own layers: stage, back screen, livestream, audience. Props and messages go over the slides: lower thirds, scrolling tickers, notices.'
   },
   {
     tag: 'RECORD',
@@ -154,7 +154,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Translation name and verse numbers on or off',
       'Solid, gradient, image or video backgrounds'
     ],
-    shot: 'Output theme editor for scripture',
+    shot: 'Scripture theme editor',
     image: '/shots/theme-editor.png'
   },
   {
@@ -162,7 +162,9 @@ export const FEATURE_ROWS: FeatureRow[] = [
     title: 'Every screen, and a browser',
     body: 'AutoSermon drives every monitor the computer has, plus movable windows. The Set up four screens button makes stage, back screen, livestream and audience outputs in one click.',
     points: [
-      'Timer and blackout per screen, and one On air switch for all of them',
+      'Timer and blackout per screen, and one Output switch for all of them',
+      'Props and messages over the slides: lower thirds, scrolling tickers, and notices with fill-ins like a child’s name',
+      'Layers per screen: choose which screens show media, slides, props and messages',
       'Web output: the audience screen in any browser on your network, and in OBS or vMix as a browser source (Standard)',
       'ProPresenter output: what is on screen, written to text files ProPresenter can show (Standard)',
       'A phone remote, a media upload page and an HTTP API on the local network',
