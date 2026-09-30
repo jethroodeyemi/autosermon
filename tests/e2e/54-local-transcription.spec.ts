@@ -14,9 +14,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { devModels, invoke, launch, storeState, type Harness } from './helpers'
 import type { LocalEngineInfo } from '../../src/shared/ipc'
 import type { TranscriptLine } from '../../src/shared/types'
 
@@ -118,10 +118,7 @@ async function pushSpeech(page: Page, samples: Int16Array): Promise<void> {
  * including on the machine where the bug was reported.
  */
 function borrowedEngine(): { binary: string; model: string } | null {
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon', 'models')
-      : join(homedir(), '.config', 'autosermon', 'models')
+  const root = devModels()
   if (!existsSync(root)) return null
   const names =
     process.platform === 'win32'

@@ -15,9 +15,9 @@
 import { expect, test, type Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { devModels, invoke, launch, storeState, type Harness } from './helpers'
 import type { TranscriptLine } from '../../src/shared/types'
 
 let h: Harness
@@ -37,10 +37,7 @@ test.afterAll(async () => {
 
 /** The engine and model this machine already has, from the real profile. */
 function borrowedEngine(): { binary: string; model: string } | null {
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon', 'models')
-      : join(homedir(), '.config', 'autosermon', 'models')
+  const root = devModels()
   if (!existsSync(root)) return null
   const names = process.platform === 'win32' ? ['whisper-cli.exe', 'whisper.exe'] : ['whisper-cli', 'whisper']
   const binary = [join(root, 'bin'), root]

@@ -327,7 +327,7 @@ export const defaultLayouts = (): DisplayLayout[] => {
       name: 'AI notes',
       target: 'notes',
       preset: 'lower',
-      background: solidBg('#000000'),
+      background: noFill(),
       regions: [
         {
           kind: 'note',
@@ -366,19 +366,18 @@ const screenLayouts = (): DisplayLayout[] => {
   const pair = (
     key: string,
     name: string,
-    notesBackground: Background,
     scripture: Rect,
     reference: Rect,
     note: Rect,
     style: Partial<TextStyle> = {},
-    scriptureBackground: Background = noFill()
+    background: Background = noFill()
   ): DisplayLayout[] => [
     {
       id: `layout-${key}-scripture`,
       name: `${name} scripture`,
       target: 'scripture',
       preset: 'custom',
-      background: scriptureBackground,
+      background,
       regions: [
         { kind: 'scripture', rect: scripture, style: body(style), visible: true },
         { kind: 'reference', rect: reference, style: ref(style), visible: true }
@@ -394,7 +393,7 @@ const screenLayouts = (): DisplayLayout[] => {
       name: `${name} notes`,
       target: 'notes',
       preset: 'custom',
-      background: notesBackground,
+      background,
       regions: [{ kind: 'note', rect: note, style: body(style), visible: true }],
       showTranslationName: false,
       showVerseNumber: false,
@@ -409,7 +408,6 @@ const screenLayouts = (): DisplayLayout[] => {
     ...pair(
       'stage',
       'Stage',
-      solidBg('#000000'),
       { x: 6, y: 16, w: 88, h: 56 },
       { x: 6, y: 76, w: 88, h: 10 },
       { x: 6, y: 30, w: 88, h: 40 }
@@ -417,7 +415,6 @@ const screenLayouts = (): DisplayLayout[] => {
     ...pair(
       'back',
       'Back screen',
-      solidBg('#000000'),
       { x: 6, y: 16, w: 88, h: 56 },
       { x: 6, y: 76, w: 88, h: 10 },
       { x: 6, y: 30, w: 88, h: 40 }
@@ -433,19 +430,17 @@ const screenLayouts = (): DisplayLayout[] => {
     ...pair(
       'livestream',
       'Livestream',
-      solidBg('#00b140'),
       { x: 6, y: 67, w: 88, h: 20 },
       { x: 6, y: 87, w: 88, h: 7 },
       { x: 6, y: 72, w: 88, h: 16 },
       { align: 'left', padding: 24, boxBackground: 'rgba(8,12,20,.82)' },
-      // Keyed out downstream: the one scripture theme that keeps its fill.
+      // Keyed out downstream: the one screen whose themes keep their fill.
       solidBg('#00b140')
     ),
     // Audience: above the midline, where the back of the room can see it.
     ...pair(
       'audience',
       'Audience',
-      gradientBg(PRESET_BACKGROUNDS[4]),
       { x: 6, y: 8, w: 88, h: 30 },
       { x: 6, y: 39, w: 88, h: 8 },
       { x: 6, y: 10, w: 88, h: 30 }
@@ -454,22 +449,29 @@ const screenLayouts = (): DisplayLayout[] => {
 }
 
 /**
- * The fills the built-ins that now ship with none were shipped with, by id.
+ * The fills the built-ins that now ship with none were shipped with, by id,
+ * and the version of their collection's file that cleared them.
  *
- * Every scripture theme but the livestream's, and the Stage, Back screen and
- * Audience slide themes, ship with no fill since 30 Sep 2026, so a background
- * from the media dock shows behind them. A library written before then still
- * holds these; it clears one only while it is exactly this (library.ts), so a
- * church that chose its own keeps it.
+ * Every scripture and AI notes theme but the livestream's, and the Stage, Back
+ * screen and Audience slide themes, ship with no fill since 30 Sep 2026, so a
+ * background from the media dock shows behind them. A library written before
+ * then still holds these; it clears one only while it is exactly this
+ * (library.ts), so a church that chose its own keeps it. The notes themes came
+ * a version after the scripture ones, so a library already past the first is
+ * not asked again about those.
  */
-export const SHIPPED_FILLS: Readonly<Record<string, Background>> = {
-  'theme-stage': solidBg('#000000'),
-  'theme-back-screen': solidBg('#000000'),
-  'theme-audience': gradientBg(PRESET_BACKGROUNDS[0]),
-  'layout-scripture': gradientBg(PRESET_BACKGROUNDS[4]),
-  'layout-stage-scripture': solidBg('#000000'),
-  'layout-back-scripture': solidBg('#000000'),
-  'layout-audience-scripture': gradientBg(PRESET_BACKGROUNDS[4])
+export const SHIPPED_FILLS: Readonly<Record<string, { fill: Background; clearedIn: number }>> = {
+  'theme-stage': { fill: solidBg('#000000'), clearedIn: 2 },
+  'theme-back-screen': { fill: solidBg('#000000'), clearedIn: 2 },
+  'theme-audience': { fill: gradientBg(PRESET_BACKGROUNDS[0]), clearedIn: 2 },
+  'layout-scripture': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 2 },
+  'layout-stage-scripture': { fill: solidBg('#000000'), clearedIn: 2 },
+  'layout-back-scripture': { fill: solidBg('#000000'), clearedIn: 2 },
+  'layout-audience-scripture': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 2 },
+  'layout-notes': { fill: solidBg('#000000'), clearedIn: 3 },
+  'layout-stage-notes': { fill: solidBg('#000000'), clearedIn: 3 },
+  'layout-back-notes': { fill: solidBg('#000000'), clearedIn: 3 },
+  'layout-audience-notes': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 3 }
 }
 
 /* ---------------------------------------------------------- schedule */

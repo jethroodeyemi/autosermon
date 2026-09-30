@@ -15,7 +15,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync, readdirSync, copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { devModels, invoke, launch, type Harness } from './helpers'
 import type { TranscriptLine } from '../../src/shared/types'
 
 const AUDIO = process.env.AUDIO ?? ''
@@ -42,10 +42,7 @@ test('a slice of a real service, through the local driver, in real time', async 
   test.skip(!AUDIO || !existsSync(AUDIO), 'set AUDIO to a service recording')
 
   const h: Harness = await launch({ env: { AUTOSERMON_ASR_TRACE: '1' } })
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
-      : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+  const root = devModels()
   /*
    * ENGINE names the folder the engine lives in, so the same measurement can
    * be taken against an accelerated build as against the processor one.

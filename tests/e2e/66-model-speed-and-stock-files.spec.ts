@@ -14,19 +14,15 @@
  */
 import { expect, test } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, readdirSync } from 'node:fs'
-import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { devModels, invoke, launch, type Harness } from './helpers'
 import type { MediaAsset, Settings } from '../../src/shared/types'
 
 let h: Harness
 
 /** The engine and models this machine already has, from the real profile. */
 function borrowed(): { binary: string; models: string[] } | null {
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon', 'models')
-      : join(homedir(), '.config', 'autosermon', 'models')
+  const root = devModels()
   if (!existsSync(root)) return null
   const names = process.platform === 'win32' ? ['whisper-cli.exe', 'whisper.exe'] : ['whisper-cli', 'whisper']
   const binary = [join(root, 'bin'), root]

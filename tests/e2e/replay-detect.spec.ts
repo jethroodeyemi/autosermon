@@ -13,7 +13,7 @@
 import { expect, test } from '@playwright/test'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { invoke, launch, storeState, type Harness } from './helpers'
+import { devModels, invoke, launch, storeState, type Harness } from './helpers'
 import type { Detection } from '../../src/shared/types'
 
 const RUNS = process.env.RUNS ?? ''
@@ -42,10 +42,7 @@ test('replay every recorded transcript through the detector', async () => {
    * pushText hands the line straight to the detector without the speech model
    * being asked for anything.
    */
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
-      : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+  const root = devModels()
   const binary = [join(root, 'bin', 'whisper-cli.exe'), join(root, 'whisper-cli')].find((p) => existsSync(p))
   // Only a model the app still offers; the profile may keep files it no longer lists.
   const model = ['ggml-small.bin', 'ggml-base.bin'].find((f) => existsSync(join(root, f)))

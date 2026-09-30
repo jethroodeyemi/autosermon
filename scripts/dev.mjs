@@ -9,15 +9,18 @@
  * undefined (reading 'isPackaged')". The E2E harness does the same thing for
  * the same reason (see tests/e2e/helpers.ts).
  *
- * It can also run the app on a profile of its own, so the app can be tried as
- * a church that has just installed it, without touching the developer's own
- * library, settings and sign-in:
+ * It always runs the app on a profile of its own, in .cache/profiles, never the
+ * one the installed app uses: the Microsoft Store copy of AutoSermon keeps its
+ * library, settings and sign-in in %APPDATA%\autosermon, and a dev run there
+ * would read and rewrite a church's real data. The developer's own profile is
+ * .cache/profiles/dev (moved out of %APPDATA% on 30 Sep 2026, when the Store
+ * build was installed on this machine).
  *
- *   node scripts/dev.mjs                     # dev server + app, your own profile
+ *   node scripts/dev.mjs                     # dev server + app, the dev profile
  *   node scripts/dev.mjs preview             # run the built output
- *   node scripts/dev.mjs --profile new-user  # a test profile, kept in .cache/profiles/new-user
+ *   node scripts/dev.mjs --profile new-user  # another profile, kept in .cache/profiles/new-user
  *     --fresh        empty it first: a brand-new user (npm run dev:fresh)
- *     --with-models  copy your speech engines and models into it, skipping their 1.3 GB download
+ *     --with-models  copy the dev profile's speech engines and models into it, skipping their 1.3 GB download
  *     --live         sign in and see plans against https://autosermon.app, not localhost:3000
  */
 import { spawn } from 'node:child_process'
@@ -31,7 +34,7 @@ const args = process.argv.slice(2)
 const mode = args.includes('preview') ? 'preview' : 'dev'
 const flag = (name) => args.includes(`--${name}`)
 const profileAt = args.indexOf('--profile')
-const profile = profileAt >= 0 ? args[profileAt + 1] : null
+const profile = profileAt >= 0 ? args[profileAt + 1] : 'dev'
 
 const env = { ...process.env }
 /** Arguments for Electron itself. */
@@ -47,13 +50,21 @@ if (stripped.length) {
   console.log(`[dev] ignoring ${stripped.join(', ')} — it would stop Electron opening a window`)
 }
 
-/** Where the app keeps a profile when nothing overrides it; only ever read from here. */
-const ownProfile = () =>
-  process.platform === 'win32'
-    ? join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon')
-    : process.platform === 'darwin'
-      ? join(homedir(), 'Library', 'Application Support', 'autosermon')
-      : join(env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'autosermon')
+/**
+ * Where the speech models to copy with --with-models are: the dev profile's,
+ * else the installed app's own. Only ever read from.
+ */
+const modelsSource = () => {
+  const dev = join(ROOT, '.cache', 'profiles', 'dev', 'models')
+  if (existsSync(dev)) return dev
+  const own =
+    process.platform === 'win32'
+      ? join(env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon')
+      : process.platform === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support', 'autosermon')
+        : join(env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'autosermon')
+  return join(own, 'models')
+}
 
 if (profile !== null) {
   if (!/^[\w-]+$/.test(profile ?? '')) {
@@ -69,8 +80,8 @@ if (profile !== null) {
   }
   mkdirSync(dir, { recursive: true })
   if (flag('with-models')) {
-    const models = join(ownProfile(), 'models')
-    if (existsSync(models) && !existsSync(join(dir, 'models'))) {
+    const models = modelsSource()
+    if (existsSync(models) && models !== join(dir, 'models') && !existsSync(join(dir, 'models'))) {
       cpSync(models, join(dir, 'models'), { recursive: true, filter: (src) => !src.endsWith('.part') })
       console.log(`[dev] copied your speech models into ${profile}`)
     }

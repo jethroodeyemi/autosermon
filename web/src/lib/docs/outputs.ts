@@ -102,7 +102,7 @@ export const OUTPUTS: DocGroup = {
             'Click + to duplicate the theme you are editing. New themes start as copies.',
             'Right-click a theme to attach it to a screen, duplicate it or delete it. You cannot delete the last theme of each kind.',
             'The built-in themes are Scripture and AI notes, plus a scripture and a notes theme each for Stage, Back screen, Livestream and Audience.',
-            'The built-in scripture themes have no background, so the media layer shows behind the verse, or black when it is empty. Livestream keeps its green, for keying.'
+            'The built-in scripture and AI notes themes have no background, so the media layer shows behind the words, or black when it is empty. Livestream’s keep their green, for keying.'
           ]
         },
         {

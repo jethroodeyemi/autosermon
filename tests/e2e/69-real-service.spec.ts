@@ -22,7 +22,7 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, readFileSync, readdirSync, writeFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { devModels, invoke, launch, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { songSlides } from '../../src/main/services/docs/songbook'
 import { segmentKind } from '../../src/main/services/docs/service-plan'
@@ -133,10 +133,7 @@ test('plays a whole recorded service into the app and writes down what it did', 
 
   /* ------------------------------------------------ the speech engine */
 
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
-      : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+  const root = devModels()
   // ENGINE names the engine folder, so an accelerated build can be replayed too.
   const engineDir = join(root, process.env.ENGINE ?? 'bin')
   const binary = [join(engineDir, 'whisper-cli.exe'), join(engineDir, 'whisper-cli')].find((p) => existsSync(p))

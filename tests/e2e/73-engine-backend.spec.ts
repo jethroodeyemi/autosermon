@@ -13,13 +13,10 @@
 import { expect, test } from '@playwright/test'
 import { existsSync, mkdirSync, readdirSync, copyFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { devModels, invoke, launch, type Harness } from './helpers'
 import type { LocalEngineInfo } from '../../src/shared/ipc'
 
-const root =
-  process.platform === 'win32'
-    ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
-    : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+const root = devModels()
 
 /** The engine folder to test, so an accelerated build can be pointed at. */
 const engineDir = join(root, process.env.ENGINE ?? 'bin')

@@ -24,7 +24,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, copyFi
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
-import { goTo, hasSecret, invoke, launch, storeState, type Harness } from './helpers'
+import { devModels, goTo, hasSecret, invoke, launch, storeState, type Harness } from './helpers'
 import { makeId } from '../../src/shared/defaults'
 import { corpusSongs } from '../asr/corpus-songs'
 import { parseReferences } from '../../src/main/services/bible/parser'
@@ -310,10 +310,7 @@ test('the app runs this whole service', async () => {
 
   /* ------------------------------------------------------- speech engine */
 
-  const root =
-    process.platform === 'win32'
-      ? join(process.env.APPDATA ?? '', 'autosermon', 'models')
-      : join(process.env.HOME ?? '', '.config', 'autosermon', 'models')
+  const root = devModels()
   const engineDir = join(root, ENGINE)
   /*
    * NVIDIA's pair is a second local engine, and nothing about it is a .bin

@@ -166,11 +166,12 @@ const COLLECTION_VERSION = 1
 /**
  * Collections whose files have moved on a version.
  *
- * Themes and layouts are at 2: a file written before it gets the built-ins
- * that now ship with no fill cleared, once (see load()). Once, because a
- * church that later picks the old fill again has chosen it.
+ * A file written before one gets the built-ins that now ship with no fill
+ * cleared, once (see load() and SHIPPED_FILLS): themes and scripture layouts
+ * at 2, AI notes layouts at 3. Once, because a church that later picks the old
+ * fill again has chosen it.
  */
-const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 2 }
+const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 3 }
 const versionOf = (name: CollectionName): number => COLLECTION_VERSIONS[name] ?? COLLECTION_VERSION
 
 /** The same fill as one that shipped: nothing picked, dimmed or pointed at a file since. */
@@ -893,22 +894,25 @@ class LibraryStore {
 
     /*
      * Built-ins that now ship with no fill, so a background from the media
-     * dock shows behind them: every scripture theme but the livestream's
-     * green, and the Stage, Back screen and Audience slide themes. A library
-     * written before holds the fills they shipped with (SHIPPED_FILLS); each
-     * one still exactly that is cleared, and anything a church chose stays.
+     * dock shows behind them: every scripture and AI notes theme but the
+     * livestream's green, and the Stage, Back screen and Audience slide
+     * themes. A library written before holds the fills they shipped with
+     * (SHIPPED_FILLS); each one still exactly that is cleared, and anything a
+     * church chose stays.
      */
-    const clearShipped = <T extends { id: Id; background: Background }>(list: T[]): T[] =>
+    const clearShipped = <T extends { id: Id; background: Background }>(list: T[], since: number): T[] =>
       list.map((entry) => {
         const shipped = SHIPPED_FILLS[entry.id]
-        return shipped && sameFill(entry.background, shipped) ? { ...entry, background: noFill() } : entry
+        return shipped && since < shipped.clearedIn && sameFill(entry.background, shipped.fill)
+          ? { ...entry, background: noFill() }
+          : entry
       })
     if (themes.version < versionOf('themes')) {
-      this.themes = clearShipped(this.themes)
+      this.themes = clearShipped(this.themes, themes.version)
       this.markDirty('themes')
     }
     if (layouts.version < versionOf('layouts')) {
-      this.layouts = clearShipped(this.layouts)
+      this.layouts = clearShipped(this.layouts, layouts.version)
       this.markDirty('layouts')
     }
     const seedSchedule = schedules.missing && this.schedules.length === 0

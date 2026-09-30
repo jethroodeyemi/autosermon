@@ -6,8 +6,8 @@
  * layer and the real on-disk library — not a mocked renderer.
  */
 import { _electron as electron, type CDPSession, type ElectronApplication, type Page } from '@playwright/test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 export interface Harness {
@@ -84,6 +84,23 @@ export const NO_AI_KEYS: Record<string, string> = {
   GEMINI_API_KEY: '',
   GOOGLE_API_KEY: '',
   GROQ_API_KEY: ''
+}
+
+/**
+ * The speech engines and models the specs borrow rather than download.
+ *
+ * AUTOSERMON_TEST_MODELS, else the dev profile's (scripts/dev.mjs keeps it in
+ * .cache/profiles/dev), else the app's own profile. On a machine with the
+ * Microsoft Store copy installed, that last one is the church's, and the
+ * specs no longer look there first.
+ */
+export const devModels = (): string => {
+  if (process.env.AUTOSERMON_TEST_MODELS) return process.env.AUTOSERMON_TEST_MODELS
+  const dev = join(ROOT, '.cache', 'profiles', 'dev', 'models')
+  if (existsSync(dev)) return dev
+  return process.platform === 'win32'
+    ? join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'autosermon', 'models')
+    : join(homedir(), '.config', 'autosermon', 'models')
 }
 
 /** Whether the in-app Clerk sign-in form can be exercised on this machine. */
