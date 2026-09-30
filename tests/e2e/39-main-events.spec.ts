@@ -23,7 +23,7 @@
  */
 import { expect, test, type ElectronApplication, type Page } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { writeWorkspace } from './propresenter-fixture'
@@ -268,6 +268,7 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'transcription:detection',
   'transcription:note',
   'transcription:request',
+  'transcription:version',
   'propresenter:progress',
   'program:state',
   'timer:state',
@@ -667,6 +668,28 @@ test.describe('transcription events over a real socket', () => {
 
     const strip = await storeState<HeardRequest[]>(h.page, 'requests')
     expect(strip.some((r) => r.id === event.request.id), 'the strip shows what the event carried').toBe(true)
+  })
+
+  test('transcription:version says which installed version the preacher named, and it is now in use', async () => {
+    // A second installed version, so naming one has somewhere to go.
+    const file = join(mkdtempSync(join(tmpdir(), 'spec39-web-')), 'WEB.json')
+    writeFileSync(
+      file,
+      JSON.stringify({
+        translation: { id: 'WEB', name: 'World English Bible', language: 'en', copyright: 'Public domain.' },
+        verses: [{ b: 43, c: 3, v: 16, t: 'For God so loved the world, that he gave his one and only Son.' }]
+      })
+    )
+    await invoke(h.page, 'bible:importFile', [file])
+    await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'KJV' } })
+    await freshSession(h.page)
+    await clearEvents(h.page)
+    asr.say('Let us read it from the World English Bible.')
+
+    const event = await waitFor(h.page, 'transcription:version', (e) => e.id === 'WEB')
+    expect(event.said).toMatch(/world english bible/i)
+    await expect.poll(() => storeState<string>(h.page, 'translation')).toBe('WEB')
+    await invoke(h.page, 'settings:patch', { bible: { defaultTranslation: 'KJV' } })
   })
 })
 
