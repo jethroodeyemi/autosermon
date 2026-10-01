@@ -42,6 +42,7 @@ import type {
   Settings,
   AutoLiveKind,
   Slide,
+  StageLayout,
   TextTemplate,
   Theme,
   TimerState,
@@ -232,6 +233,30 @@ const sessionKindNow = (state: AppState): SegmentKind | null => {
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
 export type { LeftTab, LibraryView }
+
+/*
+ * Panel sizes saved here and not yet seen back from the main process.
+ *
+ * Settings come back whole on every change, from whatever patch caused it. A
+ * change sent before a drag but answered after it carried the old sizes, the
+ * store took them, and the next screen to mount read them: a pane the
+ * operator had just widened opened at its old width. A size stays in force
+ * here until main's copy agrees with it.
+ */
+const pendingPanels = new Map<string, number[]>()
+
+const sameSizes = (a: number[] | undefined, b: number[]): boolean =>
+  !!a && a.length === b.length && a.every((v, i) => v === b[i])
+
+const withPendingPanels = (incoming: Settings): Settings => {
+  if (pendingPanels.size === 0) return incoming
+  const panels = { ...incoming.panels }
+  for (const [groupId, sizes] of pendingPanels) {
+    if (sameSizes(incoming.panels?.[groupId], sizes)) pendingPanels.delete(groupId)
+    else panels[groupId] = sizes
+  }
+  return { ...incoming, panels }
+}
 export type VerseTab = 'chat' | 'bible'
 export type DetFilter = 'All' | 'Verses' | 'AI Notes' | 'Starred'
 
@@ -290,6 +315,8 @@ export interface AppState {
   props: Prop[]
   messages: Message[]
   messageThemes: MessageTheme[]
+  /** What stage screens show. */
+  stageLayouts: StageLayout[]
   deleted: import('@shared/ipc').LibrarySnapshot['deleted']
 
   /* ----------------------------------------------- navigation / ui */
@@ -298,6 +325,8 @@ export interface AppState {
   /** What the Library tab lists under its folders and playlists. */
   libraryView: LibraryView
   verseTab: VerseTab
+  /** The output the Program preview mirrors, or 'all'. Kept here so changing screens does not reset it. */
+  programWatching: string
   settingsPage: string
   settingsTab: string | null
   activePlaylistId: Id | null
@@ -390,7 +419,8 @@ export interface AppState {
    */
   addSlideTo: { slides: Slide[]; label: string; kind?: ItemKind } | null
   assistantOpen: boolean
-  mediaModal: null | 'media' | 'image' | 'video'
+  /** 'pick' chooses one picture or video for a caller (lib/mediaPick.ts) rather than adding slides. */
+  mediaModal: null | 'media' | 'image' | 'video' | 'pick'
   translationsModal: boolean
   /** Quick import, open as itself, as New song, or as the AI slide builder. */
   quickImportOpen: boolean | 'song' | 'ai'
@@ -407,6 +437,8 @@ export interface AppState {
   updateOpen: boolean
   /** The editor, open on a prop or a message theme rather than an item. */
   overlayEditor: { kind: 'prop' | 'messageTheme'; id: Id } | null
+  /** The stage layout editor, open on a layout (null: the first). */
+  stageEditor: { layoutId: Id | null; outputId?: Id | null } | null
 
   /* -------------------------------------------------------- assistant */
   assistantMessages: AssistantMessage[]
@@ -444,6 +476,7 @@ export interface AppActions {
   /** The Library tab with a playlist's items listed; `id` also makes it the open playlist. */
   showPlaylist: (id?: Id | null) => void
   setVerseTab: (tab: VerseTab) => void
+  setProgramWatching: (id: string) => void
   setSettingsPage: (page: string, tab?: string | null) => void
   setActiveItem: (id: Id | null) => void
   setActivePlaylist: (id: Id | null) => void
@@ -492,6 +525,14 @@ export interface AppActions {
   deleteMessage: (id: Id) => Promise<void>
   saveMessageTheme: (t: MessageTheme) => Promise<MessageTheme>
   deleteMessageTheme: (id: Id) => Promise<void>
+  /* stage layouts */
+  saveStageLayout: (l: StageLayout) => Promise<StageLayout>
+  deleteStageLayout: (id: Id) => Promise<void>
+  duplicateStageLayout: (id: Id) => Promise<StageLayout>
+  /** Opens the stage layout editor, on this layout or the first. */
+  /** `outputId` is the stage screen it was opened for, when there is one: its Output objects cannot show it. */
+  openStageEditor: (layoutId?: Id | null, outputId?: Id | null) => void
+  closeStageEditor: () => void
   openOverlayEditor: (kind: 'prop' | 'messageTheme', id: Id) => void
   closeOverlayEditor: () => void
   deleteTheme: (id: Id) => Promise<void>
@@ -667,6 +708,7 @@ export const useStore = create<Store>()(
     props: [],
     messages: [],
     messageThemes: [],
+    stageLayouts: [],
     deleted: [],
 
     // Bible, not Service: a service starts with scripture on the screen, and
@@ -675,6 +717,7 @@ export const useStore = create<Store>()(
     leftTab: 'library',
     libraryView: { kind: 'playlist' },
     verseTab: 'bible',
+    programWatching: 'all',
     settingsPage: 'account',
     settingsTab: null,
     activePlaylistId: null,
@@ -739,6 +782,7 @@ export const useStore = create<Store>()(
     tourOpen: false,
     updateOpen: false,
     overlayEditor: null,
+    stageEditor: null,
 
     assistantMessages: [],
     assistantBusy: false,
@@ -777,6 +821,7 @@ export const useStore = create<Store>()(
           props: snapshot.props ?? [],
           messages: snapshot.messages ?? [],
           messageThemes: snapshot.messageThemes ?? [],
+          stageLayouts: snapshot.stageLayouts ?? [],
           deleted: snapshot.deleted,
           displays,
           program,
@@ -1071,7 +1116,7 @@ export const useStore = create<Store>()(
           // (the Settings screen, an import, another window) leaves the UI
           // showing the old value.
           set({
-            settings: e.settings,
+            settings: withPendingPanels(e.settings),
             thumbWidth: e.settings.ui.thumbWidth,
             view: e.settings.ui.view,
             // The chosen translation is mirrored here too, so a change made
@@ -1143,6 +1188,7 @@ export const useStore = create<Store>()(
     savePanelSizes(groupId, sizes) {
       const cur = get().settings
       if (!cur) return
+      pendingPanels.set(groupId, sizes)
       const panels = { ...cur.panels, [groupId]: sizes }
       set({ settings: { ...cur, panels } })
       void api()['settings:patch']({ panels })
@@ -1160,6 +1206,7 @@ export const useStore = create<Store>()(
       set({ leftTab: 'library', libraryView: { kind: 'playlist' } })
     },
     setVerseTab: (verseTab) => set({ verseTab }),
+    setProgramWatching: (programWatching) => set({ programWatching }),
     setSettingsPage: (settingsPage, settingsTab = null) => set({ settingsPage, settingsTab, screen: 'settings' }),
     setActiveItem: (activeItemId) => set({ activeItemId, selectedSlideIndex: 0 }),
     setActivePlaylist: (activePlaylistId) => {
@@ -1201,6 +1248,7 @@ export const useStore = create<Store>()(
         props: snapshot.props ?? [],
         messages: snapshot.messages ?? [],
         messageThemes: snapshot.messageThemes ?? [],
+        stageLayouts: snapshot.stageLayouts ?? [],
         deleted: snapshot.deleted,
         /*
          * The loaded schedule follows its library copy: the timer writes an
@@ -1473,6 +1521,26 @@ export const useStore = create<Store>()(
 
     openOverlayEditor: (kind, id) => set({ overlayEditor: { kind, id } }),
     closeOverlayEditor: () => set({ overlayEditor: null }),
+
+    async saveStageLayout(l) {
+      const saved = await api()['library:saveStageLayout'](l)
+      set((st) => ({ stageLayouts: upsertBy(st.stageLayouts, saved) }))
+      return saved
+    },
+
+    async deleteStageLayout(id) {
+      await api()['library:deleteStageLayout'](id)
+      set((st) => ({ stageLayouts: st.stageLayouts.filter((l) => l.id !== id) }))
+    },
+
+    async duplicateStageLayout(id) {
+      const copy = await api()['library:duplicateStageLayout'](id)
+      set((st) => ({ stageLayouts: upsertBy(st.stageLayouts, copy) }))
+      return copy
+    },
+
+    openStageEditor: (layoutId = null, outputId = null) => set({ stageEditor: { layoutId, outputId } }),
+    closeStageEditor: () => set({ stageEditor: null }),
 
     async applyTheme(itemId, themeId) {
       const theme = get().themes.find((t) => t.id === themeId)

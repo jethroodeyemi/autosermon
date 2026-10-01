@@ -6,10 +6,12 @@
  * because that is what Save writes.
  */
 import React, { useState } from 'react'
-import type { Background, MediaAsset, MediaFit, Slide } from '@shared/types'
+import type { Background, MediaAsset, Slide, SlideAction } from '@shared/types'
 import { PRESET_BACKGROUNDS } from '@shared/defaults'
 import { isBrowsable } from '@shared/media'
 import { ColorField, cx, Input, Select } from '@/components/ui'
+import { FitControls } from '@/components/media/FitControls'
+import { InspectorActions } from './InspectorActions'
 import s from './editor.module.css'
 
 export interface SlideMeta {
@@ -29,9 +31,12 @@ export interface InspectorSlideProps {
   highlightColor: string
   hasTextLayer: boolean
   onMeta: (patch: Partial<SlideMeta>, coalesce?: string) => void
-  onBackground: (bg: Background) => void
+  /** `coalesce` keys a run of edits into one undo step. */
+  onBackground: (bg: Background, coalesce?: string) => void
   onHighlight: (color: string) => void
   onPickMedia: (kind: 'image' | 'video') => void
+  /** The slide's actions; only an item's slides have them, so a theme, prop or message theme passes nothing. */
+  onActions?: (actions: SlideAction[]) => void
 }
 
 const FIELDS: Array<{ key: keyof SlideMeta; label: string; ph: string }> = [
@@ -54,7 +59,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   onMeta,
   onBackground,
   onHighlight,
-  onPickMedia
+  onPickMedia,
+  onActions
 }) => {
   const bg = slide?.background
   const [lastFilled, setLastFilled] = useState<Background>(
@@ -216,29 +222,19 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 options={assets.map((a) => ({ value: a.id, label: a.name }))}
               />
             )}
-            <div className={s.two}>
-              <label className={s.fieldLabel}>
-                Fit
-                <Select
-                  value={bg?.fit ?? 'cover'}
-                  style={{ height: 28 }}
-                  onChange={(e) => onBackground({ ...(bg as Background), fit: e.target.value as MediaFit })}
-                  options={[
-                    { value: 'cover', label: 'Cover' },
-                    { value: 'contain', label: 'Contain' },
-                    { value: 'fill', label: 'Fill' }
-                  ]}
-                />
-              </label>
-              <button
-                type="button"
-                className={s.textBtn}
-                style={{ alignSelf: 'flex-end', height: 28 }}
-                onClick={() => onPickMedia(kind === 'video' ? 'video' : 'image')}
-              >
-                Choose media…
-              </button>
-            </div>
+            <button
+              type="button"
+              className={s.textBtn}
+              style={{ alignSelf: 'flex-start', height: 28 }}
+              onClick={() => onPickMedia(kind === 'video' ? 'video' : 'image')}
+            >
+              Choose media…
+            </button>
+            <FitControls
+              fit={bg?.fit ?? 'cover'}
+              crop={bg?.crop}
+              onChange={(patch, coalesce) => onBackground({ ...(bg as Background), ...patch }, coalesce && `bg:${coalesce}`)}
+            />
             <div className={s.fieldLabel}>
               <div className={s.rowBetween}>
                 Dim
@@ -280,6 +276,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
         {!hasTextLayer && <p className={s.note}>Add a text box to use highlights</p>}
         <ColorField value={highlightColor} title="Highlight color" width={150} onChange={onHighlight} />
       </div>
+
+      {onActions && <InspectorActions actions={slide.actions ?? []} onChange={onActions} />}
     </>
   )
 }

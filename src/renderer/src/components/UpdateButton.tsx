@@ -15,14 +15,18 @@ export const UpdateButton: React.FC = () => {
   const update = useStore((st) => st.update)
   const setOverlay = useStore((st) => st.setOverlay)
 
-  if (update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready') return null
+  if (update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready' && update.state !== 'installing') {
+    return null
+  }
 
   const label =
-    update.state === 'ready'
-      ? 'Restart to update'
-      : update.state === 'downloading'
-        ? `Downloading${typeof update.percent === 'number' ? ` ${Math.round(update.percent)}%` : '…'}`
-        : 'Update available'
+    update.state === 'installing'
+      ? 'Restarting…'
+      : update.state === 'ready'
+        ? 'Restart to update'
+        : update.state === 'downloading'
+          ? `Downloading${typeof update.percent === 'number' ? ` ${Math.round(update.percent)}%` : '…'}`
+          : 'Update available'
 
   return (
     <button

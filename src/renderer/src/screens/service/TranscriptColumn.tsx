@@ -1,0 +1,43 @@
+/**
+ * The left column of the Presentation and Bible screens: the screen's own
+ * list above (the library, or what was detected), the live transcript below,
+ * split by a handle the operator drags.
+ *
+ * The transcript used to sit at the foot of the right column, under the
+ * program and the props, messages and stage tabs, and squeezed all three.
+ * Here it sits beside what it feeds — the verses it detects, the songs it
+ * follows — and the right column is left to what is on the screens.
+ *
+ * One height for both screens, as the right column keeps one width.
+ */
+import React from 'react'
+import { useStore } from '@/store'
+import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { TranscriptPanel } from './TranscriptPanel'
+import r from './rail.module.css'
+
+const PANELS: PanelSpec[] = [
+  { id: 'list', flex: true },
+  { id: 'transcript', defaultSize: 320, minSize: 150, maxSize: 900 }
+]
+const PANEL_IDS = PANELS.map((p) => p.id)
+
+export const TranscriptColumn: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const panels = useStore((st) => st.settings?.panels)
+  const savePanelSizes = useStore((st) => st.savePanelSizes)
+  const split = useLocalPanelSizes('leftColumn', panels, savePanelSizes, PANEL_IDS)
+  return (
+    <PanelGroup
+      id="leftColumn"
+      direction="vertical"
+      panels={PANELS}
+      initialSizes={split.initialSizes}
+      onSizes={split.onSizes}
+    >
+      {children}
+      <div className={r.transcriptSlot} data-left-transcript="">
+        <TranscriptPanel />
+      </div>
+    </PanelGroup>
+  )
+}

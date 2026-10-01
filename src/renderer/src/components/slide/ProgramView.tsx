@@ -20,7 +20,9 @@ import type {
 } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { coerceOutputLayers } from '@shared/props'
-import { SlideView, bgStyle } from './SlideView'
+import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
+import { SlideView, backgroundMedia, bgStyle } from './SlideView'
+import { MediaFrame } from './MediaFrame'
 import { OverlayStack } from './OverlayStack'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
@@ -267,27 +269,25 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
     // most visible thing on the screen is the one thing blackout misses.
     if (!media || media.type === 'none' || state.blackout || output?.blackout || !layers.media) return null
 
-    const url = media.assetId ? resolveAsset?.(media.assetId) : media.value || undefined
+    // A video, or a picture in Scale + Blur or Custom Fit; any other picture is the div's own CSS background.
+    const framed = backgroundMedia(media, resolveAsset)
     return (
       <div
         key={media.assetId ?? media.value}
         data-program-media=""
         style={{ position: 'absolute', inset: 0, ...bgStyle(media, resolveAsset) }}
       >
-        {media.type === 'video' && url && (
-          <video
-            src={url}
+        {framed && (
+          <MediaFrame
+            kind={framed.kind}
+            src={framed.url}
+            fit={media.fit}
+            crop={media.crop}
             autoPlay={media.autoplay !== false}
             loop={media.loop !== false}
             muted={media.muted !== false}
-            playsInline
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: media.fit ?? 'cover'
-            }}
+            style={{ position: 'absolute', inset: 0 }}
+            tag="media"
           />
         )}
         {typeof media.dim === 'number' && media.dim > 0 && (
@@ -442,7 +442,8 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
         position: 'relative',
         width,
         height,
-        background: '#000',
+        // The screen's own colour (a livestream's green), wherever nothing covers it: under the media, after a clear, in a blackout.
+        background: output?.background ?? '#000',
         overflow: 'hidden',
         ...style
       }}
@@ -582,12 +583,6 @@ const DEFAULT_TIMER_PX = 150
 /** The props fade when settings have not said, matching the default setting. */
 const DEFAULT_PROPS_FADE_MS = 600
 
-/** CSS for a media fit, as a background size and as a video's object-fit. */
-const backgroundSize = (fit: Background['fit']): string =>
-  fit === 'contain' ? 'contain' : fit === 'fill' ? '100% 100%' : 'cover'
-const objectFit = (fit: Background['fit']): React.CSSProperties['objectFit'] =>
-  fit === 'contain' ? 'contain' : fit === 'fill' ? 'fill' : 'cover'
-
 /**
  * An output theme's background: colour, gradient, image or video, fitted and
  * dimmed the way the theme editor previews it.
@@ -604,12 +599,20 @@ const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animati
 }) => {
   const [entrance] = useState(animation)
   const dim = typeof bg.dim === 'number' && bg.dim > 0 ? Math.min(1, bg.dim) : 0
+  // A picture in Scale + Blur or Custom Fit is an element, like a video; otherwise it is this div's background.
+  const framed: 'image' | 'video' | null = !url
+    ? null
+    : bg.type === 'video'
+      ? 'video'
+      : bg.type === 'image' && layeredFit(bg.fit)
+        ? 'image'
+        : null
   const fill: React.CSSProperties =
     bg.type === 'image'
-      ? url
+      ? url && !framed
         ? {
             backgroundImage: `url("${url}")`,
-            backgroundSize: backgroundSize(bg.fit),
+            backgroundSize: backgroundSizeOf(bg.fit),
             backgroundPosition: 'center',
             backgroundRepeat: 'no-repeat',
             backgroundColor: '#000'
@@ -620,14 +623,17 @@ const ThemeBackdrop: React.FC<{ bg: Background; url: string | undefined; animati
         : { background: bg.value || '#000' }
   return (
     <div data-program-backdrop={bg.type} style={{ position: 'absolute', inset: 0, ...fill, animation: entrance }}>
-      {bg.type === 'video' && url && (
-        <video
+      {framed && url && (
+        <MediaFrame
+          kind={framed}
           src={url}
+          fit={bg.fit}
+          crop={bg.crop}
           autoPlay={bg.autoplay !== false}
           loop={bg.loop !== false}
           muted={bg.muted !== false}
-          playsInline
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: objectFit(bg.fit) }}
+          style={{ position: 'absolute', inset: 0 }}
+          tag="theme"
         />
       )}
       {dim > 0 && <div style={{ position: 'absolute', inset: 0, background: `rgba(0,0,0,${dim})` }} />}

@@ -11,7 +11,6 @@ import type {
   DisplayLayout,
   LayoutRegionKind,
   MediaAsset,
-  MediaFit,
   TextAlign,
   TextStyle,
   Theme,
@@ -32,6 +31,7 @@ import {
   useMenu,
   type MenuItemSpec
 } from '@/components/ui'
+import { FitControls } from '@/components/media/FitControls'
 import s from './layout.module.css'
 
 /** The five swatches the design shows, in the design's order. */
@@ -731,17 +731,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
             {pool.length === 0 && (
               <p className={s.hint}>No {mediaKind}s in the media library</p>
             )}
-            <Segmented
-              fill
-              size="xs"
-              value={bg.fit ?? 'cover'}
-              options={[
-                { value: 'contain' as MediaFit, label: 'Contain', title: 'Fit the whole frame inside the screen' },
-                { value: 'cover' as MediaFit, label: 'Cover', title: 'Fill the screen, cropping the overflow' },
-                { value: 'fill' as MediaFit, label: 'Fill', title: 'Stretch to the screen' }
-              ]}
-              onChange={(fit) => setBackground({ fit })}
-            />
+            <FitControls fit={bg.fit ?? 'cover'} crop={bg.crop} onChange={(patch) => setBackground(patch)} />
             {bg.type === 'video' && (
               <div className={s.inline}>
                 <Check label="Loop" checked={bg.loop !== false} onChange={(loop) => setBackground({ loop })} />

@@ -33,17 +33,103 @@ export const REOPEN_WAIT_MINUTES = 10
 /** A single-quoted PowerShell string. */
 const quoted = (value: string): string => `'${value.replace(/'/g, "''")}'`
 
-/** The watcher's script: wait for the app, then the installer, then open the app. */
+/** How long the "Updating" window waits for the new version's window before closing anyway. */
+export const SHOWN_WAIT_SECONDS = 60
+
+/**
+ * A small "Updating AutoSermon" window, kept up from the moment the app closes
+ * until the new version's window is on the screen.
+ *
+ * The installer runs silently, and on a real machine — antivirus reading an
+ * 80 MB installer, an older disk — that is twenty seconds to a minute of
+ * nothing on the screen after the app has gone. An operator took that for a
+ * failed update and opened the old copy by hand. Measured on this machine:
+ * twenty seconds from the app closing to the new one starting.
+ */
+const progressWindow = (): string[] => [
+  'Add-Type -AssemblyName System.Windows.Forms',
+  'Add-Type -AssemblyName System.Drawing',
+  '[System.Windows.Forms.Application]::EnableVisualStyles()',
+  '$f = New-Object System.Windows.Forms.Form',
+  "$f.Text = 'AutoSermon'",
+  "$f.FormBorderStyle = 'FixedDialog'",
+  '$f.ControlBox = $false',
+  "$f.StartPosition = 'CenterScreen'",
+  '$f.TopMost = $true',
+  '$f.ClientSize = New-Object System.Drawing.Size(380, 108)',
+  '$f.BackColor = [System.Drawing.Color]::FromArgb(24, 24, 27)',
+  '$f.ForeColor = [System.Drawing.Color]::White',
+  '$t = New-Object System.Windows.Forms.Label',
+  "$t.Text = 'Updating AutoSermon'",
+  "$t.Font = New-Object System.Drawing.Font('Segoe UI', 11, [System.Drawing.FontStyle]::Bold)",
+  '$t.AutoSize = $true',
+  '$t.Location = New-Object System.Drawing.Point(20, 16)',
+  '$s = New-Object System.Windows.Forms.Label',
+  "$s.Text = 'It opens again by itself.'",
+  "$s.Font = New-Object System.Drawing.Font('Segoe UI', 9)",
+  '$s.ForeColor = [System.Drawing.Color]::FromArgb(161, 161, 170)',
+  '$s.AutoSize = $true',
+  '$s.Location = New-Object System.Drawing.Point(20, 44)',
+  '$b = New-Object System.Windows.Forms.ProgressBar',
+  "$b.Style = 'Marquee'",
+  '$b.MarqueeAnimationSpeed = 30',
+  '$b.Location = New-Object System.Drawing.Point(20, 74)',
+  '$b.Size = New-Object System.Drawing.Size(340, 12)',
+  '$f.Controls.AddRange(@($t, $s, $b))',
+  '$f.Show()',
+  // Started through `start /min`, and Windows gives a process's first window the start's show state: it came up minimised.
+  "$f.WindowState = 'Normal'",
+  '$f.Activate()',
+  // A window that is waited for without its messages being handled reads as "Not responding": every wait pumps them.
+  'function Pump($ms) { $end = (Get-Date).AddMilliseconds($ms); while ((Get-Date) -lt $end) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50 } }'
+]
+
+/**
+ * The watcher's script: show the "Updating" window, wait for the app, then the
+ * installer, then open the app, and close the window once the new version's
+ * own window is up.
+ */
 export const reopenScript = (installer: string, exe: string, pid: number): string => {
   const process = win32.basename(installer).replace(/\.exe$/i, '')
+  const app = win32.basename(exe).replace(/\.exe$/i, '')
   return [
-    `Wait-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue`,
+    ...progressWindow(),
+    `while (Get-Process -Id ${Math.trunc(pid)} -ErrorAction SilentlyContinue) { Pump 200 }`,
     `$until = (Get-Date).AddMinutes(${REOPEN_WAIT_MINUTES})`,
     // The installer is started before the app quits and waits for it to close; give it a moment to be seen.
-    'Start-Sleep -Seconds 2',
-    `while ((Get-Process -Name ${quoted(process)} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $until)) { Start-Sleep -Milliseconds 500 }`,
-    `Start-Process -FilePath ${quoted(exe)}`
+    'Pump 2000',
+    `while ((Get-Process -Name ${quoted(process)} -ErrorAction SilentlyContinue) -and ((Get-Date) -lt $until)) { Pump 300 }`,
+    `Start-Process -FilePath ${quoted(exe)}`,
+    `$shown = (Get-Date).AddSeconds(${SHOWN_WAIT_SECONDS})`,
+    `while ((Get-Date) -lt $shown) { if (Get-Process -Name ${quoted(app)} -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }) { break }; Pump 300 }`,
+    '$f.Close()'
   ].join('; ')
+}
+
+/**
+ * The same for a Mac, where Squirrel's helper (ShipIt) swaps the app once it
+ * has quit and is meant to open it again.
+ *
+ * In case it does not, this waits for the app to go and for ShipIt to finish,
+ * then opens the app itself. Opening an app that is already running only
+ * brings it forward, so if ShipIt did reopen it nothing changes.
+ */
+export const macReopenScript = (bundle: string, pid: number): string =>
+  [
+    `while kill -0 ${Math.trunc(pid)} 2>/dev/null; do sleep 0.5; done`,
+    'sleep 2',
+    `i=0; while pgrep -f ShipIt >/dev/null 2>&1 && [ $i -lt ${REOPEN_WAIT_MINUTES * 120} ]; do sleep 0.5; i=$((i+1)); done`,
+    'sleep 1',
+    `open ${shQuoted(bundle)}`
+  ].join('\n')
+
+/** A single-quoted POSIX shell string. */
+const shQuoted = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`
+
+/** Starts the Mac watcher so it outlives this process. */
+export const reopenAfterMacUpdate = (bundle: string, pid: number = process.pid): void => {
+  if (process.platform !== 'darwin') return
+  spawn('/bin/sh', ['-c', macReopenScript(bundle, pid)], { detached: true, stdio: 'ignore' }).unref()
 }
 
 /** The command line that starts the watcher: cmd's `start`, then PowerShell with the script encoded. */

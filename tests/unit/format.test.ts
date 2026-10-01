@@ -158,12 +158,12 @@ describe('reading a service back off disk', () => {
 
   it('keeps where a theme puts the words', () => {
     const theme = coerceTheme({
-      id: 'theme-livestream',
-      name: 'Livestream',
+      id: 'theme-lower-third',
+      name: 'Lower third',
       textRect: { x: 120, y: 726, w: 1680, h: 250 }
     })
-    // Without this the lower third comes back centred, and the livestream,
-    // the audience screen and the stage all show the same thing.
+    // Without this the lower third comes back centred, and every theme that
+    // places the words shows them in the same place.
     expect(theme?.textRect).toEqual({ x: 120, y: 726, w: 1680, h: 250 })
   })
 

@@ -13,6 +13,7 @@ import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
 import { useStore } from '@/store'
 import { Button, cx } from '@/components/ui'
+import { SlideActionBadges } from './slideActions'
 import s from './service.module.css'
 
 /* ----------------------------------------------------------- helpers */
@@ -37,11 +38,13 @@ export const slideExcerpt = (slide: Slide): string => {
 /**
  * Deep-copies a slide with fresh ids so it can be pasted or duplicated. A
  * theme's stamped layers keep theirs, so the next theme applied replaces them.
+ * Its actions come with it, each a copy of its own.
  */
 export const cloneSlide = (slide: Slide): Slide => ({
   ...slide,
   id: makeId(),
-  layers: slide.layers.map((l) => ({ ...l, id: copiedLayerId(l, makeId) }) as Layer)
+  layers: slide.layers.map((l) => ({ ...l, id: copiedLayerId(l, makeId) }) as Layer),
+  ...(slide.actions ? { actions: slide.actions.map((a) => ({ ...a, id: makeId() })) } : {})
 })
 
 /** Re-exported so the service screens keep their existing import. */
@@ -135,7 +138,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       onContextMenu={(e) => onContext(index, e)}
     >
       <div className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}>
-        <SlideView transparency
+        <SlideView transparency still
           slide={slide}
           width={width - 2}
           timerSeconds={timerSeconds}
@@ -143,6 +146,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
           timerLabel={timerLabel}
           resolveAsset={resolveAsset}
         />
+        {slide.actions?.length ? <SlideActionBadges actions={slide.actions} /> : null}
       </div>
 
       <div className={s.cardMeta}>

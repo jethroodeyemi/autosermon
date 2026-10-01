@@ -12,14 +12,14 @@ export const SERVICE: DocGroup = {
       sections: [
         {
           h: 'The Presentation screen',
-          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left, the open item’s slides with the media dock under them in the middle, and the program preview and live transcript on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
+          p: 'Three panes, resized by dragging the edges between them: the Library and AI notes tabs on the left with the live transcript below them, the open item’s slides with the media dock under them in the middle, and the Program preview with the Props, Messages and Stage tabs on the right. The Library tab lists folders and playlists at the top and the items of the one you click below; drag the line between them to resize, and double-click it to reset.'
         },
         {
           h: 'Items and folders',
           p: 'Everything you show is an item: a song, a presentation, scripture or media. Every item lives in a library folder; a new library starts with Songs, Presentations, Scripture and Service assets. To find anything, press Ctrl+K (⌘K on Mac) and search by title, artist or a line of a lyric; Enter opens the result and Shift+Enter sends it live.',
           list: [
             'New folder: on the Library tab, click the + beside Folders.',
-            'Click a folder to list its items below, and click it again to list every item.',
+            'Click a folder or playlist to list its items below; click it again to close the list.',
             'Right-click a folder to open, rename or delete it, or to make a folder inside it.'
           ],
           note: 'Deleting a folder never deletes its items. Items in a folder inside another move up to that folder; items in a top-level folder go back to the folder for their kind, such as Songs.'
@@ -72,10 +72,22 @@ export const SERVICE: DocGroup = {
           ]
         },
         {
+          h: 'Slide actions',
+          p: 'A slide can do more when it goes live, as in ProPresenter. Right-click a slide, or a selection, and choose Add action. Slides with actions show small icons in the corner of the thumbnail; hover them to see what they do.',
+          list: [
+            'Clear: take down everything, the media, the props or the messages.',
+            'Media…, or Media action… on the same menu: put a picture or video from the media library on the media layer.',
+            'Props and Message: show or hide one. A message shows with the words last typed into it.',
+            'Timer: start, pause or reset the timer, move to the next session, or start a session from the loaded schedule.',
+            'Stage, Stage message… and Hide stage message: change what the stage screens show.'
+          ],
+          note: 'Actions run when the slide is sent live: a click, a hotkey, Next and Previous, the phone remote, the API, the director or a session trigger. Clear all runs before the slide goes up; the rest run after it, in order. To remove one, use Actions on the same menu, or the Slide tab of the slide editor. An action whose prop, message or file has been deleted is skipped.'
+        },
+        {
           h: 'Removing and restoring',
           list: [
             'Remove from playlist, on the right-click menu of an item under a playlist, takes the item out of this service only.',
-            'Delete from library, on the right-click menu of an item under a folder or All items, or under ··· above the slides, deletes the item and takes it out of every playlist.',
+            'Delete from library, on the right-click menu of an item under a folder, or under ··· above the slides, deletes the item and takes it out of every playlist.',
             'Deleted items wait in Settings → Recovery for 60 days, or as long as Keep deleted items for says. Restore puts an item back in the library and in its playlists.'
           ],
           note: 'Recovery holds items, playlists and schedules. Deleted slides and folders cannot be restored.'
@@ -176,6 +188,7 @@ export const SERVICE: DocGroup = {
           h: 'Managing themes',
           p: 'Settings → Themes shows the built-in themes and your own, each with Preview, Edit and Duplicate; right-click one to rename, export or delete it. Built-in themes cannot be renamed or deleted.',
           list: [
+            'Built in: Clean, Lower third, Bold, Serif, Boxed and Gradient. Duplicate one to make it your own.',
             '+ New theme opens a new theme in the slide editor.',
             'Save as theme…, in the slide editor\'s Save ▾ menu, makes a theme from the slide you are on.',
             'Import brings in .astheme files; Export writes one.',
@@ -186,7 +199,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Editing a theme',
-          p: 'A theme opens in the slide editor as one sample slide. Set the background in the Slide tab and the text style in the Text tab, add any layers, and save.'
+          p: 'A theme opens in the slide editor as one sample slide. Set the background in the Slide tab and the text style in the Text tab, move the sample text to where the words should go, add any layers, and save.'
         },
         {
           h: 'Scripture themes',

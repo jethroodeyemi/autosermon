@@ -2,7 +2,7 @@
  * The pane between the program preview and the live transcript.
  *
  * ProPresenter keeps props, messages, timers and the rest as tabs of one
- * panel at the bottom right; this is that panel. Props and Messages today,
+ * panel at the bottom right; this is that panel. Props, Messages and Stage,
  * built so another tab is one more entry in TABS.
  */
 import React from 'react'
@@ -12,16 +12,18 @@ import r from './rail.module.css'
 import { isOneOf, usePref } from './railPrefs'
 import { PropsTab } from './PropsTab'
 import { MessagesTab } from './MessagesTab'
+import { StageTab } from './StageTab'
 
-type RailTab = 'props' | 'messages'
+type RailTab = 'props' | 'messages' | 'stage'
 
 const TABS: Array<{ id: RailTab; label: string }> = [
   { id: 'props', label: 'Props' },
-  { id: 'messages', label: 'Messages' }
+  { id: 'messages', label: 'Messages' },
+  { id: 'stage', label: 'Stage' }
 ]
 
 export const RailPane: React.FC = () => {
-  const [tab, setTab] = usePref<RailTab>('autosermon.rail.tab', 'props', isOneOf<RailTab>('props', 'messages'))
+  const [tab, setTab] = usePref<RailTab>('autosermon.rail.tab', 'props', isOneOf<RailTab>('props', 'messages', 'stage'))
   return (
     <section className={r.pane} data-rail-pane={tab}>
       <div className={r.tabsRow}>
@@ -41,7 +43,7 @@ export const RailPane: React.FC = () => {
           ))}
         </div>
       </div>
-      {tab === 'messages' ? <MessagesTab /> : <PropsTab />}
+      {tab === 'messages' ? <MessagesTab /> : tab === 'stage' ? <StageTab /> : <PropsTab />}
     </section>
   )
 }

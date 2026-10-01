@@ -9,6 +9,7 @@
 import React from 'react'
 import type { Output, OutputLayers } from '@shared/types'
 import { coerceOutputLayers } from '@shared/props'
+import { isStageOutput } from '@shared/stage'
 import { useStore } from '@/store'
 import { Card, useToast } from '@/components/ui'
 import { NoteRow } from '../SettingsScreen'
@@ -59,18 +60,25 @@ export const LayersCard: React.FC = () => {
                   <th scope="row" style={{ ...cell, textAlign: 'left', fontWeight: 500, whiteSpace: 'nowrap' }}>
                     {label}
                   </th>
-                  {outputs.map((o) => (
-                    <td key={o.id} style={cell}>
-                      <input
-                        type="checkbox"
-                        checked={coerceOutputLayers(o.layers)[layer]}
-                        aria-label={`${label} on ${o.name}`}
-                        data-layer={layer}
-                        data-output={o.id}
-                        onChange={(e) => set(o, layer, e.target.checked)}
-                      />
-                    </td>
-                  ))}
+                  {outputs.map((o) =>
+                    // A stage screen paints its stage layout, not the program's layers.
+                    isStageOutput(o) ? (
+                      <td key={o.id} style={{ ...cell, color: 'var(--fg-faint)' }} title="Stage screen">
+                        –
+                      </td>
+                    ) : (
+                      <td key={o.id} style={cell}>
+                        <input
+                          type="checkbox"
+                          checked={coerceOutputLayers(o.layers)[layer]}
+                          aria-label={`${label} on ${o.name}`}
+                          data-layer={layer}
+                          data-output={o.id}
+                          onChange={(e) => set(o, layer, e.target.checked)}
+                        />
+                      </td>
+                    )
+                  )}
                 </tr>
               ))}
             </tbody>

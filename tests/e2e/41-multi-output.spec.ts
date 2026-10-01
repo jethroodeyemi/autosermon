@@ -866,7 +866,10 @@ test('a configured set of screens comes back after a restart', async () => {
   expect(back, 'the second screen did not survive the restart').toBeDefined()
   expect(back!.name).toBe(`${P} Restart stage`)
   expect(back!.showTimer).toBe(true)
-  expect(back!.blackout).toBe(true)
+  // Everything about the screen comes back but its blackout: that was a moment
+  // of the last service, and a screen starting black left an operator looking
+  // for why nothing reached it (104-desk-fixes.spec.ts).
+  expect(back!.blackout).toBe(false)
   expect(back!.enabled).toBe(false)
   expect(back!.windowed, 'a placeholder is still a placeholder after a restart').toBe(true)
 

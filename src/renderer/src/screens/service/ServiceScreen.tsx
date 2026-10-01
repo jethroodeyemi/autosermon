@@ -39,9 +39,12 @@ import { DestinationDialog, type Destination } from '@/overlays/DestinationDialo
 import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from './MediaDock'
 import { LibrarySidebar } from './LibrarySidebar'
+import { TranscriptColumn } from './TranscriptColumn'
 import { RAIL_PANEL, RightRail, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { cloneSlide, slideText, useAssetResolver } from './SlideCard'
+import { useSlideActionMenu } from './slideActions'
+import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
 
@@ -143,6 +146,7 @@ export const ServiceScreen: React.FC = () => {
   const setActivePlaylist = useStore((st) => st.setActivePlaylist)
 
   const { menu, openAt, openUnder } = useMenu()
+  const slideActions = useSlideActionMenu()
   const { push } = useToast()
   const resolveAsset = useAssetResolver()
   const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS)
@@ -367,7 +371,11 @@ export const ServiceScreen: React.FC = () => {
           const raw = text.includes('\n\n') ? text.split(/\n\s*\n/) : text.split(/\n/)
           const parts = raw.map((p) => p.trim()).filter(Boolean)
           if (parts.length < 2) continue
-          const made = parts.map((p) => replaceFirstText(cloneSlide(slide), p))
+          // The slide's actions stay with its first part: one slide shown in three goes is still one cue.
+          const made = parts.map((p, i) => {
+            const part = replaceFirstText(cloneSlide(slide), p)
+            return i === 0 ? part : withActions(part, [])
+          })
           slides.splice(index, 1, ...made)
           split += 1
           produced += made.length
@@ -823,6 +831,9 @@ export const ServiceScreen: React.FC = () => {
         { label: many ? `Copy ${selection.length} slides` : 'Copy slide', right: keyLabel('Mod+C'), onSelect: () => copySlides(many ? selection : [index]) },
         { label: 'Add to quick outputs', onSelect: () => void addToQuickOutputs(index) },
         { sep: true },
+        // What the slides do as they go live, as ProPresenter's Add Action and Add Media Action.
+        ...slideActions.entries(item, targets),
+        { sep: true },
         {
           label: many ? `Group ${count} slides` : 'Group',
           items: [
@@ -877,6 +888,7 @@ export const ServiceScreen: React.FC = () => {
       openEditor,
       selection,
       setOverlay,
+      slideActions,
       slideThemeItems,
       splitSlides,
       updateSlides
@@ -1156,11 +1168,14 @@ export const ServiceScreen: React.FC = () => {
         onSizes={onSizes}
         className={s.screen}
       >
-        <LibrarySidebar
-          onAddContent={openAddContent}
-          itemMenuFor={itemMenuFor}
-          addContentItems={addContentItems}
-        />
+        {/* The library, above the transcript of the service it is being shown in. */}
+        <TranscriptColumn>
+          <LibrarySidebar
+            onAddContent={openAddContent}
+            itemMenuFor={itemMenuFor}
+            addContentItems={addContentItems}
+          />
+        </TranscriptColumn>
         {stage}
         <RightRail className={s.rail} />
       </PanelGroup>
@@ -1281,6 +1296,7 @@ export const ServiceScreen: React.FC = () => {
         )}
       </Modal>
 
+      {slideActions.dialogs}
       {menu}
     </>
   )

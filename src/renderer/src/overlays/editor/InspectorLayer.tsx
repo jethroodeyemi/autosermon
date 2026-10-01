@@ -4,8 +4,9 @@
  * layer when you need exact numbers.
  */
 import React from 'react'
-import type { Layer, MediaAsset, MediaFit, Rect } from '@shared/types'
+import type { Layer, MediaAsset, MediaCrop, MediaFit, Rect } from '@shared/types'
 import { Badge, ColorField, cx, Input, Select } from '@/components/ui'
+import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH } from './LayerList'
 import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
@@ -19,7 +20,11 @@ export interface InspectorLayerProps {
   onFill: (color: string) => void
   onStroke: (stroke: { width: number; color: string } | null) => void
   onRadius: (radius: number) => void
-  onMedia: (patch: { assetId?: string; fit?: MediaFit; loop?: boolean; autoplay?: boolean }) => void
+  /** `coalesce` keys a run of edits into one undo step, as onRect's does. */
+  onMedia: (
+    patch: { assetId?: string; fit?: MediaFit; crop?: MediaCrop; loop?: boolean; autoplay?: boolean },
+    coalesce?: string
+  ) => void
   onPickMedia: (kind: 'image' | 'video') => void
   onDuplicate: () => void
   onDelete: () => void
@@ -223,29 +228,11 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               <Input mono value={layer.url} readOnly title="Remote media URL" style={{ height: 28 }} />
             )}
           </div>
-          <div className={s.secLabel} style={{ marginTop: 2 }}>
-            Media fit
-          </div>
-          <div className={s.group}>
-            {(
-              [
-                ['contain', 'Contain', 'Fit the whole frame inside the box'],
-                ['cover', 'Cover', 'Fill the box, cropping the overflow'],
-                ['fill', 'Fill', 'Stretch to the box']
-              ] as Array<[MediaFit, string, string]>
-            ).map(([value, label, title]) => (
-              <button
-                key={value}
-                type="button"
-                className={cx(s.groupBtn, layer.fit === value && s.groupBtnOn)}
-                title={title}
-                aria-pressed={layer.fit === value}
-                onClick={() => onMedia({ fit: value })}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
+          <FitControls
+            fit={layer.fit}
+            crop={layer.crop}
+            onChange={(patch, coalesce) => onMedia(patch, coalesce && `${coalesce}:${layer.id}`)}
+          />
           {layer.kind === 'video' && (
             <>
               <label className={s.check}>

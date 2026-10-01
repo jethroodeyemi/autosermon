@@ -344,7 +344,8 @@ const fireTrigger = (session: Session): void => {
   const index = clamp(session.triggerSlideIndex ?? 0, 0, order.length - 1)
   const slide = order[index]
   if (!slide) return
-  ctx.services.program?.show({ type: 'slide', itemId: item.id, slideIndex: index, slide })
+  // Sent live as the operator moving the service, so the slide's actions run.
+  ctx.services.program?.show({ type: 'slide', itemId: item.id, slideIndex: index, slide }, { actions: true })
 }
 
 /**
@@ -490,7 +491,18 @@ const stopAtZero = (): void => {
   persist()
 }
 
-const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
+/**
+ * What starting a session does besides the clock.
+ *
+ * `screens: false` is a slide action starting it: the slide that asked is the
+ * one going up, so the session's own trigger slide does not replace it and a
+ * session with no trigger does not take it down.
+ */
+interface SessionStart {
+  screens?: boolean
+}
+
+const startSession = (sessionId: Id, elapsedSeconds = 0, options: SessionStart = {}): void => {
   const list = sessions()
   const index = list.findIndex((s) => s.id === sessionId)
   const session = list[index]
@@ -512,7 +524,8 @@ const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
   running = true
   if (schedule) schedule.updatedAt = Date.now()
 
-  if (session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session)
+  const screens = options.screens !== false
+  if (screens && session.triggerItemId && (!config.triggerOnce || !wasTriggered)) fireTrigger(session)
   /*
    * And a session that triggers nothing takes down what the last one put up.
    *
@@ -529,7 +542,7 @@ const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
    * The director's own segment entry has always cleared; this is the same
    * thing for the churches running the timer without it.
    */
-  if (!session.triggerItemId) ctx?.services.program?.clearSlide()
+  if (screens && !session.triggerItemId) ctx?.services.program?.clearSlide()
 
   publish()
   persist()
@@ -539,7 +552,7 @@ const startSession = (sessionId: Id, elapsedSeconds = 0): void => {
 }
 
 /** Move to the next session, first absorbing whatever overrun just happened. */
-const advance = (overrun: number): void => {
+const advance = (overrun: number, options: SessionStart = {}): void => {
   applyOverrunPolicy(Math.max(0, overrun))
   const next = nextSession()
   if (!next) {
@@ -547,7 +560,47 @@ const advance = (overrun: number): void => {
     ctx?.toast('info', 'End of the schedule.')
     return
   }
-  startSession(next.id)
+  startSession(next.id, 0, options)
+}
+
+/* ------------------------------------------------------------- transport */
+
+/** Start, as the Timer's own button: on from where it stands, or from the top once it has run out. */
+const startClock = (): void => {
+  if (running) return
+  if (config.mode === 'countto') {
+    targetAt = resolveTarget(config.targetTime)
+  } else {
+    if (frozen <= 0) frozen = config.duration
+    baseRemaining = frozen
+    startedAt = Date.now()
+  }
+  running = true
+  publish()
+}
+
+const pauseClock = (): void => {
+  if (!running) return
+  frozen = liveRemaining()
+  running = false
+  publish()
+}
+
+const resetClock = (): void => {
+  running = false
+  if (config.mode === 'countto') {
+    targetAt = resolveTarget(config.targetTime)
+    frozen = (targetAt - Date.now()) / 1000
+  } else {
+    frozen = config.duration
+  }
+  publish()
+}
+
+/** Shift+N: the next session, counting whatever this one overran by. */
+const nextOn = (options: SessionStart = {}): void => {
+  const overrun = Math.max(0, -liveRemaining())
+  advance(overrun, options)
 }
 
 /* ------------------------------------------------------------------ tick */
@@ -775,34 +828,15 @@ const mod: ServiceModule = {
     })
 
     context.handle('timer:start', async () => {
-      if (running) return
-      if (config.mode === 'countto') {
-        targetAt = resolveTarget(config.targetTime)
-      } else {
-        if (frozen <= 0) frozen = config.duration
-        baseRemaining = frozen
-        startedAt = Date.now()
-      }
-      running = true
-      publish()
+      startClock()
     })
 
     context.handle('timer:pause', async () => {
-      if (!running) return
-      frozen = liveRemaining()
-      running = false
-      publish()
+      pauseClock()
     })
 
     context.handle('timer:reset', async () => {
-      running = false
-      if (config.mode === 'countto') {
-        targetAt = resolveTarget(config.targetTime)
-        frozen = (targetAt - Date.now()) / 1000
-      } else {
-        frozen = config.duration
-      }
-      publish()
+      resetClock()
     })
 
     context.handle('timer:hide', async (hidden) => {
@@ -824,8 +858,7 @@ const mod: ServiceModule = {
     })
 
     context.handle('timer:next', async () => {
-      const overrun = Math.max(0, -liveRemaining())
-      advance(overrun)
+      nextOn()
     })
 
     context.handle('timer:setSchedule', async (next) => {
@@ -857,6 +890,12 @@ const mod: ServiceModule = {
     context.services.timer = {
       state: snapshotState,
       startSession,
+      // The transport, for a slide's timer actions: the same as the Timer's buttons.
+      start: startClock,
+      pause: pauseClock,
+      reset: resetClock,
+      next: nextOn,
+      hasSession: (id: Id) => sessions().some((s) => s.id === id),
       /*
        * The name of the schedule item that is running, for anything that has
        * to label what was happening — the recorder puts it in the filename.

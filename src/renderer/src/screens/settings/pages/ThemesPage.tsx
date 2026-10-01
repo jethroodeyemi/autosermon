@@ -4,9 +4,10 @@
  * The theme grid with live previews rendered from the real theme record, plus
  * every action the design's context menu promises.
  */
-import React, { useState } from 'react'
-import type { Background, Layer, Slide, Theme } from '@shared/types'
+import React, { useMemo, useState } from 'react'
+import type { Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg, textSlide } from '@shared/defaults'
+import { themeItemSlide } from '@shared/theming'
 import { useStore } from '@/store'
 import { newId } from '@/lib/id'
 import type { MenuItemSpec } from '@/components/ui'
@@ -23,20 +24,26 @@ import {
   useMenu,
   useToast
 } from '@/components/ui'
-import { SlideView } from '@/components/slide/SlideView'
+import { SlideView, SlideViewAuto } from '@/components/slide/SlideView'
 import { useAssetResolver } from '@/lib/assets'
 import { NoteRow, PageHead, PageTabs, SelectRow, Stack, useSettings, useSettingsTab } from '../SettingsScreen'
 import c from '../settings.module.css'
 import { MessageThemesTab, PropsThemesTab } from './OverlayThemesTabs'
+import { StageLayoutsTab } from './StageLayoutsTab'
 
 type Filter = 'All' | 'System' | 'My themes'
 
-const backgroundStyle = (bg: Background): React.CSSProperties => {
-  if (bg.type === 'solid' || bg.type === 'gradient') return { background: bg.value }
-  return { background: 'var(--sunken)' }
-}
+/** A card's picture of its theme: the real slide, over the checkerboard where it has no fill. */
+const PREVIEW: React.CSSProperties = { position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', lineHeight: 0 }
 
-const newTheme = (over: Partial<Theme> = {}): Theme => {
+/**
+ * The theme on a slide of its sample words, the way an item wears it: the
+ * background, the text style, where the words sit and the theme's layers.
+ */
+const sampleSlide = (t: Theme): Slide => themeItemSlide(textSlide(t.sampleText || 'Sample text'), t)
+
+/** A new slide theme; the editor's rail makes one the same way. */
+export const newTheme = (over: Partial<Theme> = {}): Theme => {
   const now = Date.now()
   return {
     id: newId(),
@@ -53,17 +60,19 @@ const newTheme = (over: Partial<Theme> = {}): Theme => {
   }
 }
 
-const THEME_TABS = ['Slides', 'Props', 'Messages']
+const THEME_TABS = ['Slides', 'Props', 'Messages', 'Stage']
 
 /**
- * Themes, in three tabs: slide themes; props, which are designed the same
- * way; and message themes, the looks messages are shown in.
+ * Themes, in four tabs: slide themes; props, which are designed the same
+ * way; message themes, the looks messages are shown in; and stage layouts,
+ * what stage screens show.
  */
 export const ThemesPage: React.FC = () => {
   const [tab, setTab] = useSettingsTab(THEME_TABS)
   const tabs = <PageTabs tabs={THEME_TABS} value={tab} onChange={setTab} />
   if (tab === 'Props') return <PropsThemesTab tabs={tabs} />
   if (tab === 'Messages') return <MessageThemesTab tabs={tabs} />
+  if (tab === 'Stage') return <StageLayoutsTab tabs={tabs} />
   return <SlideThemesTab tabs={tabs} />
 }
 
@@ -85,6 +94,9 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
   const [renaming, setRenaming] = useState<Theme | null>(null)
   const [deleting, setDeleting] = useState<Theme | null>(null)
   const [busy, setBusy] = useState(false)
+  // Made once per theme record: a new slide each render is new layer ids, and every card refitting its words.
+  const samples = useMemo(() => new Map(themes.map((t) => [t, sampleSlide(t)])), [themes])
+  const sampleOf = (t: Theme): Slide => samples.get(t) ?? sampleSlide(t)
 
   const counts = {
     All: themes.length,
@@ -119,16 +131,6 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     })
     await saveTheme(copy)
     push('success', `Duplicated “${t.name}”.`)
-  }
-
-  /** The theme on a slide, the way an item carries it. */
-  const sampleSlide = (t: Theme): Slide => {
-    const base = textSlide(t.sampleText || 'Sample text', { background: { ...t.background } })
-    const layers: Layer[] = [
-      ...base.layers.map((l) => (l.kind === 'text' ? { ...l, style: { ...t.textStyle } } : l)),
-      ...t.layers
-    ]
-    return { ...base, layers }
   }
 
   const exportTheme = async (t: Theme): Promise<void> => {
@@ -238,11 +240,8 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                   title="Right-click for options"
                   onContextMenu={(e) => openAt(e, themeMenu(t))}
                 >
-                  <div
-                    className={c.themePreview}
-                    style={{ ...backgroundStyle(t.background), color: t.textStyle.color }}
-                  >
-                    <span className={c.themeText}>{t.sampleText || 'Sample text'}</span>
+                  <div style={PREVIEW}>
+                    <SlideViewAuto transparency still slide={sampleOf(t)} resolveAsset={resolveAsset} />
                     <div className={c.themeOverlay}>
                       <button
                         type="button"
@@ -327,7 +326,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       >
         {/* 878, not 880: the modal's own border takes the other two pixels, and a
             slide one pixel wider than its body puts a scrollbar under it. */}
-        {previewing && <SlideView transparency slide={sampleSlide(previewing)} width={878} resolveAsset={resolveAsset} />}
+        {previewing && <SlideView transparency slide={sampleOf(previewing)} width={878} resolveAsset={resolveAsset} />}
       </Modal>
 
       <PromptDialog

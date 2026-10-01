@@ -198,6 +198,10 @@ html,body{height:100%;background:#000;overflow:hidden;cursor:none;
 .scene{position:absolute;inset:0;opacity:0;transform:none;transition:opacity 260ms ease,transform 260ms ease}
 .bg{position:absolute;inset:0}
 .bgv{position:absolute;inset:0;width:100%;height:100%}
+/* Scale + Blur and Custom Fit: the media fitted in a frame that clips it,
+   over a blurred copy for Scale + Blur. */
+.mf{position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden}
+.mf>img,.mf>video,.mf>canvas{position:absolute;left:0;top:0;width:100%;height:100%}
 .dim{position:absolute;inset:0;background:#000}
 .ly{position:absolute;overflow:hidden}
 .tx{width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;overflow:hidden;
@@ -264,6 +268,10 @@ var tBase=0,tAt=0,tRun=false;
 var skew=0;
 /* Whether the screen this page mirrors paints a layer (Settings > Outputs > Layers). */
 function layerOn(name){var L=disp&&disp.layers;return !L||L[name]!==false}
+/* The mirrored screen's own colour, as #rrggbb, or black. */
+function screenBg(){var b=disp&&disp.background;return (typeof b==='string'&&/^#[0-9a-fA-F]{3,8}$/.test(b))?b:'#000'}
+function paintScreenBg(){var c=screenBg();stage.style.background=c;document.body.style.background=c;var k=document.getElementById('black');if(k)k.style.background=c}
+paintScreenBg();
 
 function scale(){
   var s=Math.min(window.innerWidth/W,window.innerHeight/H);
@@ -278,11 +286,98 @@ function esc(v){
   return String(v==null?'':v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 function css(v){return String(v==null?'':v).replace(/[<>;{}"]/g,'')}
+/* The app brings its slide fonts with it; this page is opened in whatever
+   browser the screen has, which may not have them. Each falls back to the
+   nearest face most computers do have, so a slide keeps its character. */
+var NEAR={'anton':'Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif',
+  'playfair display':'Georgia,"Times New Roman",serif','georgia':'serif','times new roman':'serif',
+  'geist mono':'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace','courier new':'monospace'};
 function ff(v){
   var n=String(v==null?'':v).replace(/[^0-9A-Za-z ._-]/g,'');
-  return (n?'"'+n+'",':'')+'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
+  var near=NEAR.hasOwnProperty(n.toLowerCase())?NEAR[n.toLowerCase()]:'';
+  return (n?'"'+n+'",':'')+(near||'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif');
 }
-function fitOf(f){return f==='contain'?'contain':(f==='fill'?'fill':'cover')}
+/* How media fits its frame: the five modes of src/shared/media-fit.ts, ported
+   and pinned to it by the unit tests. Scale + Blur and Custom Fit are
+   elements of their own (framed); the other three are one element, or a CSS
+   background. A missing fit is Scale to Fill. */
+function fitOf(f){return (f==='contain'||f==='blur'||f==='custom')?'contain':(f==='fill'?'fill':'cover')}
+function bgSize(f){var o=fitOf(f);return o==='fill'?'100% 100%':o}
+function layered(f){return f==='blur'||f==='custom'}
+function cropOf(c){
+  c=(c&&typeof c==='object')?c:{};
+  return {scale:Math.min(10,Math.max(0.1,num(c.scale,1))),x:Math.min(100,Math.max(-100,num(c.x,0))),
+    y:Math.min(100,Math.max(-100,num(c.y,0)))};
+}
+function r4(n){return Math.round(n*10000)/10000}
+function cropT(c){var k=cropOf(c);return 'translate('+r4(k.x)+'%, '+r4(k.y)+'%) scale('+r4(k.scale)+')'}
+function blurPx(w,h){return Math.max(1,Math.round(Math.max(num(w,0),num(h,0),0)*0.025*10)/10)}
+function bdH(w,h){
+  w=num(w,0);h=num(h,0);
+  if(w<=0||h<=0)return 36;
+  return Math.min(256,Math.max(1,Math.round(64*h/w)));
+}
+function media1(kind,u,style,va){
+  return kind==='video'?('<video src="'+esc(u)+'"'+(va||'')+' style="'+style+'"></video>'):
+    ('<img src="'+esc(u)+'" alt="" style="'+style+'">');
+}
+/* A picture or a video in Scale + Blur or Custom Fit, filling the positioned
+   box it goes in, w by h stage pixels. A video's blurred copy is a small
+   canvas painted from the one playing (startBlurs), never a second decode. */
+function framed(kind,u,fit,crop,w,h,va){
+  if(fit==='custom')return '<div class="mf" data-media-fit="custom">'+media1(kind,u,'object-fit:contain;transform:'+cropT(crop),va)+'</div>';
+  var bd='filter:blur('+blurPx(w,h)+'px);transform:scale(1.12)';
+  var back=kind==='video'?('<canvas data-media-backdrop width="64" height="'+bdH(w,h)+'" style="'+bd+'"></canvas>'):
+    ('<img data-media-backdrop src="'+esc(u)+'" alt="" style="object-fit:cover;'+bd+'">');
+  return '<div class="mf" data-media-fit="blur">'+back+media1(kind,u,'object-fit:contain',va)+'</div>';
+}
+/* Paints each video's blurred backdrop from the video beside it: every new
+   frame while it plays (requestVideoFrameCallback, else
+   requestAnimationFrame), the frame it stops on when it pauses or ends, and
+   nothing once the page has let it go. */
+function startBlurs(root){
+  if(!root||!root.querySelectorAll)return;
+  var cs=root.querySelectorAll('canvas[data-media-backdrop]');
+  for(var i=0;i<cs.length;i++)startBlur(cs[i]);
+}
+function startBlur(cv){
+  if(cv.getAttribute('data-on'))return;
+  cv.setAttribute('data-on','1');
+  var v=cv.nextElementSibling;
+  if(!v||v.tagName!=='VIDEO')return;
+  var ctx=null;
+  try{ctx=cv.getContext('2d',{alpha:false})}catch(e){ctx=null}
+  if(!ctx)return;
+  var hd=null,byFrame=false;
+  function gone(){return !document.documentElement.contains(cv)}
+  function draw(){
+    if(v.readyState<2||!v.videoWidth||!v.videoHeight)return;
+    var vw=v.videoWidth,vh=v.videoHeight,cw=cv.width,ch=cv.height;
+    var s=Math.max(cw/vw,ch/vh),sw=Math.min(vw,cw/s),sh=Math.min(vh,ch/s);
+    try{ctx.drawImage(v,(vw-sw)/2,(vh-sh)/2,sw,sh,0,0,cw,ch)}catch(e){}
+  }
+  function stop(){
+    if(hd===null)return;
+    if(byFrame){if(v.cancelVideoFrameCallback)v.cancelVideoFrameCallback(hd)}else window.cancelAnimationFrame(hd);
+    hd=null;
+  }
+  function off(){
+    stop();
+    v.removeEventListener('loadeddata',draw);v.removeEventListener('seeked',draw);
+    v.removeEventListener('playing',go);v.removeEventListener('pause',halt);v.removeEventListener('ended',halt);
+  }
+  function tick(){hd=null;if(gone()){off();return}draw();go()}
+  function go(){
+    if(hd!==null||v.paused||v.ended)return;
+    if(gone()){off();return}
+    if(typeof v.requestVideoFrameCallback==='function'){byFrame=true;hd=v.requestVideoFrameCallback(tick)}
+    else{byFrame=false;hd=window.requestAnimationFrame(tick)}
+  }
+  function halt(){stop();if(gone())off();else draw()}
+  v.addEventListener('loadeddata',draw);v.addEventListener('seeked',draw);
+  v.addEventListener('playing',go);v.addEventListener('pause',halt);v.addEventListener('ended',halt);
+  draw();go();
+}
 function asset(id){return '/asset/'+encodeURIComponent(String(id))}
 function src(l){
   var u=l&&l.url;
@@ -303,8 +398,10 @@ function bgCss(b){
      reach here: a theme writes {type:'none'}, and a slide has always written
      {type:'solid',value:'transparent'}. Both mean the same thing. */
   if(b.type==='none'||b.value==='transparent')return '';
+  /* Scale + Blur and Custom Fit are drawn inside the box by framed(); see slideHtml and applyMedia. */
   if(b.type==='image'&&b.assetId)
-    return 'background-image:url('+asset(b.assetId)+');background-size:'+fitOf(b.fit)+';background-position:center;background-repeat:no-repeat;background-color:#000';
+    return layered(b.fit)?'background:#000':
+      'background-image:url('+asset(b.assetId)+');background-size:'+bgSize(b.fit)+';background-position:center;background-repeat:no-repeat;background-color:#000';
   if(b.type==='video')return 'background:#000';
   return 'background:'+(css(b.value)||'#000');
 }
@@ -323,7 +420,7 @@ function tCss(st){
   o+='color:'+(css(st.color)||'#fff')+';';
   o+='text-align:'+(AL[st.align]?st.align:'center')+';';
   o+='line-height:'+num(st.lineHeight,1.2)+';';
-  o+='letter-spacing:'+num(st.letterSpacing,0)+'px;';
+  o+='letter-spacing:'+num(st.letterSpacing,0)+'em;';
   o+='text-transform:'+(TT[st.textTransform]?st.textTransform:'none')+';';
   o+='padding:'+Math.max(0,num(st.padding,0))+'px;';
   if(st.boxBackground)o+='background:'+css(st.boxBackground)+';border-radius:14px;';
@@ -546,15 +643,23 @@ function layer(l,fill){
   if(l.kind==='image'){
     var u=src(l);
     if(!u)return '';
+    var ir=l.rect||{};
+    if(layered(l.fit))
+      return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px">'+
+        framed('image',u,l.fit,l.crop,num(ir.w,W),num(ir.h,H),'')+'</div>';
     return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px"><img src="'+esc(u)+
       '" alt="" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'"></div>';
   }
   if(l.kind==='video'){
     var vu=src(l);
     if(!vu)return '';
+    var vr=l.rect||{};
+    var lva=(l.autoplay===false?'':' autoplay')+(l.loop?' loop':'')+(l.muted===false?'':' muted')+' playsinline';
+    if(layered(l.fit))
+      return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px">'+
+        framed('video',vu,l.fit,l.crop,num(vr.w,W),num(vr.h,H),lva)+'</div>';
     return '<div class="ly" style="'+b+'border-radius:'+Math.max(0,num(l.radius,0))+'px"><video src="'+esc(vu)+
-      '" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'"'+(l.autoplay===false?'':' autoplay')+
-      (l.loop?' loop':'')+(l.muted===false?'':' muted')+' playsinline></video></div>';
+      '" style="width:100%;height:100%;object-fit:'+fitOf(l.fit)+'"'+lva+'></video></div>';
   }
   if(l.kind==='html'){
     h='<div class="ly" style="'+b+'">';
@@ -565,10 +670,16 @@ function layer(l,fill){
 }
 function slideHtml(s,fill){
   if(!s)return '';
-  var bg=s.background||{},h='<div class="bg" style="'+bgCss(bg)+'"></div>';
-  if(bg.type==='video'&&bg.assetId)
-    h+='<video class="bgv" style="object-fit:'+fitOf(bg.fit)+'" src="'+asset(bg.assetId)+'"'+
-      (bg.autoplay===false?'':' autoplay')+(bg.loop===false?'':' loop')+' muted playsinline></video>';
+  var bg=s.background||{};
+  /* A picture in Scale + Blur or Custom Fit is drawn inside the background's box; bgCss leaves it black. */
+  var inner=(bg.type==='image'&&bg.assetId&&bg.value!=='transparent'&&layered(bg.fit))?
+    framed('image',asset(bg.assetId),bg.fit,bg.crop,W,H,''):'';
+  var h='<div class="bg" style="'+bgCss(bg)+'">'+inner+'</div>';
+  if(bg.type==='video'&&bg.assetId){
+    var bva=(bg.autoplay===false?'':' autoplay')+(bg.loop===false?'':' loop')+' muted playsinline';
+    h+=layered(bg.fit)?('<div class="bg">'+framed('video',asset(bg.assetId),bg.fit,bg.crop,W,H,bva)+'</div>'):
+      ('<video class="bgv" style="object-fit:'+fitOf(bg.fit)+'" src="'+asset(bg.assetId)+'"'+bva+'></video>');
+  }
   var dim=num(bg.dim,0);
   if(dim>0)h+='<div class="dim" style="opacity:'+Math.min(1,dim)+'"></div>';
   var ls=s.layers||[];
@@ -615,19 +726,24 @@ function applyMedia(st){
   var m=(st&&st.live&&!st.blackout&&layerOn('media'))?st.media:null;
   var el=document.getElementById('medial');
   if(!el)return;
-  var key=m?[m.type,m.assetId||m.value,m.fit,m.dim].join('|'):'';
+  var key=m?[m.type,m.assetId||m.value,m.fit,m.dim,JSON.stringify(m.crop||null)].join('|'):'';
   if(key===mediaKey)return;
   mediaKey=key;
   if(!m||m.type==='none'){el.innerHTML='';el.style.cssText='';return;}
   if(m.type==='video'){
     var src=m.assetId?asset(m.assetId):css(m.value);
     el.style.cssText='';
-    el.innerHTML='<video src="'+src+'" autoplay '+(m.loop===false?'':'loop ')+
-      (m.muted===false?'':'muted ')+'playsinline style="object-fit:'+fitOf(m.fit)+'"></video>'+
+    el.innerHTML=(layered(m.fit)?
+      framed('video',src,m.fit,m.crop,W,H,' autoplay'+(m.loop===false?'':' loop')+(m.muted===false?'':' muted')+' playsinline'):
+      ('<video src="'+src+'" autoplay '+(m.loop===false?'':'loop ')+
+      (m.muted===false?'':'muted ')+'playsinline style="object-fit:'+fitOf(m.fit)+'"></video>'))+
       (m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+    startBlurs(el);
     return;
   }
-  el.innerHTML=(m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+  /* A picture in Scale + Blur or Custom Fit is drawn inside; any other is the layer's CSS background. */
+  var pic=(m.type==='image'&&m.assetId&&layered(m.fit))?framed('image',asset(m.assetId),m.fit,m.crop,W,H,''):'';
+  el.innerHTML=pic+(m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
   el.style.cssText=bgCss(m);
 }
 function sceneHtml(st){
@@ -709,6 +825,7 @@ function applyOverlays(kind,list,fade){
     el.setAttribute('data-sig',sig);
     el.setAttribute('data-at',String(e.at));
     el.innerHTML=slideHtml(e.slide,fill);
+    startBlurs(el);
     fitAll(el);
     startScrolls(el,e.at);
   }
@@ -774,6 +891,7 @@ function apply(st){
   scenes[back].style.transitionDuration=dur+'ms';
   scenes[cur].style.transitionDuration=dur+'ms';
   scenes[back].innerHTML=sceneHtml(st);
+  startBlurs(scenes[back]);
   fitAll(scenes[back]);
   startScrolls(scenes[back],st&&st.contentAt);
   // Seed the incoming scene at its start pose with transitions off, then let
@@ -866,9 +984,9 @@ function connect(){
     try{m=JSON.parse(ev.data)}catch(e){return}
     if(!m||!m.ch)return;
     var d=m.data||{};
-    if(m.ch==='hello'){if(d.display)disp=d.display;return}
+    if(m.ch==='hello'){if(d.display){disp=d.display;paintScreenBg()}return}
     if(m.ch==='program'){
-      if(d.display){disp=d.display;if(typeof disp.serverNow==='number')skew=disp.serverNow-Date.now()}
+      if(d.display){disp=d.display;paintScreenBg();if(typeof disp.serverNow==='number')skew=disp.serverNow-Date.now()}
       apply(d.state||null);
       return;
     }

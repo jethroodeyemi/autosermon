@@ -16,8 +16,6 @@ export interface SlideListProps {
   /** Slide index currently on the audience output, for the red outline. */
   liveIndex: number | null
   themeMode: boolean
-  /** The heading for a one-slide document: a theme, a prop, a message theme. */
-  label?: string
   timerSeconds: number
   timerLabel?: string
   timerActive: boolean
@@ -38,7 +36,6 @@ export const SlideList: React.FC<SlideListProps> = ({
   index,
   liveIndex,
   themeMode,
-  label,
   timerSeconds,
   timerLabel,
   timerActive,
@@ -69,7 +66,7 @@ export const SlideList: React.FC<SlideListProps> = ({
   return (
     <>
       <div className={s.sectionHead} style={{ padding: '12px 12px 0' }}>
-        <span className={s.secLabel}>{label ?? (themeMode ? 'Theme slide' : `Slides (${slides.length})`)}</span>
+        <span className={s.secLabel}>{themeMode ? 'Theme slide' : `Slides (${slides.length})`}</span>
         <div style={{ display: 'flex', gap: 4 }}>
           <button
             type="button"
@@ -142,7 +139,7 @@ export const SlideList: React.FC<SlideListProps> = ({
                   ⋮⋮
                 </span>
                 <div className={cx(s.thumb, i === index && s.thumbOn, liveIndex === i && s.thumbLive)}>
-                  <SlideViewAuto transparency
+                  <SlideViewAuto transparency still
                     slide={slide}
                     timerSeconds={timerSeconds}
                     timerLabel={timerLabel}

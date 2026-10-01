@@ -7,7 +7,9 @@
  * changed. One definition, two surfaces.
  */
 import { makeId } from '@shared/defaults'
-import type { Background, Id, MediaAsset, Slide } from '@shared/types'
+import { assetBackground } from '@shared/media'
+import { assetFit } from '@shared/media-fit'
+import type { Background, Id, MediaAsset, MediaCrop, MediaFit, Slide } from '@shared/types'
 
 export type MediaKind = 'image' | 'video'
 
@@ -33,8 +35,14 @@ export const mediaDragIds = (data: string): string[] =>
 /** Media files are served to the renderer over the asset:// protocol. */
 export const assetUrl = (a: MediaAsset): string => `asset://media/${encodeURIComponent(a.file)}`
 
-/** A whole slide whose background is this asset. */
-export const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefined, url: string | undefined): Slide => ({
+/** A whole slide whose background is this asset: Scale to Fill unless it says otherwise. */
+export const mediaSlide = (
+  kind: MediaKind,
+  name: string,
+  assetId: Id | undefined,
+  url: string | undefined,
+  fitted: { fit: MediaFit; crop?: MediaCrop } = { fit: 'cover' }
+): Slide => ({
   id: makeId(),
   kind,
   title: name,
@@ -42,7 +50,7 @@ export const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefine
     type: kind,
     value: url ?? '',
     assetId,
-    fit: 'cover',
+    ...fitted,
     loop: true,
     autoplay: true,
     muted: true
@@ -51,9 +59,9 @@ export const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefine
   transition: { kind: 'fade', duration: 220 }
 })
 
-/** The slide an asset becomes when it is dropped onto a deck. */
+/** The slide an asset becomes when it is dropped onto a deck, fitted as the dock says. */
 export const slideForAsset = (asset: MediaAsset): Slide =>
-  mediaSlide(asset.kind === 'video' ? 'video' : 'image', asset.name, asset.id, assetUrl(asset))
+  mediaSlide(asset.kind === 'video' ? 'video' : 'image', asset.name, asset.id, assetUrl(asset), assetFit(asset, 'cover'))
 
 const UNITS = ['B', 'KB', 'MB', 'GB']
 
@@ -68,13 +76,5 @@ export const bytes = (n: number): string => {
   return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${UNITS[unit]}`
 }
 
-/** The program media layer this asset becomes when it is sent to the output. */
-export const backgroundForAsset = (asset: MediaAsset): Background => ({
-  type: asset.kind === 'video' ? 'video' : 'image',
-  value: assetUrl(asset),
-  assetId: asset.id,
-  fit: 'cover',
-  loop: true,
-  autoplay: true,
-  muted: true
-})
+/** The program media layer this asset becomes when it is sent to the output; a slide's media action makes the same one. */
+export const backgroundForAsset = (asset: MediaAsset): Background => assetBackground(asset)

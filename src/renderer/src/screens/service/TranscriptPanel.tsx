@@ -262,10 +262,7 @@ const startAudioCapture = (microphoneId: string, noiseReduction: boolean, captur
       if (name === 'NotAllowedError' || name === 'SecurityError') {
         publish({ error: 'Microphone access was denied.', denied: true })
       } else if (name === 'NotFoundError' || name === 'OverconstrainedError') {
-        publish({
-          error: 'Microphone unavailable. Pick another in Transcription settings.',
-          denied: false
-        })
+        publish({ error: 'Microphone unavailable.', denied: false })
       } else {
         publish({ error: `Could not open the microphone. ${err instanceof Error ? err.message : ''}`.trim(), denied: false })
       }
@@ -612,8 +609,9 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   return (
     <div className={s.transcript} data-tour="transcript">
       <div className={s.trHeader}>
-        <span className="label" style={{ flex: 1 }}>
-          {label}
+        <span className={cx('label', s.trLabel)} title={label}>
+          <span className={s.trLabelFull}>{label}</span>
+          <span className={s.trLabelShort}>Transcript</span>
         </span>
         <span className={s.trClock} style={{ color: listening ? 'var(--fg)' : 'var(--fg-subtle)' }}>
           {ms(transcription.elapsed)}
@@ -716,9 +714,19 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
                 Request access
               </Button>
             )}
-            <Button size="xs" variant="subtle" onClick={() => setSettingsPage('permissions')}>
-              Permissions
-            </Button>
+            {/*
+              Where the fix is: a refusal is the system's permission, anything
+              else (unplugged, taken, gone) is the choice of microphone.
+            */}
+            {capture.denied ? (
+              <Button size="xs" variant="subtle" onClick={() => setSettingsPage('permissions')}>
+                Permissions
+              </Button>
+            ) : (
+              <Button size="xs" variant="subtle" onClick={() => setSettingsPage('transcription', 'Microphone')}>
+                Choose microphone
+              </Button>
+            )}
           </div>
         </div>
       )}
@@ -744,9 +752,9 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             </button>
           )}
         </InputGroup>
-        <label className={s.checkLabel}>
+        <label className={s.checkLabel} title="Auto-scroll">
           <input type="checkbox" checked={autoScroll} onChange={(e) => setAutoScroll(e.target.checked)} />
-          Auto-scroll
+          <span className={s.checkLabelText}>Auto-scroll</span>
         </label>
       </div>
 

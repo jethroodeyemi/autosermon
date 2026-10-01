@@ -215,6 +215,32 @@ model Device {
   @@index([organizationId, revokedAt])
 }
 
+/// One copy of the desktop app, counted whether or not anyone signs in to it.
+///
+/// Written by the app's daily anonymous check-in (api/v1/installs). The id is
+/// the random one the app made on first run — the same `installId` a signed-in
+/// computer's Device row carries. No name and no address: the country is read
+/// from the request's edge header and the IP is never stored. Rows silent for
+/// two years are deleted, as the privacy notice says.
+model Install {
+  id          String          @id
+  appVersion  String
+  platform    DevicePlatform?
+  arch        String?
+  /// website, store or portable.
+  source      String
+  channel     String?
+  /// Two letters, e.g. CA; null when the edge could not tell.
+  country     String?
+  signedIn    Boolean         @default(false)
+  checkIns    Int             @default(1)
+  firstSeenAt DateTime        @default(now())
+  lastSeenAt  DateTime        @default(now())
+
+  @@index([lastSeenAt])
+  @@index([firstSeenAt])
+}
+
 /// Long-lived token the desktop app uses to report usage and call cloud AI.
 model ApiKey {
   id             String    @id @default(cuid())

@@ -13,6 +13,8 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate'
 import { CANVAS, defaultTextStyle, makeId } from '@shared/defaults'
 import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
+import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
+import { coerceSlideActions } from '@shared/slide-actions'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoLiveKind,
@@ -41,6 +43,11 @@ import type {
   Session,
   Settings,
   Slide,
+  SlideAction,
+  StageCondition,
+  StageLayout,
+  StageObject,
+  StageShowWhen,
   TextStyle,
   TextTemplate,
   Theme,
@@ -151,7 +158,8 @@ const VALIGNS = ['top', 'middle', 'bottom'] as const
 const TRANSFORMS = ['none', 'uppercase', 'lowercase', 'capitalize'] as const
 const LISTS = ['none', 'bullet', 'number'] as const
 const AUTOFITS = ['off', 'both', 'shrink'] as const
-const FITS = ['contain', 'cover', 'fill'] as const
+/* ProPresenter's five: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur, Custom Fit. */
+const FITS = MEDIA_FITS
 /*
  * 'none' is a real fill kind, not a missing one.
  *
@@ -217,6 +225,9 @@ export const coerceBackground = (v: unknown): Background => {
   }
   if (typeof v.assetId === 'string') bg.assetId = v.assetId
   bg.fit = oneOf(v.fit, FITS, 'cover')
+  // Custom Fit's size and place: finite and in range, or not kept at all.
+  const crop = coerceCrop(v.crop)
+  if (crop) bg.crop = crop
   if (typeof v.loop === 'boolean') bg.loop = v.loop
   if (typeof v.autoplay === 'boolean') bg.autoplay = v.autoplay
   if (typeof v.muted === 'boolean') bg.muted = v.muted
@@ -285,18 +296,21 @@ export const coerceLayer = (v: unknown): Layer | null => {
         stroke: coerceStroke(v.stroke),
         radius: num(v.radius, 0)
       }
-    default:
+    default: {
+      const crop = coerceCrop(v.crop)
       return {
         ...base,
         kind,
         assetId: nullableStr(v.assetId),
         url: nullableStr(v.url),
         fit: oneOf(v.fit, FITS, 'contain'),
+        ...(crop ? { crop } : {}),
         loop: bool(v.loop, kind === 'video'),
         autoplay: bool(v.autoplay, kind === 'video'),
         muted: bool(v.muted, true),
         radius: num(v.radius, 0)
       }
+    }
   }
 }
 
@@ -318,6 +332,9 @@ export const coerceSlide = (v: unknown): Slide | null => {
   if (typeof v.timerSessionId === 'string' || v.timerSessionId === null) {
     slide.timerSessionId = nullableStr(v.timerSessionId)
   }
+  // Each one read on its own: one that cannot be read is dropped, and the rest are kept.
+  const actions = coerceSlideActions(v.actions)
+  if (actions.length > 0) slide.actions = actions
   return slide
 }
 
@@ -605,6 +622,109 @@ export const coerceLayout = (v: unknown): DisplayLayout | null => {
   }
 }
 
+const STAGE_OBJECT_KINDS = [
+  'current-slide',
+  'next-slide',
+  'current-text',
+  'next-text',
+  'notes',
+  'clock',
+  'timer',
+  'message',
+  'item',
+  'group',
+  'text',
+  'output'
+] as const
+
+/** One object of a stage layout; a kind this build does not know is dropped. */
+const coerceStageObject = (v: unknown): StageObject | null => {
+  if (!isRecord(v) || typeof v.kind !== 'string') return null
+  if (!(STAGE_OBJECT_KINDS as readonly string[]).includes(v.kind)) return null
+  const raw = coerceRect(v.rect, { x: 160, y: 280, w: 1600, h: 520 })
+  // On the canvas and big enough to grab: a box off the edge cannot be found again.
+  const w = clamp(raw.w, 8, CANVAS.width)
+  const h = clamp(raw.h, 8, CANVAS.height)
+  const object: StageObject = {
+    id: str(v.id) || makeId(),
+    kind: v.kind as StageObject['kind'],
+    rect: { x: clamp(raw.x, 0, CANVAS.width - w), y: clamp(raw.y, 0, CANVAS.height - h), w, h },
+    style: coerceTextStyle(v.style),
+    visible: bool(v.visible, true)
+  }
+  if (typeof v.text === 'string') object.text = v.text.slice(0, 2000)
+  if (object.kind === 'output') {
+    // An id, or none picked yet; an output it names that is gone shows as missing.
+    object.outputId = typeof v.outputId === 'string' && v.outputId ? v.outputId : null
+    // Absent is on, so only an explicit off is kept.
+    if (v.caption === false) object.caption = false
+  }
+  // The box: each only when it says something, so an old layout reads as it was.
+  const finite = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n)
+  if (finite(v.rotation)) object.rotation = Math.round((v.rotation % 360) * 10) / 10
+  if (finite(v.opacity)) object.opacity = clamp(v.opacity, 0, 1)
+  if (v.border === null) object.border = null
+  else if (isRecord(v.border)) object.border = { width: clamp(num(v.border.width, 2), 0, 200), color: str(v.border.color, '#ffffff') }
+  if (v.boxShadow === null) object.boxShadow = null
+  else if (isRecord(v.boxShadow)) {
+    object.boxShadow = {
+      x: clamp(num(v.boxShadow.x, 0), -500, 500),
+      y: clamp(num(v.boxShadow.y, 8), -500, 500),
+      blur: clamp(num(v.boxShadow.blur, 24), 0, 500),
+      color: str(v.boxShadow.color, 'rgba(0,0,0,.6)')
+    }
+  }
+  if (finite(v.radius)) object.radius = clamp(v.radius, 0, CANVAS.height / 2)
+  const showWhen = coerceShowWhen(v.showWhen)
+  if (showWhen) object.showWhen = showWhen
+  if (object.kind === 'clock' && isRecord(v.clock)) {
+    const clock: NonNullable<StageObject['clock']> = {}
+    if (v.clock.hours === 12 || v.clock.hours === 24) clock.hours = v.clock.hours
+    if (typeof v.clock.seconds === 'boolean') clock.seconds = v.clock.seconds
+    object.clock = clock
+  }
+  if (object.kind === 'timer' && isRecord(v.timer)) {
+    const timer: NonNullable<StageObject['timer']> = {}
+    if (v.timer.format === 'ms' || v.timer.format === 'hms') timer.format = v.timer.format
+    if (typeof v.timer.showName === 'boolean') timer.showName = v.timer.showName
+    if (typeof v.timer.overrunColor === 'string' && v.timer.overrunColor) timer.overrunColor = v.timer.overrunColor
+    object.timer = timer
+  }
+  return object
+}
+
+const CONDITION_SOURCES = ['current-text', 'next-text', 'notes', 'message', 'group', 'timer'] as const
+
+/** "Shown when": the conditions that make sense, and none at all is no condition. */
+const coerceShowWhen = (v: unknown): StageShowWhen | null => {
+  if (!isRecord(v)) return null
+  const conditions: StageCondition[] = []
+  for (const raw of arr(v.conditions)) {
+    if (!isRecord(raw) || !(CONDITION_SOURCES as readonly unknown[]).includes(raw.source)) continue
+    const source = raw.source as StageCondition['source']
+    // The timer runs or stops; everything else has words or none.
+    const tests = source === 'timer' ? ['running', 'stopped'] : ['has-text', 'no-text']
+    if (!tests.includes(raw.test as string)) continue
+    conditions.push({ source, test: raw.test as StageCondition['test'] })
+  }
+  return conditions.length ? { match: v.match === 'any' ? 'any' : 'all', conditions } : null
+}
+
+export const coerceStageLayout = (v: unknown): StageLayout | null => {
+  if (!isRecord(v)) return null
+  const now = Date.now()
+  const layout: StageLayout = {
+    id: str(v.id) || makeId(),
+    name: str(v.name).trim() || 'Untitled layout',
+    background: str(v.background).trim() || '#000000',
+    objects: arr(v.objects).map(coerceStageObject).filter(notNull),
+    createdAt: num(v.createdAt, now),
+    updatedAt: num(v.updatedAt, now)
+  }
+  if (v.system === true) layout.system = true
+  return layout
+}
+
 export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
   if (!isRecord(v)) return null
   const file = str(v.file)
@@ -625,10 +745,15 @@ export const coerceMediaAsset = (v: unknown): MediaAsset | null => {
   if (typeof v.credit === 'string') asset.credit = v.credit
   if (typeof v.width === 'number') asset.width = v.width
   if (typeof v.height === 'number') asset.height = v.height
-  if (typeof v.duration === 'number') asset.duration = v.duration
+  // A length is a number of seconds above nought; anything else is no length at all.
+  if (typeof v.duration === 'number' && Number.isFinite(v.duration) && v.duration > 0) asset.duration = v.duration
   if (typeof v.thumb === 'string') asset.thumb = v.thumb
   // Only ever true: an absent flag is ordinary media, which is what every older index holds.
   if (v.internal === true) asset.internal = true
+  // The dock's Fit menu; absent, or anything that is not a fit, keeps Scale to Fill.
+  if (isMediaFit(v.fit)) asset.fit = v.fit
+  const crop = coerceCrop(v.crop)
+  if (crop) asset.crop = crop
   return asset
 }
 
@@ -694,6 +819,8 @@ export interface BackupPayload {
   /** Messages and their themes; absent in older backups, read the same way as props. */
   messages?: Message[]
   messageThemes?: MessageTheme[]
+  /** Stage layouts; absent in older backups, read the same way as props. */
+  stageLayouts?: StageLayout[]
 }
 
 /** Validated document body, discriminated by the manifest kind. */
@@ -814,6 +941,9 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
         ...(Array.isArray(raw.messages) ? { messages: raw.messages.map(coerceMessage).filter(notNull) } : {}),
         ...(Array.isArray(raw.messageThemes)
           ? { messageThemes: raw.messageThemes.map(coerceMessageTheme).filter(notNull) }
+          : {}),
+        ...(Array.isArray(raw.stageLayouts)
+          ? { stageLayouts: raw.stageLayouts.map(coerceStageLayout).filter(notNull) }
           : {})
       }
       return { kind: 'backup', backup }
@@ -1111,6 +1241,24 @@ const remapSlideRefs = (slide: Slide, ctx: ImportContext): void => {
   if (slide.timerSessionId) {
     slide.timerSessionId = ctx.remap.lookup(slide.timerSessionId)
   }
+  /*
+   * A media action follows its picture to whatever id it has here, and goes
+   * when the picture did not come. Everything else an action names — a prop,
+   * a message, a session, a stage layout — keeps its id: the same library
+   * still has it, and on another computer the action is skipped when it runs.
+   */
+  if (slide.actions) {
+    const actions = slide.actions.flatMap((a): SlideAction[] => {
+      if (a.kind === 'media') {
+        const assetId = ctx.remap.resolve(a.assetId, ctx.hasAsset)
+        return assetId ? [{ ...a, assetId }] : []
+      }
+      if (a.kind === 'timer' && a.sessionId) return [{ ...a, sessionId: ctx.remap.lookup(a.sessionId) ?? a.sessionId }]
+      return [a]
+    })
+    if (actions.length > 0) slide.actions = actions
+    else delete slide.actions
+  }
 }
 
 /** Assign fresh ids to items, slides and layers, then fix every reference. */
@@ -1220,6 +1368,10 @@ export const collectSlideAssets = (slides: Slide[], into: Set<Id>): void => {
     if (slide.background.assetId) into.add(slide.background.assetId)
     for (const layer of slide.layers) {
       if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
+    }
+    // A media action's picture travels with the slide, or the action arrives pointing at nothing.
+    for (const action of slide.actions ?? []) {
+      if (action.kind === 'media') into.add(action.assetId)
     }
   }
 }

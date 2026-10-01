@@ -74,10 +74,12 @@ export const WhatsNewModal: React.FC = () => {
           </button>
           <div className="spacer" />
           <Button onClick={close}>Later</Button>
-          <Button variant="primary" disabled={downloading} onClick={install}>
+          <Button variant="primary" disabled={downloading || update.state === 'installing'} onClick={install}>
             {update.download
               ? 'Download'
-              : update.state === 'ready'
+              : update.state === 'installing'
+                ? 'Restarting…'
+                : update.state === 'ready'
                 ? 'Restart to update'
                 : downloading
                   ? `Downloading ${percent}%`

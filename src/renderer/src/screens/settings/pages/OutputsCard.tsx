@@ -12,10 +12,11 @@
  * reaches for by accident.
  */
 import React, { useEffect, useState } from 'react'
-import type { DisplayInfo, DisplayLayout, Output } from '@shared/types'
-import { Badge, Button, Card, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import type { DisplayInfo, DisplayLayout, Output, OutputRole } from '@shared/types'
+import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { Badge, Button, Card, Row, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStore } from '@/store'
-import { NoteRow, SelectRow, SwitchRow } from '../SettingsScreen'
+import { NoteRow, SegRow, SelectRow, SwitchRow } from '../SettingsScreen'
 import c from '../settings.module.css'
 
 /**
@@ -67,6 +68,8 @@ export const OutputsCard: React.FC = () => {
   const displays = useStore((st) => st.displays)
   const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
+  const stageLayouts = useStore((st) => st.stageLayouts)
+  const openStageEditor = useStore((st) => st.openStageEditor)
   const { push } = useToast()
   const { menu, openAt } = useMenu()
   const setOverlay = useStore((st) => st.setOverlay)
@@ -104,16 +107,23 @@ export const OutputsCard: React.FC = () => {
         !program.outputs.some((o) => !o.windowed && o.displayId === d.id)
     )
 
-  /** The theme currently painting an output, for the tile's caption. */
+  /** The theme currently painting an output, for the tile's caption; a stage screen's layout. */
   const themeNameFor = (o: Output): string =>
-    themes.find((t) => t.id === o.themeId)?.name ?? 'As designed'
+    isStageOutput(o)
+      ? (stageLayoutFor(stageLayouts, o)?.name ?? 'Stage')
+      : (themes.find((t) => t.id === o.themeId)?.name ?? 'As designed')
 
   /** Right-click on a monitor or a placeholder: design it, or switch it off. */
   const surfaceMenu = (o: Output | null, label: string): MenuItemSpec[] => [
-    {
-      label: `Edit “${label}” scripture theme…`,
-      onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: o?.id ?? null })
-    },
+    isStageOutput(o)
+      ? {
+          label: `Edit “${label}” stage layout…`,
+          onSelect: () => openStageEditor(stageLayoutFor(stageLayouts, o)?.id ?? null, o?.id ?? null)
+        }
+      : {
+          label: `Edit “${label}” scripture theme…`,
+          onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: o?.id ?? null })
+        },
     ...(o
       ? ([
           { sep: true },
@@ -163,12 +173,12 @@ export const OutputsCard: React.FC = () => {
             disabled={busy}
             title="Adds stage, back screen, livestream and audience"
             onClick={() =>
-              void run('Could not set up the four screens.', () =>
+              void run('Could not set up the sample screens.', () =>
                 window.autosermon['program:setupScreens']()
               )
             }
           >
-            Set up four screens
+            Set up sample screens
           </Button>
           {/*
             There is no "add screen": a screen is a monitor, and you add one of
@@ -334,24 +344,87 @@ export const OutputsCard: React.FC = () => {
             <NoteRow tone="warn">No free display</NoteRow>
           )}
 
-          <SelectRow
-            label="Slide theme"
-            value={o.themeId ?? ''}
-            onChange={(themeId) => void patch(o.id, { themeId: themeId || null })}
+          {/*
+            Who the screen faces. An audience screen paints the program through
+            its theme; a stage screen faces the platform and paints a stage
+            layout. Nothing is switched for the operator: every screen starts
+            as Audience.
+          */}
+          <SegRow<OutputRole>
+            label="Type"
+            value={isStageOutput(o) ? 'stage' : 'audience'}
+            onChange={(role) => void patch(o.id, { role })}
             options={[
-              { value: '', label: 'As designed' },
-              ...themes
-                .filter((t) => t.active || t.id === o.themeId)
-                .map((t) => ({ value: t.id, label: t.name }))
+              { value: 'audience', label: 'Audience' },
+              { value: 'stage', label: 'Stage' }
             ]}
           />
 
+          {isStageOutput(o) ? (
+            <SelectRow
+              label="Stage layout"
+              value={stageLayoutFor(stageLayouts, o)?.id ?? ''}
+              onChange={(stageLayoutId) => void patch(o.id, { stageLayoutId: stageLayoutId || null })}
+              options={
+                stageLayouts.length
+                  ? stageLayouts.map((l) => ({ value: l.id, label: l.name }))
+                  : [{ value: '', label: 'No stage layouts' }]
+              }
+            />
+          ) : (
+            <>
+              <SelectRow
+                label="Slide theme"
+                // A theme that is gone leaves the slides as designed here, and the field says so.
+                value={o.themeId && themes.some((t) => t.id === o.themeId) ? o.themeId : ''}
+                onChange={(themeId) => void patch(o.id, { themeId: themeId || null })}
+                options={[
+                  { value: '', label: 'As designed' },
+                  ...themes
+                    .filter((t) => t.active || t.id === o.themeId)
+                    .map((t) => ({ value: t.id, label: t.name }))
+                ]}
+              />
 
-          <SwitchRow
-            label="Timer on this screen"
-            checked={o.showTimer}
-            onChange={(showTimer) => void patch(o.id, { showTimer })}
-          />
+              {/*
+                The screen's own colour, behind everything: a livestream's
+                green lives here, so any theme can go on any screen.
+              */}
+              <Row label="Background">
+                <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <input
+                    type="color"
+                    aria-label={`${o.name} background`}
+                    data-output-background={o.id}
+                    value={o.background ?? '#000000'}
+                    onChange={(e) => void patch(o.id, { background: e.target.value })}
+                    style={{
+                      width: 28,
+                      height: 24,
+                      padding: 0,
+                      border: '1px solid var(--border-strong)',
+                      borderRadius: 'var(--r)',
+                      background: 'transparent',
+                      cursor: 'pointer'
+                    }}
+                  />
+                  {o.background ? (
+                    <Button size="xs" variant="subtle" onClick={() => void patch(o.id, { background: null })}>
+                      Clear
+                    </Button>
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--fg-muted)' }}>Black</span>
+                  )}
+                </span>
+              </Row>
+
+              <SwitchRow
+                label="Timer on this screen"
+                checked={o.showTimer}
+                onChange={(showTimer) => void patch(o.id, { showTimer })}
+              />
+            </>
+          )}
 
           <SwitchRow
             label="Blackout this screen"

@@ -1,0 +1,244 @@
+/**
+ * Four things an operator met on a fresh install, each driven the way they met it.
+ *
+ * - A screen's blackout came back on the next launch, and nothing outside
+ *   Settings said so: the header read "Output on" over a black screen.
+ * - Videos played in every slide thumbnail.
+ * - The Program preview's output choice went back to All outputs whenever
+ *   the screen changed.
+ * - Editing a slide's words made them jump to the top of their box.
+ */
+import { expect, test } from '@playwright/test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import type { MediaAsset, Output, ProgramState, ServiceItem, Slide, TextLayer } from '../../src/shared/types'
+
+let h: Harness
+
+const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
+const chip = () => h.page.locator('header [data-blackout-chip]')
+
+test.beforeAll(async () => {
+  h = await launch()
+  await goTo(h.page, 'service')
+})
+
+test.afterAll(async () => {
+  await h?.close()
+})
+
+/* ------------------------------------------------------------ blackout */
+
+test.describe('blackout', () => {
+  test('the program’s own blackout shows in the header, and one click ends it', async () => {
+    await expect(chip()).toHaveCount(0)
+    await invoke(h.page, 'program:blackout', true)
+    await expect(chip()).toHaveText('Blacked out')
+    await chip().click()
+    await expect.poll(async () => (await program()).blackout).toBe(false)
+    await expect(chip()).toHaveCount(0)
+  })
+
+  test('one screen’s blackout is named in the header and the Program panel', async () => {
+    const [first] = await invoke<Output[]>(h.page, 'program:outputs')
+    expect(first, 'the harness has no output to black out').toBeTruthy()
+    await invoke(h.page, 'program:updateOutput', first.id, { enabled: true, blackout: true })
+    await expect(chip()).toHaveText(`${first.name} blacked out`)
+
+    // Live, the status line must not call that screen live.
+    await invoke(h.page, 'program:setLive', true)
+    const status = h.page.locator('[data-right-rail]').getByText(new RegExp(`${first.name} blacked out`))
+    await expect(status.first()).toBeVisible()
+    await invoke(h.page, 'program:setLive', false)
+
+    await chip().click()
+    await expect
+      .poll(async () => (await program()).outputs.find((o) => o.id === first.id)?.blackout)
+      .toBe(false)
+  })
+
+  test('a screen left blacked out at closing is not blacked out on the next launch', async () => {
+    const [first] = await invoke<Output[]>(h.page, 'program:outputs')
+    await invoke(h.page, 'program:updateOutput', first.id, { blackout: true })
+    // Saved as it is: the setting really reached the file before closing.
+    await expect
+      .poll(async () => {
+        const s = await invoke<{ display: { outputs: Output[] } }>(h.page, 'settings:get')
+        return s.display.outputs.find((o) => o.id === first.id)?.blackout
+      })
+      .toBe(true)
+
+    const profile = h.userData
+    await h.app.close()
+    h = await launch({ userData: profile })
+    await goTo(h.page, 'service')
+
+    const st = await program()
+    expect(st.outputs.find((o) => o.id === first.id), 'the screen itself must come back').toBeTruthy()
+    expect(st.outputs.filter((o) => o.blackout).map((o) => o.name), 'no screen may start blacked out').toEqual([])
+    expect(st.blackout).toBe(false)
+    await expect(chip()).toHaveCount(0)
+
+    // An unrelated settings change must not bring the stored blackout back.
+    await invoke(h.page, 'settings:patch', { panels: { e2e104: [1] } })
+    await h.page.waitForTimeout(600)
+    expect((await program()).outputs.filter((o) => o.blackout)).toEqual([])
+  })
+})
+
+/* ---------------------------------------------------------- thumbnails */
+
+test('a video in a slide thumbnail holds still, and plays on the program', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-104-'))
+  const file = join(dir, '104-loop.mp4')
+  writeFileSync(file, Buffer.from('104 loop'))
+  const [asset] = await invoke<MediaAsset[]>(h.page, 'media:import', [file])
+  expect(asset?.kind).toBe('video')
+
+  const items = await storeState<ServiceItem[]>(h.page, 'items')
+  const item = items.find((i) => i.slides.length > 0)!
+  const slides: Slide[] = item.slides.map((sl, i) =>
+    i === 0
+      ? { ...sl, background: { type: 'video', value: '', assetId: asset.id, fit: 'cover', loop: true, autoplay: true, muted: true } }
+      : sl
+  )
+  await invoke(h.page, 'library:saveItem', { ...item, slides })
+  await h.page.evaluate((id) => window.__STORE__.getState().refreshLibrary().then(() => window.__STORE__.getState().setActiveItem(id)), item.id)
+
+  const thumb = h.page.locator('[data-slide-index="0"] video').first()
+  await expect(thumb).toBeAttached({ timeout: 10_000 })
+  expect(await thumb.evaluate((v: HTMLVideoElement) => v.autoplay), 'a thumbnail must not autoplay').toBe(false)
+  expect(await thumb.evaluate((v: HTMLVideoElement) => v.paused)).toBe(true)
+
+  // The program preview is the live picture: there, it plays as authored.
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: slides[0] })
+  const live = h.page.locator('[data-right-rail] video').first()
+  await expect(live).toBeAttached({ timeout: 10_000 })
+  expect(await live.evaluate((v: HTMLVideoElement) => v.autoplay)).toBe(true)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'library:saveItem', item)
+  await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
+})
+
+/* ------------------------------------------------- the preview's choice */
+
+test('the Program preview keeps the output chosen when the screen changes', async () => {
+  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
+  const target = outputs[0]
+  await goTo(h.page, 'service')
+  const picker = h.page.locator('button[title="Output to preview"]').first()
+  await picker.click()
+  await h.page
+    .locator('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')
+    .filter({ hasText: new RegExp(`^${target.name}`) })
+    .first()
+    .click()
+  await expect(picker).toContainText(target.name)
+
+  await goTo(h.page, 'bible')
+  await goTo(h.page, 'timer')
+  await goTo(h.page, 'service')
+  await expect(h.page.locator('button[title="Output to preview"]').first()).toContainText(target.name)
+
+  // And the Bible screen's copy of the rail shows the same choice.
+  await goTo(h.page, 'bible')
+  await expect(h.page.locator('button[title="Output to preview"]').first()).toContainText(target.name)
+  await goTo(h.page, 'service')
+})
+
+/* ------------------------------------------------------- editing words */
+
+test.describe('editing a slide’s words', () => {
+  let itemId = ''
+  const words = 'Our Year of Abundance\n2026'
+
+  test.beforeAll(async () => {
+    const items = await storeState<ServiceItem[]>(h.page, 'items')
+    const item = items.find((i) => i.slides.some((s) => s.layers.some((l) => l.kind === 'text')))!
+    itemId = item.id
+    const slides = item.slides.map((sl, i) => {
+      if (i !== 0) return sl
+      return {
+        ...sl,
+        layers: sl.layers.map((l) =>
+          l.kind === 'text'
+            ? ({
+                ...l,
+                text: words,
+                rect: { x: 100, y: 100, w: 1720, h: 880 },
+                style: { ...l.style, verticalAlign: 'middle', align: 'center', autofit: 'shrink', fontSize: 120 }
+              } as TextLayer)
+            : l
+        )
+      }
+    })
+    await invoke(h.page, 'library:saveItem', { ...item, slides })
+    await h.page.evaluate(() => window.__STORE__.getState().refreshLibrary())
+  })
+
+  /** Where the words are drawn on the editor canvas, measured from the glyphs themselves. */
+  const measure = (selector: string) =>
+    h.page.evaluate((sel) => {
+      const frame = document.querySelector('[class*="frame"]') as HTMLElement
+      const el = (sel
+        ? frame.querySelector(sel)
+        : [...frame.querySelectorAll<HTMLElement>('div')].find(
+            (d) => d.style.whiteSpace === 'pre-wrap' && d.textContent?.startsWith('Our Year')
+          )) as HTMLElement | null
+      if (!el) return null
+      const range = document.createRange()
+      range.selectNodeContents(el)
+      const r = range.getBoundingClientRect()
+      return { top: r.top, left: r.left, width: r.width, height: r.height, size: getComputedStyle(el).fontSize }
+    }, selector)
+
+  test('the words stay where they are when editing starts', async () => {
+    await h.page.evaluate((id) => window.__STORE__.getState().setOverlay({ editorOpen: true, editorItemId: id }), itemId)
+    await h.page.waitForSelector('text=Slide editor', { timeout: 10_000 })
+    await h.page.waitForTimeout(400)
+
+    const before = await measure('')
+    expect(before, 'the words are not on the canvas').not.toBeNull()
+
+    // A double-click on the words, as an operator starts typing.
+    await h.page.mouse.dblclick(before!.left + before!.width / 2, before!.top + before!.height / 2)
+    const editable = h.page.locator('[data-editing-text]')
+    await expect(editable).toBeVisible()
+    await expect(editable).toBeFocused()
+    const during = await measure('[data-editing-text]')
+
+    expect(during!.size, 'the size must not change').toBe(before!.size)
+    expect(Math.abs(during!.top - before!.top), 'the words jumped vertically').toBeLessThan(2)
+    expect(Math.abs(during!.left - before!.left), 'the words jumped sideways').toBeLessThan(2)
+    expect(Math.abs(during!.height - before!.height)).toBeLessThan(2)
+  })
+
+  test('what is typed, line breaks included, is what is saved', async () => {
+    const editable = h.page.locator('[data-editing-text]')
+    await editable.press('End')
+    await h.page.keyboard.press('Control+End')
+    await h.page.keyboard.type(' Amen')
+    await h.page.keyboard.press('Enter')
+    await h.page.keyboard.type('Hallelujah')
+
+    // Typing reached the editor's document, not just the screen.
+    await expect(editable).toHaveText(/Amen\s*Hallelujah$/)
+
+    // Leave editing by clicking the empty canvas, then save.
+    const frame = h.page.locator('[class*="frame"]').first()
+    const box = (await frame.boundingBox())!
+    await h.page.mouse.click(box.x + 6, box.y + 6)
+    await expect(editable).toHaveCount(0)
+    await h.page.locator('button[title^="Save ("]').click()
+    await h.page.waitForTimeout(400)
+
+    const items = await storeState<ServiceItem[]>(h.page, 'items')
+    const layer = items.find((i) => i.id === itemId)!.slides[0].layers.find((l) => l.kind === 'text') as TextLayer
+    expect(layer.text).toBe(`${words} Amen\nHallelujah`)
+
+    await h.page.keyboard.press('Escape')
+    await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ editorOpen: false }))
+  })
+})

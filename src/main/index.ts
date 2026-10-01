@@ -39,6 +39,7 @@ import directorModule from './services/director'
 import recorderModule from './services/recorder'
 import serverModule from './services/server'
 import systemModule from './services/system'
+import checkinModule from './services/checkin'
 import { appVersion } from './version'
 
 const APP_USER_MODEL_ID = 'com.autosermon.app'
@@ -63,7 +64,9 @@ const MODULES: ServiceModule[] = [
   directorModule,
   recorderModule,
   serverModule,
-  systemModule
+  systemModule,
+  // Last, and it waits twenty seconds besides: never part of starting up.
+  checkinModule
 ]
 
 let ctx: ServiceContext | null = null

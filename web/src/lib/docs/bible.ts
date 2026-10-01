@@ -96,7 +96,7 @@ export const BIBLE: DocGroup = {
       sections: [
         {
           h: 'Layout',
-          p: 'Open Bible in the header. Detected verses are on the left, the Search and Bible tabs in the middle with the media library below them, and the Program preview and live transcript on the right.',
+          p: 'Open Bible in the header. Detected verses are on the left with the live transcript below them, the Search and Bible tabs in the middle with the media library below them, and the Program preview with the Props, Messages and Stage tabs on the right.',
           list: [
             'Starred translations get quick buttons on the tab row. The translation button beside them opens the full list, and Scripture theme opens the scripture theme editor.',
             'Update history, on the Search tab, keeps every search. Turn it off to keep only the latest.',

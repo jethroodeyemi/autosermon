@@ -36,6 +36,11 @@ export function LegalPage({ doc }: { doc: LegalDoc }): React.JSX.Element {
               ))}
             </ul>
           )}
+          {section.after?.map((paragraph) => (
+            <p key={paragraph.slice(0, 48)} className={g.p}>
+              {paragraph}
+            </p>
+          ))}
         </section>
       ))}
 

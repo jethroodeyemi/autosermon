@@ -1,14 +1,14 @@
 /**
- * The Stock shelf: media a church can use before it has built a library.
+ * Stock: media a church can use before it has built a library.
  *
- * It looks and behaves like any other shelf in the dock — same grid, same
- * tiles, same tooltips — but its contents are searched rather than owned, and
- * nothing is on this machine until the operator saves it. Saving hands the
- * file to the ordinary importer, so from that moment it is theirs and behaves
- * like everything else.
+ * A source in the media bin's sidebar, beside the church's own shelves. Its
+ * tiles look like every other tile in the bin, but its contents are searched
+ * rather than owned, and nothing is on this machine until the operator saves
+ * it. Saving hands the file to the ordinary importer, so from that moment it
+ * is theirs and behaves like everything else.
  *
- * The search box is here rather than in the header on purpose. The header
- * search covers what the church already has; this searches somebody else's
+ * Its search sits in the bin's header while it is open. The header search of
+ * the app covers what the church already has; this searches somebody else's
  * library, over the network, and the two are not the same question.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -26,22 +26,22 @@ import {
   useToast
 } from '@/components/ui'
 import { bytes } from '@/components/media/shared'
-import s from './service.module.css'
-
+import { filterByName, formatDuration } from '@/lib/mediaBin'
+import s from './mediaBin.module.css'
 
 /** Something to look at before a word has been typed. */
 const SUGGESTIONS = ['light', 'clouds', 'mountains', 'stained glass', 'candles', 'sunrise']
 
-const runtime = (seconds: number | undefined): string => {
-  if (!seconds || !Number.isFinite(seconds)) return ''
-  const m = Math.floor(seconds / 60)
-  const sec = Math.round(seconds % 60)
-  return `${m}:${String(sec).padStart(2, '0')}`
+export interface StockShelfProps {
+  /** The bin's own header controls — sidebar, back, forward, where — which this view's search sits beside. */
+  nav: React.ReactNode
+  /** The bin's Filter, applied to the results by title. */
+  filter: string
 }
 
 /**
  * A download always lands in the library at large, never on the shelf that
- * happened to be open behind this one.
+ * happened to be open before.
  *
  * Stock is not a folder — it is a search — so "the current shelf" while it is
  * open is whichever one the operator looked at last, which is not a choice
@@ -49,7 +49,7 @@ const runtime = (seconds: number | undefined): string => {
  * missing. Unfiled means it appears in All media, which is where someone who
  * has just downloaded something goes to look for it.
  */
-export const StockShelf: React.FC = () => {
+export const StockShelf: React.FC<StockShelfProps> = ({ nav, filter }) => {
   const refreshLibrary = useStore((st) => st.refreshLibrary)
   const media = useStore((st) => st.media)
   const { push } = useToast()
@@ -77,35 +77,34 @@ export const StockShelf: React.FC = () => {
     [media]
   )
 
+  const shown = useMemo(() => (results ? filterByName(results, filter, (r) => r.title) : null), [results, filter])
+
   /** Only the newest search may write results; an earlier one is stale. */
   const run = useRef(0)
 
-  const search = useCallback(
-    async (text: string, want: StockKind) => {
-      const terms = text.trim()
-      if (!terms) {
-        setResults(null)
-        setError(null)
-        return
-      }
-      const mine = ++run.current
-      setBusy(true)
+  const search = useCallback(async (text: string, want: StockKind) => {
+    const terms = text.trim()
+    if (!terms) {
+      setResults(null)
       setError(null)
-      try {
-        const found = await window.autosermon['stock:search'](want, terms)
-        if (run.current !== mine) return
-        setResults(found)
-      } catch (err) {
-        if (run.current !== mine) return
-        setResults([])
-        // Offline on a Sunday is ordinary, so this is a sentence, not a stack.
-        setError(err instanceof Error ? err.message : String(err))
-      } finally {
-        if (run.current === mine) setBusy(false)
-      }
-    },
-    []
-  )
+      return
+    }
+    const mine = ++run.current
+    setBusy(true)
+    setError(null)
+    try {
+      const found = await window.autosermon['stock:search'](want, terms)
+      if (run.current !== mine) return
+      setResults(found)
+    } catch (err) {
+      if (run.current !== mine) return
+      setResults([])
+      // Offline on a Sunday is ordinary, so this is a sentence, not a stack.
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (run.current === mine) setBusy(false)
+    }
+  }, [])
 
   // Switching between stills and motion re-runs whatever was asked for.
   useEffect(() => {
@@ -134,114 +133,120 @@ export const StockShelf: React.FC = () => {
   )
 
   return (
-    <div className={cx(s.dockGrid, 'scroll')} style={{ alignContent: 'flex-start' }}>
-      <div className={s.stockBar}>
-        <Segmented<StockKind>
-          size="xs"
-          value={kind}
-          onChange={setKind}
-          options={[
-            { value: 'image', label: 'Stills' },
-            { value: 'video', label: 'Motion' }
-          ]}
-        />
-        <form
-          className={s.stockForm}
-          onSubmit={(e) => {
-            e.preventDefault()
-            void search(query, kind)
-          }}
-        >
-          <InputGroup>
-            <SearchIcon size={12} color="var(--fg-subtle)" />
-            <input
-              value={query}
-              placeholder="Search free media…"
-              aria-label="Search stock media"
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </InputGroup>
-        </form>
-        <Button size="xs" disabled={busy || !query.trim()} onClick={() => void search(query, kind)}>
-          {busy ? <Spinner /> : null}
-          Search
-        </Button>
-      </div>
-
-      {results === null ? (
-        <div className={s.stockEmpty}>
-          <p className={s.dockEmptyText}>
-            Try{' '}
-            {SUGGESTIONS.map((word, i) => (
-              <React.Fragment key={word}>
-                {i > 0 && ', '}
-                <button
-                  type="button"
-                  className={s.stockSuggest}
-                  onClick={() => {
-                    setQuery(word)
-                    void search(word, kind)
-                  }}
-                >
-                  {word}
-                </button>
-              </React.Fragment>
-            ))}
-            .
-          </p>
-        </div>
-      ) : error ? (
-        <div className={s.stockEmpty}>
-          <p className={s.dockEmptyText}>{error}</p>
-          <Button size="xs" onClick={() => void search(query, kind)}>
-            Try again
+    <>
+      <div className={s.binHead}>
+        {nav}
+        <div className={s.stockBar}>
+          <Segmented<StockKind>
+            size="xs"
+            value={kind}
+            onChange={setKind}
+            options={[
+              { value: 'image', label: 'Stills' },
+              { value: 'video', label: 'Motion' }
+            ]}
+          />
+          <form
+            className={s.stockForm}
+            onSubmit={(e) => {
+              e.preventDefault()
+              void search(query, kind)
+            }}
+          >
+            <InputGroup style={{ height: 22 }}>
+              <SearchIcon size={12} color="var(--fg-subtle)" />
+              <input
+                value={query}
+                placeholder="Search free media…"
+                aria-label="Search stock media"
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </InputGroup>
+          </form>
+          <Button size="xs" disabled={busy || !query.trim()} onClick={() => void search(query, kind)}>
+            {busy ? <Spinner /> : null}
+            Search
           </Button>
         </div>
-      ) : results.length === 0 ? (
-        <div className={s.stockEmpty}>
-          <p className={s.dockEmptyText}>Nothing found for “{query.trim()}”</p>
-        </div>
-      ) : (
-        results.map((r) => {
-          const downloaded = held.has(r.title.trim().toLowerCase())
-          const busyHere = saving === r.id
-          return (
-            <button
-              key={r.id}
-              type="button"
-              className={cx(s.dockCell, s.stockCell, busyHere && s.dockCellDragging)}
-              title={`${r.title}\n${r.author || 'Unknown author'}${r.licence ? ` · ${r.licence}` : ''}\n${
-                downloaded ? 'In your media · click to download again' : 'Click to download'
-              }`}
-              disabled={saving !== null}
-              onClick={() => void save(r)}
-            >
-              <span className={s.dockThumb}>
-                {r.thumb && <img src={r.thumb} alt="" draggable={false} />}
-                {r.kind === 'video' && r.duration ? (
-                  <span className={s.stockDuration}>{runtime(r.duration)}</span>
-                ) : null}
-                {/*
-                  Every other tile in this dock puts what you click on the
-                  screen. These do not — they fetch a file — and nothing said
-                  so, so the badge does.
-                */}
-                <span className={cx(s.stockGet, downloaded && s.stockGetHave)} aria-hidden>
-                  {busyHere ? <Spinner /> : downloaded ? <CheckIcon size={12} /> : <DownloadIcon size={12} />}
+      </div>
+
+      <div className={cx(s.dockGrid, s.stockGrid)} data-stock-grid>
+        {shown === null ? (
+          <div className={s.stockEmpty}>
+            <p className={s.dockEmptyText}>
+              Try{' '}
+              {SUGGESTIONS.map((word, i) => (
+                <React.Fragment key={word}>
+                  {i > 0 && ', '}
+                  <button
+                    type="button"
+                    className={s.stockSuggest}
+                    onClick={() => {
+                      setQuery(word)
+                      void search(word, kind)
+                    }}
+                  >
+                    {word}
+                  </button>
+                </React.Fragment>
+              ))}
+              .
+            </p>
+          </div>
+        ) : error ? (
+          <div className={s.stockEmpty}>
+            <p className={s.dockEmptyText}>{error}</p>
+            <Button size="xs" onClick={() => void search(query, kind)}>
+              Try again
+            </Button>
+          </div>
+        ) : shown.length === 0 ? (
+          <div className={s.stockEmpty}>
+            <p className={s.dockEmptyText}>
+              {results && results.length > 0 ? `Nothing matches “${filter.trim()}”` : `Nothing found for “${query.trim()}”`}
+            </p>
+          </div>
+        ) : (
+          shown.map((r) => {
+            const downloaded = held.has(r.title.trim().toLowerCase())
+            const busyHere = saving === r.id
+            const length = r.kind === 'video' ? formatDuration(r.duration) : ''
+            return (
+              <button
+                key={r.id}
+                type="button"
+                className={cx(s.dockCell, s.stockCell, busyHere && s.dockCellDragging)}
+                title={`${r.title}\n${r.author || 'Unknown author'}${r.licence ? ` · ${r.licence}` : ''}\n${
+                  downloaded ? 'In your media · click to download again' : 'Click to download'
+                }`}
+                disabled={saving !== null}
+                onClick={() => void save(r)}
+              >
+                <span className={s.dockThumb}>
+                  {r.thumb && <img src={r.thumb} alt="" draggable={false} loading="lazy" decoding="async" />}
+                  {length ? <span className={s.stockDuration}>{length}</span> : null}
+                  {/*
+                    Every other tile in this bin puts what you click on the
+                    screen. These do not — they fetch a file — and nothing said
+                    so, so the badge does.
+                  */}
+                  <span className={cx(s.stockGet, downloaded && s.stockGetHave)} aria-hidden>
+                    {busyHere ? <Spinner /> : downloaded ? <CheckIcon size={12} /> : <DownloadIcon size={12} />}
+                  </span>
                 </span>
-              </span>
-              <span className={s.dockName}>{r.title}</span>
-              <span className={s.stockMeta}>
-                {busyHere
-                  ? 'Downloading…'
-                  : downloaded
-                    ? 'In your media'
-                    : r.licence || (r.bytes ? bytes(r.bytes) : '')}
-              </span>
-            </button>
-          )
-        })
-      )}
-    </div>
+                <span className={s.dockName}>{r.title}</span>
+                <span className={s.stockMeta}>
+                  {busyHere
+                    ? 'Downloading…'
+                    : downloaded
+                      ? 'In your media'
+                      : r.licence || (r.bytes ? bytes(r.bytes) : '')}
+                </span>
+              </button>
+            )
+          })
+        )}
+      </div>
+    </>
   )
 }

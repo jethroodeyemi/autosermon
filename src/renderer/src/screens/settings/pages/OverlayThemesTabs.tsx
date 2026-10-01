@@ -41,7 +41,7 @@ const DesignCard: React.FC<{
   return (
     <div className={c.themeCard} data-design={id} title="Right-click for options" onContextMenu={menu}>
       <div style={CHECKER}>
-        <SlideViewAuto transparency
+        <SlideViewAuto transparency still
           slide={slide}
           resolveAsset={resolveAsset}
           message={message ? { layerId: message.layerId, text: message.text, values: {} } : undefined}

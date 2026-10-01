@@ -41,6 +41,7 @@ const TONE: Record<UpdateStatus['state'], StatusTone> = {
   available: 'warn',
   downloading: 'warn',
   ready: 'ok',
+  installing: 'ok',
   error: 'bad'
 }
 
@@ -50,6 +51,7 @@ const STATE_LABEL: Record<UpdateStatus['state'], string> = {
   available: 'Update available',
   downloading: 'Downloading',
   ready: 'Ready to install',
+  installing: 'Restarting…',
   error: 'Check failed'
 }
 
@@ -116,7 +118,7 @@ export const VersionPage: React.FC = () => {
   const action = updateAction(status)
   // Only worth a row once there is something to report.
   const showStatus = checked || state !== 'idle' || Boolean(status.message)
-  const hasRelease = state === 'available' || state === 'downloading' || state === 'ready'
+  const hasRelease = state === 'available' || state === 'downloading' || state === 'ready' || state === 'installing'
 
   return (
     <>
@@ -170,8 +172,9 @@ export const VersionPage: React.FC = () => {
           the main process has ever read: no crash report and no usage ping is
           sent, on or off. A switch that claims to govern what leaves a
           church's computer, and governs nothing, is worse than no switch —
-          it tells the operator data is going out when none is. If telemetry
-          is ever added, the switches come back with it, defaulting to off.
+          it tells the operator data is going out when none is. The one
+          thing that does go out, the daily anonymous check-in, has a real
+          switch beside the id it sends, in Settings › Account.
         */}
 
         <Card title="Getting started">
@@ -199,7 +202,7 @@ export const VersionPage: React.FC = () => {
               }
               status={STATE_LABEL[state]}
               tone={TONE[state]}
-              busy={state === 'checking' || state === 'downloading'}
+              busy={state === 'checking' || state === 'downloading' || state === 'installing'}
               button={
                 action === 'download'
                   ? 'Download'

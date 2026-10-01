@@ -29,13 +29,17 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { BibleTranslation, DisplayInfo, Theme } from '@shared/types'
+import type { BibleTranslation, DisplayInfo } from '@shared/types'
+import { textSlide } from '@shared/defaults'
+import { themeItemSlide } from '@shared/theming'
 import type { PermissionState } from '@shared/ipc'
 import { CONTACT_EMAIL, PLANS, effectivePlan, planOf, sellablePlans } from '@shared/entitlements'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { Spinner, cx } from '@/components/ui'
 import { LogoMark } from '@/components/LogoMark'
+import { SlideViewAuto } from '@/components/slide/SlideView'
+import { useAssetResolver } from '@/lib/assets'
 import { SignInForm } from './SignInForm'
 import s from './onboarding.module.css'
 import { keyLabel } from '@/lib/chord'
@@ -321,6 +325,12 @@ export const OnboardingModal: React.FC = () => {
   const language = settings?.transcription.language ?? 'en'
   const themeId = settings?.ui.defaultThemeId ?? null
   const pickable = useMemo(() => themes.filter((t) => t.active), [themes])
+  // Each theme on its own sample words, as Settings → Themes shows it: a card, a lower third, a font.
+  const samples = useMemo(
+    () => new Map(pickable.map((t) => [t.id, themeItemSlide(textSlide(t.sampleText || 'Sample text'), t)])),
+    [pickable]
+  )
+  const resolveAsset = useAssetResolver()
   const plan = effectivePlan(account)
 
   /*
@@ -863,8 +873,8 @@ export const OnboardingModal: React.FC = () => {
                       className={cx(s.theme, themeId === t.id && s.themeOn)}
                       onClick={() => void patchSettings({ ui: { defaultThemeId: t.id } })}
                     >
-                      <span className={s.themePreview} style={themePreview(t)}>
-                        <span style={themeTextStyle(t)}>The Lord is my shepherd;</span>
+                      <span className={s.themePreview}>
+                        <SlideViewAuto transparency still slide={samples.get(t.id)!} resolveAsset={resolveAsset} />
                       </span>
                       <span className={s.themeFoot}>
                         {t.name}
@@ -944,23 +954,4 @@ export const OnboardingModal: React.FC = () => {
     </div>,
     document.body
   )
-}
-
-/* ------------------------------------------------------------- helpers */
-
-/** The theme's own background, so the swatch shows the real thing. */
-function themePreview(t: Theme): React.CSSProperties {
-  const bg = t.background
-  if (bg.type === 'solid') return { background: bg.value }
-  if (bg.type === 'gradient') return { backgroundImage: bg.value }
-  return { background: '#000' }
-}
-
-function themeTextStyle(t: Theme): React.CSSProperties {
-  return {
-    color: t.textStyle.color,
-    fontFamily: t.textStyle.fontFamily,
-    fontWeight: t.textStyle.fontWeight,
-    fontStyle: t.textStyle.italic ? 'italic' : undefined
-  }
 }

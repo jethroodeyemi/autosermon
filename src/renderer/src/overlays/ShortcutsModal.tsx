@@ -14,7 +14,7 @@ import { keyLabel } from '@/lib/chord'
 import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 import s from './overlays.module.css'
 
-type GroupId = 'Global' | 'Slides' | 'Bible' | 'Timer' | 'Recorder'
+type GroupId = 'Global' | 'Slides' | 'Bible' | 'Timer' | 'Recorder' | 'Slide editor' | 'Stage layout editor'
 
 interface BindingSpec {
   /** Key into `settings.hotkeys`; absent for keys that cannot be rebound. */
@@ -90,6 +90,47 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
   {
     id: 'Recorder',
     bindings: [{ name: 'toggleRecording', label: 'Start / stop recording' }]
+  },
+  {
+    // The editor for slides, props, message themes and slide themes.
+    id: 'Slide editor',
+    bindings: [
+      { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
+      {
+        label: 'Cut, copy, paste',
+        desc: 'Layers; with none selected, Copy takes the slide',
+        fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')]
+      },
+      { label: 'Duplicate', fixed: [chips('Mod+D')] },
+      { label: 'Undo', fixed: [chips('Mod+Z')] },
+      { label: 'Redo', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
+      { label: 'Select all', fixed: [chips('Mod+A')] },
+      { label: 'Nudge', desc: 'Shift moves ten times as far', fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: 'Previous, next in the list', desc: 'With nothing selected', fixed: [['↑'], ['↓']] },
+      { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
+      { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
+      { label: 'Add a text box', fixed: [['T']] },
+      { label: 'Edit the selected text', fixed: [chips('Enter')] },
+      { label: 'Save', fixed: [chips('Mod+S')] },
+      { label: 'Clear selection, then close', fixed: [['Esc']] }
+    ]
+  },
+  {
+    id: 'Stage layout editor',
+    bindings: [
+      { label: 'Delete', fixed: [['Del'], [keyLabel('Backspace')]] },
+      { label: 'Cut, copy, paste', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
+      { label: 'Duplicate', fixed: [chips('Mod+D')] },
+      { label: 'Undo', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+Z')] },
+      { label: 'Redo', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
+      { label: 'Select all', fixed: [chips('Mod+A')] },
+      { label: 'Select several', fixed: [chips('Shift+Click'), chips('Mod+Click')] },
+      { label: 'Nudge', desc: 'Shift moves ten', fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
+      { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
+      { label: 'Save', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+S')] },
+      { label: 'Clear selection, then close', fixed: [['Esc']] }
+    ]
   }
 ]
 

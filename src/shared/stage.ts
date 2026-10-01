@@ -1,0 +1,405 @@
+/**
+ * Stage screens: what the people on the platform see.
+ *
+ * A stage screen faces the platform rather than the congregation. It paints a
+ * stage layout — the words now and next, the notes, the clock, the timer, the
+ * stage message — from the same program state every audience screen paints,
+ * so nothing here decides what is up; it only reads it.
+ *
+ * Pure, so main (the next slide) and every window (the words) agree.
+ */
+import type {
+  Output,
+  ProgramContent,
+  Rect,
+  ServiceItem,
+  Slide,
+  StageConditionSource,
+  StageConditionTest,
+  StageLayout,
+  StageObject,
+  StageObjectKind,
+  StageShowWhen,
+  TextStyle
+} from './types'
+import { CANVAS, makeId, stageTextStyle } from './defaults'
+
+export type SlideContent = Extract<ProgramContent, { type: 'slide' }>
+
+export const STAGE_OBJECT_KINDS: readonly StageObjectKind[] = [
+  'current-slide',
+  'next-slide',
+  'current-text',
+  'next-text',
+  'notes',
+  'clock',
+  'timer',
+  'message',
+  'item',
+  'group',
+  'text',
+  'output'
+]
+
+/** Each kind as the editor names it. */
+export const STAGE_OBJECT_LABELS: Record<StageObjectKind, string> = {
+  'current-slide': 'Current slide',
+  'next-slide': 'Next slide',
+  'current-text': 'Current slide text',
+  'next-text': 'Next slide text',
+  notes: 'Notes',
+  clock: 'Clock',
+  timer: 'Timer',
+  message: 'Stage message',
+  item: 'Item',
+  group: 'Group',
+  text: 'Text',
+  output: 'Output'
+}
+
+/** Whether an output faces the platform. Absent is audience. */
+export const isStageOutput = (output: Pick<Output, 'role'> | null | undefined): boolean => output?.role === 'stage'
+
+/**
+ * The screen a stage screen's picture of the slide is taken from: the first
+ * audience screen that is on, else the first audience screen, else none (the
+ * program's own defaults).
+ */
+export const audienceOutputOf = (outputs: readonly Output[]): Output | null => {
+  const audience = outputs.filter((o) => !isStageOutput(o))
+  return audience.find((o) => o.enabled) ?? audience[0] ?? null
+}
+
+/** The layout a stage screen paints: its own, else the first there is. */
+export const stageLayoutFor = (
+  layouts: readonly StageLayout[],
+  output: Pick<Output, 'stageLayoutId'> | null | undefined
+): StageLayout | null => {
+  const id = output?.stageLayoutId
+  return (id ? layouts.find((l) => l.id === id) : undefined) ?? layouts[0] ?? null
+}
+
+/** Playback order: the saved arrangement when there is one that resolves, else natural order. */
+export const playbackOrder = (item: Pick<ServiceItem, 'slides' | 'arrangement'>): Slide[] => {
+  if (!item.arrangement || item.arrangement.length === 0) return item.slides
+  const byId = new Map(item.slides.map((slide) => [slide.id, slide]))
+  const ordered = item.arrangement.map((id) => byId.get(id)).filter((slide): slide is Slide => slide !== undefined)
+  return ordered.length > 0 ? ordered : item.slides
+}
+
+/**
+ * The slide that comes after the one that is up, in the item's playback order.
+ *
+ * Found by the slide's own id, not by its index alone: callers number slides
+ * two ways (the desk by the item's slides, the remote by the arrangement), and
+ * an arrangement can repeat a slide — so the index is used only to tell which
+ * repeat this is. Null at the end of the item, for anything that is not a
+ * slide of this item, and for a slide the item no longer has.
+ */
+export const nextSlideOf = (
+  item: Pick<ServiceItem, 'id' | 'slides' | 'arrangement'> | null | undefined,
+  content: ProgramContent | null | undefined
+): SlideContent | null => {
+  if (!item || !content || content.type !== 'slide' || content.itemId !== item.id) return null
+  const id = content.slide?.id
+  if (!id) return null
+  const order = playbackOrder(item)
+  const here = order[content.slideIndex]?.id === id ? content.slideIndex : order.findIndex((s) => s.id === id)
+  if (here < 0) return null
+  const next = order[here + 1]
+  if (!next) return null
+  const arranged = order !== item.slides
+  return {
+    type: 'slide',
+    itemId: item.id,
+    slideIndex: arranged ? here + 1 : item.slides.indexOf(next),
+    slide: next
+  }
+}
+
+const lines = (text: string): string => text.replace(/\r\n?/g, '\n').trim()
+
+/** The words of a slide: each visible text box, in order, one after another. */
+export const slideWords = (slide: Pick<Slide, 'layers'> | null | undefined): string => {
+  const parts: string[] = []
+  for (const layer of slide?.layers ?? []) {
+    if (layer.kind !== 'text' || layer.visible === false || typeof layer.text !== 'string') continue
+    const text = lines(layer.text)
+    if (text) parts.push(text)
+  }
+  return parts.join('\n')
+}
+
+/**
+ * The words of whatever is up, as plain text: a slide's text boxes, a
+ * passage's verses with its reference on a line of its own, a note, a message.
+ */
+export const contentWords = (content: ProgramContent | null | undefined): string => {
+  if (!content) return ''
+  switch (content.type) {
+    case 'slide':
+      return slideWords(content.slide)
+    case 'scripture': {
+      const verses = (content.verses ?? [])
+        .map((v) => lines(v.text ?? ''))
+        .filter(Boolean)
+        .join(' ')
+      const reference = content.translation ? `${content.ref} (${content.translation})` : content.ref
+      return [verses, reference].filter(Boolean).join('\n')
+    }
+    case 'note':
+      return lines(content.note?.text ?? '')
+    case 'message':
+      return lines(content.text ?? '')
+    default:
+      return ''
+  }
+}
+
+/** The notes on the slide that is up; nothing for anything else. */
+export const contentNotes = (content: ProgramContent | null | undefined): string =>
+  content?.type === 'slide' ? lines(content.slide?.notes ?? '') : ''
+
+/** The group of the slide that is up: Verse 1, Chorus. */
+export const contentGroup = (content: ProgramContent | null | undefined): string =>
+  content?.type === 'slide' ? (content.slide?.group ?? '').trim() : ''
+
+/** What is up, by name: the item a slide belongs to, or a passage's reference. */
+export const contentItemName = (
+  content: ProgramContent | null | undefined,
+  nameOf: (id: string) => string | undefined
+): string => {
+  if (!content) return ''
+  if (content.type === 'slide') return nameOf(content.itemId) ?? ''
+  if (content.type === 'scripture') return content.ref
+  return ''
+}
+
+/** Where an object of each kind lands when it is added, and how it starts out. */
+const START: Record<StageObjectKind, { rect: Rect; style?: Partial<TextStyle>; text?: string }> = {
+  'current-slide': { rect: { x: 480, y: 270, w: 960, h: 540 } },
+  'next-slide': { rect: { x: 480, y: 270, w: 960, h: 540 } },
+  'current-text': { rect: { x: 160, y: 280, w: 1600, h: 520 } },
+  'next-text': { rect: { x: 160, y: 380, w: 1600, h: 320 }, style: { color: '#f5c542', fontWeight: 500 } },
+  notes: { rect: { x: 160, y: 380, w: 1600, h: 320 }, style: { align: 'left', verticalAlign: 'top', fontWeight: 400 } },
+  clock: { rect: { x: 660, y: 420, w: 600, h: 240 }, style: { fontFamily: 'Geist Mono', fontWeight: 500 } },
+  timer: { rect: { x: 660, y: 420, w: 600, h: 240 }, style: { fontFamily: 'Geist Mono', fontWeight: 500 } },
+  message: { rect: { x: 160, y: 800, w: 1600, h: 220 }, style: { color: '#ff6b6b' } },
+  item: { rect: { x: 360, y: 460, w: 1200, h: 160 }, style: { color: '#d4d4d4', fontWeight: 500 } },
+  group: { rect: { x: 360, y: 460, w: 1200, h: 160 }, style: { color: '#d4d4d4', fontWeight: 500 } },
+  text: { rect: { x: 360, y: 460, w: 1200, h: 160 }, text: 'Text' },
+  output: { rect: { x: 480, y: 270, w: 960, h: 540 } }
+}
+
+/** A new object of a kind, as the editor adds it. */
+export const newStageObject = (kind: StageObjectKind): StageObject => {
+  const start = START[kind]
+  return {
+    id: makeId(),
+    kind,
+    rect: { ...start.rect },
+    style: stageTextStyle(start.style),
+    ...(start.text === undefined ? {} : { text: start.text }),
+    ...(kind === 'output' ? { outputId: null } : {}),
+    visible: true
+  }
+}
+
+/**
+ * What an Output object paints.
+ *
+ * `host` is the screen the layout is being painted for, and `depth` how many
+ * output objects deep it already is. An output never paints itself, and an
+ * output object inside a layout already painted by one draws a labelled frame
+ * instead of nesting again — so a multiview showing a stage screen showing a
+ * multiview stops at one level rather than recursing.
+ */
+export type OutputObjectView =
+  | { show: 'unset' }
+  | { show: 'missing' }
+  | { show: 'self'; output: Output }
+  | { show: 'nested'; output: Output }
+  | { show: 'audience'; output: Output }
+  | { show: 'stage'; output: Output }
+
+/** Output objects nest this deep and no deeper. */
+export const OUTPUT_OBJECT_DEPTH = 1
+
+export const outputObjectView = (
+  outputId: string | null | undefined,
+  outputs: readonly Output[],
+  where: { host?: string | null; depth?: number } = {}
+): OutputObjectView => {
+  if (!outputId) return { show: 'unset' }
+  const output = outputs.find((o) => o.id === outputId)
+  if (!output) return { show: 'missing' }
+  if (where.host && output.id === where.host) return { show: 'self', output }
+  if ((where.depth ?? 0) >= OUTPUT_OBJECT_DEPTH) return { show: 'nested', output }
+  return isStageOutput(output) ? { show: 'stage', output } : { show: 'audience', output }
+}
+
+/** A layout with nothing on it yet. */
+export const blankStageLayout = (name = 'New layout'): StageLayout => {
+  const now = Date.now()
+  return { id: makeId(), name, background: '#000000', objects: [], createdAt: now, updatedAt: now }
+}
+
+/* ------------------------------------------------------- visibility */
+
+/** What a condition can read, as the editor names it, and the tests that make sense for it. */
+export const STAGE_CONDITION_SOURCES: Array<{ source: StageConditionSource; label: string; tests: StageConditionTest[] }> = [
+  { source: 'current-text', label: 'Current slide text', tests: ['has-text', 'no-text'] },
+  { source: 'next-text', label: 'Next slide text', tests: ['has-text', 'no-text'] },
+  { source: 'notes', label: 'Notes', tests: ['has-text', 'no-text'] },
+  { source: 'message', label: 'Stage message', tests: ['has-text', 'no-text'] },
+  { source: 'group', label: 'Slide group', tests: ['has-text', 'no-text'] },
+  { source: 'timer', label: 'Timer', tests: ['running', 'stopped'] }
+]
+
+export const STAGE_CONDITION_TESTS: Record<StageConditionTest, string> = {
+  'has-text': 'Has text',
+  'no-text': 'Does not have text',
+  running: 'Is running',
+  stopped: 'Is not running'
+}
+
+/** What the conditions are tested against, read from the program and the timer. */
+export interface StageFacts {
+  'current-text': string
+  'next-text': string
+  notes: string
+  message: string
+  group: string
+  timerRunning: boolean
+}
+
+/**
+ * Whether an object with these conditions shows now: all of them, or any of
+ * them, as the object says. No conditions is always.
+ */
+export const stageConditionsHold = (showWhen: StageShowWhen | null | undefined, facts: StageFacts): boolean => {
+  const conditions = showWhen?.conditions ?? []
+  if (conditions.length === 0) return true
+  const holds = conditions.map((c) => {
+    if (c.source === 'timer') return c.test === 'running' ? facts.timerRunning : c.test === 'stopped' ? !facts.timerRunning : true
+    const has = (facts[c.source] ?? '').trim().length > 0
+    return c.test === 'has-text' ? has : c.test === 'no-text' ? !has : true
+  })
+  return showWhen?.match === 'any' ? holds.some(Boolean) : holds.every(Boolean)
+}
+
+/* ------------------------------------------------------ clock, timer */
+
+const pad2 = (n: number): string => (n < 10 ? `0${n}` : String(n))
+
+/**
+ * The time of day for a Clock object: 12 or 24 hour, with or without
+ * seconds. With neither said, this computer's own way of writing it.
+ */
+export const formatStageClock = (date: Date, opts: { hours?: 12 | 24; seconds?: boolean } = {}): string => {
+  if (!opts.hours) {
+    return date.toLocaleTimeString(undefined, {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(opts.seconds ? { second: '2-digit' } : {})
+    })
+  }
+  const h = date.getHours()
+  const tail = `:${pad2(date.getMinutes())}${opts.seconds ? `:${pad2(date.getSeconds())}` : ''}`
+  if (opts.hours === 24) return `${pad2(h)}${tail}`
+  return `${h % 12 === 0 ? 12 : h % 12}${tail} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/**
+ * The time left for a Timer object. `ms` is the screens' own countdown (5:00,
+ * and 1:05:00 past the hour); `hms` always shows the hours (0:05:00). Overrun
+ * time is negative.
+ */
+export const formatStageTimer = (seconds: number, format: 'ms' | 'hms' = 'ms'): string => {
+  const value = Number.isFinite(seconds) ? seconds : 0
+  const s = Math.abs(Math.trunc(value))
+  const hms = `${Math.floor(s / 3600)}:${pad2(Math.floor(s / 60) % 60)}:${pad2(s % 60)}`
+  const body = format === 'hms' || s >= 3600 ? hms : `${Math.floor(s / 60)}:${pad2(s % 60)}`
+  return value < 0 && s > 0 ? `-${body}` : body
+}
+
+/* -------------------------------------------------- editing objects */
+
+/** Objects in a stable paint order: later paints over earlier. */
+type Objects = readonly StageObject[]
+
+/** Moves the chosen objects a step or all the way, keeping their order among themselves. */
+export const restackObjects = (
+  objects: Objects,
+  ids: readonly string[],
+  to: 'forward' | 'backward' | 'front' | 'back'
+): StageObject[] => {
+  const chosen = new Set(ids)
+  const list = [...objects]
+  if (to === 'front') return [...list.filter((o) => !chosen.has(o.id)), ...list.filter((o) => chosen.has(o.id))]
+  if (to === 'back') return [...list.filter((o) => chosen.has(o.id)), ...list.filter((o) => !chosen.has(o.id))]
+  if (to === 'forward') {
+    for (let i = list.length - 2; i >= 0; i -= 1) {
+      if (chosen.has(list[i]!.id) && !chosen.has(list[i + 1]!.id)) [list[i], list[i + 1]] = [list[i + 1]!, list[i]!]
+    }
+    return list
+  }
+  for (let i = 1; i < list.length; i += 1) {
+    if (chosen.has(list[i]!.id) && !chosen.has(list[i - 1]!.id)) [list[i], list[i - 1]] = [list[i - 1]!, list[i]!]
+  }
+  return list
+}
+
+/** One object taken from paint position `from` and put at `to`. */
+export const reorderObjects = (objects: Objects, from: number, to: number): StageObject[] => {
+  const list = [...objects]
+  if (from < 0 || from >= list.length || to < 0 || to >= list.length || from === to) return list
+  const [moved] = list.splice(from, 1)
+  list.splice(to, 0, moved!)
+  return list
+}
+
+const keepOnCanvas = (r: Rect): Rect => ({
+  ...r,
+  x: Math.min(Math.max(0, r.x), Math.max(0, CANVAS.width - r.w)),
+  y: Math.min(Math.max(0, r.y), Math.max(0, CANVAS.height - r.h))
+})
+
+/** The chosen objects moved by so many canvas units, each kept on the canvas. */
+export const nudgeObjects = (objects: Objects, ids: readonly string[], dx: number, dy: number): StageObject[] => {
+  const chosen = new Set(ids)
+  return objects.map((o) =>
+    chosen.has(o.id) ? { ...o, rect: keepOnCanvas({ ...o.rect, x: o.rect.x + dx, y: o.rect.y + dy }) } : o
+  )
+}
+
+/** The chosen objects lined up against an edge or the centre of the canvas. */
+export const alignObjects = (
+  objects: Objects,
+  ids: readonly string[],
+  edge: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom'
+): StageObject[] => {
+  const chosen = new Set(ids)
+  return objects.map((o) => {
+    if (!chosen.has(o.id)) return o
+    const r = { ...o.rect }
+    if (edge === 'left') r.x = 0
+    else if (edge === 'center') r.x = Math.round((CANVAS.width - r.w) / 2)
+    else if (edge === 'right') r.x = CANVAS.width - r.w
+    else if (edge === 'top') r.y = 0
+    else if (edge === 'middle') r.y = Math.round((CANVAS.height - r.h) / 2)
+    else r.y = CANVAS.height - r.h
+    return { ...o, rect: keepOnCanvas(r) }
+  })
+}
+
+/**
+ * Copies of objects, for paste and duplicate: new ids, moved down and right
+ * by `offset` canvas units so they can be seen, and kept on the canvas.
+ */
+export const copyObjects = (objects: Objects, offset = 40): StageObject[] =>
+  objects.map((o) => ({
+    ...(JSON.parse(JSON.stringify(o)) as StageObject),
+    id: makeId(),
+    rect: keepOnCanvas({ ...o.rect, x: o.rect.x + offset, y: o.rect.y + offset })
+  }))

@@ -23,6 +23,7 @@ import type {
   Verse
 } from '../../shared/types'
 import { passageOf } from '../../shared/passage'
+import { nextSlideOf } from '../../shared/stage'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -31,7 +32,8 @@ import {
   withMessageHidden,
   withMessageShown
 } from '../../shared/messages'
-import { makeId } from '../../shared/defaults'
+import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS, makeId } from '../../shared/defaults'
+import { coerceCrop, isMediaFit } from '../../shared/media-fit'
 import {
   ALL_LAYERS,
   coerceOutputLayers,
@@ -41,6 +43,8 @@ import {
   withPropShown
 } from '../../shared/props'
 import { syncProPresenter } from './propresenter'
+import { runSlideActions, type ActionTargets } from './slide-actions'
+import { log } from '../log'
 import {
   closeProjectionWindow,
   createProjectionWindow,
@@ -101,7 +105,9 @@ const state: ProgramState = {
   notesLayoutId: null,
   blackout: false,
   showTimer: false,
-  transition: { ...DEFAULT_TRANSITION }
+  transition: { ...DEFAULT_TRANSITION },
+  stageMessage: null,
+  next: null
 }
 
 /** A surface with nothing configured yet; the operator names it. */
@@ -118,8 +124,16 @@ const newOutput = (name: string, displayId: number | null, windowed = false, ena
   // Inherit whatever Settings › Display asks for; the switch on this output
   // can then override it for this screen alone.
   showTimer: ctx?.settings().display.timer.show ?? false,
-  layers: { ...ALL_LAYERS }
+  layers: { ...ALL_LAYERS },
+  // Every screen starts facing the congregation; the operator makes one a stage screen.
+  role: 'audience',
+  stageLayoutId: null,
+  background: null
 })
+
+/** A screen's own colour, as a colour picker writes one; anything else is none (black). */
+export const screenColour = (v: unknown): string | null =>
+  typeof v === 'string' && /^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v.trim()) ? v.trim().toLowerCase() : null
 
 /**
  * One stored output, with every field forced back into shape.
@@ -146,9 +160,63 @@ const readOutput = (raw: unknown, index: number): Output => {
     blackout: o.blackout === true,
     showTimer: o.showTimer === true,
     // A screen saved before layers existed paints all three, as it always did.
-    layers: coerceOutputLayers(o.layers)
+    layers: coerceOutputLayers(o.layers),
+    // A screen saved before stage screens existed faces the congregation, as it always did.
+    role: o.role === 'stage' ? 'stage' : 'audience',
+    stageLayoutId: idOrNull(o.stageLayoutId),
+    background: screenColour(o.background)
   }
 }
+
+/**
+ * The slide themes that were a platform screen's look before stage screens
+ * were their own kind of screen. They are gone (1 Oct 2026); a screen still
+ * wearing one — the Stage and Back screen the sample setup made — was always
+ * meant to face the platform, and becomes a stage screen on its next launch.
+ */
+const STAGE_SCREEN_THEMES = new Set(['theme-stage', 'theme-back-screen'])
+
+/**
+ * A screen wearing a theme or a scripture or notes theme that has been
+ * retired moves to the one that replaced it (shared/defaults.ts). The
+ * Livestream theme's green was the screen's all along: it becomes the screen's
+ * own colour, unless the screen already has one.
+ */
+const onCurrentLooks = (o: Output): Output => {
+  if (o.role === 'stage') return o
+  const library = ctx?.services.library
+  /*
+   * Only one the library has let go of. A retired theme the church restyled
+   * is kept as its own (retired-builtins.ts), and a screen wearing it keeps
+   * wearing it. Own keys only: an id like "constructor" is not in the map.
+   */
+  const successor = (map: Record<string, string>, id: string | null, stillThere: (id: string) => unknown): string | undefined =>
+    id && Object.prototype.hasOwnProperty.call(map, id) && !stillThere(id) ? map[id] : undefined
+  const theme = successor(THEME_SUCCESSORS, o.themeId, (id) => library?.getTheme(id))
+  const scripture = successor(LAYOUT_SUCCESSORS, o.scriptureLayoutId, (id) => library?.getLayout(id))
+  const notes = successor(LAYOUT_SUCCESSORS, o.notesLayoutId, (id) => library?.getLayout(id))
+  if (!theme && !scripture && !notes) return o
+  return {
+    ...o,
+    themeId: theme ?? o.themeId,
+    scriptureLayoutId: scripture ?? o.scriptureLayoutId,
+    notesLayoutId: notes ?? o.notesLayoutId,
+    // The Livestream theme's green moves onto the screen only when that theme is what was replaced.
+    background: o.background ?? (theme && o.themeId === 'theme-livestream' ? '#00b140' : null)
+  }
+}
+
+const asStageScreenIfThemed = (o: Output): Output =>
+  o.role !== 'stage' && o.themeId && STAGE_SCREEN_THEMES.has(o.themeId)
+    ? {
+        ...o,
+        role: 'stage',
+        stageLayoutId: o.stageLayoutId ?? 'stage-current-next',
+        themeId: null,
+        scriptureLayoutId: null,
+        notesLayoutId: null
+      }
+    : o
 
 /**
  * Writes the outputs back to settings.
@@ -433,7 +501,10 @@ const readMedia = (raw: unknown): Background | null => {
   if (!type) return null
   const media: Background = { type, value: typeof m.value === 'string' ? m.value : '' }
   if (typeof m.assetId === 'string' && m.assetId) media.assetId = m.assetId
-  if (m.fit === 'cover' || m.fit === 'contain' || m.fit === 'fill') media.fit = m.fit
+  if (isMediaFit(m.fit)) media.fit = m.fit
+  // Custom Fit's size and place, coerced: a NaN scale would paint nothing, and a huge one a few giant pixels.
+  const crop = coerceCrop(m.crop)
+  if (crop) media.crop = crop
   if (typeof m.loop === 'boolean') media.loop = m.loop
   if (typeof m.autoplay === 'boolean') media.autoplay = m.autoplay
   if (typeof m.muted === 'boolean') media.muted = m.muted
@@ -453,9 +524,37 @@ const cloneState = (): ProgramState => ({
   content: state.content
 })
 
+/**
+ * The slide after the one that is up, for the stage screens: the next one of
+ * the same item in its playback order. Null at the end of the item, for
+ * anything that is not a slide, and for a slide of no item in this library.
+ */
+const nextSlide = (content: ProgramContent | null): ProgramState['next'] => {
+  if (content?.type !== 'slide') return null
+  try {
+    return nextSlideOf(ctx?.services.library?.getItem(content.itemId), content)
+  } catch {
+    return null
+  }
+}
+
+/*
+ * Publishes held back while one change is made of several; see `batched`.
+ *
+ * A slide whose actions clear the props and put a background up is one change
+ * on the screens. Published step by step, every window and every sync peer saw
+ * the screens empty first, then the slide, then the background.
+ */
+let batching = 0
+let publishHeld = false
+
 /** Broadcast the current state everywhere. Safe to call as often as we like. */
 const publish = (): void => {
   if (!ctx) return
+  if (batching > 0) {
+    publishHeld = true
+    return
+  }
   // These are owned by settings, not by an IPC key; keep them in sync on the fly.
   const display = ctx.settings().display
   state.showTimer = display.timer.show
@@ -463,11 +562,29 @@ const publish = (): void => {
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
+  // Worked out on every publish rather than only when a slide goes up, so an
+  // item edited while it is live gives the stage screens its new next slide
+  // with the next change of any kind.
+  state.next = nextSlide(state.content)
   const next = cloneState()
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
   // ProPresenter reads what the congregation sees from files on disk.
   syncProPresenter(next, ctx.settings())
+}
+
+/** Runs several changes and publishes them once, as one change. */
+const batched = <T>(run: () => T): T => {
+  batching += 1
+  try {
+    return run()
+  } finally {
+    batching -= 1
+    if (batching === 0 && publishHeld) {
+      publishHeld = false
+      publish()
+    }
+  }
 }
 
 const displays = (): DisplayInfo[] => {
@@ -840,10 +957,17 @@ const retranslate = (translation: string): boolean => {
   return true
 }
 
-const show = (
-  content: ProgramContent,
-  opts?: { holdMs?: number; rank?: ShowRank; heardAt?: number; settled?: boolean }
-): boolean => {
+/** How a show is asked for: see `program:show` for the first four, and `show` for `actions`. */
+export interface ShowOptions {
+  holdMs?: number
+  rank?: ShowRank
+  heardAt?: number
+  settled?: boolean
+  /** The slide is being sent live, so its actions run with it. */
+  actions?: boolean
+}
+
+const showContent = (content: ProgramContent, opts?: ShowOptions): boolean => {
   /*
    * Refuse before touching what is on screen.
    *
@@ -915,6 +1039,77 @@ const show = (
   publish()
   return true
 }
+
+/** True while a slide's actions run, so a slide one of them puts up cannot run its own. */
+let runningActions = false
+
+/**
+ * Puts something on the screens and, for a slide being sent live, does what
+ * the slide says to do as it goes (its actions, see slide-actions.ts).
+ *
+ * A Clear all or Clear slide runs first, so the slide itself stays; every
+ * other action runs after it, in the order the slide lists them. The screens
+ * get all of it as one change.
+ *
+ * Only when asked, with `actions`: by whatever sends a slide live — the
+ * operator's window (a click, a hotkey, MIDI, Next), the LAN API and the
+ * phone remote, a voice command, the director moving to a slide, a session's
+ * trigger. Never for the same content shown again by something that is not
+ * sending it: a sync peer mirroring its own desk, where the actions already
+ * ran and whose layers arrive with its state; a retranslated verse; the
+ * director renewing its hold on the slide that is up. An operator clicking the
+ * live slide again does run them again, as ProPresenter does.
+ *
+ * A show the screens refuse runs nothing.
+ */
+const show = (content: ProgramContent, opts?: ShowOptions): boolean => {
+  const actions = opts?.actions === true && content?.type === 'slide' ? content.slide?.actions : undefined
+  if (!actions?.length || runningActions || !showable(content)) return showContent(content, opts)
+  if (outranked(holding, opts?.rank)) return false
+  // The app showing the slide that is already up is a hold renewed, not the slide going live again.
+  if (opts?.rank !== undefined && state.content && contentKey(state.content) === contentKey(content)) {
+    return showContent(content, opts)
+  }
+  const targets = actionTargets()
+  return batched(() => {
+    runningActions = true
+    try {
+      runSlideActions('before', actions, targets)
+      const shown = showContent(content, opts)
+      if (shown) runSlideActions('after', actions, targets)
+      return shown
+    } finally {
+      runningActions = false
+    }
+  })
+}
+
+/** What a slide's actions reach: the layers here, and the library, media, timer and screens they name. */
+const actionTargets = (): ActionTargets => ({
+  clearAll,
+  clearSlide,
+  clearMedia,
+  clearProps,
+  clearMessages,
+  showMedia,
+  showProp,
+  hideProp,
+  showMessage,
+  hideMessage,
+  setStageMessage,
+  setStageLayout,
+  asset: (id) => ctx?.services.media?.get(id),
+  prop: (id) => ctx?.services.library?.getProp(id),
+  message: (id) => ctx?.services.library?.getMessage(id),
+  messageTheme: (message) => ctx?.services.library?.messageThemeFor(message),
+  output: (id) => state.outputs.some((o) => o.id === id),
+  stageLayout: (() => {
+    const library = ctx?.services.library
+    return library?.getStageLayout ? (id: string) => Boolean(library.getStageLayout(id)) : undefined
+  })(),
+  timer: ctx?.services.timer,
+  log: (message) => log.info(`program: ${message}`)
+})
 
 /** What a slide-layer show is, for telling a new one from the same one again. */
 const contentKey = (c: ProgramContent): string => {
@@ -1002,6 +1197,45 @@ const setProps = (raw: unknown): void => {
   const list = Array.isArray(raw) ? raw.map(coerceProgramProp).filter((p): p is ProgramProp => p !== null) : []
   // One entry per prop; a list naming one twice keeps its later place.
   state.props = list.filter((p, i) => !list.slice(i + 1).some((later) => later.id === p.id))
+  publish()
+}
+
+/* ------------------------------------------------------ stage screens */
+
+/** The longest stage message kept; a page of text is not a message. */
+const STAGE_MESSAGE_MAX = 500
+
+/**
+ * The stage message: shown with words, taken down with null or nothing.
+ *
+ * Reachable from the renderer, a slide action, the LAN and a sync peer, so the
+ * words are read rather than trusted.
+ */
+const setStageMessage = (text: unknown): void => {
+  const words = typeof text === 'string' ? text.trim().slice(0, STAGE_MESSAGE_MAX) : ''
+  if (!words && !state.stageMessage) return
+  state.stageMessage = words ? { text: words, at: Date.now() } : null
+  publish()
+}
+
+/**
+ * Switches a stage screen to a layout, or every stage screen with null.
+ *
+ * Configuration like any output edit, so it is saved: the layout a screen was
+ * left on is the one it comes back with.
+ */
+const setStageLayout = (outputId: unknown, layoutId: unknown): void => {
+  if (typeof layoutId !== 'string' || !layoutId) return
+  const target = typeof outputId === 'string' && outputId ? outputId : null
+  let changed = false
+  state.outputs = state.outputs.map((o) => {
+    const hit = target ? o.id === target : o.role === 'stage'
+    if (!hit || o.stageLayoutId === layoutId) return o
+    changed = true
+    return { ...o, stageLayoutId: layoutId }
+  })
+  if (!changed) return
+  persistOutputs()
   publish()
 }
 
@@ -1216,8 +1450,20 @@ const mod: ServiceModule = {
       lastTimerShow = wanted
       publish()
     })
-    // Screens configured on a previous run come back before anything is shown.
-    state.outputs = Array.isArray(cfg.outputs) ? cfg.outputs.map(readOutput) : []
+    /*
+     * Screens configured on a previous run come back before anything is shown
+     * — but never blacked out. A blackout is a moment of a service, not part
+     * of a screen's setup: one left on at closing came back on the next
+     * launch, and the operator was left looking for why nothing they sent
+     * reached the screen.
+     */
+    const stored = Array.isArray(cfg.outputs) ? cfg.outputs.map(readOutput) : []
+    state.outputs = stored.map((o) => onCurrentLooks(asStageScreenIfThemed({ ...o, blackout: false })))
+    // Written back at once: the settings watcher adopts what is on disk, and
+    // would otherwise restore what was there on the first change it sees.
+    if (stored.some((o, i) => JSON.stringify({ ...o, blackout: false }) !== JSON.stringify(state.outputs[i]) || o.blackout)) {
+      persistOutputs()
+    }
 
     /*
      * Know the screens before anything asks — and after the stored ones are
@@ -1229,8 +1475,13 @@ const mod: ServiceModule = {
      */
     ensureOutputs()
 
+    /*
+     * The operator's window sending something live: a click, a hotkey, MIDI,
+     * Next, the editor's Go live. A slide's actions run with it unless the
+     * caller says `actions: false`.
+     */
     context.handle('program:show', async (content, opts) => {
-      show(content, opts)
+      show(content, { ...opts, actions: opts?.actions !== false })
     })
 
     context.handle('program:retranslate', async (translation: string) => retranslate(String(translation ?? '')))
@@ -1333,6 +1584,14 @@ const mod: ServiceModule = {
       publish()
     })
 
+    context.handle('program:stageMessage', async (text) => {
+      setStageMessage(text)
+    })
+
+    context.handle('program:stageLayout', async (outputId, layoutId) => {
+      setStageLayout(outputId, layoutId)
+    })
+
     context.handle('program:outputs', async () => {
       const had = state.outputs.length > 0
       const outputs = ensureOutputs().map((o) => ({ ...o }))
@@ -1375,27 +1634,50 @@ const mod: ServiceModule = {
      * so running this twice is not eight screens.
      */
     context.handle('program:setupScreens', async () => {
-      const wanted: Array<{ name: string; theme: string; layout: string; timer: boolean }> = [
-        // The timer belongs where somebody is being timed and where the room
-        // behind them can see it. It has no business on the livestream or in
-        // front of the congregation.
-        { name: 'Stage', theme: 'theme-stage', layout: 'stage', timer: true },
-        { name: 'Back screen', theme: 'theme-back-screen', layout: 'back', timer: true },
-        { name: 'Livestream', theme: 'theme-livestream', layout: 'livestream', timer: false },
-        { name: 'Audience', theme: 'theme-audience', layout: 'audience', timer: false }
+      /*
+       * The platform's two screens are stage screens: the slide now and next,
+       * the clock, the timer, the stage message — a stage layout, not a theme.
+       * The room's two are audience screens, each with its own look. The
+       * timer belongs where somebody is being timed; it has no business on the
+       * livestream or in front of the congregation.
+       */
+      const wanted: Array<
+        | { name: string; was?: string; role: 'stage'; stageLayout: string; timer: boolean }
+        | { name: string; was?: string; role: 'audience'; look: string; background: string | null; timer: boolean }
+      > = [
+        { name: 'Stage', role: 'stage', stageLayout: 'stage-current-next', timer: true },
+        // The rear-of-room monitor facing the platform, for everyone on it: a confidence monitor.
+        { name: 'Confidence monitor', was: 'Back screen', role: 'stage', stageLayout: 'stage-current-next', timer: true },
+        // The green is the screen's, for the keyer; the lower third is the theme's, and works on any screen.
+        { name: 'Livestream', role: 'audience', look: 'livestream', background: '#00b140', timer: false },
+        { name: 'Audience', role: 'audience', look: 'audience', background: null, timer: false }
       ]
 
       const outputs = ensureOutputs()
       const made: Output[] = []
       for (const spec of wanted) {
-        const existing = outputs.find((o) => o.name.toLowerCase() === spec.name.toLowerCase())
+        const named = (n: string): Output | undefined => outputs.find((o) => o.name.toLowerCase() === n.toLowerCase())
+        // A screen this made under an older name is the same screen: renamed, not doubled.
+        const existing = named(spec.name) ?? (spec.was ? named(spec.was) : undefined)
         const output: Output = existing ?? newOutput(spec.name, null, true)
+        output.name = spec.name
         output.windowed = true
         output.enabled = true
-        output.themeId = spec.theme
-        output.scriptureLayoutId = `layout-${spec.layout}-scripture`
-        output.notesLayoutId = `layout-${spec.layout}-notes`
         output.showTimer = spec.timer
+        output.role = spec.role
+        if (spec.role === 'stage') {
+          output.stageLayoutId = spec.stageLayout
+          output.themeId = null
+          output.scriptureLayoutId = null
+          output.notesLayoutId = null
+          output.background = null
+        } else {
+          // The themes the retired screen-named ones handed over to (shared/defaults.ts).
+          output.themeId = THEME_SUCCESSORS[`theme-${spec.look}`] ?? null
+          output.scriptureLayoutId = LAYOUT_SUCCESSORS[`layout-${spec.look}-scripture`] ?? null
+          output.notesLayoutId = LAYOUT_SUCCESSORS[`layout-${spec.look}-notes`] ?? null
+          output.background = spec.background
+        }
         if (!existing) made.push(output)
       }
 
@@ -1440,6 +1722,10 @@ const mod: ServiceModule = {
       if (rest.layers !== undefined) {
         next.layers = coerceOutputLayers({ ...current.layers, ...(typeof rest.layers === 'object' ? rest.layers : {}) })
       }
+      // Who it faces, and its stage layout, read the way a stored screen's are.
+      next.role = next.role === 'stage' ? 'stage' : 'audience'
+      next.stageLayoutId = typeof next.stageLayoutId === 'string' && next.stageLayoutId ? next.stageLayoutId : null
+      next.background = screenColour(next.background)
       const before = new Map(outputs.map((o) => [o.id, placement(o)]))
       state.outputs = outputs.map((o) => (o.id === id ? next : o))
 
@@ -1545,7 +1831,9 @@ const mod: ServiceModule = {
       blackout: (on: boolean) => {
         state.blackout = on
         publish()
-      }
+      },
+      setStageMessage: (text: string | null) => setStageMessage(text),
+      setStageLayout: (outputId: string | null, layoutId: string) => setStageLayout(outputId, layoutId)
     }
 
     try {

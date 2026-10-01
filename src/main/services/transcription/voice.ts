@@ -205,7 +205,8 @@ export const createVoiceCommands = (ctx: ServiceContext): VoiceCommands => {
       slideIndex: index,
       slide: order[index]
     }
-    program.show(next)
+    // "Next slide" said aloud sends it live like the arrow key, actions and all.
+    program.show(next, { actions: true })
     return true
   }
 

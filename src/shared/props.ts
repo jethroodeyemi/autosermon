@@ -8,6 +8,7 @@
  * numbers.
  */
 import type {
+  Id,
   Layer,
   OutputLayers,
   ProgramProp,
@@ -16,7 +17,8 @@ import type {
   Slide,
   TextLayer,
   TextScroll,
-  TextStyle
+  TextStyle,
+  TimerLayer
 } from './types'
 import { CANVAS, defaultTextStyle } from './defaults'
 
@@ -321,6 +323,17 @@ const box = (id: string, name: string, rect: Layer['rect'], fill: string, radius
   radius
 })
 
+const timer = (id: string, name: string, rect: Layer['rect'], style: Partial<TextStyle>): TimerLayer => ({
+  ...base(id, name, rect),
+  kind: 'timer',
+  format: 'ms',
+  showSessionName: false,
+  hideWhenInactive: false,
+  onEnd: 'zero',
+  onOverrun: 'color',
+  style: defaultTextStyle({ autofit: 'off', padding: 0, ...style })
+})
+
 const propSlide = (id: string, layers: Layer[]): Slide => ({
   id: `${id}-slide`,
   kind: 'text',
@@ -332,15 +345,20 @@ const propSlide = (id: string, layers: Layer[]): Slide => ({
 /**
  * The props a new library opens with, all of them editable.
  *
- * Laid down once, when there is no props file; one the church deletes stays
- * deleted.
+ * Six standard ones, each in its own place and its own type: notices running
+ * across the top, a speaker's name and title, a tag in the corner, a
+ * countdown, the church's web address, and a title over everything. All on a
+ * transparent canvas, since a prop sits over the slide. Laid down whole when
+ * there is no props file; a library from before gets the ones it has not
+ * seen, once (PROPS_ADDED_IN), and one the church deletes stays deleted.
  *
- * The announcements bar is ProPresenter's own example: a black bar across the
- * top, a red label and the notices running through it. Placeholder words
+ * The announcement ticker is ProPresenter's own example: a black bar across
+ * the top, a red label and the notices running through it. Placeholder words
  * only — nothing here knows the church's name.
  */
 export const sampleProps = (now = Date.now()): Prop[] => {
   const W = CANVAS.width
+  const H = CANVAS.height
   const bar = 104
   // Room to spare round the label, so it stays on one line even as a small thumbnail.
   const label = 480
@@ -348,7 +366,7 @@ export const sampleProps = (now = Date.now()): Prop[] => {
   return [
     {
       id: 'prop-announcements',
-      name: 'Announcements bar',
+      name: 'Announcement ticker',
       ...stamp,
       slide: propSlide('prop-announcements', [
         box('prop-announcements-bar', 'Bar', { x: 0, y: 0, w: W, h: bar }, '#000000'),
@@ -395,7 +413,7 @@ export const sampleProps = (now = Date.now()): Prop[] => {
     },
     {
       id: 'prop-corner-text',
-      name: 'Corner text',
+      name: 'Corner tag',
       ...stamp,
       slide: propSlide('prop-corner-text', [
         box('prop-corner-text-box', 'Box', { x: W - 420, y: 56, w: 360, h: 84 }, 'rgba(0,0,0,.45)', 16),
@@ -407,6 +425,87 @@ export const sampleProps = (now = Date.now()): Prop[] => {
           { fontSize: 36, fontWeight: 600, autofit: 'shrink', padding: 10 }
         )
       ])
+    },
+    // The app's timer in a box at the bottom right, under a small label.
+    {
+      id: 'prop-countdown',
+      name: 'Countdown',
+      ...stamp,
+      slide: propSlide('prop-countdown', [
+        box('prop-countdown-box', 'Box', { x: W - 520, y: H - 220, w: 440, h: 160 }, 'rgba(8,12,20,.84)', 20),
+        text('prop-countdown-label', 'Label', { x: W - 490, y: H - 206, w: 380, h: 40 }, 'Starting in', {
+          fontFamily: 'Inter',
+          fontSize: 26,
+          fontWeight: 600,
+          color: 'rgba(255,255,255,.7)',
+          textTransform: 'uppercase',
+          letterSpacing: 0.14
+        }),
+        timer('prop-countdown-timer', 'Timer', { x: W - 490, y: H - 166, w: 380, h: 96 }, { fontSize: 84, fontWeight: 600 })
+      ])
+    },
+    // Where to find the church online, in a pill at the bottom centre.
+    {
+      id: 'prop-website',
+      name: 'Website',
+      ...stamp,
+      slide: propSlide('prop-website', [
+        box('prop-website-pill', 'Pill', { x: 610, y: H - 108, w: 700, h: 68 }, 'rgba(0,0,0,.55)', 34),
+        text('prop-website-text', 'Address', { x: 610, y: H - 108, w: 700, h: 68 }, 'yourchurch.org  ·  @yourchurch', {
+          fontFamily: 'Inter',
+          fontSize: 32,
+          fontWeight: 600,
+          letterSpacing: 0.02,
+          autofit: 'shrink',
+          padding: 8
+        })
+      ])
+    },
+    // A title over everything: a soft scrim, the title in Playfair Display, a gold rule and a line under it.
+    {
+      id: 'prop-title-card',
+      name: 'Title card',
+      ...stamp,
+      slide: propSlide('prop-title-card', [
+        box('prop-title-card-scrim', 'Scrim', { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.55)'),
+        text('prop-title-card-title', 'Title', { x: 160, y: 330, w: 1600, h: 270 }, 'Sermon title', {
+          fontFamily: 'Playfair Display',
+          fontSize: 120,
+          fontWeight: 600,
+          lineHeight: 1.1,
+          verticalAlign: 'bottom',
+          autofit: 'shrink'
+        }),
+        box('prop-title-card-rule', 'Rule', { x: 900, y: 628, w: 120, h: 4 }, '#f5b942'),
+        text('prop-title-card-subtitle', 'Subtitle', { x: 160, y: 660, w: 1600, h: 70 }, 'Series name', {
+          fontFamily: 'Inter',
+          fontSize: 38,
+          fontWeight: 500,
+          color: 'rgba(255,255,255,.8)',
+          textTransform: 'uppercase',
+          letterSpacing: 0.12,
+          autofit: 'shrink'
+        })
+      ])
     }
   ]
+}
+
+/**
+ * The sample props by the props-file version that first shipped them.
+ *
+ * A library written before that version is given the ones it has never had,
+ * once, when it is next opened (library.ts). Once, so a church that deletes
+ * one is not handed it again; the first three shipped with the props file.
+ */
+export const PROPS_ADDED_IN: Readonly<Record<Id, number>> = {
+  'prop-countdown': 2,
+  'prop-website': 2,
+  'prop-title-card': 2
+}
+
+/** The names samples first shipped under, where they have been given standard ones. */
+export const PROPS_RENAMED: Readonly<Record<Id, string>> = {
+  'prop-announcements': 'Announcements bar',
+  'prop-corner-text': 'Corner text'
 }

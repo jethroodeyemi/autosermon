@@ -49,6 +49,7 @@ const controls = {
   clearProps: async () => undefined,
   setProps: async () => undefined,
   setMessages: async () => undefined,
+  setStageMessage: async () => undefined,
   messages: () => library,
   showMessage: async (id: string, values: Record<string, string>) => {
     const message = library.find((m) => m.id === id)

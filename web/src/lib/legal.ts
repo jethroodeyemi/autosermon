@@ -10,8 +10,9 @@
  * Two rules were followed while writing it. Nothing claims a legal entity that
  * does not exist — AutoSermon is an independent product, not a registered
  * company, and it says so. And nothing describes data collection that does not
- * happen: there is no analytics and no crash reporting, so the notice says
- * there is none rather than reserving the right to add some quietly.
+ * happen: there is no analytics and no crash reporting, only the daily
+ * check-in it lists field by field, so the notice says exactly that rather
+ * than reserving the right to add more quietly.
  *
  * This is an honest description of the product's behaviour. It has not been
  * reviewed by a lawyer, and it is not legal advice.
@@ -20,7 +21,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '30 September 2026'
+export const LEGAL_UPDATED = '1 October 2026'
 
 export interface LegalSection {
   heading: string
@@ -28,6 +29,8 @@ export interface LegalSection {
   body: string[]
   /** Optional bullets after the paragraphs. */
   points?: string[]
+  /** Paragraphs after the bullets. */
+  after?: string[]
 }
 
 export interface LegalDoc {
@@ -54,6 +57,21 @@ export const PRIVACY: LegalDoc = {
       body: [
         'The desktop app is local-first. Your service library, slides, themes, layouts, imported media, sermon transcripts and recordings are stored in AutoSermon’s folder on the machine you installed it on. They are not uploaded, not backed up to us, and not readable by us.',
         'API keys you paste for your own model providers are stored on the same machine and encrypted with your operating system’s keychain. Where the OS offers no keychain, the app stores them unencrypted and warns you in its log rather than implying a protection it cannot provide.'
+      ]
+    },
+    {
+      heading: 'The daily check-in',
+      body: [
+        'Once a day, an installed copy of AutoSermon tells us it is in use, whether or not anyone has signed in. That is how we know how many churches use it. The check-in holds exactly this:'
+      ],
+      points: [
+        'A random id the app made on its first run. It is the same installation id a signed-in computer is listed by, and it is not made from anything about you or the machine.',
+        'The app version and its update channel, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
+        'Whether someone is signed in on it, but not who.',
+        'The country the check-in came from, worked out from the connection when it arrives. The IP address is not stored.'
+      ],
+      after: [
+        'Nothing from your library, services, transcripts, recordings or settings is included. Turn it off in Settings → Account → Anonymous check-in.'
       ]
     },
     {
@@ -88,20 +106,20 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'What we do not do',
       body: [
-        'There is no analytics in AutoSermon. No usage pings, no crash reports, no session recording, no advertising identifiers, and no third-party trackers in the desktop app. Nothing is sold or shared for marketing, by us or by anyone.',
+        'Apart from the daily check-in above, there is no analytics in AutoSermon. Nothing records what you do in the app, and there are no crash reports, no session recording, no advertising identifiers and no third-party trackers in the desktop app. Nothing is sold or shared for marketing, by us or by anyone.',
         'The app once offered switches for crash and usage reporting. Nothing was ever sent, so the switches were removed rather than left implying that something was.'
       ]
     },
     {
       heading: 'Why we are allowed to hold it',
       body: [
-        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, and answering your emails. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode or provider, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another.'
+        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, answering your emails, and counting the copies of AutoSermon in use through the daily check-in, which you can turn off. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode or provider, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another.'
       ]
     },
     {
       heading: 'How long it is kept',
       body: [
-        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account. Records of Bible translation purchases are financial records: they are kept after an account is deleted, for as long as tax and the publishers’ licences require.',
+        'Account, workspace and subscription records are kept while your account exists, and are deleted when you delete it. Usage events are kept while they are needed to calculate an allowance period and for a reasonable interval afterwards for billing questions. Device records are removed when you sign the device out or delete the account. A copy’s check-in record is deleted two years after its last check-in. Records of Bible translation purchases are financial records: they are kept after an account is deleted, for as long as tax and the publishers’ licences require.',
         'What sits on your own computer is yours to keep or delete. Uninstalling AutoSermon does not remove your library; the app has a setting that shows you exactly where it lives so you can remove it yourself.'
       ]
     },
@@ -123,7 +141,8 @@ export const PRIVACY: LegalDoc = {
         `If this notice changes in a way that affects you, the date below changes with it and the change is described rather than folded in silently. Last updated ${LEGAL_UPDATED}.`,
         'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.',
         'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.',
-        'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.'
+        'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.',
+        'On 1 October 2026 the app began a daily anonymous check-in, so the copies in use can be counted whether or not anyone signs in. The notice now says what it holds, why, how long it is kept and how to turn it off (see The daily check-in).'
       ]
     }
   ]

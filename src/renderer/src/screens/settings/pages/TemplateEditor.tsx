@@ -566,7 +566,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 <div className={c.previewStrip}>
                   {preview.map((slide, i) => (
                     <div key={slide.id} className={c.previewSlide}>
-                      <SlideView transparency slide={slide} width={168} />
+                      <SlideView transparency still slide={slide} width={168} />
                       <div className={c.previewIndex}>{i + 1}</div>
                     </div>
                   ))}

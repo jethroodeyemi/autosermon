@@ -9,13 +9,16 @@
  * screen it becomes a new slide on the active item.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import type { HtmlLayer, Id, MediaAsset, MediaLayer, Slide } from '@shared/types'
+import type { HtmlLayer, Id, MediaAsset, MediaCrop, MediaFit, MediaLayer, Slide } from '@shared/types'
 import { CANVAS, makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
+import { assetFit } from '@shared/media-fit'
 import { useStore } from '@/store'
 import { Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import { sendEditorMedia } from './editor/media-pick'
+import { sendMediaPick } from '@/lib/mediaPick'
+import { showFirstFrame } from '@/components/slide/MediaFrame'
 import s from './overlays.module.css'
 
 type Mode = 'sources' | 'library' | 'network' | 'web'
@@ -76,7 +79,13 @@ const embedLayer = (name: string, src: string): HtmlLayer => ({
   css: 'iframe{width:100%;height:100%;border:0;display:block}'
 })
 
-const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefined, url: string | undefined): Slide => ({
+const mediaSlide = (
+  kind: MediaKind,
+  name: string,
+  assetId: Id | undefined,
+  url: string | undefined,
+  fitted: { fit: MediaFit; crop?: MediaCrop } = { fit: 'cover' }
+): Slide => ({
   id: makeId(),
   kind,
   title: name,
@@ -84,7 +93,7 @@ const mediaSlide = (kind: MediaKind, name: string, assetId: Id | undefined, url:
     type: kind,
     value: url ?? '',
     assetId,
-    fit: 'cover',
+    ...fitted,
     loop: true,
     autoplay: true,
     muted: true
@@ -143,7 +152,8 @@ export const MediaModal: React.FC = () => {
 
   useEffect(() => {
     if (!open) return
-    setMode('sources')
+    // A pick is nearly always from what is already in the library.
+    setMode(target === 'pick' ? 'library' : 'sources')
     setQuery('')
     setSelected(null)
     setWebUrl('')
@@ -152,9 +162,11 @@ export const MediaModal: React.FC = () => {
 
   const wantsVideo = target === 'video'
   const wantsImage = target === 'image'
+  // One library file for a caller, such as a slide's media action: see lib/mediaPick.ts.
+  const picking = target === 'pick'
 
   // Image and video are only ever asked for by the slide editor, where the pick goes on the slide.
-  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : 'Add media'
+  const title = wantsVideo ? 'Choose video' : wantsImage ? 'Choose image' : picking ? 'Choose media' : 'Add media'
 
   /* ------------------------------------------------------------ apply */
 
@@ -162,6 +174,17 @@ export const MediaModal: React.FC = () => {
     async (choices: Choice[]): Promise<void> => {
       if (!choices.length) return
       const st = useStore.getState()
+
+      // A pick goes to whoever asked for it, and only a file in the library can be picked.
+      if (picking) {
+        const first = choices[0]
+        if (!first.assetId) {
+          push('warn', 'Choose a file from the media library.')
+          return
+        }
+        if (!sendMediaPick(first.assetId)) push('error', 'Nothing is waiting for that file. Try again.')
+        return
+      }
 
       /*
        * Inside the slide editor the pick goes to the editor, which puts it in
@@ -184,8 +207,13 @@ export const MediaModal: React.FC = () => {
       }
 
       // From the Service screen each choice becomes its own slide.
+      // A library file goes in fitted as the media dock's Fit menu says.
+      const fitOf = (id: Id | undefined) => {
+        const asset = id ? st.media.find((m) => m.id === id) : undefined
+        return asset ? assetFit(asset, 'cover') : undefined
+      }
       const slides = choices.map((c) =>
-        c.embed ? embedSlide(c.name, c.embed) : mediaSlide(c.kind, c.name, c.assetId, c.url)
+        c.embed ? embedSlide(c.name, c.embed) : mediaSlide(c.kind, c.name, c.assetId, c.url, fitOf(c.assetId))
       )
       let itemId = st.activeItemId
       if (!itemId) {
@@ -197,7 +225,7 @@ export const MediaModal: React.FC = () => {
       if (after) st.selectSlide(Math.max(0, after.slides.length - 1))
       push('success', `Added ${slides.length} slide${slides.length === 1 ? '' : 's'}.`)
     },
-    [push]
+    [picking, push]
   )
 
   const choose = useCallback(
@@ -376,7 +404,7 @@ export const MediaModal: React.FC = () => {
       desc: 'YouTube or Vimeo',
       run: () => setMode('web')
     }
-  ].filter((x) => x.id !== 'web' || !wantsImage)
+  ].filter((x) => x.id !== 'web' || (!wantsImage && !picking))
 
   const backButton = (
     <Button onClick={() => setMode('sources')}>
@@ -418,7 +446,7 @@ export const MediaModal: React.FC = () => {
           }}
         >
           {busy ? <Spinner /> : null}
-          Add
+          {picking ? 'Choose' : 'Add'}
         </Button>
       </>
     ) : mode === 'web' ? (
@@ -510,7 +538,7 @@ export const MediaModal: React.FC = () => {
                       {a.thumb ? (
                         <img src={a.thumb} alt="" draggable={false} />
                       ) : a.kind === 'video' ? (
-                        <video src={assetUrl(a)} muted preload="metadata" />
+                        <video src={assetUrl(a)} muted preload="metadata" onLoadedMetadata={showFirstFrame} />
                       ) : (
                         <img src={assetUrl(a)} alt="" draggable={false} />
                       )}

@@ -22,7 +22,23 @@ export type VerticalAlign = 'top' | 'middle' | 'bottom'
 export type TextTransform = 'none' | 'uppercase' | 'lowercase' | 'capitalize'
 export type ListStyle = 'none' | 'bullet' | 'number'
 export type Autofit = 'off' | 'both' | 'shrink'
-export type MediaFit = 'contain' | 'cover' | 'fill'
+/**
+ * How a picture or video sits in its frame, as ProPresenter names them:
+ * `contain` Scale to Fit, `cover` Scale to Fill, `fill` Stretch to Fill,
+ * `blur` Scale + Blur (fitted, over a blurred fill of itself, so the bars are
+ * the picture rather than black), `custom` Custom Fit (sized and placed by
+ * `crop`).
+ */
+export type MediaFit = 'contain' | 'cover' | 'fill' | 'blur' | 'custom'
+
+/** Custom Fit: the media's size and place in its frame. */
+export interface MediaCrop {
+  /** 1 is the size Scale to Fit gives it; 2 is twice that. */
+  scale: number
+  /** Its centre's offset from the frame's centre, in percent of the frame's width and height. */
+  x: number
+  y: number
+}
 
 /** A background is either a flat colour, a CSS gradient, or a media file. */
 export interface Background {
@@ -39,6 +55,8 @@ export interface Background {
   /** Media library asset id; used when type is image/video. */
   assetId?: Id
   fit?: MediaFit
+  /** With `fit: 'custom'`. */
+  crop?: MediaCrop
   /** Video only. */
   loop?: boolean
   autoplay?: boolean
@@ -174,6 +192,8 @@ export interface MediaLayer extends LayerBase {
   /** Remote URL when the media came from the web rather than the library. */
   url: string | null
   fit: MediaFit
+  /** With `fit: 'custom'`. */
+  crop?: MediaCrop
   loop: boolean
   autoplay: boolean
   muted: boolean
@@ -214,7 +234,29 @@ export interface Slide {
    * carry it still read.
    */
   timerSessionId?: Id | null
+  /** What else happens when this slide goes live, in order. */
+  actions?: SlideAction[]
 }
+
+/**
+ * Something a slide does when it goes live, as ProPresenter's slide actions
+ * do: clear a layer, put up a background, show or hide a prop or a message,
+ * drive the timer, change what the stage screens show.
+ *
+ * They run when the slide is sent live (a click, a hotkey, the remote, Next),
+ * not when the same content is merely repainted or mirrored from another desk.
+ */
+export type SlideAction =
+  | { id: Id; kind: 'clear'; target: 'all' | 'slide' | 'media' | 'props' | 'messages' }
+  /** Puts a library picture or video on the media layer. */
+  | { id: Id; kind: 'media'; assetId: Id }
+  | { id: Id; kind: 'prop'; propId: Id; show: boolean }
+  | { id: Id; kind: 'message'; messageId: Id; show: boolean }
+  | { id: Id; kind: 'timer'; op: 'start' | 'pause' | 'reset' | 'next'; sessionId?: Id | null }
+  /** Stage screens: one (or every one, with null) switches to a layout. */
+  | { id: Id; kind: 'stage-layout'; outputId: Id | null; layoutId: Id }
+  /** The stage message: shown with `text`, taken down with null. */
+  | { id: Id; kind: 'stage-message'; text: string | null }
 
 /* ------------------------------------------------- library / service items */
 
@@ -908,8 +950,9 @@ export interface MediaAsset {
   size: number
   width?: number
   height?: number
-  /** Seconds, video/audio only. */
+  /** Seconds, video only: read with its poster, once (main/services/media-previews.ts). */
   duration?: number
+  /** A small JPEG data URL: a picture's thumbnail, or a video's poster frame. */
   thumb?: string
   tags: string[]
   createdAt: number
@@ -947,6 +990,14 @@ export interface MediaAsset {
    * the last item that uses it (see media-use.ts). Absent means ordinary media.
    */
   internal?: boolean
+  /**
+   * How it fits the screen on the media layer and on slides made from it,
+   * chosen in the media dock's Fit menu. Absent is Scale to Fill, which is
+   * what media has always gone up with.
+   */
+  fit?: MediaFit
+  /** With `fit: 'custom'`. */
+  crop?: MediaCrop
 }
 
 /* -------------------------------------------------------------- output */
@@ -1012,6 +1063,118 @@ export interface Output {
    * Everything is on unless the operator turns it off.
    */
   layers: OutputLayers
+  /**
+   * Who looks at it. An audience screen paints the program (media, slide,
+   * props, messages) through its theme. A stage screen faces the platform and
+   * paints its stage layout instead: the slide now and next, notes, the clock,
+   * the timer, the stage message. Absent is audience.
+   */
+  role?: OutputRole
+  /** A stage screen's layout; null or absent takes the first one. */
+  stageLayoutId?: Id | null
+  /**
+   * The screen's own colour: what it shows wherever nothing covers it —
+   * behind the media, after a clear, in a blackout. A livestream's chroma
+   * green belongs here, not in a theme, so every theme stays usable on every
+   * screen. Absent or null is black.
+   */
+  background?: string | null
+}
+
+export type OutputRole = 'audience' | 'stage'
+
+/** What a stage layout can hold, as ProPresenter's stage objects. */
+export type StageObjectKind =
+  /** A picture of the slide on the audience screens now. */
+  | 'current-slide'
+  /** A picture of the slide that comes next. */
+  | 'next-slide'
+  /** The words of the slide now, as plain text. */
+  | 'current-text'
+  /** The words of the slide that comes next. */
+  | 'next-text'
+  /** The notes on the slide now. */
+  | 'notes'
+  | 'clock'
+  | 'timer'
+  /** The stage message. */
+  | 'message'
+  /** The name of the item that is up. */
+  | 'item'
+  /** The group of the slide now: Verse 1, Chorus. */
+  | 'group'
+  /** Fixed words typed into the layout. */
+  | 'text'
+  /**
+   * Another output, live, as it shows: a layout of these is a multiview the
+   * operator arranges, rather than the fixed grid of All outputs.
+   */
+  | 'output'
+
+export interface StageObject {
+  id: Id
+  kind: StageObjectKind
+  /** Canvas units (1920 x 1080). */
+  rect: Rect
+  style: TextStyle
+  /** The words of a `text` object; the others ignore it. */
+  text?: string
+  /** The output an `output` object shows; null until one is picked. */
+  outputId?: Id | null
+  /** An `output` object's name tag in its corner. Absent is on. */
+  caption?: boolean
+  visible: boolean
+  /*
+   * The box itself, as ProPresenter's Shape tab has it. All optional, so a
+   * layout saved before them reads as it always did: upright, opaque, no
+   * border, no shadow, square corners, always shown.
+   */
+  /** Degrees, clockwise. */
+  rotation?: number
+  /** 0..1. */
+  opacity?: number
+  /** A line round the box, in canvas units. */
+  border?: { width: number; color: string } | null
+  /** A shadow behind the box (the words' own shadow is `style.shadow`), in canvas units. */
+  boxShadow?: { x: number; y: number; blur: number; color: string } | null
+  /** Corner radius, in canvas units. */
+  radius?: number
+  /** Shown only while these hold; absent is always. */
+  showWhen?: StageShowWhen | null
+  /** A clock's format; absent is this computer's own. */
+  clock?: { hours?: 12 | 24; seconds?: boolean }
+  /** A timer's format: `ms` is 5:00 (1:05:00 past the hour), `hms` always 0:05:00. */
+  timer?: { format?: 'ms' | 'hms'; showName?: boolean; overrunColor?: string }
+}
+
+/** What a stage object's visibility reads: the words of what is up and coming, the notes, the stage message, the group, the timer. */
+export type StageConditionSource = 'current-text' | 'next-text' | 'notes' | 'message' | 'group' | 'timer'
+
+/** Words have text or not; the timer is running or not. */
+export type StageConditionTest = 'has-text' | 'no-text' | 'running' | 'stopped'
+
+export interface StageCondition {
+  source: StageConditionSource
+  test: StageConditionTest
+}
+
+/** "Object is shown when all (or any) of the following conditions are met." */
+export interface StageShowWhen {
+  match: 'all' | 'any'
+  conditions: StageCondition[]
+}
+
+/** What a stage screen shows, arranged like a slide. */
+export interface StageLayout {
+  id: Id
+  name: string
+  /** Shipped with the app. */
+  system?: boolean
+  /** CSS colour behind everything. */
+  background: string
+  objects: StageObject[]
+  createdAt: number
+  updatedAt: number
 }
 
 /** The program layers, bottom to top. Slides covers scripture and AI notes as well. */
@@ -1101,6 +1264,17 @@ export interface ProgramState {
   shownLagMs?: number | null
   /** Whether it came from settled words, when it came from any. */
   shownSettled?: boolean | null
+  /**
+   * The stage message: words for the people on the platform, shown in the
+   * message box of every stage layout and nowhere else. Null when none is up.
+   */
+  stageMessage?: { text: string; at: number } | null
+  /**
+   * The slide that comes after the one that is up, for stage screens. Set by
+   * the program service; null when nothing follows or what is up is not a
+   * slide.
+   */
+  next?: Extract<ProgramContent, { type: 'slide' }> | null
 }
 
 /* ------------------------------------------------- autonomous direction */
@@ -1474,6 +1648,13 @@ export interface Settings {
   account: {
     deviceName: string
     deviceId: string
+    /**
+     * The daily anonymous check-in (services/checkin.ts): this id, the
+     * version, the operating system and where it was installed from, so the
+     * copies in use are counted whether or not anyone signs in. On unless
+     * turned off in Settings › Account.
+     */
+    checkIn: boolean
   }
   transcription: {
     mode: TranscriptionMode
@@ -1793,7 +1974,8 @@ export interface RecorderStatus {
 }
 
 export interface UpdateStatus {
-  state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'error'
+  /** `installing`: the restart has been asked for and the app is about to close for the installer. */
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'installing' | 'error'
   version?: string
   percent?: number
   message?: string

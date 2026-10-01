@@ -129,9 +129,12 @@ test.describe('choosing what is listed', () => {
     await expect(top().locator('[data-listed]')).toContainText('Songs')
     expect((await listed()).sort()).toEqual([...inSongs].sort())
 
+    // Choosing it again lists nothing — never every item in the library at once.
     await top().getByRole('button', { name: 'Songs', exact: true }).click()
-    await expect(bottom()).toHaveAttribute('data-shows', 'all')
-    await expect(listTitle()).toHaveText(`All items · ${items.length}`)
+    await expect(bottom()).toHaveAttribute('data-shows', 'none')
+    await expect(bottom().locator('[data-library-pick]')).toHaveText('Select a folder or playlist')
+    expect(await listed()).toEqual([])
+    await expect(listTitle()).not.toContainText('·')
     await expect(top().locator('[data-listed]')).toHaveCount(0)
   })
 
@@ -155,10 +158,10 @@ test.describe('choosing what is listed', () => {
       updatedAt: now
     })
     await call(h.page, 'refreshLibrary')
-    await call(h.page, 'setLibraryView', { kind: 'all' })
-    await expect(bottom()).toHaveAttribute('data-shows', 'all')
-
     const item = (await storeState<ServiceItem[]>(h.page, 'items'))[0]
+    await call(h.page, 'setLibraryView', { kind: 'folder', id: item.folderId })
+    await expect(bottom()).toHaveAttribute('data-shows', 'folder')
+
     await bottom().locator('button', { hasText: item.name }).first().dragTo(top().locator('[data-playlist-row="p93-next"]'))
 
     await expect

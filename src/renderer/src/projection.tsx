@@ -7,11 +7,16 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, ProgramState, Theme, TimerState } from '@shared/types'
+import type { DisplayLayout, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
 import { ProgramView } from './components/slide/ProgramView'
+import { StageView } from './components/slide/StageView'
 import { useAssetResolver } from './lib/assets'
-import { defaultLayouts } from '@shared/defaults'
+import { defaultLayouts, defaultStageLayouts } from '@shared/defaults'
+import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { preloadSlideFonts } from './lib/fonts'
 import './theme/global.css'
+
+preloadSlideFonts()
 
 /**
  * Which surface this window is.
@@ -29,6 +34,9 @@ const Projection: React.FC = () => {
   // Needed only when this output carries a theme, but it arrives in the same
   // snapshot as the layouts, so there is nothing to defer.
   const [themes, setThemes] = useState<Theme[]>([])
+  // For a stage screen: its layouts, and item names for its Item object.
+  const [stageLayouts, setStageLayouts] = useState<StageLayout[]>(defaultStageLayouts())
+  const [itemNames, setItemNames] = useState<Map<string, string>>(() => new Map())
   const [size, setSize] = useState({ w: window.innerWidth, h: window.innerHeight })
 
   /**
@@ -105,6 +113,8 @@ const Projection: React.FC = () => {
       setTimer(t)
       if (snap.layouts.length) setLayouts(snap.layouts)
       setThemes(snap.themes)
+      if (snap.stageLayouts?.length) setStageLayouts(snap.stageLayouts)
+      setItemNames(new Map(snap.items.map((i) => [i.id, i.name])))
     })()
 
     return window.autosermon.on((e) => {
@@ -114,6 +124,8 @@ const Projection: React.FC = () => {
         void window.autosermon['library:snapshot']().then((s) => {
           if (s.layouts.length) setLayouts(s.layouts)
           setThemes(s.themes)
+          if (s.stageLayouts?.length) setStageLayouts(s.stageLayouts)
+          setItemNames(new Map(s.items.map((i) => [i.id, i.name])))
         })
       }
     })
@@ -172,19 +184,47 @@ const Projection: React.FC = () => {
   const width = Math.min(size.w, size.h * (16 / 9))
 
   return (
-    <div style={{ width: '100vw', height: '100vh', background: '#000', display: 'grid', placeItems: 'center' }}>
-      <ProgramView
-        state={program}
-        output={output}
-        themes={themes}
-        width={width}
-        layouts={layouts}
-        timerSeconds={timer?.remaining ?? 0}
-        timerActive={timer?.running ?? false}
-        timerLabel={timer?.currentSessionName ?? undefined}
-        timerHidden={timer?.hidden ?? false}
-        resolveAsset={resolveAsset}
-      />
+    <div
+      style={{
+        width: '100vw',
+        height: '100vh',
+        // The letterbox in the screen's own colour too, so a keyed livestream has no black edges.
+        background: !isStageOutput(output) && output?.background ? output.background : '#000',
+        display: 'grid',
+        placeItems: 'center'
+      }}
+    >
+      {/* A stage screen faces the platform and paints its stage layout; every other screen, the program. */}
+      {isStageOutput(output) ? (
+        <StageView
+          layout={stageLayoutFor(stageLayouts, output)}
+          state={program}
+          output={output}
+          themes={themes}
+          width={width}
+          layouts={layouts}
+          timerSeconds={timer?.remaining ?? 0}
+          timerActive={timer?.running ?? false}
+          timerLabel={timer?.currentSessionName ?? undefined}
+          resolveAsset={resolveAsset}
+          itemName={(id) => itemNames.get(id)}
+          stageLayouts={stageLayouts}
+          timerHidden={timer?.hidden ?? false}
+        />
+      ) : (
+        <ProgramView
+          state={program}
+          output={output}
+          themes={themes}
+          width={width}
+          layouts={layouts}
+          timerSeconds={timer?.remaining ?? 0}
+          timerActive={timer?.running ?? false}
+          timerLabel={timer?.currentSessionName ?? undefined}
+          timerHidden={timer?.hidden ?? false}
+          resolveAsset={resolveAsset}
+        />
+      )}
       {exitButton}
     </div>
   )

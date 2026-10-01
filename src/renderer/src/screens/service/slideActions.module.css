@@ -1,0 +1,35 @@
+/* A slide's action badges: over the thumbnail's top-right corner, or inline in a list row. */
+
+.badges {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.66);
+  color: #fff;
+  line-height: 0;
+  cursor: default;
+}
+
+.badgesInline {
+  position: static;
+  flex: none;
+  background: var(--sunken);
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+}
+
+.icon {
+  display: inline-flex;
+}
+
+.more {
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}

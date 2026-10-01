@@ -1,0 +1,317 @@
+/**
+ * A picture or a video, fitted to its frame by one of ProPresenter's five
+ * modes. Every place the app draws media draws it through this: slide
+ * backgrounds and picture layers (SlideView), the program's media layer and a
+ * theme's background (ProgramView), and the theme editor's stage.
+ *
+ * Scale to Fit, Scale to Fill and Stretch to Fill are one element with an
+ * object-fit, exactly as they always were. Scale + Blur is the picture fitted
+ * over a blurred copy of itself filling the frame, so the bars beside a
+ * portrait photo are the photo rather than black. Custom Fit is the picture
+ * fitted, then moved and sized by a transform inside a frame that clips it.
+ *
+ * A video's blurred copy is not a second video. Small church computers run
+ * the projector off integrated graphics, and two decodes of one clip is the
+ * difference between smooth and stuttering; so the backdrop is painted from
+ * the video already playing into a 64-pixel canvas, a frame at a time, and
+ * the browser enlarges and blurs that.
+ */
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import type { MediaCrop, MediaFit } from '@shared/types'
+import {
+  BLUR_BLEED,
+  backdropSize,
+  blurRadius,
+  coverSource,
+  cropTransform,
+  objectFitOf
+} from '@shared/media-fit'
+
+export interface MediaFrameProps {
+  kind: 'image' | 'video'
+  src: string
+  /** Absent is Scale to Fill, what a background has always been. */
+  fit: MediaFit | undefined
+  /** Custom Fit's size and place. */
+  crop?: MediaCrop
+  /** Video only. */
+  autoPlay?: boolean
+  loop?: boolean
+  muted?: boolean
+  /**
+   * A thumbnail: a video holds its first frame instead of playing, and a
+   * blurred backdrop is painted from that frame once.
+   */
+  still?: boolean
+  /** Corner radius in CSS pixels, for picture layers. */
+  radius?: number
+  /** Where the frame sits: a background passes `position: absolute; inset: 0`. */
+  style?: React.CSSProperties
+  /** What it is on its surface ("background", "layer", "media", "theme"), as `data-media`. */
+  tag?: string
+}
+
+/** What every element inside a layered frame shares: the frame's whole box. */
+const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
+
+export const MediaFrame: React.FC<MediaFrameProps> = ({
+  kind,
+  src,
+  fit,
+  crop,
+  autoPlay,
+  loop,
+  muted,
+  still,
+  radius,
+  style,
+  tag
+}) => {
+  const objectFit = objectFitOf(fit)
+  const video = kind === 'video'
+  // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
+  const videoProps = {
+    autoPlay: still ? false : autoPlay,
+    preload: still ? 'metadata' : undefined,
+    loop,
+    muted: still ? true : muted,
+    playsInline: true,
+    onLoadedMetadata: still ? showFirstFrame : undefined
+  }
+
+  if (fit !== 'blur' && fit !== 'custom') {
+    // One element, as before this file existed: nothing about the three classic modes changes.
+    const css: React.CSSProperties = { ...style, width: '100%', height: '100%', objectFit, borderRadius: radius }
+    return video ? (
+      <video src={src} style={css} data-media={tag} data-media-fit={fit ?? 'cover'} {...videoProps} />
+    ) : (
+      <img src={src} alt="" style={css} draggable={false} data-media={tag} data-media-fit={fit ?? 'cover'} />
+    )
+  }
+
+  const frame: React.CSSProperties = {
+    position: 'relative',
+    ...style,
+    width: '100%',
+    height: '100%',
+    overflow: 'hidden',
+    borderRadius: radius
+  }
+
+  if (fit === 'custom') {
+    const moved: React.CSSProperties = {
+      ...FILL,
+      objectFit: 'contain',
+      transform: cropTransform(crop),
+      transformOrigin: '50% 50%'
+    }
+    return (
+      <div data-media={tag} data-media-fit="custom" style={frame}>
+        {video ? (
+          <video src={src} style={moved} {...videoProps} />
+        ) : (
+          <img src={src} alt="" style={moved} draggable={false} />
+        )}
+      </div>
+    )
+  }
+
+  return <BlurFrame kind={kind} src={src} frame={frame} videoProps={videoProps} still={Boolean(still)} tag={tag} />
+}
+
+/**
+ * A still video shows its opening frame, not a black box.
+ *
+ * Loading only the metadata, which is what keeps a grid of thumbnails cheap,
+ * gives the browser the size and length and no picture. Asking for the first
+ * instant makes it decode exactly one frame, and fires `seeked`, which is what
+ * the blur backdrop paints from.
+ */
+export const showFirstFrame = (e: React.SyntheticEvent<HTMLVideoElement>): void => {
+  const v = e.currentTarget
+  if (v.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) v.currentTime = 0.001
+}
+
+/** Scale + Blur: the picture fitted, over a blurred copy filling the frame. */
+const BlurFrame: React.FC<{
+  kind: 'image' | 'video'
+  src: string
+  frame: React.CSSProperties
+  videoProps: React.VideoHTMLAttributes<HTMLVideoElement>
+  still: boolean
+  tag?: string
+}> = ({ kind, src, frame, videoProps, still, tag }) => {
+  const frameRef = useRef<HTMLDivElement>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+
+  /*
+   * The frame's size decides how hard the backdrop blurs and the canvas's
+   * shape. Measured before the first paint, so the backdrop never shows at the
+   * wrong blur first, and again whenever the frame is resized.
+   */
+  useLayoutEffect(() => {
+    const el = frameRef.current
+    if (!el) return
+    const measure = (): void => {
+      const w = el.clientWidth
+      const h = el.clientHeight
+      setSize((cur) => (cur.w === w && cur.h === h ? cur : { w, h }))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const blur = blurRadius(size.w, size.h)
+  const backdrop: React.CSSProperties = {
+    ...FILL,
+    filter: `blur(${blur}px)`,
+    transform: `scale(${BLUR_BLEED})`,
+    pointerEvents: 'none'
+  }
+  const front: React.CSSProperties = { ...FILL, objectFit: 'contain' }
+  const canvas = backdropSize(size.w, size.h)
+
+  useVideoBackdrop(kind === 'video' ? videoRef : null, canvasRef, canvas.width, canvas.height, still, src)
+
+  return (
+    <div ref={frameRef} data-media={tag} data-media-fit="blur" style={frame}>
+      {kind === 'video' ? (
+        <>
+          <canvas
+            ref={canvasRef}
+            data-media-backdrop=""
+            aria-hidden
+            width={canvas.width}
+            height={canvas.height}
+            style={backdrop}
+          />
+          <video ref={videoRef} src={src} style={front} {...videoProps} />
+        </>
+      ) : (
+        <>
+          <img data-media-backdrop="" src={src} alt="" aria-hidden draggable={false} style={{ ...backdrop, objectFit: 'cover' }} />
+          <img src={src} alt="" draggable={false} style={front} />
+        </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Paints the video's current frame, filling the canvas, into the backdrop:
+ * every new frame while it plays, through requestVideoFrameCallback where the
+ * browser has it (one paint per decoded frame, none while it holds still) and
+ * requestAnimationFrame where it does not.
+ *
+ * It stops when the video pauses or ends — painting the frame it stopped on —
+ * and when the frame unmounts. A still paints once, from the first frame
+ * loaded, and never loops.
+ */
+function useVideoBackdrop(
+  videoRef: React.RefObject<HTMLVideoElement> | null,
+  canvasRef: React.RefObject<HTMLCanvasElement>,
+  width: number,
+  height: number,
+  still: boolean,
+  src: string
+): void {
+  useEffect(() => {
+    const video = videoRef?.current
+    const canvas = canvasRef.current
+    if (!video || !canvas) return
+    let ctx: CanvasRenderingContext2D | null = null
+    try {
+      ctx = canvas.getContext('2d', { alpha: false })
+    } catch {
+      ctx = null
+    }
+    if (!ctx) return
+    const paint = ctx
+
+    let live = true
+    let handle: number | null = null
+    let byFrame = false
+
+    /** One frame into the canvas; false when there is no frame to draw yet. */
+    const draw = (): boolean => {
+      if (!live || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return false
+      const { sx, sy, sw, sh } = coverSource(video.videoWidth, video.videoHeight, canvas.width, canvas.height)
+      try {
+        paint.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+        return true
+      } catch {
+        // A frame the browser will not hand over (a decode error mid-clip): the last one stays.
+        return false
+      }
+    }
+
+    const cancel = (): void => {
+      if (handle === null) return
+      if (byFrame) video.cancelVideoFrameCallback?.(handle)
+      else cancelAnimationFrame(handle)
+      handle = null
+    }
+
+    const schedule = (): void => {
+      if (!live || still || handle !== null || video.paused || video.ended) return
+      if (typeof video.requestVideoFrameCallback === 'function') {
+        byFrame = true
+        handle = video.requestVideoFrameCallback(tick)
+      } else {
+        byFrame = false
+        handle = requestAnimationFrame(tick)
+      }
+    }
+
+    const tick = (): void => {
+      handle = null
+      draw()
+      schedule()
+    }
+
+    /*
+     * A playing video paints whatever frame it is on. A still paints at each
+     * step of loading — a handful of events, never a loop — because "ready"
+     * can arrive before the first frame is on screen, and a paint then is
+     * black. The frame-presented callback below is the one that is certain.
+     */
+    const onFrame = (): void => {
+      draw()
+    }
+    if (still && typeof video.requestVideoFrameCallback === 'function') {
+      video.requestVideoFrameCallback(() => draw())
+    }
+    const onPlay = (): void => schedule()
+    const onStop = (): void => {
+      cancel()
+      draw()
+    }
+
+    video.addEventListener('loadeddata', onFrame)
+    video.addEventListener('seeked', onFrame)
+    video.addEventListener('canplay', onFrame)
+    video.addEventListener('playing', onPlay)
+    video.addEventListener('pause', onStop)
+    video.addEventListener('ended', onStop)
+
+    draw()
+    schedule()
+
+    return () => {
+      live = false
+      cancel()
+      video.removeEventListener('loadeddata', onFrame)
+      video.removeEventListener('seeked', onFrame)
+      video.removeEventListener('canplay', onFrame)
+      video.removeEventListener('playing', onPlay)
+      video.removeEventListener('pause', onStop)
+      video.removeEventListener('ended', onStop)
+    }
+    // A new size clears the canvas, so it is painted again from the frame on screen.
+  }, [videoRef, canvasRef, width, height, still, src])
+}

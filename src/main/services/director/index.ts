@@ -659,9 +659,10 @@ const showSlide = (itemId: Id, slideIndex: number, settled = true, why?: string)
    * clear forty-five seconds later took down the verse the congregation was
    * reading. A refusal now changes nothing at all.
    */
+  // Moving to a slide is sending it live, so its actions run; the same slide again only renews its hold (program.ts).
   const shown = ctx().services.program?.show(
     { type: 'slide', itemId, slideIndex, slide },
-    { holdMs: holdMs(), rank: 'slide' }
+    { holdMs: holdMs(), rank: 'slide', actions: true }
   )
   if (shown === false) return
   const entered = position?.itemId !== itemId
@@ -727,7 +728,7 @@ const showDeckSlide = (to: number, why: string): void => {
   if (!item || !slide) return
   const shown = ctx().services.program?.show(
     { type: 'slide', itemId: item.id, slideIndex: to, slide },
-    { holdMs: holdMs(), rank: 'slide' }
+    { holdMs: holdMs(), rank: 'slide', actions: true }
   )
   if (shown === false) return
   deck.moved(to, now())

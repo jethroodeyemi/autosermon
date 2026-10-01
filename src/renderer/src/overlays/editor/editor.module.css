@@ -412,6 +412,33 @@
   bottom: -5px;
 }
 
+/* --------------------------------------------- props and themes (rail) */
+
+.entryRow {
+  width: 100%;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+.entryThumb {
+  aspect-ratio: 16 / 9;
+  line-height: 0;
+}
+.entryRow:hover .thumb:not(.thumbOn) {
+  border-color: var(--fg-ghost);
+}
+.entryDirty {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warning);
+  flex: none;
+}
+
 /* --------------------------------------------------------- layer list */
 
 .layersWrap {

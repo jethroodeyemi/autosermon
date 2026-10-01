@@ -3,6 +3,9 @@
    Tokens mirror src/renderer/src/theme/tokens.ts — keep in sync.
    ============================================================ */
 
+/* The bundled fonts, for the app and for slides. */
+@import './fonts.css';
+
 :root {
   /*
    * The window's own title bar on Windows and Linux (TitleBar.tsx): 32px, set

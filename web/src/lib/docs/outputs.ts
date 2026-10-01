@@ -15,9 +15,10 @@ export const OUTPUTS: DocGroup = {
           list: [
             'Enabled: whether this screen shows the program when you go live.',
             'Display: the monitor it fills. Movable window shows it in a window instead. Pick automatically takes a free monitor other than the one AutoSermon is on.',
+            'Type: Audience shows the program to the congregation. Stage shows a stage layout to the people on the platform (see Stage screens).',
             'Slide theme: restyles slides on this screen with one of your themes. As designed shows them as they were made.',
             'Timer on this screen: shows the countdown in the corner.',
-            'Blackout this screen: blacks out this screen alone.'
+            'Blackout this screen: blacks out this screen alone, until you end it or close AutoSermon.'
           ],
           note: 'With two or more monitors connected, the output on the screen AutoSermon runs on starts switched off each time the app opens. Switch it on if you want the program there too.'
         },
@@ -25,8 +26,8 @@ export const OUTPUTS: DocGroup = {
           h: 'Placeholders',
           p: 'Add placeholder creates an output in a window with no monitor behind it. Move and resize it like any window, to rehearse on one screen or to give a capture program something to pick up.',
           list: [
-            'Set up four screens adds Stage, Back screen, Livestream and Audience as placeholders, each with its own slide theme and scripture theme. The timer is on for Stage and Back screen. Their themes have no background, so the media layer shows behind them, except Livestream’s green.',
-            'Running Set up four screens again updates those four rather than adding more.',
+            'Set up sample screens adds Stage, Back screen, Livestream and Audience as placeholders. Stage and Back screen are stage screens on the Current & next layout; Livestream wears the Lower third themes on a green background, for keying; Audience wears Clean, with the Upper half scripture and AI notes themes.',
+            'Running Set up sample screens again updates those four rather than adding more.',
             'Only a placeholder can be removed. A monitor’s output can only be switched off.'
           ]
         },
@@ -47,7 +48,7 @@ export const OUTPUTS: DocGroup = {
             'Clear slide (Shift+C): the slide or verse. The background stays.',
             'Clear media (Shift+M): the background. The slide stays.',
             'Clear props (Shift+P) and Clear messages (Shift+E).',
-            'Blackout (Shift+B) hides everything on every screen, props and messages included, without clearing it. Press it again to bring the screens back.',
+            'Blackout (Shift+B) hides everything on every screen, props and messages included, without clearing it. Press it again, or Blacked out in the header, to bring the screens back.',
             'Clear after, in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.'
           ]
         },
@@ -100,7 +101,8 @@ export const OUTPUTS: DocGroup = {
             'A screen with nothing ticked uses the Default themes, chosen in Settings → Outputs → Screens.',
             'Click + to duplicate the theme you are editing. New themes start as copies.',
             'Right-click a theme to attach it to a screen, duplicate, export or delete it. The last theme of each kind cannot be deleted.',
-            'Built in: Scripture and AI notes, plus a scripture and a notes theme each for Stage, Back screen, Livestream and Audience. They have no background, so the media layer, or black, shows behind the words. Livestream’s keep their green, for keying.',
+            'Built in, for scripture: Full screen, Lower third, Upper half, Left aligned and Minimal. For AI notes: Lower third, Full screen, Upper half and Quote. Screens start on Full screen for scripture and Lower third for AI notes.',
+            'None has a background, so the media layer, or the screen’s own colour, shows behind the words.',
             'Reset returns the kind you are editing to its default look.'
           ]
         },
@@ -163,7 +165,7 @@ export const OUTPUTS: DocGroup = {
             'A red outline means it is on the screens. A dashed outline means it is up but the output is off or blacked out.',
             'Right-click a prop to show or hide, edit, duplicate, rename or delete it. + makes a new prop and opens the Props editor.',
             'Transition sets how long props and messages take to fade in and out: 0.6 seconds by default.',
-            'New libraries start with Announcements bar, Lower third and Corner text.'
+            'New libraries start with Announcement ticker, Lower third, Corner tag, Countdown, Website and Title card.'
           ],
           note: 'Slide changes, automatic clearing and requests from the room never take a prop down. Clear all, Clear props (Shift+P) or a click does.'
         },
@@ -196,10 +198,57 @@ export const OUTPUTS: DocGroup = {
             'Insert puts a fill-in in the text: Timer (time left on the timer), Clock (time of day), or Fill-in… for one you name, such as {Child}. Type its value before you click Show; the last value is kept.',
             'Dismiss: Manually stays up until you take it down; After takes it down after that many seconds.',
             'Update shows new values on a message that is already up.',
-            'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box that holds the words. New libraries start with Bottom ticker and Top banner.',
+            'Message themes are in Settings → Themes → Messages. Tick Message text goes here on the text box that holds the words. New libraries start with Bottom ticker, Top banner, Corner notice and Alert.',
             'Phone page lists the message on the messages page for phones (see Web display and phone pages).'
           ],
           note: 'Nothing takes a manual message down except Clear all, Clear messages (Shift+E) or a click.'
+        }
+      ]
+    },
+    {
+      id: 'stage-screens',
+      title: 'Stage screens',
+      crumb: 'Screens and outputs / Stage screens',
+      lede: 'Show the people on the platform the slide now and next, the clock, the timer and a message only they can see.',
+      sections: [
+        {
+          h: 'Making a stage screen',
+          steps: [
+            'Open Settings → Outputs → Screens.',
+            'Under the screen that faces the platform, set Type to Stage.',
+            'Choose its Stage layout.'
+          ],
+          note: 'Blackout leaves stage screens showing. Blackout this screen, on the stage screen itself, still blacks it out.'
+        },
+        {
+          h: 'Stage layouts',
+          p: 'A stage layout arranges what a stage screen shows. New libraries start with Current & next, Pictures, Words only and Countdown.',
+          list: [
+            'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage.',
+            'Add objects from the toolbar: the current slide’s text, picture or notes, the next slide’s text or picture, Clock, Timer, Stage message, Item, Group, Text and Output. An Output object shows another screen, live, as it shows.',
+            'Drag an object to move it and its handles to resize it. Shift-click or Ctrl-click selects several. Drag a row in Objects to put it in front of or behind another.',
+            'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and Visibility: show an object only when, say, the stage message has text. The Text tab sets the font, size, colour, alignment, outline and shadow.',
+            'The slide editor’s keys work here: Delete, Ctrl+C, X, V and D, Ctrl+Z and Ctrl+Y, Ctrl+A, the arrows to nudge, Ctrl+S to save.',
+            'To switch a stage screen’s layout during a service, click the arrows beside it in the Stage tab.'
+          ]
+        },
+        {
+          h: 'Stage message',
+          steps: [
+            'Open the Stage tab beside Props and Messages.',
+            'Type the message and click Show. Click Show again to change it while it is up.',
+            'Click Hide to take it down.'
+          ],
+          note: 'The message shows only on stage screens whose layout has a Stage message object.'
+        },
+        {
+          h: 'A multiview of your own',
+          p: 'All outputs, under the Program preview, tiles every screen. To watch only some of them, arranged and sized your way:',
+          steps: [
+            'In Settings → Outputs → Screens, click Add placeholder and set its Type to Stage. Turn off Enabled if it needs no window.',
+            'Give it a stage layout with an Output object for each screen you want, and pick the screen for each in the inspector.',
+            'Choose the placeholder in the menu under the Program preview.'
+          ]
         }
       ]
     },

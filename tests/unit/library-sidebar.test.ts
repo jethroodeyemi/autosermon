@@ -46,17 +46,17 @@ describe('what the lower list shows', () => {
     expect(shownList({ kind: 'playlist' }, playlist, [songs])).toEqual({ kind: 'playlist', playlist })
   })
 
-  it('is every item when the playlist view has no open playlist to show', () => {
-    expect(shownList({ kind: 'playlist' }, null, [songs])).toEqual({ kind: 'all' })
+  it('is nothing when the playlist view has no open playlist to show', () => {
+    expect(shownList({ kind: 'playlist' }, null, [songs])).toEqual({ kind: 'none' })
   })
 
-  it('is a folder when one is chosen, and every item once it is gone', () => {
+  it('is a folder when one is chosen, and nothing once it is gone', () => {
     expect(shownList({ kind: 'folder', id: 'songs' }, playlist, [songs])).toEqual({ kind: 'folder', folder: songs })
-    expect(shownList({ kind: 'folder', id: 'deleted' }, playlist, [songs])).toEqual({ kind: 'all' })
+    expect(shownList({ kind: 'folder', id: 'deleted' }, playlist, [songs])).toEqual({ kind: 'none' })
   })
 
-  it('is every item when nothing is chosen', () => {
-    expect(shownList({ kind: 'all' }, playlist, [songs])).toEqual({ kind: 'all' })
+  it('is nothing when nothing is chosen: never every item in the library at once', () => {
+    expect(shownList({ kind: 'none' }, playlist, [songs])).toEqual({ kind: 'none' })
   })
 })
 

@@ -5,21 +5,35 @@
  * repeated imports for free and gives every machine the same id for the same
  * bytes. Image dimensions are read straight out of the file header — no native
  * decoders — and thumbnails are rasterised in a hidden Chromium window, which
- * is also what the slide-image exporter uses.
+ * is also what the slide-image exporter uses. A video's poster frame and
+ * length are made in another such window, once; see media-previews.ts.
  */
 import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { copyFile, mkdir, open, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { basename, extname, join } from 'node:path'
 import { BrowserWindow, dialog, nativeImage, shell } from 'electron'
 import type { NativeImage } from 'electron'
 import type { Folder, Id, MediaAsset } from '@shared/types'
+import type { MediaPreview } from '@shared/ipc'
 import type { ServiceContext, ServiceModule } from '../context'
 import { makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
+import { coerceCrop, isMediaFit } from '@shared/media-fit'
 import { log } from '../log'
 import { explorerPath } from '../paths'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
+import {
+  GRAB_TITLE,
+  PreviewJobs,
+  needsPreview,
+  picturePage,
+  posterPage,
+  previewOf,
+  readGrabTitle,
+  videoFileDuration
+} from './media-previews'
 import {
   assetsInUse,
   assetsOnScreen,
@@ -224,13 +238,22 @@ export const probeImageSize = (buf: Uint8Array): Dimensions | null => {
 
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
+/** One frame of a file, drawn in the hidden window: the frame and a video's length, or why there is none. */
+export type FrameGrab =
+  | { ok: true; image: NativeImage; duration?: number }
+  | { ok: false; reason: 'error' | 'timeout' }
+
 /**
  * A reusable hidden Chromium window. Offscreen rendering means it never shows
  * on any display, and `capturePage` still produces a real frame.
  */
 export class OffscreenRenderer {
+  /** Numbers each renderer's page file, so two never write over each other. */
+  private static pages = 0
   private win: BrowserWindow | null = null
   private lastPaint: NativeImage | null = null
+  /** The page `grab` loads, written over for each file; null until one has been written. */
+  private pageFile: string | null = null
 
   /** Latest painted frame. A method so reads are not narrowed by CFA. */
   private takePaint(): NativeImage | null {
@@ -283,10 +306,73 @@ export class OffscreenRenderer {
     return (await win.webContents.capturePage()).toPNG()
   }
 
+  /**
+   * Loads a page that draws one frame of a file and says so in its title
+   * (media-previews.ts), and captures that frame.
+   *
+   * The page is left for a blank one afterwards, whatever happened: a video
+   * still open in here holds its file, and Windows will not delete a file
+   * that is open.
+   */
+  async grab(html: string, width: number, height: number, timeoutMs: number): Promise<FrameGrab> {
+    const win = this.ensure(width, height)
+    const wc = win.webContents
+    this.lastPaint = null
+    let answer: (title: string) => void = () => undefined
+    const told = new Promise<string>((resolve) => {
+      answer = resolve
+    })
+    const onTitle = (_event: unknown, title: string): void => {
+      if (title.startsWith(GRAB_TITLE)) answer(title)
+    }
+    const timer = setTimeout(() => answer(`${GRAB_TITLE}timeout`), timeoutMs)
+    wc.on('page-title-updated', onTitle)
+    try {
+      /*
+       * From a file, as the app's own windows load theirs: a page from a file
+       * reading asset:// is what every window of the app already does. A
+       * data: page only if the temp folder cannot be written.
+       */
+      const page = await this.writePage(html)
+      const loading = page ? win.loadFile(page) : win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`)
+      await loading.catch(() => undefined)
+      const said = readGrabTitle(await told)
+      if (!said.ready) return { ok: false, reason: said.reason }
+      let shot = await wc.capturePage()
+      if (shot.isEmpty()) {
+        const painted = this.takePaint()
+        if (painted && !painted.isEmpty()) shot = painted
+      }
+      if (shot.isEmpty()) {
+        await delay(200)
+        shot = await wc.capturePage()
+      }
+      if (shot.isEmpty()) return { ok: false, reason: 'timeout' }
+      return { ok: true, image: shot, duration: said.duration }
+    } finally {
+      clearTimeout(timer)
+      wc.removeListener('page-title-updated', onTitle)
+      if (!win.isDestroyed()) await win.loadURL('about:blank').catch(() => undefined)
+    }
+  }
+
+  private async writePage(html: string): Promise<string | null> {
+    const file = this.pageFile ?? join(tmpdir(), `autosermon-frame-${process.pid}-${(OffscreenRenderer.pages += 1)}.html`)
+    try {
+      await writeFile(file, html)
+      this.pageFile = file
+      return file
+    } catch {
+      return null
+    }
+  }
+
   dispose(): void {
     if (this.win && !this.win.isDestroyed()) this.win.destroy()
     this.win = null
     this.lastPaint = null
+    if (this.pageFile) void unlink(this.pageFile).catch(() => undefined)
+    this.pageFile = null
   }
 }
 
@@ -301,6 +387,20 @@ const escapeHtml = (s: string): string =>
 const THUMB_WIDTH = 320
 const THUMB_HEIGHT = 180
 const THUMB_MAX_BYTES = 12_000_000
+
+/** How long the hidden window may take over one file's frame before it is given up on. */
+const PREVIEW_TIMEOUT_MS = 10_000
+/** The preview window is closed after this long with nothing to draw, to give its memory back. */
+const PREVIEW_IDLE_MS = 20_000
+/** The videos the operating system's own thumbnailer reads reliably, should the hidden window fail. */
+const SHELL_THUMB_TYPES = new Set(['video/mp4', 'video/quicktime', 'video/x-m4v'])
+
+/** A frame as a thumbnail: no wider than a thumbnail, as a small JPEG data URL. */
+const jpegThumb = (image: NativeImage): string | undefined => {
+  if (image.isEmpty()) return undefined
+  const small = image.getSize().width > THUMB_WIDTH ? image.resize({ width: THUMB_WIDTH, quality: 'good' }) : image
+  return `data:image/jpeg;base64,${small.toJPEG(72).toString('base64')}`
+}
 
 /* ------------------------------------------------------------ the store */
 
@@ -384,6 +484,17 @@ class MediaStoreImpl implements MediaStore {
   private timer: NodeJS.Timeout | null = null
   private writing: Promise<void> = Promise.resolve()
   private renderer = new OffscreenRenderer()
+  /**
+   * Posters and lengths, made one at a time; see media-previews.ts. Their
+   * window is a second one, so a thumbnail made at import never navigates
+   * away from a video halfway through being drawn.
+   */
+  private previews = new PreviewJobs<MediaPreview>((id) => this.makePreview(id))
+  private previewRenderer: OffscreenRenderer | null = null
+  private previewIdle: NodeJS.Timeout | null = null
+  /** The file being drawn right now, whose deletion waits for it. */
+  private previewing: Id | null = null
+  private closed = false
   /** The version the index was read at; below INDEX_VERSION means it still needs migrating. */
   loadedVersion = INDEX_VERSION
 
@@ -507,6 +618,17 @@ class MediaStoreImpl implements MediaStore {
     // Attribution for anything that came from somewhere else.
     if (typeof raw.credit === 'string') next.credit = raw.credit.slice(0, 400)
     if (Array.isArray(raw.tags)) next.tags = raw.tags.filter((t): t is string => typeof t === 'string')
+    // The dock's Fit menu. Null takes the choice away; anything else that is not a fit is ignored.
+    if (isMediaFit(raw.fit)) next.fit = raw.fit
+    else if (raw.fit === null) {
+      delete next.fit
+      delete next.crop
+    }
+    if (raw.crop !== undefined) {
+      const crop = coerceCrop(raw.crop)
+      if (crop) next.crop = crop
+      else delete next.crop
+    }
     this.assets.set(id, next)
     this.schedule()
     return { ...next }
@@ -685,6 +807,8 @@ class MediaStoreImpl implements MediaStore {
     }
     this.assets.set(id, asset)
     this.schedule()
+    // A video's poster, or a picture too big to have been thumbnailed: made after, not waited for.
+    if (!internal) this.previewSoon(asset)
     return asset
   }
 
@@ -706,7 +830,124 @@ class MediaStoreImpl implements MediaStore {
     }
     this.assets.set(next.id, next)
     this.schedule()
+    this.previewSoon(next)
     return next
+  }
+
+  /* ---------------------------------------------------------- previews */
+
+  /**
+   * What a tile is drawn from: what the file has, or — the first time it is
+   * asked for this session — made, answering once it is.
+   */
+  async preview(id: Id): Promise<MediaPreview | null> {
+    const asset = this.assets.get(id)
+    if (!asset || asset.internal || asset.kind === 'audio') return null
+    if (!needsPreview(asset)) return previewOf(asset)
+    const made = await this.previews.run(id)
+    if (made) return made
+    const now = this.assets.get(id)
+    return now ? previewOf(now) : null
+  }
+
+  /** After an import, in the background; the queue decides whether now or when shown. */
+  private previewSoon(asset: MediaAsset): void {
+    if (!this.closed && needsPreview(asset)) this.previews.soon(asset.id)
+  }
+
+  /**
+   * A video's poster frame and length, or a picture's thumbnail.
+   *
+   * The length comes from the file's own header where it says it (MP4 and
+   * QuickTime, read without decoding anything), otherwise from the window
+   * that draws the frame. A file the window could not open gets no picture:
+   * if Chromium cannot draw it, neither can the screens. One that the window
+   * merely failed to draw in time gets the system's own thumbnail, for the
+   * formats every system can read.
+   */
+  private async makePreview(id: Id): Promise<MediaPreview | null> {
+    const asset = this.assets.get(id)
+    if (!asset || this.closed) return null
+    if (!needsPreview(asset)) return previewOf(asset)
+    this.holdPreviewWindow()
+    this.previewing = id
+    try {
+      const abs = this.absPath(asset)
+      const isVideo = asset.kind === 'video'
+      let duration: number | undefined
+      if (isVideo && !(typeof asset.duration === 'number' && asset.duration > 0)) {
+        duration = (await videoFileDuration(abs, asset.mime)) ?? undefined
+      }
+      let thumb: string | undefined
+      if (!asset.thumb || (isVideo && duration === undefined && !asset.duration)) {
+        const grabbed = await this.grabFrame(asset)
+        if (grabbed.ok) {
+          if (!asset.thumb) thumb = jpegThumb(grabbed.image)
+          if (duration === undefined && !asset.duration) duration = grabbed.duration
+        } else if (!asset.thumb && isVideo && grabbed.reason === 'timeout' && SHELL_THUMB_TYPES.has(asset.mime)) {
+          thumb = await this.shellThumb(abs)
+        }
+      }
+
+      // Onto the file as it is now: it may have been renamed, filed or deleted meanwhile.
+      const current = this.assets.get(id)
+      if (!current || current.internal) return null
+      const next: MediaAsset = { ...current }
+      if (thumb && !next.thumb) next.thumb = thumb
+      if (isVideo && duration && !(typeof next.duration === 'number' && next.duration > 0)) next.duration = duration
+      if (next.thumb !== current.thumb || next.duration !== current.duration) {
+        this.assets.set(id, next)
+        this.schedule()
+      }
+      return previewOf(next)
+    } catch (err) {
+      log.warn(`media: no preview for ${asset.name}`, err)
+      return null
+    } finally {
+      this.previewing = null
+      this.releasePreviewWindow()
+    }
+  }
+
+  private async grabFrame(asset: MediaAsset): Promise<FrameGrab> {
+    if (this.closed) return { ok: false, reason: 'timeout' }
+    const src = this.url(asset.id)
+    const page = asset.kind === 'video' ? posterPage(src) : picturePage(src)
+    try {
+      this.previewRenderer ??= new OffscreenRenderer()
+      return await this.previewRenderer.grab(page, THUMB_WIDTH, THUMB_HEIGHT, PREVIEW_TIMEOUT_MS)
+    } catch (err) {
+      log.warn(`media: the preview window could not draw ${asset.name}`, err)
+      return { ok: false, reason: 'timeout' }
+    }
+  }
+
+  /** Windows' and macOS's own thumbnail of a file; nothing on Linux, which has none to ask. */
+  private async shellThumb(abs: string): Promise<string | undefined> {
+    if (process.platform !== 'win32' && process.platform !== 'darwin') return undefined
+    try {
+      return jpegThumb(await nativeImage.createThumbnailFromPath(abs, { width: THUMB_WIDTH, height: THUMB_HEIGHT }))
+    } catch {
+      return undefined
+    }
+  }
+
+  private holdPreviewWindow(): void {
+    if (this.previewIdle) clearTimeout(this.previewIdle)
+    this.previewIdle = null
+  }
+
+  /** Closes the preview window once nothing has been asked of it for a while. */
+  private releasePreviewWindow(): void {
+    this.holdPreviewWindow()
+    if (this.closed) return
+    this.previewIdle = setTimeout(() => {
+      this.previewIdle = null
+      if (this.previews.pending > 0) return
+      this.previewRenderer?.dispose()
+      this.previewRenderer = null
+    }, PREVIEW_IDLE_MS)
+    this.previewIdle.unref?.()
   }
 
   markInternal(ids: Iterable<Id>): number {
@@ -866,6 +1107,8 @@ class MediaStoreImpl implements MediaStore {
     if (!asset) return
     this.assets.delete(id)
     this.schedule()
+    // A poster being drawn holds the file open; Windows would refuse to delete it.
+    if (this.previewing === id) await this.previews.settled(id)
     try {
       await unlink(this.absPath(asset))
     } catch (err) {
@@ -877,6 +1120,11 @@ class MediaStoreImpl implements MediaStore {
   }
 
   disposeRenderer(): void {
+    this.closed = true
+    this.previews.stop()
+    this.holdPreviewWindow()
+    this.previewRenderer?.dispose()
+    this.previewRenderer = null
     this.renderer.dispose()
   }
 }
@@ -1082,6 +1330,22 @@ const mod: ServiceModule = {
     })
 
     /*
+     * Posters and lengths for the tiles on screen, answered as they are made.
+     * Kept in the index like a thumbnail, but announced to nobody: a library
+     * refresh per poster would re-read every item, theme and playlist for a
+     * picture the asking window merges in itself.
+     */
+    ctx.handle('media:previews', async (ids: Id[]) => {
+      const wanted = [...new Set((Array.isArray(ids) ? ids : []).filter((x): x is Id => typeof x === 'string' && x !== ''))]
+      const out: MediaPreview[] = []
+      for (const id of wanted.slice(0, 24)) {
+        const made = await store.preview(id)
+        if (made) out.push(made)
+      }
+      return out
+    })
+
+    /*
      * The slice of the store other services need.
      *
      * The stock shelf downloads a file and then wants it treated exactly like
@@ -1090,6 +1354,7 @@ const mod: ServiceModule = {
      * path into the library.
      */
     ctx.services.media = {
+      get: (id) => store.get(id),
       importPaths: (paths, options) => store.importPaths(paths, options),
       saveFolder: (folder) => store.saveFolder(folder),
       update: (id, patch) => store.update(id, patch),

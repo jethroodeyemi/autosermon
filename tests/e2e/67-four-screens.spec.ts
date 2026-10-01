@@ -26,7 +26,11 @@ let h: Harness
 
 const SHOTS = process.env.SHOTS ?? ''
 
-const SCREENS = ['Stage', 'Back screen', 'Livestream', 'Audience'] as const
+const SCREENS = ['Stage', 'Confidence monitor', 'Livestream', 'Audience'] as const
+/** The platform's two: stage screens, on a stage layout. */
+const STAGE_SCREENS = ['Stage', 'Confidence monitor'] as const
+/** The room's and the camera's: audience screens, each with its own themes. */
+const AUDIENCE_SCREENS = ['Livestream', 'Audience'] as const
 
 test.beforeAll(async () => {
   h = await launch()
@@ -115,7 +119,8 @@ async function painted(
     const frame = root?.parentElement as HTMLElement | null
     if (!frame) return []
     const box = frame.getBoundingClientRect()
-    return [...frame.querySelectorAll('*')]
+    // The frame itself too: a screen's own colour (the livestream's green) is painted on it.
+    return [frame, ...frame.querySelectorAll('*')]
       .map((el) => {
         const cs = getComputedStyle(el as HTMLElement)
         const r = el.getBoundingClientRect()
@@ -134,7 +139,7 @@ async function painted(
 
 test.describe.configure({ mode: 'serial' })
 
-test('sets up the four screens in one action', async () => {
+test('sets up the sample screens in one action', async () => {
   const outputs = await invoke<Output[]>(h.page, 'program:setupScreens')
 
   for (const name of SCREENS) {
@@ -144,15 +149,37 @@ test('sets up the four screens in one action', async () => {
     // monitors on it.
     expect(output!.windowed).toBe(true)
     expect(output!.enabled).toBe(true)
-    expect(output!.themeId, `${name} has no theme`).toBeTruthy()
-    expect(output!.scriptureLayoutId, `${name} has no scripture layout`).toBeTruthy()
-    expect(output!.notesLayoutId, `${name} has no notes layout`).toBeTruthy()
   }
+
+  // The platform's screens are stage screens, on the layout with the slide now and next, and wear no theme.
+  for (const name of STAGE_SCREENS) {
+    const output = outputs.find((o) => o.name === name)!
+    expect(output.role, `${name} is not a stage screen`).toBe('stage')
+    expect(output.stageLayoutId).toBe('stage-current-next')
+    expect(output.themeId).toBeNull()
+  }
+  // The room's and the camera's are audience screens, each with its own looks.
+  for (const name of AUDIENCE_SCREENS) {
+    const output = outputs.find((o) => o.name === name)!
+    expect(output.role ?? 'audience', `${name} is not an audience screen`).toBe('audience')
+    expect(output.themeId, `${name} has no theme`).toBeTruthy()
+    expect(output.scriptureLayoutId, `${name} has no scripture layout`).toBeTruthy()
+    expect(output.notesLayoutId, `${name} has no notes layout`).toBeTruthy()
+  }
+  // The looks are the standard ones; the livestream's green is the screen's, not a theme's.
+  const livestream = outputs.find((o) => o.name === 'Livestream')!
+  const audience = outputs.find((o) => o.name === 'Audience')!
+  expect(livestream.themeId).toBe('theme-lower-third')
+  expect(livestream.scriptureLayoutId).toBe('layout-scripture-lower-third')
+  expect(livestream.background).toBe('#00b140')
+  expect(audience.themeId).toBe('theme-clean')
+  expect(audience.scriptureLayoutId).toBe('layout-scripture-upper-half')
+  expect(audience.background ?? null).toBeNull()
 
   // The countdown belongs where somebody is being timed, not in front of the
   // congregation or the camera.
   expect(outputs.find((o) => o.name === 'Stage')!.showTimer).toBe(true)
-  expect(outputs.find((o) => o.name === 'Back screen')!.showTimer).toBe(true)
+  expect(outputs.find((o) => o.name === 'Confidence monitor')!.showTimer).toBe(true)
   expect(outputs.find((o) => o.name === 'Livestream')!.showTimer).toBe(false)
   expect(outputs.find((o) => o.name === 'Audience')!.showTimer).toBe(false)
 })
@@ -172,7 +199,7 @@ test('every screen has a theme and layouts that exist', async () => {
   )
   const outputs = (await program()).outputs
 
-  for (const name of SCREENS) {
+  for (const name of AUDIENCE_SCREENS) {
     const output = outputs.find((o) => o.name === name)!
     const theme = snapshot.themes.find((t) => t.id === output.themeId)
     expect(theme, `${name} points at a theme that does not exist`).toBeTruthy()
@@ -212,7 +239,17 @@ test('each screen paints the same slide in its own place', async () => {
   const boxes: Record<string, { top: number; bottom: number; left: number; height: number }> = {}
   if (SHOTS) mkdirSync(SHOTS, { recursive: true })
 
-  for (const name of SCREENS) {
+  // The stage screens paint their stage layout: the words now, in the box for them.
+  if (SHOTS) mkdirSync(SHOTS, { recursive: true })
+  for (const name of STAGE_SCREENS) {
+    const stageWin = await awaitWindow((await named(name)).id, name)
+    await expect
+      .poll(() => stageWin.evaluate(() => document.querySelector('[data-stage-object="current-text"]')?.textContent ?? ''))
+      .toContain('Sing hallelujah oh my soul will sing')
+    if (SHOTS) writeFileSync(join(SHOTS, `${name.toLowerCase().replace(/\s+/g, '-')}.png`), await stageWin.screenshot())
+  }
+
+  for (const name of AUDIENCE_SCREENS) {
     const output = await named(name)
     const win = await awaitWindow(output.id, name)
     // Give the fit-to-box pass a frame to settle before measuring.
@@ -228,14 +265,8 @@ test('each screen paints the same slide in its own place', async () => {
     }
   }
 
-  // Stage and back screen look alike: that is what the church asked for, and
-  // it is the one relationship between two of these screens.
-  expect(Math.abs(boxes.Stage.top - boxes['Back screen'].top)).toBeLessThan(0.03)
-  expect(Math.abs(boxes.Stage.height - boxes['Back screen'].height)).toBeLessThan(0.03)
-
-  // Audience: entirely above the midline, where a standing congregation can
-  // see over the heads in front of them.
-  expect(boxes.Audience.bottom, 'audience words fell below the midline').toBeLessThan(0.52)
+  // Audience wears Clean, which leaves the words where the slide put them: here, the middle.
+  expect(Math.abs((boxes.Audience.top + boxes.Audience.bottom) / 2 - 0.5), 'Clean moved the words').toBeLessThan(0.08)
 
   // Livestream: a lower third, so the camera keeps the rest of the frame.
   expect(boxes.Livestream.top, 'livestream words are not in the lower third').toBeGreaterThan(0.6)
@@ -243,8 +274,6 @@ test('each screen paints the same slide in its own place', async () => {
   // And left-aligned, as a lower third is.
   expect(boxes.Livestream.left).toBeLessThan(0.25)
 
-  // Stage uses more of the frame than either.
-  expect(boxes.Stage.height).toBeGreaterThan(boxes.Livestream.height)
 })
 
 test('the livestream is a green field with one bar on it', async () => {
@@ -259,16 +288,21 @@ test('the livestream is a green field with one bar on it', async () => {
   expect(green.some((b) => b.top <= 0.01 && b.bottom >= 0.99)).toBe(true)
 
   /*
-   * Exactly one thing is drawn on the green, and it is in the lower third.
+   * Everything drawn on the green is in the lower third: the bar, and the
+   * theme's gold edge inside it.
    *
    * Anything above it would be keyed away along with the background, so a
-   * second painted box up the frame means the design has leaked out of its
-   * bar — the failure that turns a livestream into a green rectangle.
+   * painted box up the frame means the design has leaked out of its bar —
+   * the failure that turns a livestream into a green rectangle.
    */
-  const bars = boxes.filter((b) => b.bg !== 'rgb(0, 177, 64)')
-  expect(bars).toHaveLength(1)
-  expect(bars[0].top).toBeGreaterThan(0.6)
-  expect(bars[0].bottom).toBeLessThan(0.97)
+  const drawn = boxes.filter((b) => b.bg !== 'rgb(0, 177, 64)')
+  expect(drawn.length).toBeGreaterThan(0)
+  for (const b of drawn) {
+    expect(b.top, 'something is drawn above the lower third').toBeGreaterThan(0.6)
+    expect(b.bottom).toBeLessThan(0.97)
+  }
+  const bars = drawn.filter((b) => b.bg.startsWith('rgba(10, 12, 18'))
+  expect(bars, 'the lower third has no bar').toHaveLength(1)
 
   /*
    * The words themselves are opaque.
@@ -278,21 +312,56 @@ test('the livestream is a green field with one bar on it', async () => {
    * key at all. The transparency belongs in the bar's colour, not the box.
    */
   expect(bars[0].opacity).toBe(1)
-  expect(bars[0].bg).toContain('rgba(8, 12, 20')
 })
 
-test('only the stage and back screen count down', async () => {
+test('the green is the screen’s: it stays through a clear and a blackout', async () => {
+  const win = await awaitWindow((await named('Livestream')).id, 'Livestream')
+  const frameBg = (): Promise<string> =>
+    win.evaluate(() => {
+      const root = document.querySelector('[data-program-content]')?.parentElement as HTMLElement | null
+      return root ? getComputedStyle(root).backgroundColor : ''
+    })
+  await invoke(h.page, 'program:clear')
+  await expect.poll(frameBg).toBe('rgb(0, 177, 64)')
+  await invoke(h.page, 'program:blackout', true)
+  await expect.poll(frameBg).toBe('rgb(0, 177, 64)')
+  await invoke(h.page, 'program:blackout', false)
+  // And the audience screen, with no colour of its own, is black.
+  const aud = await awaitWindow((await named('Audience')).id, 'Audience')
+  expect(
+    await aud.evaluate(() => {
+      const root = document.querySelector('[data-program-content]')?.parentElement as HTMLElement | null
+      return root ? getComputedStyle(root).backgroundColor : ''
+    })
+  ).toBe('rgb(0, 0, 0)')
+})
+
+test('running it again renames an older Back screen rather than adding a fifth screen', async () => {
+  const monitor = await named('Confidence monitor')
+  await invoke(h.page, 'program:updateOutput', monitor.id, { name: 'Back screen' })
+  const outputs = await invoke<Output[]>(h.page, 'program:setupScreens')
+  expect(outputs.filter((o) => o.name === 'Back screen')).toHaveLength(0)
+  const renamed = outputs.filter((o) => o.name === 'Confidence monitor')
+  expect(renamed).toHaveLength(1)
+  expect(renamed[0].id, 'the same screen, renamed').toBe(monitor.id)
+})
+
+test('only the stage and confidence monitor count down', async () => {
   await invoke(h.page, 'timer:set', { duration: 600 })
   await invoke(h.page, 'timer:start')
   await h.page.waitForTimeout(600)
 
+  // A stage screen's clock reads like a countdown too, so there it is the timer object that is asked.
   const counting = async (name: string): Promise<boolean> => {
     const win = await awaitWindow((await named(name)).id, name)
-    return win.evaluate(() => /\d+:\d\d/.test(document.body.innerText ?? ''))
+    return win.evaluate(() => {
+      const timer = document.querySelector('[data-stage-timer]')
+      return /\d+:\d\d/.test((timer ?? document.body).textContent ?? '')
+    })
   }
 
   expect(await counting('Stage'), 'the stage screen has no countdown').toBe(true)
-  expect(await counting('Back screen'), 'the back screen has no countdown').toBe(true)
+  expect(await counting('Confidence monitor'), 'the confidence monitor has no countdown').toBe(true)
   expect(await counting('Livestream'), 'the livestream is showing a countdown').toBe(false)
   expect(await counting('Audience'), 'the congregation is watching a countdown').toBe(false)
 
@@ -329,4 +398,37 @@ test('the countdown says what it is counting down', async () => {
 
   await invoke(h.page, 'timer:pause').catch(() => undefined)
   await invoke(h.page, 'library:deleteSchedule', '67-schedule').catch(() => undefined)
+})
+
+test('a screen still wearing the old Stage theme becomes a stage screen on the next launch', async () => {
+  /*
+   * The sample setup used to make Stage and Back screen audience screens with
+   * a slide theme each. Those themes are gone; a church's screens made that
+   * way come back as stage screens, once, and stay that way.
+   */
+  const old = await invoke<Output>(h.page, 'program:addOutput', '67 Old back screen', null, { windowed: true })
+  await invoke(h.page, 'program:updateOutput', old.id, {
+    role: 'audience',
+    themeId: 'theme-back-screen',
+    scriptureLayoutId: 'layout-back-scripture',
+    notesLayoutId: 'layout-back-notes',
+    enabled: false
+  })
+  await expect
+    .poll(async () => (await invoke<{ display: { outputs: Output[] } }>(h.page, 'settings:get')).display.outputs.find((o) => o.id === old.id)?.themeId)
+    .toBe('theme-back-screen')
+
+  const profile = h.userData
+  await h.app.close()
+  h = await launch({ userData: profile })
+
+  const back = (await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.id === old.id)!
+  expect(back.role).toBe('stage')
+  expect(back.stageLayoutId).toBe('stage-current-next')
+  expect(back.themeId).toBeNull()
+  expect(back.scriptureLayoutId).toBeNull()
+  // Written back, so it is not done again and not undone by the next settings change.
+  await expect
+    .poll(async () => (await invoke<{ display: { outputs: Output[] } }>(h.page, 'settings:get')).display.outputs.find((o) => o.id === old.id)?.role)
+    .toBe('stage')
 })

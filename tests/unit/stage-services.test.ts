@@ -1,0 +1,392 @@
+/**
+ * Stage screens in the main process: who a screen faces, the stage message,
+ * the layout each stage screen is on, the slide that comes next, and the
+ * stage layouts the library keeps.
+ *
+ * Settings are a file an operator can edit and the IPC is reachable from the
+ * LAN, so every way in is fed junk as well as the real thing.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { ServiceContext } from '../../src/main/context'
+import { defaultSettings, defaultStageLayouts, defaultTextStyle } from '@shared/defaults'
+import type { Output, ServiceItem, Slide, StageLayout } from '@shared/types'
+
+vi.mock('electron', () => {
+  const display = {
+    id: 1,
+    label: 'Screen',
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    size: { width: 1920, height: 1080 },
+    scaleFactor: 1,
+    internal: true
+  }
+  return {
+    app: { getPath: () => '', getVersion: () => '0.0.0' },
+    dialog: {},
+    shell: {},
+    nativeImage: {},
+    BrowserWindow: class {},
+    screen: {
+      getAllDisplays: () => [display],
+      getPrimaryDisplay: () => display,
+      on: () => undefined,
+      removeListener: () => undefined
+    }
+  }
+})
+
+const { default: program } = await import('../../src/main/services/program')
+const { default: library } = await import('../../src/main/services/library')
+
+type Screens = NonNullable<ServiceContext['services']['program']>
+type Handler = (...args: unknown[]) => unknown
+
+const slide = (id: string): Slide => ({
+  id,
+  kind: 'text',
+  background: { type: 'none', value: '' },
+  layers: [
+    {
+      id: `${id}-t`,
+      kind: 'text',
+      name: 'Body',
+      rect: { x: 0, y: 0, w: 1920, h: 1080 },
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      text: id,
+      style: defaultTextStyle(),
+      highlights: [],
+      linkedKey: null
+    }
+  ],
+  transition: { kind: 'none', duration: 0 }
+})
+
+const song: ServiceItem = {
+  id: 'song',
+  name: 'Amazing Grace',
+  kind: 'song',
+  color: '#fff',
+  themeId: null,
+  arrangement: null,
+  folderId: null,
+  tags: [],
+  slides: [slide('v1'), slide('v2'), slide('v3')],
+  createdAt: 0,
+  updatedAt: 0
+}
+
+/** The program service on settings holding these outputs, with a library that knows the song. */
+const startProgram = (
+  outputs: unknown[]
+): { screens: Screens; call: (key: string, ...args: unknown[]) => unknown; patches: unknown[] } => {
+  const handlers = new Map<string, Handler>()
+  const settings = defaultSettings()
+  settings.display.outputs = outputs as Output[]
+  const patches: unknown[] = []
+  const services: Record<string, unknown> = {
+    library: { getItem: (id: string) => (id === song.id ? song : undefined) }
+  }
+  program.register({
+    settings: () => settings,
+    onSettingsChanged: () => () => undefined,
+    handle: (key: string, fn: Handler) => handlers.set(key, fn),
+    emit: () => undefined,
+    toast: () => undefined,
+    patchSettings: async (patch: unknown) => {
+      patches.push(patch)
+      return settings
+    },
+    services
+  } as unknown as ServiceContext)
+  return {
+    screens: services.program as Screens,
+    call: (key, ...args) => {
+      const fn = handlers.get(key)
+      if (!fn) throw new Error(`no handler for ${key}`)
+      return fn(...args)
+    },
+    patches
+  }
+}
+
+const placeholder = (over: Record<string, unknown>): Record<string, unknown> => ({
+  name: 'Placeholder',
+  windowed: true,
+  enabled: true,
+  ...over
+})
+
+describe('who a screen faces', () => {
+  it('reads a screen saved before stage screens as an audience screen, and junk the same way', () => {
+    const { screens } = startProgram([
+      placeholder({ id: 'old' }),
+      placeholder({ id: 'stage', role: 'stage', stageLayoutId: 'stage-words' }),
+      placeholder({ id: 'junk', role: 'sideways', stageLayoutId: 42 }),
+      placeholder({ id: 'empty', role: null, stageLayoutId: '' })
+    ])
+    const byId = new Map(screens.state().outputs.map((o) => [o.id, o]))
+    expect(byId.get('old')).toMatchObject({ role: 'audience', stageLayoutId: null })
+    expect(byId.get('stage')).toMatchObject({ role: 'stage', stageLayoutId: 'stage-words' })
+    expect(byId.get('junk')).toMatchObject({ role: 'audience', stageLayoutId: null })
+    expect(byId.get('empty')).toMatchObject({ role: 'audience', stageLayoutId: null })
+    // A monitor that gets an output of its own starts as an audience screen.
+    const made = screens.state().outputs.filter((o) => !o.windowed)
+    expect(made.length).toBeGreaterThan(0)
+    for (const o of made) expect(o).toMatchObject({ role: 'audience', stageLayoutId: null })
+  })
+
+  it('takes a role from an edit only when it is one, and saves it', async () => {
+    const { screens, call, patches } = startProgram([placeholder({ id: 'a' })])
+    await call('program:updateOutput', 'a', { role: 'stage', stageLayoutId: 'stage-countdown' })
+    expect(screens.state().outputs.find((o) => o.id === 'a')).toMatchObject({
+      role: 'stage',
+      stageLayoutId: 'stage-countdown'
+    })
+    expect(JSON.stringify(patches.at(-1))).toContain('"role":"stage"')
+    await call('program:updateOutput', 'a', { role: 'banana', stageLayoutId: 7 })
+    expect(screens.state().outputs.find((o) => o.id === 'a')).toMatchObject({ role: 'audience', stageLayoutId: null })
+  })
+})
+
+describe('the stage message', () => {
+  it('goes up trimmed, is replaced, and comes down with null or nothing', () => {
+    const { screens, call } = startProgram([placeholder({ id: 'a' })])
+    screens.setStageMessage('  Time up  ')
+    expect(screens.state().stageMessage).toMatchObject({ text: 'Time up' })
+    expect(typeof screens.state().stageMessage?.at).toBe('number')
+    void call('program:stageMessage', 'Wrap up')
+    expect(screens.state().stageMessage?.text).toBe('Wrap up')
+    void call('program:stageMessage', '   ')
+    expect(screens.state().stageMessage).toBeNull()
+    screens.setStageMessage('Again')
+    void call('program:stageMessage', null)
+    expect(screens.state().stageMessage).toBeNull()
+    void call('program:stageMessage', { text: 'not words' })
+    expect(screens.state().stageMessage).toBeNull()
+  })
+
+  it('keeps a page of text to a message’s length', () => {
+    const { screens } = startProgram([placeholder({ id: 'a' })])
+    screens.setStageMessage('x'.repeat(2000))
+    expect(screens.state().stageMessage?.text).toHaveLength(500)
+    screens.setStageMessage(null)
+  })
+
+  it('stays up through Clear all and a blackout', () => {
+    const { screens } = startProgram([placeholder({ id: 'a' })])
+    screens.setStageMessage('Two minutes')
+    screens.clearAll()
+    screens.blackout(true)
+    expect(screens.state().stageMessage?.text).toBe('Two minutes')
+    screens.blackout(false)
+    screens.setStageMessage(null)
+  })
+})
+
+describe('switching stage layouts', () => {
+  it('switches one stage screen by id, or every stage screen at once, and saves it', async () => {
+    const { screens, call, patches } = startProgram([
+      placeholder({ id: 's1', role: 'stage' }),
+      placeholder({ id: 's2', role: 'stage', stageLayoutId: 'stage-words' }),
+      placeholder({ id: 'aud' })
+    ])
+    const layoutOf = (id: string): string | null | undefined =>
+      screens.state().outputs.find((o) => o.id === id)?.stageLayoutId
+    const before = patches.length
+
+    screens.setStageLayout('s1', 'stage-pictures')
+    expect(layoutOf('s1')).toBe('stage-pictures')
+    expect(layoutOf('s2')).toBe('stage-words')
+    expect(patches.length).toBeGreaterThan(before)
+
+    await call('program:stageLayout', null, 'stage-countdown')
+    expect(layoutOf('s1')).toBe('stage-countdown')
+    expect(layoutOf('s2')).toBe('stage-countdown')
+    // An audience screen is not a stage screen, so "every stage screen" leaves it alone.
+    expect(layoutOf('aud')).toBeNull()
+
+    const saved = patches.length
+    await call('program:stageLayout', 's1', '')
+    await call('program:stageLayout', 's1', 42)
+    expect(layoutOf('s1')).toBe('stage-countdown')
+    expect(patches.length).toBe(saved)
+  })
+})
+
+describe('the next slide on the program', () => {
+  it('is the next slide of the item that is up, and nothing at its end or for a verse', () => {
+    const { screens } = startProgram([placeholder({ id: 'a' })])
+    screens.show({ type: 'slide', itemId: 'song', slideIndex: 0, slide: song.slides[0]! })
+    expect(screens.state().next).toMatchObject({ itemId: 'song', slideIndex: 1, slide: { id: 'v2' } })
+    screens.show({ type: 'slide', itemId: 'song', slideIndex: 2, slide: song.slides[2]! })
+    expect(screens.state().next).toBeNull()
+    screens.show({ type: 'slide', itemId: 'not-in-the-library', slideIndex: 0, slide: slide('x') })
+    expect(screens.state().next).toBeNull()
+    screens.show({ type: 'slide', itemId: 'song', slideIndex: 1, slide: song.slides[1]! })
+    expect(screens.state().next?.slide.id).toBe('v3')
+    screens.show({ type: 'message', text: 'Welcome' })
+    expect(screens.state().next).toBeNull()
+    screens.clearAll()
+    expect(screens.state().next).toBeNull()
+  })
+})
+
+/* -------------------------------------------------------- the library */
+
+let dir = ''
+
+const startLibrary = async (): Promise<{ call: (key: string, ...args: unknown[]) => Promise<unknown> }> => {
+  const handlers = new Map<string, Handler>()
+  const settings = defaultSettings()
+  await library.register({
+    paths: { library: dir },
+    settings: () => settings,
+    onSettingsChanged: () => () => undefined,
+    handle: (key: string, fn: Handler) => handlers.set(key, fn),
+    emit: () => undefined,
+    toast: () => undefined,
+    patchSettings: async () => settings,
+    services: {}
+  } as unknown as ServiceContext)
+  return {
+    call: async (key, ...args) => {
+      const fn = handlers.get(key)
+      if (!fn) throw new Error(`no handler for ${key}`)
+      return fn(...args)
+    }
+  }
+}
+
+const stageLayoutsOf = async (lib: { call: (key: string) => Promise<unknown> }): Promise<StageLayout[]> =>
+  ((await lib.call('library:snapshot')) as { stageLayouts: StageLayout[] }).stageLayouts
+
+const SHIPPED = defaultStageLayouts().map((l) => l.id)
+const file = (): string => join(dir, 'stage-layouts.json')
+
+describe('stage layouts in the library', () => {
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'autosermon-stage-'))
+  })
+  afterAll(async () => {
+    await library.dispose?.()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('gives a new library the shipped layouts, and writes them with a version', async () => {
+    const lib = await startLibrary()
+    const layouts = await stageLayoutsOf(lib)
+    expect(layouts.map((l) => l.id)).toEqual(SHIPPED)
+    expect(layouts.every((l) => l.system === true)).toBe(true)
+    await library.dispose?.()
+    const written = JSON.parse(readFileSync(file(), 'utf8')) as { version: number; records: StageLayout[] }
+    expect(written.version).toBe(1)
+    expect(written.records.map((l) => l.id)).toEqual(SHIPPED)
+  })
+
+  it('saves a church’s own layout, cleaned, and reads it back after a restart', async () => {
+    let lib = await startLibrary()
+    const saved = (await lib.call('library:saveStageLayout', {
+      id: 'mine',
+      name: 'Band',
+      background: '#101010',
+      // A new layout cannot make itself undeletable.
+      system: true,
+      objects: [
+        { id: 'words', kind: 'current-text', rect: { x: 10, y: 10, w: 900, h: 400 }, style: {}, visible: true },
+        { id: 'odd', kind: 'teleprompter', rect: { x: 0, y: 0, w: 10, h: 10 } },
+        { id: 'label', kind: 'text', text: 'Band', rect: { x: 0, y: 900, w: 400, h: 100 }, visible: false }
+      ],
+      createdAt: 5,
+      updatedAt: 5
+    })) as StageLayout
+    expect(saved.system).toBeUndefined()
+    expect(saved.objects.map((o) => o.id)).toEqual(['words', 'label'])
+    expect(saved.createdAt).toBe(5)
+    expect(saved.updatedAt).toBeGreaterThan(5)
+    await library.dispose?.()
+
+    lib = await startLibrary()
+    const back = (await stageLayoutsOf(lib)).find((l) => l.id === 'mine')
+    expect(back).toMatchObject({ name: 'Band', background: '#101010' })
+    expect(back?.objects.map((o) => [o.kind, o.visible, o.text ?? null])).toEqual([
+      ['current-text', true, null],
+      ['text', false, 'Band']
+    ])
+    expect((await stageLayoutsOf(lib)).map((l) => l.id)).toEqual([...SHIPPED, 'mine'])
+  })
+
+  it('keeps an Output object’s screen and name tag through a save and a restart', async () => {
+    let lib = await startLibrary()
+    await lib.call('library:saveStageLayout', {
+      id: 'multiview',
+      name: 'Multiview',
+      background: '#000000',
+      objects: [
+        { id: 'left', kind: 'output', outputId: 'main', rect: { x: 0, y: 270, w: 960, h: 540 }, visible: true },
+        { id: 'right', kind: 'output', outputId: 'stage', caption: false, rect: { x: 960, y: 270, w: 960, h: 540 }, visible: true }
+      ],
+      createdAt: 1,
+      updatedAt: 1
+    })
+    await library.dispose?.()
+    lib = await startLibrary()
+    const back = (await stageLayoutsOf(lib)).find((l) => l.id === 'multiview')
+    expect(back?.objects.map((o) => [o.kind, o.outputId, o.caption ?? null])).toEqual([
+      ['output', 'main', null],
+      ['output', 'stage', false]
+    ])
+    await lib.call('library:deleteStageLayout', 'multiview')
+  })
+
+  it('keeps a shipped layout shipped through an edit, and will not delete it', async () => {
+    const lib = await startLibrary()
+    const words = (await stageLayoutsOf(lib)).find((l) => l.id === 'stage-words')!
+    const edited = (await lib.call('library:saveStageLayout', { ...words, system: false, background: '#202020' })) as StageLayout
+    expect(edited.system).toBe(true)
+    expect(edited.background).toBe('#202020')
+    await expect(lib.call('library:deleteStageLayout', 'stage-words')).rejects.toThrow(/cannot be deleted/)
+    expect((await stageLayoutsOf(lib)).some((l) => l.id === 'stage-words')).toBe(true)
+  })
+
+  it('duplicates as a church’s own copy with new ids, and deletes that', async () => {
+    const lib = await startLibrary()
+    const copy = (await lib.call('library:duplicateStageLayout', 'stage-current-next')) as StageLayout
+    const source = (await stageLayoutsOf(lib)).find((l) => l.id === 'stage-current-next')!
+    expect(copy.id).not.toBe(source.id)
+    expect(copy.name).toBe('Current & next copy')
+    expect(copy.system).toBeUndefined()
+    expect(copy.objects.map((o) => o.kind)).toEqual(source.objects.map((o) => o.kind))
+    expect(copy.objects.some((o) => source.objects.some((s) => s.id === o.id))).toBe(false)
+    await lib.call('library:deleteStageLayout', copy.id)
+    expect((await stageLayoutsOf(lib)).some((l) => l.id === copy.id)).toBe(false)
+    await expect(lib.call('library:duplicateStageLayout', 'nope')).rejects.toThrow()
+    // Junk ids are nothing to delete.
+    await lib.call('library:deleteStageLayout', 42)
+  })
+
+  it('gives a library from before stage screens the shipped layouts', async () => {
+    await library.dispose?.()
+    unlinkSync(file())
+    expect(existsSync(file())).toBe(false)
+    const lib = await startLibrary()
+    expect((await stageLayoutsOf(lib)).map((l) => l.id)).toEqual(SHIPPED)
+  })
+
+  it('adds a shipped layout a library is missing, leaving the church’s own and its edits', async () => {
+    await library.dispose?.()
+    const edited = { ...defaultStageLayouts()[0]!, background: '#333333' }
+    const own = { id: 'own', name: 'Own', background: '#000000', objects: [], createdAt: 1, updatedAt: 1 }
+    writeFileSync(file(), JSON.stringify({ version: 1, records: [own, edited] }))
+    const lib = await startLibrary()
+    const layouts = await stageLayoutsOf(lib)
+    expect(layouts.map((l) => l.id)).toEqual(['own', SHIPPED[0], ...SHIPPED.slice(1)])
+    expect(layouts.find((l) => l.id === SHIPPED[0])?.background).toBe('#333333')
+  })
+})

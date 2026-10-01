@@ -74,6 +74,10 @@ const addSlide = (slide: Slide | null | undefined, into: Set<Id>): void => {
   for (const layer of slide.layers ?? []) {
     if ((layer.kind === 'image' || layer.kind === 'video') && layer.assetId) into.add(layer.assetId)
   }
+  // The picture a slide puts on the media layer as it goes live is one it uses.
+  for (const action of slide.actions ?? []) {
+    if (action.kind === 'media' && action.assetId) into.add(action.assetId)
+  }
 }
 
 /** The media ids one item's slides use. */

@@ -88,7 +88,7 @@ export const SETTINGS_PAGES: SettingsPageMeta[] = [
     label: 'Outputs',
     tabs: ['Screens', 'Web display', 'Timer']
   },
-  { id: 'themes', label: 'Themes', tabs: ['Slides', 'Props', 'Messages'] },
+  { id: 'themes', label: 'Themes', tabs: ['Slides', 'Props', 'Messages', 'Stage'] },
   { id: 'songs', label: 'Songs & lyrics' },
   { id: 'recovery', label: 'Recovery' },
   { id: 'templates', label: 'Text import templates' },

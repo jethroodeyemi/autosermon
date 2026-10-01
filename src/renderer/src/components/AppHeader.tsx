@@ -49,6 +49,16 @@ export const AppHeader: React.FC = () => {
   })
 
   const live = program.live
+  // Screens cut by a blackout: every lit one for the program's own, else those cut alone.
+  const blackedOut = program.blackout
+    ? ['all']
+    : program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)
+  const endBlackout = async (): Promise<void> => {
+    if (program.blackout) await window.autosermon['program:blackout'](false)
+    for (const o of program.outputs) {
+      if (o.blackout) await window.autosermon['program:updateOutput'](o.id, { blackout: false })
+    }
+  }
   const accountLabel = account.email?.[0]?.toUpperCase() ?? '?'
 
   return (
@@ -167,6 +177,37 @@ export const AppHeader: React.FC = () => {
         </span>
         <Kbd>{keyLabel('Mod+K')}</Kbd>
       </button>
+
+      {/*
+        A blackout says so, here, where the operator looks when nothing they
+        send reaches the screens — and one click ends it. A single screen's
+        blackout lived only in Settings › Outputs, and the header read
+        "Output on" over a black screen.
+      */}
+      {blackedOut.length > 0 && (
+        <button
+          type="button"
+          className="no-drag"
+          data-blackout-chip=""
+          title="End blackout"
+          onClick={() => void endBlackout()}
+          style={{
+            height: 32,
+            display: 'flex',
+            alignItems: 'center',
+            padding: '0 12px',
+            border: '1px solid var(--warning)',
+            borderRadius: 6,
+            background: 'transparent',
+            color: 'var(--warning)',
+            fontSize: 13,
+            fontWeight: 500,
+            cursor: 'pointer'
+          }}
+        >
+          {program.blackout ? 'Blacked out' : `${blackedOut.join(', ')} blacked out`}
+        </button>
+      )}
 
       <button
         type="button"

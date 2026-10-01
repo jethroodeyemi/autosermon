@@ -197,6 +197,12 @@ export interface InspectorTextProps {
   onScroll?: (scroll: TextScroll, coalesce?: string) => void
   /** In a message theme: whether this box is where the message's words go. */
   messageText?: { on: boolean; onChange: (on: boolean) => void }
+  /**
+   * Parts a caller has no use for: a stage layout's objects are not linked
+   * across slides, have no list style (their box is set elsewhere), and have
+   * their own Duplicate and Delete. Everything shows when this is absent.
+   */
+  hide?: { linked?: boolean; list?: boolean; actions?: boolean }
 }
 
 const ToggleBtn: React.FC<{
@@ -227,7 +233,8 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
   onDelete,
   onAddText,
   onScroll,
-  messageText
+  messageText,
+  hide
 }) => {
   if (!layer || (layer.kind !== 'text' && layer.kind !== 'timer')) {
     return (
@@ -324,15 +331,17 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           style={{ height: 32 }}
           options={FONTS}
         />
-        <label className={s.check}>
-          <input
-            type="checkbox"
-            disabled={layer.kind !== 'text'}
-            checked={layer.kind === 'text' && layer.linkedKey !== null}
-            onChange={(e) => onLinked(e.target.checked)}
-          />
-          Linked text (shared across slides)
-        </label>
+        {!hide?.linked && (
+          <label className={s.check}>
+            <input
+              type="checkbox"
+              disabled={layer.kind !== 'text'}
+              checked={layer.kind === 'text' && layer.linkedKey !== null}
+              onChange={(e) => onLinked(e.target.checked)}
+            />
+            Linked text (shared across slides)
+          </label>
+        )}
       </div>
 
       <div className={s.section}>
@@ -550,6 +559,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
         </div>
       </div>
 
+      {!hide?.list && (
       <div className={s.section}>
         <div className={s.secLabel}>List</div>
         <div className={s.group}>
@@ -589,9 +599,11 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {onScroll && layer.kind === 'text' && <InspectorScroll layer={layer} onScroll={onScroll} />}
 
+      {!hide?.actions && (
       <div className={s.actions}>
         <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
@@ -605,6 +617,7 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           Delete
         </button>
       </div>
+      )}
     </>
   )
 }

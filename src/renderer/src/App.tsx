@@ -13,6 +13,7 @@ import { RecorderScreen } from '@/screens/recorder/RecorderScreen'
 import { SettingsScreen } from '@/screens/settings/SettingsScreen'
 import { OverlayEditor, SlideEditor } from '@/overlays/SlideEditor'
 import { LayoutEditor } from '@/overlays/LayoutEditor'
+import { StageLayoutEditor } from '@/overlays/StageLayoutEditor'
 import { AssistantDrawer } from '@/overlays/AssistantDrawer'
 import { CommandPalette } from '@/overlays/CommandPalette'
 import { TranslationsModal } from '@/overlays/TranslationsModal'
@@ -195,6 +196,7 @@ const AppInner: React.FC = () => {
       <SlideEditor />
       <OverlayEditor />
       <LayoutEditor />
+      <StageLayoutEditor />
       <CommandPalette />
       <TranslationsModal />
       <MediaModal />

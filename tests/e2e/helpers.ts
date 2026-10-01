@@ -34,7 +34,8 @@ function cleanEnv(): NodeJS.ProcessEnv {
   const env = { ...process.env }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_OVERRIDE_DIST_PATH
-  return { ...localSecrets(), ...env }
+  // A packaged build under test (E2E_EXECUTABLE) must not count itself as a church's copy.
+  return { ...localSecrets(), ...env, AUTOSERMON_NO_CHECKIN: '1' }
 }
 
 /**

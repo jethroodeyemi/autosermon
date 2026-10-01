@@ -304,26 +304,6 @@
 .themeCard:hover {
   border-color: var(--border-hover);
 }
-.themePreview {
-  aspect-ratio: 16 / 9;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  font-weight: 600;
-  font-size: 13px;
-  text-align: center;
-  padding: 10px;
-  position: relative;
-  overflow: hidden;
-}
-.themeText {
-  position: relative;
-  text-wrap: balance;
-  overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-}
 .themeOverlay {
   position: absolute;
   inset: 0;

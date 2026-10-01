@@ -16,7 +16,7 @@ import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { makeId, textSlide } from '@shared/defaults'
-import type { MediaAsset, Slide } from '@shared/types'
+import type { MediaAsset, MediaCrop, MediaFit, Slide } from '@shared/types'
 import { canonicalGroup } from '../importers'
 import type { ParsedPresentation } from './propresenter-read'
 import { readPictures, type PictureWords } from './ocr'
@@ -79,11 +79,11 @@ export const slidesWithMedia = async (
     const [asset] = await importMedia([path])
     if (asset) assets.set(path, asset)
   }
-  const first = (refs: string[], kind: RegExp): { path: string; asset: MediaAsset } | null => {
+  const first = (refs: string[], kind: RegExp): { ref: string; path: string; asset: MediaAsset } | null => {
     for (const ref of refs) {
       const path = found.get(ref)
       const asset = path ? assets.get(path) : undefined
-      if (path && asset && kind.test(path)) return { path, asset }
+      if (path && asset && kind.test(path)) return { ref, path, asset }
     }
     return null
   }
@@ -109,13 +109,24 @@ export const slidesWithMedia = async (
   for (const source of parsed.slides) {
     const image = first(source.media, IMAGE)
     const video = first(source.media, VIDEO)
+    /*
+     * The scaling the cue gives a file in ProPresenter — Scale to Fill,
+     * Stretch to Fill, Scale + Blur or Custom — and otherwise the fit chosen
+     * here, which is what ProPresenter's default Scale to Fit has always
+     * imported as.
+     */
+    const fitted = (ref: string, otherwise: MediaFit): { fit: MediaFit; crop?: MediaCrop } => {
+      const set = source.fits?.[ref]
+      if (!set) return { fit: otherwise }
+      return set.crop ? { fit: set.fit, crop: set.crop } : { fit: set.fit }
+    }
     if (source.lines.length) {
       const group = source.group ? canonicalGroup(source.group) : null
       const slide = textSlide(source.lines.join('\n'), group ? { group } : {})
       if (video) {
-        slide.background = { type: 'video', value: '', assetId: video.asset.id, fit: 'cover', loop: true, autoplay: true, muted: true }
+        slide.background = { type: 'video', value: '', assetId: video.asset.id, ...fitted(video.ref, 'cover'), loop: true, autoplay: true, muted: true }
       } else if (image) {
-        slide.background = { type: 'image', value: '', assetId: image.asset.id, fit: 'cover' }
+        slide.background = { type: 'image', value: '', assetId: image.asset.id, ...fitted(image.ref, 'cover') }
         // A background with words of its own: those are the slide's too. A pattern reads as nothing.
         const behind = read?.get(image.path)?.text
         if (behind && behind.split(/\s+/).length >= 3) slide.notes = `${source.lines.join('\n')}\n${behind}`
@@ -127,7 +138,7 @@ export const slidesWithMedia = async (
         id: makeId(),
         kind: 'image',
         title: words?.headline.slice(0, 60) || image.asset.name,
-        background: { type: 'image', value: '', assetId: image.asset.id, fit: 'contain' },
+        background: { type: 'image', value: '', assetId: image.asset.id, ...fitted(image.ref, 'contain') },
         layers: [],
         transition: { kind: 'fade', duration: 220 },
         ...(words ? { notes: words.text } : {})
@@ -137,7 +148,7 @@ export const slidesWithMedia = async (
         id: makeId(),
         kind: 'video',
         title: video.asset.name,
-        background: { type: 'video', value: '', assetId: video.asset.id, fit: 'contain', loop: true, autoplay: true, muted: false },
+        background: { type: 'video', value: '', assetId: video.asset.id, ...fitted(video.ref, 'contain'), loop: true, autoplay: true, muted: false },
         layers: [],
         transition: { kind: 'fade', duration: 220 }
       })

@@ -39,6 +39,7 @@ import type {
   Session,
   Settings,
   Slide,
+  StageLayout,
   TextTemplate,
   Theme,
   TimerMode,
@@ -146,6 +147,18 @@ export interface StockResult {
   pageUrl: string
 }
 
+/**
+ * What a media tile is drawn from, made once in the main process: a video's
+ * poster frame and length, or a thumbnail for a picture that had none. A field
+ * left out could not be made.
+ */
+export interface MediaPreview {
+  id: string
+  thumb?: string
+  /** Seconds, video only. */
+  duration?: number
+}
+
 /** Where Local mode's speech engine is, and where it came from. */
 export interface LocalEngineInfo {
   /** What the engine is actually running on, from its own greeting. */
@@ -187,6 +200,8 @@ export interface LibrarySnapshot {
   /** Messages, and the themes they are shown in. */
   messages: Message[]
   messageThemes: MessageTheme[]
+  /** What stage screens show. */
+  stageLayouts: StageLayout[]
   /**
    * Recovery: deleted items, and deleted playlists and schedules (`kind`
    * 'playlist' / 'schedule', with `count` items or sessions).
@@ -393,6 +408,12 @@ export interface ApiSchema {
   'library:deleteSchedule': (id: Id) => Promise<void>
   'library:saveLayout': (layout: DisplayLayout) => Promise<DisplayLayout>
   'library:deleteLayout': (id: Id) => Promise<void>
+  /* Stage layouts: what a stage screen shows. */
+  'library:saveStageLayout': (layout: StageLayout) => Promise<StageLayout>
+  /** Deletes a layout of the church's own; a shipped one is refused. Stage screens on it take the first. */
+  'library:deleteStageLayout': (id: Id) => Promise<void>
+  /** A copy of the church's own, named "… copy". */
+  'library:duplicateStageLayout': (id: Id) => Promise<StageLayout>
   /* Props, stored with the library. */
   'props:list': () => Promise<Prop[]>
   /** Saves a prop; one that is on the screens shows the saved version there. */
@@ -475,6 +496,11 @@ export interface ApiSchema {
   'media:saveFolder': (folder: Folder) => Promise<Folder>
   /** Removes a shelf; what was on it moves up rather than vanishing. */
   'media:deleteFolder': (id: Id) => Promise<void>
+  /**
+   * Posters and lengths for the tiles on screen, made once and kept with the
+   * file; see main/services/media-previews.ts. Answers when they are made.
+   */
+  'media:previews': (ids: Id[]) => Promise<MediaPreview[]>
   /** Searches the stock library. Throws with a readable reason when offline. */
   'stock:search': (kind: StockKind, query: string) => Promise<StockResult[]>
   /** Downloads one result into the church's own media library. */
@@ -603,10 +629,13 @@ export interface ApiSchema {
    * `heardAt` is when the words that raised it were heard, for something the
    * app put up from the room; the program measures its trip to the screens
    * from there and reports it as `shownLagMs`.
+   *
+   * A slide sent this way is sent live, so its actions run with it; `actions:
+   * false` shows it without them.
    */
   'program:show': (
     content: ProgramContent,
-    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean }
+    opts?: { holdMs?: number; rank?: 'verse' | 'slide' | 'note'; heardAt?: number; settled?: boolean; actions?: boolean }
   ) => Promise<void>
   'program:clear': () => Promise<void>
   /**
@@ -646,6 +675,10 @@ export interface ApiSchema {
   'program:clearMessages': () => Promise<void>
   'program:setLive': (live: boolean) => Promise<void>
   'program:blackout': (on: boolean) => Promise<void>
+  /** The stage message on every stage screen; null takes it down. */
+  'program:stageMessage': (text: string | null) => Promise<void>
+  /** Switches a stage screen to a layout; a null output switches every stage screen. */
+  'program:stageLayout': (outputId: Id | null, layoutId: Id) => Promise<void>
   'program:setDisplay': (displayId: number | null) => Promise<void>
   /**
    * Managing the audience surfaces.
@@ -828,13 +861,14 @@ export const API_KEYS: ApiKey[] = [
   'library:deleteFolder', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
   'library:deleteLayout', 'library:search',
+  'library:saveStageLayout', 'library:deleteStageLayout', 'library:duplicateStageLayout',
   'props:list', 'props:save', 'props:delete',
   'messages:save', 'messages:delete', 'messages:saveTheme', 'messages:deleteTheme',
   'doc:export', 'doc:import', 'doc:exportSlideImages', 'doc:importText', 'doc:openDialog', 'doc:readTextFile',
   'doc:backup', 'doc:restore',
   'propresenter:scan', 'propresenter:pickWorkspace', 'propresenter:sync', 'propresenter:cancelSync',
   'media:list', 'media:urls', 'media:import', 'media:delete', 'media:url', 'media:reveal',
-  'media:update', 'media:move', 'media:reorder', 'media:saveFolder', 'media:deleteFolder',
+  'media:update', 'media:move', 'media:reorder', 'media:saveFolder', 'media:deleteFolder', 'media:previews',
   'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
@@ -848,6 +882,7 @@ export const API_KEYS: ApiKey[] = [
   'transcribe:installLocalEngine', 'transcribe:engineInstallable',
   'transcribe:removeLocalModel', 'transcribe:testRemote', 'transcribe:status', 'transcribe:setupModel',
   'program:show', 'program:clear', 'program:retranslate', 'program:showMedia', 'program:clearMedia', 'program:clearSlide', 'program:setLive', 'program:blackout', 'program:setDisplay',
+  'program:stageMessage', 'program:stageLayout',
   'program:showProp', 'program:hideProp', 'program:toggleProp', 'program:clearProps',
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',

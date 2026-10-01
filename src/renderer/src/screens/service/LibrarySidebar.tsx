@@ -201,11 +201,12 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
    */
   const shownFolderId = shown.kind === 'folder' ? shown.folder.id : null
   const folderItems = useMemo(
-    () => (shownFolderId ? items.filter((i) => i.folderId === shownFolderId) : items),
+    () => (shownFolderId ? items.filter((i) => i.folderId === shownFolderId) : []),
     [items, shownFolderId]
   )
 
-  const itemCount = (id: Id): number => items.find((i) => i.id === id)?.slides.length ?? 0
+  const slideCounts = useMemo(() => new Map(items.map((i) => [i.id, i.slides.length])), [items])
+  const itemCount = (id: Id): number => slideCounts.get(id) ?? 0
 
   /* --------------------------------------------------------- playlists */
 
@@ -354,7 +355,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
    * it again would put the selected item back to its first, mid-service.
    */
   const choosePlaylist = (p: Playlist): void => {
-    if (shown.kind === 'playlist' && shown.playlist.id === p.id) setLibraryView({ kind: 'all' })
+    if (shown.kind === 'playlist' && shown.playlist.id === p.id) setLibraryView({ kind: 'none' })
     else if (p.id !== activePlaylistId) setActivePlaylist(p.id)
     else setLibraryView({ kind: 'playlist' })
   }
@@ -379,7 +380,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   /* ----------------------------------------------------------- folders */
 
   const chooseFolder = (f: Folder): void =>
-    setLibraryView(shown.kind === 'folder' && shown.folder.id === f.id ? { kind: 'all' } : { kind: 'folder', id: f.id })
+    setLibraryView(shown.kind === 'folder' && shown.folder.id === f.id ? { kind: 'none' } : { kind: 'folder', id: f.id })
 
   const folderMenu = useCallback(
     (f: Folder): MenuItemSpec[] => [
@@ -412,9 +413,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     { label: 'Add content', items: addContentItems() },
     ...(shown.kind === 'playlist'
       ? [{ label: 'Section heading…', onSelect: () => setPrompt({ kind: 'newSeparator', value: '' }) }]
-      : []),
-    ...(shown.kind !== 'all'
-      ? [{ sep: true }, { label: 'Show all items', onSelect: () => setLibraryView({ kind: 'all' }) }]
       : [])
   ]
 
@@ -509,7 +507,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
       } else {
         await window.autosermon['library:deleteFolder'](confirm.id)
         const view = useStore.getState().libraryView
-        if (view.kind === 'folder' && view.id === confirm.id) setLibraryView({ kind: 'all' })
+        if (view.kind === 'folder' && view.id === confirm.id) setLibraryView({ kind: 'none' })
         await refreshLibrary()
         push('success', `Deleted folder “${confirm.name}”.`)
       }
@@ -698,7 +696,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
   /* ------------------------------------------------------------ render */
 
   const listTitle =
-    shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shown.folder.name : 'All items'
+    shown.kind === 'playlist' ? shown.playlist.name : shown.kind === 'folder' ? shown.folder.name : ''
   const listCount =
     shown.kind === 'playlist' ? rows.filter((r) => r.kind === 'item').length : folderItems.length
 
@@ -849,20 +847,21 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
         </div>
       )
     }
+    if (shown.kind === 'none' && items.length > 0) {
+      return (
+        <p className={s.dashedText} data-library-pick style={{ fontSize: 12, padding: 16, margin: 0 }}>
+          Select a folder or playlist
+        </p>
+      )
+    }
     return (
       <div className={s.dashed} style={{ padding: 16, gap: 8 }}>
         <p className={s.dashedText} style={{ fontSize: 12 }}>
           {items.length === 0 ? 'Your library is empty' : 'This folder is empty'}
         </p>
-        {items.length === 0 ? (
-          <Button size="xs" onClick={onAddContent}>
-            + Add content
-          </Button>
-        ) : (
-          <Button size="xs" onClick={() => setLibraryView({ kind: 'all' })}>
-            Show all items
-          </Button>
-        )}
+        <Button size="xs" onClick={onAddContent}>
+          + Add content
+        </Button>
       </div>
     )
   }
@@ -929,7 +928,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
                       <button
                         type="button"
                         className={s.folderName}
-                        title={on ? 'Show all items' : `Show only ${f.name}`}
+                        title={on ? 'Close' : `Show ${f.name}`}
                         aria-pressed={on}
                         onClick={() => chooseFolder(f)}
                       >
@@ -1030,7 +1029,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
             <div className={s.sectionHead} style={{ paddingBottom: 0 }}>
               <span className={cx('label', s.listTitle)} data-library-list-title>
                 <span className="truncate">{listTitle}</span>{' '}
-                <span className={s.listCount}>· {listCount}</span>
+                {shown.kind !== 'none' && <span className={s.listCount}>· {listCount}</span>}
               </span>
               <button
                 type="button"

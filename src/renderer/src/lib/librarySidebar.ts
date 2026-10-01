@@ -17,7 +17,13 @@ export type LeftTab = 'library' | 'notes'
  * follows the active playlist wherever that is changed from — the command
  * palette, an import, a new playlist — without a second copy to keep in step.
  */
-export type LibraryView = { kind: 'playlist' } | { kind: 'folder'; id: Id } | { kind: 'all' }
+/*
+ * `none` lists nothing. The lower list used to fall back to every item in the
+ * library — thousands of rows from every folder and playlist at once — which
+ * buried the one list the operator was looking for. Now it shows a folder or a
+ * playlist, chosen, and nothing otherwise.
+ */
+export type LibraryView = { kind: 'playlist' } | { kind: 'folder'; id: Id } | { kind: 'none' }
 
 /**
  * The tab a request means, and the list to show with it.
@@ -33,11 +39,11 @@ export const leftTabFrom = (value: unknown): { leftTab: LeftTab; libraryView?: L
   return { leftTab: 'library' }
 }
 
-/** What the lower list actually shows, once a gone playlist or folder falls back to every item. */
+/** What the lower list actually shows, once a gone playlist or folder falls back to nothing. */
 export type ShownList =
   | { kind: 'playlist'; playlist: Playlist }
   | { kind: 'folder'; folder: Folder }
-  | { kind: 'all' }
+  | { kind: 'none' }
 
 export const shownList = (view: LibraryView, activePlaylist: Playlist | null, folders: Folder[]): ShownList => {
   if (view.kind === 'playlist' && activePlaylist) return { kind: 'playlist', playlist: activePlaylist }
@@ -45,7 +51,7 @@ export const shownList = (view: LibraryView, activePlaylist: Playlist | null, fo
     const folder = folders.find((f) => f.id === view.id)
     if (folder) return { kind: 'folder', folder }
   }
-  return { kind: 'all' }
+  return { kind: 'none' }
 }
 
 /* -------------------------------------------------------------- split */

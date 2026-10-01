@@ -5,7 +5,7 @@
  * electron-updater is loaded lazily and only in packaged builds — in dev there
  * is no `app-update.yml`, so a check would only ever produce a confusing error.
  */
-import { app, BrowserWindow, clipboard, shell } from 'electron'
+import { app, BrowserWindow, clipboard, Notification, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -16,7 +16,7 @@ import { explorerPath } from '../paths'
 import { appMenuModel, runAppMenuItem } from '../menu'
 import { appVersion } from '../version'
 import { notesOf } from './update-notes'
-import { reopenAfterInstall } from './reopen'
+import { reopenAfterInstall, reopenAfterMacUpdate } from './reopen'
 
 const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
 
@@ -454,6 +454,8 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('app:installUpdate', async () => {
+      // A second press while the first is closing the app would download and start the installer again.
+      if (status.state === 'installing') return
       const instance = await requireUpdater(ctx)
       if (!instance) return
       if (await openDownload()) return
@@ -469,6 +471,8 @@ const mod: ServiceModule = {
         }
       }
       log.info('update: installing and restarting')
+      // Said at once: starting the watcher and the installer takes a few seconds before the app closes.
+      setStatus({ state: 'installing', ...release })
       /*
        * Silently, then reopened. Run with its window, the Windows installer
        * came up as the full setup wizard — "Choose Installation Options",
@@ -479,6 +483,22 @@ const mod: ServiceModule = {
       setImmediate(() => {
         // The Windows installer does not reliably open the new version itself; see reopen.ts.
         if (downloadedFile) reopenAfterInstall(downloadedFile)
+        if (process.platform === 'darwin') {
+          /*
+           * The app goes, and the Mac shows nothing until Squirrel has swapped
+           * it and opened the new one; an operator took the pause for a failed
+           * update. A notification says what is happening, and a watcher opens
+           * the app if Squirrel's own reopen does not (reopen.ts).
+           */
+          try {
+            if (Notification.isSupported()) {
+              new Notification({ title: 'Updating AutoSermon', body: 'It opens again by itself.', silent: true }).show()
+            }
+          } catch (err) {
+            log.warn('update: could not show the updating notice', err)
+          }
+          reopenAfterMacUpdate(join(app.getPath('exe'), '..', '..', '..'))
+        }
         instance.quitAndInstall(true, true)
       })
     })

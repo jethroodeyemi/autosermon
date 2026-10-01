@@ -162,10 +162,17 @@ test.afterAll(async () => {
 
 test('a new profile opens with the sample props', async () => {
   const props = await invoke<Prop[]>(h.page, 'props:list')
-  expect(props.map((p) => p.id)).toEqual(['prop-announcements', 'prop-lower-third', 'prop-corner-text'])
-  expect(props.map((p) => p.name)).toEqual(['Announcements bar', 'Lower third', 'Corner text'])
+  expect(props.map((p) => p.id)).toEqual([
+    'prop-announcements',
+    'prop-lower-third',
+    'prop-corner-text',
+    'prop-countdown',
+    'prop-website',
+    'prop-title-card'
+  ])
+  expect(props.map((p) => p.name)).toEqual(['Announcement ticker', 'Lower third', 'Corner tag', 'Countdown', 'Website', 'Title card'])
   // And the pane lists them.
-  await expect(h.page.locator('[data-rail-pane] [data-prop-tile]')).toHaveCount(3)
+  await expect(h.page.locator('[data-rail-pane] [data-prop-tile]')).toHaveCount(6)
 })
 
 test('a click in the pane puts a prop up, marks it live, and a second click takes it down', async () => {
@@ -424,16 +431,17 @@ test('the Bible screen has the same pane, and the right column is one size on bo
 
   const width = (group: string): Promise<number> =>
     page.locator(`[data-panel-group="${group}"] > [data-panel="rail"]`).evaluate((el) => el.getBoundingClientRect().width)
+  // The column's split: the program above (the panel whose height is kept), the props pane below.
   const paneHeight = (): Promise<number> =>
-    page.locator('[data-panel-group="rightRail"] > [data-panel="railPane"]').evaluate((el) => el.getBoundingClientRect().height)
+    page.locator('[data-panel-group="railSplit"] > [data-panel="program"]').evaluate((el) => el.getBoundingClientRect().height)
 
-  // Widen the column and deepen the pane on the Bible screen, from the keyboard.
+  // Widen the column and deepen the program on the Bible screen, from the keyboard.
   const before = await width('bible')
   const edge = page.locator('[data-panel-group="bible"] > [role="separator"][aria-label="Resize rail panel"]')
   await edge.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
   await expect.poll(() => width('bible')).toBeCloseTo(before + 40, 0)
-  const split = page.locator('[data-panel-group="rightRail"] > [role="separator"]')
+  const split = page.locator('[data-panel-group="railSplit"] > [role="separator"]')
   const paneBefore = await paneHeight()
   await split.focus()
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')

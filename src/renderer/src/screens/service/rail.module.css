@@ -3,13 +3,12 @@
  * Messages, as tabs, the way ProPresenter keeps them in one panel.
  */
 
+/* Under the program, across the column's resize handle: the handle draws the one line between them. */
 .pane {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  margin-top: 16px;
-  border-top: 1px solid var(--border);
 }
 
 .tabsRow {
@@ -300,6 +299,55 @@
 }
 .hint {
   color: var(--fg-faint);
+}
+
+/* ---------------------------------------------------------------- stage */
+
+.toolbarLabel {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+.stageRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--fg);
+}
+.stageThumb {
+  flex: none;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  line-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm);
+  background: #000;
+}
+
+.stageMessage {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+.stageMessage[data-stage-message-up] .textarea {
+  border-color: var(--danger);
+}
+.stageMessageHead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--fg-subtle);
 }
 
 /* The transcript below keeps its own header; the seam above it is the handle's line. */

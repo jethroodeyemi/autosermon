@@ -165,7 +165,7 @@ test('the control API reports the props and messages up, and puts a prop up and 
   expect(res.json.on).toBe(true)
   await invoke(h.page, 'program:showMessage', 'msg-announcement')
   res = await api('GET', '/status')
-  expect(res.json.output.props).toEqual([{ id: 'prop-corner-text', name: 'Corner text' }])
+  expect(res.json.output.props).toEqual([{ id: 'prop-corner-text', name: 'Corner tag' }])
   expect(res.json.output.messages.map((m: { id: string }) => m.id)).toEqual(['msg-announcement'])
 
   // Without `on` it toggles; a prop that is not there is a 404, not a crash.

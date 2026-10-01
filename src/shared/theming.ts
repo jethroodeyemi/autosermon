@@ -123,9 +123,9 @@ const wears = (slide: Slide, theme: Theme): boolean => {
  * A theme with layers says so itself: its stamped layers carry its id. One
  * without leaves only its look, so the slide is compared with each such
  * theme's background, text style and text position. Two themes can look
- * identical (Stage and Back screen ship that way); then `prefer` — the item's
- * own theme — settles it if it is one of them, and otherwise nothing is
- * claimed rather than guessing.
+ * identical (a duplicate looks like its original until it is changed); then
+ * `prefer` — the item's own theme — settles it if it is one of them, and
+ * otherwise nothing is claimed rather than guessing.
  */
 export const slideThemeId = (slide: Slide, themes: readonly Theme[], prefer?: Id | null): Id | null => {
   const stamped = slide.layers.filter(isThemeLayer).map((l) => l.id.slice(THEME_LAYER.length))

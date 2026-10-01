@@ -84,7 +84,7 @@ export const PropsTab: React.FC = () => {
 
   const thumb = (prop: Prop): React.ReactNode => (
     <span className={r.thumb}>
-      <SlideViewAuto transparency slide={prop.slide} resolveAsset={resolveAsset} />
+      <SlideViewAuto transparency still slide={prop.slide} resolveAsset={resolveAsset} />
     </span>
   )
 

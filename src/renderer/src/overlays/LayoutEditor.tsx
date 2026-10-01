@@ -28,6 +28,8 @@ import { RegionBox, type SnapState } from './layout/RegionBox'
 import { LayoutInspector } from './layout/LayoutInspector'
 import s from './layout/layout.module.css'
 import { regionFontBase } from '@/lib/fit'
+import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
+import { MediaFrame } from '@/components/slide/MediaFrame'
 
 type Target = 'scripture' | 'notes'
 type Drafts = Record<Target, DisplayLayout>
@@ -123,7 +125,9 @@ const Editor: React.FC = () => {
    * the rail is the themes, and a theme is attached to screens rather than
    * owned by one.
    */
-  const outputs = useStore((st) => st.program.outputs)
+  const allOutputs = useStore((st) => st.program.outputs)
+  // Scripture and notes themes are an audience screen's: a stage screen paints its stage layout instead.
+  const outputs = React.useMemo(() => allOutputs.filter((o) => o.role !== 'stage'), [allOutputs])
   const displays = useStore((st) => st.displays)
 
   const [target, setTarget] = useState<Target>('scripture')
@@ -165,7 +169,20 @@ const Editor: React.FC = () => {
     return clone(defs.find((l) => l.target === t) ?? defs[0])
   }
 
-  const [draft, setDraft] = useState<DisplayLayout>(() => themeOf(themeId, 'scripture'))
+  /*
+   * The working copy and its undo history. Loading a theme starts a fresh
+   * history; every edit goes through setLayout, which keeps the one before.
+   */
+  const [hist, setHist] = useState<{ past: DisplayLayout[]; present: DisplayLayout; future: DisplayLayout[] }>(() => ({
+    past: [],
+    present: themeOf(themeId, 'scripture'),
+    future: []
+  }))
+  const draft = hist.present
+  const setDraft = (next: DisplayLayout): void => {
+    coalesceRef.current = null
+    setHist({ past: [], present: next, future: [] })
+  }
   const baseline = useRef<DisplayLayout | null>(null)
   if (baseline.current === null) baseline.current = clone(draft)
 
@@ -299,30 +316,63 @@ const Editor: React.FC = () => {
 
   /* -------------------------------------------------------- editing */
 
+  /** Rapid edits under one key (a drag, a slider, arrow presses) are one undo step. */
+  const coalesceRef = useRef<{ key: string; at: number } | null>(null)
+
   const setLayout = useCallback(
-    (mutate: (l: DisplayLayout) => DisplayLayout): void => {
-      setDraft((d) => mutate(d))
+    (mutate: (l: DisplayLayout) => DisplayLayout, coalesce?: string): void => {
+      const now = Date.now()
+      const prev = coalesceRef.current
+      const merge = !!coalesce && !!prev && prev.key === coalesce && now - prev.at < 500
+      coalesceRef.current = coalesce ? { key: coalesce, at: now } : null
+      setHist((h) => {
+        const next = mutate(h.present)
+        if (next === h.present) return h
+        return { past: merge ? h.past : [...h.past, h.present].slice(-100), present: next, future: [] }
+      })
     },
     []
   )
 
+  const undo = useCallback((): void => {
+    coalesceRef.current = null
+    setHist((h) =>
+      h.past.length
+        ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1]!, future: [h.present, ...h.future] }
+        : h
+    )
+  }, [])
+
+  const redo = useCallback((): void => {
+    coalesceRef.current = null
+    setHist((h) =>
+      h.future.length ? { past: [...h.past, h.present], present: h.future[0]!, future: h.future.slice(1) } : h
+    )
+  }, [])
+
   const setStyle = useCallback(
     (patch: Partial<TextStyle>): void => {
-      setLayout((l) => ({
-        ...l,
-        regions: l.regions.map((r) => (r.kind === regionKind ? { ...r, style: { ...r.style, ...patch } } : r))
-      }))
+      setLayout(
+        (l) => ({
+          ...l,
+          regions: l.regions.map((r) => (r.kind === regionKind ? { ...r, style: { ...r.style, ...patch } } : r))
+        }),
+        `style:${regionKind}`
+      )
     },
     [setLayout, regionKind]
   )
 
   const setRect = useCallback(
     (kind: LayoutRegionKind, rect: Rect): void => {
-      setLayout((l) => ({
-        ...l,
-        preset: 'custom',
-        regions: l.regions.map((r) => (r.kind === kind ? { ...r, rect } : r))
-      }))
+      setLayout(
+        (l) => ({
+          ...l,
+          preset: 'custom',
+          regions: l.regions.map((r) => (r.kind === kind ? { ...r, rect } : r))
+        }),
+        `rect:${kind}`
+      )
     },
     [setLayout]
   )
@@ -371,19 +421,20 @@ const Editor: React.FC = () => {
     else close()
   }
 
-  const save = async (): Promise<void> => {
+  /** Saves and closes; with `stay` (Ctrl+S), saves and keeps editing. */
+  const save = async (stay = false): Promise<void> => {
     setSaving(true)
     setError(null)
     try {
       if (!anyDirty) {
         toast.push('info', 'No changes to save')
-        close()
+        if (!stay) close()
         return
       }
       await saveLayout(draft)
       baseline.current = clone(draft)
       toast.push('success', `“${draft.name}” saved`)
-      close()
+      if (!stay) close()
     } catch (err) {
       setError(`Could not save the theme. ${err instanceof Error ? err.message : ''}`.trim())
     } finally {
@@ -408,7 +459,24 @@ const Editor: React.FC = () => {
       requestClose()
       return
     }
-    if (typing || blocked) return
+    if (blocked) return
+    const mod = e.metaKey || e.ctrlKey
+    const key = e.key.toLowerCase()
+    // The slide editor's keys, where they apply: save, undo and redo.
+    if (mod && key === 's') {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      void save(true)
+      return
+    }
+    if (typing) return
+    if (mod && (key === 'z' || key === 'y')) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (key === 'y' || e.shiftKey) redo()
+      else undo()
+      return
+    }
     const step = e.shiftKey ? 5 : 1
     const delta =
       e.key === 'ArrowLeft'
@@ -420,7 +488,15 @@ const Editor: React.FC = () => {
             : e.key === 'ArrowDown'
               ? [0, step]
               : null
-    if (!delta) return
+    if (!delta) {
+      /*
+       * Nothing else reaches the app's own shortcuts while a theme is being
+       * designed — an arrow or Shift+B here is not the live deck's — except
+       * the command palette and Settings, as in the slide editor.
+       */
+      if (!(mod && (key === 'k' || e.key === ','))) e.stopImmediatePropagation()
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     nudge(delta[0], delta[1])
@@ -520,18 +596,26 @@ const Editor: React.FC = () => {
    * has to preview as nothing. Rendering it as black would tell the operator
    * their theme covers the media layer when it does not.
    */
+  // A video, or a picture in Scale + Blur or Custom Fit, is painted by MediaFrame on the stage, as on the screens.
+  const framedBg: 'image' | 'video' | null = !assetUrl
+    ? null
+    : bg.type === 'video'
+      ? 'video'
+      : bg.type === 'image' && layeredFit(bg.fit)
+        ? 'image'
+        : null
   const fill: React.CSSProperties =
     bg.type === 'none' || bg.value === 'transparent'
       ? {}
-      : bg.type === 'image' && assetUrl
+      : bg.type === 'image' && assetUrl && !framedBg
       ? {
           backgroundImage: `url("${assetUrl}")`,
-          backgroundSize: bg.fit === 'contain' ? 'contain' : bg.fit === 'fill' ? '100% 100%' : 'cover',
+          backgroundSize: backgroundSizeOf(bg.fit),
           backgroundPosition: 'center',
           backgroundRepeat: 'no-repeat',
           backgroundColor: '#000'
         }
-      : { background: bg.type === 'video' ? '#000' : bg.value || '#000' }
+      : { background: bg.type === 'video' || framedBg ? '#000' : bg.value || '#000' }
 
   const baseFor = (r: LayoutRegion): number => regionFontBase(r, stageSize.h || 480, scale)
 
@@ -673,15 +757,17 @@ const Editor: React.FC = () => {
             style={fill}
             onContextMenu={(e) => openAt(e, stageMenu)}
           >
-            {bg.type === 'video' && assetUrl && (
-              <video
-                className={s.stageVideo}
+            {framedBg && assetUrl && (
+              <MediaFrame
+                kind={framedBg}
                 src={assetUrl}
+                fit={bg.fit}
+                crop={bg.crop}
                 autoPlay
                 loop={bg.loop !== false}
                 muted={bg.muted !== false}
-                playsInline
-                style={{ objectFit: bg.fit === 'contain' ? 'contain' : bg.fit === 'fill' ? 'fill' : 'cover' }}
+                style={{ position: 'absolute', inset: 0 }}
+                tag="theme"
               />
             )}
             {dim > 0 && <div className={s.stageDim} style={{ opacity: dim }} />}

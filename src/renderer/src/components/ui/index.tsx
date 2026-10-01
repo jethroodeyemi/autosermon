@@ -381,6 +381,7 @@ export const Menu: React.FC<{
   width?: number
 }> = ({ at, items, onClose, width = 236 }) => {
   const ref = useRef<HTMLDivElement>(null)
+  const rows = useRef<Array<HTMLDivElement | null>>([])
   const [pos, setPos] = useState(at)
   const [openSub, setOpenSub] = useState<number | null>(null)
 
@@ -432,7 +433,14 @@ export const Menu: React.FC<{
               {it.label}
             </div>
           ) : (
-            <div key={i} style={{ position: 'relative' }} onMouseEnter={() => setOpenSub(it.items ? i : null)}>
+            <div
+              key={i}
+              ref={(el) => {
+                rows.current[i] = el
+              }}
+              style={{ position: 'relative' }}
+              onMouseEnter={() => setOpenSub(it.items ? i : null)}
+            >
               <button
                 type="button"
                 /*
@@ -461,45 +469,7 @@ export const Menu: React.FC<{
                 <span className={s.menuRight}>{it.items ? '›' : it.right ?? ''}</span>
               </button>
               {it.items && openSub === i && (
-                <div
-                  className={s.menu}
-                  // Same roles as the parent list: without them a screen
-                  // reader loses every submenu entry.
-                  role="menu"
-                  aria-label={typeof it.label === 'string' ? it.label : undefined}
-                  style={{
-                    position: 'absolute',
-                    left: '100%',
-                    top: 0,
-                    marginLeft: 4,
-                    width: 230,
-                    maxHeight: 440,
-                    overflow: 'auto',
-                    zIndex: 1
-                  }}
-                >
-                  {it.items.map((sub, j) =>
-                    sub.sep ? (
-                      <div key={j} className={s.menuSep} />
-                    ) : (
-                      <button
-                        key={j}
-                        type="button"
-                        role="menuitem"
-                        className={cx(s.menuItem, sub.danger && s.menuItemDanger)}
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          sub.onSelect?.()
-                          onClose()
-                        }}
-                      >
-                        <span className={s.menuDot} style={{ background: sub.dot ?? 'transparent' }} />
-                        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub.label}</span>
-                        {sub.checked && <span className={s.menuRight}>✓</span>}
-                      </button>
-                    )
-                  )}
-                </div>
+                <SubMenu anchor={rows.current[i]} label={it.label} items={it.items} onClose={onClose} />
               )}
             </div>
           )
@@ -507,6 +477,102 @@ export const Menu: React.FC<{
       </div>
     </div>,
     document.body
+  )
+}
+
+/**
+ * A submenu, opened beside the entry it belongs to, and itself able to hold
+ * submenus (Add action › Props › a prop › Show).
+ *
+ * Placed in window coordinates from that entry rather than inside it, so a
+ * submenu of a submenu is not cut off by the scrolling list it opened from,
+ * and one with no room on the right opens to the left. Its entries keep the
+ * plain menuitem role they have always had.
+ */
+const SubMenu: React.FC<{
+  anchor: HTMLElement | null
+  label: React.ReactNode
+  items: MenuItemSpec[]
+  onClose: () => void
+}> = ({ anchor, label, items, onClose }) => {
+  const ref = useRef<HTMLDivElement>(null)
+  const rows = useRef<Array<HTMLDivElement | null>>([])
+  const [pos, setPos] = useState<MenuPosition | null>(null)
+  const [openSub, setOpenSub] = useState<number | null>(null)
+
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el || !anchor) return
+    const a = anchor.getBoundingClientRect()
+    const r = el.getBoundingClientRect()
+    let x = a.right + 4
+    if (x + r.width > window.innerWidth - 8) x = Math.max(8, a.left - r.width - 4)
+    const y = Math.max(8, Math.min(a.top, window.innerHeight - r.height - 8))
+    setPos({ x, y })
+  }, [anchor, items.length])
+
+  return (
+    <div
+      ref={ref}
+      className={s.menu}
+      // Same roles as the parent list: without them a screen reader loses every submenu entry.
+      role="menu"
+      aria-label={typeof label === 'string' ? label : undefined}
+      style={{
+        position: 'fixed',
+        left: pos?.x ?? 0,
+        top: pos?.y ?? 0,
+        // Measured before it is painted, so it never shows in the wrong place first.
+        visibility: pos ? undefined : 'hidden',
+        width: 230,
+        maxHeight: 440,
+        overflow: 'auto',
+        zIndex: 1
+      }}
+    >
+      {items.map((sub, j) =>
+        sub.sep ? (
+          <div key={j} className={s.menuSep} />
+        ) : sub.header ? (
+          <div key={j} className={cx(s.menuLabel, sub.plain && s.menuLabelPlain)}>
+            {sub.label}
+          </div>
+        ) : (
+          <div
+            key={j}
+            ref={(el) => {
+              rows.current[j] = el
+            }}
+            onMouseEnter={() => setOpenSub(sub.items ? j : null)}
+          >
+            <button
+              type="button"
+              role="menuitem"
+              disabled={sub.disabled}
+              className={cx(s.menuItem, sub.danger && s.menuItemDanger, openSub === j && s.menuItemActive)}
+              onClick={(e) => {
+                e.stopPropagation()
+                if (sub.items) return
+                sub.onSelect?.()
+                onClose()
+              }}
+            >
+              <span className={s.menuDot} style={{ background: sub.dot ?? 'transparent' }} />
+              <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub.label}</span>
+              {sub.checked && <span className={s.menuRight}>✓</span>}
+              {sub.items ? (
+                <span className={s.menuRight}>›</span>
+              ) : sub.right ? (
+                <span className={s.menuRight}>{sub.right}</span>
+              ) : null}
+            </button>
+            {sub.items && openSub === j && (
+              <SubMenu anchor={rows.current[j]} label={sub.label} items={sub.items} onClose={onClose} />
+            )}
+          </div>
+        )
+      )}
+    </div>
   )
 }
 

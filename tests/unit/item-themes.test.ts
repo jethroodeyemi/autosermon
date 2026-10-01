@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import type { Layer, ServiceItem, Slide, Theme } from '../../src/shared/types'
-import { PRESET_BACKGROUNDS, builtInThemes, defaultTextStyle, gradientBg, textSlide } from '../../src/shared/defaults'
+import { PRESET_BACKGROUNDS, defaultTextStyle, gradientBg, textSlide } from '../../src/shared/defaults'
 import {
   isThemeLayer,
   slideThemeId,
@@ -143,10 +143,9 @@ describe('slideThemeId', () => {
   })
 
   it('does not guess between two themes that look the same, unless one is the item’s', () => {
-    // Stage and Back screen ship identical.
-    const shipped = builtInThemes()
-    const stage = shipped.find((t) => t.name === 'Stage')!
-    const back = shipped.find((t) => t.name === 'Back screen')!
+    // A duplicate looks exactly like its original until it is changed.
+    const stage = theme('stage', { textRect: { x: 80, y: 90, w: 1760, h: 820 } })
+    const back = { ...stage, id: 'back', name: 'back' }
     const slide = themeItemSlide(textSlide('x'), stage)
     expect(slideThemeId(slide, [stage, back])).toBeNull()
     expect(slideThemeId(slide, [stage, back], back.id)).toBe(back.id)

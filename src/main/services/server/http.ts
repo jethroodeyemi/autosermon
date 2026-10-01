@@ -74,7 +74,12 @@ const MEDIA_EXT: Record<string, 'image' | 'video' | 'audio'> = {
 export interface Controls {
   programState: () => ProgramState | null
   timerState: () => TimerState | null
-  show: (content: ProgramContent) => Promise<void>
+  /**
+   * Puts something on the screens. `actions` is for a slide being sent live
+   * (the API's /output/slide), so its actions run; a sync peer mirroring
+   * another desk passes nothing, because they already ran there.
+   */
+  show: (content: ProgramContent, opts?: { actions?: boolean }) => Promise<void>
   clear: () => Promise<void>
   /** The media layer beneath the slide, and each layer cleared on its own. */
   showMedia: (media: unknown) => Promise<void>
@@ -97,6 +102,8 @@ export interface Controls {
   showMessage: (id: Id, values: Record<string, string>) => Promise<boolean>
   hideMessage: (id: Id) => Promise<void>
   clearMessages: () => Promise<void>
+  /** The stage message, as another desk has it; null takes it down. */
+  setStageMessage: (text: string | null) => Promise<void>
   blackout: (on: boolean) => Promise<void>
   step: (delta: number) => Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }>
   timerStart: (seconds?: number) => Promise<void>
@@ -970,7 +977,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       const slides = orderedSlides(item)
       const slide = slides[slideIndex]
       if (!slide) return fail(res, 404, `slide ${slideIndex} not found (item has ${slides.length})`)
-      await controls.show({ type: 'slide', itemId, slideIndex, slide })
+      await controls.show({ type: 'slide', itemId, slideIndex, slide }, { actions: true })
       json(res, 200, { ok: true, itemId, slideIndex, slides: slides.length })
     })
   )

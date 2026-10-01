@@ -8,38 +8,52 @@
  * `coalesce` key and the previous commit shared that key less than 500ms ago,
  * which is what keeps typing a sentence from producing forty undo steps.
  *
+ * A prop, a message theme or a slide theme is edited beside the others of its
+ * kind, so the hook holds a draft per document by key (see ./drafts.ts): `doc`,
+ * `commit`, `undo` and `redo` act on the one in view, `open` brings another
+ * into view, and `anyDirty` and `dirtyKeys` cover them all. An item is one key.
+ *
  * Dirtiness is reference equality against the last saved document: undoing all
  * the way back to the saved state clears the "Unsaved changes" pill, because
  * the objects on the stack are the very same objects.
  */
 import { useCallback, useRef, useState } from 'react'
-import type { Slide } from '@shared/types'
+import {
+  committed,
+  currentHistory,
+  dirtyKeys as dirtyKeysOf,
+  discarded,
+  draftOf,
+  dropped,
+  freshHistory,
+  isDirty,
+  markedSaved,
+  openDrafts,
+  redone,
+  renamed,
+  switchedTo,
+  undone,
+  withCurrent,
+  type Drafts,
+  type EditorDoc
+} from './drafts'
 
-/** Everything the editor may change before Save. */
-export interface EditorDoc {
-  slides: Slide[]
-  /** Item name, or the theme name when a theme is being edited. */
-  name: string
-  artist: string
-  copyright: string
-  ccli: string
-  /** A message theme: the text box its messages' words go in. */
-  messageTextLayerId?: string | null
-}
+export type { EditorDoc } from './drafts'
+export { HISTORY_LIMIT } from './drafts'
 
-export const HISTORY_LIMIT = 50
 export const COALESCE_MS = 500
 
-interface HistoryState {
-  past: EditorDoc[]
-  present: EditorDoc
-  future: EditorDoc[]
-  saved: EditorDoc
-}
-
 export interface EditorHistory {
+  /** The document in view. */
   doc: EditorDoc
+  /** Its key: the item, prop or theme it is a draft of. */
+  key: string
+  /** The document in view has unsaved changes. */
   dirty: boolean
+  /** Any document opened has unsaved changes. */
+  anyDirty: boolean
+  /** The documents with unsaved changes, in the order they were opened. */
+  dirtyKeys: string[]
   canUndo: boolean
   canRedo: boolean
   depth: { past: number; future: number }
@@ -50,85 +64,101 @@ export interface EditorHistory {
   commit: (next: EditorDoc | ((cur: EditorDoc) => EditorDoc), coalesce?: string) => void
   undo: () => void
   redo: () => void
-  /** Replace the document wholesale and drop the stack (used when opening). */
+  /** Replace the document in view wholesale and drop its stack. */
   reset: (doc: EditorDoc) => void
-  /** Mark the current document as persisted. */
-  markSaved: () => void
+  /**
+   * Mark documents as persisted: with no argument the one in view as it is
+   * now, or each key as the document that was written for it.
+   */
+  markSaved: (docs?: Record<string, EditorDoc>) => void
+  /** Bring another document into view; `seed` makes its draft if it has none yet. */
+  open: (key: string, seed: () => EditorDoc) => void
+  /** A document's latest draft, or null when it has not been opened. */
+  draft: (key: string) => EditorDoc | null
+  /** Drop every draft, and start the document in view again from `doc`. */
+  discardAll: (doc: EditorDoc) => void
+  /** Forget one document's draft, as when it is deleted; never the one in view. */
+  drop: (key: string) => void
+  /** A document renamed in the library: its draft takes the name in every step. */
+  rename: (key: string, name: string) => void
 }
 
-export function useEditorHistory(initial: EditorDoc): EditorHistory {
-  const [state, setState] = useState<HistoryState>(() => ({
-    past: [],
-    present: initial,
-    future: [],
-    saved: initial
-  }))
+export function useEditorHistory(initial: EditorDoc, initialKey = 'doc'): EditorHistory {
+  const [state, setState] = useState<Drafts>(() => openDrafts(initialKey, initial))
   const coalesceRef = useRef<{ key: string; at: number } | null>(null)
 
   const commit = useCallback((next: EditorDoc | ((cur: EditorDoc) => EditorDoc), coalesce?: string) => {
     const now = Date.now()
     const prev = coalesceRef.current
-    const merge =
-      !!coalesce && !!prev && prev.key === coalesce && now - prev.at < COALESCE_MS
+    const merge = !!coalesce && !!prev && prev.key === coalesce && now - prev.at < COALESCE_MS
     coalesceRef.current = coalesce ? { key: coalesce, at: now } : null
 
-    setState((s) => {
-      const value = typeof next === 'function' ? (next as (cur: EditorDoc) => EditorDoc)(s.present) : next
-      if (value === s.present) return s
-      // Merging keeps the undo stack untouched, so one Ctrl+Z rewinds the burst.
-      const past = merge ? s.past : [...s.past, s.present].slice(-HISTORY_LIMIT)
-      return { past, present: value, future: [], saved: s.saved }
-    })
+    setState((d) =>
+      withCurrent(d, (h) => {
+        const value = typeof next === 'function' ? (next as (cur: EditorDoc) => EditorDoc)(h.present) : next
+        // Merging keeps the undo stack untouched, so one Ctrl+Z rewinds the burst.
+        return committed(h, value, merge)
+      })
+    )
   }, [])
 
   const undo = useCallback(() => {
     coalesceRef.current = null
-    setState((s) => {
-      const prev = s.past[s.past.length - 1]
-      if (!prev) return s
-      return {
-        past: s.past.slice(0, -1),
-        present: prev,
-        future: [s.present, ...s.future].slice(0, HISTORY_LIMIT),
-        saved: s.saved
-      }
-    })
+    setState((d) => withCurrent(d, undone))
   }, [])
 
   const redo = useCallback(() => {
     coalesceRef.current = null
-    setState((s) => {
-      const next = s.future[0]
-      if (!next) return s
-      return {
-        past: [...s.past, s.present].slice(-HISTORY_LIMIT),
-        present: next,
-        future: s.future.slice(1),
-        saved: s.saved
-      }
-    })
+    setState((d) => withCurrent(d, redone))
   }, [])
 
   const reset = useCallback((doc: EditorDoc) => {
     coalesceRef.current = null
-    setState({ past: [], present: doc, future: [], saved: doc })
+    setState((d) => withCurrent(d, () => freshHistory(doc)))
   }, [])
 
-  const markSaved = useCallback(() => {
+  const markSaved = useCallback((docs?: Record<string, EditorDoc>) => {
     coalesceRef.current = null
-    setState((s) => ({ ...s, saved: s.present }))
+    setState((d) => markedSaved(d, docs ?? { [d.key]: currentHistory(d).present }))
   }, [])
 
+  const open = useCallback((key: string, seed: () => EditorDoc) => {
+    // A burst of typing never runs on into the next document.
+    coalesceRef.current = null
+    setState((d) => switchedTo(d, key, seed))
+  }, [])
+
+  const discardAll = useCallback((doc: EditorDoc) => {
+    coalesceRef.current = null
+    setState((d) => discarded(d, doc))
+  }, [])
+
+  const drop = useCallback((key: string) => setState((d) => dropped(d, key)), [])
+
+  const rename = useCallback((key: string, name: string) => setState((d) => renamed(d, key, name)), [])
+
+  const draft = useCallback((key: string) => draftOf(state, key), [state])
+
+  const current = currentHistory(state)
+  const dirtyKeys = dirtyKeysOf(state)
   return {
-    doc: state.present,
-    dirty: state.present !== state.saved,
-    canUndo: state.past.length > 0,
-    canRedo: state.future.length > 0,
-    depth: { past: state.past.length, future: state.future.length },
+    doc: current.present,
+    key: state.key,
+    dirty: isDirty(current),
+    anyDirty: dirtyKeys.length > 0,
+    dirtyKeys,
+    canUndo: current.past.length > 0,
+    canRedo: current.future.length > 0,
+    depth: { past: current.past.length, future: current.future.length },
     commit,
     undo,
     redo,
     reset,
-    markSaved
+    markSaved,
+    open,
+    draft,
+    discardAll,
+    drop,
+    rename
   }
 }

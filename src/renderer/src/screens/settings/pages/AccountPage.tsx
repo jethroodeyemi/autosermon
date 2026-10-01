@@ -18,7 +18,7 @@ import { CLOUD_AI_LIVE } from '@shared/cloud'
 import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
 import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
 import { SignInForm } from '@/overlays/SignInForm'
-import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, TextRow, useSettings } from '../SettingsScreen'
+import { ActionRow, InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, TextRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 
 const ORDER: PlanId[] = ['free', 'standard', 'pro', 'scale']
@@ -79,6 +79,7 @@ const seatNote = (seats: DeviceSeats, planName: string): string => {
 
 export const AccountPage: React.FC = () => {
   const settings = useSettings()
+  const patchSettings = useStore((s) => s.patchSettings)
   const account = useStore((s) => s.account)
   const refreshAccount = useStore((s) => s.refreshAccount)
   const { push } = useToast()
@@ -255,6 +256,12 @@ export const AccountPage: React.FC = () => {
                 Copy
               </Button>
             }
+          />
+          <SwitchRow
+            label="Anonymous check-in"
+            desc="Once a day: this ID, the version and the operating system"
+            checked={device.checkIn !== false}
+            onChange={(checkIn) => void patchSettings({ account: { checkIn } })}
           />
         </Card>
       </Stack>

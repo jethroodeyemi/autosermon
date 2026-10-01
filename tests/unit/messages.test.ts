@@ -200,9 +200,9 @@ describe('the messages layer', () => {
 })
 
 describe('stored messages and themes', () => {
-  it('the samples: a ticker and a banner, an announcement, a fill-in and the timer', () => {
+  it('the samples: a ticker, a banner, a corner notice and an alert; an announcement, a fill-in and the timer', () => {
     const themes = sampleMessageThemes(1)
-    expect(themes.map((t) => t.name)).toEqual(['Bottom ticker', 'Top banner'])
+    expect(themes.map((t) => t.name)).toEqual(['Bottom ticker', 'Top banner', 'Corner notice', 'Alert'])
     const ticker = themes[0].slide.layers.find((l) => l.id === themes[0].textLayerId)
     expect(ticker?.kind === 'text' && ticker.scroll?.enabled).toBe(true)
     const messages = sampleMessages(1)

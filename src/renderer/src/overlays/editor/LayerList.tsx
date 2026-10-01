@@ -52,7 +52,7 @@ export const LayerList: React.FC<LayerListProps> = ({
   }
 
   return (
-    <div className={s.layersWrap}>
+    <div className={s.layersWrap} data-editor-layers>
       <div className={s.sectionHead}>
         <span className={s.secLabel}>Layers ({layers.length})</span>
         <span style={{ fontSize: 10, color: 'var(--fg-ghost)' }}>back → front</span>
@@ -66,6 +66,8 @@ export const LayerList: React.FC<LayerListProps> = ({
           layers.map((l, i) => (
             <div
               key={l.id}
+              data-editor-layer={l.id}
+              data-selected={selection.includes(l.id) || undefined}
               className={cx(
                 s.layerRow,
                 selection.includes(l.id) && s.layerRowOn,

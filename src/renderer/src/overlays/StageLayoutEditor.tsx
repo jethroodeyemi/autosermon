@@ -1,0 +1,1594 @@
+/**
+ * Stage layout editor.
+ *
+ * A full-screen overlay like the scripture theme editor: the layouts down the
+ * left, the canvas in the middle — painted by the same StageView a stage
+ * screen uses, so what is arranged here is what the platform sees — and the
+ * objects and the inspector on the right. Edits happen on a working copy with
+ * its own undo history; Save writes it through the store, Cancel throws it
+ * away.
+ *
+ * It behaves like the slide editor: the same keys (Delete, Ctrl+C/X/V, Ctrl+D,
+ * Ctrl+Z and Ctrl+Y, Ctrl+A, arrows, Ctrl+S, Esc), Shift- and Ctrl-click to
+ * select several, and none of the service's own keys reaching the program
+ * while it is open. The inspector has ProPresenter's two tabs: Shape (where
+ * the box is and how it looks, and when it shows) and Text (the slide
+ * editor's own text controls).
+ */
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type {
+  Id,
+  LayoutRegion,
+  Output,
+  Rect,
+  StageCondition,
+  StageLayout,
+  StageObject,
+  StageObjectKind,
+  StageShowWhen,
+  TextLayer,
+  TextStyle
+} from '@shared/types'
+import { CANVAS } from '@shared/defaults'
+import {
+  STAGE_CONDITION_SOURCES,
+  STAGE_CONDITION_TESTS,
+  STAGE_OBJECT_LABELS,
+  alignObjects,
+  blankStageLayout,
+  copyObjects,
+  isStageOutput,
+  newStageObject,
+  nudgeObjects,
+  reorderObjects,
+  restackObjects,
+  stageLayoutFor
+} from '@shared/stage'
+import { useStore } from '@/store'
+import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
+import {
+  Badge,
+  Button,
+  ColorField,
+  ConfirmDialog,
+  Input,
+  PromptDialog,
+  Segmented,
+  Select,
+  Spinner,
+  cx,
+  useMenu,
+  useToast,
+  type MenuItemSpec
+} from '@/components/ui'
+import { StageView } from '@/components/slide/StageView'
+import { useAssetResolver } from '@/lib/assets'
+import { keyLabel } from '@/lib/chord'
+import { RegionBox, type SnapState } from './layout/RegionBox'
+import { toHex, withAlpha } from './layout/LayoutInspector'
+import { InspectorText } from './editor/InspectorText'
+import s from './layout/layout.module.css'
+import st from './layout/stage.module.css'
+import ed from './editor/editor.module.css'
+
+/** Objects that are pictures, with no words to style. */
+const PICTURES: ReadonlySet<StageObjectKind> = new Set(['current-slide', 'next-slide', 'output'])
+
+const GLYPH: Record<StageObjectKind, string> = {
+  'current-slide': '▣',
+  'next-slide': '▣',
+  'current-text': 'T',
+  'next-text': 'T',
+  notes: '¶',
+  clock: '◷',
+  timer: '◔',
+  message: '!',
+  item: '≡',
+  group: '#',
+  text: 'Aa',
+  output: '▭'
+}
+
+/** Rapid edits under one key, closer together than this, are one undo step. */
+const COALESCE_MS = 500
+const HISTORY_LIMIT = 100
+
+/**
+ * Copied objects, kept for as long as the window is open: a paste goes into
+ * whichever layout is open then, so objects move between layouts.
+ */
+let clipboard: StageObject[] = []
+
+const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** The rule the app's own shortcuts use (hooks/useHotkeys.ts): no shortcut steals a keystroke being typed. */
+const isTypingTarget = (t: EventTarget | null): boolean => {
+  const el = t as HTMLElement | null
+  if (!el) return false
+  const tag = el.tagName
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+/** Takes the keyboard back from an inspector field, so the editor's keys work on what was just picked. */
+const releaseField = (): void => {
+  const el = document.activeElement as HTMLElement | null
+  if (el && isTypingTarget(el)) el.blur()
+}
+
+/** Canvas units to the percentages RegionBox works in, and back. */
+const toPercent = (r: Rect): Rect => ({
+  x: (r.x / CANVAS.width) * 100,
+  y: (r.y / CANVAS.height) * 100,
+  w: (r.w / CANVAS.width) * 100,
+  h: (r.h / CANVAS.height) * 100
+})
+const toCanvas = (r: Rect): Rect => {
+  const w = clamp(Math.round((r.w / 100) * CANVAS.width), 8, CANVAS.width)
+  const h = clamp(Math.round((r.h / 100) * CANVAS.height), 8, CANVAS.height)
+  return {
+    x: clamp(Math.round((r.x / 100) * CANVAS.width), 0, CANVAS.width - w),
+    y: clamp(Math.round((r.y / 100) * CANVAS.height), 0, CANVAS.height - h),
+    w,
+    h
+  }
+}
+
+/**
+ * An object as a region RegionBox can drag. Only its frame is drawn there; the
+ * object itself is painted underneath by StageView, so its box colour is left
+ * out rather than painted twice.
+ */
+const asRegion = (obj: StageObject): LayoutRegion => ({
+  kind: 'message',
+  rect: toPercent(obj.rect),
+  style: { ...obj.style, boxBackground: null, stroke: null, shadow: null },
+  visible: obj.visible
+})
+
+/** What an object is called in the list: a text object by its words, an output by the screen it shows. */
+const objectName = (obj: StageObject, outputs: readonly Output[]): string => {
+  if (obj.kind === 'text' && obj.text?.trim()) return obj.text.trim().split('\n')[0]!
+  if (obj.kind === 'output' && obj.outputId) {
+    return `Output · ${outputs.find((o) => o.id === obj.outputId)?.name ?? 'not found'}`
+  }
+  return STAGE_OBJECT_LABELS[obj.kind]
+}
+
+/** A stage object as the slide editor's text controls see a text box. */
+const asTextLayer = (obj: StageObject): TextLayer => ({
+  id: obj.id,
+  kind: 'text',
+  name: STAGE_OBJECT_LABELS[obj.kind],
+  rect: obj.rect,
+  rotation: obj.rotation ?? 0,
+  opacity: obj.opacity ?? 1,
+  visible: obj.visible,
+  locked: false,
+  text: obj.text ?? '',
+  style: obj.style,
+  highlights: [],
+  linkedKey: null
+})
+
+interface History {
+  past: StageLayout[]
+  present: StageLayout | null
+  future: StageLayout[]
+}
+
+export const StageLayoutEditor: React.FC = () => {
+  const target = useStore((x) => x.stageEditor)
+  if (!target) return null
+  return <Editor initialId={target.layoutId} hostId={target.outputId ?? null} />
+}
+
+const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initialId, hostId }) => {
+  const stageLayouts = useStore((x) => x.stageLayouts)
+  const saveStageLayout = useStore((x) => x.saveStageLayout)
+  const deleteStageLayout = useStore((x) => x.deleteStageLayout)
+  const duplicateStageLayout = useStore((x) => x.duplicateStageLayout)
+  const closeStageEditor = useStore((x) => x.closeStageEditor)
+  const program = useStore((x) => x.program)
+  const themes = useStore((x) => x.themes)
+  const layouts = useStore((x) => x.layouts)
+  const timer = useStore((x) => x.timer)
+  const items = useStore((x) => x.items)
+  const panels = useStore((x) => x.settings?.panels)
+  const savePanelSizes = useStore((x) => x.savePanelSizes)
+  const resolveAsset = useAssetResolver()
+  const toast = useToast()
+  const { menu, openAt, openUnder } = useMenu()
+
+  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
+  const stageScreens = program.outputs.filter((o) => isStageOutput(o))
+  /*
+   * The screen the editor was opened for, when it was opened for one. Painted
+   * as that screen (so an Output object showing it is named, not nested), but
+   * never blacked out: this is where the layout is designed.
+   */
+  const host = program.outputs.find((o) => o.id === hostId) ?? null
+  const canvasOutput = host ? { ...host, blackout: false } : null
+
+  const find = (id: Id | null): StageLayout | null =>
+    (id ? stageLayouts.find((l) => l.id === id) : undefined) ?? stageLayouts[0] ?? null
+
+  /* --------------------------------------------------- the working copy */
+
+  const [hist, setHist] = useState<History>(() => {
+    const first = find(initialId)
+    return { past: [], present: first ? clone(first) : null, future: [] }
+  })
+  const draft = hist.present
+  const baseline = useRef<string>(JSON.stringify(draft))
+  const dirty = draft !== null && JSON.stringify(draft) !== baseline.current
+  const coalesceRef = useRef<{ key: string; at: number } | null>(null)
+
+  /**
+   * Every change goes through here, onto the undo history. Changes under the
+   * same `coalesce` key in quick succession — a drag, a run of arrow presses,
+   * typing in a field — are one step.
+   */
+  const commit = useCallback((mutate: (l: StageLayout) => StageLayout, coalesce?: string): void => {
+    const now = Date.now()
+    const prev = coalesceRef.current
+    const merge = !!coalesce && !!prev && prev.key === coalesce && now - prev.at < COALESCE_MS
+    coalesceRef.current = coalesce ? { key: coalesce, at: now } : null
+    setHist((h) => {
+      if (!h.present) return h
+      const next = mutate(h.present)
+      if (next === h.present) return h
+      return { past: merge ? h.past : [...h.past, h.present].slice(-HISTORY_LIMIT), present: next, future: [] }
+    })
+  }, [])
+
+  const undo = useCallback((): void => {
+    coalesceRef.current = null
+    setHist((h) =>
+      h.present && h.past.length
+        ? { past: h.past.slice(0, -1), present: h.past[h.past.length - 1]!, future: [h.present, ...h.future] }
+        : h
+    )
+  }, [])
+
+  const redo = useCallback((): void => {
+    coalesceRef.current = null
+    setHist((h) =>
+      h.present && h.future.length
+        ? { past: [...h.past, h.present], present: h.future[0]!, future: h.future.slice(1) }
+        : h
+    )
+  }, [])
+
+  const [selection, setSelection] = useState<string[]>([])
+
+  /** Loads a layout into the editor as it is saved, with a fresh history. */
+  const load = (layout: StageLayout | null): void => {
+    const copy = layout ? clone(layout) : null
+    coalesceRef.current = null
+    baseline.current = JSON.stringify(copy)
+    setHist({ past: [], present: copy, future: [] })
+    setSelection([])
+  }
+
+  // The library arrives after the editor can open: land on the first layout once there is one.
+  useEffect(() => {
+    if (draft || stageLayouts.length === 0) return
+    load(find(initialId))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageLayouts.length])
+
+  // An undo, a delete or another layout can take selected objects away.
+  useEffect(() => {
+    setSelection((sel) => {
+      const keep = sel.filter((id) => draft?.objects.some((o) => o.id === id))
+      return keep.length === sel.length ? sel : keep
+    })
+  }, [draft])
+
+  const objects = draft?.objects ?? []
+  const chosen = objects.filter((o) => selection.includes(o.id))
+  /** The one the inspector shows: the last picked. */
+  const primary = objects.find((o) => o.id === selection[selection.length - 1]) ?? null
+
+  const [snap, setSnap] = useState<SnapState>({ v: false, h: false })
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  /** What waits on "Discard changes?": leaving, or opening another layout. */
+  const [confirmFor, setConfirmFor] = useState<{ then: () => void } | null>(null)
+  const [renaming, setRenaming] = useState<StageLayout | null>(null)
+  const [deleting, setDeleting] = useState<StageLayout | null>(null)
+  const [tab, setTab] = useState<'shape' | 'text'>('shape')
+
+  /** Runs `then` now, or once the operator has agreed to lose what is not saved. */
+  const guard = (then: () => void): void => {
+    if (dirty) setConfirmFor({ then })
+    else then()
+  }
+
+  const close = useCallback((): void => closeStageEditor(), [closeStageEditor])
+  const requestClose = (): void => guard(close)
+
+  /* ------------------------------------------------------- geometry */
+
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [stageWidth, setStageWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = stageRef.current
+    if (!el) return undefined
+    const read = (): void => setStageWidth(el.clientWidth)
+    read()
+    const ro = new ResizeObserver(read)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [draft === null])
+  const scale = stageWidth > 0 ? stageWidth / CANVAS.width : 0.5
+
+  /* -------------------------------------------------------- editing */
+
+  const editObjects = (ids: readonly string[], mutate: (o: StageObject) => StageObject, coalesce?: string): void => {
+    const set = new Set(ids)
+    commit((l) => ({ ...l, objects: l.objects.map((o) => (set.has(o.id) ? mutate(o) : o)) }), coalesce)
+  }
+
+  /** The words' style, on every selected object that has words. */
+  const setStyle = (patch: Partial<TextStyle>, coalesce?: string): void =>
+    editObjects(
+      chosen.filter((o) => !PICTURES.has(o.kind)).map((o) => o.id),
+      (o) => ({ ...o, style: { ...o.style, ...patch } }),
+      coalesce ? `style:${coalesce}` : undefined
+    )
+
+  /** The box, on every selected object. */
+  const setBox = (patch: Partial<StageObject>, coalesce?: string): void =>
+    editObjects(selection, (o) => ({ ...o, ...patch }), coalesce ? `box:${coalesce}` : undefined)
+
+  /** Something only one object can have: its place, its words, its screen, its conditions. */
+  const setOwn = (patch: Partial<StageObject>, coalesce?: string): void => {
+    if (primary) editObjects([primary.id], (o) => ({ ...o, ...patch }), coalesce ? `own:${coalesce}` : undefined)
+  }
+
+  /** Adds objects at the front, selected. */
+  const insert = (added: StageObject[]): void => {
+    if (!draft || added.length === 0) return
+    commit((l) => ({ ...l, objects: [...l.objects, ...added] }))
+    setSelection(added.map((o) => o.id))
+  }
+
+  const add = (kind: StageObjectKind): void => {
+    if (!draft) return
+    const obj = newStageObject(kind)
+    // Not exactly on top of one already there, so a second one can be seen and grabbed.
+    for (let i = 0; i < 8 && draft.objects.some((o) => o.rect.x === obj.rect.x && o.rect.y === obj.rect.y); i += 1) {
+      obj.rect.x = Math.min(CANVAS.width - obj.rect.w, obj.rect.x + 40)
+      obj.rect.y = Math.min(CANVAS.height - obj.rect.h, obj.rect.y + 40)
+    }
+    insert([obj])
+    if (PICTURES.has(kind)) setTab('shape')
+  }
+
+  /*
+   * Each acts on the selection, or on the objects a right-click menu was
+   * opened for (which become the selection as it opens, a render too late for
+   * the menu's own actions to see).
+   */
+  const objectsOf = (ids: readonly string[]): StageObject[] => objects.filter((o) => ids.includes(o.id))
+
+  const removeObjects = (ids: readonly string[] = selection): void => {
+    if (ids.length === 0) return
+    const gone = new Set(ids)
+    commit((l) => ({ ...l, objects: l.objects.filter((o) => !gone.has(o.id)) }))
+    setSelection([])
+  }
+
+  const copyObjectsOf = (ids: readonly string[] = selection): void => {
+    const picked = objectsOf(ids)
+    if (picked.length) clipboard = clone(picked)
+  }
+  const cutObjects = (ids: readonly string[] = selection): void => {
+    copyObjectsOf(ids)
+    removeObjects(ids)
+  }
+  const paste = (): void => {
+    if (clipboard.length === 0 || !draft) return
+    const copies = copyObjects(clipboard)
+    // The next paste lands a step further on, so pasted copies never hide each other.
+    clipboard = clone(copies)
+    insert(copies)
+  }
+  const duplicateObjects = (ids: readonly string[] = selection): void => insert(copyObjects(objectsOf(ids)))
+  const selectAll = (): void => setSelection(objects.map((o) => o.id))
+  const restack = (to: 'forward' | 'backward' | 'front' | 'back', ids: readonly string[] = selection): void => {
+    if (ids.length) commit((l) => ({ ...l, objects: restackObjects(l.objects, ids, to) }))
+  }
+  const align = (edge: Parameters<typeof alignObjects>[2]): void => {
+    if (selection.length) commit((l) => ({ ...l, objects: alignObjects(l.objects, selection, edge) }))
+  }
+  const nudge = (dx: number, dy: number): void => {
+    if (selection.length) commit((l) => ({ ...l, objects: nudgeObjects(l.objects, selection, dx, dy) }), 'nudge')
+  }
+  const removeSelection = (): void => removeObjects()
+
+  /** Picks an object: alone, or added to (or taken from) the selection with Shift or Ctrl. */
+  const pick = (id: string, additive: boolean, keepGroup: boolean): void => {
+    releaseField()
+    setSelection((sel) => {
+      if (additive) return sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]
+      // Pressing on one of several selected keeps them together, so they drag as one.
+      return keepGroup && sel.includes(id) ? sel : [id]
+    })
+  }
+
+  /**
+   * A box dragged or resized on the canvas. A move of one of several selected
+   * moves them all; a resize is that box alone.
+   */
+  const moveFrom = (id: string, rect: Rect): void =>
+    commit((l) => {
+      const cur = l.objects.find((o) => o.id === id)
+      if (!cur) return l
+      const next = toCanvas(rect)
+      const moved = next.w === cur.rect.w && next.h === cur.rect.h
+      if (moved && selection.length > 1 && selection.includes(id)) {
+        return { ...l, objects: nudgeObjects(l.objects, selection, next.x - cur.rect.x, next.y - cur.rect.y) }
+      }
+      return { ...l, objects: l.objects.map((o) => (o.id === id ? { ...o, rect: next } : o)) }
+    }, `rect:${id}`)
+
+  /* ------------------------------------------------------- layouts */
+
+  const open = (id: Id): void => {
+    if (id === draft?.id) return
+    guard(() => load(find(id)))
+  }
+
+  const create = (): void =>
+    guard(() => {
+      const layout = blankStageLayout()
+      layout.objects = [newStageObject('current-text')]
+      void saveStageLayout(layout).then(load, (err: unknown) =>
+        toast.push('error', `Could not make a layout. ${errorText(err)}`)
+      )
+    })
+
+  const duplicateLayout = (l: StageLayout): void =>
+    guard(() => {
+      void duplicateStageLayout(l.id).then(load, (err: unknown) =>
+        toast.push('error', `Could not duplicate “${l.name}”. ${errorText(err)}`)
+      )
+    })
+
+  const rename = async (l: StageLayout, name: string): Promise<void> => {
+    const stored = stageLayouts.find((x) => x.id === l.id)
+    if (!stored || !name.trim()) return
+    try {
+      const saved = await saveStageLayout({ ...stored, name: name.trim() })
+      // The open copy takes the new name without losing what is being edited.
+      if (draft?.id === saved.id) {
+        const base = JSON.parse(baseline.current) as StageLayout
+        baseline.current = JSON.stringify({ ...base, name: saved.name })
+        setHist((h) => ({
+          past: h.past.map((x) => ({ ...x, name: saved.name })),
+          present: h.present ? { ...h.present, name: saved.name } : h.present,
+          future: h.future.map((x) => ({ ...x, name: saved.name }))
+        }))
+      }
+    } catch (err) {
+      toast.push('error', `Could not rename “${l.name}”. ${errorText(err)}`)
+    }
+  }
+
+  /** Deletes a layout; stage screens on it go back to the first. */
+  const deleteLayout = async (l: StageLayout): Promise<void> => {
+    try {
+      for (const o of program.outputs.filter((x) => x.stageLayoutId === l.id)) {
+        await window.autosermon['program:updateOutput'](o.id, { stageLayoutId: null })
+      }
+      await deleteStageLayout(l.id)
+      if (draft?.id === l.id) load(stageLayouts.find((x) => x.id !== l.id) ?? null)
+      toast.push('info', `“${l.name}” deleted`)
+    } catch (err) {
+      toast.push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
+    }
+  }
+
+  const layoutMenu = (l: StageLayout): MenuItemSpec[] => [
+    { label: 'Duplicate', onSelect: () => duplicateLayout(l) },
+    { label: 'Rename', disabled: l.system, onSelect: () => setRenaming(l) },
+    { sep: true },
+    { label: 'Delete', danger: true, disabled: l.system, onSelect: () => setDeleting(l) }
+  ]
+
+  /** Saves and closes; with `stay`, saves and keeps editing (Ctrl+S). */
+  const save = async (stay = false): Promise<void> => {
+    if (!draft) return
+    if (!dirty) {
+      if (!stay) close()
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await saveStageLayout(draft)
+      baseline.current = JSON.stringify(draft)
+      toast.push('success', `“${draft.name}” saved`)
+      if (!stay) close()
+    } catch (err) {
+      setError(`Could not save the layout. ${errorText(err)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  /* ------------------------------------------------------- keyboard */
+
+  /*
+   * The slide editor's keys, on the capture phase so they are handled before
+   * anything else, and everything else kept from the app's own shortcuts — a
+   * Backspace here must not step the live deck back, nor Shift+B black out the
+   * room. Only the command palette and Settings stay global, as they do in the
+   * slide editor.
+   */
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined)
+  keyRef.current = (e: KeyboardEvent): void => {
+    // A menu or a dialog owns the keyboard while it is open.
+    const blocked =
+      confirmFor !== null ||
+      renaming !== null ||
+      deleting !== null ||
+      document.querySelector('[role="menu"],[role="dialog"]') !== null
+    if (blocked) return
+    const typing = isTypingTarget(e.target)
+    const mod = e.metaKey || e.ctrlKey
+    const key = e.key.toLowerCase()
+    const stop = (): void => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+
+    if (e.key === 'Escape') {
+      stop()
+      if (selection.length) setSelection([])
+      else requestClose()
+      return
+    }
+    if (mod && key === 's') {
+      stop()
+      void save(true)
+      return
+    }
+    if (typing) return
+
+    if (mod && key === 'z') {
+      stop()
+      if (e.shiftKey) redo()
+      else undo()
+      return
+    }
+    if (mod && key === 'y') {
+      stop()
+      redo()
+      return
+    }
+    if (mod && key === 'a') {
+      stop()
+      selectAll()
+      return
+    }
+    if (mod && key === 'c') {
+      stop()
+      copyObjectsOf()
+      return
+    }
+    if (mod && key === 'x') {
+      stop()
+      cutObjects()
+      return
+    }
+    if (mod && key === 'v') {
+      stop()
+      paste()
+      return
+    }
+    if (mod && key === 'd') {
+      stop()
+      duplicateObjects()
+      return
+    }
+    // By the key's place, not its character: Shift turns ] into } on most layouts.
+    if (mod && (e.code === 'BracketRight' || e.code === 'BracketLeft')) {
+      stop()
+      const up = e.code === 'BracketRight'
+      restack(e.shiftKey ? (up ? 'front' : 'back') : up ? 'forward' : 'backward')
+      return
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      stop()
+      removeSelection()
+      return
+    }
+    if (e.key.startsWith('Arrow')) {
+      stop()
+      const step = e.shiftKey ? 10 : 1
+      nudge(
+        e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0,
+        e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0
+      )
+      return
+    }
+    if (mod && (key === 'k' || e.key === ',')) return
+    e.stopImmediatePropagation()
+  }
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => keyRef.current(e)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
+
+  /* ---------------------------------------------------------- menus */
+
+  const { initialSizes, onSizes } = useLocalPanelSizes('stageLayout', panels, savePanelSizes, ['inspector'])
+
+  const addItems = (kinds: Array<[StageObjectKind, string]>): MenuItemSpec[] =>
+    kinds.map(([kind, label]) => ({ label, onSelect: () => add(kind) }))
+  const currentMenu = addItems([
+    ['current-text', 'Text'],
+    ['current-slide', 'Picture'],
+    ['notes', 'Notes']
+  ])
+  const nextMenu = addItems([
+    ['next-text', 'Text'],
+    ['next-slide', 'Picture']
+  ])
+  const canvasMenu = (): MenuItemSpec[] => [
+    { label: 'Paste', right: keyLabel('Mod+V'), disabled: clipboard.length === 0, onSelect: paste },
+    { label: 'Select all', right: keyLabel('Mod+A'), disabled: objects.length === 0, onSelect: selectAll },
+    { sep: true },
+    { label: 'Current slide', items: currentMenu },
+    { label: 'Next slide', items: nextMenu },
+    ...addItems([
+      ['clock', 'Clock'],
+      ['timer', 'Timer'],
+      ['message', 'Stage message'],
+      ['item', 'Item'],
+      ['group', 'Group'],
+      ['text', 'Text'],
+      ['output', 'Output']
+    ])
+  ]
+
+  const objectMenu = (ids: string[]): MenuItemSpec[] => {
+    const hidden = objectsOf(ids).every((o) => !o.visible)
+    return [
+      { label: 'Cut', right: keyLabel('Mod+X'), onSelect: () => cutObjects(ids) },
+      { label: 'Copy', right: keyLabel('Mod+C'), onSelect: () => copyObjectsOf(ids) },
+      { label: 'Paste', right: keyLabel('Mod+V'), disabled: clipboard.length === 0, onSelect: paste },
+      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateObjects(ids) },
+      { sep: true },
+      { label: 'Bring forward', right: keyLabel('Mod+]'), onSelect: () => restack('forward', ids) },
+      { label: 'Send backward', right: keyLabel('Mod+['), onSelect: () => restack('backward', ids) },
+      { label: 'Bring to front', right: keyLabel('Mod+Shift+]'), onSelect: () => restack('front', ids) },
+      { label: 'Send to back', right: keyLabel('Mod+Shift+['), onSelect: () => restack('back', ids) },
+      { sep: true },
+      { label: hidden ? 'Show' : 'Hide', onSelect: () => editObjects(ids, (o) => ({ ...o, visible: hidden })) },
+      { label: 'Delete', right: 'Del', danger: true, onSelect: () => removeObjects(ids) }
+    ]
+  }
+
+  /** Right-click on an object: it, or the selection when it is one of them. */
+  const menuOn = (id: string, e: React.MouseEvent): void => {
+    const ids = selection.includes(id) ? selection : [id]
+    if (!selection.includes(id)) setSelection([id])
+    openAt(e, objectMenu(ids))
+  }
+
+  const usedBy = (l: StageLayout): string => {
+    const on = stageScreens.filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id)
+    return on.length ? on.map((o) => o.name).join(', ') : l.system ? 'Shipped' : 'Not in use'
+  }
+
+  const tool = (label: string, kind: StageObjectKind): React.ReactNode => (
+    <Button size="sm" variant="subtle" data-stage-add={kind} onClick={() => add(kind)}>
+      {label}
+    </Button>
+  )
+
+  const words = primary !== null && !PICTURES.has(primary.kind)
+  const shownTab = words ? tab : 'shape'
+
+  /* --------------------------------------------------------- render */
+
+  return (
+    <div className={s.overlay} data-screen-label="Stage layout editor" data-stage-editor="">
+      <header className={s.header}>
+        <Button variant="subtle" title="Back (Esc)" onClick={requestClose}>
+          ← Back
+        </Button>
+        <span className={s.title}>Stage layout</span>
+        {dirty && <Badge>Unsaved</Badge>}
+        <span className="spacer" />
+        <Button
+          variant="subtle"
+          size="sm"
+          title={`Undo (${keyLabel('Mod+Z')})`}
+          aria-label="Undo"
+          disabled={hist.past.length === 0}
+          onClick={undo}
+        >
+          ↶
+        </Button>
+        <Button
+          variant="subtle"
+          size="sm"
+          title={`Redo (${keyLabel('Mod+Shift+Z')})`}
+          aria-label="Redo"
+          disabled={hist.future.length === 0}
+          onClick={redo}
+        >
+          ↷
+        </Button>
+        <Button variant="subtle" title="Discard changes" onClick={requestClose}>
+          Cancel
+        </Button>
+        <Button
+          variant="primary"
+          disabled={saving || !draft}
+          title={`Save (${keyLabel('Mod+S')})`}
+          onClick={() => void save()}
+        >
+          {saving ? <Spinner /> : null}
+          {saving ? 'Saving…' : 'Save layout'}
+        </Button>
+      </header>
+
+      {error && (
+        <div className={s.errorBar} role="alert">
+          <span style={{ flex: 1 }}>{error}</span>
+          <Button size="md" variant="subtle" onClick={() => void save()}>
+            Try again
+          </Button>
+          <Button size="md" variant="subtle" icon title="Dismiss" onClick={() => setError(null)}>
+            ×
+          </Button>
+        </div>
+      )}
+
+      <PanelGroup
+        id="stageLayout"
+        panels={[
+          { id: 'layouts', defaultSize: 200, minSize: 150, maxSize: 300 },
+          { id: 'stage', flex: true },
+          { id: 'inspector', defaultSize: 320, minSize: 270, maxSize: 560 }
+        ]}
+        initialSizes={initialSizes}
+        onSizes={onSizes}
+      >
+        <aside className={s.screens} aria-label="Stage layouts">
+          <div className={s.screensHeadRow}>
+            <span className={s.screensHead}>LAYOUTS ({stageLayouts.length})</span>
+            <button type="button" className={s.themeAdd} title="New layout" onClick={create}>
+              +
+            </button>
+          </div>
+          {stageLayouts.map((l) => (
+            <button
+              key={l.id}
+              type="button"
+              className={l.id === draft?.id ? s.screenOn : s.screen}
+              aria-pressed={l.id === draft?.id}
+              title={l.name}
+              data-stage-layout={l.id}
+              onClick={() => open(l.id)}
+              onContextMenu={(e) => openAt(e, layoutMenu(l))}
+            >
+              <span className={s.screenName}>{l.id === draft?.id ? draft.name : l.name}</span>
+              <span className={s.screenSub}>{usedBy(l)}</span>
+            </button>
+          ))}
+        </aside>
+
+        <section className={s.stageWrap}>
+          {draft ? (
+            <>
+              <div className={st.toolbar} role="toolbar" aria-label="Add">
+                <Button size="sm" variant="subtle" onClick={(e) => openUnder(e, currentMenu, 180)}>
+                  Current slide ▾
+                </Button>
+                <Button size="sm" variant="subtle" onClick={(e) => openUnder(e, nextMenu, 180)}>
+                  Next slide ▾
+                </Button>
+                {tool('Clock', 'clock')}
+                {tool('Timer', 'timer')}
+                {tool('Stage message', 'message')}
+                {tool('Item', 'item')}
+                {tool('Group', 'group')}
+                {tool('Text', 'text')}
+                {tool('Output', 'output')}
+              </div>
+
+              <div
+                ref={stageRef}
+                className={s.stage}
+                data-stage-canvas=""
+                style={{ background: draft.background || '#000' }}
+                onPointerDown={(e) => {
+                  if (e.target !== e.currentTarget) return
+                  releaseField()
+                  setSelection([])
+                }}
+                onContextMenu={(e) => {
+                  if (e.target === e.currentTarget) openAt(e, canvasMenu())
+                }}
+              >
+                {stageWidth > 0 && (
+                  <StageView
+                    className={st.canvasView}
+                    layout={draft}
+                    state={program}
+                    width={stageWidth}
+                    themes={themes}
+                    layouts={layouts}
+                    timerSeconds={timer.remaining}
+                    timerActive={timer.running}
+                    resolveAsset={resolveAsset}
+                    itemName={itemName}
+                    preview
+                    placeholders
+                    output={canvasOutput}
+                    stageLayouts={stageLayouts}
+                    timerHidden={timer.hidden}
+                    style={{ position: 'absolute', inset: 0, background: 'transparent' }}
+                  />
+                )}
+                {draft.objects.map((obj) => (
+                  <RegionBox
+                    key={obj.id}
+                    region={asRegion(obj)}
+                    label={objectName(obj, program.outputs)}
+                    selected={selection.includes(obj.id)}
+                    base={8}
+                    scale={scale}
+                    stage={stageRef.current}
+                    onSelect={(e) => pick(obj.id, Boolean(e && (e.shiftKey || e.ctrlKey || e.metaKey)), true)}
+                    onChange={(rect) => moveFrom(obj.id, rect)}
+                    onSnap={setSnap}
+                    onContextMenu={(e) => menuOn(obj.id, e)}
+                  >
+                    {null}
+                  </RegionBox>
+                ))}
+                {snap.v && <span className={s.guideV} />}
+                {snap.h && <span className={s.guideH} />}
+              </div>
+
+              <p className={s.caption}>
+                {primary && (
+                  <span className={s.captionKeys} data-stage-rect="">
+                    {`x ${primary.rect.x} y ${primary.rect.y} w ${primary.rect.w} h ${primary.rect.h}`}
+                    {selection.length > 1 ? ` · ${selection.length} selected` : ''}
+                  </span>
+                )}
+              </p>
+            </>
+          ) : (
+            <div className={st.empty}>
+              No stage layouts
+              <Button variant="primary" onClick={create}>
+                New layout
+              </Button>
+            </div>
+          )}
+        </section>
+
+        <aside className={s.inspector} data-stage-inspector="">
+          {draft && (
+            <>
+              <div className={s.section}>
+                <div className={s.label}>Layout</div>
+                <Input
+                  value={draft.name}
+                  aria-label="Layout name"
+                  disabled={draft.system}
+                  title={draft.system ? 'Shipped layouts keep their names' : undefined}
+                  onChange={(e) => {
+                    const name = e.target.value
+                    commit((l) => ({ ...l, name }), 'name')
+                  }}
+                  onBlur={() => commit((l) => (l.name.trim() ? l : { ...l, name: 'Untitled layout' }))}
+                  style={{ height: 28 }}
+                />
+                <div className={s.rowLine}>
+                  <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Background</span>
+                  <ColorField
+                    value={toHex(draft.background, '#000000')}
+                    width={92}
+                    title="Background color"
+                    onChange={(background) => commit((l) => ({ ...l, background }), 'background')}
+                  />
+                </div>
+              </div>
+
+              <ObjectList
+                objects={objects}
+                outputs={program.outputs}
+                selection={selection}
+                onPick={(id, additive) => {
+                  if (additive) pick(id, true, false)
+                  else setSelection([id])
+                }}
+                onToggleVisible={(id) => editObjects([id], (o) => ({ ...o, visible: !o.visible }))}
+                onReorder={(from, to) => commit((l) => ({ ...l, objects: reorderObjects(l.objects, from, to) }))}
+                onMenu={menuOn}
+              />
+
+              {primary && (
+                <>
+                  <Segmented
+                    fill
+                    value={shownTab}
+                    options={[
+                      { value: 'shape', label: 'Shape' },
+                      { value: 'text', label: 'Text', disabled: !words }
+                    ]}
+                    onChange={(v) => setTab(v)}
+                  />
+                  {shownTab === 'text' ? (
+                    <TextTab key={`text:${primary.id}`} obj={primary} onStyle={setStyle} />
+                  ) : (
+                    <ShapeTab
+                      key={`shape:${primary.id}`}
+                      obj={primary}
+                      count={selection.length}
+                      outputs={program.outputs.filter((o) => o.id !== hostId)}
+                      onOwn={setOwn}
+                      onBox={setBox}
+                      // The box's fill is every selected object's, pictures' too.
+                      onStyle={(patch, coalesce) =>
+                        editObjects(
+                          selection,
+                          (o) => ({ ...o, style: { ...o.style, ...patch } }),
+                          coalesce ? `fill:${coalesce}` : undefined
+                        )
+                      }
+                      onAlign={align}
+                      onRestack={restack}
+                      onDelete={removeSelection}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </aside>
+      </PanelGroup>
+
+      <ConfirmDialog
+        open={confirmFor !== null}
+        title="Discard changes?"
+        confirmLabel="Discard"
+        danger
+        onConfirm={() => {
+          const next = confirmFor
+          setConfirmFor(null)
+          next?.then()
+        }}
+        onClose={() => setConfirmFor(null)}
+      />
+      <PromptDialog
+        open={renaming !== null}
+        title="Rename layout"
+        label="Name"
+        defaultValue={renaming?.name ?? ''}
+        confirmLabel="Rename"
+        onSubmit={(name) => {
+          if (renaming) void rename(renaming, name)
+        }}
+        onClose={() => setRenaming(null)}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        title={`Delete “${deleting?.name ?? ''}”?`}
+        message="Stage screens on it go back to the first layout."
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => {
+          if (deleting) void deleteLayout(deleting)
+        }}
+        onClose={() => setDeleting(null)}
+      />
+      {menu}
+    </div>
+  )
+}
+
+/* ------------------------------------------------------------ objects */
+
+/**
+ * The objects, front-most at the top as ProPresenter lists them (the paint
+ * order, read from the top down). Drag a row to restack; Shift- or Ctrl-click
+ * to select several; the eye hides one without deleting it.
+ */
+const ObjectList: React.FC<{
+  objects: StageObject[]
+  outputs: Output[]
+  selection: string[]
+  onPick: (id: string, additive: boolean) => void
+  onToggleVisible: (id: string) => void
+  onReorder: (from: number, to: number) => void
+  onMenu: (id: string, e: React.MouseEvent) => void
+}> = ({ objects, outputs, selection, onPick, onToggleVisible, onReorder, onMenu }) => {
+  // Rows are the paint order reversed: row 0 is painted last, on top.
+  const rows = [...objects].reverse()
+  const [drag, setDrag] = useState<number | null>(null)
+  const [over, setOver] = useState<{ i: number; after: boolean } | null>(null)
+
+  const drop = (): void => {
+    if (drag === null || !over) {
+      setDrag(null)
+      setOver(null)
+      return
+    }
+    const to = over.after ? over.i + 1 : over.i
+    const target = to > drag ? to - 1 : to
+    // Back from rows to paint positions.
+    if (target !== drag) onReorder(objects.length - 1 - drag, objects.length - 1 - target)
+    setDrag(null)
+    setOver(null)
+  }
+
+  return (
+    <div className={s.section}>
+      <div className={s.label}>
+        <span>Objects</span>
+        <span className={s.labelValue}>front → back</span>
+      </div>
+      {rows.length === 0 ? (
+        <p className={s.hint}>Add one from the toolbar</p>
+      ) : (
+        <div className={ed.layersScroll} data-stage-object-list="" onDragOver={(e) => e.preventDefault()} onDrop={drop}>
+          {rows.map((obj, i) => (
+            <div
+              key={obj.id}
+              className={cx(
+                ed.layerRow,
+                selection.includes(obj.id) && ed.layerRowOn,
+                !obj.visible && ed.layerHidden,
+                drag === i && ed.dragging,
+                over?.i === i && (over.after ? ed.dropAfter : ed.dropBefore)
+              )}
+              data-stage-object-row={obj.kind}
+              data-stage-object-row-id={obj.id}
+              aria-selected={selection.includes(obj.id)}
+              draggable
+              onDragStart={(e) => {
+                setDrag(i)
+                e.dataTransfer.effectAllowed = 'move'
+                e.dataTransfer.setData('text/plain', obj.id)
+              }}
+              onDragOver={(e) => {
+                e.preventDefault()
+                const r = e.currentTarget.getBoundingClientRect()
+                setOver({ i, after: e.clientY > r.top + r.height / 2 })
+              }}
+              onDragEnd={() => {
+                setDrag(null)
+                setOver(null)
+              }}
+              onContextMenu={(e) => onMenu(obj.id, e)}
+            >
+              <span className={ed.grip} aria-hidden>
+                ⋮⋮
+              </span>
+              <button
+                type="button"
+                className={ed.eyeBtn}
+                title={obj.visible ? 'Hide' : 'Show'}
+                aria-label={obj.visible ? 'Hide' : 'Show'}
+                aria-pressed={!obj.visible}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleVisible(obj.id)
+                }}
+              >
+                {obj.visible ? '◉' : '◌'}
+              </button>
+              <button
+                type="button"
+                className={ed.layerMain}
+                title={objectName(obj, outputs)}
+                onClick={(e) => onPick(obj.id, e.shiftKey || e.ctrlKey || e.metaKey)}
+              >
+                <span className={ed.layerGlyph}>{GLYPH[obj.kind]}</span>
+                <span className={ed.layerName}>{objectName(obj, outputs)}</span>
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* -------------------------------------------------------------- fields */
+
+/**
+ * A number typed in full and then applied: on Enter or when the field is
+ * left. Applying each keystroke would clamp "1" on the way to "100".
+ */
+const NumField: React.FC<{
+  label: string
+  value: number
+  onCommit: (n: number) => void
+  suffix?: string
+}> = ({ label, value, onCommit, suffix }) => {
+  const [text, setText] = useState<string | null>(null)
+  const commitText = (): void => {
+    if (text === null) return
+    const n = Number(text)
+    setText(null)
+    if (text.trim() !== '' && Number.isFinite(n) && n !== value) onCommit(n)
+  }
+  return (
+    <label className={ed.fieldLabel}>
+      {label}
+      <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <input
+          className={ed.numInput}
+          aria-label={label}
+          inputMode="decimal"
+          value={text ?? String(Math.round(value * 10) / 10)}
+          onChange={(e) => setText(e.target.value)}
+          onBlur={commitText}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commitText()
+              e.currentTarget.blur()
+            }
+          }}
+        />
+        {suffix && <span className={ed.mono}>{suffix}</span>}
+      </span>
+    </label>
+  )
+}
+
+const Check: React.FC<{ label: string; checked: boolean; onChange: (on: boolean) => void }> = ({
+  label,
+  checked,
+  onChange
+}) => (
+  <label className={ed.check}>
+    <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    {label}
+  </label>
+)
+
+/* --------------------------------------------------------- shape tab */
+
+const ALIGN: Array<[Parameters<typeof alignObjects>[2], string, string]> = [
+  ['left', '⇤', 'Align left'],
+  ['center', '↔', 'Align centre'],
+  ['right', '⇥', 'Align right'],
+  ['top', '⤒', 'Align top'],
+  ['middle', '↕', 'Align middle'],
+  ['bottom', '⤓', 'Align bottom']
+]
+
+/**
+ * Where the box is and how it looks, and when it shows: ProPresenter's Shape
+ * tab. Place and size, the object's own words, screen and conditions are the
+ * one in view; the rest apply to everything selected.
+ */
+const ShapeTab: React.FC<{
+  obj: StageObject
+  count: number
+  outputs: Output[]
+  onOwn: (patch: Partial<StageObject>, coalesce?: string) => void
+  onBox: (patch: Partial<StageObject>, coalesce?: string) => void
+  onStyle: (patch: Partial<TextStyle>, coalesce?: string) => void
+  onAlign: (edge: Parameters<typeof alignObjects>[2]) => void
+  onRestack: (to: 'forward' | 'backward' | 'front' | 'back') => void
+  onDelete: () => void
+}> = ({ obj, count, outputs, onOwn, onBox, onStyle, onAlign, onRestack, onDelete }) => {
+  const [locked, setLocked] = useState(false)
+  const r = obj.rect
+  const ratio = r.w / Math.max(1, r.h)
+
+  const setRect = (patch: Partial<Rect>): void => {
+    let next = { ...r, ...patch }
+    if (locked && patch.w !== undefined && patch.h === undefined) next.h = Math.round(next.w / ratio)
+    if (locked && patch.h !== undefined && patch.w === undefined) next.w = Math.round(next.h * ratio)
+    const w = clamp(Math.round(next.w), 8, CANVAS.width)
+    const h = clamp(Math.round(next.h), 8, CANVAS.height)
+    next = { x: clamp(Math.round(next.x), 0, CANVAS.width - w), y: clamp(Math.round(next.y), 0, CANVAS.height - h), w, h }
+    onOwn({ rect: next })
+  }
+
+  const box = obj.style.boxBackground
+  const border = obj.border ?? null
+  const shadow = obj.boxShadow ?? null
+  const showWhen: StageShowWhen | null = obj.showWhen ?? null
+
+  const setConditions = (next: StageShowWhen | null): void =>
+    onOwn({ showWhen: next && next.conditions.length ? next : null })
+  const condition = (i: number, patch: Partial<StageCondition>): void => {
+    if (!showWhen) return
+    const conditions = showWhen.conditions.map((c, j) => {
+      if (j !== i) return c
+      const merged = { ...c, ...patch }
+      // A new source keeps a test that makes sense for it.
+      const tests = STAGE_CONDITION_SOURCES.find((x) => x.source === merged.source)?.tests ?? []
+      return tests.includes(merged.test) ? merged : { ...merged, test: tests[0]! }
+    })
+    setConditions({ ...showWhen, conditions })
+  }
+
+  return (
+    <>
+      <div className={s.section}>
+        <div className={s.label}>
+          <span>{STAGE_OBJECT_LABELS[obj.kind]}</span>
+          {count > 1 && <span className={s.labelValue}>{count} selected</span>}
+        </div>
+        <Check label="Show on screen" checked={obj.visible} onChange={(visible) => onBox({ visible })} />
+        {obj.kind === 'text' && (
+          <textarea
+            className={st.textarea}
+            aria-label="Text"
+            value={obj.text ?? ''}
+            onChange={(e) => onOwn({ text: e.target.value }, 'text')}
+          />
+        )}
+        {obj.kind === 'output' && (
+          <>
+            <Select
+              title="Output"
+              aria-label="Output"
+              value={obj.outputId ?? ''}
+              onChange={(e) => onOwn({ outputId: e.target.value || null })}
+              options={[
+                { value: '', label: 'None' },
+                ...outputs.map((o) => ({ value: o.id, label: o.windowed ? `${o.name} · placeholder` : o.name })),
+                // One that has gone, or the screen being edited, stays named rather than silently changing.
+                ...(obj.outputId && !outputs.some((o) => o.id === obj.outputId)
+                  ? [{ value: obj.outputId, label: 'Not available' }]
+                  : [])
+              ]}
+              style={{ width: '100%', height: 32 }}
+            />
+            <Check label="Show name" checked={obj.caption !== false} onChange={(caption) => onOwn({ caption })} />
+          </>
+        )}
+        {obj.kind === 'clock' && (
+          <div className={ed.two}>
+            <label className={ed.fieldLabel}>
+              Format
+              <Select
+                title="Clock format"
+                value={obj.clock?.hours ? String(obj.clock.hours) : ''}
+                onChange={(e) => {
+                  const v = e.target.value
+                  onOwn({ clock: { ...obj.clock, hours: v === '12' ? 12 : v === '24' ? 24 : undefined } })
+                }}
+                options={[
+                  { value: '', label: 'This computer' },
+                  { value: '12', label: '12 hour' },
+                  { value: '24', label: '24 hour' }
+                ]}
+                style={{ height: 28 }}
+              />
+            </label>
+            <Check
+              label="Seconds"
+              checked={obj.clock?.seconds === true}
+              onChange={(seconds) => onOwn({ clock: { ...obj.clock, seconds } })}
+            />
+          </div>
+        )}
+        {obj.kind === 'timer' && (
+          <>
+            <div className={ed.two}>
+              <label className={ed.fieldLabel}>
+                Format
+                <Select
+                  title="Timer format"
+                  value={obj.timer?.format ?? 'ms'}
+                  onChange={(e) => onOwn({ timer: { ...obj.timer, format: e.target.value === 'hms' ? 'hms' : 'ms' } })}
+                  options={[
+                    { value: 'ms', label: '5:00' },
+                    { value: 'hms', label: '0:05:00' }
+                  ]}
+                  style={{ height: 28 }}
+                />
+              </label>
+              <label className={ed.fieldLabel}>
+                Overrun
+                <ColorField
+                  value={toHex(obj.timer?.overrunColor ?? '#e5484d', '#e5484d')}
+                  width={80}
+                  title="Overrun color"
+                  onChange={(overrunColor) => onOwn({ timer: { ...obj.timer, overrunColor } }, 'overrun')}
+                />
+              </label>
+            </div>
+            <Check
+              label="Show session name"
+              checked={obj.timer?.showName !== false}
+              onChange={(showName) => onOwn({ timer: { ...obj.timer, showName } })}
+            />
+          </>
+        )}
+      </div>
+
+      <div className={s.section}>
+        <div className={s.label}>Arrange</div>
+        <div className={ed.group}>
+          {ALIGN.map(([edge, glyph, title]) => (
+            <button key={edge} type="button" className={ed.groupBtn} title={title} aria-label={title} onClick={() => onAlign(edge)}>
+              {glyph}
+            </button>
+          ))}
+        </div>
+        <div className={ed.group}>
+          <button type="button" className={ed.groupBtn} title={`Bring to front (${keyLabel('Mod+Shift+]')})`} onClick={() => onRestack('front')}>
+            Front
+          </button>
+          <button type="button" className={ed.groupBtn} title={`Bring forward (${keyLabel('Mod+]')})`} onClick={() => onRestack('forward')}>
+            Forward
+          </button>
+          <button type="button" className={ed.groupBtn} title={`Send backward (${keyLabel('Mod+[')})`} onClick={() => onRestack('backward')}>
+            Backward
+          </button>
+          <button type="button" className={ed.groupBtn} title={`Send to back (${keyLabel('Mod+Shift+[')})`} onClick={() => onRestack('back')}>
+            Back
+          </button>
+        </div>
+      </div>
+
+      <div className={s.section}>
+        <div className={s.label}>Position and size</div>
+        <div className={ed.two}>
+          <NumField label="X" value={r.x} onCommit={(x) => setRect({ x })} />
+          <NumField label="Y" value={r.y} onCommit={(y) => setRect({ y })} />
+          <NumField label="Width" value={r.w} onCommit={(w) => setRect({ w })} />
+          <NumField label="Height" value={r.h} onCommit={(h) => setRect({ h })} />
+        </div>
+        <Check label="Lock ratio" checked={locked} onChange={setLocked} />
+        <div className={ed.two}>
+          <NumField
+            label="Rotation"
+            value={obj.rotation ?? 0}
+            suffix="°"
+            onCommit={(rotation) => onBox({ rotation: Math.round((rotation % 360) * 10) / 10 })}
+          />
+          <label className={ed.fieldLabel}>
+            <span className={ed.rowBetween}>
+              Opacity
+              <span className={ed.mono}>{Math.round((obj.opacity ?? 1) * 100)}%</span>
+            </span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              aria-label="Opacity"
+              value={Math.round((obj.opacity ?? 1) * 100)}
+              onChange={(e) => onBox({ opacity: Number(e.target.value) / 100 }, 'opacity')}
+              style={{ width: '100%' }}
+            />
+          </label>
+        </div>
+      </div>
+
+      <div className={s.section}>
+        <div className={s.label}>Box</div>
+        <Check
+          label="Fill"
+          checked={box !== null}
+          onChange={(on) => onStyle({ boxBackground: on ? withAlpha('#020617', obj.style.boxOpacity / 100) : null })}
+        />
+        {box !== null && (
+          <div className={ed.inline}>
+            <ColorField
+              value={toHex(box, '#020617')}
+              width={80}
+              title="Fill color"
+              onChange={(color) => onStyle({ boxBackground: withAlpha(color, obj.style.boxOpacity / 100) }, 'fill')}
+            />
+            <input
+              type="range"
+              min={0}
+              max={100}
+              aria-label="Fill opacity"
+              title="Fill opacity"
+              value={obj.style.boxOpacity}
+              onChange={(e) => {
+                const boxOpacity = Number(e.target.value)
+                onStyle({ boxOpacity, boxBackground: withAlpha(box, boxOpacity / 100) }, 'fillop')
+              }}
+              style={{ flex: 1, minWidth: 60 }}
+            />
+          </div>
+        )}
+        <Check label="Border" checked={border !== null} onChange={(on) => onBox({ border: on ? { width: 4, color: '#ffffff' } : null })} />
+        {border && (
+          <div className={ed.inline}>
+            <NumField label="Border width" value={border.width} onCommit={(width) => onBox({ border: { ...border, width: clamp(width, 0, 200) } })} />
+            <ColorField
+              value={toHex(border.color, '#ffffff')}
+              width={80}
+              title="Border color"
+              onChange={(color) => onBox({ border: { ...border, color } }, 'border')}
+            />
+          </div>
+        )}
+        <Check
+          label="Shadow"
+          checked={shadow !== null}
+          onChange={(on) => onBox({ boxShadow: on ? { x: 0, y: 8, blur: 24, color: 'rgba(0,0,0,.6)' } : null })}
+        />
+        {shadow && (
+          <>
+            <div className={ed.two}>
+              <NumField label="Shadow X" value={shadow.x} onCommit={(x) => onBox({ boxShadow: { ...shadow, x } })} />
+              <NumField label="Shadow Y" value={shadow.y} onCommit={(y) => onBox({ boxShadow: { ...shadow, y } })} />
+              <NumField label="Blur" value={shadow.blur} onCommit={(blur) => onBox({ boxShadow: { ...shadow, blur: Math.max(0, blur) } })} />
+            </div>
+            <ColorField
+              value={toHex(shadow.color, '#000000')}
+              width={80}
+              title="Shadow color"
+              onChange={(color) => onBox({ boxShadow: { ...shadow, color } }, 'shadow')}
+            />
+          </>
+        )}
+        <NumField
+          label="Corner radius"
+          value={obj.radius ?? 0}
+          onCommit={(radius) => onBox({ radius: clamp(radius, 0, CANVAS.height / 2) })}
+        />
+      </div>
+
+      <div className={s.section} data-stage-conditions="">
+        <div className={s.label}>Visibility</div>
+        <Select
+          title="Shown"
+          aria-label="Shown"
+          value={showWhen ? showWhen.match : 'always'}
+          onChange={(e) => {
+            const v = e.target.value
+            if (v === 'always') setConditions(null)
+            else
+              setConditions({
+                match: v === 'any' ? 'any' : 'all',
+                conditions: showWhen?.conditions.length ? showWhen.conditions : [{ source: 'current-text', test: 'has-text' }]
+              })
+          }}
+          options={[
+            { value: 'always', label: 'Always' },
+            { value: 'all', label: 'When all of these are met' },
+            { value: 'any', label: 'When any of these is met' }
+          ]}
+          style={{ width: '100%', height: 30 }}
+        />
+        {showWhen?.conditions.map((c, i) => {
+          const source = STAGE_CONDITION_SOURCES.find((x) => x.source === c.source)
+          return (
+            <div key={i} className={ed.inline} data-stage-condition={i}>
+              <Select
+                title="Condition source"
+                aria-label="Condition source"
+                value={c.source}
+                onChange={(e) => condition(i, { source: e.target.value as StageCondition['source'] })}
+                options={STAGE_CONDITION_SOURCES.map((x) => ({ value: x.source, label: x.label }))}
+                style={{ flex: 1, minWidth: 0, height: 28 }}
+              />
+              <Select
+                title="Condition"
+                aria-label="Condition"
+                value={c.test}
+                onChange={(e) => condition(i, { test: e.target.value as StageCondition['test'] })}
+                options={(source?.tests ?? []).map((t) => ({ value: t, label: STAGE_CONDITION_TESTS[t] }))}
+                style={{ flex: 1, minWidth: 0, height: 28 }}
+              />
+              <button
+                type="button"
+                className={ed.groupBtn}
+                title="Remove condition"
+                aria-label="Remove condition"
+                onClick={() => setConditions({ ...showWhen, conditions: showWhen.conditions.filter((_, j) => j !== i) })}
+              >
+                ×
+              </button>
+            </div>
+          )
+        })}
+        {showWhen && (
+          <Button
+            size="sm"
+            variant="subtle"
+            onClick={() =>
+              setConditions({ ...showWhen, conditions: [...showWhen.conditions, { source: 'message', test: 'has-text' }] })
+            }
+          >
+            + Condition
+          </Button>
+        )}
+      </div>
+
+      <div className={s.section}>
+        <Button size="sm" variant="subtle" title="Delete (Del)" onClick={onDelete}>
+          <span className={s.dangerText}>Delete {count > 1 ? `${count} objects` : 'object'}</span>
+        </Button>
+      </div>
+    </>
+  )
+}
+
+/* ---------------------------------------------------------- text tab */
+
+/**
+ * The words: the slide editor's own text controls, without what a stage
+ * object has no use for, and the outline and shadow of the letters.
+ */
+const TextTab: React.FC<{
+  obj: StageObject
+  onStyle: (patch: Partial<TextStyle>, coalesce?: string) => void
+}> = ({ obj, onStyle }) => {
+  const layer = useMemo(() => asTextLayer(obj), [obj])
+  const stroke = obj.style.stroke
+  const shadow = obj.style.shadow
+  return (
+    <div data-stage-text-tab="">
+      <InspectorText
+        layer={layer}
+        onStyle={onStyle}
+        onTimer={() => undefined}
+        onLinked={() => undefined}
+        onDuplicate={() => undefined}
+        onDelete={() => undefined}
+        onAddText={() => undefined}
+        hide={{ linked: true, list: true, actions: true }}
+      />
+      <div className={ed.section}>
+        <div className={ed.secLabel}>Outline and shadow</div>
+        <Check
+          label="Outline"
+          checked={stroke !== null}
+          onChange={(on) => onStyle({ stroke: on ? { width: 2, color: '#000000' } : null })}
+        />
+        {stroke && (
+          <div className={ed.inline}>
+            <NumField label="Outline width" value={stroke.width} onCommit={(width) => onStyle({ stroke: { ...stroke, width: clamp(width, 0, 40) } })} />
+            <ColorField
+              value={toHex(stroke.color, '#000000')}
+              width={80}
+              title="Outline color"
+              onChange={(color) => onStyle({ stroke: { ...stroke, color } }, 'stroke')}
+            />
+          </div>
+        )}
+        <Check
+          label="Text shadow"
+          checked={shadow !== null}
+          onChange={(on) => onStyle({ shadow: on ? { x: 0, y: 2, blur: 12, color: 'rgba(0,0,0,.75)' } : null })}
+        />
+        {shadow && (
+          <>
+            <div className={ed.two}>
+              <NumField label="Text shadow X" value={shadow.x} onCommit={(x) => onStyle({ shadow: { ...shadow, x } })} />
+              <NumField label="Text shadow Y" value={shadow.y} onCommit={(y) => onStyle({ shadow: { ...shadow, y } })} />
+              <NumField label="Text shadow blur" value={shadow.blur} onCommit={(blur) => onStyle({ shadow: { ...shadow, blur: Math.max(0, blur) } })} />
+            </div>
+            <ColorField
+              value={toHex(shadow.color, '#000000')}
+              width={80}
+              title="Text shadow color"
+              onChange={(color) => onStyle({ shadow: { ...shadow, color } }, 'tshadow')}
+            />
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

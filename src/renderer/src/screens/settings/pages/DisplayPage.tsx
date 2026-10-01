@@ -235,7 +235,8 @@ const WebTab: React.FC = () => {
           value={web.outputId ?? ''}
           options={[
             { value: '', label: 'First active screen' },
-            ...outputs.map((o) => ({ value: o.id, label: o.name }))
+            // Audience screens: the browser paints the program, not a stage layout.
+            ...outputs.filter((o) => o.role !== 'stage' || o.id === web.outputId).map((o) => ({ value: o.id, label: o.name }))
           ]}
           onChange={(outputId) => void patchSettings({ display: { web: { outputId: outputId || null } } })}
         />

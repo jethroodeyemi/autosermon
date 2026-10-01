@@ -14,6 +14,7 @@ import { RAIL_PANEL, RightRail, useRailPanelSizes } from '@/screens/service/Righ
 import { ChapterTab } from './ChapterTab'
 import { ChatTab } from './ChatTab'
 import { DetectedPanel } from './DetectedPanel'
+import { TranscriptColumn } from '@/screens/service/TranscriptColumn'
 import { TranslationPicker } from './TranslationPicker'
 import s from './bible.module.css'
 
@@ -145,7 +146,10 @@ export const BibleScreen: React.FC = () => {
       initialSizes={initialSizes}
       onSizes={onSizes}
     >
-      <DetectedPanel />
+      {/* What was detected, above the transcript it was detected in. */}
+      <TranscriptColumn>
+        <DetectedPanel />
+      </TranscriptColumn>
 
       {/*
         The same media dock as the Service tab, under the centre pane.

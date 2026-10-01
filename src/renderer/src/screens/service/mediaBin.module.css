@@ -1,0 +1,658 @@
+/* ============================================================ media bin
+   The library docked under the deck, laid out like ProPresenter's media bin:
+   a sidebar of places, a header saying where the grid is, the grid, and a
+   bar of tools under it. The dock is often under 200px tall, so every bar is
+   one short row and only the sidebar and the grid scroll.
+
+   Tile positions are computed (lib/mediaBin.ts), not wrapped by CSS: keep
+   the paddings here in step with BIN_PAD, BIN_GAP, TILE_INSET and LABEL_H. */
+
+.dock {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  border-top: 1px solid var(--border);
+  background: var(--sunken);
+}
+
+/* Files from the desktop, hovering over the dock. */
+.dockFileOver {
+  outline: 2px dashed var(--accent);
+  outline-offset: -3px;
+}
+
+/* ------------------------------------------------------------ sidebar */
+
+.binSide {
+  flex: none;
+  width: 150px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 4px 8px;
+  border-right: 1px solid var(--border);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+
+.binSideTitle {
+  flex: none;
+  padding: 4px 6px 4px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.binGroup {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-top: 6px;
+  padding: 0 2px 0 6px;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--fg-subtle);
+}
+
+.binRule {
+  flex: none;
+  height: 1px;
+  margin: 6px 4px 4px;
+  background: var(--border);
+}
+
+/* A place in the sidebar: All media, a shelf, or Stock. */
+.shelf {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.shelf:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+.shelfOn,
+.shelfOn:hover {
+  background: var(--selected);
+  border-color: var(--border-strong);
+  color: var(--fg);
+}
+.sideIcon {
+  flex: none;
+  display: grid;
+  color: var(--fg-subtle);
+}
+.sideName {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.shelfCount {
+  flex: none;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+/* Stock searches somebody else's library and owns nothing until saved: drawn apart from the church's own. */
+.shelfStock .sideIcon {
+  color: var(--accent);
+}
+
+.shelfAdd {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-left: auto;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.shelfAdd:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* ---------------------------------------------------------- main area */
+
+.binMain {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: inline-size;
+}
+
+.binHead,
+.binFoot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 0 6px;
+  overflow: hidden;
+}
+.binHead {
+  height: 28px;
+  border-bottom: 1px solid var(--border);
+}
+.binFoot {
+  height: 30px;
+  gap: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.binIconBtn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--fg-muted);
+  cursor: pointer;
+}
+.binIconBtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+.binIconBtn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.binIconOn,
+.binIconOn:hover:not(:disabled) {
+  background: var(--selected);
+  color: var(--fg);
+}
+
+.binCrumbs {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  font-size: 11px;
+  color: var(--fg-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.binCrumb {
+  flex: none;
+}
+.binCrumbHere {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg);
+  font-weight: 500;
+}
+.binCrumbSep {
+  flex: none;
+  color: var(--fg-subtle);
+}
+
+.binFilter {
+  flex: 0 1 200px;
+  min-width: 64px;
+}
+.binFilterClear {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--fg-subtle);
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+.binFilterClear:hover {
+  color: var(--fg);
+}
+.binViews {
+  flex: none;
+  display: flex;
+  gap: 1px;
+  margin-left: auto;
+}
+.binSize {
+  flex: 0 1 84px;
+  width: 84px;
+  min-width: 40px;
+}
+
+/* ------------------------------------------------------------- grid */
+
+.dockGrid {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  /* Vertical only: a wide shelf wraps rather than panning sideways. */
+  overflow: hidden auto;
+  /* The tiles are placed for the width without the bar, so the bar arriving does not move them. */
+  scrollbar-gutter: stable;
+  /* A drag across the grid selects tiles, not the words under them. */
+  user-select: none;
+}
+/* Focus is shown on the tiles; the grid takes it only so Ctrl+A and Esc reach it. */
+.dockGrid:focus {
+  outline: none;
+}
+
+/* The scrolled content, the tiles placed on it; the box a drag draws is placed here too, and scrolls with them. */
+.dockCanvas {
+  position: relative;
+  width: 100%;
+}
+
+.dockMarquee {
+  position: absolute;
+  z-index: 2;
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  pointer-events: none;
+}
+
+.dockEmpty {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 10px 16px;
+  text-align: center;
+}
+.dockEmptyText {
+  margin: 0;
+  max-width: 460px;
+  font-size: 11px;
+  color: var(--fg-subtle);
+}
+
+/* ------------------------------------------------------------- tiles */
+
+.dockCell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  /* TILE_INSET: keeps the selection ring inside the tile, which clips. */
+  padding: 2px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-muted);
+  font: inherit;
+  text-align: left;
+  cursor: grab;
+  /*
+   * A title longer than the tile has to be cut by the tile.
+   *
+   * Without this the name ran straight across its neighbours — stock results
+   * have long titles, and every one of them overlapped the tile beside it.
+   */
+  overflow: hidden;
+}
+.dockCell:hover {
+  color: var(--fg);
+}
+.dockCell:focus-visible {
+  outline: 1px solid var(--border-focus);
+  outline-offset: -1px;
+}
+
+/* Placed by the layout; off screen, the browser skips drawing it. */
+.dockPlaced {
+  position: absolute;
+  content-visibility: auto;
+}
+
+.dockCellDragging {
+  opacity: 0.4;
+}
+
+/*
+ * Selected: a ring in the accent on the picture and the tile tinted, as
+ * ProPresenter outlines its selection. The live and held marks below come
+ * after this, so a selected tile on the wall still shows red, solid or
+ * dashed, inside the tint.
+ */
+.dockCellSelected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--fg);
+}
+.dockCellSelected .dockThumb {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+/* The same marks as a slide card: solid when live, dashed when held. */
+.dockCellLive .dockThumb {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 1px var(--danger);
+}
+.dockCellHeld .dockThumb {
+  border-style: dashed;
+  border-color: var(--danger);
+}
+/* Held and selected: the dashes alone, not the selection ring around them. */
+.dockCellSelected.dockCellHeld .dockThumb {
+  box-shadow: none;
+}
+
+/* The seam the dragged tiles would land on, drawn inside the neighbour it was dropped by. */
+.dockCellDropBefore::before,
+.dockCellDropAfter::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 2px;
+  bottom: 2px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+.dockCellDropBefore::before {
+  left: 0;
+}
+.dockCellDropAfter::before {
+  right: 0;
+}
+
+.dockThumb {
+  position: relative;
+  flex: none;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: #000;
+}
+.dockThumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.dockNoPicture {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  color: var(--fg-subtle);
+}
+
+/* A video's length, on its picture, as ProPresenter shows it. */
+.dockDuration {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 14px;
+  pointer-events: none;
+}
+/* A fit other than Scale to Fill, chosen in the tile's Fit menu. */
+.dockFit,
+.dockFitInline {
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+}
+.dockFit {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+}
+.dockFitInline {
+  flex: none;
+  background: var(--surface);
+  color: var(--fg-muted);
+  border: 1px solid var(--border);
+}
+
+/* LABEL_H: the number and the name under the picture. */
+.dockLabel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 2px;
+  font-size: 10px;
+  line-height: 1;
+  overflow: hidden;
+}
+.dockIndex {
+  flex: none;
+  color: var(--fg-subtle);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+.dockName {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dockLoop {
+  flex: none;
+  display: grid;
+  color: var(--fg-subtle);
+}
+
+/* ------------------------------------------------------------- list */
+
+.dockCellList {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 8px 2px 2px;
+  font-size: 11px;
+}
+.dockCellList:hover {
+  background: var(--hover);
+}
+.dockCellList.dockCellSelected {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+.dockCellList .dockThumb {
+  width: 46px;
+  height: 26px;
+  aspect-ratio: auto;
+  border-radius: var(--r-sm);
+}
+.dockCellList .dockIndex {
+  width: 26px;
+  text-align: right;
+}
+.dockCellList.dockCellDropBefore::before,
+.dockCellList.dockCellDropAfter::before {
+  left: 0;
+  right: 0;
+  width: auto;
+  height: 2px;
+}
+.dockCellList.dockCellDropBefore::before {
+  top: 0;
+  bottom: auto;
+}
+.dockCellList.dockCellDropAfter::before {
+  top: auto;
+  bottom: 0;
+}
+.dockKind {
+  flex: none;
+  width: 40px;
+  color: var(--fg-subtle);
+  font-size: 10px;
+}
+.dockLength,
+.dockSize {
+  flex: none;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+.dockLength {
+  width: 52px;
+}
+.dockSize {
+  width: 58px;
+  color: var(--fg-subtle);
+}
+/* A narrow bin keeps the name, the length and the picture. */
+@container (max-width: 420px) {
+  .dockKind,
+  .dockSize {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------ stock */
+
+.stockBar {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stockForm {
+  flex: 1 1 160px;
+  min-width: 60px;
+  max-width: 240px;
+}
+
+.stockGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, min(var(--tile, 112px), 100%));
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: 8px;
+  padding: 8px;
+}
+.stockCell .dockName {
+  flex: none;
+  padding: 2px 2px 0;
+  font-size: 10px;
+  line-height: 1.3;
+}
+.stockEmpty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  text-align: center;
+}
+.stockSuggest {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.stockSuggest:hover {
+  text-decoration: underline;
+}
+.stockMeta {
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 2px;
+  font-size: 9px;
+  color: var(--fg-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stockDuration {
+  position: absolute;
+  left: 3px;
+  bottom: 3px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+/*
+ * A stock tile fetches a file; every other tile in this dock puts what you
+ * click straight on the screen. The badge is the only thing that says which,
+ * so it sits on the thumbnail rather than in the caption.
+ */
+.stockGet {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  border: 1px solid var(--border);
+  color: #fff;
+  pointer-events: none;
+}
+.stockCell:hover .stockGet {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #000;
+}
+/* Already downloaded: no longer an invitation, just a fact. */
+.stockGetHave,
+.stockCell:hover .stockGetHave {
+  background: rgba(0, 0, 0, 0.62);
+  border-color: var(--success);
+  color: var(--success);
+}

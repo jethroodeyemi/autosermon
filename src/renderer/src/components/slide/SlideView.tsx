@@ -22,8 +22,10 @@ import {
 } from '@shared/messages'
 import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
+import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { textStyleToCss } from './textCss'
 import { ScrollingText } from './ScrollingText'
+import { MediaFrame } from './MediaFrame'
 
 /** A message's words, going into one text box of its theme. */
 export interface MessageFill {
@@ -50,6 +52,12 @@ export interface SlideViewProps {
    * outputs the media layer has to show through.
    */
   transparency?: boolean
+  /**
+   * Videos hold their first frame instead of playing. For thumbnails: a grid
+   * of playing videos is a grid of decoders, and nobody reads a thumbnail by
+   * watching it move.
+   */
+  still?: boolean
   /**
    * When this went up, in wall-clock ms: scrolling text moves, in step with
    * every other screen. Absent (thumbnails, the editor) it stands still.
@@ -83,13 +91,39 @@ export const bgStyle = (bg: Background, resolveAsset?: (id: string) => string | 
   if (bg.type === 'gradient') return { background: bg.value }
   if (bg.type === 'image') {
     const url = bg.assetId ? resolveAsset?.(bg.assetId) : bg.value
+    // Scale + Blur and Custom Fit are elements of their own (see backgroundMedia); black shows past a custom one.
+    if (layeredFit(bg.fit)) return { background: '#000' }
     // "fill" is not a background-size; stretched is 100% 100%, and it used to fall back to the image's own size.
-    const size = bg.fit === 'contain' ? 'contain' : bg.fit === 'fill' ? '100% 100%' : 'cover'
     return url
-      ? { backgroundImage: `url("${url}")`, backgroundSize: size, backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }
+      ? {
+          backgroundImage: `url("${url}")`,
+          backgroundSize: backgroundSizeOf(bg.fit),
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat'
+        }
       : { background: '#000' }
   }
   return { background: '#000' }
+}
+
+/**
+ * The media a background paints as an element of its own rather than as CSS:
+ * a video always, and a picture in Scale + Blur or Custom Fit. Null for
+ * everything bgStyle paints by itself.
+ */
+export const backgroundMedia = (
+  bg: Background,
+  resolveAsset?: (id: string) => string | undefined
+): { kind: 'image' | 'video'; url: string } | null => {
+  if (bg.type === 'video') {
+    const url = bg.assetId ? resolveAsset?.(bg.assetId) : bg.value
+    return url ? { kind: 'video', url } : null
+  }
+  if (bg.type === 'image' && layeredFit(bg.fit) && bg.value !== 'transparent') {
+    const url = bg.assetId ? resolveAsset?.(bg.assetId) : bg.value
+    return url ? { kind: 'image', url } : null
+  }
+  return null
 }
 
 /** The time of day, kept current by itself so nothing else re-renders each minute. */
@@ -191,7 +225,8 @@ function useAutofit(
   innerRef: React.RefObject<HTMLDivElement>,
   base: number,
   mode: Autofit,
-  deps: unknown[]
+  deps: unknown[],
+  family: string
 ): number {
   const [size, setSize] = useState(base)
 
@@ -211,6 +246,27 @@ function useAutofit(
     ro.observe(outer)
     return () => ro.disconnect()
   }, [outerRef])
+
+  /*
+   * And when a font arrives. A face is fetched the first time something is
+   * set in it, so the first fit of a slide in Anton or Playfair Display is
+   * measured in the fallback, whose words are a different length: too wide
+   * and the real ones are left small, too narrow and they are cut off.
+   * Listening from before the first fit, so a quick load is not missed; and
+   * only to the box's own font and the Geist it falls back to, so a grid of
+   * slides does not all refit for a font none of them uses.
+   */
+  useLayoutEffect(() => {
+    const fonts = typeof document !== 'undefined' ? document.fonts : undefined
+    if (!fonts?.addEventListener) return
+    const wanted = new Set([family.toLowerCase(), 'geist'])
+    const refit = (e: Event): void => {
+      const faces = (e as FontFaceSetLoadEvent).fontfaces ?? []
+      if (faces.some((f) => wanted.has(f.family.replace(/["']/g, '').trim().toLowerCase()))) setResizes((n) => n + 1)
+    }
+    fonts.addEventListener('loadingdone', refit)
+    return () => fonts.removeEventListener('loadingdone', refit)
+  }, [family])
 
   useLayoutEffect(() => {
     const outer = outerRef.current
@@ -295,32 +351,10 @@ const StillText: React.FC<{
     layer.style.lineHeight,
     layer.style.fontFamily,
     scale
-  ])
+  ], layer.style.fontFamily)
 
   const css = textStyleToCss(layer.style, scale)
-
-  if (editing && onEditText) {
-    return (
-      <textarea
-        autoFocus
-        value={layer.text}
-        onChange={(e) => onEditText(layer.id, e.target.value)}
-        onClick={(e) => e.stopPropagation()}
-        onPointerDown={(e) => e.stopPropagation()}
-        style={{
-          ...css,
-          width: '100%',
-          height: '100%',
-          border: '1px solid rgba(255,255,255,.45)',
-          background: 'rgba(0,0,0,.25)',
-          resize: 'none',
-          outline: 0,
-          fontSize: baseSize * scale,
-          display: 'block'
-        }}
-      />
-    )
-  }
+  const typing = editing && !!onEditText
 
   return (
     <div
@@ -332,9 +366,25 @@ const StillText: React.FC<{
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        opacity: layer.style.boxBackground ? layer.style.boxOpacity / 100 : undefined
+        opacity: layer.style.boxBackground ? layer.style.boxOpacity / 100 : undefined,
+        outline: typing ? '1px solid rgba(255,255,255,.45)' : undefined,
+        outlineOffset: typing ? -1 : undefined
       }}
     >
+      {typing ? (
+        /*
+         * Typing happens in the box as it is drawn: same size, same place,
+         * same line breaks. It was a textarea laid over the box, which always
+         * starts at the top and ignores the fitted size, so centred words
+         * jumped up and grew the moment editing began.
+         */
+        <EditableText
+          innerRef={innerRef}
+          text={layer.text}
+          fontSize={fitted}
+          onChange={(text) => onEditText?.(layer.id, text)}
+        />
+      ) : (
       <div
         ref={innerRef}
         style={{
@@ -370,8 +420,77 @@ const StillText: React.FC<{
               </ul>
             )}
       </div>
+      )}
     </div>
   )
+}
+
+/**
+ * The words of a text box, editable where they stand.
+ *
+ * Uncontrolled on purpose: React never rewrites the text while it is being
+ * typed (that is what moves a caret), it only reads it back. The words are
+ * put in once, when editing starts, and the box's fit keeps sizing them as
+ * they change, exactly as it does on the screen.
+ */
+const EditableText: React.FC<{
+  innerRef: React.RefObject<HTMLDivElement>
+  text: string
+  fontSize: number
+  onChange: (text: string) => void
+}> = ({ innerRef, text, fontSize, onChange }) => {
+  const initial = useRef(text)
+  useLayoutEffect(() => {
+    const el = innerRef.current
+    if (!el) return
+    el.textContent = initial.current
+    el.focus()
+    // The caret at the end, where a textarea put it.
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    range.collapse(false)
+    const sel = window.getSelection()
+    sel?.removeAllRanges()
+    sel?.addRange(range)
+  }, [innerRef])
+  return (
+    <div
+      ref={innerRef}
+      contentEditable="plaintext-only"
+      suppressContentEditableWarning
+      spellCheck={false}
+      data-editing-text=""
+      onInput={(e) => onChange(readEditable(e.currentTarget))}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+      style={{
+        fontSize,
+        whiteSpace: 'pre-wrap',
+        textWrap: 'balance',
+        overflowWrap: 'anywhere',
+        width: '100%',
+        outline: 0,
+        cursor: 'text',
+        caretColor: 'currentColor',
+        // An empty box still has a line to click into.
+        minHeight: '1lh'
+      }}
+    />
+  )
+}
+
+/**
+ * What was typed, as plain text with its line breaks.
+ *
+ * innerText is what the eye reads, newlines included. A box ending in a line
+ * break carries one extra placeholder break the browser adds so the empty
+ * last line has height; that one is not the operator's.
+ */
+const readEditable = (el: HTMLElement): string => {
+  const text = el.innerText.replace(/\r\n?/g, '\n')
+  const last = el.lastChild
+  return last && last.nodeName === 'BR' && text.endsWith('\n') ? text.slice(0, -1) : text
 }
 
 const LayerView: React.FC<{
@@ -385,7 +504,8 @@ const LayerView: React.FC<{
   onEditText?: (id: string, text: string) => void
   clock?: number
   message?: { text: string; values: Record<string, string> }
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message }) => {
+  still?: boolean
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still }) => {
   switch (layer.kind) {
     case 'text':
       return (
@@ -507,16 +627,20 @@ const LayerView: React.FC<{
           </div>
         )
       }
-      const common: React.CSSProperties = {
-        width: '100%',
-        height: '100%',
-        objectFit: layer.fit,
-        borderRadius: layer.radius * scale
-      }
-      return layer.kind === 'image' ? (
-        <img src={url} alt="" style={common} draggable={false} />
-      ) : (
-        <video src={url} style={common} autoPlay={layer.autoplay} loop={layer.loop} muted={layer.muted} playsInline />
+      // A still (a thumbnail) holds the first frame: MediaFrame keeps the thumbnails' video rules.
+      return (
+        <MediaFrame
+          kind={layer.kind}
+          src={url}
+          fit={layer.fit}
+          crop={layer.crop}
+          autoPlay={layer.autoplay}
+          loop={layer.loop}
+          muted={layer.muted}
+          still={still}
+          radius={layer.radius * scale}
+          tag="layer"
+        />
       )
     }
 
@@ -533,6 +657,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
   timerActive = false,
   resolveAsset,
   transparency,
+  still,
   selectedLayerId,
   onSelectLayer,
   onLayerPointerDown,
@@ -555,12 +680,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
     ? (slide.layers.find((l) => l.kind === 'text' && l.id === message.layerId) ??
         slide.layers.find((l) => l.kind === 'text'))?.id ?? null
     : null
-  const videoBg =
-    slide.background.type === 'video'
-      ? slide.background.assetId
-        ? resolveAsset?.(slide.background.assetId)
-        : slide.background.value
-      : undefined
+  const mediaBg = backgroundMedia(slide.background, resolveAsset)
 
   return (
     <div
@@ -574,14 +694,18 @@ export const SlideView: React.FC<SlideViewProps> = ({
         ...style
       }}
     >
-      {videoBg && (
-        <video
-          src={videoBg}
+      {mediaBg && (
+        <MediaFrame
+          kind={mediaBg.kind}
+          src={mediaBg.url}
+          fit={slide.background.fit}
+          crop={slide.background.crop}
           autoPlay={slide.background.autoplay !== false}
           loop={slide.background.loop !== false}
           muted={slide.background.muted !== false}
-          playsInline
-          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: slide.background.fit ?? 'cover' }}
+          still={still}
+          style={{ position: 'absolute', inset: 0 }}
+          tag="background"
         />
       )}
       {typeof slide.background.dim === 'number' && slide.background.dim > 0 && (
@@ -630,6 +754,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
               onEditText={onEditText}
               clock={clock}
               message={message && layer.id === messageLayerId ? message : undefined}
+              still={still}
             />
           </div>
         ))}

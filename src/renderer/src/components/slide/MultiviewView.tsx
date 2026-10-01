@@ -11,8 +11,10 @@
  * approximation: it is the same component, painted small.
  */
 import React from 'react'
-import type { DisplayLayout, Output, ProgramState, Theme } from '@shared/types'
+import type { DisplayLayout, Output, ProgramState, StageLayout, Theme } from '@shared/types'
+import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { ProgramView } from './ProgramView'
+import { StageView } from './StageView'
 
 export interface MultiviewProps {
   state: ProgramState
@@ -27,6 +29,9 @@ export interface MultiviewProps {
   resolveAsset?: (id: string) => string | undefined
   /** Rendered small inside the operator's panel rather than on a screen. */
   preview?: boolean
+  /** Stage screens' tiles paint their stage layout. */
+  stageLayouts?: StageLayout[]
+  itemName?: (id: string) => string | undefined
 }
 
 /** Columns that keep tiles as close to square as the count allows. */
@@ -47,7 +52,9 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
   timerActive = false,
   timerHidden = false,
   resolveAsset,
-  preview
+  preview,
+  stageLayouts = [],
+  itemName
 }) => {
   /*
    * Everything but this screen.
@@ -96,18 +103,36 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
     >
       {shown.map((output) => (
         <div key={output.id} style={{ position: 'relative', lineHeight: 0 }}>
-          <ProgramView
-            state={state}
-            output={output}
-            themes={themes}
-            width={tileWidth}
-            layouts={layouts}
-            timerSeconds={timerSeconds}
-            timerActive={timerActive}
-            timerHidden={timerHidden}
-            resolveAsset={resolveAsset}
-            preview={preview}
-          />
+          {isStageOutput(output) ? (
+            <StageView
+              layout={stageLayoutFor(stageLayouts, output)}
+              state={state}
+              output={output}
+              themes={themes}
+              width={tileWidth}
+              layouts={layouts}
+              timerSeconds={timerSeconds}
+              timerActive={timerActive}
+              resolveAsset={resolveAsset}
+              itemName={itemName}
+              preview={preview}
+              stageLayouts={stageLayouts}
+              timerHidden={timerHidden}
+            />
+          ) : (
+            <ProgramView
+              state={state}
+              output={output}
+              themes={themes}
+              width={tileWidth}
+              layouts={layouts}
+              timerSeconds={timerSeconds}
+              timerActive={timerActive}
+              timerHidden={timerHidden}
+              resolveAsset={resolveAsset}
+              preview={preview}
+            />
+          )}
           <span
             style={{
               position: 'absolute',

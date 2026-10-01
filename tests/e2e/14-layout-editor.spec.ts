@@ -293,3 +293,46 @@ test.describe('saving', () => {
     await closeLayout()
   })
 })
+
+test.describe('keys', () => {
+  test('arrows nudge, Ctrl+Z and Ctrl+Y undo and redo, Ctrl+S saves and stays, and the live deck keys stay out', async () => {
+    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+    // The region's place, as the caption under the stage reads it.
+    const place = editor.getByText(/^x -?\d+% y -?\d+%/)
+    await expect(place).toBeVisible()
+    const start = await place.innerText()
+    const x = (text: string): number => Number(/^x (-?\d+)%/.exec(text)?.[1] ?? NaN)
+
+    // Nothing has the keyboard but the editor.
+    await h.page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.())
+    for (let i = 0; i < 3; i += 1) await h.page.keyboard.press('ArrowLeft')
+    await expect.poll(async () => x(await place.innerText())).toBe(Math.max(0, x(start) - 3))
+    // A run of presses is one step back.
+    await h.page.keyboard.press('Control+z')
+    await expect(place).toHaveText(start)
+    await h.page.keyboard.press('Control+y')
+    await expect.poll(async () => x(await place.innerText())).toBe(Math.max(0, x(start) - 3))
+    await h.page.keyboard.press('Control+Shift+z')
+    await h.page.keyboard.press('Control+z')
+    await expect(place).toHaveText(start)
+
+    // Shift+B is the live blackout everywhere else; here it does nothing to the room.
+    await h.page.keyboard.press('Shift+B')
+    await h.page.waitForTimeout(300)
+    expect((await invoke<{ blackout: boolean }>(h.page, 'program:state')).blackout).toBe(false)
+
+    // Ctrl+S saves without closing.
+    const before = JSON.stringify(await layouts())
+    await h.page.getByText('Show on output', { exact: true }).click()
+    await expect(h.page.getByText('Unsaved', { exact: true })).toBeVisible()
+    await h.page.keyboard.press('Control+s')
+    await expect(h.page.getByText('Unsaved', { exact: true })).toHaveCount(0)
+    await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
+    await expect.poll(async () => JSON.stringify(await layouts()) !== before).toBe(true)
+    // And put back as it was.
+    await h.page.getByText('Show on output', { exact: true }).click()
+    await h.page.keyboard.press('Control+s')
+    await expect.poll(async () => JSON.stringify(await layouts())).toBe(before)
+    await closeLayout()
+  })
+})

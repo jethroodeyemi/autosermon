@@ -11,27 +11,36 @@ import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { ProgramView } from '@/components/slide/ProgramView'
 import { MultiviewView } from '@/components/slide/MultiviewView'
+import { StageView } from '@/components/slide/StageView'
+import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
 
-/** Measures a box so ProgramView can be told an exact pixel width. */
-function useMeasuredWidth(): [React.RefObject<HTMLDivElement>, number] {
+/**
+ * Measures the space the preview has, so ProgramView can be told an exact
+ * pixel width that fits it both ways: the operator sets the panel's height
+ * by dragging the seam under it, and a 16:9 picture as wide as the column
+ * would run off its foot.
+ */
+function useMeasuredBox(): [React.RefObject<HTMLDivElement>, { w: number; h: number }] {
   const ref = useRef<HTMLDivElement>(null)
-  const [w, setW] = useState(0)
+  const [box, setBox] = useState({ w: 0, h: 0 })
   useEffect(() => {
     const el = ref.current
     if (!el) return
+    const take = (w: number, h: number): void =>
+      setBox((prev) => (Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5 ? prev : { w, h }))
     const ro = new ResizeObserver((entries) => {
-      const next = entries[0]?.contentRect.width ?? 0
-      setW((prev) => (Math.abs(prev - next) < 0.5 ? prev : next))
+      const r = entries[0]?.contentRect
+      if (r) take(r.width, r.height)
     })
     ro.observe(el)
-    setW(el.clientWidth)
+    take(el.clientWidth, el.clientHeight)
     return () => ro.disconnect()
   }, [])
-  return [ref, w]
+  return [ref, box]
 }
 
 const displayNumber = (displays: DisplayInfo[], id: number | null): number =>
@@ -46,6 +55,10 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const program = useStore((st) => st.program)
   const layouts = useStore((st) => st.layouts)
   const themes = useStore((st) => st.themes)
+  // Stage screens' previews paint their stage layouts, the Item object by name.
+  const stageLayouts = useStore((st) => st.stageLayouts)
+  const items = useStore((st) => st.items)
+  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
   const webGate = useEntitlement('webOutput')
   const displays = useStore((st) => st.displays)
   const timer = useStore((st) => st.timer)
@@ -79,15 +92,24 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const { menu, openAt, openUnder } = useMenu()
   const { push } = useToast()
   const resolveAsset = useAssetResolver()
-  const [previewRef, previewWidth] = useMeasuredWidth()
+  const [areaRef, area] = useMeasuredBox()
 
   /*
    * Which output the preview mirrors. "all" tiles every one, which is how an
    * operator sees that two screens disagree — the single most useful thing a
    * multi-screen setup can show them.
    */
-  const [watching, setWatching] = useState<string>('all')
+  const watching = useStore((st) => st.programWatching)
+  const setWatching = useStore((st) => st.setProgramWatching)
   const shown = program.outputs.find((o) => o.id === watching) ?? program.outputs[0] ?? null
+  const multiview = watching === 'all' && program.outputs.length > 1
+  /*
+   * One screen fills the space it has, as wide as fits both its width and its
+   * height. The grid of every screen takes the full width and scrolls when
+   * there are more screens than the height shows.
+   */
+  const previewWidth =
+    area.w <= 0 ? 0 : multiview || area.h <= 0 ? Math.floor(area.w) : Math.floor(Math.min(area.w, (area.h * 16) / 9))
   // Two per row, so four screens stay legible in a panel this size.
   const tileWidth = Math.max(0, Math.floor((previewWidth - 8) / 2))
 
@@ -253,11 +275,16 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
    * off" and every tile is tagged. A line of prose repeating that was three
    * ways of saying the same thing in one glance.
    */
-  const liveNames = program.outputs.filter((o) => o.enabled).map((o) => o.name)
+  // A screen cut by its own blackout is not live, and says so.
+  const liveNames = program.outputs.filter((o) => o.enabled && !o.blackout).map((o) => o.name)
+  const cutNames = program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)
+  const cut = cutNames.length ? `${cutNames.join(', ')} blacked out` : ''
   const status = program.blackout
     ? 'Blacked out'
     : program.live
-      ? `Live on ${liveNames.length ? liveNames.join(', ') : 'no screen'}`
+      ? liveNames.length
+        ? [`Live on ${liveNames.join(', ')}`, cut].filter(Boolean).join(' · ')
+        : cut || 'Live on no screen'
       : ''
 
   return (
@@ -296,14 +323,14 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         ))}
       </div>
 
+      <div ref={areaRef} className={s.previewArea}>
       <div
-        ref={previewRef}
         className={s.preview}
         onContextMenu={(e) => openAt(e, previewItems())}
-        style={{ aspectRatio: previewWidth ? undefined : '16 / 9' }}
+        style={previewWidth ? { width: previewWidth } : { width: '100%', aspectRatio: '16 / 9' }}
       >
         {previewWidth > 0 &&
-          (watching === 'all' && program.outputs.length > 1 ? (
+          (multiview ? (
             /* The same grid a multiview output paints, so the panel and the
                gallery screen cannot disagree about what is on the walls. */
             <MultiviewView
@@ -317,6 +344,24 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
               timerHidden={timer.hidden}
               resolveAsset={resolveAsset}
               preview
+              stageLayouts={stageLayouts}
+              itemName={itemName}
+            />
+          ) : isStageOutput(shown) ? (
+            <StageView
+              layout={stageLayoutFor(stageLayouts, shown)}
+              state={program}
+              output={shown}
+              themes={themes}
+              width={previewWidth}
+              layouts={layouts}
+              timerSeconds={timer.remaining}
+              timerActive={timer.running}
+              resolveAsset={resolveAsset}
+              itemName={itemName}
+              preview
+              stageLayouts={stageLayouts}
+              timerHidden={timer.hidden}
             />
           ) : (
             <ProgramView
@@ -337,11 +382,14 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           this off the slide alone painted the empty-state sentence over a
           background that was up and playing.
         */}
-        {!program.content && !program.media && !program.props?.length && !program.messages?.length && !program.blackout && (
+        {/* A stage screen always shows its layout, so it is never "nothing". */}
+        {!program.content && !program.media && !program.props?.length && !program.messages?.length && !program.blackout &&
+          !(isStageOutput(shown) && !(watching === 'all' && program.outputs.length > 1)) && (
           <div className={s.previewEmpty}>
             <span className="pretty">Nothing on screen</span>
           </div>
         )}
+      </div>
       </div>
 
       <div className={s.statusRow}>

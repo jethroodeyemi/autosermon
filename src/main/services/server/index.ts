@@ -181,7 +181,8 @@ const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemI
   if (index < 0) return { ok: false, error: 'already on the first slide' }
   if (index >= slides.length) return { ok: false, error: 'already on the last slide' }
 
-  program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] })
+  // Next and Previous from the API and the phone remote send the slide live, actions and all.
+  program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] }, { actions: true })
   return { ok: true, itemId: content.itemId, slideIndex: index }
 }
 
@@ -189,10 +190,11 @@ const controls: Controls = {
   programState,
   timerState,
 
-  show: async (content) => {
+  // Actions only when the caller is sending a slide live; a sync peer's mirror passes none.
+  show: async (content, opts) => {
     const program = ctxOrThrow().services.program
     if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
-    program.show(content)
+    program.show(content, { actions: opts?.actions === true })
   },
 
   // Every layer, props included: what Clear means on the desk, the remote and the API.
@@ -245,6 +247,12 @@ const controls: Controls = {
     const program = ctxOrThrow().services.program
     if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearMessages()
+  },
+
+  setStageMessage: async (text) => {
+    const program = ctxOrThrow().services.program
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
+    program.setStageMessage(text)
   },
 
   showProp: async (id) => {
@@ -343,10 +351,13 @@ const layoutFor = (id: Id | null, target: 'scripture' | 'notes'): DisplayLayout 
  * A browser is a screen like any other, so it takes its theme from one the
  * operator chose. Null — or a screen that has since been removed — falls back
  * to the first one that is switched on, and then to the program defaults.
+ *
+ * Audience screens only: the browser display paints the program, and a stage
+ * screen's layout is not something it can show.
  */
 const mirroredOutput = (): Output | null => {
   const settings = ctxRef?.settings()
-  const outputs = ctxRef?.services.program?.state().outputs ?? []
+  const outputs = (ctxRef?.services.program?.state().outputs ?? []).filter((o) => o.role !== 'stage')
   const wanted = settings?.display.web.outputId ?? null
   return outputs.find((o) => o.id === wanted) ?? outputs.find((o) => o.enabled) ?? outputs[0] ?? null
 }
@@ -380,6 +391,8 @@ const displayConfig = (): Record<string, unknown> => {
     mirroring: mirror?.name ?? '',
     // The layers the mirrored screen paints: a browser follows that screen's routing too.
     layers: coerceOutputLayers(mirror?.layers),
+    // Its own colour (a livestream's green), wherever nothing covers it.
+    background: mirror?.role === 'stage' ? null : (mirror?.background ?? null),
     /*
      * This computer's clock as the frame left it. Scrolling text keeps time
      * from when a prop went up, by this clock; a phone or a smart TV whose own

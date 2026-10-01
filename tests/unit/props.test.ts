@@ -262,9 +262,16 @@ describe('the props layer', () => {
 })
 
 describe('the sample props', () => {
-  it('are the three shipped designs, transparent, and survive a save', () => {
+  it('are the six shipped designs, transparent, and survive a save', () => {
     const samples = sampleProps(1)
-    expect(samples.map((p) => p.id)).toEqual(['prop-announcements', 'prop-lower-third', 'prop-corner-text'])
+    expect(samples.map((p) => p.id)).toEqual([
+      'prop-announcements',
+      'prop-lower-third',
+      'prop-corner-text',
+      'prop-countdown',
+      'prop-website',
+      'prop-title-card'
+    ])
     for (const p of samples) {
       expect(p.slide.background.type).toBe('none')
       // Every layer, scrolling included, reads back exactly as it was written.
@@ -275,7 +282,7 @@ describe('the sample props', () => {
     // Nothing a church would have to find and replace.
     expect(JSON.stringify(samples)).toContain('Your church')
     const ticker = samples[0].slide.layers.find((l) => l.kind === 'text' && l.scroll?.enabled)
-    expect(ticker, 'the announcements bar scrolls').toBeTruthy()
+    expect(ticker, 'the announcement ticker scrolls').toBeTruthy()
   })
 
   it('a prop with no slide is not a prop', () => {

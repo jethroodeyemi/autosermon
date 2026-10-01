@@ -147,7 +147,7 @@ export const GETTING_STARTED: DocGroup = {
           steps: [
             'Open Bible in the header.',
             'Click Output off in the header. It changes to Output on and the output screen opens.',
-            'In the Live transcription panel on the right, press Start (Shift+T). If the speech model is still downloading, transcription starts when it finishes.',
+            'In the Live transcription panel at the bottom left, press Start (Shift+T). If the speech model is still downloading, transcription starts when it finishes.',
             'Say a reference out loud, such as “John 3:16”.',
             'The verse appears in the Detected panel on the left. Click it to send it to the screen. The Program panel shows what the congregation sees.',
             'To send detected verses without clicking, turn on Auto live at the top of the Detected panel.'

@@ -349,7 +349,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
       </label>
       {theme && (
         <span className={r.preview}>
-          <SlideViewAuto transparency
+          <SlideViewAuto transparency still
             slide={theme.slide}
             resolveAsset={resolveAsset}
             message={{ layerId: messageTextLayerId(theme.slide, theme.textLayerId), text, values }}

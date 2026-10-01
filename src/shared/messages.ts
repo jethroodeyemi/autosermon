@@ -6,7 +6,7 @@
  * and the unit tests. The browser display carries its own copy of the
  * tokeniser in server/pages.ts; the tests pin the two together.
  */
-import type { Layer, Message, MessageTheme, ProgramMessage, Slide, TextLayer, TextStyle } from './types'
+import type { Id, Layer, Message, MessageTheme, ProgramMessage, Slide, TextLayer, TextStyle } from './types'
 import { CANVAS, defaultTextStyle } from './defaults'
 import { DEFAULT_SCROLL, paintableSlide } from './props'
 
@@ -242,8 +242,8 @@ const base = (id: string, name: string, rect: Layer['rect']) => ({
   locked: false
 })
 
-const bar = (id: string, rect: Layer['rect'], fill: string): Layer => ({
-  ...base(id, 'Bar', rect),
+const bar = (id: string, rect: Layer['rect'], fill: string, name = 'Bar'): Layer => ({
+  ...base(id, name, rect),
   kind: 'shape',
   shape: 'rectangle',
   fill,
@@ -271,7 +271,10 @@ const themeSlide = (id: string, layers: Layer[]): Slide => ({
 
 /**
  * The message themes a new library opens with: a ticker along the bottom, a
- * banner across the top. Laid down once, like the sample props.
+ * banner across the top, a notice in the corner and an alert across the
+ * middle of everything. Each has the one text box the message goes in. Laid
+ * down whole when there is no file, like the sample props; a library from
+ * before gets the ones it has not seen, once (MESSAGE_THEMES_ADDED_IN).
  */
 export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
   const W = CANVAS.width
@@ -307,8 +310,57 @@ export const sampleMessageThemes = (now = Date.now()): MessageTheme[] => {
           autofit: 'shrink'
         })
       ])
+    },
+    // A card in the top right corner with a gold edge: a nursery call, a car with its lights on.
+    {
+      id: 'msgtheme-corner-notice',
+      name: 'Corner notice',
+      textLayerId: 'msgtheme-corner-notice-text',
+      createdAt: now,
+      updatedAt: now,
+      slide: themeSlide('msgtheme-corner-notice', [
+        bar('msgtheme-corner-notice-card', { x: W - 700, y: 60, w: 640, h: 190 }, 'rgba(8,12,20,.88)', 'Card'),
+        bar('msgtheme-corner-notice-edge', { x: W - 700, y: 60, w: 10, h: 190 }, '#f5b942', 'Accent'),
+        words('msgtheme-corner-notice-text', { x: W - 666, y: 60, w: 586, h: 190 }, {
+          fontFamily: 'Inter',
+          fontSize: 42,
+          fontWeight: 600,
+          align: 'left',
+          lineHeight: 1.2,
+          autofit: 'shrink'
+        })
+      ])
+    },
+    // Everything dimmed and the words large on a red band: for what everyone must see now.
+    {
+      id: 'msgtheme-alert',
+      name: 'Alert',
+      textLayerId: 'msgtheme-alert-text',
+      createdAt: now,
+      updatedAt: now,
+      slide: themeSlide('msgtheme-alert', [
+        bar('msgtheme-alert-scrim', { x: 0, y: 0, w: W, h: H }, 'rgba(0,0,0,.6)', 'Scrim'),
+        bar('msgtheme-alert-band', { x: 0, y: 380, w: W, h: 320 }, 'rgba(190,24,36,.94)', 'Band'),
+        words('msgtheme-alert-text', { x: 140, y: 380, w: W - 280, h: 320 }, {
+          fontFamily: 'Inter',
+          fontSize: 76,
+          fontWeight: 700,
+          lineHeight: 1.15,
+          autofit: 'shrink'
+        })
+      ])
     }
   ]
+}
+
+/**
+ * The sample message themes by the message-themes-file version that first
+ * shipped them; a library written before is given the ones it has never had,
+ * once (library.ts). The ticker and the banner shipped with the file.
+ */
+export const MESSAGE_THEMES_ADDED_IN: Readonly<Record<Id, number>> = {
+  'msgtheme-corner-notice': 2,
+  'msgtheme-alert': 2
 }
 
 /** The messages a new library opens with, one of them with a fill-in and one with the timer. */
@@ -327,7 +379,7 @@ export const sampleMessages = (now = Date.now()): Message[] => [
     id: 'msg-nursery',
     name: 'Nursery call',
     text: 'Parent of {Child}, please come to the nursery',
-    themeId: 'msgtheme-top-banner',
+    themeId: 'msgtheme-corner-notice',
     dismiss: 30,
     values: {},
     createdAt: now,

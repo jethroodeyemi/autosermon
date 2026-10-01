@@ -18,8 +18,9 @@
  * for the order the file stores.
  */
 
-import { textSlide } from '@shared/defaults'
-import type { Slide } from '@shared/types'
+import { CANVAS, textSlide } from '@shared/defaults'
+import { coerceCrop } from '@shared/media-fit'
+import type { MediaCrop, MediaFit, Slide } from '@shared/types'
 import { canonicalGroup, stripRtf } from '../importers'
 
 /** One field as it came off the wire. */
@@ -209,6 +210,19 @@ export interface ProSlide {
    * is often nothing else: a flyer, with no words in the file at all.
    */
   media: string[]
+  /**
+   * How the cue scales each of those files, by the same path, where it says
+   * anything but ProPresenter's default (Scale to Fit, which the file leaves
+   * out). Absent when no file on the cue is set to anything else.
+   */
+  fits?: Record<string, ProMediaFit>
+}
+
+/** A media file's scaling on a cue, as this app's fit. */
+export interface ProMediaFit {
+  fit: MediaFit
+  /** With `fit: 'custom'`. */
+  crop?: MediaCrop
 }
 
 export interface ParsedPresentation {
@@ -373,6 +387,102 @@ export const mediaIn = (bytes: Uint8Array | undefined): string[] => {
   return out
 }
 
+/* ------------------------------------------------------- media scaling --- */
+
+/**
+ * ProPresenter's scaling for a media element, read from its drawing
+ * properties (field 1 of the image or video properties, fields 5 and 6 of the
+ * media element).
+ *
+ * Field 1 there is the scale behaviour: 0 Scale to Fit, 1 Scale to Fill,
+ * 2 Stretch to Fill, 3 Custom. Field 2 is the blur that makes Scale to Fit
+ * into Scale + Blur. Field 5 is the file's own size and field 7 the custom
+ * bounds, a rectangle in the frame's own coordinates. Across the church's
+ * workspace 37 media elements set 1, 2 or 3 and the other ~440 leave the
+ * field out — proto3 writes no default — which is Scale to Fit, and is
+ * answered with null so the importer keeps its own choice for those.
+ */
+const mediaFitOf = (media: Message, frame: { w: number; h: number }): ProMediaFit | null => {
+  const props = childOf(firstOf(media, 5)) ?? childOf(firstOf(media, 6))
+  const drawing = nested(props, 1)
+  if (!drawing) return null
+  const scale = firstOf(drawing, 1)?.value ?? 0
+  const blurred = (firstOf(drawing, 2)?.value ?? 0) !== 0
+  if (scale === 0) return blurred ? { fit: 'blur' } : null
+  if (scale === 1) return { fit: 'cover' }
+  if (scale === 2) return { fit: 'fill' }
+  if (scale !== 3) return null
+
+  /*
+   * Custom: the bounds, against the size Scale to Fit would give the file in
+   * this frame. Ours is a scale of that size and a centre offset in percent of
+   * the frame, so it needs no pixel sizes once it is read.
+   */
+  const natural = nested(drawing, 5)
+  const bounds = nested(drawing, 7)
+  const nw = float64(firstOf(natural, 1))
+  const nh = float64(firstOf(natural, 2))
+  const origin = nested(bounds, 1)
+  const size = nested(bounds, 2)
+  const bw = float64(firstOf(size, 1))
+  const bh = float64(firstOf(size, 2))
+  if (!(nw > 0 && nh > 0 && bw > 0 && bh > 0 && frame.w > 0 && frame.h > 0)) return { fit: 'custom', crop: { scale: 1, x: 0, y: 0 } }
+  const fitted = Math.min(frame.w / nw, frame.h / nh)
+  // Four places, and never -0: a picture ProPresenter centred reads as exactly 0, not -7.8e-15.
+  const tidy = (n: number): number => Math.round(n * 10_000) / 10_000 || 0
+  const crop = coerceCrop({
+    scale: tidy((bw / (nw * fitted) + bh / (nh * fitted)) / 2),
+    x: tidy(((float64(firstOf(origin, 1)) + bw / 2 - frame.w / 2) / frame.w) * 100),
+    y: tidy(((float64(firstOf(origin, 2)) + bh / 2 - frame.h / 2) / frame.h) * 100)
+  })
+  return { fit: 'custom', crop }
+}
+
+/** The scaling of every media file a cue names, by the path mediaIn gives it; only those set to something. */
+const mediaFitsOf = (cue: Message): Record<string, ProMediaFit> | undefined => {
+  const out: Record<string, ProMediaFit> = {}
+  let any = false
+  const take = (media: Message | null, frame: { w: number; h: number }): void => {
+    if (!media) return
+    const url = firstOf(media, 2)
+    const [path] = url ? mediaIn(url.bytes) : []
+    if (!path) return
+    const fit = mediaFitOf(media, frame)
+    if (!fit) return
+    out[path] = fit
+    any = true
+  }
+  const screen = { w: CANVAS.width, h: CANVAS.height }
+  for (const action of fieldsOf(cue, 10)) {
+    const body = decodeMessage(action.bytes)
+    // A media action: the cue's own background, on the whole screen.
+    take(nested(body, 20, 5), screen)
+    // A slide's elements whose fill is a picture or a video, in the element's own box.
+    const slide = childOf(firstOf(body, 23))
+    for (const base of fieldsOf(slide, 2)) {
+      for (const outer of fieldsOf(decodeMessage(base.bytes), 1)) {
+        for (const inner of fieldsOf(decodeMessage(outer.bytes), 1)) {
+          for (const box of fieldsOf(decodeMessage(inner.bytes), 1)) {
+            const element = decodeMessage(box.bytes)
+            const media = nested(element, 9, 3)
+            if (!media) continue
+            const extent = nested(element, 3, 2)
+            take(media, { w: float64(firstOf(extent, 1)), h: float64(firstOf(extent, 2)) })
+          }
+        }
+      }
+    }
+  }
+  return any ? out : undefined
+}
+
+/** The scaling a cue sets, read only when it names media at all: most cues are words alone. */
+const fitsFor = (cue: Message, media: string[]): Pick<ProSlide, 'fits'> => {
+  if (media.length === 0) return {}
+  const fits = mediaFitsOf(cue)
+  return fits ? { fits } : {}
+}
+
 /**
  * Reads a .pro file into the slides it holds, in playing order.
  *
@@ -460,6 +570,7 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
     for (const uuid of group.cues) {
       const cue = cues.get(uuid)
       if (!cue) continue
+      const media = mediaIn(cueBytes.get(uuid))
       slides.push({
         uuid,
         lines: linesOf(cue),
@@ -469,7 +580,8 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
         // name. It is usually the slide's number, which is what makes it worth
         // keeping: it is the only in-file evidence of the intended order.
         label: stringAt(cue, 2).trim() || null,
-        media: mediaIn(cueBytes.get(uuid))
+        media,
+        ...fitsFor(cue, media)
       })
     }
   }
@@ -487,13 +599,15 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
     if (claimed.has(uuid)) continue
     const cue = cues.get(uuid)
     if (!cue) continue
+    const media = mediaIn(cueBytes.get(uuid))
     slides.push({
       uuid,
       lines: linesOf(cue),
       group: null,
       colour: null,
       label: stringAt(cue, 2).trim() || null,
-      media: mediaIn(cueBytes.get(uuid))
+      media,
+      ...fitsFor(cue, media)
     })
   }
 

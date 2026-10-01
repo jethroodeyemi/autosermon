@@ -93,6 +93,8 @@ export interface Services {
     getSchedule: (id: string) => import('../shared/types').Schedule | undefined
     getProp: (id: string) => import('../shared/types').Prop | undefined
     getMessage: (id: string) => import('../shared/types').Message | undefined
+    /** A stage layout by id: a slide's stage action skips one that has been deleted. */
+    getStageLayout: (id: string) => import('../shared/types').StageLayout | undefined
     /** Every message, in the library's order: the LAN API and the phone page list them. */
     messages: () => import('../shared/types').Message[]
     /** The theme a message is shown in: its own, else the first there is. */
@@ -162,6 +164,8 @@ export interface Services {
     scheduleFromText: (text: string) => Promise<import('../shared/types').Session[]>
   }
   media?: {
+    /** One asset by id, internal ones included; undefined when it is not in the library. */
+    get: (id: import('../shared/types').Id) => import('../shared/types').MediaAsset | undefined
     /**
      * The same importer the file picker uses: hashing, dedupe and thumbnails.
      * `internal` keeps what it adds out of every media list, for the pictures
@@ -191,10 +195,13 @@ export interface Services {
      * A caller that records what it showed has to read it: the director did
      * not, and believed itself to be following a choir through slides that a
      * scripture card was refusing one after another.
+     *
+     * `actions` runs a slide's actions with it: for whatever sends a slide
+     * live, never for a repaint or a sync peer's mirror (see program.ts).
      */
     show: (
       content: import('../shared/types').ProgramContent,
-      opts?: { holdMs?: number; rank?: import('./services/program').ShowRank; heardAt?: number; settled?: boolean }
+      opts?: import('./services/program').ShowOptions
     ) => boolean
     /**
      * The slide and the media, leaving the props up.
@@ -243,6 +250,10 @@ export interface Services {
     state: () => import('../shared/types').ProgramState
     /** Cut the audience display to black without losing what is loaded. */
     blackout: (on: boolean) => void
+    /** The stage message: shown with words, taken down with null. */
+    setStageMessage: (text: string | null) => void
+    /** Switches one stage screen to a layout, or every stage screen with a null output. */
+    setStageLayout: (outputId: string | null, layoutId: string) => void
   }
   timer?: {
     state: () => import('../shared/types').TimerState
@@ -254,7 +265,18 @@ export interface Services {
      * left, not fifteen, and a back screen counting down from fifteen is worse
      * than no clock at all.
      */
-    startSession: (id: string, elapsedSeconds?: number) => void
+    startSession: (id: string, elapsedSeconds?: number, options?: { screens?: boolean }) => void
+    /**
+     * The transport, as the Timer's own buttons, for a slide's timer actions.
+     * `next` with `screens: false` moves the clock on without the next
+     * session's trigger slide or clear, as `startSession` does.
+     */
+    start: () => void
+    pause: () => void
+    reset: () => void
+    next: (options?: { screens?: boolean }) => void
+    /** Whether the loaded schedule has this session. */
+    hasSession: (id: string) => boolean
     /** The running schedule item's name, or null when nothing is running. */
     currentSessionName: () => string | null
     /** The order of service loaded in the Timer, which is the one being run. */

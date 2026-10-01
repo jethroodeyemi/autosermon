@@ -10,6 +10,7 @@ import React, { useState } from 'react'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
+import { SlideActionBadges } from './slideActions'
 import { MEDIA_DRAG, mediaDragIds } from '@/components/media/shared'
 import s from './service.module.css'
 
@@ -268,6 +269,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                   <span style={{ width: 96, color: 'var(--fg-ghost)', fontSize: 11 }}>—</span>
                 )}
                 <span className={s.listText}>{slideExcerpt(slide)}</span>
+                {slide.actions?.length ? <SlideActionBadges actions={slide.actions} inline /> : null}
                 <span className={s.listActions}>
                   <Button
                     variant="golive"

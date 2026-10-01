@@ -21,6 +21,7 @@ import {
   builtInTemplates,
   builtInThemes,
   defaultLayouts,
+  defaultStageLayouts,
   gradientBg,
   makeId,
   noFill,
@@ -48,12 +49,14 @@ import type {
   Schedule,
   ServiceItem,
   Slide,
+  StageLayout,
   TextStyle,
   TextTemplate,
   Theme
 } from '@shared/types'
-import { sampleProps } from '@shared/props'
-import { sampleMessageThemes, sampleMessages } from '@shared/messages'
+import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
+import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@shared/messages'
+import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
@@ -76,6 +79,7 @@ import {
   coercePlaylist,
   coerceProp,
   coerceSchedule,
+  coerceStageLayout,
   coerceTemplate,
   coerceTheme,
   collectItemAssets,
@@ -105,6 +109,7 @@ import { pdfText } from './docs/pdf-text'
 import { buildService, type SourceDocument } from './docs/service-build'
 import { OffscreenRenderer, mediaStore } from './media'
 import { itemAssets, powerPointOnly, type AssetHolders } from './media-use'
+import { retireBuiltIns, settleSamples } from './retired-builtins'
 import { appVersion } from '../version'
 
 /* --------------------------------------------------------------- tunables */
@@ -145,6 +150,7 @@ type CollectionName =
   | 'props'
   | 'messages'
   | 'messageThemes'
+  | 'stageLayouts'
   | 'trash'
 
 const COLLECTION_FILES: Record<CollectionName, string> = {
@@ -158,6 +164,7 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   props: 'props.json',
   messages: 'messages.json',
   messageThemes: 'message-themes.json',
+  stageLayouts: 'stage-layouts.json',
   trash: 'trash.json'
 }
 
@@ -173,6 +180,7 @@ const COLLECTION_LABELS: Record<CollectionName, string> = {
   props: 'props',
   messages: 'messages',
   messageThemes: 'message themes',
+  stageLayouts: 'stage layouts',
   trash: 'deleted items'
 }
 
@@ -184,9 +192,27 @@ const COLLECTION_VERSION = 1
  * A file written before one gets the built-ins that now ship with no fill
  * cleared, once (see load() and SHIPPED_FILLS): themes and scripture layouts
  * at 2, AI notes layouts at 3. Once, because a church that later picks the old
- * fill again has chosen it.
+ * fill again has chosen it. Themes at 3 and layouts at 4 lose the built-ins
+ * that no longer ship (RETIRED_IN). Props and message themes at 2 are given
+ * the samples added since (PROPS_ADDED_IN, MESSAGE_THEMES_ADDED_IN). Stage
+ * layouts start at 1, named so the first change to them has a number to move
+ * on from.
  */
-const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 3, items: 2 }
+const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = {
+  themes: 3,
+  layouts: 4,
+  items: 2,
+  stageLayouts: 1,
+  props: 2,
+  messageThemes: 2
+}
+
+/**
+ * The versions that retired the built-in themes and layouts that no longer
+ * ship: the old starters, and the ones named after a screen
+ * (retired-builtins.ts).
+ */
+const RETIRED_IN = { themes: 3, layouts: 4 } as const
 
 /** The blue gradient every slide made without a theme wore until 1.0.2 (defaults.ts textSlide). */
 const OLD_SLIDE_FILL: Background = gradientBg(PRESET_BACKGROUNDS[0])
@@ -512,15 +538,51 @@ const cssSafe = (value: unknown): string => String(value ?? '').replace(/[<>;{}"
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback
 
+/**
+ * The nearest face most computers have to each slide font the app brings
+ * with it, for a page that cannot load the app's own (the LAN display's ff()
+ * does the same), so a slide in Anton is not drawn in the system's sans.
+ */
+const NEAR_FONTS: Record<string, string> = {
+  anton: "Impact,Haettenschweiler,'Arial Narrow Bold',sans-serif",
+  'playfair display': "Georgia,'Times New Roman',serif",
+  georgia: 'serif',
+  'times new roman': 'serif',
+  'geist mono': 'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace',
+  'courier new': 'monospace'
+}
+
 const fontStack = (family: string): string => {
   const clean = family.replace(/[^0-9A-Za-z ._-]/g, '').trim()
-  return `${clean ? `'${clean}',` : ''}${RENDER_FALLBACK_FONTS}`
+  const near = Object.hasOwn(NEAR_FONTS, clean.toLowerCase()) ? NEAR_FONTS[clean.toLowerCase()] : RENDER_FALLBACK_FONTS
+  return `${clean ? `'${clean}',` : ''}${near}`
 }
 
 const V_ALIGN: Record<string, string> = { top: 'flex-start', middle: 'center', bottom: 'flex-end' }
 
-const objectFit = (fit: string | undefined): string =>
-  fit === 'contain' ? 'contain' : fit === 'fill' ? 'fill' : 'cover'
+/** A URL inside CSS url('…') in a double-quoted attribute: nothing in it can close either. */
+const cssUrl = (src: string): string =>
+  src.replace(/['"()\s\\<>]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0').toUpperCase()}`)
+
+/**
+ * A picture in Scale + Blur or Custom Fit, filling the positioned box it is
+ * put in. The picture is a CSS custom property, so the blur's two copies share
+ * one data URI rather than embedding the file twice.
+ */
+const layeredPictureHtml = (src: string, fit: 'blur' | 'custom', crop: unknown, width: number, height: number): string => {
+  const box = `--pic:url('${cssUrl(src)}');position:absolute;left:0;top:0;width:100%;height:100%;overflow:hidden`
+  const fill =
+    'position:absolute;left:0;top:0;width:100%;height:100%;' +
+    'background-image:var(--pic);background-position:center;background-repeat:no-repeat;'
+  if (fit === 'custom') {
+    return `<div style="${box}"><div style="${fill}background-size:contain;transform:${cropTransform(crop)}"></div></div>`
+  }
+  return (
+    `<div style="${box}">` +
+    `<div style="${fill}background-size:cover;filter:blur(${blurRadius(width, height)}px);transform:scale(${BLUR_BLEED})"></div>` +
+    `<div style="${fill}background-size:contain"></div></div>`
+  )
+}
 
 const boxCss = (layer: Layer): string =>
   `left:${num(layer.rect.x, 0)}px;top:${num(layer.rect.y, 0)}px;` +
@@ -538,7 +600,8 @@ const textCss = (style: TextStyle): string => {
   out += `color:${cssSafe(style.color) || '#ffffff'};`
   out += `text-align:${cssSafe(style.align) || 'center'};`
   out += `line-height:${num(style.lineHeight, 1.2)};`
-  out += `letter-spacing:${num(style.letterSpacing, 0)}px;`
+  // In ems, as the editor sets it and the slide renderer draws it (textCss.ts).
+  out += `letter-spacing:${num(style.letterSpacing, 0)}em;`
   out += `text-transform:${cssSafe(style.textTransform) || 'none'};`
   out += `padding:${Math.max(0, num(style.padding, 0))}px;`
   if (style.boxBackground) out += `background:${cssSafe(style.boxBackground)};border-radius:14px;`
@@ -670,18 +733,25 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
       ? `<div class="ly" style="${box}background:#000;border-radius:${radius}px"></div>`
       : ''
   }
+  if (layeredFit(layer.fit)) {
+    return (
+      `<div class="ly" style="${box}border-radius:${radius}px;overflow:hidden">` +
+      `${layeredPictureHtml(src, layer.fit, layer.crop, num(layer.rect.w, EXPORT_WIDTH), num(layer.rect.h, EXPORT_HEIGHT))}</div>`
+    )
+  }
   return (
     `<div class="ly" style="${box}border-radius:${radius}px;overflow:hidden">` +
-    `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:${objectFit(layer.fit)}"></div>`
+    `<img src="${esc(src)}" alt="" style="width:100%;height:100%;object-fit:${objectFitOf(layer.fit)}"></div>`
   )
 }
 
 const backgroundCss = (background: Background, assets: AssetUrls): string => {
   if (background.type === 'image') {
     const src = background.assetId ? assets.get(background.assetId) : undefined
-    if (src) {
+    // Scale + Blur and Custom Fit are drawn inside the box instead; see backgroundInner.
+    if (src && !layeredFit(background.fit)) {
       return (
-        `background-image:url('${src}');background-size:${objectFit(background.fit)};` +
+        `background-image:url('${src}');background-size:${backgroundSizeOf(background.fit)};` +
         'background-position:center;background-repeat:no-repeat;background-color:#000'
       )
     }
@@ -689,6 +759,13 @@ const backgroundCss = (background: Background, assets: AssetUrls): string => {
   }
   if (background.type === 'video') return 'background:#000'
   return `background:${cssSafe(background.value) || '#000'}`
+}
+
+/** What a background draws inside its box: a picture in Scale + Blur or Custom Fit, else nothing. */
+const backgroundInner = (background: Background, assets: AssetUrls): string => {
+  if (background.type !== 'image' || !layeredFit(background.fit)) return ''
+  const src = background.assetId ? assets.get(background.assetId) : undefined
+  return src ? layeredPictureHtml(src, background.fit, background.crop, EXPORT_WIDTH, EXPORT_HEIGHT) : ''
 }
 
 /**
@@ -724,7 +801,7 @@ const slideDocument = (slide: Slide, assets: AssetUrls): string => {
     '.tx{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;' +
     'text-wrap:balance;overflow-wrap:break-word}' +
     '</style></head><body><div id="stage">' +
-    `<div class="bg" style="${backgroundCss(slide.background, assets)}"></div>` +
+    `<div class="bg" style="${backgroundCss(slide.background, assets)}">${backgroundInner(slide.background, assets)}</div>` +
     (dim > 0 ? `<div class="dim" style="opacity:${dim}"></div>` : '') +
     layers +
     `</div><script>${AUTOFIT_SCRIPT}</script></body></html>`
@@ -769,6 +846,7 @@ class LibraryStore {
   props: Prop[] = []
   messages: Message[] = []
   messageThemes: MessageTheme[] = []
+  stageLayouts: StageLayout[] = []
   trash: TrashEntry[] = []
 
   private dirty = new Set<CollectionName>()
@@ -825,7 +903,7 @@ class LibraryStore {
   async load(): Promise<void> {
     await mkdir(this.ctx.paths.library, { recursive: true })
 
-    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, trash] =
+    const [items, playlists, folders, themes, templates, schedules, layouts, props, messages, messageThemes, stageLayouts, trash] =
       await Promise.all([
         this.loadCollection('items', coerceItem),
         this.loadCollection('playlists', coercePlaylist),
@@ -837,6 +915,7 @@ class LibraryStore {
         this.loadCollection('props', coerceProp),
         this.loadCollection('messages', coerceMessage),
         this.loadCollection('messageThemes', coerceMessageTheme),
+        this.loadCollection('stageLayouts', coerceStageLayout),
         this.loadCollection('trash', coerceTrashEntry)
       ])
 
@@ -863,12 +942,31 @@ class LibraryStore {
       this.props = sampleProps()
       this.markDirty('props')
     }
+    /*
+     * A props file from before samples were added to the set is given the
+     * new ones, once, by id, and an untouched sample its standard name. The
+     * ones it had are left as the church left them, deleted ones included.
+     */
+    if (!props.missing && props.version < versionOf('props')) {
+      const settled = settleSamples(this.props, sampleProps(), props.version, PROPS_ADDED_IN, PROPS_RENAMED)
+      this.props = settled.list
+      this.markDirty('props')
+      if (settled.added.length > 0) log.info(`library: added the sample props ${settled.added.join(', ')}`)
+      if (settled.renamed.length > 0) log.info(`library: renamed the sample props ${settled.renamed.join(', ')}`)
+    }
     // Messages and their themes the same way: once, when there is no file.
     this.messages = messages.records
     this.messageThemes = messageThemes.records
     if (messageThemes.missing && this.messageThemes.length === 0) {
       this.messageThemes = sampleMessageThemes()
       this.markDirty('messageThemes')
+    }
+    // And new sample message themes the same way as new sample props. Never new sample messages: those are the church's.
+    if (!messageThemes.missing && messageThemes.version < versionOf('messageThemes')) {
+      const settled = settleSamples(this.messageThemes, sampleMessageThemes(), messageThemes.version, MESSAGE_THEMES_ADDED_IN)
+      this.messageThemes = settled.list
+      this.markDirty('messageThemes')
+      if (settled.added.length > 0) log.info(`library: added the sample message themes ${settled.added.join(', ')}`)
     }
     if (messages.missing && this.messages.length === 0) {
       this.messages = sampleMessages()
@@ -911,6 +1009,22 @@ class LibraryStore {
     }
 
     /*
+     * Stage layouts the same way: the shipped ones on a new library and on
+     * one written before stage screens existed, and any shipped since added
+     * by id, leaving the ones a church has edited as they are.
+     */
+    this.stageLayouts = stageLayouts.records
+    if (stageLayouts.missing && this.stageLayouts.length === 0) {
+      this.stageLayouts = defaultStageLayouts()
+      this.markDirty('stageLayouts')
+    }
+    for (const layout of defaultStageLayouts()) {
+      if (this.stageLayouts.some((existing) => existing.id === layout.id)) continue
+      this.stageLayouts.push(layout)
+      this.markDirty('stageLayouts')
+    }
+
+    /*
      * Built-ins that now ship with no fill, so a background from the media
      * dock shows behind them: every scripture and AI notes theme but the
      * livestream's green, and the Stage, Back screen and Audience slide
@@ -932,6 +1046,43 @@ class LibraryStore {
     if (layouts.version < versionOf('layouts')) {
       this.layouts = clearShipped(this.layouts, layouts.version)
       this.markDirty('layouts')
+    }
+
+    /*
+     * Built-ins that no longer ship: the five starters that differed only in
+     * colour, the Stage, Back screen, Livestream and Audience themes, and
+     * the scripture and AI notes themes named after a screen. Once, on a
+     * file written before; what the church is using or has restyled stays,
+     * as its own, and what wore or named one that went now names the one
+     * that took over from it (retired-builtins.ts). None of them is in
+     * builtInThemes() or defaultLayouts() any more, so the adding-by-id
+     * above cannot bring one back.
+     */
+    const retire = { themes: themes.version < RETIRED_IN.themes, layouts: layouts.version < RETIRED_IN.layouts }
+    if (retire.themes || retire.layouts) {
+      const done = retireBuiltIns({
+        themes: this.themes,
+        layouts: this.layouts,
+        items: this.items,
+        settings: this.ctx.settings(),
+        retire
+      })
+      this.themes = done.themes
+      this.layouts = done.layouts
+      if (retire.themes) this.markDirty('themes')
+      if (retire.layouts) this.markDirty('layouts')
+      if (done.moved > 0) {
+        this.items = done.items
+        this.markDirty('items')
+      }
+      for (const note of done.notes) log.info(`library: ${note}`)
+      if (done.settings) {
+        try {
+          await this.ctx.patchSettings(done.settings)
+        } catch (err) {
+          log.warn('library: could not move the defaults off the retired themes', err)
+        }
+      }
     }
 
     /*
@@ -1055,6 +1206,8 @@ class LibraryStore {
         return this.messages
       case 'messageThemes':
         return this.messageThemes
+      case 'stageLayouts':
+        return this.stageLayouts
       default:
         return this.trash
     }
@@ -1139,6 +1292,10 @@ class LibraryStore {
 
   getMessageTheme(id: Id): MessageTheme | undefined {
     return this.messageThemes.find((theme) => theme.id === id)
+  }
+
+  getStageLayout(id: Id): StageLayout | undefined {
+    return this.stageLayouts.find((layout) => layout.id === id)
   }
 
   /** A message's own theme, else the first one there is: a deleted theme leaves the message showable. */
@@ -1239,6 +1396,7 @@ class LibraryStore {
       props: [...this.props],
       messages: [...this.messages],
       messageThemes: [...this.messageThemes],
+      stageLayouts: [...this.stageLayouts],
       deleted: this.trash.map((entry) => ({
         id: entry.id,
         kind: entry.kind,
@@ -1598,6 +1756,11 @@ const retargetSlides = (slides: Slide[], map: Map<Id, Id>): void => {
         if (next) layer.assetId = next
       }
     }
+    for (const action of slide.actions ?? []) {
+      if (action.kind !== 'media') continue
+      const next = map.get(action.assetId)
+      if (next) action.assetId = next
+    }
   }
 }
 
@@ -1715,6 +1878,13 @@ const mod: ServiceModule = {
   name: 'library',
 
   async register(ctx: ServiceContext): Promise<void> {
+    /*
+     * One library at a time. A second start over a first that was never
+     * closed left the first's pending write running, and it landed later over
+     * the files the new one had just read — the tests that restart a library
+     * saw it as a layout that came back wrong one run in five.
+     */
+    if (store) await store.close().catch((err) => log.error('library: closing the previous library failed', err))
     const library = new LibraryStore(ctx)
     store = library
 
@@ -1740,6 +1910,7 @@ const mod: ServiceModule = {
       saveSchedule: async (schedule) => saveSchedule(schedule),
       getProp: (id) => library.getProp(id),
       getMessage: (id) => library.getMessage(id),
+      getStageLayout: (id) => library.getStageLayout(id),
       messages: () => [...library.messages],
       messageThemeFor: (message) => library.messageThemeFor(message),
       rememberMessageValues: (id, values) => {
@@ -2228,6 +2399,51 @@ const mod: ServiceModule = {
         const theme = message ? library.messageThemeFor(message) : undefined
         if (message && theme && message.themeId === id) ctx.services.program?.refreshMessage(message, theme)
       }
+    })
+
+    /* ---------------------------------------------------- stage layouts */
+
+    ctx.handle('library:saveStageLayout', async (raw) => {
+      const incoming = coerceStageLayout(raw)
+      if (!incoming) throw new Error('That stage layout could not be saved.')
+      const existing = library.getStageLayout(incoming.id)
+      const saved: StageLayout = {
+        ...incoming,
+        createdAt: existing?.createdAt ?? incoming.createdAt,
+        updatedAt: nowStamp()
+      }
+      // Shipped is a fact about the layout, not something a save can claim or drop.
+      if (existing?.system) saved.system = true
+      else delete saved.system
+      upsert(library.stageLayouts, saved)
+      library.markDirty('stageLayouts')
+      return saved
+    })
+
+    ctx.handle('library:deleteStageLayout', async (id) => {
+      if (typeof id !== 'string' || !id) return
+      const layout = library.getStageLayout(id)
+      if (!layout) return
+      // The shipped ones stay, so a stage screen always has a layout to fall back to.
+      if (layout.system) throw new Error('A layout that comes with AutoSermon cannot be deleted.')
+      removeById(library.stageLayouts, id)
+      library.markDirty('stageLayouts')
+    })
+
+    ctx.handle('library:duplicateStageLayout', async (id) => {
+      const source = typeof id === 'string' && id ? library.getStageLayout(id) : undefined
+      if (!source) throw new Error('That stage layout is no longer in the library.')
+      const copy = JSON.parse(JSON.stringify(source)) as StageLayout
+      const now = nowStamp()
+      copy.id = makeId()
+      copy.name = `${source.name} copy`
+      copy.objects = copy.objects.map((object) => ({ ...object, id: makeId() }))
+      copy.createdAt = now
+      copy.updatedAt = now
+      delete copy.system
+      library.stageLayouts.push(copy)
+      library.markDirty('stageLayouts')
+      return copy
     })
 
     /* ----------------------------------------------------------- search */
@@ -2798,9 +3014,39 @@ const mod: ServiceModule = {
       library.templates = backup.templates.length > 0 ? backup.templates : builtInTemplates()
       library.schedules = backup.schedules
       library.layouts = backup.layouts.length > 0 ? backup.layouts : defaultLayouts()
+      /*
+       * A backup from before the old built-ins were retired brings them back
+       * flagged built-in, and the file it is written to is already past the
+       * version that retires them on load. So they are retired here, by the
+       * same rules against what the backup uses — its items and settings
+       * moved to the successors with them — and today's built-ins it
+       * predates are added. A backup taken since holds only the ones kept
+       * as the church's own, which this leaves alone.
+       */
+      const retired = retireBuiltIns({
+        themes: library.themes,
+        layouts: library.layouts,
+        items: library.items,
+        settings: backup.settings ?? ctx.settings(),
+        retire: { themes: true, layouts: true }
+      })
+      library.themes = retired.themes
+      library.layouts = retired.layouts
+      library.items = retired.items
+      for (const note of retired.notes) log.info(`library: restore: ${note}`)
+      for (const theme of builtInThemes()) {
+        if (!library.themes.some((existing) => existing.id === theme.id)) library.themes.push(theme)
+      }
+      for (const layout of defaultLayouts()) {
+        if (!library.layouts.some((existing) => existing.id === layout.id)) library.layouts.push(layout)
+      }
       // A backup from before props existed says nothing about them: the ones here stay.
       if (backup.props) {
-        library.props = backup.props
+        /*
+         * Its untouched samples under their standard names. Nothing is added:
+         * a sample missing from a backup may be one the church deleted.
+         */
+        library.props = settleSamples(backup.props, sampleProps(), Infinity, PROPS_ADDED_IN, PROPS_RENAMED).list
         // Anything on the screens that the restored library no longer has comes down.
         const program = ctx.services.program
         for (const up of program?.state().props ?? []) {
@@ -2818,6 +3064,13 @@ const mod: ServiceModule = {
           const theme = kept ? library.messageThemeFor(kept) : undefined
           if (kept && theme) program?.refreshMessage(kept, theme)
           else program?.hideMessage(up.id)
+        }
+      }
+      // A backup from before stage layouts says nothing about them: the ones here stay.
+      if (backup.stageLayouts) {
+        library.stageLayouts = backup.stageLayouts
+        for (const layout of defaultStageLayouts()) {
+          if (!library.stageLayouts.some((existing) => existing.id === layout.id)) library.stageLayouts.push(layout)
         }
       }
       library.trash = []
@@ -2847,6 +3100,7 @@ const mod: ServiceModule = {
         'props',
         'messages',
         'messageThemes',
+        'stageLayouts',
         'trash'
       )
       await library.flush()
@@ -2857,9 +3111,20 @@ const mod: ServiceModule = {
       created.templates = library.templates.map((entry) => entry.id)
       created.schedules = library.schedules.map((entry) => entry.id)
 
-      if (backup.settings) {
+      // The backup's settings, with its defaults moved off what was retired; without any, this computer's defaults moved.
+      const moved = retired.settings
+      const settings = backup.settings
+        ? moved
+          ? {
+              ...backup.settings,
+              ui: { ...backup.settings.ui, ...moved.ui },
+              display: { ...backup.settings.display, ...moved.display }
+            }
+          : backup.settings
+        : moved
+      if (settings) {
         try {
-          await ctx.patchSettings(backup.settings)
+          await ctx.patchSettings(settings)
         } catch (err) {
           log.warn('library: the backup settings could not be applied', err)
         }
@@ -3071,7 +3336,8 @@ function backupPayload(ctx: ServiceContext, library: LibraryStore, media: MediaA
     mediaFolders: mediaStore()?.folders() ?? [],
     props: library.props,
     messages: library.messages,
-    messageThemes: library.messageThemes
+    messageThemes: library.messageThemes,
+    stageLayouts: library.stageLayouts
   }
 }
 

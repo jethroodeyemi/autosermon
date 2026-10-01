@@ -315,6 +315,17 @@ export class SyncManager {
         JSON.stringify((list ?? []).map((m) => [m.id, m.at, m.until, m.text, m.values, m.slide]))
       if (shape(local?.messages) !== shape(state.messages)) await controls.setMessages(state.messages)
     }
+    /*
+     * The stage message, by its words. A peer on a build from before stage
+     * screens sends nothing at all, which is not a request to take ours down;
+     * null is.
+     */
+    if (state.stageMessage !== undefined) {
+      const words = (m: ProgramState['stageMessage']): string | null =>
+        m && typeof m.text === 'string' && m.text.trim() ? m.text : null
+      const incoming = words(state.stageMessage)
+      if (words(local?.stageMessage) !== incoming) await controls.setStageMessage(incoming)
+    }
 
     if (local && local.blackout !== state.blackout) await controls.blackout(state.blackout)
   }

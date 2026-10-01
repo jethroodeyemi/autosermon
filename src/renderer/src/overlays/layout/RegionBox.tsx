@@ -93,7 +93,8 @@ export interface RegionBoxProps {
   scale: number
   /** The stage element the rect is a percentage of. */
   stage: HTMLElement | null
-  onSelect: () => void
+  /** With the event that selected it, so a caller can tell a Shift- or Ctrl-click (additive) from a plain one. */
+  onSelect: (e?: React.PointerEvent | React.KeyboardEvent) => void
   onChange: (rect: Rect) => void
   onSnap: (snap: SnapState) => void
   onContextMenu: (e: React.MouseEvent) => void
@@ -232,7 +233,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       if (e.button !== 0) return
       e.preventDefault()
       e.stopPropagation()
-      onSelect()
+      onSelect(e)
       gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect } }
       document.body.style.userSelect = 'none'
       setBusy(true)
@@ -289,7 +290,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
-          onSelect()
+          onSelect(e)
         }
       }}
     >

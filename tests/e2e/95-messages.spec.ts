@@ -99,7 +99,7 @@ test.afterAll(async () => {
 
 test('a new profile opens with sample messages and message themes', async () => {
   const snap = await invoke<{ messages: Message[]; messageThemes: MessageTheme[] }>(h.page, 'library:snapshot')
-  expect(snap.messageThemes.map((t) => t.name)).toEqual(['Bottom ticker', 'Top banner'])
+  expect(snap.messageThemes.map((t) => t.name)).toEqual(['Bottom ticker', 'Top banner', 'Corner notice', 'Alert'])
   expect(snap.messages.map((m) => m.id)).toEqual(['msg-announcement', 'msg-nursery', 'msg-starting'])
   await expect(h.page.locator('[data-rail-pane] [data-message-row]')).toHaveCount(3)
 })
@@ -254,5 +254,10 @@ test('messages and message themes are in a backup and survive a restart', async 
   snap = await invoke<{ messages: Message[]; messageThemes: MessageTheme[] }>(h.page, 'library:snapshot')
   expect(snap.messages.find((m) => m.id === 'msg-nursery')?.values.Child, 'the typed value was forgotten').toBe('Ada')
   expect(snap.messages.some((m) => m.id === `${P}-msg`)).toBe(true)
-  expect(snap.messageThemes.map((t) => t.id)).toEqual(['msgtheme-bottom-ticker', 'msgtheme-top-banner'])
+  expect(snap.messageThemes.map((t) => t.id)).toEqual([
+    'msgtheme-bottom-ticker',
+    'msgtheme-top-banner',
+    'msgtheme-corner-notice',
+    'msgtheme-alert'
+  ])
 })

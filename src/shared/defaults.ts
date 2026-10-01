@@ -7,11 +7,17 @@
 import type {
   Background,
   DisplayLayout,
+  LayoutRegion,
+  LayoutRegionKind,
   Rect,
   Schedule,
   Session,
   Settings,
+  ShapeLayer,
   Slide,
+  StageLayout,
+  StageObject,
+  StageObjectKind,
   TextStyle,
   TextTemplate,
   Theme
@@ -148,9 +154,46 @@ export const timerSlide = (over: Partial<Slide> = {}): Slide => ({
 
 /* ------------------------------------------------------------ themes */
 
+/** A plain bar or rule a theme stamps above every slide, by a fixed id. */
+const themeShape = (id: string, name: string, rect: Rect, fill: string): ShapeLayer => ({
+  id,
+  kind: 'shape',
+  name,
+  rect,
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  shape: 'rectangle',
+  fill,
+  stroke: null,
+  radius: 0
+})
+
+/**
+ * The themes that ship with the app.
+ *
+ * Six starters, each its own idea rather than a colour: words over the media
+ * as they are, a lower third, heavy condensed capitals, a serif, a card, a
+ * gradient. A church picks the nearest and makes it its own. They are for
+ * screens as much as for items: a livestream wears Lower third and an
+ * audience screen Clean, and the colour behind a screen (the livestream's
+ * keying green) is the screen's own, never its theme's. The platform's
+ * screens are stage screens, laid out by a stage layout, with no slide theme.
+ *
+ * A theme's layers are stamped above the slide's own, so a bar meant to sit
+ * behind the words is the text box's background, never a layer; the layers
+ * here only ever sit beside the words.
+ */
 export const builtInThemes = (): Theme[] => {
   const now = Date.now()
-  const mk = (name: string, bg: Background, sample: string, style: Partial<TextStyle> = {}): Theme => ({
+  const mk = (
+    name: string,
+    bg: Background,
+    sample: string,
+    style: Partial<TextStyle> = {},
+    over: Partial<Pick<Theme, 'textRect' | 'layers'>> = {}
+  ): Theme => ({
     id: `theme-${name.toLowerCase().replace(/\s+/g, '-')}`,
     name,
     system: true,
@@ -160,109 +203,138 @@ export const builtInThemes = (): Theme[] => {
     layers: [],
     sampleText: sample,
     createdAt: now,
-    updatedAt: now
+    updatedAt: now,
+    ...over
   })
-  const screen = (
-    name: string,
-    bg: Background,
-    rect: Rect,
-    sample: string,
-    style: Partial<TextStyle> = {}
-  ): Theme => ({ ...mk(name, bg, sample, style), textRect: rect })
-
   return [
-    mk('Gradient Colors', gradientBg(PRESET_BACKGROUNDS[1]), 'This is a line of text'),
-    mk('Colors', solidBg('#f59e0b'), 'Jesus Is Risen', { color: '#1a1a1a' }),
-    mk('Starter pack', solidBg('#111111'), 'This is line one'),
-    mk('Midnight', gradientBg(PRESET_BACKGROUNDS[0]), 'Peace be with you'),
-    mk('Forest', gradientBg(PRESET_BACKGROUNDS[2]), 'Be still and know'),
-
     /*
-     * The four screens a church actually has.
+     * Clean: the words and nothing else.
      *
-     * One moment of the service reaches all four and belongs in a different
-     * place on each, which is why these differ mostly in where the words go.
+     * No fill, so whatever is on the media layer shows; white, bold and
+     * centred, with a soft shadow that keeps them legible over a bright
+     * picture. No placement either: the words stay where each slide has them.
      */
+    mk('Clean', noFill(), 'Amazing grace, how sweet the sound\nThat saved a wretch like me', {
+      fontWeight: 700,
+      lineHeight: 1.15,
+      letterSpacing: -0.01,
+      shadow: { x: 0, y: 4, blur: 28, color: 'rgba(0,0,0,.65)' }
+    }),
 
     /*
-     * Stage: read by whoever is leading, from the platform, at an angle.
-     * Full frame and the largest type of the four, because it is the screen
-     * furthest from the person who most needs to read it.
+     * Lower third: the words in a dark bar near the bottom, over video.
+     *
+     * The bar is the text box's own background, translucent in its colour
+     * rather than its opacity so the words on it stay solid. A gold edge on
+     * its left is the theme's one layer, inside the bar's padding.
      */
-    screen(
-      'Stage',
+    mk(
+      'Lower third',
       noFill(),
-      { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
-      'Sing hallelujah oh my soul will sing',
-      { fontWeight: 700, lineHeight: 1.15 }
-    ),
-
-    /*
-     * Back screen: the same look, facing the other way.
-     *
-     * Its own theme rather than a shared one, because these are two screens in
-     * two places and a church will eventually want the back one dimmer or
-     * larger. Until it does, they match.
-     */
-    screen(
-      'Back screen',
-      noFill(),
-      { x: 80, y: 90, w: CANVAS.width - 160, h: CANVAS.height - 260 },
-      'Sing hallelujah oh my soul will sing',
-      { fontWeight: 700, lineHeight: 1.15 }
-    ),
-
-    /*
-     * Livestream: a green field with a lower third on it.
-     *
-     * The background is the broadcast chroma green rather than pure #00FF00,
-     * which cameras oversaturate and keyers then tear holes in. Nothing but
-     * the lower third may be drawn, because everything else on this screen is
-     * about to be replaced by the camera feed — and the bar behind the words
-     * is the text box's own background rather than a layer, since a theme's
-     * layers are stamped above the slide and a bar there would cover the words
-     * it exists to sit behind.
-     */
-    screen(
-      'Livestream',
-      solidBg('#00b140'),
-      { x: 120, y: 726, w: CANVAS.width - 240, h: 250 },
-      'Sing hallelujah oh my soul will sing',
+      'When peace like a river attendeth my way\nWhen sorrows like sea billows roll',
       {
+        fontFamily: 'Inter',
+        fontSize: 64,
         align: 'left',
-        verticalAlign: 'middle',
-        fontSize: 60,
-        autofit: 'shrink',
-        padding: 36,
-        boxBackground: 'rgba(8,12,20,.82)',
-        /*
-         * The bar is translucent; the words are not.
-         *
-         * Box opacity fades the whole box, glyphs included, so at 72% the
-         * green field shows straight through the lyrics and the lower third
-         * comes out mint. The transparency belongs in the bar's own colour,
-         * where it softens the background without touching what is written on
-         * it — which on a keyed stream is the only part that survives.
-         */
-        boxOpacity: 100,
-        shadow: { x: 0, y: 2, blur: 18, color: 'rgba(0,0,0,.9)' }
+        lineHeight: 1.2,
+        padding: 48,
+        boxBackground: 'rgba(10,12,18,.8)',
+        boxOpacity: 100
+      },
+      {
+        textRect: { x: 96, y: 684, w: 1728, h: 348 },
+        layers: [themeShape('lower-third-edge', 'Accent', { x: 96, y: 684, w: 12, h: 348 }, '#f5b942')]
       }
     ),
 
     /*
-     * Audience: the upper half.
-     *
-     * A congregation stands, and the bottom of a screen at the front of a room
-     * is behind the heads in front of you. Keeping the words above the
-     * midline is the difference between a screen everybody can read and one
-     * only the front row can.
+     * Bold: heavy condensed capitals, set left and tight, under a short red
+     * bar. The words hang from the top of their box, so the bar is always
+     * just above the first line.
      */
-    screen(
-      'Audience',
+    mk(
+      'Bold',
+      solidBg('#101012'),
+      'Holy, holy, holy\nLord God Almighty',
+      {
+        fontFamily: 'Anton',
+        // Anton has one weight; asking for more makes the browser smear a fake bold.
+        fontWeight: 400,
+        fontSize: 150,
+        align: 'left',
+        verticalAlign: 'top',
+        lineHeight: 1.04,
+        letterSpacing: 0.01,
+        textTransform: 'uppercase'
+      },
+      {
+        textRect: { x: 150, y: 290, w: 1620, h: 660 },
+        layers: [themeShape('bold-bar', 'Accent', { x: 154, y: 220, w: 200, h: 18 }, '#ff4f2e')]
+      }
+    ),
+
+    /*
+     * Serif: Playfair Display in a warm off-white on a deep, muted brown,
+     * loosely spaced, between two fine rules.
+     */
+    mk(
+      'Serif',
+      gradientBg('radial-gradient(ellipse at 50% 40%,#30261f 0%,#16110d 75%)'),
+      'Be Thou my vision,\nO Lord of my heart',
+      {
+        fontFamily: 'Playfair Display',
+        fontWeight: 500,
+        fontSize: 96,
+        color: '#f2e8d5',
+        lineHeight: 1.35,
+        letterSpacing: 0.01
+      },
+      {
+        textRect: { x: 240, y: 230, w: 1440, h: 620 },
+        layers: [
+          themeShape('serif-rule-top', 'Rule', { x: 900, y: 172, w: 120, h: 3 }, 'rgba(242,232,213,.55)'),
+          themeShape('serif-rule-bottom', 'Rule', { x: 900, y: 905, w: 120, h: 3 }, 'rgba(242,232,213,.55)')
+        ]
+      }
+    ),
+
+    /*
+     * Boxed: dark words on a light card in the middle of the screen. No fill
+     * around it, so the card sits on whatever picture is behind.
+     */
+    mk(
+      'Boxed',
       noFill(),
-      { x: 100, y: 70, w: CANVAS.width - 200, h: Math.round(CANVAS.height / 2) - 90 },
-      'Sing hallelujah oh my soul will sing',
-      { fontWeight: 700, verticalAlign: 'middle' }
+      'Praise God, from whom all blessings flow\nPraise Him, all creatures here below',
+      {
+        fontFamily: 'Inter',
+        fontSize: 64,
+        color: '#15171c',
+        lineHeight: 1.25,
+        padding: 60,
+        boxBackground: 'rgba(255,255,255,.94)',
+        boxOpacity: 100
+      },
+      // Wide enough that a line of a hymn stays one line, and tall enough for four, at full size.
+      { textRect: { x: 210, y: 320, w: 1500, h: 440 } }
+    ),
+
+    /*
+     * Gradient: a bright sunrise behind dark, heavy, tightly set type. The
+     * colours stay light enough at every point for the dark words to read.
+     */
+    mk(
+      'Gradient',
+      gradientBg('linear-gradient(120deg,#ffb347 0%,#ff6f61 50%,#e0457b 100%)'),
+      'Joyful, joyful, we adore Thee\nGod of glory, Lord of love',
+      {
+        fontWeight: 800,
+        fontSize: 120,
+        color: '#1d0a12',
+        lineHeight: 1.08,
+        letterSpacing: -0.02
+      },
+      { textRect: { x: 140, y: 140, w: 1640, h: 800 } }
     )
   ]
 }
@@ -310,149 +382,293 @@ export const builtInTemplates = (): TextTemplate[] => {
 
 /* ----------------------------------------------------------- layouts */
 
+/**
+ * The scripture and AI notes themes that ship with the app.
+ *
+ * Like the slide themes, each is its own idea rather than a colour: the
+ * verse full screen, in a bar along the bottom, above the midline, set left
+ * in a serif, or small and high. None has a fill, so whatever is on the media
+ * layer shows behind the words; a screen that needs a colour behind them (a
+ * livestream's keying green) has it as the screen's own background.
+ *
+ * The first of each kind is what a screen shows when nothing else is chosen,
+ * and what Settings starts on: the full-screen verse, and the note in a bar
+ * along the bottom.
+ */
 export const defaultLayouts = (): DisplayLayout[] => {
-  const scriptureStyle = defaultTextStyle({ fontSize: null, autofit: 'shrink' })
-  const refStyle = defaultTextStyle({ color: '#f0a24b', fontSize: null, autofit: 'shrink' })
+  const region = (kind: LayoutRegionKind, rect: Rect, style: Partial<TextStyle> = {}): LayoutRegion => ({
+    kind,
+    rect,
+    style: defaultTextStyle({ fontSize: null, autofit: 'shrink', ...style }),
+    visible: true
+  })
+  const scripture = (
+    id: string,
+    name: string,
+    regions: LayoutRegion[],
+    over: Partial<DisplayLayout> = {}
+  ): DisplayLayout => ({
+    id,
+    name,
+    target: 'scripture',
+    preset: 'custom',
+    background: noFill(),
+    regions,
+    showTranslationName: true,
+    showVerseNumber: true,
+    verseNumberStyle: 'superscript',
+    fadeOnChange: true,
+    showNoteType: false,
+    ...over
+  })
+  const notes = (id: string, name: string, note: LayoutRegion, over: Partial<DisplayLayout> = {}): DisplayLayout => ({
+    id,
+    name,
+    target: 'notes',
+    preset: 'custom',
+    background: noFill(),
+    regions: [note],
+    showTranslationName: false,
+    showVerseNumber: false,
+    verseNumberStyle: 'hidden',
+    fadeOnChange: true,
+    showNoteType: false,
+    ...over
+  })
+  const amber = '#f0a24b'
+  const shadow = { x: 0, y: 3, blur: 16, color: 'rgba(0,0,0,.7)' }
+  // Light or thin type over a bright picture needs more than the usual shadow to hold.
+  const deep = { x: 0, y: 2, blur: 20, color: 'rgba(0,0,0,.8)' }
+  const warm = '#f2e8d5'
+
   return [
-    {
-      id: 'layout-scripture',
-      name: 'Scripture',
-      target: 'scripture',
-      preset: 'full',
-      background: noFill(),
-      regions: [
-        { kind: 'scripture', rect: { x: 6, y: 30, w: 88, h: 40 }, style: scriptureStyle, visible: true },
-        { kind: 'reference', rect: { x: 6, y: 72, w: 88, h: 11 }, style: refStyle, visible: true }
+    // Full screen: the verse large in the middle, the reference beneath in amber.
+    scripture(
+      'layout-scripture',
+      'Full screen',
+      [
+        region('scripture', { x: 6, y: 30, w: 88, h: 40 }),
+        region('reference', { x: 6, y: 72, w: 88, h: 11 }, { color: amber })
       ],
-      showTranslationName: true,
-      showVerseNumber: true,
-      verseNumberStyle: 'superscript',
-      fadeOnChange: true,
-      showNoteType: false
-    },
-    {
-      id: 'layout-notes',
-      name: 'AI notes',
-      target: 'notes',
-      preset: 'lower',
-      background: noFill(),
-      regions: [
-        {
-          kind: 'note',
-          rect: { x: 6, y: 72, w: 88, h: 18 },
-          style: defaultTextStyle({ fontSize: null, autofit: 'shrink', boxBackground: 'rgba(2,6,23,.72)' }),
-          visible: true
-        }
-      ],
-      showTranslationName: false,
-      showVerseNumber: false,
-      verseNumberStyle: 'hidden',
-      fadeOnChange: true,
-      showNoteType: false
-    },
+      { preset: 'full' }
+    ),
+
+    // Lower third: a short point in a dark bar along the bottom.
+    notes(
+      'layout-notes',
+      'Lower third',
+      region('note', { x: 6, y: 72, w: 88, h: 18 }, { boxBackground: 'rgba(2,6,23,.72)' }),
+      { preset: 'lower' }
+    ),
 
     /*
-     * One layout per screen per content family.
-     *
-     * Scripture and notes do not go through a theme — they are laid out by
-     * regions rather than drawn as a slide — so each of the four screens needs
-     * its own pair, placed to match the theme of the same name. Without them
-     * a verse would land in the middle of the livestream's green field and be
-     * keyed away with it.
+     * Lower third: the verse in a translucent bar along the bottom, over the
+     * picture, with its reference on a gold tab above the bar's left end.
      */
-    ...screenLayouts()
+    scripture('layout-scripture-lower-third', 'Lower third', [
+      region(
+        'scripture',
+        { x: 5, y: 67, w: 90, h: 26 },
+        {
+          fontFamily: 'Inter',
+          fontSize: 54,
+          align: 'left',
+          lineHeight: 1.25,
+          padding: 40,
+          boxBackground: 'rgba(10,12,18,.8)'
+        }
+      ),
+      region(
+        'reference',
+        { x: 5, y: 60, w: 30, h: 7 },
+        {
+          fontFamily: 'Inter',
+          fontWeight: 700,
+          fontSize: 34,
+          color: '#15110a',
+          align: 'left',
+          letterSpacing: 0.02,
+          padding: 16,
+          boxBackground: '#f5b942'
+        }
+      )
+    ]),
+
+    /*
+     * Upper half: above the midline, where the back of a standing room can
+     * still see it, bold and shadowed to hold up over the picture.
+     */
+    scripture('layout-scripture-upper-half', 'Upper half', [
+      region('scripture', { x: 6, y: 8, w: 88, h: 30 }, { fontWeight: 700, lineHeight: 1.15, shadow }),
+      region('reference', { x: 6, y: 39, w: 88, h: 8 }, { color: amber, shadow })
+    ]),
+
+    /*
+     * Left aligned: an editorial page. The reference first, small and widely
+     * spaced in muted gold, then the verse set left in Playfair Display.
+     */
+    scripture('layout-scripture-left', 'Left aligned', [
+      region(
+        'reference',
+        { x: 8, y: 15, w: 60, h: 7 },
+        {
+          fontFamily: 'Inter',
+          fontWeight: 700,
+          fontSize: 40,
+          color: '#e3c27f',
+          align: 'left',
+          verticalAlign: 'bottom',
+          letterSpacing: 0.14,
+          shadow: deep
+        }
+      ),
+      region(
+        'scripture',
+        { x: 8, y: 24, w: 74, h: 62 },
+        {
+          fontFamily: 'Playfair Display',
+          fontWeight: 500,
+          fontSize: 76,
+          color: warm,
+          align: 'left',
+          verticalAlign: 'top',
+          lineHeight: 1.35,
+          shadow: deep
+        }
+      )
+    ]),
+
+    /*
+     * Minimal: small, high and quiet, for a verse that should not take over
+     * the screen — the worship goes on underneath it. No verse numbers.
+     */
+    scripture(
+      'layout-scripture-minimal',
+      'Minimal',
+      [
+        region(
+          'scripture',
+          { x: 16, y: 5, w: 68, h: 17 },
+          { fontFamily: 'Inter', fontWeight: 500, fontSize: 46, color: 'rgba(255,255,255,.94)', lineHeight: 1.3, shadow: deep }
+        ),
+        region(
+          'reference',
+          { x: 16, y: 22.5, w: 68, h: 5.5 },
+          { fontFamily: 'Inter', fontWeight: 600, fontSize: 30, color: 'rgba(255,255,255,.78)', letterSpacing: 0.06, shadow: deep }
+        )
+      ],
+      { showVerseNumber: false, verseNumberStyle: 'hidden' }
+    ),
+
+    // Full screen: the point as a headline, large and bold in the middle.
+    notes(
+      'layout-notes-full-screen',
+      'Full screen',
+      region(
+        'note',
+        { x: 8, y: 26, w: 84, h: 48 },
+        {
+          fontWeight: 700,
+          fontSize: 96,
+          lineHeight: 1.12,
+          letterSpacing: -0.01,
+          shadow: { x: 0, y: 4, blur: 24, color: 'rgba(0,0,0,.6)' }
+        }
+      )
+    ),
+
+    // Upper half: above the midline, as the scripture theme of the same name.
+    notes(
+      'layout-notes-upper-half',
+      'Upper half',
+      region('note', { x: 6, y: 10, w: 88, h: 30 }, { fontWeight: 700, lineHeight: 1.15, shadow })
+    ),
+
+    // Quote: the point as a pull quote, in Playfair Display italic.
+    notes(
+      'layout-notes-quote',
+      'Quote',
+      region(
+        'note',
+        { x: 14, y: 28, w: 72, h: 44 },
+        {
+          fontFamily: 'Playfair Display',
+          fontWeight: 500,
+          italic: true,
+          fontSize: 80,
+          color: warm,
+          lineHeight: 1.3,
+          shadow: deep
+        }
+      )
+    )
   ]
 }
 
-/** The scripture and notes layouts belonging to the four built-in screens. */
-const screenLayouts = (): DisplayLayout[] => {
-  const body = (over: Partial<TextStyle> = {}): TextStyle =>
-    defaultTextStyle({ fontSize: null, autofit: 'shrink', ...over })
-  const ref = (over: Partial<TextStyle> = {}): TextStyle =>
-    defaultTextStyle({ color: '#f0a24b', fontSize: null, autofit: 'shrink', ...over })
+/* ------------------------------------------------------ stage layouts */
 
-  const pair = (
-    key: string,
-    name: string,
-    scripture: Rect,
-    reference: Rect,
-    note: Rect,
+/** The style a stage object starts with: white, filling its box. */
+export const stageTextStyle = (over: Partial<TextStyle> = {}): TextStyle =>
+  defaultTextStyle({ fontSize: null, autofit: 'both', lineHeight: 1.15, padding: 8, ...over })
+
+/**
+ * The stage layouts that ship with the app, first one the default.
+ *
+ * What a stage screen shows before anyone designs one: the words now and
+ * next with the clock, the timer and the stage message; the pictures; the
+ * words alone; a countdown. Fixed ids, so a library that already has them is
+ * not given them twice.
+ */
+export const defaultStageLayouts = (): StageLayout[] => {
+  const now = Date.now()
+  const obj = (
+    id: string,
+    kind: StageObjectKind,
+    rect: Rect,
     style: Partial<TextStyle> = {},
-    background: Background = noFill()
-  ): DisplayLayout[] => [
-    {
-      id: `layout-${key}-scripture`,
-      name: `${name} scripture`,
-      target: 'scripture',
-      preset: 'custom',
-      background,
-      regions: [
-        { kind: 'scripture', rect: scripture, style: body(style), visible: true },
-        { kind: 'reference', rect: reference, style: ref(style), visible: true }
-      ],
-      showTranslationName: true,
-      showVerseNumber: true,
-      verseNumberStyle: 'superscript',
-      fadeOnChange: true,
-      showNoteType: false
-    },
-    {
-      id: `layout-${key}-notes`,
-      name: `${name} notes`,
-      target: 'notes',
-      preset: 'custom',
-      background,
-      regions: [{ kind: 'note', rect: note, style: body(style), visible: true }],
-      showTranslationName: false,
-      showVerseNumber: false,
-      verseNumberStyle: 'hidden',
-      fadeOnChange: true,
-      showNoteType: false
-    }
-  ]
-
+    text?: string
+  ): StageObject => ({
+    id,
+    kind,
+    rect,
+    style: stageTextStyle(style),
+    ...(text === undefined ? {} : { text }),
+    visible: true
+  })
+  const mono = { fontFamily: 'Geist Mono', fontWeight: 500 }
+  const layout = (id: string, name: string, objects: StageObject[]): StageLayout => ({
+    id,
+    name,
+    system: true,
+    background: '#000000',
+    objects,
+    createdAt: now,
+    updatedAt: now
+  })
   return [
-    // Stage and back screen: the whole frame, as their themes do.
-    ...pair(
-      'stage',
-      'Stage',
-      { x: 6, y: 16, w: 88, h: 56 },
-      { x: 6, y: 76, w: 88, h: 10 },
-      { x: 6, y: 30, w: 88, h: 40 }
-    ),
-    ...pair(
-      'back',
-      'Back screen',
-      { x: 6, y: 16, w: 88, h: 56 },
-      { x: 6, y: 76, w: 88, h: 10 },
-      { x: 6, y: 30, w: 88, h: 40 }
-    ),
-    /*
-     * Livestream: the lower third, and nothing above it.
-     *
-     * The background stays the same chroma green the theme uses. A verse
-     * painted over the whole frame would key out along with it, so the words
-     * sit in a bar of their own and the rest of the picture is left for the
-     * camera.
-     */
-    ...pair(
-      'livestream',
-      'Livestream',
-      { x: 6, y: 67, w: 88, h: 20 },
-      { x: 6, y: 87, w: 88, h: 7 },
-      { x: 6, y: 72, w: 88, h: 16 },
-      { align: 'left', padding: 24, boxBackground: 'rgba(8,12,20,.82)' },
-      // Keyed out downstream: the one screen whose themes keep their fill.
-      solidBg('#00b140')
-    ),
-    // Audience: above the midline, where the back of the room can see it.
-    ...pair(
-      'audience',
-      'Audience',
-      { x: 6, y: 8, w: 88, h: 30 },
-      { x: 6, y: 39, w: 88, h: 8 },
-      { x: 6, y: 10, w: 88, h: 30 }
-    )
+    layout('stage-current-next', 'Current & next', [
+      obj('stage-current-next-now', 'current-text', { x: 60, y: 40, w: 1800, h: 560 }),
+      obj('stage-current-next-next', 'next-text', { x: 60, y: 620, w: 1800, h: 260 }, { color: '#f5c542', fontWeight: 500 }),
+      obj('stage-current-next-clock', 'clock', { x: 60, y: 910, w: 440, h: 130 }, { ...mono, align: 'left', color: '#d4d4d4' }),
+      obj('stage-current-next-message', 'message', { x: 540, y: 910, w: 840, h: 130 }, { color: '#ff6b6b' }),
+      obj('stage-current-next-timer', 'timer', { x: 1420, y: 910, w: 440, h: 130 }, { ...mono, align: 'right' })
+    ]),
+    layout('stage-pictures', 'Pictures', [
+      obj('stage-pictures-now-label', 'text', { x: 40, y: 10, w: 600, h: 50 }, { align: 'left', color: '#a1a1a1', fontWeight: 500 }, 'Current'),
+      obj('stage-pictures-now', 'current-slide', { x: 40, y: 64, w: 1140, h: 641 }),
+      obj('stage-pictures-next-label', 'text', { x: 1220, y: 10, w: 600, h: 50 }, { align: 'left', color: '#a1a1a1', fontWeight: 500 }, 'Next'),
+      obj('stage-pictures-next', 'next-slide', { x: 1220, y: 64, w: 660, h: 371 }),
+      obj('stage-pictures-timer', 'timer', { x: 1220, y: 470, w: 660, h: 235 }, mono),
+      obj('stage-pictures-message', 'message', { x: 40, y: 760, w: 1840, h: 280 }, { color: '#ff6b6b' })
+    ]),
+    layout('stage-words', 'Words only', [
+      obj('stage-words-now', 'current-text', { x: 60, y: 60, w: 1800, h: 960 })
+    ]),
+    layout('stage-countdown', 'Countdown', [
+      obj('stage-countdown-clock', 'clock', { x: 60, y: 40, w: 1800, h: 140 }, { ...mono, color: '#a1a1a1' }),
+      obj('stage-countdown-timer', 'timer', { x: 60, y: 200, w: 1800, h: 560 }, mono),
+      obj('stage-countdown-message', 'message', { x: 60, y: 800, w: 1800, h: 240 }, { color: '#ff6b6b' })
+    ])
   ]
 }
 
@@ -460,26 +676,78 @@ const screenLayouts = (): DisplayLayout[] => {
  * The fills the built-ins that now ship with none were shipped with, by id,
  * and the version of their collection's file that cleared them.
  *
- * Every scripture and AI notes theme but the livestream's, and the Stage, Back
- * screen and Audience slide themes, ship with no fill since 30 Sep 2026, so a
- * background from the media dock shows behind them. A library written before
- * then still holds these; it clears one only while it is exactly this
- * (library.ts), so a church that chose its own keeps it. The notes themes came
- * a version after the scripture ones, so a library already past the first is
- * not asked again about those.
+ * The default scripture and AI notes themes ship with no fill since 30 Sep
+ * 2026, so a background from the media dock shows behind them. A library
+ * written before then still holds these; it clears one only while it is
+ * exactly this (library.ts), so a church that chose its own keeps it. The
+ * notes theme came a version after the scripture one, so a library already
+ * past the first is not asked again about it. The screen themes that were
+ * here too no longer ship at all (RETIRED_THEMES, RETIRED_LAYOUTS).
  */
 export const SHIPPED_FILLS: Readonly<Record<string, { fill: Background; clearedIn: number }>> = {
-  'theme-stage': { fill: solidBg('#000000'), clearedIn: 2 },
-  'theme-back-screen': { fill: solidBg('#000000'), clearedIn: 2 },
-  'theme-audience': { fill: gradientBg(PRESET_BACKGROUNDS[0]), clearedIn: 2 },
   'layout-scripture': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 2 },
-  'layout-stage-scripture': { fill: solidBg('#000000'), clearedIn: 2 },
-  'layout-back-scripture': { fill: solidBg('#000000'), clearedIn: 2 },
-  'layout-audience-scripture': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 2 },
-  'layout-notes': { fill: solidBg('#000000'), clearedIn: 3 },
-  'layout-stage-notes': { fill: solidBg('#000000'), clearedIn: 3 },
-  'layout-back-notes': { fill: solidBg('#000000'), clearedIn: 3 },
-  'layout-audience-notes': { fill: gradientBg(PRESET_BACKGROUNDS[4]), clearedIn: 3 }
+  'layout-notes': { fill: solidBg('#000000'), clearedIn: 3 }
+}
+
+/**
+ * Built-ins that no longer ship, by id (1 Oct 2026).
+ *
+ * `starter`: the five starter themes 1.0 shipped, which differed only in
+ * colour; six that differ in kind replaced them. `screen`: the Stage and Back
+ * screen themes, from before the platform's screens were stage screens with a
+ * stage layout. `replaced`: the Livestream and Audience themes, which a
+ * starter does the same as (THEME_SUCCESSORS); the livestream's green is the
+ * screen's own colour now. A library that has them loses them once
+ * (library.ts), except one the church is using or has restyled, which it
+ * keeps as its own.
+ */
+export const RETIRED_THEMES: Readonly<Record<string, 'starter' | 'screen' | 'replaced'>> = {
+  'theme-gradient-colors': 'starter',
+  'theme-colors': 'starter',
+  'theme-starter-pack': 'starter',
+  'theme-midnight': 'starter',
+  'theme-forest': 'starter',
+  'theme-stage': 'screen',
+  'theme-back-screen': 'screen',
+  'theme-livestream': 'replaced',
+  'theme-audience': 'replaced'
+}
+
+/** The theme that takes over from each retired screen theme, for whatever wore or named it. */
+export const THEME_SUCCESSORS: Readonly<Record<string, string>> = {
+  'theme-livestream': 'theme-lower-third',
+  'theme-audience': 'theme-clean'
+}
+
+/**
+ * The scripture and AI notes themes that were named after a screen, each
+ * with the shipped one that takes over from it: the livestream's bar becomes
+ * Lower third, the audience's upper half Upper half, the platform screens'
+ * full frame Full screen.
+ */
+export const LAYOUT_SUCCESSORS: Readonly<Record<string, string>> = {
+  'layout-livestream-scripture': 'layout-scripture-lower-third',
+  'layout-livestream-notes': 'layout-notes',
+  'layout-audience-scripture': 'layout-scripture-upper-half',
+  'layout-audience-notes': 'layout-notes-upper-half',
+  'layout-stage-scripture': 'layout-scripture',
+  'layout-stage-notes': 'layout-notes-full-screen',
+  'layout-back-scripture': 'layout-scripture',
+  'layout-back-notes': 'layout-notes-full-screen'
+}
+
+/** Every scripture and AI notes theme that no longer ships. */
+export const RETIRED_LAYOUTS: readonly string[] = Object.keys(LAYOUT_SUCCESSORS)
+
+/**
+ * The names the default scripture and AI notes themes shipped with before
+ * they were named for what they look like, so a library still calling them
+ * that is moved to the new names once (library.ts) and one a church renamed
+ * keeps its name.
+ */
+export const RENAMED_LAYOUTS: Readonly<Record<string, string>> = {
+  'layout-scripture': 'Scripture',
+  'layout-notes': 'AI notes'
 }
 
 /* ---------------------------------------------------------- schedule */
@@ -626,7 +894,8 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   version: 4,
   account: {
     deviceName: 'This computer',
-    deviceId: makeId()
+    deviceId: makeId(),
+    checkIn: true
   },
   transcription: {
     mode: 'local',

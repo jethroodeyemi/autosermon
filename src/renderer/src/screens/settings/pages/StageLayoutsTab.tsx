@@ -1,0 +1,178 @@
+/**
+ * Settings › Themes › Stage.
+ *
+ * The stage layouts: what a stage screen shows. Each card is painted by the
+ * StageView a stage screen uses, with what is up now and, where nothing is,
+ * the name of what would be there. Edit opens the stage layout editor.
+ */
+import React, { useCallback, useState } from 'react'
+import type { StageLayout } from '@shared/types'
+import { blankStageLayout, isStageOutput, newStageObject, stageLayoutFor } from '@shared/stage'
+import { useStore } from '@/store'
+import { Badge, Button, Card, ConfirmDialog, PromptDialog, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { StageViewAuto } from '@/components/slide/StageView'
+import { useAssetResolver } from '@/lib/assets'
+import { PageHead, Stack } from '../SettingsScreen'
+import c from '../settings.module.css'
+
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
+  const stageLayouts = useStore((st) => st.stageLayouts)
+  const program = useStore((st) => st.program)
+  const themes = useStore((st) => st.themes)
+  const layouts = useStore((st) => st.layouts)
+  const timer = useStore((st) => st.timer)
+  const items = useStore((st) => st.items)
+  const saveStageLayout = useStore((st) => st.saveStageLayout)
+  const deleteStageLayout = useStore((st) => st.deleteStageLayout)
+  const duplicateStageLayout = useStore((st) => st.duplicateStageLayout)
+  const openStageEditor = useStore((st) => st.openStageEditor)
+  const resolveAsset = useAssetResolver()
+  const { push } = useToast()
+  const { menu, openAt } = useMenu()
+  const [renaming, setRenaming] = useState<StageLayout | null>(null)
+  const [deleting, setDeleting] = useState<StageLayout | null>(null)
+
+  const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
+  const screens = program.outputs.filter((o) => isStageOutput(o))
+  const usedBy = (l: StageLayout): string[] =>
+    screens.filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id).map((o) => o.name)
+
+  const create = async (): Promise<void> => {
+    try {
+      const layout = blankStageLayout()
+      layout.objects = [newStageObject('current-text')]
+      const saved = await saveStageLayout(layout)
+      openStageEditor(saved.id)
+    } catch (err) {
+      push('error', `Could not make a layout. ${errorText(err)}`)
+    }
+  }
+
+  const duplicate = (l: StageLayout): void => {
+    void duplicateStageLayout(l.id).then(
+      () => push('success', `Duplicated “${l.name}”.`),
+      (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
+    )
+  }
+
+  /** Stage screens on it go back to the first layout before it goes. */
+  const remove = async (l: StageLayout): Promise<void> => {
+    try {
+      for (const o of program.outputs.filter((x) => x.stageLayoutId === l.id)) {
+        await window.autosermon['program:updateOutput'](o.id, { stageLayoutId: null })
+      }
+      await deleteStageLayout(l.id)
+    } catch (err) {
+      push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
+    }
+  }
+
+  const menuFor = (l: StageLayout): MenuItemSpec[] => [
+    { label: 'Edit', onSelect: () => openStageEditor(l.id) },
+    { label: 'Duplicate', onSelect: () => duplicate(l) },
+    { label: 'Rename', disabled: l.system, onSelect: () => setRenaming(l) },
+    { sep: true },
+    { label: 'Delete', danger: true, disabled: l.system, onSelect: () => setDeleting(l) }
+  ]
+
+  return (
+    <>
+      <PageHead
+        id="themes"
+        actions={
+          <Button variant="primary" onClick={() => void create()}>
+            + New layout
+          </Button>
+        }
+      />
+      {tabs}
+      <Stack>
+        <Card title="Stage layouts">
+          <div className={c.themeGrid}>
+            {stageLayouts.map((l) => {
+              const on = usedBy(l)
+              return (
+                <div
+                  key={l.id}
+                  className={c.themeCard}
+                  data-stage-layout-card={l.id}
+                  title="Right-click for options"
+                  onContextMenu={(e) => openAt(e, menuFor(l))}
+                >
+                  <div style={{ position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', background: '#000' }}>
+                    <StageViewAuto
+                      layout={l}
+                      state={program}
+                      themes={themes}
+                      layouts={layouts}
+                      timerSeconds={timer.remaining}
+                      timerActive={timer.running}
+                      resolveAsset={resolveAsset}
+                      itemName={itemName}
+                      preview
+                      placeholders
+                      stageLayouts={stageLayouts}
+                      timerHidden={timer.hidden}
+                    />
+                    <div className={c.themeOverlay}>
+                      <button
+                        type="button"
+                        className={`${c.circleBtn} ${c.circleBtnPrimary}`}
+                        title="Edit"
+                        onClick={() => openStageEditor(l.id)}
+                      >
+                        ✎
+                      </button>
+                      <button type="button" className={c.circleBtn} title="Duplicate" onClick={() => duplicate(l)}>
+                        ⧉
+                      </button>
+                    </div>
+                  </div>
+                  <div className={c.themeMeta}>
+                    <span className={c.themeName}>{l.name}</span>
+                    <span className={c.themeCount}>{on.length ? on.join(', ') : ''}</span>
+                    <Badge>{l.system ? 'System' : 'Yours'}</Badge>
+                  </div>
+                </div>
+              )
+            })}
+            <button type="button" className={c.themeNew} onClick={() => void create()}>
+              <span className={c.themeNewPlus}>+</span>
+              New layout
+            </button>
+          </div>
+        </Card>
+      </Stack>
+
+      <PromptDialog
+        open={renaming !== null}
+        title="Rename layout"
+        label="Name"
+        defaultValue={renaming?.name ?? ''}
+        confirmLabel="Rename"
+        onSubmit={(name) => {
+          if (renaming && name.trim()) {
+            void saveStageLayout({ ...renaming, name: name.trim() }).catch((err: unknown) =>
+              push('error', `Could not rename. ${errorText(err)}`)
+            )
+          }
+        }}
+        onClose={() => setRenaming(null)}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        title={`Delete “${deleting?.name ?? ''}”?`}
+        message="Stage screens on it go back to the first layout."
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => {
+          if (deleting) void remove(deleting)
+        }}
+        onClose={() => setDeleting(null)}
+      />
+      {menu}
+    </>
+  )
+}
