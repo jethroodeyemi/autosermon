@@ -171,7 +171,10 @@ const COLLECTION_VERSION = 1
  * at 2, AI notes layouts at 3. Once, because a church that later picks the old
  * fill again has chosen it.
  */
-const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 3 }
+const COLLECTION_VERSIONS: Partial<Record<CollectionName, number>> = { themes: 2, layouts: 3, items: 2 }
+
+/** The blue gradient every slide made without a theme wore until 1.0.2 (defaults.ts textSlide). */
+const OLD_SLIDE_FILL: Background = gradientBg(PRESET_BACKGROUNDS[0])
 const versionOf = (name: CollectionName): number => COLLECTION_VERSIONS[name] ?? COLLECTION_VERSION
 
 /** The same fill as one that shipped: nothing picked, dimmed or pointed at a file since. */
@@ -914,6 +917,30 @@ class LibraryStore {
     if (layouts.version < versionOf('layouts')) {
       this.layouts = clearShipped(this.layouts, layouts.version)
       this.markDirty('layouts')
+    }
+
+    /*
+     * ProPresenter songs and presentations imported before, wearing that
+     * gradient: in ProPresenter they have no background, so the import gives
+     * them none now, and these are given none too. Once, only on items the
+     * import made, and only on slides still exactly that gradient — one a
+     * church gave a background of its own keeps it.
+     */
+    if (items.version < versionOf('items')) {
+      let cleared = 0
+      this.items = this.items.map((item) => {
+        if (!item.tags.some((tag) => tag.startsWith('propresenter:'))) return item
+        let changed = false
+        const slides = item.slides.map((slide) => {
+          if (!sameFill(slide.background, OLD_SLIDE_FILL)) return slide
+          changed = true
+          cleared += 1
+          return { ...slide, background: noFill() }
+        })
+        return changed ? { ...item, slides } : item
+      })
+      this.markDirty('items')
+      if (cleared > 0) log.info(`library: ${cleared} imported ProPresenter slide(s) given no fill`)
     }
     const seedSchedule = schedules.missing && this.schedules.length === 0
     if (seedSchedule) {

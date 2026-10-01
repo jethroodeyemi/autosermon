@@ -937,7 +937,8 @@ export interface MediaAsset {
   order?: number
   /**
    * A picture the app keeps for an item's slides rather than one a person
-   * chose: each slide PowerPoint drew, and the pictures inside a deck.
+   * chose: each slide PowerPoint drew, the pictures inside a deck, and the
+   * pictures and videos a ProPresenter presentation's slides show.
    *
    * It stays in the store because the slides are drawn from it, and it is
    * left out of every list a person browses — the media dock, the media

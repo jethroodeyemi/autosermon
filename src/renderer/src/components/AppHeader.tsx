@@ -53,7 +53,13 @@ export const AppHeader: React.FC = () => {
 
   return (
     <header
-      className="drag-region"
+      /*
+       * On a Mac the window's buttons sit in this header, so it is what moves
+       * the window. On Windows and Linux the title bar row above does, and a
+       * drag area here would also sit under every editor that opens over it,
+       * turning a click on its Back button into a window drag (TitleBar.tsx).
+       */
+      className={isMac ? 'drag-region' : undefined}
       style={{
         height: 40,
         flex: 'none',

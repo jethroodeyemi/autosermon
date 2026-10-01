@@ -8,6 +8,8 @@
    ============================================================ */
 
 .drawer {
+  /* Clicks, not a window drag: a drag area under a layer still counts (TitleBar.tsx). */
+  -webkit-app-region: no-drag;
   position: fixed;
   top: calc(48px + var(--titlebar-h));
   right: 0;

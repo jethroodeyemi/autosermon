@@ -3,8 +3,9 @@
  *
  * Everything in the media store is drawn on a screen somewhere, but not all of
  * it was put there by a person: a PowerPoint import keeps a picture of every
- * slide, and those belong to the slides, not to the dock where a church picks
- * its backgrounds. One definition, used by the main process's listings and by
+ * slide, a ProPresenter import the flyers and videos its presentations show,
+ * and those belong to the slides, not to the dock where a church picks its
+ * backgrounds. One definition, used by the main process's listings and by
  * every renderer surface that lists media, so no two can disagree.
  */
 import type { MediaAsset } from './types'

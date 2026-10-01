@@ -837,7 +837,12 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
                   clearHover()
                 }}
                 onClick={(e) => onCellClick(a, e)}
-                onDoubleClick={() => onAddSlides([a])}
+                /*
+                 * No double-click to add a slide. A click puts a background on
+                 * the media layer, and clicking it twice in a hurry quietly
+                 * added slides the operator never meant to make; Add as slide
+                 * and dragging onto the deck are both deliberate.
+                 */
                 onContextMenu={(e) => {
                   /*
                    * Inside a selection of several, the menu is the selection's.

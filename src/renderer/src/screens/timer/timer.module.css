@@ -29,6 +29,30 @@
   font-size: 13px;
   letter-spacing: -0.01em;
   flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The loaded schedule's name beside the title; a click renames it. */
+.scheduleName {
+  border: 0;
+  background: transparent;
+  padding: 2px 6px;
+  border-radius: var(--r);
+  color: var(--fg-muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 40ch;
+}
+.scheduleName:hover {
+  background: var(--hover);
+  color: var(--fg);
 }
 
 /* Header buttons: 30px, hairline, muted for the secondary ones. */

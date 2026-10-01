@@ -1,20 +1,25 @@
 /**
- * A PowerPoint deck's pictures: kept for its slides, listed nowhere a person
- * browses, and removed with the last item that uses them.
+ * A PowerPoint deck's pictures, and a ProPresenter presentation's: kept for
+ * its slides, listed nowhere a person browses, and removed with the last item
+ * that uses them.
  *
  * On 30 Sep the owner found every slide of every imported deck in the media
  * dock — "media items are media assets specifically put in there, mostly used
- * for backgrounds". The pictures have to stay (the slides are drawn from
- * them) but not there. The rules below decide what leaves the dock and, worse,
- * what is deleted from disk, so each is pinned here:
+ * for backgrounds" — and then about 150 ProPresenter flyers and countdowns,
+ * on shelves named after their libraries. The pictures have to stay (the
+ * slides are drawn from them) but not there. The rules below decide what
+ * leaves the dock and, worse, what is deleted from disk, so each is pinned
+ * here:
  *
  *  - which media a person browses (`isBrowsable`), and that old data coerces
  *    to ordinary media;
  *  - what counts as in use — Recovery and the screens included;
  *  - which pictures of earlier imports are a deck's own (the migration), and
  *    that a church's own file on a PowerPoint shelf is not;
+ *  - which pictures of earlier ProPresenter syncs are a presentation's own,
+ *    and that a church's own file, or a media bin's, is not;
  *  - the store itself: an internal import, a person importing the same bytes,
- *    the one-time migration, the sweep, and the flag travelling through a
+ *    the one-time migrations, the sweep, and the flag travelling through a
  *    document.
  */
 import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
@@ -260,6 +265,130 @@ describe('finding the pictures earlier PowerPoint imports left in the dock', () 
   })
 })
 
+/* ------------------------------------------------------------ ProPresenter */
+
+const AT = 10_000_000
+const DAY = 24 * 3600_000
+
+/** The library folder a sync files a library's presentations in, and the shelf 1.0.1 filed their pictures on. */
+const annFolder: Folder = { id: 'lib-ann', name: 'Announcements', parentId: null }
+const annShelf: Folder = { id: 'shelf-ann', name: 'Announcements', parentId: null }
+const cdFolder: Folder = { id: 'lib-cd', name: 'Countdowns', parentId: null }
+const cdShelf: Folder = { id: 'shelf-cd', name: 'countdowns ', parentId: null }
+const bgShelf: Folder = { id: 'bg', name: 'Backgrounds', parentId: null }
+/** Where the sync files a media bin the operator chose to copy. */
+const binShelf: Folder = { id: 'bin', name: 'Assets', parentId: null }
+
+/** A presentation a workspace sync made, filed in its library's folder, as the sync saves it. */
+const synced = (id: string, slides: Slide[], extra: Partial<ServiceItem> = {}): ServiceItem => ({
+  ...item(id, `Presentation ${id}`, slides, [`propresenter:${id.toUpperCase()}-UUID:0123456789ab`], AT),
+  kind: 'presentation',
+  folderId: annFolder.id,
+  ...extra
+})
+
+describe('finding the pictures earlier ProPresenter syncs left in the dock', () => {
+  const find = (assets: MediaAsset[], shelves: Folder[], items: ServiceItem[], more: Partial<AssetHolders> = {}) =>
+    use.proPresenterPictures(assets, shelves, [annFolder, cdFolder], holders(items, more))
+
+  it('knows a synced item by its origin tag', () => {
+    expect(use.fromProPresenter({ tags: ['sunday', 'propresenter:AB-12:0123456789ab'] })).toBe(true)
+    expect(use.fromProPresenter({ tags: ['powerpoint', 'propresenter'] })).toBe(false)
+  })
+
+  it('marks a presentation’s pictures and videos on its library’s shelf, and removes the shelf it emptied', () => {
+    const p = synced('p1', [slide('s1', 'flyer'), slide('s2', undefined, 'loop')])
+    const assets = [
+      asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 }),
+      asset('loop', 'countdown.mp4', { kind: 'video', folderId: 'shelf-ann', createdAt: AT - 30_000 }),
+      asset('sunrise', 'Sunrise.jpg', { folderId: 'bg' })
+    ]
+    const found = find(assets, [annShelf, bgShelf], [p])
+    expect([...found.internal].sort()).toEqual(['flyer', 'loop'])
+    expect([...found.emptyShelves]).toEqual(['shelf-ann'])
+  })
+
+  it('leaves a church’s own file the sync moved onto a library’s shelf, and the shelf holding it', () => {
+    const p = synced('p1', [slide('s1', 'flyer'), slide('s2', 'mine')])
+    const assets = [
+      asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 }),
+      // In the dock a month before the sync handed it to the presentation and moved it here.
+      asset('mine', 'Lilies.jpg', { folderId: 'shelf-ann', createdAt: AT - 30 * DAY })
+    ]
+    const found = find(assets, [annShelf], [p])
+    expect([...found.internal]).toEqual(['flyer'])
+    expect(found.emptyShelves.size).toBe(0)
+  })
+
+  it('leaves what is on a shelf of the church’s own, a media bin’s included', () => {
+    const p = synced('p1', [slide('s1', 'kept'), slide('s2', 'binned')])
+    const assets = [
+      asset('kept', 'Harvest.png', { folderId: 'bg', createdAt: AT - 60_000 }),
+      asset('binned', 'Welcome.png', { folderId: 'bin', createdAt: AT - 60_000 })
+    ]
+    expect(find(assets, [annShelf, bgShelf, binShelf], [p]).internal.size).toBe(0)
+  })
+
+  it('takes a picture made in the sync off no shelf, or a shelf since deleted', () => {
+    const p = synced('p1', [slide('s1', 'unfiled'), slide('s2', 'orphan')])
+    const assets = [
+      asset('unfiled', 'Harvest.png', { createdAt: AT - 60_000 }),
+      asset('orphan', 'Welcome.png', { folderId: 'deleted-shelf', createdAt: AT - 60_000 })
+    ]
+    expect([...find(assets, [], [p]).internal].sort()).toEqual(['orphan', 'unfiled'])
+  })
+
+  it('knows the importer’s shelves by the library folders synced presentations are in, whatever the case', () => {
+    const countdown = synced('c1', [slide('s1', 'clock')], { folderId: cdFolder.id })
+    const assets = [asset('clock', 'Countdown.mp4', { kind: 'video', folderId: 'shelf-cd', createdAt: AT - 60_000 })]
+    expect([...find(assets, [cdShelf], [countdown]).internal]).toEqual(['clock'])
+
+    // Moved by the church into a folder of its own: a shelf named "Countdowns" is no longer known to be the importer's.
+    const moved = synced('c1', [slide('s1', 'clock')], { folderId: 'lib-sunday' })
+    expect(find(assets, [cdShelf], [moved]).internal.size).toBe(0)
+  })
+
+  it('leaves a picture anything else uses: another item, a synced song, a theme', () => {
+    const p = synced('p1', [slide('s1', 'a'), slide('s2', 'b'), slide('s3', 'c')])
+    const other = item('i2', 'Song', [slide('s4', 'a')])
+    const syncedSong = { ...synced('g1', [slide('s5', 'b')]), kind: 'song' as const }
+    const theme = { id: 't', background: { type: 'image', value: '', assetId: 'c' }, layers: [] } as never
+    const assets = ['a', 'b', 'c'].map((id) => asset(id, `${id}.png`, { folderId: 'shelf-ann', createdAt: AT - 60_000 }))
+    expect(find(assets, [annShelf], [p, other, syncedSong], { themes: [theme] }).internal.size).toBe(0)
+  })
+
+  it('leaves a picture added after the presentation was made, by a later sync or by the church', () => {
+    // A later sync's flyer looks just like one a church put in the dock and on the presentation the same hour.
+    const p = synced('p1', [slide('s1', 'made'), slide('s2', 'later')], { updatedAt: AT + 7 * DAY })
+    const assets = [
+      asset('made', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 }),
+      asset('later', 'Next week.png', { folderId: 'shelf-ann', createdAt: AT + 7 * DAY - 60_000 })
+    ]
+    expect([...find(assets, [annShelf], [p]).internal]).toEqual(['made'])
+  })
+
+  it('counts a presentation in Recovery, and leaves a picture no presentation uses', () => {
+    const inRecovery = synced('p1', [slide('s1', 'flyer')])
+    const assets = [
+      asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 }),
+      asset('unused', 'Old flyer.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 })
+    ]
+    const found = find(assets, [annShelf], [inRecovery])
+    expect([...found.internal]).toEqual(['flyer'])
+    // Something browsable is left on it.
+    expect(found.emptyShelves.size).toBe(0)
+  })
+
+  it('keeps an emptied shelf with a shelf of the church’s own under it, and one it took nothing from', () => {
+    const p = synced('p1', [slide('s1', 'flyer')])
+    const assets = [asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 })]
+    const under: Folder = { id: 'mine', name: 'Easter', parentId: 'shelf-ann' }
+    const found = find(assets, [annShelf, under, cdShelf], [p, synced('c1', [], { folderId: cdFolder.id })])
+    expect([...found.internal]).toEqual(['flyer'])
+    expect(found.emptyShelves.size).toBe(0)
+  })
+})
+
 /* ------------------------------------------------------------ the store */
 
 type Handler = (...args: unknown[]) => Promise<unknown>
@@ -268,7 +397,7 @@ interface Harness {
   dir: string
   handlers: Map<string, Handler>
   toasts: string[]
-  library: { holders: AssetHolders; intact: boolean; purged: string[] }
+  library: { holders: AssetHolders; intact: boolean; purged: string[]; folders: Folder[] }
   program: { state: ProgramState | null }
   /** The sweep the service hands the library, called when an item leaves Recovery. */
   sweep: (candidates: Iterable<string>) => Promise<number>
@@ -293,7 +422,8 @@ const register = async (): Promise<void> => {
       library: {
         assetHolders: () => h.library.holders,
         intact: () => h.library.intact,
-        takePurgedAssets: () => h.library.purged.splice(0)
+        takePurgedAssets: () => h.library.purged.splice(0),
+        snapshot: async () => ({ folders: h.library.folders })
       },
       program: { state: () => h.program.state }
     },
@@ -321,7 +451,7 @@ beforeEach(() => {
     dir: mkdtempSync(join(tmpdir(), 'autosermon-media-unit-')),
     handlers: new Map(),
     toasts: [],
-    library: { holders: holders([]), intact: true, purged: [] },
+    library: { holders: holders([]), intact: true, purged: [], folders: [] },
     program: { state: null },
     sweep: async () => 0
   }
@@ -416,7 +546,7 @@ describe('the media store', () => {
     expect((await call<MediaAsset[]>('media:list')).map((a) => a.id)).toEqual(['sunrise'])
 
     await store().flush()
-    expect(readIndex().version).toBe(2)
+    expect(readIndex().version).toBe(3)
 
     // Once: a picture that looks like a deck's, added since, is left alone on the next load.
     await mediaModule.dispose?.()
@@ -434,6 +564,117 @@ describe('the media store', () => {
     await register()
     expect(store().get('leftover')?.internal).toBe(true)
     expect(existsSync(join(h.dir, 'leftover.png'))).toBe(true)
+  })
+
+  it('keeps a ProPresenter presentation’s pictures for its slides, and never hides or moves a file already in the dock', async () => {
+    await register()
+    const file = (name: string, tag: string): string => {
+      const path = join(h.dir, name)
+      writeFileSync(path, bytesFor(tag))
+      return path
+    }
+    const mine = (await store().importPaths([file('Lilies.png', 'lilies')]))[0]!
+    await call('media:move', [mine.id], 'shelf-1')
+
+    // What the sync asks for: the flyer the slides show, and a file of the church's with the same bytes as another.
+    const [flyer, same] = await store().importPaths([file('Harvest.png', 'flyer'), file('Lilies copy.png', 'lilies')], {
+      internal: true
+    })
+    expect(flyer).toMatchObject({ internal: true, name: 'Harvest.png' })
+    expect(flyer.order).toBeUndefined()
+    expect(flyer.thumb).toBeUndefined()
+    expect(flyer.folderId).toBeUndefined()
+    expect(same.id).toBe(mine.id)
+    expect(same.internal).toBeUndefined()
+    expect(store().get(mine.id)).toMatchObject({ name: 'Lilies.png', folderId: 'shelf-1' })
+
+    // A second sync is handed the same picture, still the slides' own.
+    const [again] = await store().importPaths([file('Harvest again.png', 'flyer')], { internal: true })
+    expect(again).toMatchObject({ id: flyer.id, internal: true, name: 'Harvest.png' })
+    expect((await call<MediaAsset[]>('media:list')).map((a) => a.id)).toEqual([mine.id])
+
+    // A media bin the operator chose holds it too: that brings it into the dock.
+    const [binned] = await store().importPaths([file('Harvest from the bin.png', 'flyer')])
+    expect(binned.id).toBe(flyer.id)
+    expect(binned.internal).toBeUndefined()
+    expect((await call<MediaAsset[]>('media:list')).map((a) => a.id).sort()).toEqual([flyer.id, mine.id].sort())
+  })
+
+  it('moves a 1.0.1 library’s ProPresenter pictures out of the dock once, leaving the church’s own and a media bin’s', async () => {
+    const p = synced('p1', [slide('s1', 'flyer'), slide('s2', undefined, 'loop'), slide('s3', 'mine')])
+    const countdown = synced('c1', [slide('s4', 'clock'), slide('s5', 'lilies')], { folderId: cdFolder.id })
+    h.library.holders = holders([p, countdown])
+    h.library.folders = [annFolder, cdFolder]
+    const index = [
+      asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', order: 0, thumb: 'data:image/jpeg;base64,AA', createdAt: AT - 60_000 }),
+      asset('loop', 'Welcome loop.mp4', { kind: 'video', file: 'loop.mp4', folderId: 'shelf-ann', order: 1, createdAt: AT - 60_000 }),
+      // A church's own picture a presentation uses, on a shelf of its own.
+      asset('mine', 'Sunrise.jpg', { folderId: 'bg', order: 2, createdAt: AT - 60_000 }),
+      // What a media bin brought in, used by nothing.
+      asset('dawn', 'dawn.png', { folderId: 'bin', order: 3, createdAt: AT + 60_000 }),
+      asset('clock', 'Countdown.png', { folderId: 'shelf-cd', order: 4, createdAt: AT - 60_000 }),
+      // In the dock a month before the sync moved it onto the Countdowns shelf.
+      asset('lilies', 'Lilies.png', { folderId: 'shelf-cd', order: 5, createdAt: AT - 30 * DAY })
+    ]
+    writeIndex(2, index, [annShelf, cdShelf, bgShelf, binShelf])
+    await register()
+
+    const byId = new Map(store().list().map((a) => [a.id, a]))
+    for (const id of ['flyer', 'loop', 'clock']) expect(byId.get(id)).toMatchObject({ internal: true, folderId: null })
+    expect(byId.get('flyer')?.thumb).toBeUndefined()
+    expect(byId.get('flyer')?.order).toBeUndefined()
+    for (const id of ['mine', 'dawn', 'lilies']) expect(byId.get(id)?.internal).toBeUndefined()
+    expect(byId.get('lilies')?.folderId).toBe('shelf-cd')
+    // Nothing a presentation still uses is deleted.
+    for (const a of index) expect(existsSync(join(h.dir, a.file))).toBe(true)
+    // The Announcements shelf held only the importer's pictures; Countdowns still holds a file of the church's.
+    expect(store().folders().map((f) => f.name).sort()).toEqual(['Assets', 'Backgrounds', 'countdowns '])
+    expect((await call<MediaAsset[]>('media:list')).map((a) => a.id).sort()).toEqual(['dawn', 'lilies', 'mine'])
+
+    await store().flush()
+    expect(readIndex().version).toBe(3)
+
+    // Once: a picture a presentation uses, put back on a library's shelf by hand since, stays there.
+    await mediaModule.dispose?.()
+    writeIndex(
+      3,
+      readIndex().assets.map((a) => (a.id === 'flyer' ? { ...a, internal: undefined, folderId: 'shelf-cd' } : a)),
+      readIndex().folders
+    )
+    await register()
+    expect(store().get('flyer')?.internal).toBeUndefined()
+  })
+
+  it('leaves a 1.0.1 library’s pictures in the dock until the library reads cleanly', async () => {
+    h.library.intact = false
+    h.library.holders = holders([synced('p1', [slide('s1', 'flyer')])])
+    h.library.folders = [annFolder]
+    writeIndex(2, [asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 })], [annShelf])
+    await register()
+    expect(store().get('flyer')?.internal).toBeUndefined()
+    await store().flush()
+    // Still to do.
+    expect(readIndex().version).toBe(2)
+  })
+
+  it('runs both on an index from before either flag', async () => {
+    const deck = item('d1', 'faith-sermon', [slide('s1', 'slide1')], ['powerpoint'])
+    h.library.holders = holders([deck, synced('p1', [slide('s2', 'flyer')])])
+    h.library.folders = [annFolder]
+    writeIndex(
+      1,
+      [
+        asset('slide1', 'faith-sermon — slide 1.png', { folderId: 'ppt-faith' }),
+        asset('flyer', 'Harvest.png', { folderId: 'shelf-ann', createdAt: AT - 60_000 })
+      ],
+      [{ id: 'ppt', name: 'PowerPoint', parentId: null }, { id: 'ppt-faith', name: 'faith-sermon', parentId: 'ppt' }, annShelf]
+    )
+    await register()
+    expect(store().get('slide1')?.internal).toBe(true)
+    expect(store().get('flyer')?.internal).toBe(true)
+    expect(store().folders()).toEqual([])
+    await store().flush()
+    expect(readIndex().version).toBe(3)
   })
 
   it('sweeps only the named internal pictures that nothing uses, the screens included', async () => {

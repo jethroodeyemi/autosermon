@@ -2,6 +2,8 @@
    highlighted control keeps its own colours rather than being tinted. */
 
 .root {
+  /* Clicks, not a window drag: a drag area under a layer still counts (TitleBar.tsx). */
+  -webkit-app-region: no-drag;
   position: fixed;
   /* The whole window, title bar too: the spotlight is drawn at the targets' own screen positions. */
   inset: 0;

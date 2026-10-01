@@ -162,8 +162,15 @@ export interface Services {
     scheduleFromText: (text: string) => Promise<import('../shared/types').Session[]>
   }
   media?: {
-    /** The same importer the file picker uses: hashing, dedupe and thumbnails. */
-    importPaths: (paths: string[]) => Promise<import('../shared/types').MediaAsset[]>
+    /**
+     * The same importer the file picker uses: hashing, dedupe and thumbnails.
+     * `internal` keeps what it adds out of every media list, for the pictures
+     * an item's slides show; see media.ts's ImportOptions.
+     */
+    importPaths: (
+      paths: string[],
+      options?: { internal?: boolean }
+    ) => Promise<import('../shared/types').MediaAsset[]>
     /** Creates or renames a shelf, so an importer can file what it brings in. */
     saveFolder: (folder: import('../shared/types').Folder) => import('../shared/types').Folder
     update: (

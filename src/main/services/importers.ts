@@ -1134,17 +1134,8 @@ const readProPresenter7 = async (file: string): Promise<ForeignImport | null> =>
     slides = slidesFrom(parsed)
   } else {
     const store = mediaStore()
-    const withMedia = await slidesWithMedia(parsed, workspace, async (paths) => {
-      const assets = (await store?.importPaths(paths)) ?? []
-      // Filed on a shelf of the library's name, as the sync files them, not loose in the dock.
-      if (store && library) {
-        const shelf =
-          store.folders().find((f) => f.parentId === null && f.name.toLowerCase() === library.toLowerCase()) ??
-          store.saveFolder({ id: makeId(), name: library, parentId: null })
-        for (const asset of assets) if (asset.folderId !== shelf.id) store.update(asset.id, { folderId: shelf.id })
-      }
-      return assets
-    })
+    // The slides' own pictures, as the sync keeps them: in no media list, and gone with the last item using them.
+    const withMedia = await slidesWithMedia(parsed, workspace, async (paths) => (await store?.importPaths(paths, { internal: true })) ?? [])
     slides = withMedia.slides
     if (withMedia.missing.length) {
       result.warnings.push(

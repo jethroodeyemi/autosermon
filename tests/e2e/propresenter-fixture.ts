@@ -60,7 +60,15 @@ export interface FixtureCue {
   /** Empty for a slide whose words are in a picture. */
   lines: string[]
   label?: string
+  /**
+   * Files the cue shows, as the saving machine's absolute paths: a flyer, a
+   * background under the words, a countdown video. See `assetRef`.
+   */
+  media?: string[]
 }
+
+/** Where a Mac that saved a presentation kept a file in Media/Assets, which the importer finds again in this workspace. */
+export const assetRef = (name: string): string => `/Users/church/Documents/ProPresenter/Media/Assets/${name}`
 
 export interface FixtureGroup {
   id: string
@@ -90,6 +98,9 @@ const cueMessage = (cue: FixtureCue): Buffer => {
   const parts = [uuid(1, cue.id)]
   if (cue.label) parts.push(str(2, cue.label))
   if (cue.lines.length) parts.push(sub(10, msg(sub(23, slide))))
+  // A media action. ProPresenter nests the URL deeper and differently for a
+  // background, a fill and a media cue; the reader finds it by the URL alone.
+  for (const path of cue.media ?? []) parts.push(sub(10, msg(sub(2, msg(sub(1, msg(str(1, `file://${encodeURI(path)}`))))))))
   return msg(...parts)
 }
 

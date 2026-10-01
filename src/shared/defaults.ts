@@ -84,10 +84,18 @@ let counter = 0
 export const makeId = (): string =>
   `${Date.now().toString(36)}${(counter++).toString(36)}${Math.random().toString(36).slice(2, 8)}`
 
+/**
+ * A slide of words, with no fill unless one is given.
+ *
+ * It used to default to the first preset's dark blue gradient, and every
+ * slide made without a theme wore it — 3,220 imported ProPresenter songs among
+ * them, which in ProPresenter have no background at all. A theme, when an item
+ * has one, still gives its slides their background.
+ */
 export const textSlide = (text: string, over: Partial<Slide> = {}): Slide => ({
   id: makeId(),
   kind: 'text',
-  background: gradientBg(PRESET_BACKGROUNDS[0]),
+  background: noFill(),
   transition: { kind: 'fade', duration: 220 },
   layers: [
     {

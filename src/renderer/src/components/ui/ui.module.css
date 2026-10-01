@@ -436,6 +436,8 @@
 /* ----------------------------------------------------------- menu */
 
 .menu {
+  /* Clicks, not a window drag: a drag area under a layer still counts (TitleBar.tsx). */
+  -webkit-app-region: no-drag;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--r-lg);
@@ -516,6 +518,8 @@
 /* ---------------------------------------------------------- modal */
 
 .backdrop {
+  /* Clicks, not a window drag: a drag area under a layer still counts (TitleBar.tsx). */
+  -webkit-app-region: no-drag;
   position: fixed;
   /* Below the window’s own title bar, which stays in view (TitleBar.tsx). */
   inset: var(--titlebar-h) 0 0;

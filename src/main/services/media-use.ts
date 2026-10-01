@@ -1,11 +1,11 @@
 /**
- * What uses which media, and which media is a PowerPoint deck's own.
+ * What uses which media, and which media is an imported presentation's own.
  *
  * Pure functions over plain records, so the rules that decide what disappears
  * from the dock — and, worse, what gets deleted from disk — can be tested
  * without a media store or a library behind them.
  *
- * Two questions:
+ * Three questions:
  *
  *  - Is anything still using this picture? A slide, a theme, a layout, a
  *    prop, a message theme, an item waiting in Recovery, or the screens right
@@ -14,6 +14,10 @@
  *    filed them on a "PowerPoint/<deck>" shelf as ordinary media, and they
  *    flooded the dock. `powerPointPictures` finds them again for the one-time
  *    migration in media.ts, and for documents written before the flag.
+ *  - Is it one a ProPresenter sync brought in for a presentation's slides?
+ *    1.0.1 filed those on a shelf named after the presentation's library —
+ *    Announcements, Countdowns — and the owner found about 150 of them in the
+ *    dock. `proPresenterPictures` finds them for the migration after it.
  */
 import type {
   Background,
@@ -34,6 +38,17 @@ export const POWERPOINT_TAG = 'powerpoint'
 
 /** The root shelf imports before the flag filed a deck's pictures under. */
 export const POWERPOINT_SHELF = 'PowerPoint'
+
+/**
+ * How a synced ProPresenter item's origin tag starts:
+ * `propresenter:<key>:<rev>`, see propresenter-sync.ts, which reads it from
+ * here so the two cannot drift apart.
+ */
+export const PROPRESENTER_ORIGIN = 'propresenter:'
+
+/** Whether a ProPresenter workspace sync made this item. */
+export const fromProPresenter = (item: Pick<ServiceItem, 'tags'>): boolean =>
+  item.tags.some((tag) => tag.startsWith(PROPRESENTER_ORIGIN))
 
 /**
  * Everything in the library that can hold a media id.
@@ -134,8 +149,17 @@ export const powerPointShelves = (folders: readonly Folder[]): Set<Id> => {
   return tree
 }
 
-/** How long a PowerPoint import can take, from its first picture to the item: PowerPoint drawing forty slides, then reading them. */
+/**
+ * How long an import can take, from its first picture to the item:
+ * PowerPoint drawing forty slides, then reading them; a ProPresenter sync
+ * reading every presentation, and the words on every flyer, before it saves
+ * the first item.
+ */
 const IMPORT_WINDOW_MS = 60 * 60 * 1000
+
+/** Whether a picture was made in the import that saved an item at `at`. */
+const madeDuring = (asset: MediaAsset, at: number): boolean =>
+  asset.createdAt <= at && asset.createdAt >= at - IMPORT_WINDOW_MS
 
 /** Whether a name is one the importer gives a deck's picture: "<deck> — slide 3.png", "<deck> background.png", "<deck> image1.png". */
 const namedForDeck = (name: string, decks: Iterable<string>): boolean => {
@@ -145,10 +169,10 @@ const namedForDeck = (name: string, decks: Iterable<string>): boolean => {
   return false
 }
 
-export interface PowerPointMigration {
+export interface PictureMigration {
   /** Assets to mark internal. */
   internal: Set<Id>
-  /** PowerPoint shelves left holding nothing a person would browse, to remove. */
+  /** The importer's shelves left holding nothing a person would browse, to remove. */
   emptyShelves: Set<Id>
 }
 
@@ -174,7 +198,7 @@ export const powerPointPictures = (
   assets: readonly MediaAsset[],
   folders: readonly Folder[],
   holders: AssetHolders
-): PowerPointMigration => {
+): PictureMigration => {
   const shelves = powerPointShelves(folders)
   const pptItems = holders.items.filter((i) => i.tags.includes(POWERPOINT_TAG))
 
@@ -207,9 +231,7 @@ export const powerPointPictures = (
     const ownShelf = !!asset.folderId && known.has(asset.folderId) && !onShelf
     const users = usedByPpt.get(asset.id)
     if (!users || ownShelf || usedElsewhere.has(asset.id)) continue
-    const madeByImport = users.some(
-      (item) => asset.createdAt <= item.createdAt && asset.createdAt >= item.createdAt - IMPORT_WINDOW_MS
-    )
+    const madeByImport = users.some((item) => madeDuring(asset, item.createdAt))
     if (madeByImport || namedForDeck(asset.name, users.map((i) => i.name))) internal.add(asset.id)
   }
 
@@ -232,6 +254,85 @@ export const powerPointPictures = (
   }
   const emptyShelves = new Set<Id>([...shelves].filter((id) => !occupied.has(id)))
   return { internal, emptyShelves }
+}
+
+const nameKey = (name: string): string => name.trim().toLowerCase()
+
+/**
+ * Finds the pictures earlier ProPresenter syncs left as ordinary media.
+ *
+ * 1.0.1 imported every picture and video a presentation outside Songs shows,
+ * and filed it on a top-level shelf named after the presentation's library.
+ * The sync files each item in a folder of that same name, so the libraries
+ * are the folders synced presentations sit in, and those shelves are the
+ * importer's.
+ *
+ * A picture is a presentation's own when all of these hold:
+ *  - synced presentations use it (in Recovery too), and nothing else does:
+ *    no other item, no song, theme, layout, prop or message theme;
+ *  - it is on no shelf, or on one of the importer's. Anything on a shelf of
+ *    the church's own stays, and that includes a media bin's shelf, where
+ *    the sync files what a person chose to copy;
+ *  - it was made in the import that created one of them. The sync handed
+ *    back a church's own file when a presentation held the same bytes, and
+ *    moved it onto the library's shelf; a file that was in the library
+ *    before stays in the dock.
+ *
+ * Each rule leaves a picture visible when unsure. One a later sync brought
+ * in when it updated a presentation stays: it looks just like a picture a
+ * church added to the dock and put on that presentation the same hour. So
+ * does a picture no presentation uses any more: nothing says whose it was.
+ * An importer's shelf goes only when this took something off it and it holds
+ * nothing browsable, and no shelf under it.
+ */
+export const proPresenterPictures = (
+  assets: readonly MediaAsset[],
+  shelves: readonly Folder[],
+  libraryFolders: readonly Folder[],
+  holders: AssetHolders
+): PictureMigration => {
+  const synced = new Set(holders.items.filter((item) => item.kind !== 'song' && fromProPresenter(item)))
+
+  const usedBy = new Map<Id, ServiceItem[]>()
+  for (const item of synced) {
+    for (const id of itemAssets(item)) {
+      const list = usedBy.get(id)
+      if (list) list.push(item)
+      else usedBy.set(id, [item])
+    }
+  }
+  const usedElsewhere = assetsInUse({ ...holders, items: holders.items.filter((item) => !synced.has(item)) })
+
+  const folderNames = new Map(libraryFolders.map((f) => [f.id, nameKey(f.name)]))
+  const libraries = new Set<string>()
+  for (const item of synced) {
+    const name = item.folderId ? folderNames.get(item.folderId) : undefined
+    if (name) libraries.add(name)
+  }
+  const importers = new Set(shelves.filter((f) => f.parentId === null && libraries.has(nameKey(f.name))).map((f) => f.id))
+  const known = new Set(shelves.map((f) => f.id))
+
+  const internal = new Set<Id>()
+  for (const asset of assets) {
+    if (asset.internal) continue
+    const users = usedBy.get(asset.id)
+    if (!users || usedElsewhere.has(asset.id)) continue
+    if (asset.folderId && known.has(asset.folderId) && !importers.has(asset.folderId)) continue
+    if (users.some((item) => madeDuring(asset, item.createdAt))) internal.add(asset.id)
+  }
+
+  const emptied = new Set<Id>()
+  const kept = new Set<Id>()
+  for (const asset of assets) {
+    if (!asset.folderId) continue
+    if (internal.has(asset.id)) {
+      if (importers.has(asset.folderId)) emptied.add(asset.folderId)
+    } else if (!asset.internal) {
+      kept.add(asset.folderId)
+    }
+  }
+  for (const f of shelves) if (f.parentId) kept.add(f.parentId)
+  return { internal, emptyShelves: new Set([...emptied].filter((id) => !kept.has(id))) }
 }
 
 /**

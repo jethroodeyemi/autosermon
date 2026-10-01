@@ -312,7 +312,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Media as slides',
-          p: 'Double-click a tile, drag it onto the slides, or right-click it and choose Add as slide to add it to the open item as a full-screen slide. + Add content → Media, or Insert media on the slide grid\'s right-click menu, opens the media window instead.',
+          p: 'Drag a tile onto the slides, or right-click it and choose Add as slide, to add it to the open item as a full-screen slide. + Add content → Media, or Insert media on the slide grid\'s right-click menu, opens the media window instead.',
           list: [
             'Upload: files from this computer.',
             'Media library: files already in AutoSermon.',
@@ -354,7 +354,7 @@ export const SERVICE: DocGroup = {
           p: 'Settings → Integrations → ProPresenter import reads a ProPresenter workspace: the folder holding Libraries, Media and Playlists. It opens Documents/ProPresenter by itself when that folder exists; for anywhere else, click Browse. ProPresenter itself does not need to be installed.',
           steps: [
             'Tick the libraries to import. A library called Songs imports as songs; every other library imports as presentations.',
-            'Tick any media folders to copy. They start unticked, and each shows how large it is.',
+            'Tick any media folders to copy into the media dock. They start unticked, and each shows how large it is.',
             'Leave Playlists on to rebuild your ProPresenter playlists in AutoSermon.',
             'Click Import. Stop ends it early, and whatever was already imported stays.'
           ]
@@ -364,7 +364,8 @@ export const SERVICE: DocGroup = {
           list: [
             'Each library becomes a library folder of the same name.',
             'Songs come in as words, with their ProPresenter sections.',
-            'Other presentations keep the pictures their slides show, on a media shelf named after the library. Pictures that cannot be found are counted in the result.',
+            'Other presentations keep the pictures and videos their slides show. These belong to the slides and are not in the media dock. They are deleted with the presentation once it is removed from Recovery. Pictures that cannot be found are counted in the result.',
+            'Media folders you tick are copied into the media dock, each on a shelf named after the folder.',
             'Playlists are rebuilt from the imported items, so their library has to be ticked too.'
           ],
           note: 'Importing again changes only what changed in ProPresenter and skips the rest. A song you edited in AutoSermon is overwritten if its ProPresenter file has changed since.'

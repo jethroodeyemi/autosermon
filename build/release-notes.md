@@ -10,4 +10,7 @@
 - The built-in scripture, AI notes and screen themes have no background, so the media layer shows behind them.
 - On Windows and Linux, the menus sit in the window's own title bar.
 - The Service tab is now Presentation, and Scripture theme is on the Bible screen.
+- ProPresenter songs come in with no background, as in ProPresenter, and a presentation's pictures stay with its slides, out of Media.
+- A new schedule asks for its name and leaves the one you had; click a schedule's name to rename it.
+- Double-clicking a media tile no longer adds a slide.
 - Fixes: PowerPoint imports go to the folder you choose, setup no longer picks your own screen for the output, and a slide's Theme changes that slide only.

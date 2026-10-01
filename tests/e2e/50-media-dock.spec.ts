@@ -170,7 +170,7 @@ test('media can be reordered, and the order survives a restart', async () => {
   ).toEqual(reversed)
 })
 
-test('double-clicking a media tile adds it to the open item as a slide', async () => {
+test('double-clicking a media tile adds no slide: it only puts it on the media layer', async () => {
   const items = await storeState<ServiceItem[]>(h.page, 'items')
   const target = items[0]
   await h.page.evaluate((id) => {
@@ -181,20 +181,21 @@ test('double-clicking a media tile adds it to the open item as a slide', async (
   }, target.id)
   await h.page.waitForTimeout(400)
 
+  /*
+   * It used to add a slide, and a tile clicked twice in a hurry — sending a
+   * background up — made slides nobody meant. Add as slide and dragging onto
+   * the deck are the deliberate ways.
+   */
   const before = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
+  const assetId = await cells().first().getAttribute('data-asset-id')
   await cells().first().dblclick()
   await expect
-    .poll(
-      async () =>
-        (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!.slides.length,
-      { timeout: 8000 }
-    )
-    .toBe(before.slides.length + 1)
-
+    .poll(async () => (await invoke<ProgramState>(h.page, 'program:state')).media?.assetId ?? null, { timeout: 6000 })
+    .toBe(assetId)
+  await h.page.waitForTimeout(600)
   const after = (await storeState<ServiceItem[]>(h.page, 'items')).find((i) => i.id === target.id)!
-  const added = after.slides[after.slides.length - 1]
-  expect(added.background?.type, 'the slide did not take the media as its background').toBe('image')
-  expect(added.background?.assetId, 'the slide is not pointing at the asset that made it').toBeTruthy()
+  expect(after.slides.length, 'a double-click added a slide').toBe(before.slides.length)
+  await invoke(h.page, 'program:clearMedia')
 })
 
 test('dragging a media tile onto the deck makes a slide from it', async () => {

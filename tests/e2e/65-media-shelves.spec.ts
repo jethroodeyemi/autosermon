@@ -286,7 +286,7 @@ test.describe('a PowerPoint deck’s pictures', () => {
     const listed = await invoke<MediaAsset[]>(h.page, 'media:list')
     expect(listed.filter((a) => old.includes(a.id))).toEqual([])
     expect(listed.find((a) => a.id === flyer.id)?.folderId, 'the flyer a person filed left the dock too').toBe('shelf-a')
-    expect((JSON.parse(readFileSync(indexFile, 'utf8')) as { version: number }).version, 'the migration would run again').toBe(2)
+    expect((JSON.parse(readFileSync(indexFile, 'utf8')) as { version: number }).version, 'the migration would run again').toBe(3)
 
     await goTo(h.page, 'service')
     await expect(h.page.locator('[data-media-dock] [class*="shelf"]', { hasText: 'PowerPoint' })).toHaveCount(0)

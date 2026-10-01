@@ -272,6 +272,58 @@ test.describe('schedule files', () => {
   })
 })
 
+/* ================================================================== naming */
+
+test.describe('naming a schedule', () => {
+  test('a new schedule is asked its name and made beside the loaded one, which is kept', async () => {
+    /*
+     * "Start new schedule" emptied the loaded schedule and renamed it "New
+     * schedule" — the same one, so the order of service it held was gone —
+     * and there was no way to give the new one a name.
+     */
+    const sunday: Schedule = {
+      id: 's91-sunday',
+      name: 's91 Sunday',
+      sessions: [
+        { id: 's91-a', name: 's91 Worship', start: '10:00', duration: 600, minister: '', triggerItemId: null, triggerSlideIndex: null, triggered: false },
+        { id: 's91-b', name: 's91 Sermon', start: '10:10', duration: 1800, minister: '', triggerItemId: null, triggerSlideIndex: null, triggered: false }
+      ],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    }
+    await h.page.evaluate(async (next) => {
+      await (
+        window as unknown as { __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } } }
+      ).__STORE__
+        .getState()
+        .saveSchedule(next)
+    }, sunday)
+    await goTo(h.page, 'timer')
+    await expect(h.page.getByRole('button', { name: 's91 Sunday', exact: true })).toBeVisible()
+
+    await h.page.getByRole('button', { name: /Load schedule/ }).first().click()
+    await h.page.getByRole('menuitem', { name: 'Load schedule' }).hover()
+    await h.page.getByRole('menuitem', { name: 'Start new schedule…' }).click()
+    await h.page.getByLabel('Schedule name').fill('s91 Evening')
+    await h.page.getByRole('dialog', { name: 'New schedule' }).getByRole('button', { name: 'Create', exact: true }).click()
+
+    await expect.poll(async () => (await snapshot()).schedules.find((s) => s.name === 's91 Evening')?.sessions.length).toBe(0)
+    const kept = (await snapshot()).schedules.find((s) => s.id === sunday.id)
+    expect(kept?.name, 'the loaded schedule was renamed').toBe('s91 Sunday')
+    expect(kept?.sessions.map((s) => s.name), 'the loaded schedule was emptied').toEqual(['s91 Worship', 's91 Sermon'])
+    await expect(h.page.getByRole('button', { name: 's91 Evening', exact: true })).toBeVisible()
+  })
+
+  test('the loaded schedule is renamed from its name beside the title', async () => {
+    const before = (await snapshot()).schedules.find((s) => s.name === 's91 Evening')!
+    await h.page.getByRole('button', { name: 's91 Evening', exact: true }).click()
+    await h.page.getByLabel('Schedule name').fill('s91 Evening Service')
+    await h.page.getByRole('dialog', { name: 'Rename schedule' }).getByRole('button', { name: 'Rename', exact: true }).click()
+    await expect.poll(async () => (await snapshot()).schedules.find((s) => s.id === before.id)?.name).toBe('s91 Evening Service')
+    await expect(h.page.getByRole('button', { name: 's91 Evening Service', exact: true })).toBeVisible()
+  })
+})
+
 /* ================================================================ recovery */
 
 test.describe('deleted playlists and schedules go to Recovery', () => {

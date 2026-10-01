@@ -406,7 +406,7 @@ export const Menu: React.FC<{
 
   return createPortal(
     <div
-      style={{ position: 'fixed', inset: 0, zIndex: 90 }}
+      style={{ position: 'fixed', inset: 0, zIndex: 90, WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       onClick={onClose}
       onContextMenu={(e) => {
         e.preventDefault()

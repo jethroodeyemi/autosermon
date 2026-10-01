@@ -9,14 +9,14 @@
  * Everything is driven from the page an operator uses, and checked in the
  * library the import wrote.
  */
-import { expect, test } from '@playwright/test'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { expect, test, type Page } from '@playwright/test'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
-import { AMAZING_GRACE, encodePresentation, writeBulkLibrary, writeWorkspace } from './propresenter-fixture'
+import { goTo, invoke, launch, type Harness } from './helpers'
+import { AMAZING_GRACE, assetRef, encodePresentation, PNG, writeBulkLibrary, writeWorkspace } from './propresenter-fixture'
 import type { LibrarySnapshot, ProPresenterScan, ProPresenterSyncResult } from '../../src/shared/ipc'
-import type { ProPresenterProgress, ServiceItem } from '../../src/shared/types'
+import type { Folder, MediaAsset, ProPresenterProgress, ServiceItem } from '../../src/shared/types'
 
 let h: Harness
 let ws = ''
@@ -320,4 +320,251 @@ test('a presentation opened on its own goes in the folder of the library it came
   const announcements = await folders('Announcements')
   expect(announcements).toHaveLength(1)
   expect((await snapshot()).items.find((i) => i.id === again.created.items[0])?.folderId).toBe(announcements[0]!.id)
+})
+
+/* ------------------------------------------------------------ pictures */
+
+/*
+ * A presentation's pictures are its slides', not media. 1.0.1 filed every
+ * flyer and countdown on a shelf named after the library, and on 30 Sep the
+ * owner found about 150 of them in the dock — "media items are media assets
+ * specifically put in there, mostly used for background".
+ */
+
+/** Distinct bytes per file: the media library knows a file by its content. */
+const png = (tag: string): Buffer => Buffer.concat([PNG, Buffer.from(tag)])
+
+/** Whether a page paints something under `scope` with the picture at `url`, and the picture loads there. */
+const paints = (target: Page, scope: string, url: string): Promise<string> =>
+  target.evaluate(
+    async ([sel, want]) => {
+      const root = document.querySelector(sel)
+      if (!root) return 'no root'
+      const hit = [root, ...Array.from(root.querySelectorAll('*'))].find((el) => getComputedStyle(el).backgroundImage.includes(want))
+      if (!hit) return 'not painted'
+      const width = await new Promise<number>((resolve) => {
+        const img = new Image()
+        img.onload = () => resolve(img.naturalWidth)
+        img.onerror = () => resolve(0)
+        img.src = want
+      })
+      return width > 0 ? 'painted' : 'did not load'
+    },
+    [scope, url] as const
+  )
+
+const urlOf = (asset: MediaAsset): string => `asset://media/${encodeURIComponent(asset.file)}`
+
+/** Set by the first test below, read by the ones after it. */
+const pictures = { flyer: '', loop: '', lilies: '', shelf: '' }
+
+test('a presentation’s pictures stay with its slides, out of Media, and paint on the slide and the output', async () => {
+  test.setTimeout(120_000)
+  const assets = join(ws, 'Media', 'Assets')
+  mkdirSync(assets, { recursive: true })
+  writeFileSync(join(assets, '84-flyer.png'), png('84-flyer'))
+  writeFileSync(join(assets, '84-loop.mp4'), Buffer.from('84 countdown'))
+  writeFileSync(join(assets, '84-lilies.png'), png('84-lilies'))
+  mkdirSync(join(ws, 'Libraries', 'Chosen Announcement'), { recursive: true })
+  writeFileSync(
+    join(ws, 'Libraries', 'Chosen Announcement', 'Harvest Flyer.pro'),
+    encodePresentation({
+      name: 'Harvest Flyer',
+      id: 'HF-0000-0001',
+      groups: [{ id: 'HF-G', name: 'Group', cues: ['HF-C-1', 'HF-C-2', 'HF-C-3'] }],
+      cues: [
+        { id: 'HF-C-1', lines: [], media: [assetRef('84-flyer.png')] },
+        { id: 'HF-C-2', lines: ['Harvest Thanksgiving', 'Sunday 5 October'], media: [assetRef('84-loop.mp4')] },
+        { id: 'HF-C-3', lines: ['Bring a friend'], media: [assetRef('84-lilies.png')] }
+      ]
+    })
+  )
+
+  // A background of the church's own, on its own shelf before the import, with the same bytes as one the presentation shows.
+  const own = join(mkdtempSync(join(tmpdir(), 'autosermon-84-own-')), 'Lilies.png')
+  writeFileSync(own, png('84-lilies'))
+  const shelf = await invoke<Folder>(h.page, 'media:saveFolder', { id: '', name: '84 Backgrounds', parentId: null })
+  const [lilies] = await invoke<MediaAsset[]>(h.page, 'media:import', [own])
+  await invoke(h.page, 'media:move', [lilies!.id], shelf.id)
+
+  const result = await invoke<ProPresenterSyncResult>(h.page, 'propresenter:sync', ws, {
+    libraries: ['Chosen Announcement'],
+    mediaFolders: [],
+    playlists: false
+  })
+  expect(result.itemsCreated).toBe(1)
+  expect(result.mediaMissing).toBe(0)
+
+  const item = (await itemNamed('Harvest Flyer'))!
+  expect(item.kind).toBe('presentation')
+  const snap = await snapshot()
+  const [flyer, loop, same] = item.slides.map((s) => snap.media.find((a) => a.id === s.background.assetId))
+  expect(flyer, 'the flyer was not kept for the slide').toMatchObject({ internal: true, kind: 'image' })
+  expect(loop, 'the video was not kept for the slide').toMatchObject({ internal: true, kind: 'video' })
+  expect(flyer!.folderId ?? null).toBeNull()
+  expect(loop!.folderId ?? null).toBeNull()
+  // The church's own file keeps its place in the dock, its name and its shelf.
+  expect(same).toMatchObject({ id: lilies!.id, name: 'Lilies.png', folderId: shelf.id })
+  expect(same!.internal).toBeFalsy()
+  expect(snap.mediaFolders.map((f) => f.name), 'a shelf named after the library').not.toContain('Chosen Announcement')
+  Object.assign(pictures, { flyer: flyer!.id, loop: loop!.id, lilies: lilies!.id, shelf: shelf.id })
+
+  const listed = await invoke<MediaAsset[]>(h.page, 'media:list')
+  expect(listed.filter((a) => a.id === flyer!.id || a.id === loop!.id), 'media:list offers the slides’ pictures').toEqual([])
+  expect(listed.some((a) => a.id === lilies!.id)).toBe(true)
+
+  // The dock, on All media: the church's file, and neither of the slides'.
+  await goTo(h.page, 'service')
+  await h.page.locator('[data-media-dock] [class*="shelf"]:not([class*="shelfCount"])', { hasText: 'All media' }).first().click()
+  await expect(h.page.locator(`[data-media-dock] [data-asset-id="${lilies!.id}"]`)).toBeVisible({ timeout: 8000 })
+  for (const id of [flyer!.id, loop!.id]) await expect(h.page.locator(`[data-media-dock] [data-asset-id="${id}"]`)).toHaveCount(0)
+
+  // Painted on the slide in the deck...
+  await h.page.evaluate(
+    (id) =>
+      (window as unknown as { __STORE__: { getState: () => { setActiveItem: (i: string) => void } } }).__STORE__
+        .getState()
+        .setActiveItem(id),
+    item.id
+  )
+  await expect.poll(() => paints(h.page, '[data-slide-index="0"]', urlOf(flyer!)), { timeout: 15_000 }).toBe('painted')
+
+  // ...and on the output.
+  await invoke(h.page, 'program:setDisplay', null)
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: item.id, slideIndex: 0, slide: item.slides[0] })
+  let output: Page | undefined
+  await expect
+    .poll(() => (output = h.app.windows().find((w) => w.url().includes('projection.html'))) !== undefined, { timeout: 20_000 })
+    .toBe(true)
+  await expect.poll(() => paints(output!, '[data-program-content]', urlOf(flyer!)), { timeout: 15_000 }).toBe('painted')
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:setLive', false)
+})
+
+test('a presentation opened on its own keeps its pictures with its slides too', async () => {
+  test.setTimeout(60_000)
+  writeFileSync(join(ws, 'Media', 'Assets', '84-picnic.png'), png('84-picnic'))
+  const file = join(ws, 'Libraries', 'Notices', 'Picnic.pro')
+  writeFileSync(
+    file,
+    encodePresentation({
+      name: 'Picnic',
+      id: 'PC-0000-0001',
+      groups: [{ id: 'PC-G', name: 'Group', cues: ['PC-C-1'] }],
+      cues: [{ id: 'PC-C-1', lines: [], media: [assetRef('84-picnic.png')] }]
+    })
+  )
+  const opened = await invoke<{ created: { items: string[] } }>(h.page, 'doc:import', [file])
+  const snap = await snapshot()
+  const item = snap.items.find((i) => i.id === opened.created.items[0])
+  const picture = snap.media.find((a) => a.id === item?.slides[0]?.background.assetId)
+  expect(picture, 'the picture was not kept for the slide').toMatchObject({ internal: true })
+  expect(snap.mediaFolders.map((f) => f.name), 'a shelf named after the library').not.toContain('Notices')
+  expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === picture!.id)).toBe(false)
+})
+
+test('a media bin the operator chooses comes into Media, a slide’s picture in it included', async () => {
+  const result = await invoke<ProPresenterSyncResult>(h.page, 'propresenter:sync', ws, {
+    libraries: [],
+    mediaFolders: ['Assets'],
+    playlists: false
+  })
+  expect(result.ok).toBe(true)
+  const snap = await snapshot()
+  const bin = snap.mediaFolders.find((f) => f.name === 'Assets')
+  expect(bin, 'the media bin became a shelf').toBeTruthy()
+  const flyer = snap.media.find((a) => a.id === pictures.flyer)
+  expect(flyer?.internal, 'the flyer the operator chose to copy is still kept out of Media').toBeFalsy()
+  expect(flyer?.folderId).toBe(bin!.id)
+  expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === pictures.flyer)).toBe(true)
+  // The slide still shows it.
+  expect((await itemNamed('Harvest Flyer'))?.slides[0]?.background.assetId).toBe(pictures.flyer)
+  // The church's own copy of the lilies stays where the church filed it.
+  expect(snap.media.find((a) => a.id === pictures.lilies)?.folderId).toBe(pictures.shelf)
+})
+
+test('a library 1.0.1 imported loses its presentations’ pictures from Media once, and keeps the church’s own', async () => {
+  /*
+   * The index as 1.0.1 left it: the presentation's pictures as ordinary media
+   * on a shelf named after its library, and a picture of the church's own the
+   * sync moved onto another library's shelf, which it had a month before.
+   * Written into this profile's media.json, then the app is opened on it again.
+   */
+  const profile = h.userData
+  const info = await invoke<{ paths: { media: string } }>(h.page, 'app:info')
+  const indexFile = join(info.paths.media, 'media.json')
+  await h.app.close()
+
+  const index = JSON.parse(readFileSync(indexFile, 'utf8')) as { version: number; assets: MediaAsset[]; folders: Folder[] }
+  index.version = 2
+  index.folders.push(
+    { id: '84-old-chosen', name: 'Chosen Announcement', parentId: null },
+    { id: '84-old-announcements', name: 'Announcements', parentId: null }
+  )
+  const dawn = index.assets.find((a) => a.name === 'dawn.png')!
+  for (const a of index.assets) {
+    if (a.id === pictures.flyer || a.id === pictures.loop) {
+      delete a.internal
+      a.folderId = '84-old-chosen'
+      a.order = -100
+    }
+    if (a.id === pictures.lilies) {
+      a.folderId = '84-old-announcements'
+      a.createdAt -= 30 * 24 * 3600_000
+    }
+  }
+  writeFileSync(indexFile, JSON.stringify(index))
+
+  h = await launch({ userData: profile })
+  const snap = await snapshot()
+  for (const id of [pictures.flyer, pictures.loop]) {
+    expect(snap.media.find((a) => a.id === id), 'the migration did not take a presentation’s picture').toMatchObject({
+      internal: true,
+      folderId: null
+    })
+  }
+  const names = snap.mediaFolders.map((f) => f.name)
+  expect(names, 'the emptied library shelf is still there').not.toContain('Chosen Announcement')
+  // Still holding the church's own picture, and the shelves of its own and of a media bin.
+  expect(names).toEqual(expect.arrayContaining(['Announcements', '84 Backgrounds', 'Backgrounds']))
+  const listed = await invoke<MediaAsset[]>(h.page, 'media:list')
+  expect(listed.filter((a) => a.id === pictures.flyer || a.id === pictures.loop)).toEqual([])
+  expect(listed.find((a) => a.id === pictures.lilies)?.folderId, 'the church’s own picture left the dock').toBe('84-old-announcements')
+  expect(listed.find((a) => a.id === dawn.id)?.folderId, 'a media bin’s file left the dock').toBe(dawn.folderId)
+  expect((JSON.parse(readFileSync(indexFile, 'utf8')) as { version: number }).version, 'the migration would run again').toBe(3)
+
+  // The slides are drawn from them still.
+  const item = (await itemNamed('Harvest Flyer'))!
+  await goTo(h.page, 'service')
+  await h.page.evaluate(
+    (id) =>
+      (window as unknown as { __STORE__: { getState: () => { setActiveItem: (i: string) => void } } }).__STORE__
+        .getState()
+        .setActiveItem(id),
+    item.id
+  )
+  const flyer = snap.media.find((a) => a.id === pictures.flyer)!
+  await expect.poll(() => paints(h.page, '[data-slide-index="0"]', urlOf(flyer)), { timeout: 15_000 }).toBe('painted')
+})
+
+test('a presentation’s pictures go with it once it is deleted for good, and the church’s own stays', async () => {
+  const item = (await itemNamed('Harvest Flyer'))!
+  const snap = await snapshot()
+  const info = await invoke<{ paths: { media: string } }>(h.page, 'app:info')
+  const fileOf = (id: string): string => join(info.paths.media, snap.media.find((a) => a.id === id)!.file)
+  const theirs = [pictures.flyer, pictures.loop].map(fileOf)
+  const onDisk = (): boolean[] => theirs.map((f) => existsSync(f))
+
+  // In Recovery it can be put back, so its slides must come back whole.
+  await invoke(h.page, 'library:deleteItem', item.id)
+  await h.page.waitForTimeout(500)
+  expect(onDisk().every(Boolean), 'the pictures went while the presentation could still be restored').toBe(true)
+
+  await invoke(h.page, 'library:purgeDeleted', item.id)
+  await expect.poll(() => onDisk().some(Boolean), { timeout: 10_000 }).toBe(false)
+  const after = await snapshot()
+  expect(after.media.some((a) => a.id === pictures.flyer || a.id === pictures.loop)).toBe(false)
+  expect(existsSync(fileOf(pictures.lilies)), 'the church’s own picture went with the presentation').toBe(true)
+  expect(after.media.find((a) => a.id === pictures.lilies)?.internal).toBeFalsy()
 })

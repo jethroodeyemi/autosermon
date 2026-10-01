@@ -202,6 +202,8 @@ export const TimerScreen: React.FC = () => {
   const [pendingDelete, setPendingDelete] = useState<Session | null>(null)
   const [templatesOpen, setTemplatesOpen] = useState(false)
   const [templateNameOpen, setTemplateNameOpen] = useState(false)
+  const [newScheduleOpen, setNewScheduleOpen] = useState(false)
+  const [renameOpen, setRenameOpen] = useState(false)
   /*
    * A schedule the operator has asked to delete, and which list they asked
    * from. The record is the same either way — a template *is* a schedule —
@@ -396,14 +398,28 @@ export const TimerScreen: React.FC = () => {
     }
   }
 
-  /** Clears the schedule back to an empty one, so a service can be built fresh. */
-  const startNewSchedule = async (): Promise<void> => {
+  /**
+   * A new, empty schedule under the name the operator gives it.
+   *
+   * A schedule of its own, beside the one that was loaded. It used to be the
+   * loaded one emptied and renamed "New schedule" — the same id, so the order
+   * of service it held was gone, and the new one could not be named at all.
+   */
+  const startNewSchedule = async (name: string): Promise<void> => {
+    const named = name.trim() || 'New schedule'
     try {
-      await persist([], 'New schedule')
-      push('success', 'Started a new schedule.')
+      await saveSchedule({ id: makeId(), name: named, sessions: [], createdAt: Date.now(), updatedAt: Date.now() })
+      push('success', `Started “${named}”.`)
     } catch (err) {
       push('error', `Could not start a new schedule. ${errText(err)}`)
     }
+  }
+
+  /** The loaded schedule, under another name. */
+  const renameSchedule = async (name: string): Promise<void> => {
+    const named = name.trim()
+    if (!schedule || !named || named === schedule.name) return
+    await persist(sessions, named)
   }
 
   /** Imports a .assched / .assvc document the operator picks from disk. */
@@ -669,7 +685,7 @@ export const TimerScreen: React.FC = () => {
         {
           label: 'Load schedule',
           items: [
-            { label: 'Start new schedule', onSelect: () => void startNewSchedule() },
+            { label: 'Start new schedule…', onSelect: () => setNewScheduleOpen(true) },
             { label: 'From file…', onSelect: () => void scheduleFromFile() },
             {
               label: 'From image (AI)',
@@ -718,6 +734,7 @@ export const TimerScreen: React.FC = () => {
           ]
         },
         { label: 'Save as template', onSelect: () => setTemplateNameOpen(true) },
+        { label: 'Rename schedule…', disabled: !schedule, onSelect: () => setRenameOpen(true) },
         {
           label: 'Export schedule…',
           disabled: !schedule || sessions.length === 0,
@@ -777,6 +794,26 @@ export const TimerScreen: React.FC = () => {
         onLoad={(s) => void loadSchedule(s)}
         onDelete={(s) => setPendingDeleteSchedule({ schedule: s, as: 'template' })}
         onSaveCurrent={() => setTemplateNameOpen(true)}
+      />
+      <PromptDialog
+        open={newScheduleOpen}
+        title="New schedule"
+        label="Schedule name"
+        defaultValue="New schedule"
+        placeholder="Sunday morning"
+        confirmLabel="Create"
+        onClose={() => setNewScheduleOpen(false)}
+        onSubmit={(name) => void startNewSchedule(name)}
+      />
+      <PromptDialog
+        open={renameOpen}
+        title="Rename schedule"
+        label="Schedule name"
+        defaultValue={schedule?.name ?? ''}
+        placeholder="Sunday morning"
+        confirmLabel="Rename"
+        onClose={() => setRenameOpen(false)}
+        onSubmit={(name) => void renameSchedule(name)}
       />
       <PromptDialog
         open={templateNameOpen}
@@ -848,7 +885,15 @@ export const TimerScreen: React.FC = () => {
   return (
     <main className={css.screen} data-screen-label="Timer">
       <div className={css.header}>
-        <span className={css.title}>Timer</span>
+        <span className={css.title}>
+          Timer
+          {/* Which schedule is loaded, and a click renames it. */}
+          {schedule && (
+            <button type="button" className={css.scheduleName} title="Rename schedule" onClick={() => setRenameOpen(true)}>
+              {schedule.name}
+            </button>
+          )}
+        </span>
         <button type="button" className={css.hBtn} onClick={scheduleMenu}>
           Load schedule ▾
         </button>

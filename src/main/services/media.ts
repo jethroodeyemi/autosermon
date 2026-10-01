@@ -20,7 +20,14 @@ import { browsableMedia } from '@shared/media'
 import { log } from '../log'
 import { explorerPath } from '../paths'
 import { coerceFolder, coerceMediaAsset, isRecord, readJsonFile, writeJsonAtomic } from './formats'
-import { assetsInUse, assetsOnScreen, powerPointPictures, unusedInternal } from './media-use'
+import {
+  assetsInUse,
+  assetsOnScreen,
+  powerPointPictures,
+  proPresenterPictures,
+  unusedInternal,
+  type AssetHolders
+} from './media-use'
 
 /* ----------------------------------------------------------------- mime */
 
@@ -301,8 +308,14 @@ const THUMB_MAX_BYTES = 12_000_000
  * 2: PowerPoint pictures are internal. An index at 1 was written before the
  * flag, and its PowerPoint shelves are migrated once on load (see
  * `migratePowerPoint`); writing 2 is what makes that once.
+ *
+ * 3: so are the pictures a ProPresenter presentation shows. An index at 2 was
+ * written by 1.0.1, whose sync filed them on a shelf named after their
+ * library; `migrateProPresenter` moves them once.
  */
-const INDEX_VERSION = 2
+const POWERPOINT_INTERNAL = 2
+const PROPRESENTER_INTERNAL = 3
+const INDEX_VERSION = PROPRESENTER_INTERNAL
 
 interface MediaIndexFile {
   version: number
@@ -319,12 +332,12 @@ export interface MediaBytes {
   internal?: boolean
 }
 
-export interface ImportBufferOptions {
+export interface ImportOptions {
   /**
    * Keep the file out of every media list: a picture an item's slides are
    * drawn from, not one a person chose. A file already in the library keeps
-   * what it is, so a church's own background that a deck happens to contain
-   * stays in the dock.
+   * what it is, so a church's own background that a deck or a ProPresenter
+   * presentation happens to contain stays in the dock.
    */
   internal?: boolean
 }
@@ -345,8 +358,9 @@ export interface MediaStore {
   absPath: (asset: MediaAsset) => string
   url: (id: Id) => string
   bytes: (id: Id) => Promise<MediaBytes | null>
-  importPaths: (paths: string[]) => Promise<MediaAsset[]>
-  importBuffer: (name: string, bytes: Uint8Array, mime?: string, options?: ImportBufferOptions) => Promise<MediaAsset>
+  /** `internal`: files for an item's slides; see ImportOptions. Without it, a person's pick. */
+  importPaths: (paths: string[], options?: ImportOptions) => Promise<MediaAsset[]>
+  importBuffer: (name: string, bytes: Uint8Array, mime?: string, options?: ImportOptions) => Promise<MediaAsset>
   /** Marks assets internal and takes them off their shelves. */
   markInternal: (ids: Iterable<Id>) => number
   remove: (id: Id) => Promise<void>
@@ -716,8 +730,24 @@ class MediaStoreImpl implements MediaStore {
    * filed on go, unless a church has put something of its own there. See
    * `powerPointPictures` for which pictures count as a deck's own.
    */
-  migratePowerPoint(holders: Parameters<typeof powerPointPictures>[2]): { marked: Id[]; shelves: number } {
+  migratePowerPoint(holders: AssetHolders): { marked: Id[]; shelves: number } {
     const found = powerPointPictures(this.list(), this.folderList, holders)
+    return this.migrated(found, POWERPOINT_INTERNAL)
+  }
+
+  /**
+   * The one-time move of earlier ProPresenter syncs' slide pictures out of
+   * the dock, and of the library-named shelves they were filed on, where
+   * nothing a person would browse is left. `libraryFolders` are the
+   * library's folders, which name the ProPresenter libraries; see
+   * `proPresenterPictures`.
+   */
+  migrateProPresenter(holders: AssetHolders, libraryFolders: readonly Folder[]): { marked: Id[]; shelves: number } {
+    const found = proPresenterPictures(this.list(), this.folderList, libraryFolders, holders)
+    return this.migrated(found, PROPRESENTER_INTERNAL)
+  }
+
+  private migrated(found: { internal: Set<Id>; emptyShelves: Set<Id> }, version: number): { marked: Id[]; shelves: number } {
     this.markInternal(found.internal)
     let shelves = 0
     for (const id of found.emptyShelves) {
@@ -725,7 +755,7 @@ class MediaStoreImpl implements MediaStore {
       this.deleteFolder(id)
       shelves += 1
     }
-    this.loadedVersion = INDEX_VERSION
+    this.loadedVersion = Math.max(this.loadedVersion, version)
     this.schedule()
     return { marked: [...found.internal], shelves }
   }
@@ -740,7 +770,14 @@ class MediaStoreImpl implements MediaStore {
     return doomed.length
   }
 
-  async importPaths(paths: string[]): Promise<MediaAsset[]> {
+  /**
+   * Files from disk: what a person picked, or — `internal` — the pictures a
+   * ProPresenter presentation's slides show. A file already here is handed
+   * to the slides as it is, like importBuffer does; a person picking a slide
+   * picture brings it into the dock.
+   */
+  async importPaths(paths: string[], options: ImportOptions = {}): Promise<MediaAsset[]> {
+    const internal = options.internal === true
     const out: MediaAsset[] = []
     const skipped: string[] = []
     const cannotPlay: Array<{ name: string; kind: 'video' | 'image' }> = []
@@ -761,8 +798,8 @@ class MediaStoreImpl implements MediaStore {
         const id = hash.slice(0, 32)
         const existing = this.assets.get(id)
         if (existing) {
-          // A person picked this file, so it is theirs to browse even if a deck brought it in first.
-          out.push(await this.promote(existing, basename(src)))
+          // For slides, the file as it is. Otherwise a person picked it, so it is theirs to browse even if a deck brought it in first.
+          out.push(internal ? existing : await this.promote(existing, basename(src)))
           continue
         }
         const ext = cleanExt(src) || EXT_BY_MIME[mimeFor(src)] || 'bin'
@@ -771,7 +808,7 @@ class MediaStoreImpl implements MediaStore {
         const tmp = `${dest}.tmp`
         await copyFile(src, tmp)
         await rename(tmp, dest)
-        out.push(await this.record(id, fileName, basename(src), mimeFor(src), info.size))
+        out.push(await this.record(id, fileName, basename(src), mimeFor(src), info.size, internal))
       } catch (err) {
         this.ctx.toast('error', `Could not import ${basename(src)}: ${(err as Error).message}`)
       }
@@ -809,7 +846,7 @@ class MediaStoreImpl implements MediaStore {
    * deck or a document never pulls a church's own background out of the dock,
    * and never pushes a deck's picture into it.
    */
-  async importBuffer(name: string, bytes: Uint8Array, mime?: string, options: ImportBufferOptions = {}): Promise<MediaAsset> {
+  async importBuffer(name: string, bytes: Uint8Array, mime?: string, options: ImportOptions = {}): Promise<MediaAsset> {
     const id = hashBytes(bytes).slice(0, 32)
     const existing = this.assets.get(id)
     if (existing) return existing
@@ -903,16 +940,38 @@ const mod: ServiceModule = {
      * deck's pictures would look unused.
      */
     const leftovers: Id[] = []
-    if (store.loadedVersion < INDEX_VERSION && ctx.services.library) {
+    const library = ctx.services.library
+    if (store.loadedVersion < POWERPOINT_INTERNAL && library) {
       try {
-        const moved = store.migratePowerPoint(ctx.services.library.assetHolders())
+        const moved = store.migratePowerPoint(library.assetHolders())
         await store.flush()
         if (moved.marked.length || moved.shelves) {
           log.info(`media: ${moved.marked.length} PowerPoint picture(s) made internal, ${moved.shelves} shelf(s) removed`)
         }
-        if (ctx.services.library.intact()) leftovers.push(...moved.marked)
+        if (library.intact()) leftovers.push(...moved.marked)
       } catch (err) {
         log.error('media: the PowerPoint migration failed', err)
+      }
+    }
+    /*
+     * And an index 1.0.1 wrote, whose ProPresenter syncs filed a
+     * presentation's pictures in the dock. Only from a library that read
+     * cleanly: what uses a picture is the whole of the evidence, and a
+     * collection that could not be read would hide a user. Left for a later
+     * load then, when the index is still at 2.
+     *
+     * Nothing is swept after it: every picture it takes is one a
+     * presentation still uses.
+     */
+    if (store.loadedVersion >= POWERPOINT_INTERNAL && store.loadedVersion < PROPRESENTER_INTERNAL && library?.intact()) {
+      try {
+        const moved = store.migrateProPresenter(library.assetHolders(), (await library.snapshot()).folders)
+        await store.flush()
+        if (moved.marked.length || moved.shelves) {
+          log.info(`media: ${moved.marked.length} ProPresenter picture(s) made internal, ${moved.shelves} shelf(s) removed`)
+        }
+      } catch (err) {
+        log.error('media: the ProPresenter migration failed', err)
       }
     }
     /*
@@ -1030,7 +1089,7 @@ const mod: ServiceModule = {
      * path into the library.
      */
     ctx.services.media = {
-      importPaths: (paths) => store.importPaths(paths),
+      importPaths: (paths, options) => store.importPaths(paths, options),
       saveFolder: (folder) => store.saveFolder(folder),
       update: (id, patch) => store.update(id, patch),
       flush: () => store.flush(),

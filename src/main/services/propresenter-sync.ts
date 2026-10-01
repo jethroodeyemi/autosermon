@@ -52,6 +52,7 @@ import { decodeMessage, readPresentation, slidesFrom, type ParsedPresentation } 
 import { slidesWithMedia } from './docs/propresenter-slides'
 import { openDialogRequest } from './library'
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from './media'
+import { itemAssets, PROPRESENTER_ORIGIN } from './media-use'
 
 /* ------------------------------------------------------------ the layout */
 
@@ -147,7 +148,7 @@ const walkFiles = async (
  *         which is also what keeps an operator's own edits to an imported song
  *         from being reverted every time somebody syncs.
  */
-const ORIGIN = 'propresenter:'
+const ORIGIN = PROPRESENTER_ORIGIN
 
 export const originTag = (key: string, rev: string): string => `${ORIGIN}${key}:${rev}`
 
@@ -387,10 +388,21 @@ export interface SyncDeps {
   saveItem: (item: ServiceItem) => Promise<ServiceItem>
   saveFolder: (folder: Folder) => Promise<Folder>
   savePlaylist: (playlist: Playlist) => Promise<Playlist>
-  importMedia: (paths: string[]) => Promise<MediaAsset[]>
+  /**
+   * Copies files into the media library. `internal` is for the pictures a
+   * presentation's slides show: kept for the slides and in no media list,
+   * where a file already in the library stays what it was (see media.ts).
+   * Without it, a media bin the operator chose, which lands in the dock.
+   */
+  importMedia: (paths: string[], options?: { internal?: boolean }) => Promise<MediaAsset[]>
   saveMediaFolder: (folder: Folder) => Folder
   updateMedia: (id: Id, patch: Partial<MediaAsset>) => void
   flushMedia: () => Promise<void>
+  /**
+   * Removes the internal pictures among `candidates` that nothing uses any
+   * more: the ones a presentation showed before this sync updated it.
+   */
+  sweepMedia?: (candidates: Id[]) => Promise<number>
   onProgress: (progress: ProPresenterProgress) => void
   /** Polled between files; true stops the sync where it stands. */
   cancelled: () => boolean
@@ -491,19 +503,6 @@ export const syncWorkspace = async (
   /* --------------------------------------------------------- read phase */
 
   const plan: Planned[] = []
-
-  /** The shelf a library's slide pictures are filed on, named after it. */
-  let shelves: Map<string, Folder> | null = null
-  const shelfFor = async (library: string): Promise<Id> => {
-    if (!shelves) shelves = new Map((await deps.snapshot()).mediaFolders.map((f) => [f.name.trim().toLowerCase(), f]))
-    const key = library.trim().toLowerCase()
-    let shelf = shelves.get(key)
-    if (!shelf) {
-      shelf = deps.saveMediaFolder({ id: makeId(), name: library, parentId: null })
-      shelves.set(key, shelf)
-    }
-    return shelf.id
-  }
   let read = 0
   if (chosen.length > 0) progress.tick('presentations', 0, totalPresentations, '', true)
 
@@ -533,17 +532,18 @@ export const syncWorkspace = async (
       /*
        * A song is its words. Anything else keeps the pictures its cues name —
        * an announcement is often nothing but a flyer — see propresenter-slides.
+       *
+       * Those pictures are the slides' own, not media: 1.0.1 filed them on a
+       * shelf named after the library, and the owner found about 150 slides'
+       * worth of flyers and countdowns in the dock among the backgrounds the
+       * church keeps there. A media bin the operator chooses is what goes
+       * there (see syncMedia).
        */
       let slides: Slide[]
       if (kind === 'song') {
         slides = slidesFrom(parsed)
       } else {
-        const withMedia = await slidesWithMedia(parsed, scan.path, async (paths) => {
-          const assets = await deps.importMedia(paths)
-          const shelf = await shelfFor(library.name)
-          for (const asset of assets) if (asset.folderId !== shelf) deps.updateMedia(asset.id, { folderId: shelf })
-          return assets
-        })
+        const withMedia = await slidesWithMedia(parsed, scan.path, (paths) => deps.importMedia(paths, { internal: true }))
         slides = withMedia.slides
         result.mediaMissing += withMedia.missing.length
       }
@@ -587,6 +587,8 @@ export const syncWorkspace = async (
   /** Item id per workspace-relative path, so the playlists can find them. */
   const itemsByPath = new Map<string, Id>()
   const itemsByName = new Map<string, Id>()
+  /** Pictures an updated presentation no longer shows: last week's flyers. */
+  const dropped: Id[] = []
 
   for (const planned of plan) {
     const folderId = folderIds.get(planned.folderName) ?? null
@@ -616,6 +618,8 @@ export const syncWorkspace = async (
         arrangement: null,
         tags: [...existing.tags.filter((entry) => !parseOriginTag(entry)), tag]
       })
+      const shown = itemAssets({ ...existing, slides: planned.slides })
+      for (const id of itemAssets(existing)) if (!shown.has(id)) dropped.push(id)
       result.itemsUpdated += 1
       continue
     }
@@ -649,6 +653,20 @@ export const syncWorkspace = async (
     await syncPlaylists(scan, deps, result, progress, itemsByPath, itemsByName, snapshot.playlists)
   }
 
+  /*
+   * The pictures an updated presentation stopped showing are nobody's now,
+   * and nothing lists them for anyone to delete: they go, unless something
+   * else uses them. Last, after the media bins, which may have brought one
+   * into the dock as a file of the church's own.
+   */
+  if (dropped.length > 0 && deps.sweepMedia) {
+    try {
+      await deps.sweepMedia(dropped)
+    } catch (err) {
+      log.warn('propresenter: could not remove the pictures updated presentations stopped showing', err)
+    }
+  }
+
   result.ok = true
   result.cancelled = deps.cancelled()
   result.elapsedMs = Date.now() - started
@@ -680,8 +698,15 @@ const syncMedia = async (
   if (chosen.length === 0) return
 
   const snapshot = await deps.snapshot()
-  // A deck's internal picture of the same name and size is not the church's file: that one is imported and shown.
-  const held = new Set(browsableMedia(snapshot.media).map((asset) => `${asset.name}\0${asset.size}`))
+  /*
+   * A slide's internal picture of the same name and size is not the church's
+   * file yet: the bin's copy is imported, which brings that picture into the
+   * dock on the bin's shelf, the slides still showing it.
+   */
+  const inDock = browsableMedia(snapshot.media)
+  const held = new Set(inDock.map((asset) => `${asset.name}\0${asset.size}`))
+  // A file the church already has in the dock under another name stays on its own shelf.
+  const theirs = new Set(inDock.map((asset) => asset.id))
   const shelves = new Map(
     snapshot.mediaFolders.map((folder) => [folder.name.trim().toLowerCase(), folder])
   )
@@ -711,7 +736,7 @@ const syncMedia = async (
       const [asset] = await deps.importMedia([file.path])
       if (asset) {
         held.add(`${asset.name}\0${asset.size}`)
-        if ((asset.folderId ?? null) !== shelf.id) deps.updateMedia(asset.id, { folderId: shelf.id })
+        if (!theirs.has(asset.id) && (asset.folderId ?? null) !== shelf.id) deps.updateMedia(asset.id, { folderId: shelf.id })
         result.mediaImported += 1
         result.mediaBytes += asset.size
       }
@@ -824,6 +849,7 @@ const mod: ServiceModule = {
         saveMediaFolder: media.saveFolder,
         updateMedia: (id, patch) => void media.update(id, patch),
         flushMedia: media.flush,
+        sweepMedia: media.sweepInternal,
         onProgress: (progress) => ctx.emit({ type: 'propresenter:progress', progress }),
         cancelled: () => stopped
       }

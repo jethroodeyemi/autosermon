@@ -39,6 +39,7 @@ import {
   type SyncDeps
 } from '../../src/main/services/propresenter-sync'
 import { readPresentation, slidesFrom } from '../../src/main/services/docs/propresenter-read'
+import { assetRef, encodePresentation, PNG } from '../e2e/propresenter-fixture'
 
 const FIXTURES = join(__dirname, 'fixtures', 'propresenter')
 
@@ -137,6 +138,8 @@ interface Fake {
   /** Every name handed to saveItem, so "wrote nothing" is checkable. */
   saved: string[]
   imported: string[]
+  /** What was handed to sweepMedia: the pictures updated presentations stopped showing. */
+  swept: Id[]
   stop: boolean
 }
 
@@ -150,6 +153,7 @@ const fakeLibrary = (): Fake => {
     progress: [],
     saved: [],
     imported: [],
+    swept: [],
     stop: false,
     deps: {} as SyncDeps
   }
@@ -182,7 +186,7 @@ const fakeLibrary = (): Fake => {
     },
     saveFolder: async (folder) => upsert(fake.folders, folder),
     savePlaylist: async (playlist) => upsert(fake.playlists, playlist),
-    importMedia: async (paths) => {
+    importMedia: async (paths, options) => {
       const out: MediaAsset[] = []
       for (const path of paths) {
         fake.imported.push(path)
@@ -194,7 +198,8 @@ const fakeLibrary = (): Fake => {
           mime: 'image/png',
           size: statSync(path).size,
           tags: [],
-          createdAt: 0
+          createdAt: 0,
+          ...(options?.internal ? { internal: true } : {})
         }
         fake.media.push(asset)
         out.push(asset)
@@ -207,6 +212,10 @@ const fakeLibrary = (): Fake => {
       if (asset) Object.assign(asset, patch)
     },
     flushMedia: async () => undefined,
+    sweepMedia: async (ids) => {
+      fake.swept.push(...ids)
+      return 0
+    },
     onProgress: (progress) => void fake.progress.push(progress),
     cancelled: () => fake.stop
   }
@@ -535,6 +544,67 @@ describe('syncWorkspace', () => {
     expect(second.mediaImported).toBe(0)
     expect(second.mediaSkipped).toBe(2)
     expect(fake.imported).toEqual([])
+  })
+
+  /*
+   * A presentation's flyers belong to its slides. 1.0.1 filed them on a shelf
+   * named after the library, and the owner found about 150 in the dock among
+   * the church's backgrounds.
+   */
+  it('keeps a presentation’s pictures for its slides, on no shelf, and offers the ones an update drops for removal', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'autosermon-pro-pictures-'))
+    const ocr = process.env.AUTOSERMON_NO_OCR
+    process.env.AUTOSERMON_NO_OCR = '1'
+    try {
+      mkdirSync(join(ws, 'Libraries', 'Notices'), { recursive: true })
+      mkdirSync(join(ws, 'Media', 'Assets'), { recursive: true })
+      writeFileSync(join(ws, 'Libraries', 'LibraryData'), Buffer.alloc(0))
+      writeFileSync(join(ws, 'Media', 'Assets', 'harvest.png'), PNG)
+      writeFileSync(join(ws, 'Media', 'Assets', 'picnic.png'), Buffer.concat([PNG, Buffer.from('picnic')]))
+      const showing = (flyer: string): void =>
+        writeFileSync(
+          join(ws, 'Libraries', 'Notices', 'Harvest.pro'),
+          encodePresentation({
+            name: 'Harvest',
+            id: 'HV-0000-0001',
+            groups: [{ id: 'HV-G', name: 'Group', cues: ['HV-C-1', 'HV-C-2'] }],
+            cues: [
+              { id: 'HV-C-1', lines: [], media: [assetRef(flyer)] },
+              { id: 'HV-C-2', lines: ['Harvest Thanksgiving'], media: [assetRef(flyer)] }
+            ]
+          })
+        )
+      const fake = fakeLibrary()
+      const notices = { libraries: ['Notices'], mediaFolders: [], playlists: false }
+
+      showing('harvest.png')
+      expect((await syncWorkspace(ws, notices, fake.deps)).itemsCreated).toBe(1)
+      const flyer = fake.media.find((asset) => asset.name === 'harvest.png')!
+      expect(flyer.internal, 'the flyer was imported as media').toBe(true)
+      expect(itemNamed(fake, 'Harvest').slides.map((slide) => slide.background.assetId)).toEqual([flyer.id, flyer.id])
+      expect(fake.mediaFolders, 'a shelf named after the library').toEqual([])
+      expect(fake.media.map((asset) => asset.folderId)).toEqual([undefined])
+
+      // Next week's flyer: last week's is nobody's now.
+      showing('picnic.png')
+      expect((await syncWorkspace(ws, notices, fake.deps)).itemsUpdated).toBe(1)
+      expect(fake.swept).toEqual([flyer.id])
+
+      // A media bin the operator chose is the church's, a slide's picture of the same name and size included.
+      const bin = await syncWorkspace(ws, { libraries: [], mediaFolders: ['Assets'], playlists: false }, fake.deps)
+      expect(bin.mediaImported).toBe(2)
+      const shelf = fake.mediaFolders.find((folder) => folder.name === 'Assets')
+      expect(
+        fake.media
+          .filter((asset) => asset.folderId === shelf?.id)
+          .map((asset) => `${asset.name} ${asset.internal === true}`)
+          .sort()
+      ).toEqual(['harvest.png false', 'picnic.png false'])
+    } finally {
+      if (ocr === undefined) delete process.env.AUTOSERMON_NO_OCR
+      else process.env.AUTOSERMON_NO_OCR = ocr
+      rmSync(ws, { recursive: true, force: true })
+    }
   })
 
   it('imports nothing at all when nothing was chosen', async () => {

@@ -453,7 +453,7 @@ export interface ApiSchema {
   'propresenter:cancelSync': () => Promise<void>
 
   /* ----- media ----- */
-  /** The media a person browses: internal pictures (a PowerPoint deck's slides) are left out. */
+  /** The media a person browses: internal pictures (an imported presentation's slides) are left out. */
   'media:list': () => Promise<MediaAsset[]>
   /** Every asset's URL by id, internal ones included: what a slide is painted from. */
   'media:urls': () => Promise<Record<Id, string>>
