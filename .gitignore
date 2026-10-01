@@ -30,3 +30,8 @@ shot-*.png
 
 # Recordings and run reports from validation runs
 .cache/
+
+# Scratch measurement scripts and their outputs (detection, speech models, requests). Kept on
+# disk for re-runs, never shipped.
+tests/asr/zz-*
+tests/e2e/zz-*
