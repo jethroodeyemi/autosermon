@@ -75,14 +75,13 @@ export const SongsPage: React.FC = () => {
       <Stack>
         <Card title="Hotkeys">
           <SwitchRow
-            label="Enable song section hotkeys"
+            label="Section hotkeys"
             desc="Press a section's key to jump to it"
             checked={songs.hotkeysEnabled}
             onChange={(hotkeysEnabled) => void patchSettings({ songs: { hotkeysEnabled } })}
           />
           <SwitchRow
             label="Only when a song is open"
-            desc="Keeps letter keys free in other items"
             checked={songs.onlyWhenLyricDeck}
             disabled={!songs.hotkeysEnabled}
             onChange={(onlyWhenLyricDeck) => void patchSettings({ songs: { onlyWhenLyricDeck } })}

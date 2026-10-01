@@ -69,13 +69,13 @@ export const PLANS: Record<PlanId, PlanDef> = {
     features: ['cloudTranscription'],
     available: true,
     bullets: [
-      'Live transcription on the computer, offline',
-      'Verses on screen as they are read or quoted',
-      'Order of service run by Auto, songs followed line by line',
-      'Slides, lyrics, media, themes and timers',
-      'Every screen the computer has',
-      'Recorder: camera and microphone to video, plus audio-only',
-      'ProPresenter library and PowerPoint import',
+      'Live transcription, offline',
+      'Verses on screen as they are read',
+      'Songs followed line by line',
+      'Order of service run automatically',
+      'Slides, lyrics, media, themes and timers on every screen',
+      'Video and audio recording',
+      'ProPresenter and PowerPoint import',
       'Hotkeys, MIDI and a phone remote',
       'AI search, notes, slides, schedule photos and assistant',
       '1 signed-in device',
@@ -95,8 +95,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
     bullets: [
       'Everything in Free',
       '2 signed-in devices',
-      'Web output: the audience screen in any browser on your network',
-      'ProPresenter output: live text files for ProPresenter to show',
+      'Web output for browsers, OBS and vMix',
+      'ProPresenter output: what is on screen, shown in ProPresenter',
       cloudMinutes('Cloud transcription, 30 hours / month'),
       aiCredits('15,000 AI credits / month')
     ]
@@ -112,8 +112,8 @@ export const PLANS: Record<PlanId, PlanDef> = {
     bullets: [
       'Everything in Standard',
       '3 signed-in devices',
-      '4K slide image export: 3840×2160 PNGs instead of 1920×1080',
-      'Service summary export: outline, quotes, scripture and transcript in one Markdown file',
+      '4K slide image export',
+      'Service summary export: outline, quotes, scripture and transcript',
       'Sermon recap slides (coming soon)',
       cloudMinutes('Cloud transcription, 60 hours / month'),
       aiCredits('40,000 AI credits / month')
@@ -134,7 +134,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
     limits: { devices: 3, aiCredits: 40_000, creditPeriod: 'month', cloudMinutes: 60 * 60, minutePeriod: 'month' },
     features: PRO_FEATURES,
     available: false,
-    bullets: ['Everything in Pro', 'More than three signed-in devices', 'Allowances agreed with you', 'Priority support']
+    bullets: ['Everything in Pro', 'More than three signed-in devices', 'Custom allowances', 'Priority support']
   }
 
 }

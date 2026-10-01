@@ -1,7 +1,6 @@
 import type { Metadata } from 'next'
 import { FAQ } from '@/lib/content'
 import { PLANS } from '@/lib/plans'
-import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '@/lib/cloud'
 import { Faq } from '@/components/Faq'
 import { PlanTable } from '@/components/PlanTable'
 import s from '../home.module.css'
@@ -19,11 +18,8 @@ export default function PricingPage(): React.JSX.Element {
           Pricing
         </h1>
         <p className={s.lede}>
-          The app is free and runs without an account: transcription, verse detection, songs, the order of
-          service, slides and every screen. Standard and Pro add web output, ProPresenter output,
-          4K slide export, the service summary and more signed-in devices.
-          {CLOUD_AI_LIVE ? ' AI features run on your plan’s AI credits, or on your own AI key.' : ''}
-          {CLOUD_TRANSCRIPTION_LIVE ? '' : ' Cloud transcription is coming soon.'}
+          AutoSermon is free. Paid plans add web output, ProPresenter output, 4K slide export, the service
+          summary and more signed-in devices.
         </p>
       </section>
 

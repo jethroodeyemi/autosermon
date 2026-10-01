@@ -142,7 +142,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: 'Apple Silicon',
       driver: null,
       accelerable: true,
-      reason: 'This Mac can run the model on its graphics chip.'
+      reason: 'Can run on the graphics chip.'
     }
   }
 
@@ -159,7 +159,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: 'No graphics card engine is available to download for this platform. Use “Locate engine” to choose one.'
+        reason: 'No graphics card engine to download here. Use “Locate engine” to choose one.'
       }
     }
     if (driver !== null && driver < CUDA_DRIVER_FLOOR) {
@@ -168,7 +168,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
         name,
         driver,
         accelerable: false,
-        reason: `Update the NVIDIA driver to ${CUDA_DRIVER_FLOOR} or newer. This computer has ${driver.toFixed(2)}.`
+        reason: `Update the NVIDIA driver to ${CUDA_DRIVER_FLOOR} or newer (installed: ${driver.toFixed(2)}).`
       }
     }
     return {
@@ -176,7 +176,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name,
       driver,
       accelerable: true,
-      reason: 'This computer can run the model on its NVIDIA graphics card.'
+      reason: 'Can run on the NVIDIA graphics card.'
     }
   }
 
@@ -188,8 +188,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: (amd ?? intel)?.deviceString ?? null,
       driver: null,
       accelerable: false,
-      reason:
-        'AMD and Intel graphics are not supported. Transcription runs on the processor.'
+      reason: 'AMD and Intel graphics are not supported.'
     }
   }
 
@@ -198,7 +197,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
     name: found[0]?.deviceString ?? null,
     driver: null,
     accelerable: false,
-    reason: 'No supported graphics card. Transcription runs on the processor.'
+    reason: 'No supported graphics card.'
   }
 }
 

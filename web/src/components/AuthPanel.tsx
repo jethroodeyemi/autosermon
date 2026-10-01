@@ -80,7 +80,7 @@ export async function AuthPanel({
 
         {dev && (
           <p className={s.warn}>
-            Development sign-in: Clerk keys are not configured, so this creates a local identity only.
+            Development sign-in: creates a local test account only
           </p>
         )}
       </div>

@@ -117,9 +117,9 @@ export class ClerkSession {
     }>
     const first = errors[0]
     if (first) {
-      return new ClerkError(first.long_message ?? first.message ?? 'That did not work.', first.code ?? 'unknown')
+      return new ClerkError(first.long_message ?? first.message ?? 'Sign-in failed. Try again.', first.code ?? 'unknown')
     }
-    if (reply.status === 0) return new ClerkError('Could not reach the sign-in service.', 'network')
+    if (reply.status === 0) return new ClerkError('Could not reach the sign-in service. Check the internet connection.', 'network')
     return new ClerkError('Sign-in failed. Try again.', 'unknown')
   }
 

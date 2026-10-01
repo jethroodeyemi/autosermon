@@ -694,14 +694,14 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
   ): Promise<AssistantReply> => {
     const conversation = conversations.get(conversationId || 'default')
     if (!conversation) {
-      return { text: 'That conversation has closed. Ask me again and I will pick it up.', actions: [] }
+      return { text: 'That conversation has closed. Ask again.', actions: [] }
     }
     if (!deps.configured()) return notConnected()
 
     const pending = conversation.pending
     conversation.pending = []
     if (!pending.length) {
-      return { text: 'There was nothing waiting on the app, so there is nothing to add.', actions: [] }
+      return { text: 'Nothing to add.', actions: [] }
     }
 
     const reported = asArray(results)

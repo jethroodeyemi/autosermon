@@ -711,7 +711,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       if (!mediaUnlocked(req)) return fail(res, 401, 'pin required')
       const declared = Number(req.headers['content-length'] ?? 0)
       if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES) {
-        return fail(res, 413, `upload exceeds the ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))}MB limit`)
+        return fail(res, 413, `larger than ${Math.round(MAX_UPLOAD_BYTES / (1024 * 1024))} MB`)
       }
 
       await mkdir(ctx.paths.media, { recursive: true })
@@ -748,7 +748,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         }
       }
       if (accepted.length === 0) {
-        return fail(res, 415, rejected.length ? `unsupported file type: ${rejected.join(', ')}` : 'nothing accepted')
+        return fail(res, 415, rejected.length ? 'unsupported file type' : 'nothing accepted')
       }
       const added = await deps.registerMedia(accepted)
       cached = null
@@ -840,7 +840,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   api.use((req, res, next) => {
     if (!limiter.take(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
       res.setHeader('Retry-After', '1')
-      json(res, 429, { ok: false, error: 'rate limit exceeded' })
+      json(res, 429, { ok: false, error: 'too many requests; wait a moment' })
       return
     }
     const s = ctx.settings()

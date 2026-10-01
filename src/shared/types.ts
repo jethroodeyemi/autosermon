@@ -1394,11 +1394,11 @@ export type AutoLiveKind = 'verse' | 'point' | 'application' | 'quote' | 'summar
  * make the same choice for itself and the two lists must not drift.
  */
 export const AUTO_LIVE_KINDS: ReadonlyArray<{ kind: AutoLiveKind; label: string; hint: string }> = [
-  { kind: 'verse', label: 'Verses', hint: 'Scripture the preacher read, or a paraphrase above the confidence bar' },
-  { kind: 'point', label: 'Points', hint: 'The point being made, in a line' },
-  { kind: 'application', label: 'Applications', hint: 'What the congregation is being asked to do' },
-  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, as it was said' },
-  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes — usually too long for a screen' }
+  { kind: 'verse', label: 'Verses', hint: 'Scripture read or paraphrased' },
+  { kind: 'point', label: 'Points', hint: 'The point being made, in one line' },
+  { kind: 'application', label: 'Applications', hint: 'What the congregation is asked to do' },
+  { kind: 'quote', label: 'Quotes', hint: 'A line worth quoting, word for word' },
+  { kind: 'summary', label: 'Summaries', hint: 'A recap of the last few minutes' }
 ]
 
 /**

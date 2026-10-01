@@ -81,7 +81,7 @@ export const QuickEditModal: React.FC = () => {
       onClose={close}
       width={560}
       title="Quick edit"
-      sub={`Slide ${target.slideIndex + 1} of ${item.name} · text only`}
+      sub={`Slide ${target.slideIndex + 1} of ${item.name}`}
       footer={
         <>
           <Button
@@ -127,7 +127,6 @@ export const QuickEditModal: React.FC = () => {
             </label>
           ))
         )}
-        <p className={s.qeHint}>{keyLabel('Mod+Enter')} to save</p>
       </div>
     </Modal>
   )

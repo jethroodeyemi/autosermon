@@ -402,7 +402,7 @@ class MediaStoreImpl implements MediaStore {
     const read = await readJsonFile(this.indexFile)
     if (!read.ok) {
       if (!read.missing) {
-        this.ctx.toast('warn', 'The media index was unreadable and has been rebuilt.')
+        this.ctx.toast('warn', 'The media library was damaged and has been rebuilt.')
       }
       return
     }
@@ -581,7 +581,8 @@ class MediaStoreImpl implements MediaStore {
     this.writing = this.writing
       .then(() => writeJsonAtomic(this.indexFile, payload))
       .catch((err: unknown) => {
-        this.ctx.toast('error', `Could not save the media index: ${(err as Error).message}`)
+        log.error('media: could not save the index', err)
+        this.ctx.toast('error', 'Could not save the media library. Check disk space.')
       })
     return this.writing
   }

@@ -179,7 +179,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
               computers and telling the operator to open a library page that
               no AutoSermon serves.
             */}
-            <Button onClick={() => void importThemes()} disabled={busy} title="Import themes exported on another computer">
+            <Button onClick={() => void importThemes()} disabled={busy} title="Import theme files">
               {busy ? <Spinner /> : null}
               Import
             </Button>
@@ -297,7 +297,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
             </div>
           )}
           {themes.length > 0 && visible.length === 0 ? (
-            <NoteRow>No themes match this filter.</NoteRow>
+            <NoteRow>No themes match this filter</NoteRow>
           ) : null}
         </Card>
       </Stack>
@@ -343,10 +343,10 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
       <ConfirmDialog
         open={deleting !== null}
-        title="Delete theme"
+        title={`Delete “${deleting?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message={`“${deleting?.name ?? ''}” will be deleted.`}
+        message="This cannot be undone."
         onConfirm={() => {
           if (deleting) void deleteTheme(deleting.id)
         }}

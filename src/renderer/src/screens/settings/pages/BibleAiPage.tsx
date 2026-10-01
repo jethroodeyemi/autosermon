@@ -287,9 +287,9 @@ const NotesTab: React.FC = () => {
           onChange={(enabled) => void patchSettings({ bible: { aiNotes: { enabled } } })}
         />
         <ActionRow
-          label="Custom note guidance"
-          desc={custom ? 'Using custom guidance' : 'Using the recommended guidance'}
-          button="Edit guidance"
+          label="Note guidance"
+          desc={custom ? 'Custom' : 'Recommended'}
+          button="Edit"
           onClick={() => {
             setDraft(notes.guidance)
             setOpen(true)
@@ -311,7 +311,7 @@ const NotesTab: React.FC = () => {
       <Modal
         open={open}
         onClose={() => setOpen(false)}
-        title="Custom note guidance"
+        title="Note guidance"
         width={640}
         footer={
           <>
@@ -328,7 +328,7 @@ const NotesTab: React.FC = () => {
                 push('success', 'Note guidance saved.')
               }}
             >
-              Save guidance
+              Save
             </Button>
           </>
         }
@@ -377,10 +377,7 @@ const GeneralTab: React.FC = () => {
           the screen by a point written a sentence later — only by another
           verse, by the operator, or by the clear time in Outputs › Screens.
         */}
-        <Row
-          label="Send live by itself"
-          desc="What Auto live may put on screen"
-        >
+        <Row label="Auto live sends">
           <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, justifyContent: 'flex-end' }}>
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
               const on = g.autoLiveKinds.includes(kind)
@@ -418,7 +415,7 @@ const GeneralTab: React.FC = () => {
             })}
           </span>
         </Row>
-        {toggle('followNewDetections', 'Follow new detections', 'Scroll to each new detection')}
+        {toggle('followNewDetections', 'Follow new detections')}
         {toggle('addDetectedToHistory', 'Add detections to the search history when found')}
         {toggle('addDetectedToChatOnGoLive', 'Add detections to the search history when sent live')}
         {toggle('followLiveInBibleTab', 'Follow live verse in Bible tab')}
@@ -487,7 +484,7 @@ const TranslationsTab: React.FC = () => {
           <div className={c.note}>
             <span className={c.noteInner}>
               <Spinner />
-              Reading installed translations…
+              Loading translations…
             </span>
           </div>
         ) : error ? (
@@ -554,7 +551,7 @@ const TranslationsTab: React.FC = () => {
         title="Remove translation"
         danger
         confirmLabel="Remove"
-        message={`Remove ${removing?.name ?? ''}? You can install it again later.`}
+        message={`Remove ${removing?.name ?? ''}?`}
         onConfirm={() => {
           if (removing) void remove(removing)
         }}

@@ -277,9 +277,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
       <div className={s.section}>
         <div className={s.secLabel}>Highlight</div>
-        <p className={s.note}>
-          {hasTextLayer ? 'Color for highlighted phrases' : 'Add a text box to use highlights'}
-        </p>
+        {!hasTextLayer && <p className={s.note}>Add a text box to use highlights</p>}
         <ColorField value={highlightColor} title="Highlight color" width={150} onChange={onHighlight} />
       </div>
     </>

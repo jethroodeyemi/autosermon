@@ -120,7 +120,7 @@ export const TranscriptHistoryModal: React.FC = () => {
         setSelectedId((cur) => (cur === row.id ? null : cur))
         push('info', `“${row.title}” deleted.`)
       } catch (err) {
-        push('error', `Could not delete that session. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', `Could not delete that transcript. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
     [push]
@@ -347,14 +347,9 @@ export const TranscriptHistoryModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmDelete !== null}
-        title="Delete this transcript?"
+        title={`Delete “${confirmDelete?.title ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message={
-          confirmDelete
-            ? `“${confirmDelete.title}” and its ${confirmDelete.lines} transcript lines will be deleted. This cannot be undone.`
-            : ''
-        }
         onConfirm={() => {
           if (confirmDelete) void deleteSession(confirmDelete)
         }}

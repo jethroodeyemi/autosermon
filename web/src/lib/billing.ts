@@ -8,6 +8,28 @@ import { prisma } from './db'
 import { appUrl, isPaidPlan, priceFor, stripe, type BillingPeriod, type PaidPlan } from './stripe'
 
 /**
+ * A refusal written for the person paying, safe to show as it is.
+ *
+ * Anything else thrown on the way to Stripe (its own errors, a missing price)
+ * is for the server log: the routes answer those with a generic message.
+ */
+export class BillingRefusal extends Error {}
+
+/** What a billing route answers when this deployment has no Stripe key. */
+export const PAYMENTS_OFF = 'Payments are unavailable right now. Try again later.'
+
+/** The words a route shows for a failure that is not a BillingRefusal. */
+export const CHECKOUT_FAILED = 'Could not open checkout. Try again.'
+export const BILLING_FAILED = 'Could not open billing. Try again.'
+
+/** The message to show for a thrown billing error, logging what is not shown. */
+export function billingMessage(err: unknown, fallback: string): string {
+  if (err instanceof BillingRefusal) return err.message
+  console.error('billing:', err instanceof Error ? err.message : err)
+  return fallback
+}
+
+/**
  * Ensures the organization has a Stripe customer, and returns its id.
  *
  * Created lazily on the first checkout rather than at sign-up, so a church
@@ -75,14 +97,14 @@ async function liveSubscription(organizationId: string): Promise<string | null> 
  * prorates it, which is what "change plan" has always meant here.
  */
 export async function checkoutUrl(input: CheckoutInput): Promise<string> {
-  if (!isPaidPlan(input.plan)) throw new Error('That plan cannot be bought.')
+  if (!isPaidPlan(input.plan)) throw new BillingRefusal('That plan cannot be bought.')
   const plan: PaidPlan = input.plan
 
   const existing = await liveSubscription(input.organizationId)
   if (existing) {
     const portal = await portalUrl(input.organizationId, input.cancelPath)
     if (portal) return portal
-    throw new Error('You already have a subscription. Open Manage to change your plan.')
+    throw new BillingRefusal('You already have a subscription. Open Manage to change your plan.')
   }
 
   const customer = await customerFor(input.organizationId, input.email, input.orgName)

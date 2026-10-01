@@ -113,7 +113,7 @@ export const HotkeysPage: React.FC = () => {
       <Stack>
         <Card title="Global">
           {ids.length === 0 ? (
-            <NoteRow>No shortcuts are configured.</NoteRow>
+            <NoteRow>No shortcuts</NoteRow>
           ) : (
             ids.map((id) => {
               const binding = hotkeys[id]

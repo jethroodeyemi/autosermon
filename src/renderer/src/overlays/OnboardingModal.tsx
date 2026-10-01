@@ -495,7 +495,7 @@ export const OnboardingModal: React.FC = () => {
       await patchSettings({ display: { web: { enabled: true } } })
       const now = await window.autosermon['server:start']()
       await refreshServer()
-      if (!now.running) throw new Error('The local server could not start. Check the port in Settings → Network.')
+      if (!now.running) throw new Error('The local server could not start; check the port in Settings → Network.')
     } catch (err) {
       setWebChosen(false)
       await patchSettings({ display: { web: { enabled: false } } }).catch(() => undefined)
@@ -636,7 +636,6 @@ export const OnboardingModal: React.FC = () => {
             {step === STEP.welcome && (
               <>
                 <h1 className={s.h1}>Welcome to AutoSermon</h1>
-                <p className={s.lede}>You can change any of this later in Settings</p>
                 <div className={s.features}>
                   {FEATURES.map(([glyph, title, desc]) => (
                     <div key={title} className={s.feature}>
@@ -777,9 +776,8 @@ export const OnboardingModal: React.FC = () => {
                         {webGate.allowed ? 'Opens in a browser on your network' : webGate.message}
                       </span>
                     </span>
-                    <span className={s.badge}>
-                      {webGate.allowed ? 'Any device' : (webGate.needs?.name ?? 'Locked')}
-                    </span>
+                    {/* Only when locked: the plan it needs. Open, the line above says it all. */}
+                    {!webGate.allowed && <span className={s.badge}>{webGate.needs?.name ?? 'Locked'}</span>}
                   </button>
 
                   <button
@@ -886,7 +884,6 @@ export const OnboardingModal: React.FC = () => {
                   </svg>
                 </span>
                 <h1 className={s.h1}>You’re ready</h1>
-                <p className={s.lede}>A short tour starts next</p>
                 <div className={s.summary}>
                   {summary.map(([k, v]) => (
                     <div key={k} className={s.summaryRow}>

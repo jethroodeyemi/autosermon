@@ -16,6 +16,7 @@ import { verifyToken, createClerkClient } from '@clerk/backend'
 import { prisma } from '@/lib/db'
 import { provisionUser } from '@/lib/auth'
 import { activateDevice, fail, json, preflight } from '@/lib/gateway'
+import { CONTACT_EMAIL } from '@/lib/plans'
 
 export const runtime = 'nodejs'
 
@@ -25,7 +26,7 @@ export function OPTIONS(): Response {
 
 export async function POST(req: Request): Promise<Response> {
   const secret = process.env.CLERK_SECRET_KEY
-  if (!secret) return fail('This deployment has no authentication configured.', 503)
+  if (!secret) return fail('Sign-in is unavailable right now. Try again later.', 503)
 
   let body: Record<string, unknown>
   try {
@@ -40,15 +41,17 @@ export async function POST(req: Request): Promise<Response> {
   if (!installId) return fail('installId is required.')
 
   /* Verify, then trust. An unverified token tells us nothing at all. */
+  // Deliberately vague: a bad signature, an expired token and one naming
+  // nobody are the same answer to a caller; the difference only helps someone
+  // probing.
+  const unverified = 'That sign-in could not be verified. Sign in again from the app.'
   let clerkUserId: string
   try {
     const claims = await verifyToken(sessionToken, { secretKey: secret })
     clerkUserId = String(claims.sub ?? '')
-    if (!clerkUserId) return fail('That sign-in token carries no subject.', 401)
+    if (!clerkUserId) return fail(unverified, 401)
   } catch {
-    // Deliberately vague: a bad signature and an expired token are the same
-    // answer to a caller, and the difference only helps someone probing.
-    return fail('That sign-in could not be verified. Sign in again from the app.', 401)
+    return fail(unverified, 401)
   }
 
   /* The session JWT does not carry an email, so ask Clerk who this is. */
@@ -65,15 +68,15 @@ export async function POST(req: Request): Promise<Response> {
     name = [user.firstName, user.lastName].filter(Boolean).join(' ') || null
     imageUrl = user.imageUrl ?? null
   } catch {
-    return fail('Could not read your account details. Try again shortly.', 502)
+    return fail('Could not read your account. Try again shortly.', 502)
   }
-  if (!email) return fail('That account has no email address on file.', 409)
+  if (!email) return fail('That account has no email address. Sign in with another account.', 409)
 
   /* First sign-in on a fresh account can arrive before the Clerk webhook has
      created the rows, so provision rather than assume they exist. */
   const user = await provisionUser({ clerkId: clerkUserId, email, name, imageUrl })
   const membership = await prisma.membership.findFirst({ where: { userId: user.id } })
-  if (!membership) return fail('That account is not attached to a church yet.', 409)
+  if (!membership) return fail(`This account has no workspace. Email ${CONTACT_EMAIL} for help.`, 409)
 
   const result = await activateDevice({
     organizationId: membership.organizationId,

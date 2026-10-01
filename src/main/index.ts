@@ -134,7 +134,7 @@ async function start(): Promise<void> {
       await service.register(scopeContext(context, service.name))
     } catch (err) {
       log.error(`service "${service.name}" failed to register: ${describe(err)}`)
-      context.toast('error', `The ${service.name} service failed to start.`)
+      context.toast('error', 'Part of AutoSermon did not start. Restart AutoSermon.')
     }
   }
 
@@ -256,7 +256,7 @@ if (!app.requestSingleInstanceLock()) {
     .catch((err) => {
       log.error(`fatal: startup failed: ${describe(err)}`)
       flushLogSync()
-      dialog.showErrorBox('AutoSermon could not start', describe(err))
+      dialog.showErrorBox('AutoSermon could not start', err instanceof Error ? err.message : String(err))
       app.exit(1)
     })
 }

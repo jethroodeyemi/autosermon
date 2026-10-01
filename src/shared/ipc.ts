@@ -525,7 +525,7 @@ export interface ApiSchema {
     Array<{
       id: string
       name: string
-      /** What it is good at, fixed: 'fast', 'accurate', 'accurate, settles fast'. */
+      /** What it is good at, fixed: 'fast', 'accurate', 'fast, accurate'. */
       tag: string
       size: number
       installed: boolean

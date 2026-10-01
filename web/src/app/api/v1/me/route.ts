@@ -16,7 +16,7 @@ type Reported = { credits: number; minutes: number; reportId: string | null }
 
 async function snapshot(req: Request, reported: Reported | null): Promise<Response> {
   const session = await sessionFromRequest(req)
-  if (!session) return fail('Not signed in.', 401)
+  if (!session) return fail('This device is signed out.', 401)
 
   if (reported) {
     /*

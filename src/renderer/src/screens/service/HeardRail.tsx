@@ -52,13 +52,13 @@ export const HeardRail: React.FC = () => {
 
   const accept = async (request: HeardRequest): Promise<void> => {
     const done = await window.autosermon['transcribe:requestAccept'](request.id)
-    if (!done) push('warn', 'That could not be carried out now.')
+    if (!done) push('warn', 'Could not do that now.')
     setDismissed((was) => [...was, request.id])
   }
 
   const undo = async (request: HeardRequest): Promise<void> => {
     const done = await window.autosermon['transcribe:requestUndo'](request.id)
-    push(done ? 'info' : 'warn', done ? 'Put back.' : 'That can no longer be undone.')
+    push(done ? 'info' : 'warn', done ? 'Undone.' : 'That can no longer be undone.')
     setDismissed((was) => [...was, request.id])
   }
 
@@ -79,7 +79,7 @@ export const HeardRail: React.FC = () => {
                 : line(request)}
             </span>
             {request.decision === 'offered' && !isSong && (
-              <Button size="xs" onClick={() => void accept(request)} title="Carry this out now">
+              <Button size="xs" onClick={() => void accept(request)} title="Do this now">
                 Show
               </Button>
             )}

@@ -46,7 +46,7 @@ export function PlanTable(): React.JSX.Element {
 
           return (
             <article key={id} className={popular ? s.planOn : s.plan} data-plan={id}>
-              {popular && <span className={s.badge}>Most popular</span>}
+              {popular && <span className={s.badge}>Recommended</span>}
               {!plan.available && <span className={s.badgeSoon}>By arrangement</span>}
 
               <h2 className={s.name}>{plan.name}</h2>

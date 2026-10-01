@@ -234,7 +234,7 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
                 data-slide-index={index}
                 data-slide-live={liveIndex === index || undefined}
                 data-slide-held={heldIndex === index || undefined}
-                title={heldIndex === index ? `Slide ${index + 1} · in the program, but ${heldWhy}` : undefined}
+                title={heldIndex === index ? `Slide ${index + 1} · hidden while ${heldWhy}` : undefined}
                 className={cx(
                   s.listRow,
                   selection.includes(index) && s.listRowOn,

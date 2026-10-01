@@ -128,7 +128,7 @@ const LANDING = String.raw`<!doctype html><html lang="en"><head>
 <div class="wrap">
 <div class="head">
 <div class="brand">${MARK}<b>AutoSermon</b></div>
-<div class="status"><span class="dot"></span>Served by <span class="em">__DEVICE__</span></div>
+<div class="status"><span class="dot"></span>Connected to <span class="em">__DEVICE__</span></div>
 </div>
 <div class="list">
 __DISPLAY__
@@ -137,11 +137,11 @@ __MESSAGES__
 __MEDIA__
 </div>
 <div class="panel">
-<div class="lbl">This machine</div>
+<div class="lbl">Addresses</div>
 <div class="row">__ADDRESSES__</div>
 </div>
 __API__
-<div class="foot">Local network only &middot; v__VERSION__</div>
+<div class="foot">v__VERSION__</div>
 </div></body></html>`
 
 export const landingPage = (v: LandingVars): string =>
@@ -151,23 +151,23 @@ export const landingPage = (v: LandingVars): string =>
     DEVICE: escapeHtml(v.deviceName),
     DISPLAY: v.display
       ? '<a class="card" href="/display"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
-        '<span class="s">Full-screen output for a TV or laptop browser</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Full-screen output for a TV or browser</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#9635;</span><span class="txt"><span class="t">Audience display</span>' +
         `<span class="s">${escapeHtml(v.displayNote)}</span></span></div>`,
     REMOTE: v.remote
       ? '<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Control slides and the timer from a phone</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Slides and the timer</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
         '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
     // Behind the same PIN as the remote, so offered on the same terms.
     MESSAGES: v.remote
       ? `<a class="card" href="/messages"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
-        '<span class="s">Put a message on the screens from a phone</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Show a message on the screens</span></span><span class="go">&rsaquo;</span></a>'
       : `<div class="card off"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
         '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
     MEDIA: v.remoteMedia
       ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Send photos and videos to the media library</span></span><span class="go">&rsaquo;</span></a>'
+        '<span class="s">Send photos and videos</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
         '<span class="s">Turn on remote media in Settings &rsaquo; Network</span></span></div>',
     ADDRESSES:
@@ -243,7 +243,7 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 @keyframes ovOut{from{opacity:1}to{opacity:0}}
 </style></head><body>
 <div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="tbar"></div><div id="black"></div></div>
-<div id="net"><i></i><span>reconnecting</span></div>
+<div id="net"><i></i><span>Reconnecting</span></div>
 <div id="offair"><span></span></div>
 <script>
 (function(){
@@ -958,7 +958,7 @@ body{padding:0}
 </style></head><body>
 <div class="wrap">
 <div class="rhead">
-<span class="live wait" id="live"><i></i><span id="livet">connecting</span></span>
+<span class="live wait" id="live"><i></i><span id="livet">Connecting</span></span>
 <span class="clk" id="clk">--:--</span>
 </div>
 <div class="now" id="nowbox">
@@ -1003,10 +1003,10 @@ function post(path,body){
     /* The PIN changed, or the server restarted: back to the PIN page. */
     if(r.status===401){window.location.reload();return {}}
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok)throw new Error((j&&j.error)||('HTTP '+r.status));
+      if(!r.ok)throw new Error((j&&j.error)||'Something went wrong. Try again.');
       return j;
     });
-  }).catch(function(e){say(String(e&&e.message||e))});
+  }).catch(function(e){say(e instanceof TypeError?'Could not reach the computer':String(e&&e.message||e))});
 }
 function tap(id,fn){
   var el=document.getElementById(id);
@@ -1088,7 +1088,7 @@ var ws=null,backoff=600,retryId=0;
 function connect(){
   try{ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/ws')}catch(e){again();return}
   ws.onopen=function(){
-    backoff=600;live.classList.add('on');live.classList.remove('wait');livet.textContent='Following this computer';
+    backoff=600;live.classList.add('on');live.classList.remove('wait');livet.textContent='Connected';
     try{ws.send('{"sub":["program","timer"]}')}catch(e){}
   };
   ws.onmessage=function(ev){
@@ -1185,7 +1185,7 @@ body{padding:0}
 <div id="list"></div>
 </div>
 </div>
-<div class="foot" style="padding:12px 20px 0">Files are added to the media library on this computer. <a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
+<div class="foot" style="padding:12px 20px 0"><a href="/" style="color:var(--fg2)">All pages &rsaquo;</a></div>
 </div>
 <script>
 (function(){
@@ -1259,7 +1259,7 @@ function one(file){
       done++;summarise();
     }else{
       r.box.className='file bad';
-      r.pct.textContent=(j&&j.error)||('failed ('+xhr.status+')');
+      r.pct.textContent=(j&&j.error)||'failed';
       if(xhr.status===401)window.location.reload();
     }
   };
@@ -1373,7 +1373,7 @@ function call(method,path,body){
     /* The PIN changed, or the server restarted: back to the PIN page. */
     if(r.status===401){window.location.reload();return null}
     return r.json().catch(function(){return {}}).then(function(j){
-      if(!r.ok)throw new Error((j&&j.error)||('HTTP '+r.status));
+      if(!r.ok)throw new Error((j&&j.error)||'Something went wrong. Try again.');
       return j;
     });
   });
@@ -1499,7 +1499,7 @@ function paint(){
     c.box.setAttribute('data-up',e?'true':'false');
     if(!c.busy){c.show.textContent=e?'Update':'Show';c.hide.disabled=!e}
     if(!e){c.stt.textContent='';continue}
-    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Up, but blacked out':'Up, but the output is off';continue}
+    if(!onWall){c.stt.textContent=prog&&prog.blackout?'Blacked out':'Output off';continue}
     var left=typeof e.until==='number'?Math.max(0,Math.ceil((e.until-(Date.now()+skew))/1000)):null;
     c.stt.textContent='On screen'+(left===null?'':' · '+left+'s');
   }
@@ -1512,7 +1512,7 @@ function busy(c,on){
 }
 /* Says what went wrong on the card, and fetches the list again: a refusal usually means it changed. */
 function failed(c,e){
-  c.err.textContent=String((e&&e.message)||e);
+  c.err.textContent=e instanceof TypeError?'Could not reach the computer':String((e&&e.message)||e);
   refresh();
 }
 /* Marks a message up or down at once, before the feed confirms it. */
@@ -1619,10 +1619,10 @@ const PIN = String.raw`<!doctype html><html lang="en"><head>
 <div class="wrap">
 <div class="head">
 <div class="brand">${MARK}<b>__TITLE__</b></div>
-<div class="status"><span class="dot idle"></span>This device is not paired</div>
+<div class="status"><span class="dot idle"></span>Locked</div>
 </div>
 <form class="pinbox" method="post" action="__ACTION__">
-<div class="lbl">Enter the PIN set in Settings &rsaquo; Network on the computer.</div>
+<div class="lbl">Enter the PIN</div>
 <input type="password" name="pin" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="PIN" autofocus>
 <button class="primary" type="submit">Unlock</button>
 __ERROR__
@@ -1665,7 +1665,7 @@ const ERROR = String.raw`<!doctype html><html lang="en"><head>
 <div class="brand">${MARK}<b>AutoSermon</b></div>
 <div class="__KIND__">__CODE__</div>
 <div class="msg">__MESSAGE__</div>
-<a class="pill" href="/">Back to the start page</a>
+<a class="pill" href="/">All pages</a>
 </div></body></html>`
 
 export const errorPage = (code: number, message: string): string =>

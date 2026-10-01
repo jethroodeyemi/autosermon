@@ -118,7 +118,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     if (on) {
       await window.autosermon['server:stop']()
       await refreshServer()
-      push('info', 'Web display turned off.')
+      push('info', 'Web display off.')
       return
     }
     try {
@@ -131,10 +131,10 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
        * listening.
        */
       if (!status.running) {
-        push('error', 'The local server could not start. Check the port in Settings → Network.')
+        push('error', 'The web display could not start. Check the port in Settings → Network.')
         return
       }
-      push('success', status.displayUrl ? `Web display live at ${status.displayUrl}` : 'Web display enabled.')
+      push('success', status.displayUrl ? `Web display live at ${status.displayUrl}` : 'Web display on.')
     } catch (err) {
       push('error', `Could not start the web display. ${err instanceof Error ? err.message : ''}`.trim())
     }

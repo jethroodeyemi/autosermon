@@ -164,7 +164,7 @@ test.describe('keys nothing else calls', () => {
     // formSendCode / formSubmitCode / formSubmitReset all ride the same Clerk
     // conversation. Answering them out of order must produce a sentence the
     // operator can act on, not a null dereference.
-    const expected = hasClerkKey() ? /no longer open|start again/i : /no in-app sign-in configured/i
+    const expected = hasClerkKey() ? /no longer open|start again/i : /in-app sign-in is not available/i
 
     const outOfOrder: Array<[string, unknown[]]> = [
       ['account:formSendCode', ['first']],

@@ -34,7 +34,7 @@ export async function POST(req: Request): Promise<Response> {
 
   const deviceName = String(body.deviceName ?? '').trim().slice(0, 80) || 'AutoSermon'
   const installId = String(body.installId ?? body.deviceId ?? '').trim().slice(0, 100)
-  if (!installId) return fail('installId is required so the device can be recognised again.')
+  if (!installId) return fail('installId is required.')
 
   const platform = PLATFORMS[String(body.platform ?? '').toLowerCase()] ?? null
   const appVersion = String(body.appVersion ?? '').trim().slice(0, 32) || null

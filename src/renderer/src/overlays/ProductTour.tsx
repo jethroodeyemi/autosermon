@@ -53,7 +53,7 @@ const STEPS: TourStep[] = [
     id: 'program',
     target: 'program',
     title: 'Program',
-    body: 'Shows exactly what the congregation sees.',
+    body: 'Shows what the congregation sees.',
     place: 'left',
     before: () => useStore.getState().setScreen('verses')
   },

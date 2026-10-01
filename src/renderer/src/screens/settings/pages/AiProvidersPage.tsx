@@ -62,7 +62,7 @@ const PROVIDERS: ProviderMeta[] = [
   {
     id: 'cloud',
     name: 'AutoSermon Cloud',
-    blurb: CLOUD_AI_LIVE ? 'Uses your plan’s AI credits, no key needed' : undefined,
+    blurb: CLOUD_AI_LIVE ? 'Uses your plan’s AI credits' : undefined,
     placeholder: ''
   }
 ]
@@ -244,7 +244,7 @@ export const AiProvidersPage: React.FC = () => {
           const status = result ? (result.ok ? 'Connected' : 'Failed') : state.configured ? 'Configured' : 'Not configured'
 
           const makeDefaultRow = (
-            <Row label="Use for everything">
+            <Row style={{ justifyContent: 'flex-end' }}>
               <span className={c.controls}>
                 <Button variant={isDefault ? 'ghost' : 'default'} disabled={isDefault} onClick={() => makeDefault(p.id)}>
                   {isDefault ? 'Default provider' : 'Make default'}
@@ -318,7 +318,6 @@ export const AiProvidersPage: React.FC = () => {
               ) : (
                 <SecretRow
                   label="API key"
-                  desc={cfg?.hasKey ? undefined : 'Stored encrypted'}
                   provider={p.id}
                   hasKey={cfg?.hasKey ?? false}
                   placeholder={p.placeholder}
@@ -358,7 +357,7 @@ export const AiProvidersPage: React.FC = () => {
                 </NoteRow>
               ) : null}
 
-              <Row label="Use for everything">
+              <Row style={{ justifyContent: 'flex-end' }}>
                 <span className={c.controls}>
                   {p.keyUrl ? (
                     <Button

@@ -24,7 +24,7 @@ export async function POST(req: Request): Promise<Response> {
   }
 
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-    return Response.json({ ok: false, error: 'That email address looks wrong.' }, { status: 400 })
+    return Response.json({ ok: false, error: 'Enter a valid email address.' }, { status: 400 })
   }
 
   const existing = await prisma.user.findUnique({ where: { email } })

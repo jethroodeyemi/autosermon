@@ -413,7 +413,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
         </Card>
 
         {draft.processing === 'ai' ? (
-          <Card title="Template AI">
+          <Card title="AI">
             <CardBody>
               <div className={c.grid2}>
                 <label className={c.field}>
@@ -488,8 +488,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
             onClick={() => setScriptureOpen((v) => !v)}
           >
             <span className={c.collapseChevron}>{scriptureOpen ? '⌄' : '›'}</span>
-            Scripture settings
-            <span className={c.collapseHint}>Detect references · default translation · verse numbers</span>
+            Scripture
           </button>
           {scriptureOpen ? (
             <div style={{ borderTop: '1px solid var(--border)' }}>

@@ -188,7 +188,6 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
       {slot ? (
         <SecretRow
           label={`${label} API key`}
-          desc="Stored encrypted"
           provider={slot}
           hasKey={settings.ai.providers[slot]?.hasKey ?? false}
           placeholder={provider === 'openai' ? 'sk-…' : 'Paste an API key'}
@@ -466,10 +465,9 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
           <span className={c.listSub}>{engine.path}</span>
         ) : engine?.missingChosen ? (
           <span className={c.listSub}>The chosen engine is missing</span>
-        ) : ownEngine(running) ? null : (
-          <span className={c.listSub}>
-            {canInstallEngine ? 'Downloaded with your first model' : 'No download available for this computer'}
-          </span>
+        ) : ownEngine(running) || canInstallEngine ? null : (
+          /* Where there is a download, it comes with the first model, so there is nothing to say. */
+          <span className={c.listSub}>No download available for this computer</span>
         )}
         {/*
           What the machine can do, in one line — and only while it is not
@@ -495,7 +493,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
             Clear
           </Button>
         )}
-        <Button disabled={locating} onClick={() => void locate()} title="Choose a whisper.cpp program">
+        <Button disabled={locating} onClick={() => void locate()}>
           {locating ? <Spinner /> : null}
           {engine?.path ? 'Change engine' : 'Locate engine'}
         </Button>
@@ -871,13 +869,13 @@ const AdvancedTab: React.FC = () => {
   return (
     <Stack>
       {/*
-       * Suggest is the default, and the copy says why: fifteen recorded
+       * Suggest is the default because fifteen recorded
        * services show what the room asks for but never what the operator did
        * about it, so a church watches the rail before it lets the app act.
        */}
       <Card title="Requests from the room">
         <SegRow
-          label="When someone asks the desk for something"
+          label="Mode"
           value={r.mode}
           options={[
             { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
@@ -915,8 +913,8 @@ const AdvancedTab: React.FC = () => {
           onChange={(holdTimer) => patchRequests({ holdTimer })}
         />
         <NumberRow
-          label="Times one verse may be held"
-          desc="Each hold adds one clear time"
+          label="Holds per verse"
+          desc="Each hold restarts the clear timer"
           value={r.holdRenewals}
           min={1}
           max={10}
@@ -930,7 +928,7 @@ const AdvancedTab: React.FC = () => {
           onChange={(takeDown) => patchRequests({ takeDown })}
         />
         <SwitchRow
-          label="Follow a reader who says a bare verse number"
+          label="Follow spoken verse numbers"
           desc="“Verse 7”, within the passage on screen"
           checked={r.followReader}
           disabled={r.mode === 'off' || !r.scripture}
@@ -963,7 +961,7 @@ const AdvancedTab: React.FC = () => {
         />
         <ActionRow
           label="Transcript history"
-          button="Open transcript history"
+          button="Open"
           onClick={() => setOverlay({ transcriptHistoryOpen: true })}
         />
       </Card>

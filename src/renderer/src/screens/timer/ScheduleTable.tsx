@@ -217,7 +217,7 @@ export const ScheduleTable: React.FC<ScheduleTableProps> = ({
                 <button
                   type="button"
                   className={cx(css.minister, !s.minister && css.ministerEmpty)}
-                  title="Click to edit minister"
+                  title="Edit minister"
                   onClick={() => {
                     setMinisterDraft(s.minister ?? '')
                     setEditing(s.id)

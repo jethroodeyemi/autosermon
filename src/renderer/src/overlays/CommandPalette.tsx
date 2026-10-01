@@ -354,11 +354,9 @@ export const CommandPalette: React.FC = () => {
             </div>
           )}
 
-          {!error && sections.length === 0 && (
+          {!error && sections.length === 0 && !short && (
             <div className={s.palState}>
-              {short ? (
-                <span>Search items, slides, playlists, themes and scripture</span>
-              ) : busy ? (
+              {busy ? (
                 <span>Searching…</span>
               ) : (
                 <>

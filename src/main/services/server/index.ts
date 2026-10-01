@@ -147,7 +147,7 @@ const timerState = (): TimerState | null => {
 const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
   const win = ctxRef?.mainWindow()
   if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
-    throw new Error('The AutoSermon window is not open on the host machine.')
+    throw new Error('AutoSermon is not open on the computer.')
   }
   // U+2028/U+2029 are legal in JSON but terminate a line in JavaScript, so they
   // have to go back in as escape sequences rather than raw characters.
@@ -161,17 +161,17 @@ const viaRenderer = async (key: ApiKey, ...args: unknown[]): Promise<void> => {
       `return Promise.resolve(api[a[0]].apply(api,a.slice(1))).then(function(){return true})})(${literal})`,
     true
   )
-  if (done !== true) throw new Error('AutoSermon is still starting up on the host machine.')
+  if (done !== true) throw new Error('AutoSermon is still starting. Try again in a moment.')
 }
 
 const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemId?: Id; slideIndex?: number }> => {
   const ctx = ctxOrThrow()
   const program = ctx.services.program
-  if (!program) return { ok: false, error: 'the output service is not ready' }
+  if (!program) return { ok: false, error: 'AutoSermon is still starting. Try again in a moment.' }
 
   const content = programState()?.content
-  if (!content) return { ok: false, error: 'nothing is on the output to move from' }
-  if (content.type !== 'slide') return { ok: false, error: `cannot step through ${content.type} output` }
+  if (!content) return { ok: false, error: 'no slide is showing' }
+  if (content.type !== 'slide') return { ok: false, error: 'next and previous work on slides only' }
 
   const item = ctx.services.library?.getItem(content.itemId)
   if (!item) return { ok: false, error: 'that presentation is no longer in the library' }
@@ -191,26 +191,26 @@ const controls: Controls = {
 
   show: async (content) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.show(content)
   },
 
   // Every layer, props included: what Clear means on the desk, the remote and the API.
   clear: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearAll()
   },
 
   setProps: async (props) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.setProps(props)
   },
 
   setMessages: async (messages) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.setMessages(messages)
   },
 
@@ -221,12 +221,12 @@ const controls: Controls = {
     const ctx = ctxOrThrow()
     const program = ctx.services.program
     const library = ctx.services.library
-    if (!program || !library) throw new Error('the output service is not ready')
+    if (!program || !library) throw new Error('AutoSermon is still starting. Try again in a moment.')
     const message = library.getMessage(id)
     if (!message) return false
     const theme = library.messageThemeFor(message)
     if (!theme) {
-      throw Object.assign(new Error('there is no message theme to show it in; add one in Settings › Themes'), {
+      throw Object.assign(new Error('no message theme; add one in Settings › Themes'), {
         status: 409
       })
     }
@@ -237,20 +237,20 @@ const controls: Controls = {
 
   hideMessage: async (id) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.hideMessage(id)
   },
 
   clearMessages: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearMessages()
   },
 
   showProp: async (id) => {
     const ctx = ctxOrThrow()
     const program = ctx.services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     const prop = ctx.services.library?.getProp(id)
     if (!prop) return false
     program.showProp(prop)
@@ -259,31 +259,31 @@ const controls: Controls = {
 
   hideProp: async (id) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.hideProp(id)
   },
 
   clearProps: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearProps()
   },
 
   showMedia: async (media) => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.showMedia(media)
   },
 
   clearMedia: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearMedia()
   },
 
   clearSlide: async () => {
     const program = ctxOrThrow().services.program
-    if (!program) throw new Error('the output service is not ready')
+    if (!program) throw new Error('AutoSermon is still starting. Try again in a moment.')
     program.clearSlide()
   },
 
@@ -323,7 +323,7 @@ const controls: Controls = {
 
   timerSession: async (sessionId) => {
     const timer = ctxOrThrow().services.timer
-    if (!timer) throw new Error('the timer service is not ready')
+    if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
     timer.startSession(sessionId)
   }
 }

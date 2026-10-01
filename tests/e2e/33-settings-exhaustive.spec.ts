@@ -193,7 +193,7 @@ test.describe('validation: numbers', () => {
       { path: ['midi', 'velocity'], lo: 0, hi: 127, control: 'MIDI › Velocity (0–127)' },
       // sanitize() declares 8..800 for the timer size, but under the path
       // `display.timerFontSize`, which no build has ever written.
-      { path: ['display', 'timer', 'fontSize'], lo: 8, hi: 800, control: 'Display › Timer font size' }
+      { path: ['display', 'timer', 'fontSize'], lo: 8, hi: 800, control: 'Outputs › Timer › Font size' }
     ]
 
     const before = await get()

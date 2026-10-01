@@ -241,7 +241,9 @@ test.describe("update button and What's new", () => {
     // Markdown's markers are formatting, not words.
     await expect(d).not.toContainText('##')
     await expect(d.getByRole('button', { name: 'Update and restart' })).toBeEnabled()
-    await expect(d.getByRole('button', { name: 'More on autosermon.app' })).toBeVisible()
+    await expect(d.getByRole('button', { name: 'Full changelog' })).toBeVisible()
+    // The button already says it restarts; the dialog does not say it again.
+    await expect(d).not.toContainText('restarts on the new version')
 
     await d.getByRole('button', { name: 'Later' }).click()
     await expect(d).toBeHidden()
@@ -264,7 +266,8 @@ test.describe("update button and What's new", () => {
     await setUpdate({ state: 'ready', version: '2.1.0', notes })
     await expect(button()).toHaveText('Restart to update')
     await button().click()
-    await expect(dialog().getByRole('button', { name: 'Restart and update' })).toBeEnabled()
+    // The same words as the header button that opened it.
+    await expect(dialog().getByRole('button', { name: 'Restart to update' })).toBeEnabled()
     await h.page.keyboard.press('Escape')
   })
 
@@ -349,7 +352,7 @@ test.describe("update button and What's new", () => {
     await setUpdate({ state: 'available', version: '2.2.0' })
     await button().click()
     await expect(dialog()).toContainText('No release notes for this version')
-    await expect(dialog().getByRole('button', { name: 'More on autosermon.app' })).toBeVisible()
+    await expect(dialog().getByRole('button', { name: 'Full changelog' })).toBeVisible()
     await h.page.keyboard.press('Escape')
   })
 })

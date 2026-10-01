@@ -5,19 +5,20 @@
  * device token. Same helper underneath, so there is one description of how a
  * church starts paying — only the credential differs.
  */
-import { checkoutUrl } from '@/lib/billing'
+import { billingMessage, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { CONTACT_EMAIL } from '@/lib/plans'
 import { isBillingPeriod, isPaidPlan, stripeConfigured } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
 
 export async function POST(req: Request): Promise<Response> {
   if (!stripeConfigured()) {
-    return Response.json({ ok: false, error: 'Billing is not configured.' }, { status: 503 })
+    return Response.json({ ok: false, error: PAYMENTS_OFF }, { status: 503 })
   }
   const user = await currentUser()
-  if (!user) return Response.json({ ok: false, error: 'Sign in first.' }, { status: 401 })
+  if (!user) return Response.json({ ok: false, error: 'You are signed out. Sign in again.' }, { status: 401 })
 
   let body: Record<string, unknown>
   try {
@@ -40,7 +41,12 @@ export async function POST(req: Request): Promise<Response> {
     where: { userId: user.id },
     include: { organization: true }
   })
-  if (!membership) return Response.json({ ok: false, error: 'No workspace.' }, { status: 403 })
+  if (!membership) {
+    return Response.json(
+      { ok: false, error: `This account has no workspace. Email ${CONTACT_EMAIL} for help.` },
+      { status: 403 }
+    )
+  }
 
   try {
     const url = await checkoutUrl({
@@ -54,7 +60,7 @@ export async function POST(req: Request): Promise<Response> {
     })
     return Response.json({ ok: true, url })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not start checkout.'
-    return Response.json({ ok: false, error: message }, { status: 502 })
+    // Stripe's own wording and a missing price are for the log, not the page.
+    return Response.json({ ok: false, error: billingMessage(err, CHECKOUT_FAILED) }, { status: 502 })
   }
 }

@@ -57,6 +57,42 @@ const STAND_BY_MS = 30_000
 /** A verse is held while the room is still reading it aloud. */
 const IMPLICIT_HOLD = 0.5
 
+/**
+ * What an offer would do, as the operator's strip says it with its target:
+ * "show John 3:16", "next verse", "switch to GNT". A song stays "song": the
+ * strip opens it from the library rather than carrying it out.
+ */
+const offerAction = (intent: Intent): string => {
+  switch (intent.do) {
+    case 'show-ref':
+      return 'show'
+    case 'verse-step':
+      return intent.delta > 0 ? 'next verse' : 'previous verse'
+    case 'verse-goto':
+      return `verse ${intent.verse}`
+    case 'chapter-step':
+      return intent.delta > 0 ? 'next chapter' : 'previous chapter'
+    case 'slide-step':
+      return intent.delta > 0 ? 'next slide' : 'previous slide'
+    case 'slide-goto':
+      return `slide ${intent.index + 1}`
+    case 'restore':
+      return 'put back'
+    case 'hold':
+      return 'hold'
+    case 'release':
+      return 'release'
+    case 'take-down':
+      return 'clear the screen'
+    case 'translation':
+      return 'switch to'
+    case 'stand-by':
+      return 'stand by'
+    default:
+      return intent.do
+  }
+}
+
 const changesScreen = (intent: Intent): boolean =>
   intent.do === 'show-ref' ||
   intent.do === 'verse-step' ||
@@ -145,7 +181,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
     const verses = versesFor(wanted, ref)
     if (!verses.length) return { ok: false, why: `that passage is not in ${wanted}` }
     const content: ProgramContent = { type: 'scripture', verses, ref: formatRef(ref), translation: wanted }
-    if (!showContent(content, heardAt)) return { ok: false, why: 'the screen was holding something it would not give up' }
+    if (!showContent(content, heardAt)) return { ok: false, why: 'the screen is busy' }
     lastRef = { ref, at: Date.now() }
     return { ok: true }
   }
@@ -226,7 +262,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
         return { decision: 'declined', action: 'nothing', target: '', why: intent.why }
       case 'stand-by':
         standByUntil = Date.now() + STAND_BY_MS
-        return { decision: 'acted', action: 'standing by', target: 'the next passage named', why: undefined }
+        return { decision: 'acted', action: 'standing by', target: 'for the next passage', why: undefined }
       case 'song':
         return { decision: 'offered', action: 'song', target: intent.title }
       case 'show-ref': {
@@ -295,8 +331,8 @@ export const createRequests = (ctx: ServiceContext): Requests => {
         if (!slide) return { decision: 'declined', action: 'nothing', target: '', why: 'the deck ends there' }
         const content: ProgramContent = { type: 'slide', itemId: item.id, slideIndex: index, slide }
         return showContent(content, heardAt)
-          ? { decision: 'acted', action: 'moved the deck', target: `slide ${index + 1} of ${item.slides.length}` }
-          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen was holding something else' }
+          ? { decision: 'acted', action: 'moved to', target: `slide ${index + 1} of ${item.slides.length}` }
+          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen is busy' }
       }
       case 'restore': {
         const live = ctx.services.program?.state().content ?? null
@@ -304,17 +340,17 @@ export const createRequests = (ctx: ServiceContext): Requests => {
         if (!back) return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to put back' }
         return showContent(back.content, heardAt)
           ? { decision: 'acted', action: 'put back', target: back.content.type === 'scripture' ? back.content.ref : 'the last slide' }
-          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen was holding something else' }
+          : { decision: 'declined', action: 'nothing', target: '', why: 'the screen is busy' }
       }
       case 'hold': {
         const content = ctx.services.program?.state().content ?? null
-        if (!content) return { decision: 'declined', action: 'nothing', target: '', why: 'nothing is up to hold' }
+        if (!content) return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to hold' }
         if (!sameContent(content, heldContent)) {
           heldContent = content
           holdsUsed = 0
         }
         if (holdsUsed >= settings().holdRenewals) {
-          return { decision: 'declined', action: 'nothing', target: '', why: 'it has been held as long as it can be' }
+          return { decision: 'declined', action: 'nothing', target: '', why: 'hold limit reached' }
         }
         holdsUsed += 1
         /*
@@ -330,9 +366,9 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       }
       case 'release':
         holdsUsed = settings().holdRenewals
-        return { decision: 'acted', action: 'released', target: 'it will clear on its own' }
+        return { decision: 'acted', action: 'released', target: 'the hold' }
       case 'take-down': {
-        if (!settings().takeDown) return { decision: 'declined', action: 'nothing', target: '', why: 'clearing on request is switched off' }
+        if (!settings().takeDown) return { decision: 'declined', action: 'nothing', target: '', why: 'clearing on request is off' }
         const before = ctx.services.program?.state().content ?? null
         undoRing = [{ id: makeId(), content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
         ctx.services.program?.clearSlide()
@@ -341,13 +377,13 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       }
       case 'translation': {
         const live = liveScripture()
-        if (!live) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'no verse is up to change the version of' }
+        if (!live) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'no verse is up' }
         const verses = versesFor(intent.id, live.ref)
         if (!verses.length) return { decision: 'declined', action: 'nothing', target: intent.id, why: `${intent.id} has nothing for that passage` }
         const content: ProgramContent = { type: 'scripture', verses, ref: formatRef(live.ref), translation: intent.id }
-        if (!showContent(content, heardAt)) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'the screen was holding something else' }
+        if (!showContent(content, heardAt)) return { decision: 'declined', action: 'nothing', target: intent.id, why: 'the screen is busy' }
         if (intent.sticky) void ctx.patchSettings({ bible: { defaultTranslation: intent.id } })
-        return { decision: 'acted', action: 'changed the version', target: intent.id }
+        return { decision: 'acted', action: 'switched to', target: intent.id }
       }
       default:
         return { decision: 'declined', action: 'nothing', target: '', why: 'nothing to do' }
@@ -387,7 +423,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       heard: reading.heard,
       rule: reading.rule,
       decision: 'offered',
-      action: reading.intent.do,
+      action: offerAction(reading.intent),
       target
     })
   }

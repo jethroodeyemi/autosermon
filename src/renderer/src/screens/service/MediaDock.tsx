@@ -648,7 +648,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const assetMenu = (a: MediaAsset): MenuItemSpec[] => [
     // It used to call sendToOutput either way, so "Take off" put the media straight back up.
     program.media?.assetId === a.id
-      ? { label: 'Take off the media layer', onSelect: () => void clearMediaLayer() }
+      ? { label: 'Clear media layer', onSelect: () => void clearMediaLayer() }
       : { label: 'Send to media layer', onSelect: () => sendToOutput(a) },
     { label: 'Add as slide', onSelect: () => onAddSlides([a]) },
     { label: 'Move to', items: shelfItems([a]) },
@@ -821,7 +821,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
                 )}
                 title={
                   heldMediaId === a.id
-                    ? `${a.name} · on the media layer, but ${heldWhy}`
+                    ? `${a.name} · hidden while ${heldWhy}`
                     : `${a.name} · ${a.kind} · ${bytes(a.size)}`
                 }
                 data-media-live={liveMediaId === a.id || undefined}
@@ -921,8 +921,8 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         confirmLabel="Delete"
         message={
           doomedOne
-            ? `${doomedOne.name} will be removed from the media library. Slides using it will lose their background.`
-            : `${doomed?.length ?? 0} files will be removed from the media library. Slides using them will lose their background.`
+            ? `${doomedOne.name} will also be removed from any slide that uses it.`
+            : `${doomed?.length ?? 0} files will also be removed from any slide that uses them.`
         }
         onConfirm={() => {
           if (!doomed) return

@@ -22,9 +22,9 @@ async function submit(formData: FormData): Promise<{ ok: boolean; error?: string
   const church = String(formData.get('church') ?? '').trim()
   const message = String(formData.get('message') ?? '').trim()
 
-  if (!name || !email || !message) return { ok: false, error: 'Name, email and message are all required.' }
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'That email address looks wrong.' }
-  if (message.length > 5000) return { ok: false, error: 'That message is too long to send.' }
+  if (!name || !email || !message) return { ok: false, error: 'Name, email and message are required.' }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { ok: false, error: 'Enter a valid email address.' }
+  if (message.length > 5000) return { ok: false, error: 'Message is too long: 5,000 characters at most.' }
 
   try {
     await prisma.contactMessage.create({
@@ -32,7 +32,7 @@ async function submit(formData: FormData): Promise<{ ok: boolean; error?: string
     })
     return { ok: true }
   } catch {
-    return { ok: false, error: 'We could not record that just now. Email hello@autosermon.app instead.' }
+    return { ok: false, error: 'Could not send. Email hello@autosermon.app instead.' }
   }
 }
 
@@ -40,10 +40,9 @@ export default function ContactPage(): React.JSX.Element {
   return (
     <div className={`page ${c.wrap}`}>
       <div className={c.left}>
-        <h1 className={c.h1}>Get in touch</h1>
+        <h1 className={c.h1}>Contact us</h1>
         <p className={c.lede}>
-          For a problem with the app, say which version you run (Settings → Version), which computer it is
-          on, and what happened on screen.
+          For a problem, include your version (Settings → Version), your computer and what happened.
         </p>
 
         <div className={c.contacts}>

@@ -385,9 +385,7 @@ const Editor: React.FC = () => {
       toast.push('success', `“${draft.name}” saved`)
       close()
     } catch (err) {
-      setError(
-        `The layout could not be saved. ${err instanceof Error ? err.message : 'Please try again.'}`.trim()
-      )
+      setError(`Could not save the theme. ${err instanceof Error ? err.message : ''}`.trim())
     } finally {
       setSaving(false)
     }
@@ -756,7 +754,6 @@ const Editor: React.FC = () => {
       <ConfirmDialog
         open={confirmOpen}
         title="Discard changes?"
-        message="Your unsaved changes to this theme will be lost."
         confirmLabel="Discard"
         danger
         onConfirm={() => {

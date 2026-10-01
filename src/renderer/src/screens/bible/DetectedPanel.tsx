@@ -300,12 +300,12 @@ export const DetectedPanel: React.FC = () => {
       <>
         <p className={s.emptyCopy}>
           {detFilter === 'Starred'
-            ? 'Nothing starred yet.'
+            ? 'Nothing starred yet'
             : detFilter === 'AI Notes'
-              ? 'No AI notes yet.'
+              ? 'No AI notes yet'
               : detFilter === 'Verses'
-                ? 'No verses detected yet.'
-                : 'Nothing in this session yet.'}
+                ? 'No verses detected yet'
+                : 'Nothing in this session yet'}
         </p>
         <Button size="md" onClick={() => setDetFilter('All')}>
           Show all
@@ -315,8 +315,8 @@ export const DetectedPanel: React.FC = () => {
       <>
         <p className={s.emptyCopy}>
           {listening
-            ? 'Listening. Detected verses and notes will appear here.'
-            : 'Start transcription to detect verses and notes.'}
+            ? 'Listening…'
+            : 'Start transcription to detect verses and notes'}
         </p>
         <Button size="md" onClick={() => void patchSettings({ bible: { aiNotes: { enabled: !aiNotesOn } } })}>
           {aiNotesOn ? 'Disable AI notes' : 'Enable AI notes'}
@@ -368,7 +368,7 @@ export const DetectedPanel: React.FC = () => {
             disabled={autoRunning}
             title={
               autoRunning
-                ? 'Auto is running the service. Stop it from the Auto button'
+                ? 'Controlled by Auto'
                 : 'Send detected verses live automatically'
             }
           />
@@ -377,7 +377,7 @@ export const DetectedPanel: React.FC = () => {
             className={s.togLabel}
             title={
               autoRunning
-                ? 'Auto is running the service. Stop it from the Auto button'
+                ? 'Controlled by Auto'
                 : 'Send detected verses live automatically'
             }
             disabled={autoRunning}
@@ -457,7 +457,7 @@ export const DetectedPanel: React.FC = () => {
             <button
               type="button"
               className={s.fallbackChip}
-              title="No AI provider is set up. Click to go to AI providers"
+              title="Set up an AI provider"
               onClick={() => setSettingsPage('ai')}
             >
               Needs an AI provider
@@ -522,7 +522,7 @@ export const DetectedPanel: React.FC = () => {
       <ConfirmDialog
         open={confirmClear}
         title="Clear detected"
-        message="Remove all detected verses and AI notes? The transcript is kept."
+        message="Remove all detected verses and AI notes?"
         confirmLabel="Clear"
         danger
         onConfirm={() => {

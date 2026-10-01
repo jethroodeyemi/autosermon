@@ -6,6 +6,7 @@
  * download buttons then surface a real message instead of a broken file.
  */
 import { prisma } from '@/lib/db'
+import { platformName } from '@/lib/devices'
 import type { DevicePlatform } from '@prisma/client'
 
 export const runtime = 'nodejs'
@@ -42,7 +43,8 @@ export async function GET(req: Request): Promise<Response> {
     return Response.json(
       {
         ok: false,
-        error: `No ${channel} build has been published for ${platform.toLowerCase()} yet.`
+        // The main channel is the only one people download; others are named.
+        error: `No ${channel === 'main' ? '' : `${channel} `}${platformName(platform)} build has been published yet.`
       },
       { status: 404 }
     )

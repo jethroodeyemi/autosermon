@@ -425,7 +425,7 @@ const translation: Rule = ({ window, fresh, clauses, world }) => {
     // reading only — the regression that once kept a version for a morning.
     if (refsOf(window).length) return null
     if (world.live?.kind !== 'scripture') {
-      return { intent: { do: 'notice', why: 'no verse is up to change the version of' }, rule: 'translation', span, heard: asked }
+      return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'translation', span, heard: asked }
     }
     return { intent: { do: 'translation', id: named.id, sticky: true }, rule: 'translation', span, heard: asked }
   }
@@ -504,7 +504,7 @@ const verseStep: Rule = ({ window, fresh, clauses, world }) => {
   if (!ends) return null
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no verse is up to move from' }, rule: 'verse-step', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: 'no verse is up' }, rule: 'verse-step', span: hit[0], heard: clause }
   }
   const back = /previous|preceding/.test(hit[0])
   const verses = world.live.verses
@@ -555,7 +555,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(`${before} verse ${hit[1] ?? ''} ${after}`))
   if (!marked && !world.settings.followReader) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up to find that verse in' }, rule: 'verse-goto', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-goto', span: hit[0], heard: clause }
   }
   const verse = hit[1] ? Number(hit[1]) : 1
   if (!Number.isFinite(verse) || verse < 1) return null
@@ -569,7 +569,7 @@ const verseGoto: Rule = ({ window, fresh, clauses, world }) => {
   const chapter = world.live.ref.chapter
   if (verse < first - 3 || verse > last + 6) {
     return {
-      intent: { do: 'notice', why: `verse ${verse} is outside ${world.live.ref.book} ${chapter} as it is up` },
+      intent: { do: 'notice', why: `verse ${verse} is outside the passage that is up` },
       rule: 'verse-goto',
       span: hit[0],
       heard: clause
@@ -638,7 +638,7 @@ const versePosition: Rule = ({ window, fresh, clauses, world }) => {
     ASKS.some((ask) => ask.test(clause))
   if (!asked) return null
   if (world.live?.kind !== 'scripture') {
-    return { intent: { do: 'notice', why: 'no passage is up to find that verse in' }, rule: 'verse-position', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: 'no passage is up' }, rule: 'verse-position', span: hit[0], heard: clause }
   }
   const first = /first/.test(hit[0])
   const verse = first ? 1 : lastVerseOf(world, world.live.ref)
@@ -701,7 +701,7 @@ const hold: Rule = ({ window, fresh, clauses, world }) => {
   const clause = clauses.find((c) => c.includes(hit[0])) ?? window
   if (PRAYER.test(clause) || REPORTED.test(clause)) return null
   if (!world.liveIsOurs || !world.live) {
-    return { intent: { do: 'notice', why: 'nothing of ours is up to hold' }, rule: 'hold', span: hit[0], heard: clause }
+    return { intent: { do: 'notice', why: 'nothing to hold' }, rule: 'hold', span: hit[0], heard: clause }
   }
   return { intent: { do: 'hold' }, rule: 'hold', span: hit[0], heard: clause }
 }

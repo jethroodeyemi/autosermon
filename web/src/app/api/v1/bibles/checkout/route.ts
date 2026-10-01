@@ -7,6 +7,7 @@
  * webhook; what the browser is redirected to afterwards proves nothing.
  */
 import { BIBLE_REFUSE, bibleCheckout, bibleId, windowLimiter, type BibleRefusal } from '@/lib/bibles'
+import { billingMessage, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { prisma } from '@/lib/db'
 import { fail, json, preflight, sessionFromRequest } from '@/lib/gateway'
 import { stripeConfigured } from '@/lib/stripe'
@@ -24,7 +25,7 @@ export function OPTIONS(): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (!stripeConfigured()) return fail('Billing is not configured on this deployment.', 503)
+  if (!stripeConfigured()) return fail(PAYMENTS_OFF, 503)
 
   const session = await sessionFromRequest(req)
   if (!session) return json({ ok: false, error: 'This device is signed out.', code: 'signed_out' }, 401)
@@ -64,7 +65,6 @@ export async function POST(req: Request): Promise<Response> {
     if (!result.ok) return refuse(result.refusal)
     return json({ ok: true, url: result.url })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not start checkout.'
-    return fail(message, 502)
+    return fail(billingMessage(err, CHECKOUT_FAILED), 502)
   }
 }

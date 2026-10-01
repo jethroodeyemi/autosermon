@@ -782,7 +782,7 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
     }
     case 'bible': {
       const translation = coerceBibleTranslation(raw.translation)
-      if (!translation) throw new DocumentError('This translation file has no translation header.')
+      if (!translation) throw new DocumentError('This translation file is damaged.')
       const verses = arr(raw.verses).reduce<BibleDocument['verses']>((acc, row) => {
         if (!isRecord(row)) return acc
         const text = str(row.t)
@@ -823,27 +823,24 @@ const parsePayload = (kind: AutoSermonDocKind, raw: unknown): DocumentBody => {
 
 /* ------------------------------------------------------------- read/write */
 
-const decodeJson = (bytes: Uint8Array, what: string): unknown => {
-  let text: string
+/** Said of any document whose parts are missing or unreadable. */
+const DAMAGED = 'This AutoSermon document is damaged.'
+
+const decodeJson = (bytes: Uint8Array): unknown => {
   try {
-    text = strFromU8(bytes)
+    return JSON.parse(strFromU8(bytes)) as unknown
   } catch {
-    throw new DocumentError(`The ${what} in this document is not readable text.`)
-  }
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    throw new DocumentError(`The ${what} in this document is damaged.`)
+    throw new DocumentError(DAMAGED)
   }
 }
 
 const validateManifest = (raw: unknown): DocumentManifest => {
-  if (!isRecord(raw)) throw new DocumentError('This file has no AutoSermon manifest.')
+  if (!isRecord(raw)) throw new DocumentError('This is not an AutoSermon document.')
   if (raw.app !== 'AutoSermon') {
     throw new DocumentError('This file was not created by AutoSermon.')
   }
   const format = num(raw.format, 0)
-  if (format < 1) throw new DocumentError('This document does not declare a format version.')
+  if (format < 1) throw new DocumentError(DAMAGED)
   if (format > FORMAT_VERSION) {
     throw new DocumentError(
       'This document was made by a newer version of AutoSermon. Update AutoSermon to open it.'
@@ -851,7 +848,7 @@ const validateManifest = (raw: unknown): DocumentManifest => {
   }
   const kind = raw.kind
   if (typeof kind !== 'string' || !(kind in DOC_EXTENSIONS)) {
-    throw new DocumentError(`Unknown document kind "${String(kind)}".`)
+    throw new DocumentError('This kind of AutoSermon document cannot be opened.')
   }
   const manifest: DocumentManifest = {
     app: 'AutoSermon',
@@ -907,12 +904,12 @@ export const readDocument = async (file: string): Promise<ReadDocumentResult> =>
   }
 
   const manifestBytes = entries['manifest.json']
-  if (!manifestBytes) throw new DocumentError('This file has no AutoSermon manifest.')
-  const manifest = validateManifest(decodeJson(manifestBytes, 'manifest'))
+  if (!manifestBytes) throw new DocumentError('This is not an AutoSermon document.')
+  const manifest = validateManifest(decodeJson(manifestBytes))
 
   const payloadBytes = entries['payload.json']
-  if (!payloadBytes) throw new DocumentError('This document has no payload.')
-  const body = parsePayload(manifest.kind, decodeJson(payloadBytes, 'payload'))
+  if (!payloadBytes) throw new DocumentError(DAMAGED)
+  const body = parsePayload(manifest.kind, decodeJson(payloadBytes))
 
   // Only ever trust the manifest for asset names, and only names — never paths.
   const assets: DocumentAsset[] = []

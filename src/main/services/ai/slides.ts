@@ -530,7 +530,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
         if (!deps.configured()) {
           ctx.toast(
             'warn',
-            `${template.name} needs an AI provider (Settings → AI providers), so the text was split by paragraph.`
+            `${template.name} needs an AI provider. Split by paragraph instead.`
           )
           drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
           break
@@ -596,7 +596,7 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
       }
       // A wildly different length means the model rewrote rather than corrected.
       if (Math.abs(corrected.length - source.length) > source.length * 0.4) {
-        ctx.toast('warn', 'Proofreading changed too much, so it was discarded.')
+        ctx.toast('warn', 'Proofreading changed too much. The text was not changed.')
         return { text: source, changes: [] }
       }
       return { text: corrected, changes }

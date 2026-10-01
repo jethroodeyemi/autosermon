@@ -279,6 +279,8 @@ describe('releases', () => {
     // Better a clear 404 than a redirect to a file that does not exist.
     expect(res.status).toBe(404)
     expect(res.body.error).toContain('published')
+    // Named as people name it, with no channel jargon for the main channel.
+    expect(res.body.error).toBe('No macOS build has been published yet.')
   })
 
   it.skipIf(!up)('rejects an unknown platform', async () => {

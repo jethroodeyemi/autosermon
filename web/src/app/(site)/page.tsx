@@ -15,7 +15,7 @@ import s from './home.module.css'
 export const metadata: Metadata = {
   title: 'AutoSermon — the verse is on screen before the pastor finishes the sentence',
   description:
-    'AutoSermon transcribes the service on your computer and puts each verse on screen as it is read. It follows the songs, runs the order of service, and does slides, lyrics, media, timers, recording and every screen. Free for Windows, Mac and Linux.'
+    'AutoSermon puts each verse on screen as it is read, follows the songs and runs the order of service. Slides, lyrics, media, timers and recording too. Free for Windows, Mac and Linux.'
 }
 
 export default function HomePage(): React.JSX.Element {
@@ -30,9 +30,9 @@ export default function HomePage(): React.JSX.Element {
         </Link>
         <h1 className={s.h1}>The verse is on screen before the pastor finishes the sentence.</h1>
         <p className={s.lede}>
-          AutoSermon transcribes the service on your computer and puts each verse on screen as it is read,
-          whether the reference is said aloud or the passage is quoted without one. It also follows the songs,
-          runs the order of service, and does the slides, lyrics, media, timers, recording and screens.
+          AutoSermon listens to the service on your computer and puts each verse on screen as it is read, whether
+          the reference is said aloud or the passage is quoted. It also follows the songs, runs the order of
+          service, and handles slides, lyrics, media, timers and recording.
         </p>
         <div className={s.heroCta}>
           <Link href="/download" className={s.ctaPrimary}>
@@ -117,7 +117,6 @@ export default function HomePage(): React.JSX.Element {
       <section className={`page ${s.section}`}>
         <div className={s.sectionHead}>
           <h2 className={s.h2}>One app for the media desk.</h2>
-          <p className={s.sectionLede}>Bible, Presentation, Timer, Recorder and Assistant, as tabs in one window.</p>
         </div>
         <div className={s.grid}>
           {FEATURES.map((f) => (
@@ -158,10 +157,10 @@ export default function HomePage(): React.JSX.Element {
 
       <section className={`page ${s.finalCta}`}>
         <h2 className={s.h2}>Put it on screen this Sunday.</h2>
-        <p className={s.sectionLede}>Free to download. No account or card needed.</p>
+        <p className={s.sectionLede}>No account or card needed.</p>
         <div className={s.heroCta}>
           <Link href="/download" className={s.ctaPrimary}>
-            Download AutoSermon
+            Download for free
           </Link>
           <Link href="/docs" className={s.ctaSecondary}>
             Read the quickstart

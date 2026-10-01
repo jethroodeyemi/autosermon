@@ -76,7 +76,7 @@ export const MessagesTab: React.FC = () => {
       const saved = await saveMessage(blankMessage(messageThemes[0]?.id ?? null))
       setSelectedId(saved.id)
     } catch (err) {
-      push('error', `Could not make a message. ${errorText(err)}`)
+      push('error', `Could not create a message. ${errorText(err)}`)
     }
   }
 
@@ -138,7 +138,7 @@ export const MessagesTab: React.FC = () => {
                   data-message-live={live || undefined}
                   data-message-held={held || undefined}
                   aria-pressed={isUp}
-                  title={held ? `${message.name} · up, but ${heldWhy}` : message.name}
+                  title={held ? `${message.name} · hidden while ${heldWhy}` : message.name}
                   onClick={() => void toggle(message)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -194,7 +194,6 @@ export const MessagesTab: React.FC = () => {
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="If it is up, it comes off the screens."
         confirmLabel="Delete"
         danger
         onConfirm={() => {
@@ -306,7 +305,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
               )
             }
           >
-            Add token
+            Insert
           </button>
         </span>
         <textarea

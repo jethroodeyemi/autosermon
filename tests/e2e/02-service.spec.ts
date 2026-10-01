@@ -130,7 +130,7 @@ test('marks the program slide while the output is off', async () => {
   await invoke(page, 'program:setLive', false)
   await expect(page.locator('[data-slide-live]')).toHaveCount(0)
   await expect(page.locator('[data-slide-index="1"][data-slide-held]')).toHaveCount(1)
-  await expect(page.locator('[data-slide-index="1"]')).toHaveAttribute('title', /in the program, but the output is off/)
+  await expect(page.locator('[data-slide-index="1"]')).toHaveAttribute('title', /hidden while the output is off/)
 
   await invoke(page, 'program:setLive', true)
   await expect(page.locator('[data-slide-held]')).toHaveCount(0)

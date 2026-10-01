@@ -198,7 +198,7 @@ ${ref} (${st.translation})` : text
     async (text: string) => {
       try {
         await window.autosermon['system:clipboardWrite'](text)
-        push('success', 'Copied to the clipboard.')
+        push('success', 'Copied.')
       } catch {
         push('error', 'Could not write to the clipboard.')
       }

@@ -914,7 +914,7 @@ test.describe('cloud mode with the church own key', () => {
 
     await expect
       .poll(async () => (await status(h.page)).message ?? '', { timeout: 10_000 })
-      .toMatch(/503/)
+      .toMatch(/unavailable/)
     // The rule that outranks the others: a failure must not stop the session
     // that is running in front of a congregation.
     expect((await status(h.page)).state, 'a failed request must not end the session').toBe('listening')
@@ -1054,7 +1054,7 @@ test.describe('the removed browser mode cannot come back', () => {
         refused = err.message
       })
       const said = [refused, ...(await takeToasts(h.page))].join(' | ')
-      expect(said).toMatch(/hears English only; install (Small|Base) in Settings → Transcription for this language/)
+      expect(said).toMatch(/hears English only\. Install (Small|Base) in Settings → Transcription for this language/)
       expect(said, 'it never started the English model on Spanish speech').not.toMatch(/NVIDIA Nemotron \+ Parakeet is not installed/)
     } finally {
       await invoke(h.page, 'transcribe:stop').catch(() => undefined)

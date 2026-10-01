@@ -760,7 +760,7 @@ async function importSettings(
     const parsed: unknown = JSON.parse(await readFile(file, 'utf8'))
     const candidate = isRecord(parsed) && looksLikeSettings(parsed.settings) ? parsed.settings : parsed
     if (!looksLikeSettings(candidate)) {
-      const error = 'That file does not look like an AutoSermon settings export.'
+      const error = 'That is not an AutoSermon settings file.'
       ctx.toast('error', error)
       return { ok: false, error }
     }

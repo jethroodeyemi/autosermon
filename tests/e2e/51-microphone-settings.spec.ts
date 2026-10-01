@@ -156,9 +156,14 @@ test('every Advanced row writes the setting it names', async () => {
   })
 })
 
-test('Open transcript history really opens it', async () => {
+test('Transcript history › Open really opens it', async () => {
   await open('advanced')
-  await h.page.locator('button:has-text("Open transcript history")').click()
+  // Anchored, so "Keep transcript history" above it is not the row found.
+  await h.page
+    .locator('[class*="row"]')
+    .filter({ hasText: /^Transcript history/ })
+    .getByRole('button', { name: 'Open', exact: true })
+    .click()
   await expect
     .poll(
       async () =>

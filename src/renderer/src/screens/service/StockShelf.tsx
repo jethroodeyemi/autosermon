@@ -171,7 +171,7 @@ export const StockShelf: React.FC = () => {
       {results === null ? (
         <div className={s.stockEmpty}>
           <p className={s.dockEmptyText}>
-            Free media from Wikimedia Commons. Try{' '}
+            Try{' '}
             {SUGGESTIONS.map((word, i) => (
               <React.Fragment key={word}>
                 {i > 0 && ', '}
@@ -199,7 +199,7 @@ export const StockShelf: React.FC = () => {
         </div>
       ) : results.length === 0 ? (
         <div className={s.stockEmpty}>
-          <p className={s.dockEmptyText}>Nothing found for “{query.trim()}”.</p>
+          <p className={s.dockEmptyText}>Nothing found for “{query.trim()}”</p>
         </div>
       ) : (
         results.map((r) => {

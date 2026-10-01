@@ -23,17 +23,17 @@ export const STEPS: Step[] = [
   {
     n: '01',
     title: 'Plug in the mic',
-    body: 'AutoSermon listens to any microphone or audio interface the computer has and transcribes the service on that computer, with NVIDIA Nemotron + Parakeet or Whisper. After a one-time model download it needs no internet.'
+    body: 'Use any microphone or audio interface. AutoSermon transcribes the service on the computer, and works offline once set up.'
   },
   {
     n: '02',
     title: 'Load the order of service',
-    body: 'Build it in the Timer tab, or import the run sheet and song sheets from PDF, Word, text or CSV. Press Auto and AutoSermon moves through the items on their printed times, holds a song while the room is still singing, and follows it line by line.'
+    body: 'Build it in the Timer tab, or import a run sheet and song sheets from PDF, Word, text or CSV. Press Auto and AutoSermon moves through each item on its printed time, holds a song while the room is still singing, and follows it line by line.'
   },
   {
     n: '03',
     title: 'Preach',
-    body: 'A reference said aloud, or a passage quoted without one, is found as it is spoken. With Auto live on, the verse goes to the screens. With it off, the verse waits in the Detected panel for one click.'
+    body: 'A reference said aloud, or a passage quoted without one, is caught as it is spoken. With Auto live on, the verse goes straight to the screens. With it off, it waits for one click.'
   }
 ]
 
@@ -47,32 +47,32 @@ export const FEATURES: Feature[] = [
   {
     tag: 'SCRIPTURE',
     title: 'Verses as they are read',
-    body: '"John 3:16", "chapter three verse sixteen" and "turn to Judges four" are caught as they are said. A passage quoted without a reference is matched against the wording of the Bible, on the computer, above a threshold you set.'
+    body: '"John 3:16", "chapter three verse sixteen" and "turn to Judges four" are caught as they are said. A passage quoted without a reference is matched to its verse, on the computer.'
   },
   {
     tag: 'SONGS',
     title: 'Songs, line by line',
-    body: 'While Auto runs the service, what the room sings is matched against every slide of every song on the playlist, so the right song and the right line go up. The slide comes down after the singing stops.'
+    body: 'While Auto runs the service, what the room sings is matched to the songs on the playlist, and the right line goes up. The slide comes down after the singing stops.'
   },
   {
     tag: 'SERVICE',
     title: 'Order of service',
-    body: 'Timed items, each with a type: songs, prayer, sermon, offering, communion and more. Auto moves through them on the printed times and on what it hears, and turns sermon slides as they are preached.'
+    body: 'Timed items: songs, prayer, sermon, offering, communion and more. Auto moves through them on the printed times and on what it hears, and turns sermon slides as they are preached.'
   },
   {
     tag: 'BIBLE',
     title: 'Translations and search',
-    body: 'KJV is built in. ASV, YLT, Darby, Geneva 1599 and others install from the catalogue, or import your own. Search by reference or by words, browse a chapter, and compare translations side by side.'
+    body: 'KJV is built in. ASV, YLT, Darby, Geneva 1599 and others install free, or import your own. Search by reference or by words, browse a chapter, and compare translations side by side.'
   },
   {
     tag: 'SLIDES',
     title: 'Slides and lyrics',
-    body: 'Text, timer, image, video, icon, shape and HTML layers, with transitions and themes. PowerPoint files, ProPresenter libraries and songs from OpenSong and OpenLP import directly.'
+    body: 'Text, timer, image, video, icon, shape and HTML layers, with transitions and themes. Import PowerPoint files, ProPresenter libraries, and songs from OpenSong and OpenLP.'
   },
   {
     tag: 'OUTPUT',
     title: 'Every screen',
-    body: 'One output per monitor, plus movable windows, each with its own theme and its own layers: stage, back screen, livestream, audience. Props and messages go over the slides: lower thirds, scrolling tickers, notices.'
+    body: 'One output per monitor, plus movable windows, each with its own theme and layers: stage, back screen, livestream, audience. Lower thirds, scrolling tickers and notices go over the slides.'
   },
   {
     tag: 'RECORD',
@@ -82,12 +82,12 @@ export const FEATURES: Feature[] = [
   {
     tag: 'CONTROL',
     title: 'Hotkeys, MIDI and a phone',
-    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, blackout, the timer and transcription. A phone on the same network gets a remote with next, previous, clear, blackout and the timer.'
+    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, blackout, the timer and transcription. A phone on the same network works as a remote.'
   },
   {
     tag: 'AI',
     title: 'AI on your plan or your own key',
-    body: 'Sermon notes, search by meaning, text-to-slides and an assistant that can operate the app. Sign in and they run on your plan’s AI credits through AutoSermon Cloud, or connect OpenAI, Anthropic, Gemini, Groq or a local Ollama model and use no credits.'
+    body: 'Sermon notes, search by meaning, text to slides and an assistant that can operate the app. Sign in to use your plan’s AI credits, or connect your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, and use none.'
   }
 ]
 
@@ -105,11 +105,11 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'SCRIPTURE',
     title: 'Verses from what is said',
-    body: 'AutoSermon transcribes the service and reads it for scripture. A reference said aloud is caught as soon as it is complete. A passage quoted without one is matched against the wording of the Bible, on the computer, with no AI key.',
+    body: 'AutoSermon transcribes the service and finds the scripture in it. A reference said aloud is caught as soon as it is complete. A passage quoted without one is matched to its verse, on the computer, with no AI key.',
     points: [
-      'Auto live: references go up by themselves, quoted passages when the match reaches 85% or the bar you set',
+      'Auto live: references go up by themselves, quoted passages once the match reaches the level you set',
       'Nothing goes up while the room is singing',
-      'With Auto live off, each verse waits in the Detected panel with Go live and Add as slide',
+      'With Auto live off, each verse waits for Go live or Add as slide',
       'Requests to the desk, like "Media, can you give us Zechariah 4:7", are suggested, or carried out with undo'
     ],
     shot: 'Live transcript with detected verses',
@@ -118,14 +118,14 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'SERVICE',
     title: 'The order of service, run for you',
-    body: 'The service is a list of timed items, each with a type: songs, prayer, sermon, offering, communion and others. Press Auto and AutoSermon moves through it on the printed times and on what it hears.',
+    body: 'A list of timed items: songs, prayer, sermon, offering, communion and more. Press Auto and AutoSermon moves through it on the printed times and on what it hears.',
     points: [
       'A singing item is held while the room keeps singing',
-      'Songs are followed line by line from the service playlist, or the one an item names',
+      'Songs followed line by line from the service playlist, or the one an item names',
       'Sermon slides turn as they are preached',
-      'Countdown, or countdown to a time, on the screens you choose',
+      'A countdown, for a length of time or to a set time, on the screens you choose',
       'Import a run sheet and song sheets from PDF, Word, text or CSV',
-      'Read an order of service from a photo, with an AI model'
+      'Read an order of service from a photo, with AI'
     ],
     shot: 'Timer tab with the order of service',
     image: '/shots/timer.png'
@@ -133,14 +133,14 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'SLIDES',
     title: 'A slide editor with layers',
-    body: 'Build slides from text, timer, image, video, icon, shape and HTML layers. Each slide’s notes hold what the preacher will say over it, which is how AutoSermon knows when to turn it.',
+    body: 'Build slides from text, timer, image, video, icon, shape and HTML layers. Put what the preacher will say in a slide’s notes, and AutoSermon turns to it when it is said.',
     points: [
       'Layers panel, text looks and an HTML inspector',
       'Slide transitions and layer entrances',
       'Canvas at 1920×1080, 4K or portrait',
-      'PowerPoint files rebuilt as editable slides, or brought in as pictures when PowerPoint is installed on Windows',
-      'Quick import: paste lyrics or notes and they are split into slides',
-      'Slide images export as PNG'
+      'PowerPoint files as editable slides, or as pictures when PowerPoint is installed on Windows',
+      'Paste lyrics or notes and they are split into slides',
+      'Export slides as PNG images'
     ],
     shot: 'Slide editor with layers panel',
     image: '/shots/editor.png'
@@ -148,9 +148,10 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'THEMES',
     title: 'A theme for each screen',
-    body: 'Each output has its own theme for scripture, AI notes, the timer and messages. Place the verse and its reference, choose a lower third or full screen, and set the background.',
+    body: 'Each output has its own theme for scripture, AI notes, the timer and messages.',
     points: [
       'Lower third and full-screen layouts',
+      'Place the verse and its reference',
       'Translation name and verse numbers on or off',
       'Solid, gradient, image or video backgrounds'
     ],
@@ -160,15 +161,15 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'OUTPUTS',
     title: 'Every screen, and a browser',
-    body: 'AutoSermon drives every monitor the computer has, plus movable windows. The Set up four screens button makes stage, back screen, livestream and audience outputs in one click.',
+    body: 'AutoSermon drives every monitor the computer has, plus movable windows. Set up four screens makes stage, back screen, livestream and audience outputs in one click.',
     points: [
       'Timer and blackout per screen, and one Output switch for all of them',
-      'Props and messages over the slides: lower thirds, scrolling tickers, and notices with fill-ins like a child’s name',
-      'Layers per screen: choose which screens show media, slides, props and messages',
+      'Props and messages over the slides: lower thirds, scrolling tickers, and notices with blanks to fill in, like a child’s name',
+      'Choose which screens show media, slides, props and messages',
       'Web output: the audience screen in any browser on your network, and in OBS or vMix as a browser source (Standard)',
-      'ProPresenter output: what is on screen, written to text files ProPresenter can show (Standard)',
+      'ProPresenter output: what is on screen, in text files ProPresenter can show (Standard)',
       'A phone remote, a media upload page and an HTTP API on the local network',
-      'Network sync keeps the live output and timer the same on several AutoSermon computers'
+      'Network sync: the same live output and timer on several computers'
     ],
     shot: 'Outputs settings with screens',
     image: '/shots/settings-outputs.png'
@@ -176,7 +177,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
   {
     tag: 'AI',
     title: 'AI on your plan or your own key',
-    body: 'Every plan includes AI credits for AutoSermon Cloud, Free included: sign in and the AI features work with no key. Or connect OpenAI, Anthropic, Gemini or Groq with your own key, or a model on your own computer through Ollama, and no credits are used.',
+    body: 'Every plan, Free included, comes with AI credits: sign in and the AI features work with no key. Or connect your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, and use no credits.',
     points: [
       'AI notes: points, quotes and applications from the sermon as it is preached',
       'Bible search by meaning',
@@ -192,51 +193,51 @@ export const FEATURE_ROWS: FeatureRow[] = [
 export const FAQ: Array<[string, string]> = [
   [
     'Does it need the internet?',
-    'Not during a service. Transcription, verse detection, song following, slides and every screen run on the computer once the transcription model is downloaded. The internet is used to download models and Bible translations, for updates, and for AutoSermon Cloud or any cloud transcription or AI provider you choose other than Ollama.'
+    'Not during a service. Transcription, verse detection, songs, slides and every screen run on the computer. It goes online for setup, Bible downloads and updates, and for any cloud transcription or AI service you use.'
   ],
   [
     'Does it need an account?',
-    'No. The app runs without one. An account carries your plan to a computer, with its AI credits for AutoSermon Cloud: sign in from Settings → Account, with your email and password or in the browser, and that computer gets the plan.'
+    'No. You need one only for a paid plan or AI credits. Sign in from Settings → Account.'
   ],
   [
     'Does a verse go on screen by itself?',
-    'Only with Auto live on. Then a reference said aloud goes up straight away, and a quoted passage goes up when its match reaches 85%, a bar you can move. Nothing goes up while the room is singing, and a verse put up this way clears after 120 seconds unless something replaces it. With Auto live off, verses wait in the Detected panel until you click Go live.'
+    'Only with Auto live on. Then a reference said aloud goes up straight away, and a quoted passage once its match reaches 85%, which you can change. Nothing goes up while the room is singing, and the verse clears after 120 seconds unless something replaces it. With Auto live off, verses wait in the Detected panel until you click Go live.'
   ],
   [
     'Which Bible translations are included?',
-    'KJV is built in. ASV, AKJV, YLT, Darby, Webster’s, BBE, Geneva 1599 and JPS 1917 install from the catalogue, and you can import your own from USFM, OSIS, CSV, JSON or text files. Verses show in the translation you select. If someone asks the desk for another installed translation, AutoSermon suggests switching the verse on screen to it.'
+    'KJV is built in. ASV, AKJV, YLT, Darby, Webster’s, BBE, Geneva 1599 and JPS 1917 are free to install, and you can import your own from USFM, OSIS, CSV, JSON or text files.'
   ],
   [
     'Does it work with ProPresenter?',
-    'Two ways. On any plan, AutoSermon imports a ProPresenter library: presentations, songs, playlists and media. On Standard and Pro, ProPresenter output writes what is on screen into four text files, for the text, the reference, the translation and whether anything is live, in a folder ProPresenter reads.'
+    'Yes. Any plan can import a ProPresenter library: presentations, songs, playlists and media. On Standard and Pro, ProPresenter output puts what is on screen in text files ProPresenter can show.'
   ],
   [
     'Can OBS or vMix show AutoSermon?',
-    'Yes, with web output on Standard and Pro. AutoSermon serves the audience screen as a web page on your network, and OBS or vMix add its address as a browser source. The page mirrors the screen you pick and has its own theme.'
+    'Yes, with web output on Standard and Pro. It shows a screen as a web page on your network, which OBS or vMix add as a browser source.'
   ],
   [
-    'Which AI features work today?',
-    'Bible search by meaning, AI notes, the AI slide builder, the assistant and reading an order of service from a photo. They work on every plan, Free included, two ways: signed in, on your plan’s AI credits through AutoSermon Cloud, with no key; or with your own key for OpenAI, Anthropic, Gemini or Groq, or a local Ollama model, which uses no credits. Add a key in Settings → AI providers.'
+    'Which AI features does it have?',
+    'Bible search by meaning, AI notes, the AI slide builder, the assistant, and reading an order of service from a photo. They work on every plan, Free included: sign in to use your plan’s AI credits, or add your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, in Settings → AI providers. Your own key uses no credits.'
   ],
   [
-    'What is AutoSermon Cloud?',
-    'AutoSermon’s own AI service, paid for by the AI credits in each plan: 200 a week on Free, 15,000 a month on Standard and 40,000 on Pro. Sign in and the AI features run on it with no key of your own. A credit is 1,000 tokens sent or 250 written back, and most requests cost a few. Cloud transcription is coming soon; until then, transcription runs on the computer.'
+    'What are AI credits?',
+    'They pay for AutoSermon Cloud, the AI the app uses when you are signed in with no key of your own: 200 a week on Free, 15,000 a month on Standard and 40,000 on Pro. A credit is 1,000 tokens sent or 250 received, and most requests cost a few.'
   ],
   [
     'How many computers can use it?',
-    'Any number, without an account. Signed-in devices, which carry a paid plan, are 1 on Free, 2 on Standard and 3 on Pro, and you can sign one out from the workspace. For more, ask about Scale.'
+    'Any number, without an account. Signed in, a plan covers 1 computer on Free, 2 on Standard and 3 on Pro; sign one out from the workspace to make room. For more, ask about Scale.'
   ],
   [
     'What if a plan lapses during a service?',
-    'Nothing on screen changes. The account drops to Free: paid features stop being offered for new work, and whatever is already running carries on.'
+    'Nothing on screen changes. The account drops to Free, and whatever is running carries on.'
   ],
   [
     'Which computers does it run on?',
-    'Windows 10 or later (64-bit), macOS 13 or later on Apple silicon or Intel, and 64-bit Linux as an AppImage. NVIDIA Nemotron + Parakeet runs on the processor, is recommended from 6 GB of memory and 4 cores, and needs macOS 14 on Apple silicon or 15 on Intel; older Macs use Whisper. Whisper can also use an NVIDIA graphics card on Windows, or Apple silicon.'
+    'Windows 10 or later (64-bit), macOS 13 or later on Apple silicon or Intel, and 64-bit Linux such as Ubuntu 22.04 or later. 6 GB of memory and 4 processor cores are recommended.'
   ],
   [
     'Can it record the service?',
-    'Yes, on every plan. The Recorder tab records a camera and microphone to MP4, or WebM where MP4 is not available, with an optional audio-only file. Transcripts are kept in Transcript history and export as text, subtitles or data.'
+    'Yes, on every plan. The Recorder records a camera and microphone to video, with an optional audio-only file. Transcripts are kept and export as text or subtitles.'
   ]
 ]
 
@@ -257,24 +258,23 @@ export const DOWNLOADS: Download[] = [
   {
     os: 'macOS',
     meta: `v${APP_VERSION} · .dmg`,
-    req: 'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 (Apple silicon) or 15 (Intel).',
+    req: 'macOS 13 Ventura or later, Apple silicon or Intel',
     cta: 'Download for Mac'
   },
   {
     os: 'Windows',
     meta: `v${APP_VERSION} · .exe`,
-    req: 'Windows 10 (64-bit) or later.',
+    req: 'Windows 10 (64-bit) or later',
     cta: 'Download for Windows',
-    firstOpen: 'If Windows says it protected your PC, choose More info, then Run anyway. The Microsoft Store copy installs without this.',
+    firstOpen: 'If Windows says it protected your PC, choose More info, then Run anyway',
     store: 'https://apps.microsoft.com/detail/9n3g4n7j0hbm'
   },
   {
     os: 'Linux',
     meta: `v${APP_VERSION} · .AppImage`,
-    req: 'Ubuntu 22.04 or later, or an equivalent 64-bit distribution.',
+    req: 'Ubuntu 22.04 or later, or another 64-bit distribution',
     cta: 'Download AppImage',
-    firstOpen:
-      'AppImages need FUSE 2, which Ubuntu 22.04 and later leave out: sudo apt install libfuse2t64 (libfuse2 on 22.04). Then allow the file to run as a program and open it.'
+    firstOpen: 'First run sudo apt install libfuse2t64 (libfuse2 on 22.04), then allow the file to run as a program'
   }
 ]
 
@@ -365,9 +365,7 @@ export const RELEASES: Release[] = [
 ]
 
 export const CONTACTS: Array<{ k: string; v: string }> = [
-  { k: 'Support', v: CONTACT_EMAIL },
-  { k: 'Partnerships', v: CONTACT_EMAIL },
-  { k: 'Scale plan', v: CONTACT_EMAIL }
+  { k: 'Support, partnerships and Scale', v: CONTACT_EMAIL }
 ]
 
 export const NAV: Array<[string, string]> = [

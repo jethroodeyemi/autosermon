@@ -65,7 +65,7 @@ export const BIBLE_SOURCES: readonly BibleSource[] = [
     site: 'berean.bible',
     about: 'A modern English translation.',
     download: 'Text (bsb.txt) or USFM (bsb_usfm.zip).',
-    licence: 'Public domain since April 2023.'
+    licence: 'Public domain.'
   },
   {
     name: 'Open Bibles',
@@ -79,7 +79,7 @@ export const BIBLE_SOURCES: readonly BibleSource[] = [
     name: 'Bible databases',
     href: 'https://github.com/scrollmapper/bible_databases',
     site: 'github.com/scrollmapper/bible_databases',
-    about: 'Around 140 translations, and the source of the free Official translations.',
+    about: 'Around 140 translations.',
     download: 'JSON (formats/json) or CSV (formats/csv).',
     licence: 'Not all are public domain. Check each translation.'
   }

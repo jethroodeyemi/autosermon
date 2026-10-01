@@ -187,10 +187,10 @@ export const TemplatesPage: React.FC = () => {
 
       <ConfirmDialog
         open={deleting !== null}
-        title="Delete template"
+        title={`Delete “${deleting?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message={`“${deleting?.name ?? ''}” will be deleted.`}
+        message="This cannot be undone."
         onConfirm={() => {
           if (deleting) {
             void deleteTemplate(deleting.id)

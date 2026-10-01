@@ -146,7 +146,7 @@ export const ShortcutsModal: React.FC = () => {
                 close()
               }}
             >
-              Edit shortcuts in Settings → Hotkeys
+              Edit shortcuts…
             </button>
           </span>
           <Button onClick={close} title="Close (Esc)">

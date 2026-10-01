@@ -1895,7 +1895,7 @@ async function runAssistantActions(
           const itemId = (a.args.itemId as string) ?? store.activeItemId
           const index = (a.args.slideIndex as number) ?? 0
           if (itemId) await store.goLiveSlide(itemId, index)
-          done.push({ name: a.name, summary: 'Sent to program output' })
+          done.push({ name: a.name, summary: 'Sent to the output' })
           break
         }
         case 'clear_output': {

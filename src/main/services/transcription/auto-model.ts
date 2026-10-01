@@ -92,7 +92,7 @@ export const wantsAutoInstall = (facts: {
 /** Said where the Whisper engine cannot be downloaded, once the model is in place. */
 export const MAC_ENGINE_ADVICE = 'Install the speech engine from Homebrew: run “brew install whisper.cpp” in Terminal.'
 export const NO_ENGINE_ADVICE =
-  'No speech engine is available to download for this computer. Use “Locate engine” in Settings → Transcription.'
+  'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
 
 /**
  * What the operator still has to do after the model is in place, or null.
@@ -120,7 +120,7 @@ export const engineAdvice = (facts: {
  */
 export const setupFailure = (raw: string): string => {
   if (/^Already downloading/i.test(raw)) return raw
-  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return 'Not enough disk space for the speech model. Free up space and retry.'
+  if (/ENOSPC|no space|disk (is )?full/i.test(raw)) return 'Not enough disk space for the speech model. Free up space and try again.'
   if (/EACCES|EPERM|EROFS|permission/i.test(raw)) {
     return 'Could not save the speech model. Check that AutoSermon can write to its data folder.'
   }

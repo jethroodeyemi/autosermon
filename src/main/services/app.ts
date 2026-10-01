@@ -73,9 +73,9 @@ let downloadedFile: string | null = null
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
+/** What the operator reads when the updater fails; the updater's own error goes to the log. */
+const CHECK_FAILED = 'Could not check for updates. Check the internet connection.'
+const DOWNLOAD_FAILED = 'Could not download the update. Check the internet connection.'
 
 /* ---------------------------------------------------------------- updates */
 
@@ -127,7 +127,7 @@ async function switchChannel(ctx: ServiceContext, setting: string): Promise<void
     await instance.checkForUpdates()
   } catch (err) {
     log.error('update: check on the new channel failed', err)
-    setStatus({ state: 'error', message: errorText(err) })
+    setStatus({ state: 'error', message: CHECK_FAILED })
   }
 }
 
@@ -239,7 +239,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     })
     instance.on('error', (err: unknown) => {
       log.error('update: updater error', err)
-      setStatus({ state: 'error', message: errorText(err) })
+      setStatus({ state: 'error', message: status.state === 'downloading' ? DOWNLOAD_FAILED : CHECK_FAILED })
     })
 
     updater = instance
@@ -425,8 +425,8 @@ const mod: ServiceModule = {
         await instance.checkForUpdates()
       } catch (err) {
         log.error('update: check failed', err)
-        setStatus({ state: 'error', message: errorText(err) })
-        ctx.toast('error', 'Could not check for updates right now.')
+        setStatus({ state: 'error', message: CHECK_FAILED })
+        ctx.toast('error', CHECK_FAILED)
       }
     })
 
@@ -448,8 +448,8 @@ const mod: ServiceModule = {
         await instance.downloadUpdate()
       } catch (err) {
         log.error('update: download failed', err)
-        setStatus({ state: 'error', message: errorText(err) })
-        ctx.toast('error', 'Could not download the update.')
+        setStatus({ state: 'error', message: DOWNLOAD_FAILED })
+        ctx.toast('error', DOWNLOAD_FAILED)
       }
     })
 
@@ -463,8 +463,8 @@ const mod: ServiceModule = {
           await instance.downloadUpdate()
         } catch (err) {
           log.error('update: download failed', err)
-          setStatus({ state: 'error', message: errorText(err) })
-          ctx.toast('error', 'Could not download the update.')
+          setStatus({ state: 'error', message: DOWNLOAD_FAILED })
+          ctx.toast('error', DOWNLOAD_FAILED)
           return
         }
       }

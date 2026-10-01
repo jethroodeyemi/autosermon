@@ -70,7 +70,7 @@ export const WhatsNewModal: React.FC = () => {
             className={s.link}
             onClick={() => void window.autosermon['app:openExternal'](version ? `${CHANGELOG}#v${version}` : CHANGELOG)}
           >
-            More on autosermon.app
+            Full changelog
           </button>
           <div className="spacer" />
           <Button onClick={close}>Later</Button>
@@ -78,7 +78,7 @@ export const WhatsNewModal: React.FC = () => {
             {update.download
               ? 'Download'
               : update.state === 'ready'
-                ? 'Restart and update'
+                ? 'Restart to update'
                 : downloading
                   ? `Downloading ${percent}%`
                   : update.state === 'error'
@@ -122,11 +122,10 @@ export const WhatsNewModal: React.FC = () => {
         </span>
       )}
       {update.state === 'error' && update.message && <p className={s.error}>{update.message}</p>}
-      <p className={s.restart}>
-        {update.download
-          ? 'Quit AutoSermon, open the download and drag AutoSermon into Applications.'
-          : 'AutoSermon restarts on the new version.'}
-      </p>
+      {/* Only the Mac download needs saying; the restart is on the button. */}
+      {update.download && (
+        <p className={s.restart}>Quit AutoSermon, open the download and drag AutoSermon into Applications.</p>
+      )}
     </Modal>
   )
 }

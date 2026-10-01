@@ -53,11 +53,11 @@ function wavSeconds(bytes: Uint8Array): number {
 
 export async function POST(req: Request): Promise<Response> {
   const session = await sessionFromRequest(req)
-  if (!session) return fail('Not signed in.', 401)
+  if (!session) return fail('This device is signed out.', 401)
 
   const provider = upstream()
   if (!provider) {
-    return fail('AutoSermon Cloud transcription is not configured on this deployment.', 503)
+    return fail('AutoSermon Cloud transcription is unavailable right now. Try again later.', 503)
   }
 
   let form: FormData
@@ -103,6 +103,8 @@ export async function POST(req: Request): Promise<Response> {
   const language = form.get('language')
   if (typeof language === 'string' && language) relay.append('language', language)
 
+  // The provider's own words go to the log; the operator is told what to do.
+  const failed = 'AutoSermon Cloud could not transcribe that audio. Try again in a moment.'
   let text = ''
   try {
     const res = await fetch(provider.url, {
@@ -111,13 +113,14 @@ export async function POST(req: Request): Promise<Response> {
       body: relay
     })
     if (!res.ok) {
-      const detail = (await res.text()).slice(0, 200)
-      return fail(`The speech provider answered ${res.status}: ${detail}`, 502)
+      console.error(`stt: provider answered ${res.status}:`, (await res.text()).slice(0, 200))
+      return fail(failed, 502)
     }
     const body = (await res.json()) as { text?: unknown }
     text = typeof body.text === 'string' ? body.text : ''
   } catch (err) {
-    return fail(`Could not reach the speech provider. ${err instanceof Error ? err.message : ''}`.trim(), 502)
+    console.error('stt: could not reach the provider', err instanceof Error ? err.message : err)
+    return fail(failed, 502)
   }
 
   /*

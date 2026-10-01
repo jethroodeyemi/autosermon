@@ -691,7 +691,7 @@ export const Modal: React.FC<
 export const ConfirmDialog: React.FC<{
   open: boolean
   title: string
-  message: React.ReactNode
+  message?: React.ReactNode
   confirmLabel?: string
   danger?: boolean
   onConfirm: () => void
@@ -703,6 +703,7 @@ export const ConfirmDialog: React.FC<{
     title={title}
     width={440}
     zIndex={95}
+    bodyPadding={message ? undefined : '0'}
     footer={
       <>
         <Button onClick={onClose}>Cancel</Button>
@@ -712,9 +713,11 @@ export const ConfirmDialog: React.FC<{
       </>
     }
   >
-    <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--fg-muted)' }} className="pretty">
-      {message}
-    </p>
+    {message ? (
+      <p style={{ margin: 0, fontSize: 12, lineHeight: 1.5, color: 'var(--fg-muted)' }} className="pretty">
+        {message}
+      </p>
+    ) : null}
   </Modal>
 )
 

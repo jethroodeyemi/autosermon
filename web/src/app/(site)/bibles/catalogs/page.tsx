@@ -38,14 +38,12 @@ export default function CatalogsPage(): React.JSX.Element {
         <ol className={b.list}>
           <li>In the translations window, choose Third party.</li>
           <li>Paste the catalogue’s URL into Catalog source URL and press Add source.</li>
-          <li>Press Install next to a translation. Once installed, it works offline.</li>
+          <li>Press Install next to a translation.</li>
         </ol>
-        <p className={b.note}>
-          Add catalogues only from sources you trust, and check the licence of each translation before you use it.
-        </p>
+        <p className={b.note}>Add catalogues only from sources you trust, and check each translation’s licence.</p>
         <p className={b.p}>
-          No third-party catalogues are listed here yet. To make your own, follow the format below. For files to
-          import instead, see <Link href="/bibles">Bible sources</Link>.
+          None are listed here yet. To make your own, follow the format below. For files to import instead, see{' '}
+          <Link href="/bibles">Bible sources</Link>.
         </p>
       </section>
 

@@ -70,7 +70,7 @@ test('it appears under All and under the star, but never under Verses', async ()
   await setFilter('Verses')
   await expect(card, 'Verses is a record of what the speaker said, and nobody said this').toHaveCount(0)
 
-  await expect(h.page.locator('text=No verses detected yet.')).toBeVisible()
+  await expect(h.page.locator('text=No verses detected yet')).toBeVisible()
 
   await setFilter('All')
 })

@@ -76,7 +76,7 @@ export const MultiviewView: React.FC<MultiviewProps> = ({
           padding: 16
         }}
       >
-        Nothing to show yet — add another output in Settings › Outputs.
+        No other outputs. Add one in Settings › Outputs.
       </div>
     )
   }

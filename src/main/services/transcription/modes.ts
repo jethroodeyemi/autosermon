@@ -345,6 +345,23 @@ const parseJson = (text: string): Record<string, unknown> | null => {
   }
 }
 
+/**
+ * A refused transcription request, in the service's own sentence when it gave
+ * one ("Incorrect API key provided", "API key not valid"), never its raw body.
+ */
+const requestFailure = (status: number, body: string): string => {
+  const parsed = parseJson(body)
+  const error = parsed?.error
+  const nested = error && typeof error === 'object' ? (error as Record<string, unknown>) : null
+  const raw = typeof error === 'string' ? error : nested ? readString(nested, 'message') : parsed ? readString(parsed, 'message') : ''
+  const said = raw.replace(/\s+/g, ' ').trim()
+  if (/^[A-Z]/.test(said) && said.length <= 200) return /[.!?]$/.test(said) ? said : `${said}.`
+  if (status === 401 || status === 403) return 'The API key was rejected. Check it in Settings → Transcription.'
+  if (status === 429) return 'Too many transcription requests. Try again in a moment.'
+  if (status >= 500) return 'The transcription service is unavailable right now.'
+  return 'The transcription service could not transcribe that audio.'
+}
+
 /* ------------------------------------------------- reconnecting socket base */
 
 abstract class SocketDriver implements TranscriptionDriver {
@@ -724,8 +741,7 @@ class WhisperHttpDriver extends BatchHttpDriver {
       body: form
     })
     if (!res.ok) {
-      const detail = (await res.text()).slice(0, 200)
-      throw new Error(`Transcription request failed (${res.status}): ${detail}`)
+      throw new Error(requestFailure(res.status, await res.text()))
     }
     const body = parseJson(await res.text())
     return body ? readString(body, 'text') : ''
@@ -823,8 +839,7 @@ class GeminiDriver extends BatchHttpDriver {
       })
     })
     if (!res.ok) {
-      const detail = (await res.text()).slice(0, 200)
-      throw new Error(`Gemini transcription failed (${res.status}): ${detail}`)
+      throw new Error(requestFailure(res.status, await res.text()))
     }
     const body = parseJson(await res.text())
     if (!body) return ''
@@ -1913,8 +1928,8 @@ export const installLocalEngine = async (
       ok: false,
       error:
         process.platform === 'darwin'
-          ? 'No speech engine is available to download for macOS. Install one with “brew install whisper.cpp”.'
-          : 'No speech engine is available to download for this platform. Use “Locate engine” in Settings → Transcription.'
+          ? 'No speech engine to download for macOS. Install one with “brew install whisper.cpp”.'
+          : 'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
     }
   }
 
@@ -1933,7 +1948,7 @@ export const installLocalEngine = async (
     if (!asset?.browser_download_url) {
       return {
         ok: false,
-        error: 'No speech engine is available to download for this platform. Use “Locate engine” in Settings → Transcription.'
+        error: 'No speech engine to download for this computer. Use “Locate engine” in Settings → Transcription.'
       }
     }
 
@@ -1977,9 +1992,11 @@ export const installLocalEngine = async (
       await new Promise<void>((resolve, reject) => {
         const child = spawn('tar', ['-xzf', archive, '-C', staging], { windowsHide: true })
         child.on('error', reject)
-        child.on('close', (code) =>
-          code === 0 ? resolve() : reject(new Error(`tar exited with ${String(code)}`))
-        )
+        child.on('close', (code) => {
+          if (code === 0) return resolve()
+          log.warn(`transcription: tar exited with ${String(code)} unpacking the engine`)
+          reject(new Error('The speech engine could not be unpacked. Try again.'))
+        })
       })
     }
     await fs.rm(archive, { force: true })
@@ -3011,10 +3028,8 @@ class LocalDriver implements TranscriptionDriver {
         child.on('exit', (value) => resolve(value ?? -1))
       }).finally(() => clearTimeout(watchdog))
       if (code !== 0) {
-        this.host.setState(
-          'error',
-          `Local transcription failed (exit ${code}). ${err.split(/\r?\n/).filter(Boolean).pop() ?? ''}`.trim()
-        )
+        log.warn(`transcription: the local engine exited with ${code}: ${err.split(/\r?\n/).filter(Boolean).pop() ?? ''}`)
+        this.host.setState('error', 'Local transcription failed. Check the speech engine in Settings → Transcription.')
         return { text: '', words: [], segments: [] }
       }
       const text = out
@@ -3206,7 +3221,7 @@ const createLocalDriver = async (host: DriverHost): Promise<TranscriptionDriver>
    */
   if (standIn && !modelReady) {
     throw new DriverStartError(
-      `NVIDIA Nemotron + Parakeet hears English only; install ${def.name} in Settings → Transcription for this language.`,
+      `NVIDIA Nemotron + Parakeet hears English only. Install ${def.name} in Settings → Transcription for this language.`,
       true
     )
   }

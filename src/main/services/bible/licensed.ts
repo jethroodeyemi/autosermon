@@ -213,7 +213,7 @@ const request = async (url: string, init: RequestInit, timeoutMs: number): Promi
   try {
     return await fetch(url, { ...init, signal: controller.signal })
   } catch (err) {
-    if (controller.signal.aborted) throw new Error('The AutoSermon store did not answer in time.')
+    if (controller.signal.aborted) throw new Error('The AutoSermon store did not answer. Try again later.')
     throw err instanceof Error ? err : new Error(String(err))
   } finally {
     clearTimeout(timer)
@@ -227,7 +227,7 @@ const refusal = async (res: Response): Promise<StoreError> => {
   } catch {
     body = {}
   }
-  const error = typeof body.error === 'string' && body.error ? body.error : `The store answered ${res.status}.`
+  const error = typeof body.error === 'string' && body.error ? body.error : 'The AutoSermon store is not available. Try again later.'
   return new StoreError(error, res.status, typeof body.code === 'string' ? body.code : 'refused')
 }
 

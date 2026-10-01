@@ -260,7 +260,7 @@ async function downloadUrl(result: StockResult, signal: AbortSignal): Promise<{ 
     .sort((a, b) => (b.width ?? 0) - (a.width ?? 0))[0]
   const original = video?.url && PLAYABLE.has(extensionOf(video.url, '')) ? video.url : undefined
   const url = best?.src ?? original
-  if (!url) throw new Error('That clip has no downloadable version this app can play.')
+  if (!url) throw new Error('That clip has no version AutoSermon can play.')
   return { url, name: `${base.replace(/\.[a-z0-9]+$/i, '')}.${extensionOf(url, 'webm')}` }
 }
 

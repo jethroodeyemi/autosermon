@@ -237,8 +237,7 @@ test.describe('every plan on sale', () => {
 
       const text = (await capNote().textContent()) ?? ''
       expect(text).toContain(name)
-      expect(text).toContain('will be refused')
-      expect(text).toContain('workspace')
+      expect(text).toContain('To add a computer, release a seat in the workspace')
       // The operator is one of the devices in that count, which is what stops
       // them hunting for a machine that has gone missing.
       if (cap > 1) expect(text).toContain(`All ${cap} ${name} device seats are in use`)

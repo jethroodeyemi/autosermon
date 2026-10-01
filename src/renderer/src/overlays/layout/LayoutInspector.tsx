@@ -648,7 +648,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               label: 'None',
               // Without this the media layer can never be seen behind
               // scripture: every other option paints edge to edge.
-              title: 'No fill — the media layer shows through'
+              title: 'No fill'
             },
             { value: 'solid' as Background['type'], label: 'Solid' },
             { value: 'gradient' as Background['type'], label: 'Gradient' },

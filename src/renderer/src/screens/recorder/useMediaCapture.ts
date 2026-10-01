@@ -776,7 +776,7 @@ export function useMediaDevices(): MediaDevices {
 
   const refresh = useCallback(async (): Promise<void> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
-      setError('This build cannot enumerate capture devices.')
+      setError('Not supported on this computer.')
       return
     }
     try {

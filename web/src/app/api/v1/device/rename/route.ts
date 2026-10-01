@@ -23,7 +23,7 @@ export function OPTIONS(): Response {
 
 export async function POST(req: Request): Promise<Response> {
   const session = await sessionFromRequest(req)
-  if (!session) return fail('Not signed in.', 401)
+  if (!session) return fail('This device is signed out.', 401)
 
   let body: Record<string, unknown>
   try {

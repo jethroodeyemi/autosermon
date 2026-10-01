@@ -199,14 +199,14 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           <div className={s.chatEmpty}>
             {noTranslations ? (
               <>
-                <p className={s.emptyCopy}>No translations installed.</p>
+                <p className={s.emptyCopy}>No translations installed</p>
                 <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
                   Install translations
                 </Button>
               </>
             ) : (
               <>
-                <p className={s.emptyCopy}>Search by reference or phrase.</p>
+                <p className={s.emptyCopy}>Search by reference or phrase</p>
                 <div className={s.suggestRow}>
                   {SUGGESTIONS.map((q) => (
                     <Button key={q} size="xs" onClick={() => void search(q)}>

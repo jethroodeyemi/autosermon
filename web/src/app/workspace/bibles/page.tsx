@@ -72,10 +72,9 @@ export default async function BiblesPage({
         <section className={w.card}>
           <div className={w.cardHead}>
             <h2 className={w.cardTitle}>Translations</h2>
-            <p className={w.cardSub}>Licensed for your church’s own computers</p>
           </div>
           {products.length === 0 ? (
-            <p className={w.empty}>No translations are listed yet.</p>
+            <p className={w.empty}>No translations yet.</p>
           ) : (
             products.map((p) => {
               const held = licence(p.id)

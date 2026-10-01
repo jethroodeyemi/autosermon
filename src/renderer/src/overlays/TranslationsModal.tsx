@@ -464,9 +464,9 @@ export const TranslationsModal: React.FC = () => {
               value={tab}
               onChange={setTab}
               options={[
-                { value: 'official', label: 'Official translations' },
+                { value: 'official', label: 'Official' },
                 { value: 'third', label: 'Third party' },
-                { value: 'more', label: 'Get more translations' }
+                { value: 'more', label: 'Import' }
               ]}
             />
           </div>
@@ -561,7 +561,7 @@ export const TranslationsModal: React.FC = () => {
                   Add source
                 </Button>
               </div>
-              <p className={s.copySm}>Check the source’s licensing before using its Bible files</p>
+              <p className={s.copySm}>Check each source’s licence before use</p>
 
               {thirdError && (
                 <div className={s.errorBox}>
@@ -586,7 +586,7 @@ export const TranslationsModal: React.FC = () => {
 
           {tab === 'more' && (
             <>
-              <p className={s.copy}>Import USFM, OSIS, JSON, CSV or text files, or find openly licensed sources</p>
+              <p className={s.copy}>Supported files: USFM, OSIS, JSON, CSV and text</p>
               <div style={{ display: 'flex', gap: 8 }}>
                 <Button variant="primary" onClick={() => void window.autosermon['app:openExternal'](SOURCES_URL)}>
                   Find Bible sources ↗
@@ -601,14 +601,10 @@ export const TranslationsModal: React.FC = () => {
 
       <ConfirmDialog
         open={confirmRemove !== null}
-        title="Remove this translation?"
+        title="Remove translation"
         danger
         confirmLabel="Remove"
-        message={
-          confirmRemove
-            ? `${confirmRemove.name} (${confirmRemove.id}) will be deleted from this computer.`
-            : ''
-        }
+        message={confirmRemove ? `Remove ${confirmRemove.name} (${confirmRemove.id})?` : ''}
         onConfirm={() => {
           if (confirmRemove) void uninstall(confirmRemove)
         }}

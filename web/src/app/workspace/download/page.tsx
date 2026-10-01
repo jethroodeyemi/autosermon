@@ -74,11 +74,10 @@ export default async function WorkspaceDownloadPage(): Promise<React.JSX.Element
           </div>
           <div className={w.row}>
             <span className={w.rowMain}>
-              <span>Device code</span>
-              <span className={w.rowSub}>Approve a sign-in code shown in the app</span>
+              <span>Code shown in the app</span>
             </span>
             <Link href="/activate" className={w.btn}>
-              Enter a code
+              Enter code
             </Link>
           </div>
         </section>

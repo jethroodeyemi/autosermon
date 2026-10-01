@@ -251,7 +251,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       {timer && (
         <div className={cx(s.section, s.sectionGap10)}>
           <div className={s.secLabel}>Timer</div>
-          <p className={s.note}>Shows the active timer</p>
           <Select
             title="Time format"
             value={timer.format}
@@ -594,13 +593,13 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
       {onScroll && layer.kind === 'text' && <InspectorScroll layer={layer} onScroll={onScroll} />}
 
       <div className={s.actions}>
-        <button type="button" className={s.actionBtn} title={`Duplicate element (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
+        <button type="button" className={s.actionBtn} title={`Duplicate layer (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
           Duplicate
         </button>
         <button
           type="button"
           className={cx(s.actionBtn, s.actionDanger)}
-          title="Delete element (Del)"
+          title="Delete layer (Del)"
           onClick={onDelete}
         >
           Delete

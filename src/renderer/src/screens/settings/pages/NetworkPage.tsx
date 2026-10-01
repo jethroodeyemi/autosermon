@@ -184,11 +184,11 @@ export const NetworkPage: React.FC = () => {
                 </Button>
               }
             >
-              Still on port {server.port}. Restart to use the new port.
+              Still on port {server.port} until the server restarts
             </NoteRow>
           ) : null}
           <SwitchRow
-            label="Auto-start server when app opens"
+            label="Start with AutoSermon"
             checked={net.autoStart}
             onChange={(autoStart) => void patchSettings({ network: { autoStart } })}
           />
@@ -209,7 +209,7 @@ export const NetworkPage: React.FC = () => {
             onCommit={(raw) => {
               const pin = raw.replace(/\D/g, '').slice(0, 8)
               if (pin.length > 0 && pin.length < 4) {
-                push('error', 'The PIN is too short. Use 4 to 8 digits.')
+                push('error', 'The PIN needs 4 to 8 digits.')
                 return
               }
               void patchSettings({ network: { remote: { pin } } })
@@ -309,7 +309,7 @@ export const NetworkPage: React.FC = () => {
             : null}
         </Card>
 
-        <Card title="Network sync" desc="Share data between AutoSermon computers">
+        <Card title="Network sync">
           <SegRow
             label="Sync mode"
             value={net.syncMode}

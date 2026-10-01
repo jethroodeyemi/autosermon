@@ -6,7 +6,7 @@
  * in the operator's browser. The device token is the only credential; the plan
  * is the only input, and it is checked against the plans that actually exist.
  */
-import { checkoutUrl } from '@/lib/billing'
+import { billingMessage, checkoutUrl, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { prisma } from '@/lib/db'
 import { fail, json, preflight, sessionFromRequest } from '@/lib/gateway'
 import { isBillingPeriod, isPaidPlan, stripeConfigured } from '@/lib/stripe'
@@ -18,7 +18,7 @@ export function OPTIONS(): Response {
 }
 
 export async function POST(req: Request): Promise<Response> {
-  if (!stripeConfigured()) return fail('Billing is not configured on this deployment.', 503)
+  if (!stripeConfigured()) return fail(PAYMENTS_OFF, 503)
 
   const session = await sessionFromRequest(req)
   if (!session) return fail('This device is signed out.', 401)
@@ -60,7 +60,6 @@ export async function POST(req: Request): Promise<Response> {
     })
     return json({ ok: true, url })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not start checkout.'
-    return fail(message, 502)
+    return fail(billingMessage(err, CHECKOUT_FAILED), 502)
   }
 }

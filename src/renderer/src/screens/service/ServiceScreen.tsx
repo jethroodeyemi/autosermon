@@ -264,11 +264,11 @@ export const ServiceScreen: React.FC = () => {
     const using = playlists.filter((p) => p.itemIds.includes(deleteTarget.id))
     const also =
       using.length > 0
-        ? ` It will also be removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
+        ? ` It is also removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
             .map((p) => p.name)
             .join(', ')}.`
         : ''
-    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'} from the library?${also}`
+    return `Delete “${deleteTarget.name}” and its ${slides} slide${slides === 1 ? '' : 's'}?${also}`
   }, [deleteTarget, playlists])
   const [deleteSlides, setDeleteSlides] = useState<number[] | null>(null)
 
@@ -318,7 +318,7 @@ export const ServiceScreen: React.FC = () => {
       }
       // Copied slides keep their look; plain text becomes a new slide of this item.
       await addNewSlides(item.id, [textSlide(text)], at)
-      push('success', 'Pasted the clipboard as a slide.')
+      push('success', 'Pasted as a new slide.')
     },
     [addNewSlides, addSlides, item, push]
   )
@@ -489,7 +489,7 @@ export const ServiceScreen: React.FC = () => {
     async (target: ServiceItem): Promise<void> => {
       try {
         const res = await window.autosermon['doc:exportSlideImages'](target.id)
-        if (!res.canceled && res.path) push('success', `Slide images written to ${res.path}`)
+        if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
       } catch (err) {
         push('error', `Could not export images. ${err instanceof Error ? err.message : ''}`.trim())
       }
@@ -674,7 +674,7 @@ export const ServiceScreen: React.FC = () => {
       const status = await window.autosermon['server:start']()
       push(
         'success',
-        status.displayUrl ? `Live slides available at ${status.displayUrl}` : 'Live slides server started.'
+        status.displayUrl ? `Live slides available at ${status.displayUrl}` : 'Live slides started.'
       )
       if (status.displayUrl) void window.autosermon['app:openExternal'](status.displayUrl)
     } catch (err) {
@@ -1220,7 +1220,6 @@ export const ServiceScreen: React.FC = () => {
         open={networkOpen}
         onClose={() => setNetworkOpen(false)}
         title="Add from network"
-        sub="AutoSermon computers on this network"
         width={480}
         footer={
           <>
@@ -1244,7 +1243,7 @@ export const ServiceScreen: React.FC = () => {
         ) : networkSources.length === 0 ? (
           <Empty dashed>
             <p style={{ margin: 0, maxWidth: 340 }} className="pretty">
-              No sources found. Turn on the network server on the other computer.
+              No computers found. Turn on the network server on the other computer.
             </p>
           </Empty>
         ) : (

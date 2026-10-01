@@ -13,7 +13,7 @@ import type { HtmlLayer, Id, MediaAsset, MediaLayer, Slide } from '@shared/types
 import { CANVAS, makeId } from '@shared/defaults'
 import { browsableMedia } from '@shared/media'
 import { useStore } from '@/store'
-import { Badge, Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
+import { Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import { sendEditorMedia } from './editor/media-pick'
 import s from './overlays.module.css'
@@ -113,7 +113,6 @@ interface Choice {
 
 export const MediaModal: React.FC = () => {
   const target = useStore((st) => st.mediaModal)
-  const editorOpen = useStore((st) => st.editorOpen)
   // A PowerPoint deck's slide pictures are the slides' own, and are not listed here.
   const allMedia = useStore((st) => st.media)
   const media = useMemo(() => browsableMedia(allMedia), [allMedia])
@@ -353,14 +352,14 @@ export const MediaModal: React.FC = () => {
       id: 'upload',
       glyph: '↑',
       name: 'Upload',
-      desc: wantsVideo ? 'Select a video file' : wantsImage ? 'Select an image file' : 'Select images or videos',
+      desc: 'From this computer',
       run: () => void upload()
     },
     {
       id: 'library',
       glyph: '▣',
       name: 'Media library',
-      desc: 'Saved in AutoSermon',
+      desc: '',
       run: () => setMode('library')
     },
     {
@@ -450,7 +449,7 @@ export const MediaModal: React.FC = () => {
                   {src.glyph}
                 </span>
                 <span className={s.tileName}>{src.name}</span>
-                <span className={s.tileDesc}>{src.desc}</span>
+                {src.desc ? <span className={s.tileDesc}>{src.desc}</span> : null}
               </button>
             ))}
           </div>
@@ -562,8 +561,8 @@ export const MediaModal: React.FC = () => {
               <>
                 <p className={s.copy}>
                   {uploadPin
-                    ? 'Open this address on another device on the same network, then enter the upload PIN'
-                    : 'Open this address on another device on the same network to upload media'}
+                    ? 'Open this address on a device on the same network, then enter the PIN'
+                    : 'Open this address on a device on the same network'}
                 </p>
                 <div className={s.urlRow}>
                   <span className={s.urlText} title={lanUrl}>
@@ -591,7 +590,7 @@ export const MediaModal: React.FC = () => {
                   </div>
                 )}
                 <div className={s.rowBetween}>
-                  <Badge>Server running on port {server.port}</Badge>
+                  <span />
                   <Button size="sm" onClick={() => setMode('library')}>
                     Browse media library
                   </Button>
@@ -617,21 +616,12 @@ export const MediaModal: React.FC = () => {
               onKeyDown={(e) => {
                 if (e.key === 'Enter') addWeb()
               }}
-              placeholder="https://youtube.com/watch?v=… or https://example.com/clip.mp4"
+              placeholder="https://"
               aria-label="Media URL"
             />
-            <p className={s.copySm}>YouTube, Vimeo, or a direct link to a video or image file</p>
+            <p className={s.copySm}>YouTube, Vimeo or a link to a video or image file</p>
             {webUrl.trim() && !webValid && (
               <div className={s.errorBox}>Enter a link that starts with http:// or https://</div>
-            )}
-            {webValid && (
-              <div className={s.noteBox}>
-                Will be added as{' '}
-                <span style={{ color: 'var(--fg)' }}>
-                  {webEmbed && !wantsImage ? 'an embedded player' : `a ${webKind}`}
-                </span>
-                {editorOpen ? ' layer on the current slide.' : ' slide on the active item.'}
-              </div>
             )}
           </div>
         )}
@@ -644,7 +634,7 @@ export const MediaModal: React.FC = () => {
         confirmLabel="Delete"
         message={
           confirmDelete
-            ? `${confirmDelete.name} will be removed from the media library. Slides using it will lose their background.`
+            ? `${confirmDelete.name} will also be removed from any slide that uses it.`
             : ''
         }
         onConfirm={() => {

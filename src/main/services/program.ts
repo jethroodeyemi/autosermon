@@ -376,7 +376,7 @@ const ensureOutputs = (): Output[] => {
     claimed.add(display.id)
     changed = true
     if (!enabled && state.live && !firstLook) {
-      ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs to use it.`)
+      ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs.`)
     }
   }
 
@@ -582,7 +582,7 @@ const setLive = async (live: boolean): Promise<void> => {
   }
   if (!outputs.some((o) => o.enabled && openable(o))) {
     state.live = false
-    ctx.toast('warn', 'No output that is switched on has a display connected. Turn one on in Settings → Outputs.')
+    ctx.toast('warn', 'No switched-on output has a display connected. Check Settings → Outputs.')
     publish()
     return
   }
@@ -1274,7 +1274,7 @@ const mod: ServiceModule = {
       const message = typeof id === 'string' && id ? library?.getMessage(id) : undefined
       if (!message) throw new Error('That message is no longer in the library.')
       const theme = library?.messageThemeFor(message)
-      if (!theme) throw new Error('There is no message theme to show it in. Add one in Settings → Themes.')
+      if (!theme) throw new Error('There is no message theme. Add one in Settings → Themes.')
       return { message, theme }
     }
 

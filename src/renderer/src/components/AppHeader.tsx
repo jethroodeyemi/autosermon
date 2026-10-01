@@ -144,7 +144,7 @@ export const AppHeader: React.FC = () => {
         type="button"
         className="no-drag"
         data-tour="search"
-        title="Search library (Ctrl/Cmd+K)"
+        title={`Search library (${keyLabel('Mod+K')})`}
         onClick={() => setOverlay({ searchOpen: true })}
         style={{
           height: 32,

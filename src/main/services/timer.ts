@@ -696,7 +696,7 @@ const scheduleFromPeer = async (
   } catch {
     return {
       schedule: null,
-      error: `${label} did not answer: check it is on and its local server is running.`
+      error: `${label} did not answer: turn on its server in Settings → Network.`
     }
   }
 
@@ -713,7 +713,7 @@ const scheduleFromPeer = async (
     }
   }
   if (answer.status < 200 || answer.status >= 300) {
-    return { schedule: null, error: `${label} could not send its schedule (error ${answer.status}): try again.` }
+    return { schedule: null, error: `${label} could not send its schedule: try again.` }
   }
 
   let body: unknown

@@ -245,7 +245,7 @@ export const RecorderScreen: React.FC = () => {
         await (what === 'camera' ? video.retry() : audio.retry())
         await refresh()
       } else {
-        push('warn', `${what === 'camera' ? 'Camera' : 'Microphone'} access is still “${granted}”.`)
+        push('warn', `${what === 'camera' ? 'Camera' : 'Microphone'} access was not granted. Allow it in system settings.`)
       }
     } catch (err) {
       push('error', `The permission request failed. ${errText(err)}`)
@@ -511,7 +511,7 @@ export const RecorderScreen: React.FC = () => {
 
           {!audioEnabled ? (
             <div className={css.audioOff}>
-              <div>Audio-only recording is off.</div>
+              <div>Audio recording is off</div>
               <button
                 type="button"
                 className={css.smallBtn}
@@ -583,13 +583,9 @@ export const RecorderScreen: React.FC = () => {
         }
       >
         <div className={css.help}>
-          <p style={{ margin: 0 }} className="pretty">
-            The {helpFor?.kind === 'microphone' ? 'microphone' : 'camera'} could not be opened. Access may be
-            blocked, or another app may be using it.
-          </p>
           <ul className={css.helpList}>
             <li>Grant AutoSermon access in your system privacy settings.</li>
-            <li>Close other apps that may be using the device, such as video calls.</li>
+            <li>Close other apps using the device, such as video calls.</li>
             <li>Reconnect the device, then right-click this screen and choose Refresh devices.</li>
             <li>Pick a specific device instead of the default.</li>
           </ul>

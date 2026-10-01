@@ -111,7 +111,7 @@ export const BIBLE_REFUSE = {
 export const deviceLimitReached = (p: Pick<BibleProduct, 'id' | 'deviceLimit'>): BibleRefusal => ({
   status: 403,
   code: 'device_limit',
-  error: `Your ${p.id} licence covers ${p.deviceLimit} computer${p.deviceLimit === 1 ? '' : 's'}; sign one out in the workspace to free a place.`
+  error: `Your ${p.id} licence covers ${p.deviceLimit} computer${p.deviceLimit === 1 ? '' : 's'}; sign one out in the workspace.`
 })
 
 /* ------------------------------------------------------------ rate limit */

@@ -72,8 +72,7 @@ const seatNote = (seats: DeviceSeats, planName: string): string => {
     : seats.cap === 1
       ? `${planName} covers one device.`
       : `All ${seats.cap} ${planName} device seats are in use.`
-  const fix =
-    'The next computer to sign in will be refused. Release a seat in the workspace; signing out here keeps the seat.'
+  const fix = 'To add a computer, release a seat in the workspace; signing out here keeps the seat.'
   const up = seats.moreSeats ? ` ${seats.moreSeats.name} covers ${seats.moreSeats.limits.devices}.` : ''
   return `${head} ${fix}${up}`
 }
@@ -242,14 +241,20 @@ export const AccountPage: React.FC = () => {
             placeholder="Computer name"
             onCommit={(name) => void rename(name)}
           />
-          <InfoRow label="Device ID" value={<span className="mono">{device.deviceId}</span>} />
-          <ActionRow
-            label="Copy device ID"
-            button="Copy"
-            onClick={() => {
-              void window.autosermon['system:clipboardWrite'](device.deviceId)
-              push('success', 'Device ID copied.')
-            }}
+          <InfoRow
+            label="Device ID"
+            value={<span className="mono">{device.deviceId}</span>}
+            right={
+              <Button
+                size="sm"
+                onClick={() => {
+                  void window.autosermon['system:clipboardWrite'](device.deviceId)
+                  push('success', 'Device ID copied.')
+                }}
+              >
+                Copy
+              </Button>
+            }
           />
         </Card>
       </Stack>

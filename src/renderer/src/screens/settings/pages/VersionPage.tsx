@@ -175,8 +175,8 @@ export const VersionPage: React.FC = () => {
         */}
 
         <Card title="Getting started">
-          <ActionRow label="Run setup again" button="Open setup" onClick={() => setOverlay({ onboardingOpen: true })} />
-          <ActionRow label="Interactive tour" button="Start tour" onClick={() => setOverlay({ tourOpen: true })} />
+          <ActionRow label="Setup" button="Open" onClick={() => setOverlay({ onboardingOpen: true })} />
+          <ActionRow label="Tour" button="Start" onClick={() => setOverlay({ tourOpen: true })} />
         </Card>
 
         <Card title="Updates">
@@ -223,7 +223,7 @@ export const VersionPage: React.FC = () => {
             />
           ) : null}
           {state === 'ready' ? (
-            <NoteRow tone="warn">Installing restarts AutoSermon. Wait until after the service.</NoteRow>
+            <NoteRow tone="warn">Installing restarts AutoSermon; wait until after the service</NoteRow>
           ) : null}
         </Card>
       </Stack>

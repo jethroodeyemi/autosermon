@@ -131,7 +131,7 @@ const DefaultThemeCard: React.FC = () => {
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
       )}
-      <ActionRow label="Themes" button="Open theme editor" onClick={() => setOverlay({ layoutOpen: true })} />
+      <ActionRow label="Theme editor" button="Open" onClick={() => setOverlay({ layoutOpen: true })} />
     </Card>
   )
 }
@@ -167,7 +167,7 @@ const WebTab: React.FC = () => {
       await refreshServer()
       // A refused port comes back as running:false rather than as a throw.
       if (enabled && !now.running) {
-        push('error', 'The local server could not start. Check the port in Settings → Network.')
+        push('error', 'The local server could not start; check the port in Settings → Network.')
         return
       }
       push(enabled ? 'success' : 'info', enabled ? 'Web display started.' : 'Local server stopped.')
@@ -267,14 +267,14 @@ const TimerTab: React.FC = () => {
 
   return (
     <Stack>
-      <Card title="Timer on display">
+      <Card title="Timer">
         <SwitchRow
           label="Show timer"
           checked={timer.show}
           onChange={(show) => void patchSettings({ display: { timer: { show } } })}
         />
         <NumberRow
-          label="Timer font size"
+          label="Font size"
           desc="Digit height at 1920×1080"
           value={timer.fontSize}
           min={24}

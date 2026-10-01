@@ -14,14 +14,9 @@ export default function ChangelogPage(): React.JSX.Element {
     <div className={`page ${c.wrap}`}>
       <header className={c.head}>
         <h1 className={c.h1}>Changelog</h1>
-        <p className={c.lede}>Every release, and what changed in it.</p>
       </header>
 
-      {RELEASES.length === 0 && (
-        <p className={c.lede}>
-          Nothing has shipped yet. The first release and everything it changes will be listed here.
-        </p>
-      )}
+      {RELEASES.length === 0 && <p className={c.lede}>Nothing has shipped yet.</p>}
 
       {RELEASES.map((release) => (
         // Anchored by version: the desktop's What's new dialog links straight to its release.

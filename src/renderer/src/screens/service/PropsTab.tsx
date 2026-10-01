@@ -56,7 +56,7 @@ export const PropsTab: React.FC = () => {
       const saved = await saveProp(blankProp())
       openOverlayEditor('prop', saved.id)
     } catch (err) {
-      push('error', `Could not make a prop. ${errorText(err)}`)
+      push('error', `Could not create a prop. ${errorText(err)}`)
     }
   }
 
@@ -78,7 +78,7 @@ export const PropsTab: React.FC = () => {
     return {
       live: isUp && onWall,
       held: isUp && !onWall,
-      title: isUp && !onWall ? `${prop.name} · up, but ${heldWhy}` : prop.name
+      title: isUp && !onWall ? `${prop.name} · hidden while ${heldWhy}` : prop.name
     }
   }
 
@@ -220,7 +220,6 @@ export const PropsTab: React.FC = () => {
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="If it is up, it comes off the screens."
         confirmLabel="Delete"
         danger
         onConfirm={() => {

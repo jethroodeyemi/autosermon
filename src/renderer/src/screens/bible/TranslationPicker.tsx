@@ -86,11 +86,11 @@ export const TranslationPicker: React.FC<TranslationPickerProps> = ({
       )}
 
       {!loading && !error && installed.length === 0 && (
-        <p className={s.popNote}>No translations installed.</p>
+        <p className={s.popNote}>No translations installed</p>
       )}
 
       {!loading && !error && installed.length > 0 && shown.length === 0 && (
-        <p className={s.popNote}>No translation matches “{query.trim()}”.</p>
+        <p className={s.popNote}>No translation matches “{query.trim()}”</p>
       )}
 
       {shown.length > 0 && (

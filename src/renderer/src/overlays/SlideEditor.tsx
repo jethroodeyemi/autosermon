@@ -446,7 +446,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!dirty) {
       history.reset(buildDoc(item, null))
     } else {
-      push('warn', 'This item changed outside the editor — saving here will overwrite those changes.')
+      push('warn', 'This item changed elsewhere. Saving here overwrites those changes.')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides])
@@ -801,7 +801,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         history.markSaved()
         if (thenClose) close()
       } catch (err) {
-        push('error', `Could not save: ${err instanceof Error ? err.message : String(err)}`)
+        push('error', `Could not save. ${err instanceof Error ? err.message : String(err)}`)
       } finally {
         setSaving(false)
       }
@@ -843,9 +843,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       }
       try {
         await saveTheme(next)
-        push('success', `Theme “${name}” created from this slide`)
+        push('success', `Created theme “${name}”`)
       } catch (err) {
-        push('error', `Could not save the theme: ${err instanceof Error ? err.message : String(err)}`)
+        push('error', `Could not save the theme. ${err instanceof Error ? err.message : String(err)}`)
       }
     },
     [push, saveTheme, slide]
@@ -864,9 +864,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // otherwise the PNGs would not match what is on the canvas.
       if (dirty) await saveNow(false)
       const res = await window.autosermon['doc:exportSlideImages'](item.id)
-      if (!res.canceled && res.path) push('success', `Slide images written to ${res.path}`)
+      if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
     } catch (err) {
-      push('error', `Export failed: ${err instanceof Error ? err.message : String(err)}`)
+      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setExporting(false)
     }
@@ -1337,7 +1337,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         {themeMode && (
           <span className={s.themePill}>
             <Dot color="var(--warning)" />
-            Editing theme · {doc.name}
+            Editing theme
           </span>
         )}
 
@@ -1740,11 +1740,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       <ConfirmDialog
         open={confirmClose}
         title="Discard unsaved changes?"
-        message={
-          overlayMode
-            ? `Your changes to “${doc.name || 'this'}” will be lost.`
-            : `Your changes to ${themeMode ? 'this theme' : `“${doc.name || 'this item'}”`} will be lost.`
-        }
         confirmLabel="Discard and close"
         danger
         onConfirm={close}
@@ -1754,7 +1749,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       <ConfirmDialog
         open={confirmDiscard}
         title="Discard changes?"
-        message="All edits since the last save will be lost."
         confirmLabel="Discard changes"
         danger
         onConfirm={() => {
@@ -1771,7 +1765,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         title="Rename layer"
         label="Layer name"
         defaultValue={renaming?.name ?? ''}
-        placeholder="Layer name"
         onSubmit={(name) => {
           if (renaming) updateLayer(renaming.id, (l) => ({ ...l, name } as Layer))
         }}
@@ -1783,7 +1776,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         title="Save as theme"
         label="Theme name"
         defaultValue={`${doc.name || 'Untitled'} theme`}
-        placeholder="Theme name"
         confirmLabel="Create theme"
         onSubmit={(name) => void saveAsTheme(name)}
         onClose={() => setThemePrompt(false)}

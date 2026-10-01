@@ -185,7 +185,7 @@ const mod: ServiceModule = {
         // A named source failing is the operator's problem to see; the built-in
         // list failing is ours, so fall back to what is already installed.
         if (sourceUrl && sourceUrl.trim()) throw err instanceof Error ? err : new Error(String(err))
-        ctx.toast('error', 'The translation catalog could not be loaded.')
+        ctx.toast('error', 'Could not load the translation list. Check the internet connection.')
         return active.installed()
       }
     })

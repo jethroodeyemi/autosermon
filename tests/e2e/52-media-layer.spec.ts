@@ -217,7 +217,7 @@ test('clicking a media tile sends it to the media layer, and clicking again is h
 
   // Taking it down is explicit: the tile's own menu. It once sent the media straight back up.
   await tile.click({ button: 'right' })
-  await h.page.getByRole('menuitem', { name: /^Take off the media layer/ }).click()
+  await h.page.getByRole('menuitem', { name: /^Clear media layer/ }).click()
   await expect.poll(async () => (await program()).media, { timeout: 6000 }).toBeNull()
   expect((await program()).content, 'taking the media down must not touch the slide layer').toBeNull()
 })

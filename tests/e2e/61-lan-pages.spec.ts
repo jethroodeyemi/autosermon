@@ -149,7 +149,7 @@ test('the remote still drives the live output', async () => {
   const { page, external } = await openRemote()
   expect(external, 'the remote must not reach outside the building').toEqual([])
 
-  await expect(page.locator('#live'), 'the remote never connected').toContainText('Following', {
+  await expect(page.locator('#live'), 'the remote never connected').toContainText('Connected', {
     timeout: 10_000
   })
 
@@ -173,7 +173,7 @@ test('the remote still drives the live output', async () => {
 
 test('the remote timer transport is all three buttons, not just a toggle', async () => {
   const { page } = await openRemote()
-  await expect(page.locator('#live')).toContainText('Following', { timeout: 10_000 })
+  await expect(page.locator('#live')).toContainText('Connected', { timeout: 10_000 })
 
   await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
   await page.locator('#tstart').click()
@@ -275,7 +275,7 @@ test('every page is dark, legible and never scrolls sideways on a phone', async 
 
 test('the remote preview shows the words on screen, whatever kind they are', async () => {
   const { page } = await openRemote()
-  await expect(page.locator('#live')).toContainText('Following', { timeout: 10_000 })
+  await expect(page.locator('#live')).toContainText('Connected', { timeout: 10_000 })
 
   // Scripture: the verse text, with the reference under it.
   await invoke(h.page, 'program:show', {

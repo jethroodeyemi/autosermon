@@ -54,7 +54,7 @@ const controls = {
     const message = library.find((m) => m.id === id)
     if (!message) return false
     if (noTheme) {
-      throw Object.assign(new Error('there is no message theme to show it in; add one in Settings › Themes'), {
+      throw Object.assign(new Error('no message theme; add one in Settings › Themes'), {
         status: 409
       })
     }

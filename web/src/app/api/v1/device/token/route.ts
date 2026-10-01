@@ -42,7 +42,7 @@ export async function POST(req: Request): Promise<Response> {
   if (grant.status === 'CLAIMED') {
     // Already exchanged. Treated as terminal rather than reissuing, so a
     // captured code cannot be turned into a second live session.
-    return fail('That code has already been used.', 409)
+    return fail('That code has already been used. Start again from the app.', 409)
   }
 
   if (grant.status !== 'APPROVED' || !grant.userId || !grant.organizationId) {
@@ -62,7 +62,7 @@ export async function POST(req: Request): Promise<Response> {
     where: { id: grant.id, status: 'APPROVED' },
     data: { status: 'CLAIMED' }
   })
-  if (claimed.count === 0) return fail('That code has already been used.', 409)
+  if (claimed.count === 0) return fail('That code has already been used. Start again from the app.', 409)
 
   const result = await activateDevice({
     organizationId: grant.organizationId,

@@ -100,7 +100,7 @@ export const SlideCard: React.FC<SlideCardProps> = ({
   const timerLabel = useStore((st) => st.timer?.currentSessionName ?? undefined)
   const num = String(index + 1).padStart(2, '0')
   const tip = held
-    ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · in the program, but ${held}`
+    ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · hidden while ${held}`
     : slide.title
 
   return (

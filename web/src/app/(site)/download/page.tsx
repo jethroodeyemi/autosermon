@@ -1,13 +1,12 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
-import { APP_VERSION, DOWNLOADS } from '@/lib/content'
+import { DOWNLOADS } from '@/lib/content'
 import { downloadButtons, publishedBuilds } from '@/lib/downloads'
-import s from '../home.module.css'
 import d from './download.module.css'
 
 export const metadata: Metadata = {
   title: 'Download — AutoSermon',
-  description: 'AutoSermon 1.0 for macOS, Windows and Linux. Free, and no account is needed to run it.'
+  description: 'Download AutoSermon for macOS, Windows and Linux. Free, with no account needed.'
 }
 
 export const dynamic = 'force-dynamic'
@@ -29,9 +28,6 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
     <>
       <section className={`page ${d.head}`}>
         <h1 className={d.h1}>Download AutoSermon</h1>
-        <p className={s.sectionLede}>
-          Version {APP_VERSION}. Free, with no account needed. Installed copies update themselves.
-        </p>
       </section>
 
       <section className={`page ${d.grid}`}>
@@ -67,12 +63,12 @@ export default async function DownloadPage(): Promise<React.JSX.Element> {
       <section className={`page ${d.notes}`}>
         <h2 className={d.h2}>After you install</h2>
         <ol className={d.steps}>
-          <li>Open AutoSermon and finish setup, or skip it. The speech model then downloads by itself.</li>
+          <li>Open AutoSermon and finish setup.</li>
           <li>Press Start in the Live transcription panel and say a reference, such as “John 3:16”.</li>
           <li>For a paid plan, sign in from Settings → Account.</li>
         </ol>
         <p className={d.small}>
-          Step by step: the <Link href="/docs?p=quickstart">quickstart</Link>.
+          <Link href="/docs?p=quickstart">Read the quickstart</Link>
         </p>
       </section>
     </>

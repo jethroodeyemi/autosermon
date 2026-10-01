@@ -123,7 +123,7 @@ const TemplatesModal: React.FC<{
   >
     {schedules.length === 0 ? (
       <Empty dashed>
-        <span>No saved schedules.</span>
+        <span>No saved schedules</span>
       </Empty>
     ) : (
       schedules.map((s) => (
@@ -604,12 +604,12 @@ export const TimerScreen: React.FC = () => {
       }
       const url = status.remoteUrl ?? (status.url ? `${status.url.replace(/\/$/, '')}/remote` : null)
       if (!url) {
-        push('error', 'The remote server started but reported no address. Check Settings → Network.')
+        push('error', 'No network address found. Check Settings → Network.')
         return
       }
       await api['system:clipboardWrite'](url)
       if (remotePin) push('success', `Remote link copied — ${url}`)
-      else push('warn', `Remote link copied. Set a remote PIN in Settings → Network before a phone can use it.`)
+      else push('warn', `Remote link copied. Set a remote PIN in Settings → Network to use it.`)
     } catch (err) {
       push('error', `Could not start the remote server. ${errText(err)}`)
     }
@@ -827,10 +827,9 @@ export const TimerScreen: React.FC = () => {
       />
       <ConfirmDialog
         open={pendingDelete !== null}
-        title="Delete session"
+        title={`Delete “${pendingDelete?.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
-        message={`“${pendingDelete?.name ?? ''}” will be removed from the schedule.`}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
           if (pendingDelete) void persist(sessions.filter((x) => x.id !== pendingDelete.id))
@@ -838,13 +837,13 @@ export const TimerScreen: React.FC = () => {
       />
       <ConfirmDialog
         open={pendingDeleteSchedule !== null}
-        title={pendingDeleteSchedule?.as === 'schedule' ? 'Delete schedule' : 'Delete template'}
+        title={`Delete “${pendingDeleteSchedule?.schedule.name ?? ''}”?`}
         danger
         confirmLabel="Delete"
         message={
           pendingDeleteSchedule?.schedule.id === schedule?.id
-            ? `“${pendingDeleteSchedule?.schedule.name ?? ''}” is loaded. Deleting it also clears the Timer.`
-            : `“${pendingDeleteSchedule?.schedule.name ?? ''}” will be deleted from the library.`
+            ? 'It is loaded. Deleting it also clears the Timer.'
+            : null
         }
         onClose={() => setPendingDeleteSchedule(null)}
         onConfirm={() => {
@@ -1053,7 +1052,7 @@ export const TimerScreen: React.FC = () => {
           {sessions.length === 0 ? (
             <div className={css.emptyWrap}>
               <Empty dashed>
-                <span style={{ color: 'var(--fg-muted)' }}>No sessions yet.</span>
+                <span style={{ color: 'var(--fg-muted)' }}>No sessions yet</span>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                   <Button
                     variant="primary"

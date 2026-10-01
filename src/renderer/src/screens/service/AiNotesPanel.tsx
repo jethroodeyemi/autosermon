@@ -48,7 +48,7 @@ export const AiNotesPanel: React.FC = () => {
   const send = useCallback(
     (note: AiNote) => {
       void goLive({ type: 'note', note }, null)
-      push('success', 'Note sent to the program output.')
+      push('success', 'Note sent to the output.')
     },
     [goLive, push]
   )
@@ -89,7 +89,7 @@ export const AiNotesPanel: React.FC = () => {
 
       {!enabled ? (
         <div className={s.dashed}>
-          <p className={s.dashedText}>Turn the sermon into short notes you can send live</p>
+          <p className={s.dashedText}>Notes from the sermon to send live</p>
           <Button size="md" onClick={toggle}>
             Enable AI notes
           </Button>

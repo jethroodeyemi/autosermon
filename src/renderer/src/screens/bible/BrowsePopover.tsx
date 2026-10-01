@@ -100,7 +100,7 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
           {books !== null && books.length === 0 && (
             <div className={s.browseEmpty}>
               <p className={s.popNote}>
-                {error ? `Could not read ${translation}. ${error}` : `${translation} is not installed.`}
+                {error ? `Could not read ${translation}. ${error}` : `${translation} is not installed`}
               </p>
               <Button size="xs" onClick={() => setReload((n) => n + 1)}>
                 Retry
@@ -130,7 +130,7 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
             )
           })}
           {books !== null && books.length > 0 && shownBooks.length === 0 && (
-            <p className={s.popNote}>No book matches “{filter.trim()}”.</p>
+            <p className={s.popNote}>No book matches “{filter.trim()}”</p>
           )}
         </div>
       </div>

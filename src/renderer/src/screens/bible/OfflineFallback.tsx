@@ -33,7 +33,7 @@ export const OfflineFallback: React.FC<OfflineFallbackProps> = ({ when }) => {
       <button
         type="button"
         className={s.fallbackChip}
-        title="Online search needs an AI provider. Click to set one up"
+        title="Online search needs an AI provider"
         onClick={() => setSettingsPage('ai')}
       >
         {AI_PROVIDER_NEEDED}
@@ -47,7 +47,7 @@ export const OfflineFallback: React.FC<OfflineFallbackProps> = ({ when }) => {
     <button
       type="button"
       className={s.fallbackChip}
-      title={`${reach.message ?? 'The AI provider did not answer.'}\nClick to go to AI providers`}
+      title={reach.message ?? 'The AI provider did not answer'}
       onClick={() => setSettingsPage('ai')}
     >
       Offline results

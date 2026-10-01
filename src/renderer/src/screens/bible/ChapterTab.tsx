@@ -250,7 +250,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       {noneInstalled || missing ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {noneInstalled ? 'No translations installed.' : `${translation} is not installed.`}
+            {noneInstalled ? 'No translations installed' : `${translation} is not installed`}
           </p>
           <Button variant="primary" size="md" onClick={() => setOverlay({ translationsModal: true })}>
             Install translations
@@ -259,7 +259,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
       ) : chapterVerses.length === 0 ? (
         <Empty className={s.grow}>
           <p className={s.emptyCopy}>
-            {loading ? 'Loading translations…' : 'No passage loaded.'}
+            {loading ? 'Loading translations…' : 'No passage loaded'}
           </p>
           {!loading && (
             <Button size="md" onClick={() => setBrowseOpen(true)}>

@@ -7,7 +7,9 @@
  */
 import { bibleCheckout, bibleId, BIBLE_REFUSE } from '@/lib/bibles'
 import { currentUser } from '@/lib/auth'
+import { billingMessage, CHECKOUT_FAILED, PAYMENTS_OFF } from '@/lib/billing'
 import { prisma } from '@/lib/db'
+import { CONTACT_EMAIL } from '@/lib/plans'
 import { stripeConfigured } from '@/lib/stripe'
 
 export const runtime = 'nodejs'
@@ -15,10 +17,10 @@ export const dynamic = 'force-dynamic'
 
 export async function POST(req: Request): Promise<Response> {
   if (!stripeConfigured()) {
-    return Response.json({ ok: false, error: 'Billing is not configured.' }, { status: 503 })
+    return Response.json({ ok: false, error: PAYMENTS_OFF }, { status: 503 })
   }
   const user = await currentUser()
-  if (!user) return Response.json({ ok: false, error: 'Sign in first.' }, { status: 401 })
+  if (!user) return Response.json({ ok: false, error: 'You are signed out. Sign in again.' }, { status: 401 })
 
   let body: Record<string, unknown>
   try {
@@ -36,7 +38,12 @@ export async function POST(req: Request): Promise<Response> {
     where: { userId: user.id },
     include: { organization: true }
   })
-  if (!membership) return Response.json({ ok: false, error: 'No workspace.' }, { status: 403 })
+  if (!membership) {
+    return Response.json(
+      { ok: false, error: `This account has no workspace. Email ${CONTACT_EMAIL} for help.` },
+      { status: 403 }
+    )
+  }
 
   try {
     const result = await bibleCheckout({
@@ -54,7 +61,6 @@ export async function POST(req: Request): Promise<Response> {
     }
     return Response.json({ ok: true, url: result.url })
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Could not start checkout.'
-    return Response.json({ ok: false, error: message }, { status: 502 })
+    return Response.json({ ok: false, error: billingMessage(err, CHECKOUT_FAILED) }, { status: 502 })
   }
 }

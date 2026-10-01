@@ -9,7 +9,7 @@ import f from './features.module.css'
 export const metadata: Metadata = {
   title: 'Features — AutoSermon',
   description:
-    'Verse detection, song following, the order of service, slides, themes, outputs and AI: what AutoSermon 1.0 does, and which parts need a paid plan.'
+    'Verse detection, song following, the order of service, slides, themes, screens and AI, and which parts need a paid plan.'
 }
 
 export default function FeaturesPage(): React.JSX.Element {
@@ -17,10 +17,7 @@ export default function FeaturesPage(): React.JSX.Element {
     <>
       <section className={`page ${f.head}`}>
         <h1 className={f.h1}>What AutoSermon does</h1>
-        <p className={s.sectionLede}>
-          Everything below is in version 1.0 and free, except where a plan is named. The AI features need an
-          AI provider of your own.
-        </p>
+        <p className={s.sectionLede}>All free, except where a plan is named.</p>
       </section>
 
       {FEATURE_ROWS.map((row, i) => (

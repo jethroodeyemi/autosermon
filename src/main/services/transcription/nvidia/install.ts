@@ -176,7 +176,7 @@ export const NVIDIA_MODELS: NvidiaModelDef[] = [
   {
     id: 'nvidia-nemotron-parakeet',
     name: 'NVIDIA Nemotron + Parakeet',
-    tag: 'accurate, settles fast',
+    tag: 'fast, accurate',
     stream: NEMOTRON_560,
     chunkSeconds: 0.56,
     settle: PARAKEET_V2
@@ -367,14 +367,18 @@ export const installNvidiaModel = async (
   const engine = await installEngine(ctx, progress)
   if (!engine.ok) return engine
   try {
+    const parts = def.stream.files.length + def.settle.files.length
+    let part = 0
     for (const c of [def.stream, def.settle]) {
       for (const [name, bytes] of c.files) {
+        part += 1
         const dest = path.join(componentDir(ctx, c), name)
         if ((await sizeOf(dest)) === bytes) {
           progress.onBytes?.(bytes)
           continue
         }
-        await fetchTo(ctx, { label: `${def.name} (${name})`, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, progress)
+        const label = `${def.name} (part ${part} of ${parts})`
+        await fetchTo(ctx, { label, url: `https://huggingface.co/${c.repo}/resolve/main/${name}`, bytes }, dest, progress)
         const got = await sizeOf(dest)
         if (got !== bytes) throw new Error(`The ${def.name} download was incomplete. Try again.`)
       }

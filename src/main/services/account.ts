@@ -266,14 +266,14 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
       const message =
         fromBody ??
         (res.status >= 500
-          ? `The AutoSermon server is not answering (${res.status}). Try again in a moment.`
+          ? 'The AutoSermon server is not answering. Try again in a moment.'
           : `Request failed (${res.status}).`)
       throw Object.assign(new Error(message), { status: res.status })
     }
 
     if (parseFailed) {
       throw Object.assign(
-        new Error(`Expected the AutoSermon server at ${GATEWAY}, but something else answered.`),
+        new Error('Could not reach the AutoSermon server. Check the internet connection.'),
         { status: res.status }
       )
     }
@@ -486,7 +486,7 @@ let clerk: ClerkSession | null = null
 
 const requireClerk = (): ClerkSession => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+    throw new Error('In-app sign-in is not available. Use the browser instead.')
   }
   if (!clerk) throw new Error('That sign-in is no longer open. Start again.')
   return clerk
@@ -535,7 +535,7 @@ const asError = (err: unknown): Error => {
 
 const formSignIn = async (ctx: ServiceContext, email: string, password: string): Promise<FormStep> => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+    throw new Error('In-app sign-in is not available. Use the browser instead.')
   }
   stopPolling()
   clerk = new ClerkSession(CLERK_FRONTEND_API)
@@ -569,7 +569,7 @@ const formSubmitCode = async (
 
 const formBeginReset = async (email: string): Promise<FormStep> => {
   if (!CLERK_FRONTEND_API) {
-    throw new Error('This build has no in-app sign-in configured. Use the browser instead.')
+    throw new Error('In-app sign-in is not available. Use the browser instead.')
   }
   clerk = new ClerkSession(CLERK_FRONTEND_API)
   try {

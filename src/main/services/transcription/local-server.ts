@@ -304,7 +304,7 @@ export class LocalServer {
 
   /** One pass over one buffer. Returns what was heard, or throws with a reason. */
   async transcribe(wav: Buffer, opts: DecodeOptions = {}): Promise<Hypothesis> {
-    if (!this.url) throw new Error('The local speech server is not running.')
+    if (!this.url) throw new Error('The speech engine is not running.')
     const bytes = new Uint8Array(wav.byteLength)
     bytes.set(wav)
     const form = new FormData()
@@ -336,7 +336,7 @@ export class LocalServer {
       clearTimeout(timer)
     }
     if (!res.ok) {
-      throw new Error(`The local speech server answered ${res.status}.`)
+      throw new Error('The speech engine could not transcribe that audio.')
     }
     const body = (await res.json().catch(() => null)) as {
       text?: unknown

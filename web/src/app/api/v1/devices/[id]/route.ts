@@ -7,6 +7,7 @@
  */
 import { currentUser } from '@/lib/auth'
 import { prisma } from '@/lib/db'
+import { CONTACT_EMAIL } from '@/lib/plans'
 
 export const runtime = 'nodejs'
 
@@ -15,11 +16,16 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ): Promise<Response> {
   const user = await currentUser()
-  if (!user) return Response.json({ ok: false, error: 'Not signed in.' }, { status: 401 })
+  if (!user) return Response.json({ ok: false, error: 'You are signed out. Sign in again.' }, { status: 401 })
 
   const { id } = await params
   const membership = await prisma.membership.findFirst({ where: { userId: user.id } })
-  if (!membership) return Response.json({ ok: false, error: 'No workspace.' }, { status: 403 })
+  if (!membership) {
+    return Response.json(
+      { ok: false, error: `This account has no workspace. Email ${CONTACT_EMAIL} for help.` },
+      { status: 403 }
+    )
+  }
 
   // Scoped to the caller's own organization: an id from another account must
   // not be revocable just because it was guessed.

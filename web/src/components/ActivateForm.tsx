@@ -39,9 +39,7 @@ export function ActivateForm({
           {done === 'approved' ? '✓' : '×'}
         </span>
         <h2 className={a.doneTitle}>{done === 'approved' ? 'Device connected' : 'Request declined'}</h2>
-        <p className={a.doneBody}>
-          {done === 'approved' ? 'You can return to AutoSermon' : 'You can close this tab'}
-        </p>
+        {done === 'approved' && <p className={a.doneBody}>Return to the app</p>}
       </div>
     )
   }

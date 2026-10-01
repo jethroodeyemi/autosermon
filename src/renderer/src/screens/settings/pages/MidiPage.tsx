@@ -16,7 +16,6 @@ import { Button, Card, Row, Select, useToast } from '@/components/ui'
 import { newId } from '@/lib/id'
 import { setMidiLearning } from '@/hooks/useMidi'
 import {
-  ActionRow,
   NoteRow,
   NumberRow,
   PageBusy,
@@ -209,7 +208,7 @@ export const MidiPage: React.FC = () => {
      * "no" — MIDI here is Chromium's Web MIDI, which exists in the renderer
      * and nowhere else — so the fallback dressed a certainty up as an attempt.
      */
-    push('error', 'No MIDI output connected. Connect one, then refresh.')
+    push('error', 'No MIDI output connected; connect one, then refresh devices.')
   }
 
   return (
@@ -233,7 +232,7 @@ export const MidiPage: React.FC = () => {
             </NoteRow>
           ) : null}
           <SelectRow
-            label="Listen to"
+            label="Input"
             desc={inputs.length === 0 ? 'No MIDI inputs connected' : undefined}
             value={inputs.some((i) => i.id === midi.inputId) ? midi.inputId : ''}
             options={[{ value: '', label: 'All inputs' }, ...inputs.map((i) => ({ value: i.id, label: i.label }))]}
@@ -279,26 +278,28 @@ export const MidiPage: React.FC = () => {
             ))
           )}
 
-          <ActionRow
-            label="Add a mapping"
-            button="Add mapping"
-            onClick={() => {
-              const binding: MidiBinding = {
-                id: newId(),
-                kind: 'note',
-                /*
-                 * Any channel until a control is learned: one controller on an
-                 * unknown channel is the common case, and narrowing it is the
-                 * rare one. Learning replaces this with the channel it heard.
-                 */
-                channel: 0,
-                number: 60,
-                action: 'nextSlide'
-              }
-              write([...bindings, binding])
-              setLearn(binding.id)
-            }}
-          />
+          <Row style={{ justifyContent: 'flex-end' }}>
+            <Button
+              onClick={() => {
+                const binding: MidiBinding = {
+                  id: newId(),
+                  kind: 'note',
+                  /*
+                   * Any channel until a control is learned: one controller on an
+                   * unknown channel is the common case, and narrowing it is the
+                   * rare one. Learning replaces this with the channel it heard.
+                   */
+                  channel: 0,
+                  number: 60,
+                  action: 'nextSlide'
+                }
+                write([...bindings, binding])
+                setLearn(binding.id)
+              }}
+            >
+              Add mapping
+            </Button>
+          </Row>
         </Card>
 
         <Card title="MIDI device">
@@ -338,11 +339,9 @@ export const MidiPage: React.FC = () => {
             max={127}
             onCommit={(velocity) => void patchSettings({ midi: { velocity } })}
           />
-          <ActionRow
-            label="Test MIDI note"
-            button="Send test note"
-            onClick={() => void sendTest()}
-          />
+          <Row style={{ justifyContent: 'flex-end' }}>
+            <Button onClick={() => void sendTest()}>Send test note</Button>
+          </Row>
         </Card>
       </Stack>
     </>

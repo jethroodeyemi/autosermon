@@ -161,6 +161,21 @@ const COLLECTION_FILES: Record<CollectionName, string> = {
   trash: 'trash.json'
 }
 
+/** Each collection as the operator knows it, for the toasts that name one. */
+const COLLECTION_LABELS: Record<CollectionName, string> = {
+  items: 'library items',
+  playlists: 'playlists',
+  folders: 'folders',
+  themes: 'themes',
+  templates: 'templates',
+  schedules: 'schedules',
+  layouts: 'display layouts',
+  props: 'props',
+  messages: 'messages',
+  messageThemes: 'message themes',
+  trash: 'deleted items'
+}
+
 const COLLECTION_VERSION = 1
 
 /**
@@ -790,11 +805,11 @@ class LibraryStore {
       const parked = `${file}.corrupt-${Date.now()}`
       try {
         await rename(file, parked)
-        this.ctx.toast('error', `${COLLECTION_FILES[name]} was damaged; the original is kept as ${basename(parked)}.`)
+        this.ctx.toast('error', `Your ${COLLECTION_LABELS[name]} could not be read and were reset. A copy is kept as ${basename(parked)}.`)
         log.warn(`library: kept the damaged file at ${parked}`)
       } catch (err) {
         log.error('library: could not park the damaged file', err)
-        this.ctx.toast('error', `${COLLECTION_FILES[name]} is damaged and could not be read.`)
+        this.ctx.toast('error', `Your ${COLLECTION_LABELS[name]} could not be read.`)
       }
       return { records: [], missing: true, version: 0 }
     }
@@ -1064,7 +1079,7 @@ class LibraryStore {
             wrote += 1
           } catch (err) {
             log.error(`library: could not write ${COLLECTION_FILES[name]}`, err)
-            this.ctx.toast('error', `Could not save your ${name}. Check disk space.`)
+            this.ctx.toast('error', `Could not save your ${COLLECTION_LABELS[name]}. Check disk space.`)
             // Keep it dirty so the next mutation retries the write.
             this.dirty.add(name)
           }
@@ -2586,7 +2601,7 @@ const mod: ServiceModule = {
         created.schedules.length
 
       if (total > 0) {
-        ctx.toast('success', `Imported ${total} record${total === 1 ? '' : 's'} from ${paths.length} file(s).`)
+        ctx.toast('success', `Imported ${total} item${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
       }
       for (const problem of problems.slice(0, 3)) ctx.toast('warn', problem)
 
@@ -2851,7 +2866,7 @@ const mod: ServiceModule = {
       }
 
       ctx.emit({ type: 'library:changed' })
-      ctx.toast('success', `Restored ${created.items.length} item(s) from ${basename(file)}.`)
+      ctx.toast('success', `Restored ${created.items.length} item${created.items.length === 1 ? '' : 's'} from ${basename(file)}.`)
       log.info(`library: restored from ${file}`)
       return { ok: true, kind: 'backup' as AutoSermonDocKind, created }
     })

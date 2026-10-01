@@ -358,7 +358,7 @@ test('several selected tiles are deleted together, after one question that count
 
   const ask = h.page.getByRole('dialog', { name: 'Delete 2 media files?' })
   await expect(ask, 'deleting a selection did not ask first, with the count').toBeVisible()
-  await expect(ask).toContainText('2 files will be removed from the media library')
+  await expect(ask).toContainText('2 files will also be removed from any slide that uses them')
   await ask.getByRole('button', { name: 'Delete', exact: true }).click()
 
   await expect.poll(async () => (await tileIds()).length, { timeout: 8000 }).toBe(3)

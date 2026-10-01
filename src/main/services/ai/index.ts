@@ -555,7 +555,7 @@ const mod: ServiceModule = {
       })
 
       if (slides.length === 0) {
-        ctx.toast('info', 'Nothing to recap. No points or verses were found in this service.')
+        ctx.toast('info', 'Nothing to recap. No points or verses were found.')
         return []
       }
       // Cloud's polish was metered by the gateway as it answered; a church's

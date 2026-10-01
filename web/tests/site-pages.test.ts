@@ -744,9 +744,10 @@ describe('download page', () => {
     const live = await publishedPlatforms()
     const page = await anonPage('/download')
     const text = norm(await page.locator('main').innerText())
-    expect(text).toContain(`Version ${APP_VERSION}`)
     for (const dl of DOWNLOADS) {
       expect(text, dl.os).toContain(dl.os)
+      // Each card's meta line carries the shipped version.
+      expect(dl.meta, dl.os).toContain(`v${APP_VERSION}`)
       expect(text, dl.meta).toContain(dl.meta)
       expect(text, dl.req).toContain(norm(dl.req))
       // The call to action only appears for a platform that has a build. A

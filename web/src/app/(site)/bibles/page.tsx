@@ -27,8 +27,8 @@ export default function BiblesPage(): React.JSX.Element {
           Official translations
         </h2>
         <p className={b.p}>
-          These are free to install from Official translations in the translations window. The King James Version
-          comes installed.
+          Free to install from Official translations in the translations window. The King James Version comes
+          installed.
         </p>
         <ul className={b.names}>
           {OFFICIAL_TRANSLATIONS.map((t) => (
@@ -39,8 +39,7 @@ export default function BiblesPage(): React.JSX.Element {
           ))}
         </ul>
         <p className={b.note}>
-          To open the translations window, go to the Bible screen, open the translation picker and choose Get more
-          translations.
+          To open the translations window, choose Get more translations in the Bible screen’s translation picker.
         </p>
       </section>
 
@@ -48,7 +47,7 @@ export default function BiblesPage(): React.JSX.Element {
         <h2 id="free-to-download" className={b.h2}>
           Free to download
         </h2>
-        <p className={b.p}>Public-domain and openly licensed text. Check each translation’s licence before you use it.</p>
+        <p className={b.p}>Public-domain and openly licensed text. Check each translation’s licence.</p>
         <div className={b.sources}>
           {BIBLE_SOURCES.map((source) => (
             <article key={source.name} className={b.source}>
@@ -119,14 +118,10 @@ export default function BiblesPage(): React.JSX.Element {
         </h2>
         <p className={b.p}>
           NIV, NKJV, NLT, ESV, CSB, NASB, The Message, AMP, AMPC and most other modern translations are under
-          copyright. Their text cannot be downloaded freely, and copies offered without the publisher’s permission
-          are unlicensed.
+          copyright. Copies offered without the publisher’s permission are unlicensed.
         </p>
         <ul className={b.list}>
-          <li>
-            Licensed translations are sold in the translations window, under Official translations, once each
-            publisher’s licence is in place.
-          </li>
+          <li>Those licensed to AutoSermon are sold in the translations window, under Official translations.</li>
           <li>A church that holds a licence for a translation can import its licensed files with Import files.</li>
           <li>Licences are granted by each publisher’s permissions office.</li>
         </ul>

@@ -23,14 +23,14 @@ export interface SnapState {
 type HandleId = 'nw' | 'n' | 'ne' | 'w' | 'e' | 'sw' | 's' | 'se'
 
 const HANDLES: Array<{ id: HandleId; x: number; y: number; cls: string; title: string }> = [
-  { id: 'nw', x: 0, y: 0, cls: s.hNW, title: 'Resize from the top-left corner' },
-  { id: 'n', x: 50, y: 0, cls: s.hN, title: 'Resize from the top edge' },
-  { id: 'ne', x: 100, y: 0, cls: s.hNE, title: 'Resize from the top-right corner' },
-  { id: 'w', x: 0, y: 50, cls: s.hW, title: 'Resize from the left edge' },
-  { id: 'e', x: 100, y: 50, cls: s.hE, title: 'Resize from the right edge' },
-  { id: 'sw', x: 0, y: 100, cls: s.hSW, title: 'Resize from the bottom-left corner' },
-  { id: 's', x: 50, y: 100, cls: s.hS, title: 'Resize from the bottom edge' },
-  { id: 'se', x: 100, y: 100, cls: s.hSE, title: 'Resize from the bottom-right corner' }
+  { id: 'nw', x: 0, y: 0, cls: s.hNW, title: 'Resize top-left' },
+  { id: 'n', x: 50, y: 0, cls: s.hN, title: 'Resize top' },
+  { id: 'ne', x: 100, y: 0, cls: s.hNE, title: 'Resize top-right' },
+  { id: 'w', x: 0, y: 50, cls: s.hW, title: 'Resize left' },
+  { id: 'e', x: 100, y: 50, cls: s.hE, title: 'Resize right' },
+  { id: 'sw', x: 0, y: 100, cls: s.hSW, title: 'Resize bottom-left' },
+  { id: 's', x: 50, y: 100, cls: s.hS, title: 'Resize bottom' },
+  { id: 'se', x: 100, y: 100, cls: s.hSE, title: 'Resize bottom-right' }
 ]
 
 /** Smallest region the operator can make, in percent of the canvas. */

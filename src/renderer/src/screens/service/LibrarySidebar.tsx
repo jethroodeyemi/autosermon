@@ -271,7 +271,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
       try {
         const sessions = await window.autosermon['timer:sessionFromPlaylist'](p.id)
         if (sessions.length === 0) {
-          push('warn', `“${p.name}” has nothing that can become a timed session.`)
+          push('warn', `“${p.name}” has nothing to schedule.`)
           return
         }
         const now = Date.now()
@@ -470,7 +470,7 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
           }
         }
       } catch (err) {
-        push('error', `That did not work. ${err instanceof Error ? err.message : ''}`.trim())
+        push('error', `Could not save. ${err instanceof Error ? err.message : ''}`.trim())
       }
     },
     [createPlaylist, folders, playlist, playlists, prompt, push, refreshLibrary, savePlaylist, showPlaylist]
