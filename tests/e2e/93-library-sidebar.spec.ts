@@ -81,6 +81,24 @@ test.describe('one tab', () => {
     const name = playlists.find((p) => p.id === active)!.name
     await expect(listTitle()).toHaveText(`${name} · ${order.length}`)
   })
+
+  test('the item open in the middle is outlined in the list, like its playlist', async () => {
+    const order = await runningOrder()
+    const row = (name: string) => bottom().locator('button', { hasText: name }).first()
+    await row(order[1]).click()
+    await expect.poll(() => storeState<string>(h.page, 'activeItemId')).toBeTruthy()
+    // Drawn, not only classed: the plain row's transparent border used to win over the open one's.
+    const drawn = (name: string) =>
+      row(name).evaluate((el) => {
+        const cs = getComputedStyle(el)
+        return { border: cs.borderTopColor, shadow: cs.boxShadow }
+      })
+    const open = await drawn(order[1])
+    const other = await drawn(order[0])
+    expect(open.border).not.toBe('rgba(0, 0, 0, 0)')
+    expect(open.shadow).not.toBe('none')
+    expect(other.shadow).toBe('none')
+  })
 })
 
 test.describe('a playlist in the lower list', () => {

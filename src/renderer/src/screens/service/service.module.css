@@ -171,9 +171,16 @@
   gap: 2px;
 }
 
-.navRowOn {
+/*
+ * The item open in the middle: outlined like its playlist and its selected
+ * slide. Two classes, because .libRow comes later in this file and its
+ * transparent border and background used to win, so no item ever looked open.
+ */
+.libRow.navRowOn,
+.libRow.navRowOn:hover {
   background: var(--surface);
-  border-color: var(--border-strong);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
   color: var(--fg);
 }
 
