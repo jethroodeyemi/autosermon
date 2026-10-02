@@ -609,6 +609,36 @@ const repairRefSeparators = (text: string): string =>
   )
 
 /**
+ * "Psalm 11. 119, verse 11" is Psalm 119:11.
+ *
+ * The speaker started the chapter, stopped, and said it again whole: on s12 of
+ * 2 October "Psalm 11." settled, then "119, verse 11 said, I have hidden your
+ * word in my heart". The chapter and verse that follow have no book of their
+ * own, so the parser gave them to Psalm 11 and threw them away, Psalm 11
+ * having seven verses; what went up was Psalm 11:1, and never Psalm 119:11.
+ *
+ * Read as the book said again only when that is the one reading there is:
+ * straight after the first number, both numbers chapters of the book, the
+ * verse in the second, and the second too large to be a verse of the first —
+ * "John 3. 16" is still John 3:16.
+ */
+const restatedChapter = (text: string): string =>
+  text.replace(
+    /\b((?:[1-3]\s+|first\s+|second\s+|third\s+)?[A-Za-z]{2,}\.?)\s+(\d{1,3})\s*[.,;]\s*(\d{1,3}):(\d{1,3})\b/gi,
+    (whole: string, name: string, firstText: string, chapterText: string, verseText: string) => {
+      const book = findBook(name.trim())
+      if (!book) return whole
+      const first = Number(firstText)
+      const chapter = Number(chapterText)
+      const verse = Number(verseText)
+      if (first < 1 || first > book.chapters || chapter < 1 || chapter > book.chapters) return whole
+      if (verse < 1 || verse > verseCount(book.index, chapter)) return whole
+      if (chapter <= verseCount(book.index, first)) return whole
+      return `${name} ${chapter}:${verse}`
+    }
+  )
+
+/**
  * "read from 39 to 44, John 11" is John 11:39-44.
  *
  * Preachers give a reading both ways round, and only one of them was
@@ -724,10 +754,12 @@ export const normaliseForDetection = (text: string, provisional = false): string
      * "thirty nine to forty four, John eleven" — after. The rewrite does not
      * match its own output, so running it twice changes nothing else.
      */
-    canonicaliseRefs(
-      repairRefSeparators(
-        versesBeforeBook(
-          ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(spokenRefInWords(text, provisional), provisional)))))
+    restatedChapter(
+      canonicaliseRefs(
+        repairRefSeparators(
+          versesBeforeBook(
+            ordinalVerses(joinSpokenVerse(normaliseNumberWords(versesBeforeBook(misheardVerse(spokenRefInWords(text, provisional), provisional)))))
+          )
         )
       )
     )
@@ -1208,6 +1240,34 @@ const endsOnBookName = (line: string): boolean => {
 const PENDING_MS = 2_500
 
 /**
+ * Words that stop on a chapter, as a reference still being given does: on its
+ * number, or on its number and the word that announces the verse.
+ *
+ * Only a number at the very end used to count. NVIDIA's recogniser settles a
+ * paragraph in pieces while the speaker is mid-sentence, and on s08 it settled
+ * "Psalm 150 verse" and "Exodus chapter. 14 verse" a second before the verse
+ * came. A line that ends on "verse" is the least finished reference there is,
+ * and both chapters went up at their first verse, over the verse being named.
+ * The words of a range count the same way: "verses 10 to" has not finished.
+ */
+const OPEN_ENDED = /\b\d{1,3}\s*[.,!?]?(?:\s*(?:chapters?|verses?|versus|to|through|thru|until|and|[-–]))?\s*[.,:!?]?\s*$/i
+
+/**
+ * How long, at most, a chapter waits while the speaker is still saying it.
+ *
+ * The wait above is a guess at how long a verse takes to follow its chapter,
+ * and on s08 the speaker took longer: "Matthew chapter 17." settled, and the
+ * newest words 2.5 s later were "Twenty Matthew chapter seventeen" — the
+ * reference said again, its verse half a second away. The chapter went up at
+ * its first verse for that half second. While the newest unsettled words still
+ * end on the same chapter, the wait goes on, a pass at a time, up to this.
+ * Silence, or anything else said, ends it where it always ended.
+ */
+const PENDING_SAYING_MS = 6_000
+/** How soon a chapter still being said is looked at again: about one pass. */
+const PENDING_RECHECK_MS = 500
+
+/**
  * How much of a verse's wording the new words must share for it to be the
  * verse being read — the requests layer's bar for the same question.
  */
@@ -1303,6 +1363,7 @@ export const createDetector = (
     return why.length > 0 && telling.every((w) => announced.has(w))
   }
   const onDetection = (detection: Detection): void => {
+    if (detection.kind === 'direct' && !isChapterOpener(detection)) versesRaised += 1
     if (!isChapterOpener(detection)) {
       const now = Date.now()
       versesUp = [
@@ -1328,8 +1389,8 @@ export const createDetector = (
   let window: string[] = []
   /** The last line whole, to tell what the next one adds. */
   let lastLine = ''
-  /** The last provisional line, and what it named, for the same question there. */
-  let lastProvisional: { line: string; found: Detection[] } = { line: '', found: [] }
+  /** The last provisional line, what it named and when, for the same question there. */
+  let lastProvisional: { line: string; found: Detection[]; at: number } = { line: '', found: [], at: 0 }
   /**
    * References raised from unsettled words, until those words settle.
    *
@@ -1369,7 +1430,28 @@ export const createDetector = (
    * screen and the verse that was actually asked for nowhere, so it waits to
    * see whether the next window finishes the sentence.
    */
-  let pending: { detections: Detection[]; line: string } | null = null
+  let pending: {
+    detections: Detection[]
+    line: string
+    /** When the words that named it settled. */
+    since: number
+    /** `versesRaised` when it began to wait. */
+    seq: number
+    /** The emit of the line that named it, so it carries that line's heardAt. */
+    emit: (found: Detection[]) => void
+  } | null = null
+  /*
+   * How many verses have been raised, so a chapter still waiting can tell that
+   * a verse went up after it was named.
+   *
+   * A chapter held back and then let go goes up after whatever was raised
+   * while it waited, and takes the screens from it. On s12 "Psalm 11." waited,
+   * "119, verse 11" was read two seconds later as Psalm 119:11, and letting
+   * the chapter go after that would have put Psalm 11:1 over the verse the
+   * speaker had corrected himself to. The screens have moved past a chapter
+   * once a verse has gone up after it, so it is dropped.
+   */
+  let versesRaised = 0
   let pendingTimer: NodeJS.Timeout | null = null
   /**
    * The chapter last named out loud, so a bare verse can be placed in it.
@@ -1751,6 +1833,61 @@ export const createDetector = (
   const readLine = (text: string): Detection[] => verseLaterInLine(text, preferVerses(tier1(text)))
 
   /**
+   * Whether the speaker is still giving a chapter that is waiting for its
+   * verse. See PENDING_SAYING_MS.
+   *
+   * Asked of the unsettled words heard since the chapter settled: the few
+   * that came after it, when they carry on with numbers or "verse" — "Twenty
+   * Matthew chapter seventeen", "verse", "One nine verse eleven said" — or,
+   * where the chapter cannot be found in them, words that still end on that
+   * same chapter. Anything else said, or nothing said at all, and it is not.
+   * Read with the parser alone, so asking fetches no verses and leaves
+   * nothing behind.
+   */
+  const STILL_SAYING_WORDS = 8
+  const stillSaying = (held: { detections: Detection[]; line: string; since: number }): boolean => {
+    const bible = ctx.services.bible
+    const newest = lastProvisional
+    if (!bible || !newest.line || newest.at <= held.since) return false
+    if (Date.now() - held.since >= PENDING_SAYING_MS) return false
+    const key = (w: string): string => w.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '')
+    const said = newest.line.split(/\s+/).filter(Boolean)
+    const saidKeys = said.map(key)
+    const heldKeys = held.line.split(/\s+/).filter(Boolean).map(key).filter(Boolean).slice(-4)
+    // Where the words that settled end in the words still arriving.
+    for (let i = saidKeys.length - heldKeys.length; heldKeys.length && i >= 0; i--) {
+      if (!heldKeys.every((k, j) => saidKeys[i + j] === k)) continue
+      const after = said.slice(i + heldKeys.length)
+      if (!after.length) return false
+      // Read as numbers whether or not a book armed them: "One nine" is a chapter still being said.
+      const spoken = normaliseNumberWords(`verse ${after.join(' ')}`).replace(/^verse\s+/i, '')
+      /*
+       * A verse named straight after it, whether or not anything has read it
+       * yet. On s12 "Psalm 11." settled and the next words were "One nine verse
+       * eleven said, I have hidden your word" — Psalm 119:11, its chapter
+       * garbled, which only the settled reading two seconds later could read.
+       * The chapter on its own is not what was asked for.
+       */
+      if (/^(?:\S+\s+){0,3}(?:verses?|versus)\s+\d/i.test(spoken)) return true
+      if (after.length > STILL_SAYING_WORDS) return false
+      return /\b(?:\d{1,3}|verses?|versus|chapters?)\b/i.test(spoken)
+    }
+    if (!OPEN_ENDED.test(normaliseNumberWords(newest.line))) return false
+    const tail = said.slice(-8).join(' ')
+    let refs: VerseRef[] = []
+    try {
+      refs = bible.parse(normaliseForDetection(tail, true))
+    } catch {
+      return false
+    }
+    return refs.some(
+      (r) =>
+        !r.pastTheEnd &&
+        held.detections.some((h) => h.verses[0]?.bookIndex === r.bookIndex && h.verses[0]?.chapter === r.chapter)
+    )
+  }
+
+  /**
    * Anything that reads as a scripture reference.
    *
    * Two forms. Written — "Romans 8:28", "1 Cor 13:4-7". And spoken, which the
@@ -2103,7 +2240,7 @@ export const createDetector = (
        * completes it.
        */
       const inLine = /\d{1,3}\s*:\s*\d{1,3}/.test(said) ? preferVerses(tier1(line, true)).filter(ownVerse) : []
-      lastProvisional = { line, found: inLine }
+      lastProvisional = { line, found: inLine, at: Date.now() }
       if (!inLine.length) return
       const namedNow = new Set(arrived ? preferVerses(tier1(arrived, true)).map((d) => d.ref) : [])
       const fresh = [
@@ -2181,19 +2318,53 @@ export const createDetector = (
         pending = null
       }
 
+      /* A chapter that waited goes up, unless a verse went up while it waited (see versesRaised). */
+      const letGo = (held: NonNullable<typeof pending>): void => {
+        if (versesRaised > held.seq) return
+        held.emit(held.detections)
+      }
+
+      /*
+       * A chapter waiting for its verse: let go after `ms`, unless the speaker
+       * is still saying it then, in which case it waits a pass more.
+       */
+      const hold = (held: NonNullable<typeof pending>, ms: number): void => {
+        if (pendingTimer) clearTimeout(pendingTimer)
+        pending = held
+        pendingTimer = setTimeout(() => {
+          pendingTimer = null
+          if (pending !== held) return
+          if (stillSaying(held)) {
+            hold(held, PENDING_RECHECK_MS)
+            return
+          }
+          pending = null
+          letGo(held)
+        }, ms)
+        pendingTimer.unref?.()
+      }
+
       /*
        * Finish the reference the last window started, if this one does.
        *
-       * Only when this line opens with a bare number: the whole point is that
-       * the recogniser split "Judges four verse one" across the cut, not that
-       * any two lines may be glued together.
+       * Only when the words after it open with a bare number: the whole point
+       * is that the recogniser split "Judges four verse one" across the cut,
+       * not that any two lines may be glued together.
+       *
+       * The words after it, and not this line. The line is the last three
+       * paragraphs and opens on the oldest of them, so it almost never opened
+       * with the number, and gluing it to the held line put the cut between
+       * two paragraphs that were never said one after the other.
        */
+      /* A chapter this line did not finish, let go once the line's own references are out. */
+      let waited: NonNullable<typeof pending> | null = null
       if (pending) {
         const held = pending
         clearPending()
         let completed = false
-        if (opensWithBareNumber(line)) {
-          const joined = preferVerses(tier1(`${held.line} ${line}`))
+        const after = newWordsOf(held.line, line)
+        if (opensWithBareNumber(after)) {
+          const joined = preferVerses(tier1(`${held.line} ${after}`))
           const better = joined.filter(
             (candidate) =>
               !isChapterOpener(candidate) &&
@@ -2204,8 +2375,11 @@ export const createDetector = (
             completed = true
           }
         }
-        // Nothing finished it, so the chapter was what was meant after all.
-        if (!completed) emit(held.detections)
+        // Nothing finished it, so the chapter was what was meant after all — unless it is still being said.
+        if (!completed) {
+          if (stillSaying(held)) hold(held, PENDING_RECHECK_MS)
+          else waited = held
+        }
       }
 
       /*
@@ -2282,24 +2456,14 @@ export const createDetector = (
       /*
        * A chapter-only reference at the very end of a line is provisional; one
        * in the middle is not, because the speaker moved on without giving a
-       * verse.
+       * verse. The end of a line is its number, or its number and "verse"
+       * (see OPEN_ENDED).
        */
       // Normalised, because "Genesis one" ends on a number that is a word.
-      const trailing = /\b\d{1,3}\s*[.,!?]?\s*$/.test(normaliseNumberWords(line))
+      const trailing = OPEN_ENDED.test(normaliseNumberWords(line))
       const provisional = trailing ? direct.filter(isChapterOpener) : []
       emit(direct.filter((d) => !provisional.includes(d)))
       if (arrived) readHeardCitations(arrived, [...inWindow, ...direct], emit)
-
-      if (provisional.length) {
-        pending = { detections: provisional, line }
-        pendingTimer = setTimeout(() => {
-          const held = pending
-          pending = null
-          pendingTimer = null
-          if (held) emit(held.detections)
-        }, PENDING_MS)
-        pendingTimer.unref?.()
-      }
 
       /*
        * A reference the recogniser split in half.
@@ -2325,11 +2489,23 @@ export const createDetector = (
        * reference whatever punctuation the recogniser put on it: "Revelations."
        * followed by "One verse one." is one sentence that was cut in half, and
        * whisper ends almost every window with a full stop.
+       *
+       * Joined to the words that arrived after it, not to this line. The line
+       * is the last three paragraphs and opens on the oldest of them, so the
+       * join put the end of the window before next to the start of one said a
+       * minute earlier. On s08 the previous window ended "we are going to thank
+       * him again in Luke." and this one opened on "One minute of God
+       * withdrawing that edge" — "Luke. One" — and Luke 1:1 went up while the
+       * preacher was announcing Luke 17:11-19.
        */
       const unfinished = previous ? endsOnBookName(previous) : false
-      if (previous && (unfinished || !/[.!?]["')\]]*\s*$/.test(previous))) {
-        emit(newlySaid(preferVerses(tier1(`${previous} ${line}`)), before))
+      if (previous && arrived && (unfinished || !/[.!?]["')\]]*\s*$/.test(previous))) {
+        emit(newlySaid(preferVerses(tier1(`${previous} ${arrived}`)), before))
       }
+
+      // The chapter the last line left waiting, now that this line's own references are out; then this line's.
+      if (waited) letGo(waited)
+      if (provisional.length) hold({ detections: provisional, line, since: Date.now(), seq: versesRaised, emit }, PENDING_MS)
 
 
       /*
@@ -2407,7 +2583,7 @@ export const createDetector = (
       recent.clear()
       window = []
       lastLine = ''
-      lastProvisional = { line: '', found: [] }
+      lastProvisional = { line: '', found: [], at: 0 }
       awaitingSettle.clear()
       heardCitations = []
       citationsHeard.clear()
