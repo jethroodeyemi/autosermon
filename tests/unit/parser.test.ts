@@ -226,6 +226,18 @@ describe('a full stop between a chapter and a number', () => {
       expect(parseReferences(text).map(formatRef), text).toEqual([expected])
     }
   })
+
+  /*
+   * s08 at 23:00: "in Luke. chapter 17 from verse 11 to 19. Chapter 17 verse
+   * 11 to 19." The range's end read "19. 17" as chapter 19 verse 17, and Luke
+   * 17:11-19:17 went on the screens.
+   */
+  it('does not end a range in the next sentence’s chapter', () => {
+    expect(parseReferences('in Luke. 17:11-19. 17:11-19. Is this a story of 10 lepers').map(formatRef)).toEqual(['Luke 17:11-19'])
+    expect(parseReferences('Luke 17:11-19. 18 people came back').map(formatRef)).toEqual(['Luke 17:11-19'])
+    // Written as a range across chapters, it still is one.
+    expect(parseReferences('Genesis 1:1-2:3').map(formatRef)).toEqual(['Genesis 1:1-2:3'])
+  })
 })
 
 describe('two verses joined by "and"', () => {

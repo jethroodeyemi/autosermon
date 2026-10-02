@@ -307,7 +307,21 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
           const colonEnd = at(COLON, s, after)
           if (colonEnd >= 0) {
             const b = intAt(s, colonEnd)
-            if (b >= 0) {
+            /*
+             * A full stop and a space before a number that is a chapter and
+             * verse of its own, or that a sentence carries on from, ends the
+             * sentence, not the range: a preacher giving the passage twice,
+             * "Luke. 17:11-19. 17:11-19.", went on the screens as Luke
+             * 17:11-19:17.
+             */
+            const numberEnd = INT.lastIndex
+            const stopped =
+              b >= 0 &&
+              /^[ \t]*\.[ \t]+$/.test(s.slice(after, colonEnd)) &&
+              (/^[ \t]*[:.]\d/.test(s.slice(numberEnd)) || opensSentence(s, after, colonEnd, numberEnd))
+            if (stopped) {
+              endVerse = a
+            } else if (b >= 0) {
               endChapter = a
               endVerse = b
               after = INT.lastIndex
