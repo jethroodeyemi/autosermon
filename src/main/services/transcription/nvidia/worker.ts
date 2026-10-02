@@ -264,6 +264,20 @@ const main = async (): Promise<void> => {
         close(String(online.getResult(stream).text ?? '').trim())
         stream = online.createStream()
         if (!queue.length && !settling) post({ type: 'finished' })
+      } else if (m.type === 'abandon') {
+        /*
+         * Stopping, with settling behind: the sentences not yet started are
+         * given up, and the one being read is let finish — its read runs on a
+         * native thread, and ending this thread under it aborted the whole
+         * app (0xc0000409, at Stop after a long service). settleNext posts
+         * 'finished' once that read is back.
+         */
+        finishing = true
+        if (settling) queue.splice(1)
+        else {
+          queue.length = 0
+          post({ type: 'finished' })
+        }
       }
     } catch (err) {
       post({ type: 'error', message: err instanceof Error ? err.message : String(err), fatal: false })

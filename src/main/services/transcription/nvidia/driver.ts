@@ -40,6 +40,8 @@ const GATE_SLICE_SECONDS = 1
 const LOAD_TIMEOUT_MS = 60_000
 /** How long a stop waits for the last sentences to settle. */
 const FINISH_TIMEOUT_MS = 8_000
+/** Then how long the one read already under way may take to come back, once the rest are given up. */
+const ABANDON_TIMEOUT_MS = 20_000
 /** A record of each sentence settled, whether it was sung and how long its reading took; off unless named. */
 const SETTLE_LOG = process.env.AUTOSERMON_SETTLE_LOG ?? ''
 
@@ -240,17 +242,37 @@ export class NvidiaDriver implements TranscriptionDriver {
     const worker = this.worker
     this.running = false
     if (worker) {
+      const finished = (ms: number, send: string): Promise<boolean> =>
+        new Promise<boolean>((resolve) => {
+          const timer = setTimeout(() => resolve(false), ms)
+          this.finished = () => {
+            clearTimeout(timer)
+            resolve(true)
+          }
+          worker.postMessage({ type: send })
+        })
       // The sentence being spoken is closed, and everything waiting is read again first.
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(resolve, FINISH_TIMEOUT_MS)
-        this.finished = () => {
-          clearTimeout(timer)
-          resolve()
-        }
-        worker.postMessage({ type: 'finish' })
-      })
+      let done = await finished(FINISH_TIMEOUT_MS, 'finish')
+      // Settling fell behind: what is still waiting is given up, and the read under way is let finish.
+      if (!done) done = await finished(ABANDON_TIMEOUT_MS, 'abandon')
       this.finished = null
-      await worker.terminate()
+      if (done) {
+        await worker.terminate()
+      } else {
+        /*
+         * A read that has not come back is still running natively, and ending
+         * the thread under it takes the app down with it. The thread is let
+         * go instead, and ended when it does answer.
+         */
+        log.warn('nvidia: the engine was still reading at stop; it will be ended when it finishes')
+        worker.unref()
+        const late = (m: WorkerOut): void => {
+          if (m.type !== 'finished') return
+          worker.off('message', late)
+          void worker.terminate()
+        }
+        worker.on('message', late)
+      }
     }
     this.worker = null
     this.gateTail = Buffer.alloc(0)
