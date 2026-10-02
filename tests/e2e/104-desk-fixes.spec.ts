@@ -242,3 +242,47 @@ test.describe('editing a slide’s words', () => {
     await h.page.evaluate(() => window.__STORE__.getState().setOverlay({ editorOpen: false }))
   })
 })
+
+/* ------------------------------------------ the transcript dragged up */
+
+test('the transcript dragged all the way up leaves the list above its header, at any window height', async () => {
+  const { page } = h
+  await goTo(page, 'bible')
+  const group = '[data-panel-group="leftColumn"]'
+  const list = page.locator(`${group} > [data-panel="list"]`)
+  const transcript = page.locator(`${group} > [data-panel="transcript"]`)
+  const header = list.getByText('Paraphrase', { exact: true })
+  const box = async (l: typeof list) => (await l.boundingBox())!
+
+  // A real drag, past the top of the window.
+  const handle = await box(page.locator(`${group} > [role="separator"]`))
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2)
+  await page.mouse.down()
+  for (const y of [400, 200, 60, 0]) await page.mouse.move(handle.x + handle.width / 2, y, { steps: 4 })
+  await page.mouse.up()
+
+  const clear = async (): Promise<void> => {
+    expect((await box(list)).height).toBeGreaterThanOrEqual(159)
+    // The Detected header used to run under the transcript's.
+    const words = await box(header)
+    expect(words.y + words.height).toBeLessThanOrEqual((await box(transcript)).y)
+  }
+  await clear()
+
+  // A smaller window takes its height from the transcript, not from the list.
+  const resize = (w: number, ht: number): Promise<void> =>
+    h.app.evaluate(({ BrowserWindow }, [width, height]) => {
+      BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.isVisible())?.setSize(width, height)
+    }, [w, ht])
+  const [w0, h0] = await h.app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows().find((b) => !b.isDestroyed() && b.isVisible())!.getSize()
+  )
+  await resize(w0, 640)
+  await page.waitForTimeout(250)
+  await clear()
+  expect((await box(transcript)).height).toBeGreaterThanOrEqual(149)
+
+  await resize(w0, h0)
+  await page.locator(`${group} > [role="separator"]`).dblclick()
+  await goTo(page, 'service')
+})

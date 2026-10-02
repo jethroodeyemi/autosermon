@@ -17,7 +17,8 @@ import { TranscriptPanel } from './TranscriptPanel'
 import r from './rail.module.css'
 
 const PANELS: PanelSpec[] = [
-  { id: 'list', flex: true },
+  // Room for the list's header and its first row: the Detected header alone is about 110 px.
+  { id: 'list', flex: true, minSize: 160 },
   { id: 'transcript', defaultSize: 320, minSize: 150, maxSize: 900 }
 ]
 const PANEL_IDS = PANELS.map((p) => p.id)

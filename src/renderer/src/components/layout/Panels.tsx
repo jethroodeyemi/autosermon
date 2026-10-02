@@ -19,6 +19,10 @@ export interface PanelSpec {
   id: string
   /** Starting size in px. Ignored when `flex` is true. */
   defaultSize?: number
+  /**
+   * On the flex panel, the least it keeps: the other panels stop growing
+   * there, and give way when the window is too small for both.
+   */
   minSize?: number
   maxSize?: number
   /** The flexible pane. Exactly one panel per group should set this. */
@@ -89,7 +93,29 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
   }, [initialSizes])
 
   const containerRef = useRef<HTMLDivElement>(null)
-  const drag = useRef<{ panelId: string; start: number; startSize: number; sign: 1 | -1 } | null>(null)
+  const flexPanel = visible.find((p) => p.flex)
+  const shownSize = (panelId: string): number | null => {
+    const el = containerRef.current?.querySelector<HTMLElement>(`:scope > [data-panel="${panelId}"]`)
+    return el ? (horizontal ? el.offsetWidth : el.offsetHeight) : null
+  }
+  /**
+   * The most a panel may grow to now: no more than the flex panel can give
+   * up above its own minimum. Without one the flex panel was pressed to
+   * nothing, and its header ran under the panel being dragged.
+   */
+  const roomFor = (current: number): number => {
+    const flexMin = flexPanel?.minSize
+    const flexSize = flexPanel ? shownSize(flexPanel.id) : null
+    if (flexMin === undefined || flexSize === null) return Infinity
+    return current + Math.max(0, flexSize - flexMin)
+  }
+  /** Where a resize starts from: the size on screen, which a small window can hold under the size kept. */
+  const startOf = (panelId: string): number => {
+    const kept = sizes[panelId] ?? 260
+    const shown = flexPanel?.minSize === undefined ? null : shownSize(panelId)
+    return shown === null ? kept : Math.min(kept, shown)
+  }
+  const drag = useRef<{ panelId: string; start: number; startSize: number; sign: 1 | -1; room: number } | null>(null)
   const [dragging, setDragging] = useState<string | null>(null)
 
   const onPointerMove = useCallback((e: PointerEvent) => {
@@ -98,7 +124,8 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     const pos = horizontal ? e.clientX : e.clientY
     const delta = (pos - d.start) * d.sign
     const spec = panels.find((p) => p.id === d.panelId)
-    const next = clamp(d.startSize + delta, spec?.minSize ?? 120, spec?.maxSize ?? 900)
+    const min = spec?.minSize ?? 120
+    const next = clamp(d.startSize + delta, min, Math.max(min, Math.min(spec?.maxSize ?? 900, d.room)))
     setSizes((prev) => (prev[d.panelId] === next ? prev : { ...prev, [d.panelId]: next }))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [horizontal, panels])
@@ -128,11 +155,13 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
 
   const startDrag = (panelId: string, sign: 1 | -1) => (e: React.PointerEvent) => {
     e.preventDefault()
+    const startSize = startOf(panelId)
     drag.current = {
       panelId,
       start: horizontal ? e.clientX : e.clientY,
-      startSize: sizes[panelId] ?? 260,
-      sign
+      startSize,
+      sign,
+      room: roomFor(startSize)
     }
     setDragging(panelId)
     document.body.style.cursor = horizontal ? 'col-resize' : 'row-resize'
@@ -159,12 +188,13 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
     if (e.key !== dec && e.key !== inc && e.key !== 'Home') return
     e.preventDefault()
     setSizes((prev) => {
-      const cur = prev[panelId] ?? spec?.defaultSize ?? 260
+      const cur = prev[panelId] === undefined ? (spec?.defaultSize ?? 260) : startOf(panelId)
       const raw =
         e.key === 'Home'
           ? spec?.defaultSize ?? 260
           : cur + (e.key === inc ? step : -step) * sign
-      const next = { ...prev, [panelId]: clamp(raw, spec?.minSize ?? 120, spec?.maxSize ?? 900) }
+      const min = spec?.minSize ?? 120
+      const next = { ...prev, [panelId]: clamp(raw, min, Math.max(min, Math.min(spec?.maxSize ?? 900, roomFor(cur)))) }
       onSizes?.(next)
       return next
     })
@@ -192,10 +222,18 @@ export const PanelGroup: React.FC<PanelGroupProps> = ({
               className={cx(s.panel, p.flex && s.panelFlex)}
               style={
                 p.flex
-                  ? undefined
-                  : horizontal
-                    ? { width: sizes[p.id], minWidth: p.minSize, maxWidth: p.maxSize }
-                    : { height: sizes[p.id], minHeight: p.minSize, maxHeight: p.maxSize }
+                  ? p.minSize === undefined
+                    ? undefined
+                    : horizontal
+                      ? { minWidth: p.minSize }
+                      : { minHeight: p.minSize }
+                  : {
+                      ...(horizontal
+                        ? { width: sizes[p.id], minWidth: p.minSize, maxWidth: p.maxSize }
+                        : { height: sizes[p.id], minHeight: p.minSize, maxHeight: p.maxSize }),
+                      // A window made smaller than both: this gives way rather than the flex panel.
+                      ...(flexPanel?.minSize !== undefined ? { flexShrink: 1 } : {})
+                    }
               }
               data-panel={p.id}
             >
