@@ -107,6 +107,8 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const items = useStore((st) => st.items)
   const folders = useStore((st) => st.folders)
   const activeItemId = useStore((st) => st.activeItemId)
+  // The song on the screens, marked apart from the one open: Auto moves the first without the second when the operator is elsewhere.
+  const liveItemId = useStore((st) => (st.program.content?.type === 'slide' ? st.program.content.itemId : null))
   const setActiveItem = useStore((st) => st.setActiveItem)
   const createPlaylist = useStore((st) => st.createPlaylist)
   const savePlaylist = useStore((st) => st.savePlaylist)
@@ -761,6 +763,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
             className={cx(
               s.libRow,
               it.id === activeItemId && s.navRowOn,
+              it.id === liveItemId && s.libRowLive,
               dragItem === it.id && s.dragging,
               dropping && (dropRow?.after ? s.rowDropBelow : s.rowDropAbove)
             )}
@@ -800,7 +803,7 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       <button
         key={it.id}
         type="button"
-        className={cx(s.libRow, it.id === activeItemId && s.navRowOn)}
+        className={cx(s.libRow, it.id === activeItemId && s.navRowOn, it.id === liveItemId && s.libRowLive)}
         title={`${it.name}${it.artist ? ` · ${it.artist}` : ''}`}
         draggable
         onDragStart={(e) => {

@@ -223,3 +223,74 @@ test('a singing item puts up its songs and nothing else', async () => {
   await invoke(h.page, 'director:stop')
   await h.close()
 })
+
+test('a reference said outright goes up in a spoken part of the service, music under it or not', async () => {
+  const h: Harness = await launch()
+
+  /*
+   * s08: "Psalm 150 verse 6, Psalm 150, verse 6", said twice in the prayer
+   * session with the keyboard still playing, never reached the screens: the
+   * gate heard singing, and every verse was held as if it were a lyric.
+   */
+  const schedule: Schedule = {
+    id: makeId(),
+    name: 'Worship and prayer',
+    sessions: [session('Praise & Worship', '09:00'), session('Prayer Session', '09:20')],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await goTo(h.page, 'timer')
+  await h.page.evaluate(async (sch) => {
+    const store = (window as unknown as {
+      __STORE__: { getState: () => { saveSchedule: (s: unknown) => Promise<void> } }
+    }).__STORE__
+    await store.getState().saveSchedule(sch)
+  }, schedule)
+  await h.page.waitForTimeout(300)
+  const saved = (await schedules(h)).find((s) => s.id === schedule.id)!
+
+  await goTo(h.page, 'service')
+  await invoke(h.page, 'program:setupScreens').catch(() => undefined)
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'director:use', saved.id, null)
+  await h.page.evaluate(() => {
+    ;(window as unknown as { __STORE__: { getState: () => { setAutoLive: (v: boolean) => void } } }).__STORE__
+      .getState()
+      .setAutoLive(true)
+  })
+  await invoke(h.page, 'director:start')
+
+  /** A detection, arriving while the gate calls the room singing. */
+  const pushOverMusic = async (d: Detection): Promise<ProgramState> => {
+    await invoke(h.page, 'program:clear')
+    await h.page.evaluate((det) => {
+      const store = (window as unknown as {
+        __STORE__: {
+          getState: () => { director: Record<string, unknown> | null; handleEvent: (e: unknown) => void }
+          setState: (p: Record<string, unknown>) => void
+        }
+      }).__STORE__
+      store.setState({ director: { ...store.getState().director, singingNow: true } })
+      store.getState().handleEvent({ type: 'transcription:detection', detection: det })
+    }, d)
+    await h.page.waitForTimeout(600)
+    return invoke<ProgramState>(h.page, 'program:state')
+  }
+
+  await invoke(h.page, 'director:goToSegment', 1)
+  await h.page.waitForTimeout(300)
+  expect((await pushOverMusic(detection('Psalm 150:6'))).content?.type, 'said outright in the prayer, it was held').toBe(
+    'scripture'
+  )
+  const paraphrase = { ...detection('John 3:16'), kind: 'paraphrase' as const, confidence: 99 }
+  expect((await pushOverMusic(paraphrase)).content?.type, 'a paraphrase went up over the music').not.toBe('scripture')
+
+  await invoke(h.page, 'director:goToSegment', 0)
+  await h.page.waitForTimeout(300)
+  expect((await pushOverMusic(detection('Romans 8:28'))).content?.type, 'a verse went up over the worship').not.toBe(
+    'scripture'
+  )
+
+  await invoke(h.page, 'director:stop')
+  await h.close()
+})

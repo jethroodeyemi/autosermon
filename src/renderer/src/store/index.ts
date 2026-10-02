@@ -171,6 +171,27 @@ export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): b
  * is running, and a church that only runs the clock should get the same
  * behaviour; there the renderer's schedule is the one the Timer was handed.
  */
+/** The item of the last slide on the screens, through any verse or note shown since. */
+let liveSlideItemId: Id | null = null
+
+/**
+ * The open item follows a song the app puts up, when the operator was on the one before.
+ *
+ * Auto moved the screens from one song to the next while the list and the
+ * slides stayed on the first, outlined as if it were still up. An operator
+ * who has opened something else — the next song, an item to fix — is left
+ * where they are; one on the live song, or on nothing, goes with it.
+ */
+const followLiveItem = (st: AppState, program: ProgramState): Partial<AppState> => {
+  const content = program.content
+  if (content?.type !== 'slide') return {}
+  const before = liveSlideItemId
+  liveSlideItemId = content.itemId
+  if (content.itemId === before || content.itemId === st.activeItemId) return {}
+  if (st.activeItemId !== null && st.activeItemId !== before) return {}
+  return { activeItemId: content.itemId, selectedSlideIndex: content.slideIndex }
+}
+
 const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
   const director = state.director
   const own = director?.enabled
@@ -1005,10 +1026,18 @@ export const useStore = create<Store>()(
            * that item.
            */
           const singingNow = get().director?.enabled === true && get().director?.singingNow === true
+          /*
+           * Except a reference said outright in a part of the service that is
+           * not sung. A keyboard under a prayer counts as singing to the gate,
+           * and s08's "Psalm 150 verse 6, Psalm 150, verse 6", said twice in
+           * its prayer session, never reached the screens. A paraphrase or a
+           * quote there is still held: those are what lyrics look like.
+           */
+          const saidOutright = e.detection.kind === 'direct' && !segmentSings(get().director?.segmentKind)
           if (
             get().autoLive &&
             sure &&
-            !singingNow &&
+            (!singingNow || saidOutright) &&
             e.detection.verses.length &&
             autoLives(get().settings, 'verse', sessionAutoLive(get())) &&
             // Nor one the presentation being followed quotes: that goes up as its slide.
@@ -1145,7 +1174,7 @@ export const useStore = create<Store>()(
           }
           break
         case 'program:state':
-          set({ program: e.state })
+          set({ program: e.state, ...followLiveItem(get(), e.state) })
           break
         case 'director:state':
           set({ director: e.state })

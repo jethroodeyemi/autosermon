@@ -99,6 +99,32 @@ test.describe('one tab', () => {
     expect(open.shadow).not.toBe('none')
     expect(other.shadow).toBe('none')
   })
+
+  test('a song Auto puts up opens with it when the operator was on the one before, and is marked live', async () => {
+    const items = await storeState<ServiceItem[]>(h.page, 'items')
+    const [a, b, c] = (await runningOrder()).map((name) => items.find((i) => i.name === name)!)
+    const row = (it: ServiceItem) => bottom().locator('button', { hasText: it.name }).first()
+    // As the director does it: from the main process, not through the window's Go live.
+    const show = (it: ServiceItem) =>
+      invoke(h.page, 'program:show', { type: 'slide', itemId: it.id, slideIndex: 0, slide: it.slides[0] })
+    const open = () => storeState<string | null>(h.page, 'activeItemId')
+    const live = (it: ServiceItem) => row(it).evaluate((el) => getComputedStyle(el).boxShadow.includes('inset'))
+
+    await row(a).click()
+    await show(a)
+    await show(b)
+    await expect.poll(open, 'the list stayed on the song that was taken down').toBe(b.id)
+    await expect.poll(() => live(b)).toBe(true)
+    expect(await live(a)).toBe(false)
+
+    // Somewhere else on purpose: the next song up does not pull the operator away.
+    await row(c).click()
+    await show(a)
+    await expect.poll(() => live(a)).toBe(true)
+    expect(await open()).toBe(c.id)
+
+    await invoke(h.page, 'program:clear')
+  })
 })
 
 test.describe('a playlist in the lower list', () => {

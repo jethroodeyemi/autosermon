@@ -183,6 +183,15 @@
   box-shadow: 0 0 0 1px var(--fg);
   color: var(--fg);
 }
+/* The song on the screens: a red bar, as its slide has a red outline. */
+.libRow.libRowLive {
+  box-shadow: inset 3px 0 0 var(--danger);
+  color: var(--fg);
+}
+.libRow.navRowOn.libRowLive,
+.libRow.navRowOn.libRowLive:hover {
+  box-shadow: 0 0 0 1px var(--fg), inset 3px 0 0 var(--danger);
+}
 
 .rowName {
   flex: 1;
