@@ -148,14 +148,36 @@ const checkOutputPatch = async (a: Record<string, unknown>, env: ActionEnv, curr
   }
   if (a.displayId !== undefined) {
     if (a.displayId === null) patch.displayId = null
-    else {
-      const displays = await env.ctx.invoke('program:displays')
-      const d = displays.find((x) => x.id === a.displayId)
-      if (!d) throw new ActionError(`There is no display ${String(a.displayId)}. Displays: ${displays.map((x) => `${x.label} (${x.id})`).join(', ')}.`)
-      patch.displayId = d.id
-    }
+    else patch.displayId = (await freeDisplay(env, a.displayId, current?.id ?? null)).id
   }
   return patch
+}
+
+/**
+ * A monitor a screen may be put on: one that exists and that no other screen
+ * already drives — the same choice Settings › Outputs offers.
+ *
+ * Every connected monitor has a screen of its own, so a screen pointed at a
+ * taken one was settled off it again by the program, left on no monitor at
+ * all, and the action said it had moved it.
+ */
+const freeDisplay = async (env: ActionEnv, raw: unknown, self: string | null): Promise<{ id: number; label: string }> => {
+  const displays = await env.ctx.invoke('program:displays')
+  const d = displays.find((x) => x.id === raw)
+  if (!d) throw new ActionError(`There is no display ${String(raw)}. Displays: ${displays.map((x) => `${x.label} (${x.id})`).join(', ')}.`)
+  const driver = (await R.outputs(env)).find((o) => o.id !== self && !o.windowed && o.displayId === d.id)
+  if (driver) {
+    /*
+     * Not "move it off first": a monitor left without a screen is given a new
+     * one at once, so that only made another screen to move — a model tried
+     * it five times over. The monitor's own screen is the one to use.
+     */
+    throw new ActionError(
+      `${d.label} is already the monitor of the screen ${q(driver.name)}, and every monitor keeps a screen of its own. ` +
+        `To have a screen there, use ${q(driver.name)} itself: rename it (update_output name) and give it the look it needs. A placeholder stays a window.`
+    )
+  }
+  return d
 }
 
 const outputLink = link('Outputs', { kind: 'settings', page: 'display', tab: 'Screens' })
@@ -321,15 +343,24 @@ export const outputActions: ActionSpec[] = [
   {
     name: 'add_output',
     domain: 'output',
-    summary: 'Add a screen: on a monitor, or a placeholder window.',
+    summary: 'Add a placeholder screen: a window with no monitor behind it. A monitor’s screen comes with the monitor: to use a monitor, change its own screen (update_output).',
     risk: 'change',
     runs: 'main',
     ipc: ['program:addOutput'],
-    args: object({ name: str('Name.'), displayId: opt(nullable(int('Monitor id from read scope "displays".'))), windowed: opt(bool('A placeholder window.')) }),
+    notes:
+      'Every connected monitor already has a screen of its own (read scope "outputs"); "a screen on my second monitor" is that screen, renamed or restyled with update_output. ' +
+      'A placeholder is the only screen made here, as Settings › Outputs makes it, and the only kind that can be removed.',
+    args: object({ name: str('Name.') }),
+    /*
+     * Placeholders only, as Settings makes them. This made "screens" on a
+     * monitor too: one pointed at a monitor another screen drives was settled
+     * off it onto none, and a screen of that kind can never be removed — so
+     * it stayed, with no monitor, and undo could not take it back.
+     */
     async run(a, env) {
-      const made = await env.ctx.invoke('program:addOutput', String(a.name), (a.displayId as number | null | undefined) ?? null, { windowed: a.windowed === true })
+      const made = await env.ctx.invoke('program:addOutput', String(a.name), null, { windowed: true })
       remember(env, 'output', made.id, null)
-      return { summary: `Added the screen ${q(made.name)}`, data: { outputId: made.id }, link: outputLink }
+      return { summary: `Added the placeholder screen ${q(made.name)}`, data: { outputId: made.id }, link: outputLink }
     }
   },
   {
@@ -343,7 +374,8 @@ export const outputActions: ActionSpec[] = [
     ipc: ['program:updateOutput'],
     notes:
       'When the operator speaks of a screen’s look ("use the lower third look"), give look: the slide theme, scripture look and AI notes look of that name are set together. ' +
-      'themeId, scriptureLayoutId and notesLayoutId set one part alone. Switching a screen on or off, its blackout, or its monitor change the screens: pass explicit for those.',
+      'themeId, scriptureLayoutId and notesLayoutId set one part alone. Switching a screen on or off, its blackout, or its monitor change the screens: pass explicit for those. ' +
+      'A monitor’s screen made a window leaves the monitor, which gets a new screen at once: to put a named screen on a monitor, rename that monitor’s own screen.',
     args: object({ outputId: id('Screen'), ...OUTPUT_FIELDS }),
     async run(a, env) {
       const before = await R.output(env, a.outputId)

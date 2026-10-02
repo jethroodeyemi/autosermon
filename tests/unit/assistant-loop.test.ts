@@ -173,6 +173,10 @@ describe('the confirmation gate', () => {
     expect(askedForScreens('Start a 10 minute countdown')).toBe(true)
     expect(askedForScreens('Show me the props I have')).toBe(false)
     expect(askedForScreens('Make a theme with gold text')).toBe(false)
+    // Running a service is asking for the screens: starting it, moving it, handing it back.
+    expect(askedForScreens('Run the service now, and jump to the sermon.')).toBe(true)
+    expect(askedForScreens('Hand it back to the clock, then stop running the service.')).toBe(true)
+    expect(askedForScreens('Make a running order for Sunday')).toBe(false)
   })
 
   it('changes a screen’s look without a card, but asks before cutting it to black unasked', async () => {

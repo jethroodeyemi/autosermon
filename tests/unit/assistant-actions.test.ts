@@ -327,6 +327,21 @@ describe('screens and stage', () => {
     await expect(act('update_output', { outputId: 'Livestream', layers: { lyrics: false } })).rejects.toThrow(/media, slides, props, messages/)
   })
 
+  it('will not put a screen on a monitor another screen drives, and says which; adds placeholders only', async () => {
+    const driven = (await app.call<Output[]>('program:outputs')).find((o) => !o.windowed && o.displayId !== null) as Output
+    expect(driven, 'the one monitor has its own screen').toBeTruthy()
+    // As Settings offers only free monitors: taking another screen's was settled off it again, onto none.
+    await expect(act('update_output', { outputId: 'Livestream', windowed: false, displayId: driven.displayId })).rejects.toThrow(
+      new RegExp(`already the monitor of the screen “${driven.name}”`)
+    )
+    // Its own monitor is never refused to it.
+    await act('update_output', { outputId: driven.id, displayId: driven.displayId, name: driven.name })
+    // A screen made here is a placeholder, as Settings makes one: it can be removed, and undone.
+    const made = await act('add_output', { name: 'Foyer TV' })
+    expect((await app.call<Output[]>('program:outputs')).find((o) => o.id === made.data?.outputId)).toMatchObject({ windowed: true, name: 'Foyer TV' })
+    expect(checkArgs(actionNamed('add_output')!.args, { name: 'x', displayId: 1 }).ok).toBe(false)
+  })
+
   it('makes a countdown stage layout with the message, puts the stage screen on it, and shows a stage message', async () => {
     const made = await act('create_stage_layout', {
       name: 'Big countdown',

@@ -321,8 +321,12 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
       const s = await R.schedule(env, p.id)
       return p.full ? s : { id: s.id, name: s.name, sessions: s.sessions.map((x) => ({ id: x.id, name: x.name, minutes: Math.round(x.duration / 6) / 10, ...(x.start ? { start: x.start } : {}), kind: x.kind ?? 'other', ...(x.minister ? { minister: x.minister } : {}), ...(x.triggerItemId ? { trigger: { itemId: x.triggerItemId, item: lib?.getItem(x.triggerItemId)?.name, slide: x.triggerSlideIndex ?? 0 } } : {}), ...(x.playlistId ? { playlistId: x.playlistId } : {}), ...(x.presentationId ? { presentationId: x.presentationId } : {}), ...(x.autoLive ? { autoLive: x.autoLive } : {}) })) }
     }
-    case 'director':
-      return ctx.invoke('director:state')
+    case 'director': {
+      // Where it is, and the items it runs through: go_to_segment takes an index into these, or a name.
+      const state = await ctx.invoke('director:state')
+      const running = state.scheduleId ? (await R.schedules(env)).find((s) => s.id === state.scheduleId) : null
+      return { ...state, ...(running ? { items: running.sessions.map((x, index) => ({ index, name: x.name, kind: x.kind ?? 'other' })) } : {}) }
+    }
     case 'translations': {
       const b = ctx.settings().bible
       return {

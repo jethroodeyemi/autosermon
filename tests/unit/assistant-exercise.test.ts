@@ -1,0 +1,645 @@
+/**
+ * Every action whose services this harness really runs, run once each.
+ *
+ * The library, media, the program and the Timer are the app's own services
+ * here, in a temp profile; the model is scripted. Each action is called the
+ * way a model calls it — `act` through the assistant's loop, so the
+ * arguments are checked, the gate holds what it holds (and the card is
+ * confirmed), and the executor runs with undo — and its effect is read back
+ * through the handlers the screens read, never taken from its own reply.
+ *
+ * What needs the window, devices, outputs, the network, or the services this
+ * harness does not run (settings, Bible, transcription, the recorder, the
+ * server, the account, the updater) runs in the real app in
+ * tests/e2e/108-assistant-exercise.spec.ts. Between the two every action in
+ * the catalog runs; assistant-catalog.test.ts fails for one that does not.
+ */
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type {
+  AiCompletionRequest,
+  AiCompletionResponse,
+  AiToolCall,
+  AssistantReply,
+  DisplayLayout,
+  Folder,
+  MediaAsset,
+  Message,
+  MessageTheme,
+  Playlist,
+  Prop,
+  Schedule,
+  ServiceItem,
+  StageLayout,
+  TextTemplate,
+  Theme
+} from '../../src/shared/types'
+
+vi.mock('electron', () => {
+  const display = {
+    id: 1,
+    label: 'Screen',
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    workArea: { x: 0, y: 0, width: 1920, height: 1040 },
+    size: { width: 1920, height: 1080 },
+    scaleFactor: 1,
+    internal: true
+  }
+  class BrowserWindow {
+    static getAllWindows(): unknown[] {
+      return []
+    }
+    constructor() {
+      throw new Error('no windows in a unit test')
+    }
+  }
+  return {
+    app: { getPath: () => tmpdir(), getVersion: () => '0.0.0', isPackaged: false, getName: () => 'AutoSermon' },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }), showSaveDialog: async () => ({ canceled: true }) },
+    shell: { showItemInFolder: () => undefined, openExternal: async () => undefined, openPath: async () => '' },
+    nativeImage: {
+      createFromBuffer: () => ({
+        isEmpty: () => false,
+        getSize: () => ({ width: 1, height: 1 }),
+        resize: () => ({ toJPEG: () => Buffer.from('thumb') }),
+        toJPEG: () => Buffer.from('thumb')
+      })
+    },
+    protocol: { registerSchemesAsPrivileged: () => undefined },
+    BrowserWindow,
+    screen: {
+      getAllDisplays: () => [display],
+      getPrimaryDisplay: () => display,
+      getDisplayNearestPoint: () => display,
+      on: () => undefined,
+      removeListener: () => undefined
+    }
+  }
+})
+
+const { startApp, pngBytes } = await import('./assistant-harness')
+const { createAssistant } = await import('../../src/main/services/ai/assistant')
+
+type App = Awaited<ReturnType<typeof startApp>>
+
+let dir = ''
+let app: App
+let assistant: ReturnType<typeof createAssistant>
+const requests: AiCompletionRequest[] = []
+const script: Array<Partial<AiCompletionResponse>> = []
+let calls = 0
+const CONV = 'exercise'
+
+const complete = async (req: AiCompletionRequest): Promise<AiCompletionResponse> => {
+  requests.push(JSON.parse(JSON.stringify(req)) as AiCompletionRequest)
+  const next = script.shift()
+  return { text: next?.text ?? 'Done.', toolCalls: next?.toolCalls ?? [], model: 'scripted', provider: 'openai' }
+}
+
+interface Ran {
+  /** What the model was told: read for the ids an action made, never as proof of what it did. */
+  result: Record<string, unknown>
+  reply: AssistantReply
+  /** What the confirmation card said, when one was shown (and confirmed). */
+  card?: string
+}
+
+/** The answer the model was sent for one call. */
+const resultOf = (id: string): Record<string, unknown> => {
+  for (const req of [...requests].reverse()) {
+    const found = req.messages.find((m) => m.role === 'tool' && m.toolCallId === id)
+    if (found) return JSON.parse(found.content) as Record<string, unknown>
+  }
+  throw new Error(`no result for ${id}`)
+}
+
+/**
+ * One action, as a model calls it: through `act`, the loop's gate and its
+ * card (confirmed), the executor. `said` is the operator's request, for the
+ * actions that look in it for a decision.
+ */
+const exercise = async (action: string, args: Record<string, unknown> = {}, options: { explicit?: boolean; said?: string } = {}): Promise<Ran> => {
+  const call: AiToolCall = { id: `ex-${++calls}`, name: 'act', args: { action, args, ...(options.explicit ? { explicit: true } : {}) } }
+  script.push({ text: '', toolCalls: [call] }, { text: 'Done.', toolCalls: [] })
+  const reply = await assistant.ask(options.said ?? `Please ${action.replace(/_/g, ' ')}.`, {}, CONV)
+  let card: string | undefined
+  if (reply.confirm) {
+    card = reply.confirm.items.map((i) => i.summary).join('; ')
+    await assistant.confirm(CONV, reply.confirm.id, true)
+  }
+  script.length = 0
+  const result = resultOf(call.id)
+  expect(result, `${action} failed: ${String(result.error ?? '')}`).toMatchObject({ ok: true })
+  return { result, reply, card }
+}
+
+/* -------------------------------------------------------------- reading */
+
+const parts = async <T>(key: string): Promise<T[]> => ((await app.call<Record<string, unknown>>('library:parts', [key], null))[key] as T[]) ?? []
+const items = (): Promise<ServiceItem[]> => parts<ServiceItem>('items')
+const item = async (id: unknown): Promise<ServiceItem> => {
+  const found = (await items()).find((i) => i.id === id)
+  if (!found) throw new Error(`no item ${String(id)}`)
+  return found
+}
+const named = async (name: string): Promise<ServiceItem> => {
+  const found = (await items()).find((i) => i.name === name)
+  if (!found) throw new Error(`no item ${name}`)
+  return found
+}
+const playlist = async (id: unknown): Promise<Playlist | undefined> => (await parts<Playlist>('playlists')).find((p) => p.id === id)
+const schedule = async (id: unknown): Promise<Schedule | undefined> => (await parts<Schedule>('schedules')).find((s) => s.id === id)
+const trash = async (): Promise<Array<{ id: string; name: string }>> => (await app.call<{ deleted?: Array<{ id: string; name: string }> }>('library:parts', ['trash'], null)).deleted ?? []
+const shelves = async (): Promise<Folder[]> => (await app.call<{ mediaFolders?: Folder[] }>('library:parts', ['media'], null)).mediaFolders ?? []
+const mediaList = (): Promise<MediaAsset[]> => app.call<MediaAsset[]>('media:list')
+const words = (s: ServiceItem['slides'][number]): string =>
+  s.layers
+    .filter((l): l is Extract<typeof l, { kind: 'text' }> => l.kind === 'text')
+    .map((l) => l.text)
+    .join('\n')
+
+/** A picture attached to the conversation, as the drawer attaches one: into the media library. */
+const attachPicture = async (name: string, w = 64, h = 32): Promise<{ id: string; assetId: string }> => {
+  const file = join(dir, name)
+  writeFileSync(file, pngBytes(name, w, h))
+  const [held] = await assistant.attach(CONV, [file])
+  expect(held.assetId, `${name} was not taken into the media library`).toBeTruthy()
+  return { id: held.id, assetId: held.assetId as string }
+}
+
+beforeAll(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'autosermon-exercise-'))
+  app = await startApp(dir)
+  assistant = createAssistant({
+    ctx: app.ctx,
+    complete,
+    defaults: () => ({ provider: 'openai', model: 'scripted' }),
+    configured: () => true,
+    proofread: async (text) => ({ text, changes: [] })
+  })
+})
+
+afterAll(async () => {
+  assistant?.dispose()
+  await app?.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/* ------------------------------------------------------------- library */
+
+describe('library', () => {
+  let itemId = ''
+  let copyId = ''
+
+  it('create_item, update_item, duplicate_item', async () => {
+    const folder = (await parts<Folder>('folders')).find((f) => f.name === 'Presentations') as Folder
+    const made = await exercise('create_item', { name: 'Ex item', kind: 'presentation', slides: ['One', 'Two'], folderId: folder.id })
+    itemId = made.result.itemId as string
+    const created = await item(itemId)
+    expect(created).toMatchObject({ name: 'Ex item', kind: 'presentation', folderId: folder.id })
+    expect(created.slides.map(words)).toEqual(['One', 'Two'])
+
+    await exercise('update_item', { itemId, name: 'Ex item 2', color: '#123456', tags: ['ex'], artist: 'Someone' })
+    expect(await item(itemId)).toMatchObject({ name: 'Ex item 2', color: '#123456', tags: ['ex'], artist: 'Someone' })
+
+    await exercise('duplicate_item', { itemId })
+    const copy = (await items()).find((i) => i.name === 'Ex item 2 copy')
+    expect(copy?.slides.map(words)).toEqual(['One', 'Two'])
+    copyId = copy?.id ?? ''
+  })
+
+  it('delete_item, restore_deleted, purge_deleted', async () => {
+    const del = await exercise('delete_item', { itemId: copyId })
+    expect(del.card).toMatch(/Delete “Ex item 2 copy”/)
+    expect((await items()).some((i) => i.id === copyId)).toBe(false)
+    expect((await trash()).some((t) => t.id === copyId)).toBe(true)
+
+    await exercise('restore_deleted', { id: copyId })
+    expect((await items()).some((i) => i.id === copyId)).toBe(true)
+
+    await exercise('delete_item', { itemId: copyId })
+    const purge = await exercise('purge_deleted', { id: copyId })
+    expect(purge.card).toMatch(/for good/)
+    expect((await trash()).some((t) => t.id === copyId)).toBe(false)
+    expect((await items()).some((i) => i.id === copyId)).toBe(false)
+  })
+
+  it('create_folder, update_folder, delete_folder', async () => {
+    const songs = (await parts<Folder>('folders')).find((f) => f.name === 'Songs') as Folder
+    const made = await exercise('create_folder', { name: 'Ex folder' })
+    const folderId = made.result.folderId as string
+    expect((await parts<Folder>('folders')).find((f) => f.id === folderId)).toMatchObject({ name: 'Ex folder', parentId: null })
+    await exercise('update_folder', { folderId, name: 'Ex folder 2', parentId: songs.id })
+    expect((await parts<Folder>('folders')).find((f) => f.id === folderId)).toMatchObject({ name: 'Ex folder 2', parentId: songs.id })
+    await exercise('delete_folder', { folderId })
+    expect((await parts<Folder>('folders')).some((f) => f.id === folderId)).toBe(false)
+  })
+
+  it('create_playlist, update_playlist, add_to_playlist, remove_from_playlist, reorder_playlist', async () => {
+    const grace = await named('Amazing Grace')
+    const sermon = await named('Sample Sermon')
+    const made = await exercise('create_playlist', { name: 'Ex order', itemIds: [grace.id, sermon.id] })
+    const pid = made.result.playlistId as string
+    expect((await playlist(pid))?.itemIds).toEqual([grace.id, sermon.id])
+
+    await exercise('update_playlist', { playlistId: pid, name: 'Ex order 2', date: '2026-10-04', notes: 'Bring candles' })
+    expect(await playlist(pid)).toMatchObject({ name: 'Ex order 2', date: '2026-10-04', notes: 'Bring candles' })
+
+    await exercise('add_to_playlist', { playlistId: pid, itemIds: [itemId], at: 0 })
+    expect((await playlist(pid))?.itemIds).toEqual([itemId, grace.id, sermon.id])
+
+    const removed = await exercise('remove_from_playlist', { playlistId: pid, itemIds: [itemId] })
+    expect(removed.card).toMatch(/Take “Ex item 2” out of the running order “Ex order 2”/)
+    expect((await playlist(pid))?.itemIds).toEqual([grace.id, sermon.id])
+
+    const reordered = await exercise('reorder_playlist', { playlistId: pid, order: [sermon.id, grace.id] })
+    expect(reordered.card).toMatch(/Amazing Grace, Sample Sermon → Sample Sermon, Amazing Grace/)
+    expect((await playlist(pid))?.itemIds).toEqual([sermon.id, grace.id])
+  })
+
+  it('add_playlist_heading, rename_playlist_heading, delete_playlist', async () => {
+    const pl = (await parts<Playlist>('playlists')).find((p) => p.name === 'Ex order 2') as Playlist
+    const made = await exercise('add_playlist_heading', { playlistId: pl.id, name: 'Worship', at: 0 })
+    const headingId = made.result.headingId as string
+    const withHeading = await playlist(pl.id)
+    expect(withHeading?.itemIds[0]).toBe(headingId)
+    expect(withHeading?.separators?.find((s) => s.id === headingId)?.name).toBe('Worship')
+
+    await exercise('rename_playlist_heading', { playlistId: pl.id, headingId, name: 'Praise' })
+    expect((await playlist(pl.id))?.separators?.find((s) => s.id === headingId)?.name).toBe('Praise')
+
+    await exercise('delete_playlist', { playlistId: pl.id })
+    expect(await playlist(pl.id)).toBeUndefined()
+    expect((await trash()).some((t) => t.id === pl.id)).toBe(true)
+  })
+
+  it('create_template, update_template, delete_template', async () => {
+    const made = await exercise('create_template', { name: 'Ex template', processing: 'simple', simpleSplit: 'line', initials: 'Ex' })
+    const templateId = made.result.templateId as string
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === templateId)).toMatchObject({ name: 'Ex template', processing: 'simple', simpleSplit: 'line' })
+
+    const updated = await exercise('update_template', { templateId, simpleSplit: 'paragraph' })
+    expect(updated.card).toMatch(/simpleSplit line → paragraph/)
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === templateId)?.simpleSplit).toBe('paragraph')
+
+    await exercise('delete_template', { templateId })
+    expect((await parts<TextTemplate>('templates')).some((t) => t.id === templateId)).toBe(false)
+  })
+
+  it('a number of lines means every that many lines, however the split was named', async () => {
+    // Found live: asked for "every two lines on a slide", a model gave everyN 2 with the line split, and got one line a slide.
+    const two = await exercise('create_template', { name: 'Ex two lines', simpleSplit: 'line', everyN: 2 })
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === two.result.templateId)).toMatchObject({ simpleSplit: 'everyN', everyN: 2 })
+    const three = await exercise('create_template', { name: 'Ex three lines', everyN: 3 })
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === three.result.templateId)).toMatchObject({ simpleSplit: 'everyN', everyN: 3 })
+    await exercise('update_template', { templateId: three.result.templateId, everyN: 4 })
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === three.result.templateId)).toMatchObject({ simpleSplit: 'everyN', everyN: 4 })
+    // One line a slide stays one line a slide.
+    const one = await exercise('create_template', { name: 'Ex one line', simpleSplit: 'line' })
+    expect((await parts<TextTemplate>('templates')).find((t) => t.id === one.result.templateId)?.simpleSplit).toBe('line')
+  })
+
+  it('search_library finds what the library search finds', async () => {
+    const ran = await exercise('search_library', { query: 'Amazing Grace' })
+    const direct = await app.call<Array<{ id: string }>>('library:search', 'Amazing Grace')
+    const told = JSON.stringify(ran.result)
+    expect(direct.length).toBeGreaterThan(0)
+    for (const hit of direct.slice(0, 5)) expect(told).toContain(hit.id)
+  })
+})
+
+/* -------------------------------------------------------------- slides */
+
+describe('slides and layers', () => {
+  let itemId = ''
+  let picture = ''
+
+  it('add_slides, add_media_slides, update_slide', async () => {
+    const made = await exercise('create_item', { name: 'Ex slides', slides: ['First', 'Second', 'Third'] })
+    itemId = made.result.itemId as string
+
+    await exercise('add_slides', { itemId, slides: ['Fourth'], at: 3 })
+    expect((await item(itemId)).slides.map(words)).toEqual(['First', 'Second', 'Third', 'Fourth'])
+
+    picture = (await attachPicture('ex-slide.png', 1920, 1080)).assetId
+    await exercise('add_media_slides', { itemId, assetIds: [picture] })
+    const withMedia = await item(itemId)
+    expect(withMedia.slides).toHaveLength(5)
+    expect(withMedia.slides[4].background).toMatchObject({ assetId: picture })
+
+    const reworded = await exercise('update_slide', { itemId, slide: 0, text: 'First, reworded', notes: 'Read slowly.' })
+    expect(reworded.card).toMatch(/Replace the words of “Ex slides” slide 1: “First” → “First, reworded”/)
+    expect((await item(itemId)).slides[0]).toMatchObject({ notes: 'Read slowly.' })
+    expect(words((await item(itemId)).slides[0])).toBe('First, reworded')
+  })
+
+  it('delete_slides, move_slide, duplicate_slide', async () => {
+    await exercise('delete_slides', { itemId, slides: [4] })
+    expect((await item(itemId)).slides.map(words)).toEqual(['First, reworded', 'Second', 'Third', 'Fourth'])
+
+    await exercise('move_slide', { itemId, from: 0, to: 2 })
+    expect((await item(itemId)).slides.map(words)).toEqual(['Second', 'Third', 'First, reworded', 'Fourth'])
+
+    await exercise('duplicate_slide', { itemId, slide: 1 })
+    const after = await item(itemId)
+    expect(after.slides.map(words)).toEqual(['Second', 'Third', 'Third', 'First, reworded', 'Fourth'])
+    expect(after.slides[2].id).not.toBe(after.slides[1].id)
+  })
+
+  it('a copy put at the end, and a slide moved to the end, by name of place', async () => {
+    // Found live: "copy slide 2 to the end" was a copy and a move to index 5, the end of the six slides the model had seen.
+    const copied = await exercise('duplicate_slide', { itemId, slide: 0, at: 'end' })
+    const now = await item(itemId)
+    expect(now.slides.map(words)).toEqual(['Second', 'Third', 'Third', 'First, reworded', 'Fourth', 'Second'])
+    expect(copied.reply.log?.[0].summary).toBe('Copied slide 1 of “Ex slides” to position 6 of 6')
+
+    await exercise('move_slide', { itemId, from: 1, to: 'end' })
+    expect((await item(itemId)).slides.map(words)).toEqual(['Second', 'Third', 'First, reworded', 'Fourth', 'Second', 'Third'])
+  })
+
+  it('add_layer, update_layer, arrange_layer, remove_layer', async () => {
+    await exercise('add_layer', { itemId, slide: 0, layer: { kind: 'text', name: 'Caption', text: 'Caption', position: 'bottom', size: 'small' } })
+    const layerOf = async (): Promise<ServiceItem['slides'][number]['layers'][number] | undefined> => (await item(itemId)).slides[0].layers.find((l) => l.name === 'Caption')
+    expect(await layerOf()).toMatchObject({ kind: 'text', text: 'Caption' })
+
+    const changed = await exercise('update_layer', { itemId, slide: 0, layerId: 'Caption', changes: { text: 'Caption, changed' } })
+    expect(changed.card).toMatch(/Replace the words of “Caption”/)
+    expect(await layerOf()).toMatchObject({ text: 'Caption, changed' })
+
+    await exercise('arrange_layer', { itemId, slide: 0, layerId: 'Caption', to: 'back' })
+    expect((await item(itemId)).slides[0].layers[0].name).toBe('Caption')
+
+    const removed = await exercise('remove_layer', { itemId, slide: 0, layerId: 'Caption' })
+    expect(removed.card).toMatch(/Remove the text layer “Caption”/)
+    expect(await layerOf()).toBeUndefined()
+  })
+
+  it('set_slide_actions, add_slide_action, remove_slide_action', async () => {
+    await exercise('set_slide_actions', { itemId, slide: 0, actions: [{ kind: 'clear', target: 'props' }] })
+    expect((await item(itemId)).slides[0].actions).toEqual([expect.objectContaining({ kind: 'clear', target: 'props' })])
+
+    await exercise('add_slide_action', { itemId, slide: 0, action: { kind: 'clear', target: 'media' } })
+    const two = (await item(itemId)).slides[0].actions ?? []
+    expect(two.map((a) => (a.kind === 'clear' ? a.target : a.kind))).toEqual(['props', 'media'])
+
+    const removed = await exercise('remove_slide_action', { itemId, slide: 0, actionId: two[0].id })
+    expect(removed.card).toMatch(/Take the clear \(props\) action off/)
+    expect((await item(itemId)).slides[0].actions?.map((a) => (a.kind === 'clear' ? a.target : a.kind))).toEqual(['media'])
+  })
+})
+
+/* ------------------------------------------------------- themes, looks */
+
+describe('slide themes', () => {
+  it('create_theme, update_theme, duplicate_theme, apply_theme, delete_theme', async () => {
+    const made = await exercise('create_theme', { name: 'Ex theme', background: '#0b1d3a', textStyle: { color: '#d4af37', fontSize: 90 } })
+    const themeId = made.result.themeId as string
+    const theme = async (id: string): Promise<Theme | undefined> => (await parts<Theme>('themes')).find((t) => t.id === id)
+    expect(await theme(themeId)).toMatchObject({ name: 'Ex theme', background: { type: 'solid', value: '#0b1d3a' } })
+    expect((await theme(themeId))?.textStyle).toMatchObject({ color: '#d4af37', fontSize: 90 })
+
+    const updated = await exercise('update_theme', { themeId, textStyle: { fontSize: 100 } })
+    expect(updated.card).toMatch(/fontSize 90 → 100/)
+    expect((await theme(themeId))?.textStyle.fontSize).toBe(100)
+
+    const copy = await exercise('duplicate_theme', { themeId, name: 'Ex theme copy' })
+    expect(await theme(copy.result.themeId as string)).toMatchObject({ name: 'Ex theme copy', system: false })
+
+    const target = await exercise('create_item', { name: 'Ex themed', themeId: null, slides: ['Words'] })
+    const applied = await exercise('apply_theme', { itemId: target.result.itemId, themeId })
+    expect(applied.card).toMatch(/Restyle 1 of the 1 slides of “Ex themed” in “Ex theme”/)
+    const themed = await item(target.result.itemId)
+    expect(themed.themeId).toBe(themeId)
+    expect(themed.slides[0].background).toMatchObject({ type: 'solid', value: '#0b1d3a' })
+
+    await exercise('delete_theme', { themeId: copy.result.themeId })
+    expect(await theme(copy.result.themeId as string)).toBeUndefined()
+  })
+})
+
+describe('scripture and AI notes looks', () => {
+  it('create_layout, update_layout, update_layout_region, duplicate_layout, delete_layout', async () => {
+    const made = await exercise('create_layout', { name: 'Ex look', target: 'scripture', regions: [{ kind: 'scripture', rect: { x: 10, y: 60, w: 80, h: 30 } }] })
+    const layoutId = made.result.layoutId as string
+    const look = async (id: string): Promise<DisplayLayout | undefined> => (await parts<DisplayLayout>('layouts')).find((l) => l.id === id)
+    expect(await look(layoutId)).toMatchObject({ name: 'Ex look', target: 'scripture' })
+    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.rect).toEqual({ x: 10, y: 60, w: 80, h: 30 })
+
+    const updated = await exercise('update_layout', { layoutId, showVerseNumber: false, name: 'Ex look 2' })
+    expect(updated.card).toMatch(/showVerseNumber true → false/)
+    expect(await look(layoutId)).toMatchObject({ name: 'Ex look 2', showVerseNumber: false })
+
+    const region = await exercise('update_layout_region', { layoutId, kind: 'scripture', rect: { y: 65, h: 25 } })
+    expect(region.card).toMatch(/y 60 → 65/)
+    expect((await look(layoutId))?.regions.find((r) => r.kind === 'scripture')?.rect).toEqual({ x: 10, y: 65, w: 80, h: 25 })
+
+    const copy = await exercise('duplicate_layout', { layoutId, name: 'Ex look copy' })
+    expect(await look(copy.result.layoutId as string)).toMatchObject({ name: 'Ex look copy', target: 'scripture' })
+
+    await exercise('delete_layout', { layoutId: copy.result.layoutId })
+    expect(await look(copy.result.layoutId as string)).toBeUndefined()
+  })
+})
+
+describe('stage layouts', () => {
+  it('create_stage_layout, update_stage_layout, add/update/remove_stage_object, duplicate_stage_layout, delete_stage_layout', async () => {
+    const made = await exercise('create_stage_layout', { name: 'Ex stage', background: '#000000', objects: [{ kind: 'clock', position: 'top-right', size: 'small' }] })
+    const layoutId = made.result.layoutId as string
+    const stage = async (id: string): Promise<StageLayout | undefined> => (await parts<StageLayout>('stageLayouts')).find((l) => l.id === id)
+    expect((await stage(layoutId))?.objects.map((o) => o.kind)).toEqual(['clock'])
+
+    const updated = await exercise('update_stage_layout', { layoutId, background: '#101010' })
+    expect(updated.card).toMatch(/from #000000 to #101010/)
+    expect((await stage(layoutId))?.background).toBe('#101010')
+
+    const added = await exercise('add_stage_object', { layoutId, object: { kind: 'text', text: 'Hello band', position: 'bottom', size: 'small' } })
+    const objectId = added.result.objectId as string
+    expect((await stage(layoutId))?.objects.find((o) => o.id === objectId)).toMatchObject({ kind: 'text', text: 'Hello band' })
+
+    const changed = await exercise('update_stage_object', { layoutId, objectId, changes: { text: 'Hello choir' } })
+    expect(changed.card).toMatch(/text Hello band → Hello choir/)
+    expect((await stage(layoutId))?.objects.find((o) => o.id === objectId)).toMatchObject({ text: 'Hello choir' })
+
+    await exercise('remove_stage_object', { layoutId, objectId })
+    expect((await stage(layoutId))?.objects.some((o) => o.id === objectId)).toBe(false)
+
+    const copy = await exercise('duplicate_stage_layout', { layoutId })
+    const copied = await stage(copy.result.layoutId as string)
+    expect(copied?.name).toMatch(/Ex stage/)
+    expect(copied?.objects.map((o) => o.kind)).toEqual(['clock'])
+
+    await exercise('delete_stage_layout', { layoutId: copy.result.layoutId })
+    expect(await stage(copy.result.layoutId as string)).toBeUndefined()
+  })
+})
+
+/* ----------------------------------------------------- props, messages */
+
+describe('props', () => {
+  it('create_prop, update_prop, duplicate_prop, delete_prop', async () => {
+    const made = await exercise('create_prop', { name: 'Ex prop', layers: [{ kind: 'text', text: 'Hello', position: 'top-left', size: 'small' }] })
+    const propId = made.result.propId as string
+    const prop = async (id: string): Promise<Prop | undefined> => (await parts<Prop>('props')).find((p) => p.id === id)
+    expect((await prop(propId))?.slide.layers).toEqual([expect.objectContaining({ kind: 'text', text: 'Hello' })])
+
+    await exercise('update_prop', { propId, name: 'Ex prop 2', background: '#222222' })
+    expect(await prop(propId)).toMatchObject({ name: 'Ex prop 2', slide: { background: { type: 'solid', value: '#222222' } } })
+
+    const copy = await exercise('duplicate_prop', { propId, name: 'Ex prop copy' })
+    expect(await prop(copy.result.propId as string)).toMatchObject({ name: 'Ex prop copy' })
+
+    await exercise('delete_prop', { propId: copy.result.propId })
+    expect(await prop(copy.result.propId as string)).toBeUndefined()
+  })
+})
+
+describe('messages', () => {
+  it('create_message, update_message, delete_message', async () => {
+    const made = await exercise('create_message', { name: 'Ex message', text: 'Car {Plate}, your lights are on', dismiss: 30 })
+    const messageId = made.result.messageId as string
+    const message = async (id: string): Promise<Message | undefined> => (await parts<Message>('messages')).find((m) => m.id === id)
+    expect(await message(messageId)).toMatchObject({ name: 'Ex message', text: 'Car {Plate}, your lights are on', dismiss: 30 })
+
+    const updated = await exercise('update_message', { messageId, text: 'Car {Plate}, please move it', phonePage: true })
+    expect(updated.card).toMatch(/your lights are on” → “Car \{Plate\}, please move it/)
+    expect(await message(messageId)).toMatchObject({ text: 'Car {Plate}, please move it', phonePage: true })
+
+    await exercise('delete_message', { messageId })
+    expect(await message(messageId)).toBeUndefined()
+  })
+
+  it('create_message_theme, update_message_theme, delete_message_theme', async () => {
+    const from = (await parts<MessageTheme>('messageThemes'))[0]
+    const made = await exercise('create_message_theme', { name: 'Ex banner', from: from.id })
+    const themeId = made.result.messageThemeId as string
+    const theme = async (id: string): Promise<MessageTheme | undefined> => (await parts<MessageTheme>('messageThemes')).find((t) => t.id === id)
+    expect((await theme(themeId))?.slide.layers.length).toBe(from.slide.layers.length)
+
+    const updated = await exercise('update_message_theme', { messageThemeId: themeId, name: 'Ex banner 2', background: '#330000' })
+    expect(updated.card).toMatch(/Restyle the message theme “Ex banner”/)
+    expect(await theme(themeId)).toMatchObject({ name: 'Ex banner 2', slide: { background: { type: 'solid', value: '#330000' } } })
+
+    await exercise('delete_message_theme', { messageThemeId: themeId })
+    expect(await theme(themeId)).toBeUndefined()
+  })
+})
+
+/* -------------------------------------------------------- schedules */
+
+describe('schedules and the Timer’s switches', () => {
+  let scheduleId = ''
+
+  it('create_schedule, add_session, update_session, move_session, remove_session, update_schedule', async () => {
+    const made = await exercise(
+      'create_schedule',
+      { name: 'Ex schedule', startsAt: '10:00', load: false, sessions: [{ name: 'Welcome', minutes: 5, trigger: null }, { name: 'Sermon', minutes: 30, trigger: null }] },
+      { said: 'Make a schedule at 10:00: welcome 5 and sermon 30, with no slide triggers.' }
+    )
+    scheduleId = made.result.scheduleId as string
+    expect((await schedule(scheduleId))?.sessions.map((s) => [s.name, s.duration, s.start])).toEqual([
+      ['Welcome', 300, '10:00'],
+      ['Sermon', 1800, '10:05']
+    ])
+
+    await exercise('add_session', { scheduleId, session: { name: 'Closing', minutes: 5, trigger: null } }, { said: 'Add a 5 minute closing at the end, with no slide.' })
+    const three = (await schedule(scheduleId))?.sessions ?? []
+    expect(three.map((s) => s.name)).toEqual(['Welcome', 'Sermon', 'Closing'])
+
+    await exercise('update_session', { scheduleId, sessionId: three[1].id, changes: { minutes: 35, minister: 'Pastor' } })
+    expect((await schedule(scheduleId))?.sessions[1]).toMatchObject({ duration: 2100, minister: 'Pastor' })
+
+    await exercise('move_session', { scheduleId, sessionId: three[2].id, to: 0 })
+    expect((await schedule(scheduleId))?.sessions.map((s) => s.name)).toEqual(['Closing', 'Welcome', 'Sermon'])
+
+    const removed = await exercise('remove_session', { scheduleId, sessionId: three[2].id })
+    expect(removed.card).toMatch(/Take “Closing” \(5 min\) out of the schedule “Ex schedule”/)
+    expect((await schedule(scheduleId))?.sessions.map((s) => s.name)).toEqual(['Welcome', 'Sermon'])
+
+    await exercise('update_schedule', { scheduleId, name: 'Ex schedule 2' })
+    expect((await schedule(scheduleId))?.name).toBe('Ex schedule 2')
+  })
+
+  it('load_schedule, duplicate_schedule, schedule_from_playlist, delete_schedule', async () => {
+    await exercise('load_schedule', { scheduleId })
+    expect(app.ctx.services.timer?.scheduleId()).toBe(scheduleId)
+
+    const copy = await exercise('duplicate_schedule', { scheduleId, name: 'Ex schedule copy' })
+    const copied = await schedule(copy.result.scheduleId)
+    expect(copied?.sessions.map((s) => s.name)).toEqual(['Welcome', 'Sermon'])
+    expect(copied?.sessions[0].id).not.toBe((await schedule(scheduleId))?.sessions[0].id)
+
+    const sample = (await parts<Playlist>('playlists')).find((p) => p.name === 'Sample Service') as Playlist
+    const fromPlaylist = await exercise('schedule_from_playlist', { playlistId: sample.id, load: false })
+    const built = await schedule(fromPlaylist.result.scheduleId)
+    expect(built?.name).toBe('Sample Service (songs)')
+    expect(built?.sessions.length).toBeGreaterThan(0)
+
+    await exercise('delete_schedule', { scheduleId: copy.result.scheduleId })
+    expect(await schedule(copy.result.scheduleId)).toBeUndefined()
+  })
+
+  it('set_timer_options and reset_triggers, read back from the Timer', async () => {
+    await exercise('set_timer_options', { allowOverrun: true, autoPlay: true, overrunPolicy: 'shift' })
+    expect(await app.call('timer:state')).toMatchObject({ allowOverrun: true, autoPlay: true, overrunPolicy: 'shift' })
+
+    // A session whose trigger has fired, as the Timer marks one.
+    const loaded = (await schedule(scheduleId)) as Schedule
+    await app.call('timer:setSchedule', { ...loaded, sessions: loaded.sessions.map((s) => ({ ...s, triggered: true })) })
+    await exercise('reset_triggers')
+    await new Promise((r) => setTimeout(r, 50))
+    expect((await schedule(scheduleId))?.sessions.every((s) => !s.triggered)).toBe(true)
+  })
+})
+
+/* ---------------------------------------------------------------- media */
+
+describe('media', () => {
+  it('import_media, create_shelf, rename_shelf, move_media, update_media, reorder_media, delete_shelf, delete_media', async () => {
+    const made = await exercise('create_shelf', { name: 'Ex shelf' })
+    const shelfId = made.result.shelfId as string
+    expect((await shelves()).find((s) => s.id === shelfId)?.name).toBe('Ex shelf')
+
+    await exercise('rename_shelf', { shelfId, name: 'Ex shelf 2' })
+    expect((await shelves()).find((s) => s.id === shelfId)?.name).toBe('Ex shelf 2')
+
+    const a = await attachPicture('ex-a.png')
+    const b = await attachPicture('ex-b.png')
+    await exercise('import_media', { attachmentIds: [a.id, b.id], shelfId })
+    const onShelf = (await mediaList()).filter((m) => m.folderId === shelfId).map((m) => m.id)
+    expect(onShelf.sort()).toEqual([a.assetId, b.assetId].sort())
+
+    await exercise('reorder_media', { assetIds: [b.assetId, a.assetId], shelfId })
+    const ordered = (await mediaList()).filter((m) => m.folderId === shelfId).map((m) => m.id)
+    expect(ordered).toEqual([b.assetId, a.assetId])
+
+    await exercise('update_media', { assetId: a.assetId, name: 'Ex picture', fit: 'contain' })
+    expect((await mediaList()).find((m) => m.id === a.assetId)).toMatchObject({ name: 'Ex picture', fit: 'contain' })
+
+    await exercise('move_media', { assetIds: [a.assetId], shelfId: null })
+    expect((await mediaList()).find((m) => m.id === a.assetId)?.folderId ?? null).toBeNull()
+
+    const shelfGone = await exercise('delete_shelf', { shelfId })
+    expect(shelfGone.card).toMatch(/Remove the shelf “Ex shelf 2”/)
+    expect((await shelves()).some((s) => s.id === shelfId)).toBe(false)
+    // Its files move up rather than going.
+    expect((await mediaList()).some((m) => m.id === b.assetId)).toBe(true)
+
+    const deleted = await exercise('delete_media', { assetIds: [b.assetId] })
+    expect(deleted.card).toMatch(/cannot be undone/)
+    expect((await mediaList()).some((m) => m.id === b.assetId)).toBe(false)
+  })
+})
+
+/* ---------------------------------------------------------- the assistant */
+
+describe('the assistant itself', () => {
+  it('undo_last takes back the last request', async () => {
+    const made = await exercise('create_prop', { name: 'Ex undone', layers: [{ kind: 'text', text: 'Gone soon', position: 'center', size: 'small' }] })
+    const propId = made.result.propId as string
+    expect((await parts<Prop>('props')).some((p) => p.id === propId)).toBe(true)
+    await exercise('undo_last')
+    expect((await parts<Prop>('props')).some((p) => p.id === propId)).toBe(false)
+  })
+})

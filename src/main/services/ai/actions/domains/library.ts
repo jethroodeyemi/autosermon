@@ -17,6 +17,19 @@ const ITEM_KINDS: ItemKind[] = ['song', 'presentation', 'scripture', 'media', 'a
 /** A text import template's rules: what changing them changes about every import through it. */
 const TEMPLATE_RULES = ['processing', 'simpleSplit', 'everyN', 'regex', 'javascript', 'aiPrompt', 'layouts']
 
+/**
+ * How a template splits, from what a call says. A number of lines is only
+ * ever read under the everyN split, so a call that gives everyN (2) with no
+ * split, or with "line" — every line its own slide — means every N lines: as
+ * written, the template it made split on every line and ignored the number.
+ */
+const splitFor = (a: Record<string, unknown>, fallback: TextTemplate['simpleSplit']): TextTemplate['simpleSplit'] => {
+  const n = typeof a.everyN === 'number' ? a.everyN : null
+  const asked = a.simpleSplit as TextTemplate['simpleSplit'] | undefined
+  if (n !== null && n > 1 && (asked === undefined || asked === 'line')) return 'everyN'
+  return asked ?? fallback
+}
+
 const colorFor = (kind: ItemKind): string => (kind === 'song' ? '#e5484d' : kind === 'scripture' ? '#46a758' : '#8b9cf5')
 
 const ids = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map((v) => String(v ?? '').trim()).filter(Boolean)
@@ -523,7 +536,7 @@ export const libraryActions: ActionSpec[] = [
         initials: typeof a.initials === 'string' && a.initials ? a.initials : name.slice(0, 2),
         color: typeof a.color === 'string' ? a.color : '#4f46e5',
         processing: (a.processing as TextTemplate['processing']) ?? 'simple',
-        simpleSplit: (a.simpleSplit as TextTemplate['simpleSplit']) ?? 'paragraph',
+        simpleSplit: splitFor(a, 'paragraph'),
         everyN: typeof a.everyN === 'number' ? a.everyN : 2,
         regex: typeof a.regex === 'string' ? a.regex : '',
         javascript: typeof a.javascript === 'string' ? a.javascript : '',
@@ -566,6 +579,7 @@ export const libraryActions: ActionSpec[] = [
       const was = before as unknown as Record<string, unknown>
       const next: Record<string, unknown> = { ...was }
       for (const key of TEMPLATE_RULES) if (a[key] !== undefined) next[key] = a[key]
+      if (a.everyN !== undefined || a.simpleSplit !== undefined) next.simpleSplit = splitFor(a, before.simpleSplit)
       if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
       const changes = fieldChanges(was, next, [...TEMPLATE_RULES, 'scripture'])
       return changes.length ? [`Change how the template ${q(before.name)} splits words: ${changes.join(', ')}`] : []
@@ -576,6 +590,7 @@ export const libraryActions: ActionSpec[] = [
       for (const key of ['name', 'processing', 'simpleSplit', 'everyN', 'regex', 'javascript', 'aiPrompt', 'color', 'initials', 'layouts']) {
         if (a[key] !== undefined) next[key] = a[key]
       }
+      if (a.everyN !== undefined || a.simpleSplit !== undefined) next.simpleSplit = splitFor(a, before.simpleSplit)
       if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
       remember(env, 'template', before.id, before)
       const saved = await env.ctx.invoke('library:saveTemplate', next as unknown as TextTemplate)

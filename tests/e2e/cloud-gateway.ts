@@ -114,6 +114,8 @@ export interface CloudGateway {
   ownKey: CloudChat[]
   /** Every body the app reported to /api/v1/me. */
   reports: Array<Record<string, unknown>>
+  /** Every checkout and billing-portal url the app asked for. */
+  billing: Array<{ kind: 'checkout' | 'portal'; plan?: string }>
   /** Credits each answered Cloud request costs. */
   charge: number
   /** The next Cloud request is refused with this status and sentence. */
@@ -157,6 +159,7 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
     chats: [],
     ownKey: [],
     reports: [],
+    billing: [],
     charge: 3,
     refuseNext(status, error, code = 'refused') {
       refusal = { status, error, code }
@@ -286,6 +289,20 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
         })
         res.end(TST_TEXT)
         return
+      }
+
+      /* --------------------------------------------- checkout and billing */
+
+      // As the site answers: a url for the browser, for the account the device token names.
+      if (path.endsWith('/api/v1/billing/checkout')) {
+        if (!signedIn) return json(401, { ok: false, error: 'This device is signed out.', code: 'signed_out' })
+        gw.billing.push({ kind: 'checkout', plan: String(body.plan ?? '') })
+        return json(200, { ok: true, url: `https://checkout.stripe.test/plan/${encodeURIComponent(String(body.plan ?? ''))}` })
+      }
+      if (path.endsWith('/api/v1/billing/portal')) {
+        if (!signedIn) return json(401, { ok: false, error: 'This device is signed out.', code: 'signed_out' })
+        gw.billing.push({ kind: 'portal' })
+        return json(200, { ok: true, url: 'https://billing.stripe.test/portal' })
       }
 
       if (path.endsWith('/v1/chat/completions')) {

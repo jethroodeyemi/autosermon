@@ -64,6 +64,27 @@ describe('every store action the screens call', () => {
   })
 })
 
+/**
+ * The tests that run every action, once each, against the real services or
+ * the real app: an action is named in one of them by `exercise('name'` (or,
+ * for one that ends the app, the scripted `act('name'`). An action added to
+ * the catalog fails here until it is run there.
+ */
+const EXERCISE_TESTS = ['tests/unit/assistant-exercise.test.ts', 'tests/e2e/108-assistant-exercise.spec.ts', 'tests/e2e/109-assistant-exercise-system.spec.ts']
+
+describe('every action', () => {
+  it('runs in an exercise test', () => {
+    const named = new Set<string>()
+    for (const file of EXERCISE_TESTS) {
+      for (const m of readFileSync(join(ROOT, file), 'utf8').matchAll(/\b(?:exercise|act)\(\s*'([a-z_]+)'/g)) named.add(m[1])
+    }
+    const unexercised = ACTIONS.map((a) => a.name).filter((name) => !named.has(name))
+    expect(unexercised, 'actions no exercise test runs').toEqual([])
+    const unknown = [...named].filter((name) => !actionNamed(name))
+    expect(unknown, 'names in the exercise tests that are not actions').toEqual([])
+  })
+})
+
 describe('INVENTORY.md', () => {
   it('lists every IPC key, every action and every store action', () => {
     for (const key of API_KEYS) expect(inventory, key).toContain(`\`${key}\``)

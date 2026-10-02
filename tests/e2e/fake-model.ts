@@ -33,6 +33,15 @@ export interface FakeModel {
   url: string
   requests: ChatRequest[]
   script: Array<ScriptedReply | ((req: ChatRequest) => ScriptedReply)>
+  /** Every tool call it has made, with the id it gave each, in order. */
+  issued: Array<ScriptedCall & { id: string }>
+  /**
+   * Answers a request before the script is looked at, when it returns a
+   * reply: the app's own AI features (proofreading, reading a run sheet)
+   * ask the same model the assistant does, and are answered here without
+   * taking the assistant's next scripted turn.
+   */
+  answer?: (req: ChatRequest) => ScriptedReply | null
   close: () => Promise<void>
 }
 
@@ -53,8 +62,10 @@ export const textOf = (req: ChatRequest): string =>
 export const toolResults = (req: ChatRequest): Array<Record<string, unknown>> =>
   req.messages.filter((m) => m.role === 'tool').map((m) => JSON.parse(String(m.content)) as Record<string, unknown>)
 
-export async function startFakeModel(): Promise<FakeModel> {
-  const model: FakeModel = { url: '', requests: [], script: [], close: async () => undefined }
+/** `models` is what /models lists: name a vision model ("gpt-4o-mini") for the features that read a picture. */
+export async function startFakeModel(options: { models?: string[] } = {}): Promise<FakeModel> {
+  const model: FakeModel = { url: '', requests: [], script: [], issued: [], close: async () => undefined }
+  const listed = options.models ?? ['fake-assistant']
   let calls = 0
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -65,7 +76,7 @@ export async function startFakeModel(): Promise<FakeModel> {
         res.writeHead(code, { 'content-type': 'application/json' })
         res.end(JSON.stringify(value))
       }
-      if (path.endsWith('/models')) return json(200, { data: [{ id: 'fake-assistant' }] })
+      if (path.endsWith('/models')) return json(200, { data: listed.map((id) => ({ id })) })
       if (!path.endsWith('/chat/completions')) return json(404, { error: `no route for ${path}` })
       let body: ChatRequest = { messages: [] }
       try {
@@ -74,18 +85,19 @@ export async function startFakeModel(): Promise<FakeModel> {
         // An unreadable body is answered like any other.
       }
       model.requests.push(body)
-      const next = model.script.shift()
-      const reply: ScriptedReply = typeof next === 'function' ? next(body) : next ?? { content: 'OK.' }
+      const answered = model.answer?.(body) ?? null
+      const next = answered ? null : model.script.shift()
+      const reply: ScriptedReply = answered ?? (typeof next === 'function' ? next(body) : next ?? { content: 'OK.' })
       const message = {
         role: 'assistant',
         content: reply.content ?? null,
         ...(reply.calls?.length
           ? {
-              tool_calls: reply.calls.map((c) => ({
-                id: `fake-call-${++calls}`,
-                type: 'function',
-                function: { name: c.name, arguments: JSON.stringify(c.args) }
-              }))
+              tool_calls: reply.calls.map((c) => {
+                const id = `fake-call-${++calls}`
+                model.issued.push({ ...c, id })
+                return { id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }
+              })
             }
           : {})
       }

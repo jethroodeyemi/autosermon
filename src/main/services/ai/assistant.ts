@@ -269,7 +269,7 @@ const SETTINGS_PAGE_LABEL: Record<SecretFound['page'], string> = { ai: 'AI provi
  * "Show me" and "show us" ask to be told, not for the screens.
  */
 export const askedForScreens = (question: string): boolean =>
-  /\b(?:show(?! me\b| us\b)|put\b.*\b(?:up|on)\b|display|project|go live|send\b.*\b(?:out|live|screens?)\b|clear|black ?out|blank|take\b.*\b(?:down|off)\b|hide|bring\b.*\bback\b|start|stop|pause|resume|reset|switch|play|next slide|previous slide|go back|turn (?:on|off)|countdown|count down)/i.test(question)
+  /\b(?:show(?! me\b| us\b)|put\b.*\b(?:up|on)\b|display|project|go live|send\b.*\b(?:out|live|screens?)\b|clear|black ?out|blank|take\b.*\b(?:down|off)\b|hide|bring\b.*\bback\b|start|stop|pause|resume|reset|switch|play|next slide|previous slide|go back|turn (?:on|off)|countdown|count down|run\b|jump|go to|skip|move (?:it |the service )?on|hand\b.*\bback)/i.test(question)
 
 /* -------------------------------------------------------------- factory */
 

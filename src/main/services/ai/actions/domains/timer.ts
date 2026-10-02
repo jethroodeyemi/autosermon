@@ -254,6 +254,13 @@ const plannedSessions = async (env: ActionEnv, before: Schedule, specs: unknown[
   return applyStartsAt(sessions, startsAt)
 }
 
+/** Loads a schedule in the Timer — where the service to run is chosen — and returns it. */
+const serviceInTimer = async (env: ActionEnv, ref: unknown): Promise<Schedule> => {
+  const schedule = await R.schedule(env, ref)
+  if (env.ctx.services.timer?.scheduleId() !== schedule.id) await env.ctx.invoke('timer:setSchedule', schedule)
+  return schedule
+}
+
 /** A session for a card: “Sermon” (35 min, 10:53). */
 const sessionLabel = (s: Session): string => `${q(s.name)} (${minutesOf(s)} min${s.start ? `, ${s.start}` : ''})`
 
@@ -701,13 +708,16 @@ export const timerActions: ActionSpec[] = [
     summary: 'Run a service: the app follows the order of service, starts transcription and auto live (the header’s Run service).',
     risk: 'live',
     runs: 'main',
-    ipc: ['director:use', 'transcribe:start', 'director:start'],
+    ipc: ['director:use', 'transcribe:start', 'director:start', 'timer:setSchedule'],
     store: ['setAutoLive'],
-    args: object({ scheduleId: opt(id('Order of service (default: the one in the Timer)')), playlistId: opt(id('Playlist of its songs (default: its own)')) }),
+    notes: 'It runs the order of service loaded in the Timer, as the header’s Run service does; a scheduleId given is loaded there first.',
+    args: object({ scheduleId: opt(id('Order of service (default: the one in the Timer)')), playlistId: opt(id('Playlist of its songs (default: its own, or the one chosen)')) }),
     async run(a, env) {
-      const scheduleId = a.scheduleId ? (await R.schedule(env, a.scheduleId)).id : null
-      const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : null
-      const resolved = await env.ctx.invoke('director:use', scheduleId, playlistId)
+      const chosen = await env.ctx.invoke('director:state')
+      const named = a.scheduleId ? await serviceInTimer(env, a.scheduleId) : null
+      // A playlist chosen for the service in the Timer stays chosen; one for another service does not.
+      const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : named && named.id !== chosen.scheduleId ? null : chosen.playlistId
+      const resolved = await env.ctx.invoke('director:use', null, playlistId)
       if (!resolved.scheduleId) throw new ActionError('Load an order of service in the Timer first (load_schedule).')
       if (resolved.segmentCount === 0) throw new ActionError(`${q(resolved.scheduleName ?? 'That schedule')} has no items.`)
       await env.ctx.invoke('transcribe:start').catch(() => undefined)
@@ -715,7 +725,7 @@ export const timerActions: ActionSpec[] = [
       return {
         summary: `Started running ${q(state.scheduleName ?? 'the service')}`,
         data: { segment: state.segmentName, songs: state.songCount },
-        effects: [effect('set_auto_live', { on: true })]
+        effects: [effect('set_auto_live', { on: true }), ...(named ? [effect('load_schedule', { id: named.id })] : [])]
       }
     }
   },
@@ -735,16 +745,27 @@ export const timerActions: ActionSpec[] = [
   {
     name: 'choose_service',
     domain: 'timer',
-    summary: 'Choose the order of service and playlist the app will run (without starting).',
+    summary: 'Choose the order of service and playlist the app will run (without starting): the schedule is loaded in the Timer, where the header looks for it.',
     risk: 'change',
     runs: 'main',
-    ipc: ['director:use'],
+    ipc: ['director:use', 'timer:setSchedule'],
     args: object({ scheduleId: opt(nullable(id('Schedule'))), playlistId: opt(nullable(id('Playlist'))) }),
+    /*
+     * The order of service to run is the one loaded in the Timer: the header
+     * reads it from there and re-reads it whenever it changes, and so does
+     * start_service. Told only to the director, a choice was taken back the
+     * next time either looked — "choose the evening service, then start"
+     * started the morning one. So it is loaded there, as the operator would.
+     */
     async run(a, env) {
-      const scheduleId = a.scheduleId ? (await R.schedule(env, a.scheduleId)).id : null
+      const named = a.scheduleId ? await serviceInTimer(env, a.scheduleId) : null
       const playlistId = a.playlistId ? (await R.playlist(env, a.playlistId)).id : null
-      const state = await env.ctx.invoke('director:use', scheduleId, playlistId)
-      return { summary: `The service to run is ${q(state.scheduleName ?? 'none')}`, data: { scheduleId: state.scheduleId, playlistId: state.playlistId, segments: state.segmentCount } }
+      const state = await env.ctx.invoke('director:use', null, playlistId)
+      return {
+        summary: `The service to run is ${q(state.scheduleName ?? 'none')}`,
+        data: { scheduleId: state.scheduleId, playlistId: state.playlistId, segments: state.segmentCount },
+        effects: named ? [effect('load_schedule', { id: named.id })] : []
+      }
     }
   },
   {
@@ -754,10 +775,23 @@ export const timerActions: ActionSpec[] = [
     risk: 'live',
     runs: 'main',
     ipc: ['director:goToSegment'],
-    args: object({ index: int('0-based item of the running order (read scope "director").', { minimum: 0 }) }),
+    notes: 'The items are the sessions of the order of service it runs (read scope "director" lists them), not a playlist’s entries: give item by name ("Sermon"), or its index there.',
+    args: object({
+      item: opt(str('The item by name, as read scope "director" lists them: "Sermon".')),
+      index: opt(int('Or its 0-based index in that list.', { minimum: 0 }))
+    }),
     async run(a, env) {
-      const state = await env.ctx.invoke('director:goToSegment', Number(a.index))
-      return { summary: `Moved the service to ${q(state.segmentName ?? `item ${Number(a.index) + 1}`)}` }
+      let index = typeof a.index === 'number' ? a.index : -1
+      if (typeof a.item === 'string' && a.item.trim()) {
+        const current = await env.ctx.invoke('director:state')
+        const running = current.scheduleId ? (await R.schedules(env)).find((s) => s.id === current.scheduleId) : null
+        if (!running) throw new ActionError('No service is running; start_service first.')
+        const session = R.pick(running.sessions, a.item, 'item of the service', 'read scope "director" lists them.')
+        index = running.sessions.findIndex((s) => s.id === session.id)
+      }
+      if (index < 0) throw new ActionError('Say which item: item by name ("Sermon"), or index.')
+      const state = await env.ctx.invoke('director:goToSegment', index)
+      return { summary: `Moved the service to ${q(state.segmentName ?? `item ${index + 1}`)}`, data: { at: state.segmentName, index: state.segmentIndex } }
     }
   },
   {

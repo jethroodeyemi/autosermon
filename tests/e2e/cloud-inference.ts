@@ -13,6 +13,7 @@
  * logged or written anywhere.
  */
 import { existsSync, readFileSync } from 'node:fs'
+import { request as httpsRequest } from 'node:https'
 import { join } from 'node:path'
 
 const DO_CHAT_URL = 'https://inference.do-ai.run/v1/chat/completions'
@@ -130,16 +131,40 @@ const scrub = (text: string, key: string): string => {
   return out.replace(/\s+/g, ' ').trim().slice(0, 160)
 }
 
+/**
+ * One request on a connection of its own (HTTP/1.1, no pool).
+ *
+ * Not fetch: this Node's fetch speaks HTTP/2 over one pooled session, and a
+ * single TLS error on it (BAD_RECORD_MAC, seen twice) left the session dead —
+ * every later request failed with ERR_HTTP2_INVALID_SESSION, and two whole
+ * evaluation runs went with it.
+ */
+const send = (payload: string, key: string): Promise<{ status: number; text: string }> =>
+  new Promise((resolve, reject) => {
+    const req = httpsRequest(
+      DO_CHAT_URL,
+      {
+        method: 'POST',
+        agent: false,
+        headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) }
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (c: Buffer) => chunks.push(c))
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }))
+        res.on('error', reject)
+      }
+    )
+    req.setTimeout(UPSTREAM_TIMEOUT_MS, () => req.destroy(Object.assign(new Error('timed out'), { code: 'TIMEOUT' })))
+    req.on('error', reject)
+    req.end(payload)
+  })
+
 const post = async (body: Record<string, unknown>): Promise<{ status: number; json: Record<string, unknown>; form: string; excerpt: string }> => {
   const key = readFileSync(KEY_FILE, 'utf8').trim()
   try {
-    const res = await fetch(DO_CHAT_URL, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)
-    })
-    const text = await res.text().catch(() => '')
+    const res = await send(JSON.stringify(body), key)
+    const text = res.text
     let json: unknown = null
     try {
       json = text ? JSON.parse(text) : null
@@ -149,8 +174,10 @@ const post = async (body: Record<string, unknown>): Promise<{ status: number; js
     const form = !text ? 'empty' : isRecord(json) ? 'json' : /<html|<!doctype/i.test(text) ? 'html' : 'text'
     const message = isRecord(json) ? String((isRecord(json.error) ? json.error.message : json.message) ?? json.id ?? '') : text.replace(/<[^>]+>/g, ' ')
     return { status: res.status, json: isRecord(json) ? json : {}, form, excerpt: res.status === 200 ? '' : scrub(message, key) }
-  } catch {
-    return { status: 0, json: {}, form: 'none', excerpt: 'no answer (network or timeout)' }
+  } catch (err) {
+    // What failed, by name and code only: a timeout, a refused connection, a name that did not resolve.
+    const e = err as { name?: string; code?: string }
+    return { status: 0, json: {}, form: 'none', excerpt: `no answer: ${[e.name, e.code].filter(Boolean).join(' ')}` }
   }
 }
 

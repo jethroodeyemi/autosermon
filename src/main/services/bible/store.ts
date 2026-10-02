@@ -995,6 +995,13 @@ export class BibleStore {
    */
   async buy(rawId: string): Promise<BibleBuyResult> {
     const id = normaliseId(typeof rawId === 'string' ? rawId : '')
+    /*
+     * What the store sells is known once its catalogue has been read, which
+     * the translations window does before anyone can press Buy. A request
+     * that comes without the window — the assistant's — arrived before it,
+     * and a translation on sale was refused as not sold. Asked first instead.
+     */
+    if (id && !this.isStoreId(id)) await this.askStore().catch(() => null)
     if (!id || !this.isStoreId(id)) return { ok: false, error: 'That translation is not sold in the store.' }
     const deps = this.storeDeps()
     if (!deps || !this.ctx.services.account?.state().signedIn) return { ok: false, signIn: true }

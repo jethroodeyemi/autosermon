@@ -11,11 +11,11 @@
 import { makeId } from '@shared/defaults'
 import { themeNewSlides } from '@shared/theming'
 import { assetSrc } from '@shared/media'
-import type { Layer, Slide, SlideAction } from '@shared/types'
+import type { Layer, ServiceItem, Slide, SlideAction } from '@shared/types'
 import { buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
 import { andList, clone, editItem, fieldChanges, gist, indices, q, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, anyValue, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
 import { SLIDE_FIELDS, TARGET_FIELDS, layerOf, resolveTarget } from '../targets'
 import { ActionError, type ActionSpec } from '../types'
 
@@ -25,6 +25,12 @@ const LAYER_GUIDE = 'See describe for the layer shape; an image or video layer n
 const actionKey = (action: SlideAction): string => {
   const { id: _id, ...rest } = action as SlideAction & { id?: string }
   return stableJson(rest)
+}
+
+/** Where a slide goes in an item: an index, or "end" (the last place). */
+const placeAt = (item: ServiceItem, to: unknown): number => {
+  if (typeof to === 'string' && /^\s*(?:end|last)\s*$/i.test(to)) return item.slides.length - 1
+  return R.slideIndex(item, to)
 }
 
 /** A layer's settings side by side, its place and style among them, for naming what a change does to it. */
@@ -178,26 +184,31 @@ export const slideActions: ActionSpec[] = [
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
-    args: object({ itemId: id('Item'), from: int('0-based index now.'), to: int('0-based index it should end up at.') }),
+    args: object({ itemId: id('Item'), from: int('0-based index now.'), to: anyValue('0-based index it should end up at, or "end".') }),
     async run(a, env) {
       const before = await R.item(env, a.itemId)
       const from = R.slideIndex(before, a.from)
-      const to = R.slideIndex(before, a.to)
+      const to = placeAt(before, a.to)
       const slides = before.slides.slice()
       const [moved] = slides.splice(from, 1)
       slides.splice(to, 0, moved)
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Moved slide ${from + 1} of ${q(saved.name)} to position ${to + 1}`, link: editItem(saved.id, to) }
+      return { summary: `Moved slide ${from + 1} of ${q(saved.name)} to position ${to + 1} of ${saved.slides.length}`, data: { to, total: saved.slides.length }, link: editItem(saved.id, to) }
     }
   },
   {
     name: 'duplicate_slide',
     domain: 'slides',
-    summary: 'Copy a slide, placing the copy right after it.',
+    summary: 'Copy a slide, placing the copy right after it, or where `at` says ("end").',
     risk: 'change',
     runs: 'main',
     ipc: ['library:saveItem'],
-    args: object({ itemId: id('Item'), slide: int('0-based slide index.') }),
+    args: object({ itemId: id('Item'), slide: int('0-based slide index.'), at: opt(anyValue('Where the copy goes: an index in the item as it will be, or "end"; right after the original when left out.')) }),
+    /*
+     * The count comes back with it. "Copy slide 2 to the end" was a copy and
+     * a move to index 5 — the end of the six slides the model had been
+     * shown, one short of the seven there were once it had copied.
+     */
     async run(a, env) {
       const before = await R.item(env, a.itemId)
       const index = R.slideIndex(before, a.slide)
@@ -205,9 +216,10 @@ export const slideActions: ActionSpec[] = [
       copy.id = makeId()
       copy.layers = copy.layers.map((l) => (l.id.startsWith('theme-layer:') ? l : { ...l, id: makeId() }))
       const slides = before.slides.slice()
-      slides.splice(index + 1, 0, copy)
+      const at = a.at === undefined ? index + 1 : placeAt({ ...before, slides: [...slides, copy] }, a.at)
+      slides.splice(at, 0, copy)
       const saved = await saveItem(env, { ...before, slides }, before)
-      return { summary: `Copied slide ${index + 1} of ${q(saved.name)}`, data: { at: index + 1 }, link: editItem(saved.id, index + 1) }
+      return { summary: `Copied slide ${index + 1} of ${q(saved.name)} to position ${at + 1} of ${saved.slides.length}`, data: { at, total: saved.slides.length }, link: editItem(saved.id, at) }
     }
   },
   {

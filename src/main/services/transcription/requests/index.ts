@@ -124,6 +124,15 @@ export const createRequests = (ctx: ServiceContext): Requests => {
   let quietened = false
   /** What this layer put on the screens, so it knows the screen is its own. */
   let ours: ProgramContent | null = null
+  /**
+   * The id of the request being carried out: what its undo is filed under,
+   * and what the rail shows it as. Two ids used to be made — one for the
+   * undo, one for the line on the rail — so Undo on the rail, which sends
+   * the line's id, never found anything and always said it was too late.
+   */
+  let acting: Id | null = null
+  /** An offer that was accepted, by the id of the act that carried it out. */
+  let acceptedAs = new Map<Id, Id>()
 
   const settings = (): RequestSettings => ctx.settings().voice.requests
   const mode = (): RequestSettings['mode'] => (quietened ? 'suggest' : settings().mode)
@@ -165,7 +174,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
 
   const showContent = (content: ProgramContent, heardAt?: number): boolean => {
     const before = ctx.services.program?.state().content ?? null
-    const id = makeId()
+    const id = acting ?? makeId()
     const shown = ctx.services.program?.show(content, { holdMs: holdMs(), rank: 'verse', heardAt, settled: true })
     if (shown === false) return false
     undoRing = [{ id, content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
@@ -370,7 +379,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       case 'take-down': {
         if (!settings().takeDown) return { decision: 'declined', action: 'nothing', target: '', why: 'clearing on request is off' }
         const before = ctx.services.program?.state().content ?? null
-        undoRing = [{ id: makeId(), content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
+        undoRing = [{ id: acting ?? makeId(), content: before, at: Date.now(), until: Date.now() + UNDO_MS }, ...undoRing].slice(0, HISTORY)
         ctx.services.program?.clearSlide()
         ours = null
         return { decision: 'acted', action: 'cleared', target: 'the screen' }
@@ -390,8 +399,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
     }
   }
 
-  const announce = (reading: Reading, heardAt: number | undefined, decided: ReturnType<typeof carry>): void => {
-    const id = makeId()
+  const announce = (reading: Reading, heardAt: number | undefined, decided: ReturnType<typeof carry>, id: Id = makeId()): void => {
     if (decided.decision === 'offered') offers.set(id, { reading, heardAt, at: Date.now() })
     say({
       id,
@@ -404,6 +412,25 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       why: decided.why,
       undoUntil: decided.decision === 'acted' && changesScreen(reading.intent) ? Date.now() + UNDO_MS : undefined
     })
+  }
+
+  /**
+   * Carries a request out and puts it on the rail under one id: the one its
+   * undo is filed under. `offeredAs` is the id it was offered under, which
+   * an operator who accepted it may undo it by as well.
+   */
+  const carryOut = (reading: Reading, heardAt?: number, offeredAs?: Id): ReturnType<typeof carry> => {
+    const id = makeId()
+    if (offeredAs) acceptedAs.set(offeredAs, id)
+    acting = id
+    let decided: ReturnType<typeof carry>
+    try {
+      decided = carry(reading, heardAt)
+    } finally {
+      acting = null
+    }
+    announce(reading, heardAt, decided, id)
+    return decided
   }
 
   const offer = (reading: Reading, heardAt?: number): void => {
@@ -496,7 +523,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
               heard: fresh
             }
             if (mode() === 'act') {
-              announce(waiting, heardAt, carry(waiting, heardAt))
+              carryOut(waiting, heardAt)
               lastActAt = Date.now()
               return true
             }
@@ -516,13 +543,13 @@ export const createRequests = (ctx: ServiceContext): Requests => {
         offer(reading, heardAt)
         return false
       }
-      const decided = carry(reading, heardAt)
-      announce(reading, heardAt, decided)
+      const decided = carryOut(reading, heardAt)
       if (decided.decision === 'acted' && screenward) lastActAt = Date.now()
       return decided.decision === 'acted' && screenward
     },
 
-    undo(id) {
+    undo(asked) {
+      const id = acceptedAs.get(asked) ?? asked
       const entry = undoRing.find((u) => u.id === id)
       if (!entry || Date.now() > entry.until) return false
       undoRing = undoRing.filter((u) => u.id !== id)
@@ -549,8 +576,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
        */
       if (offered.reading.intent.do === 'song') return false
       offers.delete(id)
-      const decided = carry(offered.reading, offered.heardAt)
-      announce(offered.reading, offered.heardAt, decided)
+      const decided = carryOut(offered.reading, offered.heardAt, id)
       if (decided.decision === 'acted' && changesScreen(offered.reading.intent)) lastActAt = Date.now()
       return decided.decision === 'acted'
     },
@@ -560,6 +586,7 @@ export const createRequests = (ctx: ServiceContext): Requests => {
       history = []
       undoRing = []
       offers = new Map()
+      acceptedAs = new Map()
       recentRefs = []
       lastActAt = -Infinity
       lastRef = null
