@@ -56,10 +56,11 @@ export const RUNNING: DocGroup = {
           h: 'Session types',
           p: 'The Type sets what the app does in that part of the service while Auto runs it. Each row shows its type as a tag.',
           list: [
-            'Songs and Thanksgiving: follows the songs.',
-            'Sermon, Bible reading, Communion and Testimony: watches for scripture.',
+            'Songs: follows the songs.',
+            'Sermon, Scripture reading and Communion: watches for scripture.',
             'Prayer: catches prayer points.',
-            'Welcome, Offering, Special item, Closing and Nothing automatic: keeps time only.'
+            'Announcements, Offering, Closing and Other: keeps time only.',
+            'From the name: the type is read from the session name.'
           ]
         },
         {

@@ -734,18 +734,44 @@ export const SEGMENT_KINDS: readonly SegmentKind[] = [
 /** What an operator is shown for each kind. */
 export const SEGMENT_KIND_NAMES: Record<SegmentKind, string> = {
   praise: 'Songs',
-  thanksgiving: 'Thanksgiving',
+  thanksgiving: 'Songs',
   word: 'Sermon',
   prayer: 'Prayer',
-  reading: 'Bible reading',
+  reading: 'Scripture reading',
   communion: 'Communion',
-  testimony: 'Testimony',
-  welcome: 'Welcome',
+  testimony: 'Other',
+  welcome: 'Announcements',
   offering: 'Offering',
-  specials: 'Special item',
+  specials: 'Other',
   closing: 'Closing',
-  other: 'Nothing automatic'
+  other: 'Other'
 }
+
+/**
+ * The types an operator chooses from: the parts nearly every church's order
+ * of service has, under the names most of them use.
+ *
+ * The kinds behind them are finer, because the app was built running one
+ * church's services and its director tells a thanksgiving set from the
+ * opening worship by what is said at the handover. Those finer kinds still
+ * come from a session's name (segmentKind) and are kept on sessions that
+ * have them; they are shown, and offered, as the type they belong under.
+ */
+export const OFFERED_SEGMENT_KINDS: readonly SegmentKind[] = [
+  'praise',
+  'word',
+  'prayer',
+  'reading',
+  'communion',
+  'welcome',
+  'offering',
+  'closing',
+  'other'
+]
+
+/** The offered type a kind is shown as. */
+export const offeredKind = (kind: SegmentKind): SegmentKind =>
+  kind === 'thanksgiving' ? 'praise' : kind === 'testimony' || kind === 'specials' ? 'other' : kind
 
 /**
  * Whether the app follows the choir through a playlist here.

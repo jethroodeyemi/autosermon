@@ -7,7 +7,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react'
 import type { AutoLiveKind, Playlist, Session, SegmentKind, ServiceItem, Slide } from '@shared/types'
-import { AUTO_LIVE_KINDS, SEGMENT_KINDS, SEGMENT_KIND_NAMES, segmentKind } from '@shared/types'
+import { AUTO_LIVE_KINDS, OFFERED_SEGMENT_KINDS, SEGMENT_KIND_NAMES, offeredKind, segmentKind } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { servicePlaylist } from '@shared/service-playlist'
 import { useStore } from '@/store'
@@ -228,13 +228,14 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
           <span className={css.formLabel}>Type</span>
           <Select
             size="md"
-            value={draft.kind}
+            // A finer kind a session already has is shown as its type, and kept unless another is chosen.
+            value={draft.kind && offeredKind(draft.kind)}
             onChange={(e) => patch({ kind: e.target.value as SegmentKind | '' })}
           >
             <option value="">
               {`From the name — ${SEGMENT_KIND_NAMES[segmentKind(draft.name.trim() || 'x')]}`}
             </option>
-            {SEGMENT_KINDS.map((k) => (
+            {OFFERED_SEGMENT_KINDS.map((k) => (
               <option key={k} value={k}>
                 {SEGMENT_KIND_NAMES[k]}
               </option>

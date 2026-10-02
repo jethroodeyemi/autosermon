@@ -14,7 +14,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { segmentKind } from '../../src/main/services/docs/service-plan'
-import { segmentSings, segmentSpeaks } from '../../src/shared/types'
+import { OFFERED_SEGMENT_KINDS, SEGMENT_KINDS, SEGMENT_KIND_NAMES, offeredKind, segmentSings, segmentSpeaks } from '../../src/shared/types'
 
 describe('what a session name means', () => {
   it.each([
@@ -113,5 +113,23 @@ describe('what a session name means', () => {
     for (const name of ['Offering', 'Announcements', 'Praise & Worship', 'Baby Dedication']) {
       expect(segmentSpeaks(segmentKind(name)), name).toBe(false)
     }
+  })
+})
+
+describe('the types an operator chooses from', () => {
+  it('are the parts most orders of service have, each under its own name', () => {
+    const names = OFFERED_SEGMENT_KINDS.map((k) => SEGMENT_KIND_NAMES[k])
+    expect(names).toEqual(['Songs', 'Sermon', 'Prayer', 'Scripture reading', 'Communion', 'Announcements', 'Offering', 'Closing', 'Other'])
+    expect(new Set(names).size).toBe(names.length)
+  })
+
+  it('show every finer kind as the type it belongs under, with its name', () => {
+    for (const kind of SEGMENT_KINDS) {
+      expect(OFFERED_SEGMENT_KINDS, kind).toContain(offeredKind(kind))
+      expect(SEGMENT_KIND_NAMES[kind], kind).toBe(SEGMENT_KIND_NAMES[offeredKind(kind)])
+    }
+    // A thanksgiving set is sung: it is shown as Songs, and still followed as a song set.
+    expect(offeredKind('thanksgiving')).toBe('praise')
+    expect(segmentSings(offeredKind('thanksgiving'))).toBe(segmentSings('thanksgiving'))
   })
 })
