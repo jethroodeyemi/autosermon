@@ -55,6 +55,21 @@ let checking = false
 let unsubscribeRevoked: (() => void) | null = null
 
 /**
+ * Takes the stars off translations that are no longer installed.
+ *
+ * A star is for the picker, which lists what is installed. One left on a
+ * removed translation still showed in the store's catalog, and came back
+ * with it if it was installed again.
+ */
+const dropStaleStars = async (ctx: ServiceContext, active: BibleStore): Promise<void> => {
+  const starred = ctx.settings().bible.starred
+  if (!Array.isArray(starred) || starred.length === 0) return
+  const installed = new Set(active.installed().map((t) => normaliseId(t.id)))
+  const kept = starred.filter((id) => installed.has(normaliseId(id)))
+  if (kept.length !== starred.length) await ctx.patchSettings({ bible: { starred: kept } })
+}
+
+/**
  * Removes a licensed translation the server has taken back. Follows the
  * uninstall rule for the default (it moves to what is left), but not the
  * "never the last one" rule: a translation the church no longer holds a
@@ -67,6 +82,7 @@ const removeLicensed = async (ctx: ServiceContext, active: BibleStore, id: strin
   dropIndex(key)
   await active.uninstall(key)
   ctx.emit({ type: 'library:changed' })
+  await dropStaleStars(ctx, active)
   if (normaliseId(ctx.settings().bible.defaultTranslation) === key) {
     const next = active.resolve('')
     if (next) await ctx.patchSettings({ bible: { defaultTranslation: next } })
@@ -149,12 +165,16 @@ const mod: ServiceModule = {
     deps = { ctx, store: active }
     const embedDeps = deps
 
+    let opened = false
     try {
       await active.init()
+      opened = true
     } catch (err) {
       log.error('bible: the translation folder could not be opened', err)
       ctx.toast('error', 'Could not open the Bible folder.')
     }
+    // Stars left on translations removed before removing took them off; never with the folder unread.
+    if (opened) await dropStaleStars(ctx, active).catch((err) => log.warn('bible: stale stars were not cleared', err))
 
     /** Both indexes are derived from the file; a rewrite invalidates them. */
     const forget = (id: string): void => {
@@ -217,6 +237,7 @@ const mod: ServiceModule = {
       forget(id)
       await active.uninstall(id)
       ctx.emit({ type: 'library:changed' })
+      await dropStaleStars(ctx, active)
       const settings = ctx.settings()
       if (normaliseId(settings.bible.defaultTranslation) === normaliseId(id)) {
         const next = active.resolve('')

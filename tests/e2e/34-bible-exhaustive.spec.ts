@@ -837,9 +837,9 @@ test.describe('translations', () => {
     }
   })
 
-  test('removing a translation removes it, and moves the default off it', async () => {
+  test('removing a translation removes it, its star, and moves the default off it', async () => {
     // T34A is installed alongside the KJV, so this removal is allowed.
-    await patch({ bible: { defaultTranslation: 'T34A' } })
+    await patch({ bible: { defaultTranslation: 'T34A', starred: ['T34A', 'KJV'] } })
     expect((await settings()).bible.defaultTranslation).toBe('T34A')
 
     await invoke(h.page, 'bible:uninstall', 'T34A')
@@ -850,6 +850,20 @@ test.describe('translations', () => {
     // Leaving the default pointing at something that is gone would make every
     // later lookup fall back silently to whatever happened to be first.
     expect(after).toContain((await settings()).bible.defaultTranslation)
+    // A star left behind showed on the store's catalog, and came back with the translation.
+    expect((await settings()).bible.starred).toEqual(['KJV'])
+  })
+
+  test('a star left on a translation removed before is gone at the next start', async () => {
+    const first = await launch()
+    await invoke(first.page, 'settings:patch', { bible: { starred: ['KJV', 'GONE34'] } })
+    await first.app.close()
+    const again = await launch({ userData: first.userData })
+    try {
+      expect((await invoke<Settings>(again.page, 'settings:get')).bible.starred).toEqual(['KJV'])
+    } finally {
+      await again.close()
+    }
   })
 
   test('the last translation cannot be removed, whichever one it is', async () => {
