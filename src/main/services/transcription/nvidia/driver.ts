@@ -30,6 +30,7 @@ import { DriverStartError, TARGET_RATE, type DriverHost, type TranscriptionDrive
 import { examineWindow } from '../voice-gate'
 import { log } from '../../../log'
 import { addonDir, componentDir, engineInstalled, modelInstalled, nvidiaModel } from './install'
+import { trackEngine } from './engines'
 import type { WorkerConfig, WorkerOut } from './worker'
 import { SINGING_BACKFILL, SingingSwitch } from '../singing-switch'
 import type { TranscriptionMode } from '../../../../shared/types'
@@ -130,6 +131,8 @@ export class NvidiaDriver implements TranscriptionDriver {
   readonly wantsAudio = true
 
   private worker: Worker | null = null
+  /** Shared with the worker: set once a stop lets the audio still queued there go unread. */
+  private skip: Int32Array | null = null
   private running = false
   private lines: TwoPassLines
   private heardAt = 0
@@ -159,7 +162,9 @@ export class NvidiaDriver implements TranscriptionDriver {
     const file = workerFile()
     if (!existsSync(file)) throw new DriverStartError('The speech engine is missing a file. Reinstall AutoSermon.', true)
 
+    const skip = new Int32Array(new SharedArrayBuffer(4))
     const config: WorkerConfig = {
+      skip,
       addonDir: addonDir(ctx),
       stream: { dir: componentDir(ctx, def.stream) },
       settle: { dir: componentDir(ctx, def.settle) },
@@ -203,6 +208,8 @@ export class NvidiaDriver implements TranscriptionDriver {
 
     const worker = new Worker(file, { workerData: config })
     this.worker = worker
+    this.skip = skip
+    trackEngine(worker, skip)
     try {
       await new Promise<void>((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('the models took too long to load')), LOAD_TIMEOUT_MS)
@@ -238,10 +245,14 @@ export class NvidiaDriver implements TranscriptionDriver {
     this.host.setState('listening')
   }
 
-  async stop(): Promise<void> {
+  async stop(opts: { quitting?: boolean } = {}): Promise<void> {
     const worker = this.worker
+    const skip = this.skip
     this.running = false
-    if (worker) {
+    if (worker && opts.quitting) {
+      // Quitting: nothing more is read, and endEngines ends this thread with any others once its read under way is back.
+      if (skip) Atomics.store(skip, 0, 1)
+    } else if (worker) {
       const finished = (ms: number, send: string): Promise<boolean> =>
         new Promise<boolean>((resolve) => {
           const timer = setTimeout(() => resolve(false), ms)
@@ -253,8 +264,12 @@ export class NvidiaDriver implements TranscriptionDriver {
         })
       // The sentence being spoken is closed, and everything waiting is read again first.
       let done = await finished(FINISH_TIMEOUT_MS, 'finish')
-      // Settling fell behind: what is still waiting is given up, and the read under way is let finish.
-      if (!done) done = await finished(ABANDON_TIMEOUT_MS, 'abandon')
+      if (!done) {
+        // Fallen behind: the audio still queued goes by unread, what waits is given up, and the read under way is let finish.
+        log.info('nvidia: behind at stop; the audio not yet read is let go')
+        if (skip) Atomics.store(skip, 0, 1)
+        done = await finished(ABANDON_TIMEOUT_MS, 'abandon')
+      }
       this.finished = null
       if (done) {
         await worker.terminate()
@@ -262,7 +277,8 @@ export class NvidiaDriver implements TranscriptionDriver {
         /*
          * A read that has not come back is still running natively, and ending
          * the thread under it takes the app down with it. The thread is let
-         * go instead, and ended when it does answer.
+         * go instead, and ended when it does answer; quitting waits for it
+         * (endEngines).
          */
         log.warn('nvidia: the engine was still reading at stop; it will be ended when it finishes')
         worker.unref()
@@ -275,6 +291,7 @@ export class NvidiaDriver implements TranscriptionDriver {
       }
     }
     this.worker = null
+    this.skip = null
     this.gateTail = Buffer.alloc(0)
     this.host.setState('idle')
   }

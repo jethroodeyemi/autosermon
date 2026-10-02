@@ -12,7 +12,7 @@
  * required from the install directory the driver passes in.
  *
  * Messages in:  { type: 'audio', samples: Float32Array } | { type: 'finish' }
- *               | { type: 'sung', from } | { type: 'spoken', from }
+ *               | { type: 'abandon' } | { type: 'sung', from } | { type: 'spoken', from }
  * Messages out: ready | partial | closed | settled | finished | error
  * — see driver.ts for what each means to the transcript.
  */
@@ -41,6 +41,12 @@ export interface WorkerConfig {
   singingContext: number
   /** Seconds before a sentence the settling pass keeps, for a first word cut at the pause. */
   pad: number
+  /**
+   * Shared with the driver: 1 once a stop has stopped waiting for the audio
+   * still queued here, which is then let go unread. A message would wait
+   * behind all of it.
+   */
+  skip?: Int32Array
 }
 
 export type WorkerOut =
@@ -248,6 +254,13 @@ const main = async (): Promise<void> => {
         const open = sung[sung.length - 1]
         if (open && open.to === Infinity) open.to = m.from
       } else if (m.type === 'audio' && m.samples) {
+        /*
+         * Behind at a stop — a slow computer, or a replay faster than life —
+         * this thread can have minutes of audio queued in front of the stop.
+         * Each piece takes about a third of its length to read, so the stop
+         * would wait on all of it; with `skip` set they go by unread in moments.
+         */
+        if (cfg.skip && Atomics.load(cfg.skip, 0) === 1) return
         stream.acceptWaveform({ samples: m.samples, sampleRate: RATE })
         chunks.push(m.samples)
         fed += m.samples.length / RATE

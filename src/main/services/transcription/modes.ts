@@ -304,7 +304,8 @@ export interface TranscriptionDriver {
   /** The local model this driver has loaded, so Settings cannot delete it from under it. */
   readonly modelId?: string
   start: () => Promise<void>
-  stop: () => Promise<void>
+  /** `quitting`: the app is closing, so nothing more is read; an NVIDIA thread is ended by endEngines. */
+  stop: (opts?: { quitting?: boolean }) => Promise<void>
   /** 16 kHz mono signed-16 PCM. `final` flushes any pending buffer. */
   pushAudio: (pcm: Buffer, final: boolean) => void
   pushText: (text: string, final: boolean) => void

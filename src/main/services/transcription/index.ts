@@ -19,6 +19,7 @@ import { appendFileSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, installLocalModel, listLocalModels, removeLocalModel, engineInstallable, installLocalEngine, localEngine, pcm16Rms, testRemote, type DriverHost, type TranscriptionDriver, recommendedLocalModel, resolveModelId } from './modes'
 import { createModelSetup, type ModelSetupController } from './auto-model'
+import { QUIT_TIMEOUT_MS, endEngines } from './nvidia/engines'
 import { log } from '../../log'
 import { endsParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
@@ -536,12 +537,12 @@ const driverHost = (): DriverHost => ({
   onSound: (sound) => ctxRef?.services.director?.onSound(sound)
 })
 
-const stopDriver = async (): Promise<void> => {
+const stopDriver = async (opts?: { quitting?: boolean }): Promise<void> => {
   const active = driver
   driver = null
   if (!active) return
   try {
-    await active.stop()
+    await active.stop(opts)
   } catch {
     /* teardown is best effort */
   }
@@ -670,6 +671,8 @@ const stop = async (): Promise<void> => {
 
 const mod: ServiceModule = {
   name: 'transcription',
+  // A read under way is waited for at quit (nvidia/engines.ts), and the transcript saved after it.
+  disposeTimeoutMs: QUIT_TIMEOUT_MS + 3000,
 
   register(ctx: ServiceContext): void {
     ctxRef = ctx
@@ -948,7 +951,9 @@ const mod: ServiceModule = {
     cancelWaiting()
     modelSetup?.dispose()
     stopTicker()
-    await stopDriver()
+    await stopDriver({ quitting: true })
+    // Any engine a stop let go still reading is ended the safe way before the app goes.
+    await endEngines()
     finaliseActiveLine()
     if (session) session.endedAt = session.endedAt ?? Date.now()
     if (session) store?.save(session)

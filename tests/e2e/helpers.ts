@@ -168,6 +168,8 @@ export async function launch(
   })
 
   const page = await app.firstWindow()
+  // Taken now: once the app has gone, Playwright no longer hands it out, and close() reads how it went.
+  const child = app.process()
   // As early as there is a window, so the boot is counted too.
   const coverage = await startRendererCoverage(app, page)
   await page.waitForLoadState('domcontentloaded')
@@ -180,8 +182,20 @@ export async function launch(
     userData,
     async close() {
       await coverage?.save().catch(() => undefined)
+      /*
+       * How the app went, as well as that it went. A crash on the way out
+       * used to pass every spec: spec 74 passed while its app died at the
+       * end of the service with 0xc0000409.
+       */
+      const exited = new Promise<number | null>((resolve) => {
+        if (child.exitCode !== null) resolve(child.exitCode)
+        else child.once('exit', (code) => resolve(code))
+      })
       await app.close().catch(() => undefined)
+      const code = await Promise.race([exited, new Promise<null>((resolve) => setTimeout(() => resolve(null), 30_000))])
       rmSync(userData, { recursive: true, force: true })
+      // Windows reports a crash as its exception code: 0xc0000005, 0xc0000409 and the like.
+      if (code !== null && code >>> 0 >= 0xc0000000) throw new Error(`the app crashed on its way out (0x${(code >>> 0).toString(16)})`)
     }
   }
 }

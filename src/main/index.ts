@@ -174,7 +174,7 @@ async function shutdown(): Promise<void> {
   for (const service of [...MODULES].reverse()) {
     if (!service.dispose) continue
     try {
-      await withTimeout(Promise.resolve(service.dispose()), DISPOSE_TIMEOUT_MS, `${service.name}.dispose`)
+      await withTimeout(Promise.resolve(service.dispose()), service.disposeTimeoutMs ?? DISPOSE_TIMEOUT_MS, `${service.name}.dispose`)
     } catch (err) {
       log.error(`shutdown: "${service.name}" dispose threw: ${describe(err)}`)
     }

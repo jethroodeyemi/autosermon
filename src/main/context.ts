@@ -366,6 +366,8 @@ export interface ServiceModule {
   register: (ctx: ServiceContext) => void | Promise<void>
   /** Called on app quit; release sockets, timers, child processes. */
   dispose?: () => void | Promise<void>
+  /** How long quitting waits for `dispose`, when it needs longer than the usual few seconds. */
+  disposeTimeoutMs?: number
   /** Called after every service has registered — safe place for cross-wiring. */
   ready?: () => void | Promise<void>
 }
