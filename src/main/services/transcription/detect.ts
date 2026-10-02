@@ -862,14 +862,77 @@ const PULPIT_WORDS = new Set(
 )
 
 /**
- * Whether a verse shares with the words at least one that is not the pulpit's
- * own — something that says which verse this is. A quotation always does:
- * Romans 10:9 by "confess" and "mouth", Psalm 23:6 by "goodness" and "mercy".
+ * Whether a verse shares with the words at least two that are not the
+ * pulpit's own — words that say which verse this is. A quotation always does:
+ * Romans 10:9 by "confess" and "mouth", Psalm 23:6 by "goodness" and "mercy",
+ * Psalm 121:2 by "help" and "cometh".
+ *
+ * One used to be enough, and one is what a stock phrase leaves. On s08 of 2
+ * October NVIDIA settled "…with the word of the Lord. That says, Touch", the
+ * quotation cut after its first word, and Jeremiah 21:11 ("And touching the
+ * house of the king of Judah, say, Hear ye the word of the LORD") scored 85
+ * on "word", "Lord" and "say" and the one word "touch" — over the auto-live
+ * bar, while the words that followed were Psalm 105:15 almost whole. On s12
+ * "if God permits, we will" put Hebrews 6:3 up on "permit".
+ *
+ * Measured over fourteen services' heard paragraphs, settled in pieces the
+ * way NVIDIA settles them, with the renderer's auto-live rule: paraphrases on
+ * the screens 52 to 44, every one of the eight gone wrong ("Praise the Lord,
+ * living souls" as Psalm 146:1, "that song" as the Song of Solomon, "God loves
+ * me" as 1 John 4:8 twice), all thirteen right ones kept, no reading lost. In
+ * the panel, 654 paraphrases to 495, right ones 63 to 61 (Ezekiel 37:1 at 77
+ * on "carried", Romans 10:17 at 79 on "faith").
  */
+const TELLING_WORDS = 2
 const tells = (chunk: string, verseText: string): boolean => {
   const verse = contentTokens(verseText)
-  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) return true
-  return false
+  const telling = new Set<string>()
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  if (telling.size >= TELLING_WORDS) return true
+  return telling.size === 1 && quotedRun(chunk, verseText, telling) >= QUOTED_RUN
+}
+
+/**
+ * One telling word is enough inside the verse's own words in the verse's own
+ * order: "the Lord is my shepherd" is Psalm 23:1, said as it is written, and
+ * "shepherd" is its only word that is not the pulpit's. "The word of the Lord.
+ * That says, Touch" has a run of four too, but "touch" is not in it.
+ */
+const QUOTED_RUN = 4
+/** The King James's own forms, as the English they are said in. */
+const SPOKEN_FORM: Record<string, string> = {
+  thy: 'your', thine: 'your', thee: 'you', thou: 'you', ye: 'you', hath: 'has', doth: 'does', art: 'are', shalt: 'shall', saith: 'says', unto: 'to'
+}
+/** Every word, small ones too, folded as `comparable` folds the ones it keeps, with the word as `comparable` reads it. */
+const runWords = (text: string): Array<{ word: string; content: string }> =>
+  text
+    .toLowerCase()
+    .split(/[^a-z']+/)
+    .filter(Boolean)
+    .map((raw) => {
+      let word = stem(SPOKEN_FORM[raw] ?? raw)
+      if (word.length > 5 && (word.endsWith('eth') || word.endsWith('est'))) word = word.slice(0, -3)
+      if (word.length > 3 && word.endsWith('e')) word = word.slice(0, -1)
+      return { word, content: comparable(raw) }
+    })
+    .filter((w) => w.word)
+/** The longest run of words the chunk and the verse share in order that holds one of `telling`. */
+const quotedRun = (chunk: string, verseText: string, telling: Set<string>): number => {
+  const said = runWords(chunk)
+  const written = runWords(verseText)
+  let longest = 0
+  for (let i = 0; i < said.length; i++) {
+    for (let j = 0; j < written.length; j++) {
+      let k = 0
+      let told = false
+      while (i + k < said.length && j + k < written.length && said[i + k].word === written[j + k].word) {
+        told ||= telling.has(said[i + k].content)
+        k++
+      }
+      if (told && k > longest) longest = k
+    }
+  }
+  return longest
 }
 
 /**
@@ -1336,7 +1399,13 @@ export const createDetector = (
    * See where tier 2 asks.
    */
   const READ_AFTER_ANNOUNCED_MS = 90_000
-  let announcedTexts: Array<{ ref: string; refs: string[]; text: string; at: number }> = []
+  let announcedTexts: Array<{ ref: string; refs: string[]; text: string; verses: Verse[]; at: number }> = []
+  /*
+   * The last single verse a speaker cited, so the reading after it can show
+   * that the chapter was a slip. See `slipCorrected`.
+   */
+  const SLIP_MS = 20_000
+  let lastCited: { verse: Verse; at: number } | null = null
   /*
    * Words that cannot, on their own, make a verse more than the reading.
    *
@@ -1379,11 +1448,46 @@ export const createDetector = (
           ref: detection.ref,
           refs: detection.verses.map((v) => v.ref),
           text: detection.verses.map((v) => v.text).join(' '),
+          verses: detection.verses,
           at: now
         }
       ].slice(-12)
+      if (detection.verses.length === 1 && !isChapterOpener(detection)) lastCited = { verse: detection.verses[0], at: now }
     }
     deliver(detection)
+  }
+
+  /**
+   * The verse a cited chapter was a slip for, once the reading says so.
+   *
+   * On s08 the preacher announced Luke 17:11-19, and eighteen seconds later
+   * said "In Luke 11 19, the Bible says, Jesus said, thy faith has made thee
+   * whole" — 17:19, with the chapter misspoken. Luke 11:19 went up as said and
+   * stayed for over a minute, while the passage he was reading could not come
+   * back: the app had put it up itself not two minutes before.
+   *
+   * What the words alone cannot settle, the reading can. Only the shape of
+   * that slip: a single verse cited in the last twenty seconds whose own words
+   * are not what is being read, a passage of the same book announced in the
+   * last ninety seconds holding a verse of the same number, and the words
+   * arriving now reading that verse — half its wording or more, the bar the
+   * reading of an announced passage has to clear (READ_ALONG). The chapter
+   * number is never guessed at; the reading has to name the verse.
+   */
+  const slipCorrected = (words: string): Detection[] => {
+    const cited = lastCited
+    if (!cited || Date.now() - cited.at > SLIP_MS) return []
+    if (overlapScore(words, cited.verse.text) > 0) return []
+    for (const a of announcedTexts) {
+      if (Date.now() - a.at >= READ_AFTER_ANNOUNCED_MS) continue
+      const meant = a.verses.find(
+        (v) => v.bookIndex === cited.verse.bookIndex && v.verse === cited.verse.verse && v.chapter !== cited.verse.chapter
+      )
+      if (!meant || overlapScore(words, meant.text) < READ_ALONG) continue
+      lastCited = null
+      return [build('direct', meant.ref, [meant], 100, words)]
+    }
+    return []
   }
   /** Arrivals: what each line added to the one before it. */
   let window: string[] = []
@@ -2437,7 +2541,17 @@ export const createDetector = (
         return Date.now() - at < SETTLE_MS
       })
       for (const detection of settling) anchorOn(detection)
-      const parsed = [...beingRead, ...saidNow.filter((d) => !settling.includes(d))]
+      /*
+       * A verse cited a moment ago whose reading names another verse of the
+       * same number (see slipCorrected) — in place of the passage it belongs
+       * to coming round again, which says less.
+       */
+      const corrected = arrived ? slipCorrected(arrived).filter((c) => !saidNow.some((d) => d.ref === c.ref)) : []
+      const parsed = [
+        ...beingRead.filter((d) => !corrected.some((c) => d.verses.some((v) => v.ref === c.ref))),
+        ...corrected,
+        ...saidNow.filter((d) => !settling.includes(d))
+      ]
       /*
        * Nothing named in the words that just arrived, but a verse number given
        * on its own belongs to whatever chapter was last named out loud.
@@ -2595,6 +2709,7 @@ export const createDetector = (
       unresolved = []
       versesUp = []
       announcedTexts = []
+      lastCited = null
       sungAt = -Infinity
     }
   }
