@@ -237,6 +237,9 @@ describe('a full stop between a chapter and a number', () => {
     expect(parseReferences('Luke 17:11-19. 18 people came back').map(formatRef)).toEqual(['Luke 17:11-19'])
     // Written as a range across chapters, it still is one.
     expect(parseReferences('Genesis 1:1-2:3').map(formatRef)).toEqual(['Genesis 1:1-2:3'])
+    // s13: a range's end is not a chapter the book does not have ("24. Nine…" in Mark, which has 16).
+    expect(parseReferences('Mark 9:23-24. Nine twenty three to twenty four').map(formatRef)).toEqual(['Mark 9:23-24'])
+    expect(parseReferences('Mark 9:23-24. Twenty three').map(formatRef)).toEqual(['Mark 9:23-24'])
   })
 })
 

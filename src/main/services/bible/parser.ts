@@ -315,10 +315,16 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
              * 17:11-19:17.
              */
             const numberEnd = INT.lastIndex
+            /*
+             * Nor is a number past the book's last chapter a chapter to end
+             * at: s13's "Mark 9:23 to 24. Nine twenty three…" read 24 as one,
+             * clamped it to 16, and Mark 9:23-16:9 went on the screens.
+             */
             const stopped =
               b >= 0 &&
-              /^[ \t]*\.[ \t]+$/.test(s.slice(after, colonEnd)) &&
-              (/^[ \t]*[:.]\d/.test(s.slice(numberEnd)) || opensSentence(s, after, colonEnd, numberEnd))
+              (a > book.chapters ||
+                (/^[ \t]*\.[ \t]+$/.test(s.slice(after, colonEnd)) &&
+                  (/^[ \t]*[:.]\d/.test(s.slice(numberEnd)) || opensSentence(s, after, colonEnd, numberEnd))))
             if (stopped) {
               endVerse = a
             } else if (b >= 0) {
