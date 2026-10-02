@@ -455,11 +455,24 @@ export function usageOf(json: Record<string, unknown>, sent: Upstream): { prompt
   }
 }
 
+/**
+ * Tries after a refusal in passing, and the wait before each (times the try).
+ *
+ * DigitalOcean answers about one call in ten with a bare 403 "Forbidden" in
+ * plain text, and the same call sent again is answered: 21 of 21 in the
+ * assistant's evaluation. A real refusal of the key comes as the API's own
+ * JSON, and is never sent again.
+ */
+const PASSING_REFUSAL_RETRIES = 2
+const PASSING_REFUSAL_GAP_MS = 400
+
 /** One POST to DigitalOcean. Returns the parsed answer, or the refusal to send. */
 async function post(
   key: string,
   body: Record<string, unknown>
-): Promise<{ ok: true; json: Record<string, unknown> } | { ok: false; status: number; detail: string; refusal: Refusal }> {
+): Promise<
+  { ok: true; json: Record<string, unknown> } | { ok: false; status: number; detail: string; refusal: Refusal; passing?: boolean }
+> {
   let res: Response
   try {
     res = await fetch(DO_CHAT_URL, {
@@ -490,7 +503,8 @@ async function post(
       .filter((v) => typeof v === 'string' && v)
       .join(' ')
     const refusal = res.status === 429 || res.status === 503 ? REFUSE.busy : REFUSE.upstream
-    return { ok: false, status: res.status, detail, refusal }
+    const passing = res.status === 403 && !isRecord(json)
+    return { ok: false, status: res.status, detail: passing ? 'forbidden, not from the API' : detail, refusal, passing }
   }
   if (!isRecord(json)) return { ok: false, status: res.status, detail: 'unparsable', refusal: REFUSE.upstream }
   return { ok: true, json }
@@ -501,16 +515,23 @@ async function post(
  *
  * A 400 that names reasoning is retried once without the reasoning field: a
  * model that cannot turn thinking off would otherwise refuse every request,
- * and thinking on is still an answer.
+ * and thinking on is still an answer. A refusal in passing is sent again.
  */
 export async function complete(
   key: string,
   sent: Upstream
 ): Promise<{ ok: true; answer: Answer } | { ok: false; refusal: Refusal }> {
-  let result = await post(key, sent.body)
-  if (!result.ok && result.status === 400 && 'reasoning_effort' in sent.body && result.detail.includes('reasoning')) {
-    const { reasoning_effort: _dropped, ...rest } = sent.body
-    result = await post(key, rest)
+  let body = sent.body
+  let result = await post(key, body)
+  if (!result.ok && result.status === 400 && 'reasoning_effort' in body && result.detail.includes('reasoning')) {
+    const { reasoning_effort: _dropped, ...rest } = body
+    body = rest
+    result = await post(key, body)
+  }
+  for (let attempt = 1; attempt <= PASSING_REFUSAL_RETRIES && !result.ok && result.passing; attempt++) {
+    console.warn(`ai: DigitalOcean refused in passing; sending again (${attempt} of ${PASSING_REFUSAL_RETRIES})`)
+    await new Promise((resolve) => setTimeout(resolve, PASSING_REFUSAL_GAP_MS * attempt))
+    result = await post(key, body)
   }
   if (!result.ok) {
     console.warn(`ai: DigitalOcean answered ${result.status || 'nothing'} (${result.detail || 'no detail'})`)

@@ -346,6 +346,33 @@ describe('what is sent upstream', () => {
     expect(first.reasoning_effort).toBe('none')
     expect(second).not.toHaveProperty('reasoning_effort')
   })
+
+  it('sends again a bare "Forbidden" that is not from the API, and charges the answer once', async () => {
+    const token = device('org-a')
+    const forbidden = (): Response => new Response('Forbidden', { status: 403, headers: { 'content-type': 'text/plain' } })
+    upstream.mockResolvedValueOnce(forbidden()).mockResolvedValueOnce(forbidden()).mockResolvedValueOnce(reply(200, doAnswer()))
+    const res = await chat(request(token, hello))
+    expect(res.status).toBe(200)
+    expect(upstream).toHaveBeenCalledTimes(3)
+    const [first, , third] = sent()
+    expect(third).toEqual(first)
+    expect(db.state.events).toHaveLength(1)
+  })
+
+  it('gives up after three refusals in passing, and never sends again a refusal the API wrote', async () => {
+    const token = device('org-a')
+    upstream.mockImplementation(async () => new Response('Forbidden', { status: 403 }))
+    const res = await chat(request(token, hello))
+    expect(res.status).toBe(502)
+    expect(upstream).toHaveBeenCalledTimes(3)
+
+    upstream.mockClear()
+    upstream.mockImplementation(async () => reply(403, { error: { type: 'permission_denied', message: 'key not allowed' } }))
+    const refused = await chat(request(token, hello))
+    expect(refused.status).toBe(502)
+    expect(upstream).toHaveBeenCalledTimes(1)
+    expect(db.state.events).toHaveLength(0)
+  })
 })
 
 /* ------------------------------------------------------------- metering */
