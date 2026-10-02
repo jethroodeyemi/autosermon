@@ -1,0 +1,575 @@
+/**
+ * Building what the model describes: layers, slides, backgrounds, styles,
+ * slide actions — from forgiving descriptions to the app's own records.
+ *
+ * Everything goes through the same coercion an imported file does
+ * (formats.ts), so a slide the assistant built is cleaned exactly as one read
+ * off disk. On top of that the model may speak in places and sizes ("top
+ * right", "small") rather than pixels, and an image placed by asset gets the
+ * picture's own proportions.
+ */
+import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
+import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
+import { MEDIA_FITS } from '@shared/media-fit'
+import { assetSrc } from '@shared/media'
+import { coerceSlideAction } from '@shared/slide-actions'
+import type {
+  Background,
+  Layer,
+  MediaAsset,
+  Rect,
+  Slide,
+  SlideAction,
+  TextScroll,
+  TextStyle
+} from '@shared/types'
+import { coerceBackground, coerceLayer, coerceSlide, coerceTextStyle } from '../../formats'
+import { ActionError, type ActionEnv } from './types'
+
+const W = CANVAS.width
+const H = CANVAS.height
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/* -------------------------------------------------------------- placing */
+
+export const POSITIONS = [
+  'top-left',
+  'top',
+  'top-right',
+  'left',
+  'center',
+  'right',
+  'bottom-left',
+  'bottom',
+  'bottom-right',
+  'full'
+] as const
+export type Position = (typeof POSITIONS)[number]
+
+export const SIZES = ['small', 'medium', 'large'] as const
+
+const POSITION_ALIASES: Record<string, Position> = {
+  'top-centre': 'top',
+  'top-center': 'top',
+  centre: 'center',
+  middle: 'center',
+  'bottom-centre': 'bottom',
+  'bottom-center': 'bottom',
+  'upper-right': 'top-right',
+  'upper-left': 'top-left',
+  'lower-right': 'bottom-right',
+  'lower-left': 'bottom-left',
+  'right-top': 'top-right',
+  'left-top': 'top-left',
+  'right-bottom': 'bottom-right',
+  'left-bottom': 'bottom-left',
+  fullscreen: 'full',
+  'full-screen': 'full'
+}
+
+export const toPosition = (value: unknown): Position | null => {
+  if (typeof value !== 'string') return null
+  const key = value.trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if ((POSITIONS as readonly string[]).includes(key)) return key as Position
+  return POSITION_ALIASES[key] ?? null
+}
+
+/** Widths for each size word, by what is being placed. */
+const SIZE_WIDTH: Record<'media' | 'text', Record<(typeof SIZES)[number], number>> = {
+  // A logo "small" is about an eighth of the screen across; "large" a third.
+  media: { small: 240, medium: 400, large: 640 },
+  text: { small: 640, medium: 1200, large: 1680 }
+}
+const TEXT_HEIGHT: Record<(typeof SIZES)[number], number> = { small: 140, medium: 300, large: 480 }
+
+export interface Placement {
+  rect?: unknown
+  position?: unknown
+  size?: unknown
+  margin?: unknown
+}
+
+const finite = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : null)
+
+const readRect = (v: unknown, path: string): Rect => {
+  if (!isRecord(v)) throw new ActionError(`${path} must be {x, y, w, h} in pixels on the 1920×1080 canvas.`)
+  const out: Partial<Rect> = {}
+  for (const key of ['x', 'y', 'w', 'h'] as const) {
+    const n = finite(v[key])
+    if (n === null) throw new ActionError(`${path}.${key} must be a number (pixels on the 1920×1080 canvas).`)
+    out[key] = Math.round(n)
+  }
+  if ((out.w as number) <= 0 || (out.h as number) <= 0) throw new ActionError(`${path} must have a width and height above 0.`)
+  return out as Rect
+}
+
+/**
+ * Where a box goes: an explicit rect wins; otherwise a size word or {w, h}
+ * (or a width as a fraction of the screen) at a position word with a margin.
+ * `natural` is the picture's own size, so its height follows its width.
+ */
+export const placeRect = (
+  spec: Placement,
+  what: 'media' | 'text',
+  fallback: Rect,
+  natural?: { width?: number; height?: number }
+): Rect => {
+  if (spec.rect !== undefined) return readRect(spec.rect, 'rect')
+  const position = spec.position === undefined ? null : toPosition(spec.position)
+  if (spec.position !== undefined && !position) {
+    throw new ActionError(`position must be one of ${POSITIONS.join(', ')}.`)
+  }
+  if (position === 'full') return { x: 0, y: 0, w: W, h: H }
+  if (!position && spec.size === undefined) return fallback
+
+  const aspect = natural?.width && natural?.height ? natural.height / natural.width : null
+  let w = fallback.w
+  let h = fallback.h
+  const size = spec.size
+  if (typeof size === 'string' && (SIZES as readonly string[]).includes(size.trim().toLowerCase())) {
+    const word = size.trim().toLowerCase() as (typeof SIZES)[number]
+    w = SIZE_WIDTH[what][word]
+    h = what === 'text' ? TEXT_HEIGHT[word] : Math.round(w * (aspect ?? fallback.h / fallback.w))
+  } else if (isRecord(size)) {
+    const sw = finite(size.w ?? size.width)
+    const sh = finite(size.h ?? size.height)
+    if (sw === null && sh === null) throw new ActionError('size must be small, medium, large, {w, h} in pixels, or a fraction of the screen width.')
+    w = sw ?? Math.round((sh as number) / (aspect ?? fallback.h / fallback.w))
+    h = sh ?? Math.round(w * (aspect ?? fallback.h / fallback.w))
+  } else if (finite(size) !== null) {
+    const n = finite(size) as number
+    // Up to 1 is a share of the screen's width; more is pixels.
+    w = Math.round(n <= 1 ? n * W : n)
+    h = what === 'text' ? fallback.h : Math.round(w * (aspect ?? fallback.h / fallback.w))
+  } else if (size !== undefined) {
+    throw new ActionError('size must be small, medium, large, {w, h} in pixels, or a fraction of the screen width.')
+  } else if (aspect) {
+    h = Math.round(w * aspect)
+  }
+  w = Math.max(8, Math.min(W, Math.round(w)))
+  h = Math.max(8, Math.min(H, Math.round(h)))
+
+  const margin = finite(spec.margin) ?? 48
+  const at = position ?? 'center'
+  const left = margin
+  const right = W - margin - w
+  const top = margin
+  const bottom = H - margin - h
+  const midX = Math.round((W - w) / 2)
+  const midY = Math.round((H - h) / 2)
+  const x = at.endsWith('left') || at === 'left' ? left : at.endsWith('right') || at === 'right' ? right : midX
+  const y = at.startsWith('top') ? top : at.startsWith('bottom') ? bottom : midY
+  return { x: Math.round(x), y: Math.round(y), w, h }
+}
+
+/* --------------------------------------------------------------- styles */
+
+const STYLE_KEYS: ReadonlyArray<keyof TextStyle> = [
+  'fontFamily',
+  'fontSize',
+  'fontWeight',
+  'italic',
+  'underline',
+  'strikethrough',
+  'color',
+  'align',
+  'verticalAlign',
+  'lineHeight',
+  'letterSpacing',
+  'textTransform',
+  'list',
+  'autofit',
+  'padding',
+  'boxBackground',
+  'boxOpacity',
+  'stroke',
+  'shadow',
+  'highlightColor'
+]
+
+/** A partial text style laid over a base and cleaned; unknown keys are named. */
+export const mergeStyle = (base: TextStyle, patch: unknown, path = 'style'): TextStyle => {
+  if (patch === undefined || patch === null) return base
+  if (!isRecord(patch)) throw new ActionError(`${path} must be an object of text style fields.`)
+  const p: Record<string, unknown> = { ...patch }
+  // Words people use for the same fields.
+  if ('bold' in p) {
+    if (p.fontWeight === undefined) p.fontWeight = p.bold ? 700 : 400
+    delete p.bold
+  }
+  if ('colour' in p) {
+    if (p.color === undefined) p.color = p.colour
+    delete p.colour
+  }
+  if ('font' in p) {
+    if (p.fontFamily === undefined) p.fontFamily = p.font
+    delete p.font
+  }
+  if ('size' in p) {
+    if (p.fontSize === undefined) p.fontSize = p.size
+    delete p.size
+  }
+  const unknown = Object.keys(p).filter((k) => !(STYLE_KEYS as readonly string[]).includes(k))
+  if (unknown.length) {
+    throw new ActionError(`${path} has ${unknown.join(', ')}, which a text style does not have. Its fields: ${STYLE_KEYS.join(', ')}.`)
+  }
+  return coerceTextStyle({ ...base, ...p })
+}
+
+/* ---------------------------------------------------------- backgrounds */
+
+/**
+ * A background from a colour, a CSS gradient, "none", or an object
+ * ({ color } / { gradient } / { assetId, fit, dim } / the stored shape).
+ */
+export const buildBackground = (spec: unknown, env: ActionEnv, path = 'background'): Background => {
+  if (typeof spec === 'string') {
+    const s = spec.trim()
+    if (!s || /^(none|transparent|no fill)$/i.test(s)) return { type: 'none', value: '' }
+    if (/gradient\(/i.test(s)) return { type: 'gradient', value: s }
+    return { type: 'solid', value: s }
+  }
+  if (!isRecord(spec)) throw new ActionError(`${path} must be a colour, a CSS gradient, "none", or an object.`)
+  const raw: Record<string, unknown> = { ...spec }
+  if (typeof raw.color === 'string' && raw.type === undefined) {
+    raw.type = 'solid'
+    raw.value = raw.color
+  }
+  if (typeof raw.gradient === 'string' && raw.type === undefined) {
+    raw.type = 'gradient'
+    raw.value = raw.gradient
+  }
+  if (typeof raw.assetId === 'string' && raw.assetId) {
+    const asset = assetFor(env, raw.assetId, path)
+    if (asset.kind === 'audio') throw new ActionError(`${path}: "${asset.name}" is audio, which cannot be a background.`)
+    raw.type = asset.kind
+    raw.value = assetSrc(asset)
+    raw.assetId = asset.id
+    if (raw.fit === undefined) raw.fit = asset.fit ?? 'cover'
+    if (asset.kind === 'video') {
+      if (raw.loop === undefined) raw.loop = true
+      if (raw.autoplay === undefined) raw.autoplay = true
+      if (raw.muted === undefined) raw.muted = true
+    }
+  }
+  if (raw.fit !== undefined && !(MEDIA_FITS as readonly unknown[]).includes(raw.fit)) {
+    throw new ActionError(`${path}.fit must be one of ${MEDIA_FITS.join(', ')}.`)
+  }
+  if (raw.type === undefined) throw new ActionError(`${path} needs a color, a gradient, an assetId, or a type.`)
+  return coerceBackground(raw)
+}
+
+/** A media asset the library holds (an attachment id names the asset it was imported as). */
+export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset => {
+  const key = typeof ref === 'string' ? ref.trim() : ''
+  const attached = env.scope.attachments.find((a) => a.id === key || a.name === key)
+  const id = attached?.assetId ?? key
+  const asset = id ? env.ctx.services.media?.get(id) : undefined
+  if (!asset) {
+    throw new ActionError(
+      `${path}: there is no media file "${key}". Use an assetId from read scope "media" or from an attachment.`
+    )
+  }
+  return asset
+}
+
+/* --------------------------------------------------------------- layers */
+
+const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html'] as const
+
+const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'id']
+const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
+  text: ['text', 'style', 'scroll', 'highlights', 'linkedKey'],
+  image: ['assetId', 'url', 'fit', 'crop', 'radius'],
+  video: ['assetId', 'url', 'fit', 'crop', 'radius', 'loop', 'autoplay', 'muted'],
+  shape: ['shape', 'fill', 'stroke', 'radius'],
+  timer: ['format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'style'],
+  icon: ['glyph', 'color'],
+  html: ['html', 'css']
+}
+
+const centred = (w: number, h: number): Rect => ({ x: Math.round((W - w) / 2), y: Math.round((H - h) / 2), w, h })
+
+/** What the editor's "add" buttons make, by kind: the starting point a spec is laid over. */
+const starter = (kind: (typeof LAYER_KINDS)[number]): Record<string, unknown> => {
+  const base = { id: makeId(), kind, rotation: 0, opacity: 1, visible: true, locked: false }
+  switch (kind) {
+    case 'text':
+      return { ...base, name: 'Text', rect: centred(1200, 300), text: '', style: defaultTextStyle({ fontSize: 96, autofit: 'shrink' }), highlights: [], linkedKey: null }
+    case 'timer':
+      return {
+        ...base,
+        name: 'Timer',
+        rect: centred(1200, 400),
+        format: 'ms',
+        showSessionName: false,
+        hideWhenInactive: false,
+        onEnd: 'zero',
+        onOverrun: 'color',
+        style: defaultTextStyle({ fontFamily: 'Geist Mono', fontSize: 220 })
+      }
+    case 'shape':
+      return { ...base, name: 'Shape', rect: centred(600, 400), shape: 'rectangle', fill: 'rgba(255,255,255,.12)', stroke: null, radius: 0 }
+    case 'icon':
+      return { ...base, name: 'Icon', rect: centred(300, 300), glyph: '★', color: '#ffffff' }
+    case 'html':
+      return { ...base, name: 'HTML', rect: centred(1200, 400), html: '', css: '' }
+    default:
+      return {
+        ...base,
+        name: kind === 'image' ? 'Image' : 'Video',
+        rect: centred(960, 540),
+        assetId: null,
+        url: null,
+        fit: 'contain',
+        loop: kind === 'video',
+        autoplay: kind === 'video',
+        muted: true,
+        radius: 0
+      }
+  }
+}
+
+const scrollFrom = (value: unknown, current: TextScroll | null | undefined, path: string): TextScroll | null => {
+  if (value === false || value === null) return current ? { ...current, enabled: false } : null
+  if (value === true) return { ...(current ?? DEFAULT_SCROLL), enabled: true }
+  if (!isRecord(value)) throw new ActionError(`${path} must be true, false, or an object of scroll settings.`)
+  const known = Object.keys(DEFAULT_SCROLL)
+  const unknown = Object.keys(value).filter((k) => !known.includes(k))
+  if (unknown.length) throw new ActionError(`${path} has ${unknown.join(', ')}; scroll settings are: ${known.join(', ')}.`)
+  return coerceScroll({ ...(current ?? DEFAULT_SCROLL), enabled: true, ...value })
+}
+
+/**
+ * A layer from a description, or an existing layer with changes laid over it.
+ *
+ * `spec` takes the stored fields of its kind (see `describe`), plus `position`
+ * / `size` / `margin` instead of `rect`, a partial `style`, and `scroll: true`
+ * for a ticker.
+ */
+export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path = 'layer'): Layer => {
+  if (!isRecord(spec)) throw new ActionError(`${path} must be an object describing the layer.`)
+  const kind = (existing?.kind ?? spec.kind) as (typeof LAYER_KINDS)[number]
+  if (!existing && !(LAYER_KINDS as readonly unknown[]).includes(kind)) {
+    throw new ActionError(`${path}.kind must be one of ${LAYER_KINDS.join(', ')}.`)
+  }
+  if (existing && spec.kind !== undefined && spec.kind !== existing.kind) {
+    throw new ActionError(`${path}: a ${existing.kind} layer cannot become a ${String(spec.kind)} layer. Remove it and add a new one.`)
+  }
+  const allowed = [...BASE_KEYS, ...KIND_KEYS[kind]]
+  const unknown = Object.keys(spec).filter((k) => !allowed.includes(k))
+  if (unknown.length) {
+    throw new ActionError(`${path} has ${unknown.join(', ')}, which a ${kind} layer does not have. It takes: ${allowed.filter((k) => k !== 'id').join(', ')}.`)
+  }
+
+  const base: Record<string, unknown> = existing ? structuredClone(existing) as unknown as Record<string, unknown> : starter(kind)
+  const next: Record<string, unknown> = { ...base }
+
+  for (const key of ['name', 'rotation', 'opacity', 'visible', 'locked', 'text', 'highlights', 'linkedKey', 'url', 'crop', 'radius', 'loop', 'autoplay', 'muted', 'shape', 'fill', 'stroke', 'format', 'showSessionName', 'hideWhenInactive', 'onEnd', 'onOverrun', 'glyph', 'color', 'html', 'css']) {
+    if (spec[key] !== undefined) next[key] = spec[key]
+  }
+  if (spec.fit !== undefined) {
+    if (!(MEDIA_FITS as readonly unknown[]).includes(spec.fit)) throw new ActionError(`${path}.fit must be one of ${MEDIA_FITS.join(', ')}.`)
+    next.fit = spec.fit
+  }
+
+  let natural: { width?: number; height?: number } | undefined
+  if (kind === 'image' || kind === 'video') {
+    if (spec.assetId !== undefined && spec.assetId !== null) {
+      const asset = assetFor(env, spec.assetId, `${path}.assetId`)
+      if (asset.kind !== kind) {
+        throw new ActionError(`${path}: "${asset.name}" is ${asset.kind === 'image' ? 'a picture' : `a${asset.kind === 'audio' ? 'n audio file' : ' video'}`}; use a ${asset.kind} layer.`)
+      }
+      next.assetId = asset.id
+      next.url = null
+      if (spec.name === undefined && !existing) next.name = asset.name.replace(/\.[^.]+$/, '') || next.name
+      natural = { width: asset.width, height: asset.height }
+    } else if (!existing && !spec.url) {
+      throw new ActionError(`${path} needs an assetId: the picture or video it shows (an attachment's assetId, or one from read scope "media").`)
+    }
+  }
+
+  if (kind === 'text' || kind === 'timer') {
+    if (spec.style !== undefined) next.style = mergeStyle((base.style as TextStyle) ?? defaultTextStyle(), spec.style, `${path}.style`)
+  }
+  if (kind === 'text' && spec.scroll !== undefined) {
+    const scroll = scrollFrom(spec.scroll, (base.scroll as TextScroll | null | undefined) ?? null, `${path}.scroll`)
+    if (scroll) next.scroll = scroll
+    else delete next.scroll
+  }
+
+  const currentRect = (base.rect as Rect) ?? centred(960, 540)
+  if (spec.rect !== undefined || spec.position !== undefined || spec.size !== undefined) {
+    // A new size keeps the box where it was unless a position says otherwise.
+    const sized = placeRect(
+      { rect: spec.rect, position: spec.position, size: spec.size, margin: spec.margin },
+      kind === 'text' || kind === 'timer' ? 'text' : 'media',
+      currentRect,
+      natural
+    )
+    next.rect =
+      spec.rect === undefined && spec.position === undefined && existing
+        ? { x: currentRect.x, y: currentRect.y, w: sized.w, h: sized.h }
+        : sized
+  } else if (!existing && natural?.width && natural?.height) {
+    // A picture with no size given keeps its proportions in the starter box.
+    const box = currentRect
+    const scale = Math.min(box.w / natural.width, box.h / natural.height)
+    next.rect = centred(Math.round(natural.width * scale), Math.round(natural.height * scale))
+  }
+
+  if (spec.id !== undefined && !existing && typeof spec.id === 'string' && spec.id.trim()) next.id = spec.id.trim()
+  const layer = coerceLayer(next)
+  if (!layer) throw new ActionError(`${path} could not be made into a layer.`)
+  return layer
+}
+
+/* --------------------------------------------------------------- slides */
+
+const SLIDE_KEYS = ['text', 'title', 'group', 'notes', 'background', 'layers', 'transition', 'actions', 'textStyle']
+
+/**
+ * A slide from a description. Words alone make the app's own text slide (the
+ * one New slide makes); `layers` adds or replaces what is on it.
+ */
+export const buildSlide = (spec: unknown, env: ActionEnv, path = 'slide'): Slide => {
+  if (typeof spec === 'string') spec = { text: spec }
+  if (!isRecord(spec)) throw new ActionError(`${path} must be an object (or just the words of the slide).`)
+  const unknown = Object.keys(spec).filter((k) => !SLIDE_KEYS.includes(k))
+  if (unknown.length) throw new ActionError(`${path} has ${unknown.join(', ')}; a slide takes: ${SLIDE_KEYS.join(', ')}.`)
+
+  const text = typeof spec.text === 'string' ? spec.text : ''
+  const layers = Array.isArray(spec.layers) ? spec.layers : spec.layers === undefined ? [] : null
+  if (layers === null) throw new ActionError(`${path}.layers must be a list of layers.`)
+
+  const slide: Slide = text || layers.length === 0 ? textSlide(text) : { id: makeId(), kind: 'text', background: { type: 'none', value: '' }, transition: { kind: 'fade', duration: 220 }, layers: [] }
+  if (text && spec.textStyle !== undefined) {
+    const primary = slide.layers[0]
+    if (primary?.kind === 'text') primary.style = mergeStyle(primary.style, spec.textStyle, `${path}.textStyle`)
+  }
+  layers.forEach((layer, i) => slide.layers.push(buildLayer(layer, env, undefined, `${path}.layers[${i}]`)))
+  if (spec.background !== undefined) slide.background = buildBackground(spec.background, env, `${path}.background`)
+  if (typeof spec.title === 'string') slide.title = spec.title
+  if (typeof spec.group === 'string' && spec.group.trim()) slide.group = spec.group.trim()
+  if (typeof spec.notes === 'string') slide.notes = spec.notes
+  if (spec.transition !== undefined) slide.transition = buildTransition(spec.transition, `${path}.transition`)
+  const out = coerceSlide(slide)
+  if (!out) throw new ActionError(`${path} could not be made into a slide.`)
+  return out
+}
+
+export const TRANSITIONS = ['none', 'fade', 'slide', 'zoom'] as const
+
+export const buildTransition = (spec: unknown, path: string): Slide['transition'] => {
+  if (typeof spec === 'string') spec = { kind: spec }
+  if (!isRecord(spec) || !(TRANSITIONS as readonly unknown[]).includes(spec.kind)) {
+    throw new ActionError(`${path} must be {kind: ${TRANSITIONS.join('|')}, duration (ms)}.`)
+  }
+  const duration = finite(spec.duration) ?? 220
+  return { kind: spec.kind as Slide['transition']['kind'], duration: Math.max(0, Math.min(10_000, Math.round(duration))) }
+}
+
+/** The first text layer of a slide: its words, as the editor treats them. */
+export const primaryText = (slide: Slide): Extract<Layer, { kind: 'text' }> | null =>
+  (slide.layers.find((l) => l.kind === 'text') as Extract<Layer, { kind: 'text' }> | undefined) ?? null
+
+/** Sets a slide's words, adding the app's own text box when it has none. */
+export const withText = (slide: Slide, text: string): Slide => {
+  const primary = primaryText(slide)
+  if (primary) return { ...slide, layers: slide.layers.map((l) => (l.id === primary.id ? { ...primary, text } : l)) }
+  const made = textSlide(text).layers[0]
+  return { ...slide, layers: [made, ...slide.layers] }
+}
+
+/* -------------------------------------------------------- slide actions */
+
+export const SLIDE_ACTION_KINDS = ['clear', 'media', 'prop', 'message', 'timer', 'stage-layout', 'stage-message'] as const
+
+/** A slide action from a description, with what it points at checked against the library. */
+export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action'): SlideAction => {
+  if (!isRecord(spec)) throw new ActionError(`${path} must be an object with a kind (${SLIDE_ACTION_KINDS.join(', ')}).`)
+  const raw: Record<string, unknown> = { ...spec }
+  const library = env.ctx.services.library
+  switch (raw.kind) {
+    case 'media': {
+      raw.assetId = assetFor(env, raw.assetId, `${path}.assetId`).id
+      break
+    }
+    case 'prop': {
+      const id = String(raw.propId ?? '')
+      if (!library?.getProp(id)) throw new ActionError(`${path}.propId: there is no prop "${id}". read scope "props" lists them.`)
+      if (raw.show === undefined) raw.show = true
+      break
+    }
+    case 'message': {
+      const id = String(raw.messageId ?? '')
+      if (!library?.getMessage(id)) throw new ActionError(`${path}.messageId: there is no message "${id}". read scope "messages" lists them.`)
+      if (raw.show === undefined) raw.show = true
+      break
+    }
+    case 'stage-layout': {
+      const id = String(raw.layoutId ?? '')
+      if (!library?.getStageLayout(id)) throw new ActionError(`${path}.layoutId: there is no stage layout "${id}". read scope "stage_layouts" lists them.`)
+      break
+    }
+    case 'timer': {
+      if (raw.sessionId && raw.op === 'start' && env.ctx.services.timer && !env.ctx.services.timer.hasSession(String(raw.sessionId))) {
+        throw new ActionError(`${path}.sessionId: the schedule loaded in the Timer has no session "${String(raw.sessionId)}". Load its schedule first, or read scope "timer".`)
+      }
+      break
+    }
+    default:
+      break
+  }
+  const action = coerceSlideAction({ ...raw, id: makeId() })
+  if (!action) {
+    throw new ActionError(
+      `${path} is not a slide action. Kinds: clear {target: all|slide|media|props|messages}; media {assetId}; prop {propId, show}; ` +
+        'message {messageId, show}; timer {op: start|pause|reset|next, sessionId? (start only)}; stage-layout {layoutId, outputId? (null: every stage screen)}; stage-message {text, or null to take it down}.'
+    )
+  }
+  return action
+}
+
+/* ------------------------------------------------------------ summaries */
+
+/** A layer in a line or two of JSON: what `read` shows of it. */
+export const layerSummary = (layer: Layer): Record<string, unknown> => {
+  const out: Record<string, unknown> = { id: layer.id, kind: layer.kind, name: layer.name, rect: layer.rect }
+  if (!layer.visible) out.visible = false
+  if (layer.opacity !== 1) out.opacity = layer.opacity
+  switch (layer.kind) {
+    case 'text':
+      out.text = layer.text.length > 300 ? `${layer.text.slice(0, 300)}…` : layer.text
+      out.style = { fontFamily: layer.style.fontFamily, fontSize: layer.style.fontSize, fontWeight: layer.style.fontWeight, color: layer.style.color, align: layer.style.align, boxBackground: layer.style.boxBackground }
+      if (layer.scroll?.enabled) out.scroll = { direction: layer.scroll.direction, speed: layer.scroll.speed, repeat: layer.scroll.repeat }
+      break
+    case 'image':
+    case 'video':
+      out.assetId = layer.assetId
+      out.fit = layer.fit
+      break
+    case 'shape':
+      out.shape = layer.shape
+      out.fill = layer.fill
+      break
+    case 'timer':
+      out.format = layer.format
+      break
+    case 'icon':
+      out.glyph = layer.glyph
+      break
+    default:
+      break
+  }
+  return out
+}
+
+/** The words on a slide, joined. */
+export const slideWords = (slide: Slide): string =>
+  slide.layers
+    .filter((l): l is Extract<Layer, { kind: 'text' }> => l.kind === 'text')
+    .map((l) => l.text)
+    .join('\n')
+    .trim()

@@ -42,6 +42,11 @@ export interface ServiceContext {
   paths: AppPaths
   /** Register the single implementation for an API key. */
   handle: <K extends ApiKey>(key: K, handler: Handler<K>) => void
+  /**
+   * Call a registered handler in-process, as a renderer's invoke would.
+   * Rejects when nothing registered the key.
+   */
+  invoke: <K extends ApiKey>(key: K, ...args: Parameters<ApiSchema[K]>) => ReturnType<ApiSchema[K]>
   /** Broadcast an event to every renderer (main window, projection, etc). */
   emit: (event: MainEvent) => void
   /** Convenience for user-facing notices. */
@@ -126,6 +131,17 @@ export interface Services {
      * whole, and shown with its abbreviation on every output.
      */
     isLicensed: (translation: string) => boolean
+    /**
+     * The verse after this one in a translation, from memory only: undefined
+     * while the translation is not read in (`warm` it, then ask again), null
+     * when there is none — the end of the Bible, or not installed.
+     */
+    verseAfter?: (
+      translation: string,
+      at: { bookIndex: number; chapter: number; verse: number }
+    ) => import('../shared/types').Verse | null | undefined
+    /** Reads a translation into memory without blocking; false when it cannot be. */
+    warm?: (translation: string) => Promise<boolean>
     search: (q: import('../shared/types').SearchQuery) => Promise<import('../shared/types').SearchResult[]>
     installed: () => import('../shared/types').BibleTranslation[]
     /** Semantic match used by paraphrase detection. */
@@ -135,6 +151,12 @@ export interface Services {
       threshold: number,
       limit?: number
     ) => Promise<import('../shared/types').SearchResult[]>
+    /**
+     * Gets paraphrase detection's vector indexes ready: the version in use
+     * first, then the other installed ones. Called when transcription starts,
+     * not at launch — a church that only presents never needs them in memory.
+     */
+    warmParaphrase?: () => void
   }
   ai?: {
     complete: (

@@ -24,7 +24,7 @@ import {
 type Part =
   | { text: string }
   | { inlineData: { mimeType: string; data: string } }
-  | { functionCall: { name: string; args: Record<string, unknown> } }
+  | { functionCall: { name: string; args: Record<string, unknown> }; thoughtSignature?: string }
   | { functionResponse: { name: string; response: Record<string, unknown> } }
 
 interface WireContent {
@@ -90,7 +90,46 @@ export const sanitizeSchema = (value: unknown): Record<string, unknown> => {
   return out
 }
 
-const toGeminiContents = (messages: AiMessage[]): { system: string; contents: WireContent[] } => {
+/**
+ * A function's parameters as Gemini takes them.
+ *
+ * Gemini refuses an object with no properties ("should be non-empty for
+ * OBJECT type"), which is what a free-form argument is — the assistant's
+ * `act` takes its action's arguments that way. Such a field is declared as a
+ * string holding JSON instead, which the assistant reads either way. A
+ * function with no parameters at all leaves them out.
+ */
+export const toolParameters = (value: unknown): Record<string, unknown> | undefined => {
+  const freeForm = (schema: Record<string, unknown>): Record<string, unknown> => {
+    if (schema.type === 'object') {
+      const props = asRecord(schema.properties)
+      if (!props || Object.keys(props).length === 0) {
+        const description = asString(schema.description)
+        return { type: 'string', description: `${description ? `${description} ` : ''}Give it as a JSON object written in a string.` }
+      }
+      return { ...schema, properties: Object.fromEntries(Object.entries(props).map(([k, v]) => [k, freeForm(asRecord(v) ?? {})])) }
+    }
+    if (schema.type === 'array' && asRecord(schema.items)) return { ...schema, items: freeForm(asRecord(schema.items) ?? {}) }
+    return schema
+  }
+  const clean = sanitizeSchema(value)
+  const props = asRecord(clean.properties)
+  if (clean.type === 'object' && (!props || Object.keys(props).length === 0)) return undefined
+  return freeForm(clean)
+}
+
+/** 1.x and 2.x take `thinkingBudget`; everything since speaks Gemini 3's dialect. */
+const isGemini3 = (model: string): boolean => !/^(?:models\/)?gemini-(?:1|2)\./i.test(model)
+
+/**
+ * Gemini 3 checks that a function call in the history carries the thought
+ * signature it was sent with. One that never had one — history from another
+ * provider, after the operator switched — carries the value Google documents
+ * for exactly that case.
+ */
+const SKIP_SIGNATURE = 'skip_thought_signature_validator'
+
+const toGeminiContents = (messages: AiMessage[], model = ''): { system: string; contents: WireContent[] } => {
   const systemParts: string[] = []
   const contents: WireContent[] = []
 
@@ -125,9 +164,11 @@ const toGeminiContents = (messages: AiMessage[]): { system: string; contents: Wi
       const parts: Part[] = []
       const text = plainText(message.content).trim()
       if (text) parts.push({ text })
-      for (const call of message.toolCalls ?? []) {
-        parts.push({ functionCall: { name: call.name, args: call.args ?? {} } })
-      }
+      ;(message.toolCalls ?? []).forEach((call, index) => {
+        // Only the first of parallel calls is signed; the rest go back as they came.
+        const signature = call.signature ?? (index === 0 && isGemini3(model) ? SKIP_SIGNATURE : undefined)
+        parts.push({ functionCall: { name: call.name, args: call.args ?? {} }, ...(signature ? { thoughtSignature: signature } : {}) })
+      })
       push('model', parts)
       continue
     }
@@ -145,18 +186,24 @@ const toGeminiContents = (messages: AiMessage[]): { system: string; contents: Wi
   return { system: systemParts.join('\n\n'), contents }
 }
 
+let replies = 0
+
 const readReply = (res: WireResponse): { text: string; toolCalls: AiToolCall[] } => {
   const texts: string[] = []
   const toolCalls: AiToolCall[] = []
+  // Gemini names no call, so each reply's are told apart from the last one's.
+  const reply = (replies++).toString(36)
   asArray(res.candidates?.[0]?.content?.parts).forEach((entry, index) => {
     const part = asRecord(entry)
     if (!part) return
-    const text = asString(part.text)
-    if (text) texts.push(text)
     const call = asRecord(part.functionCall)
+    // A thought part is the model's reasoning, not its answer.
+    const text = part.thought === true ? '' : asString(part.text)
+    if (text && !call) texts.push(text)
     if (call) {
       const name = asString(call.name)
-      if (name) toolCalls.push({ id: `call_${index}`, name, args: asRecord(call.args) ?? {} })
+      const signature = asString(part.thoughtSignature)
+      if (name) toolCalls.push({ id: `call_${reply}_${index}`, name, args: asRecord(call.args) ?? {}, ...(signature ? { signature } : {}) })
     }
   })
   return { text: texts.join('\n').trim(), toolCalls }
@@ -215,7 +262,7 @@ export const geminiProvider: Provider = {
   complete: async (req, key, baseUrl, signal): Promise<AiCompletionResponse> => {
     if (!key) throw missingKeyError('gemini')
     const base = trimBase(baseUrl, DEFAULT_BASE_URLS.gemini)
-    const payload = toGeminiContents(req.messages)
+    const payload = toGeminiContents(req.messages, req.model)
     if (!payload.contents.length) {
       throw new AiError('gemini', 'Gemini needs at least one user message.')
     }
@@ -241,11 +288,10 @@ export const geminiProvider: Provider = {
     if (req.tools?.length) {
       body.tools = [
         {
-          functionDeclarations: req.tools.map((tool) => ({
-            name: tool.name,
-            description: tool.description,
-            parameters: sanitizeSchema(tool.parameters)
-          }))
+          functionDeclarations: req.tools.map((tool) => {
+            const parameters = toolParameters(tool.parameters)
+            return { name: tool.name, description: tool.description, ...(parameters ? { parameters } : {}) }
+          })
         }
       ]
     }

@@ -20,7 +20,8 @@ import type {
   StageObject,
   StageObjectKind,
   StageShowWhen,
-  TextStyle
+  TextStyle,
+  Verse
 } from './types'
 import { CANVAS, makeId, stageTextStyle } from './defaults'
 
@@ -114,6 +115,41 @@ export const nextSlideOf = (
     itemId: item.id,
     slideIndex: arranged ? here + 1 : item.slides.indexOf(next),
     slide: next
+  }
+}
+
+export type ScriptureContent = Extract<ProgramContent, { type: 'scripture' }>
+
+/** Where a passage's next verse is looked up: a verse, null for none, undefined while the translation is being read in. */
+export type VerseAfter = (
+  translation: string,
+  at: { bookIndex: number; chapter: number; verse: number }
+) => Verse | null | undefined
+
+/**
+ * The verse after a passage, for a stage screen: the one after its last
+ * verse, in the same translation — Romans 8:5 after Romans 8:1-4, the next
+ * chapter's first at a chapter's end, the next book's at a book's end,
+ * nothing after Revelation 22:21. Licensed as the passage is. Null when there
+ * is none or what is up is not scripture; undefined while the translation is
+ * still being read in, so the caller can ask again rather than wait.
+ */
+export const nextScriptureOf = (
+  content: ProgramContent | null | undefined,
+  verseAfter: VerseAfter
+): ScriptureContent | null | undefined => {
+  if (content?.type !== 'scripture' || !content.verses?.length) return null
+  const last = content.verses[content.verses.length - 1]!
+  const next = verseAfter(content.translation, { bookIndex: last.bookIndex, chapter: last.chapter, verse: last.verse })
+  if (next === undefined) return undefined
+  if (!next) return null
+  const verse = { ...next, translation: content.translation }
+  return {
+    type: 'scripture',
+    verses: [verse],
+    ref: next.ref,
+    translation: content.translation,
+    ...(content.licensed ? { licensed: true } : {})
   }
 }
 

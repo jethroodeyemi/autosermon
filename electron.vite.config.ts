@@ -45,6 +45,12 @@ export default defineConfig({
     define: { __APP_VERSION__: JSON.stringify(pkg.version) },
     build: {
       sourcemap,
+      /*
+       * electron-vite leaves the renderer unminified unless told: 1.7 MB of
+       * script parsed by every window at every launch, the audience outputs
+       * included. Minified it is a little over half that.
+       */
+      minify: 'esbuild',
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),

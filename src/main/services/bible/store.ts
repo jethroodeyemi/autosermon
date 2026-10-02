@@ -204,6 +204,27 @@ const chapterKey = (book: number, chapter: number): number => book * 1000 + chap
 
 const rowOrder = (row: VerseRow): number => row.b * 1_000_000 + row.c * 1000 + row.v
 
+/**
+ * The row after a verse, in canonical order: the next verse, the next
+ * chapter's first, the next book's first; null after the last.
+ *
+ * A verse the translation leaves out (Acts 8:37 in many) still has a next:
+ * the one after the last verse at or before it.
+ */
+export const rowAfter = (
+  doc: Pick<LoadedBible, 'verses' | 'chapters'>,
+  at: { bookIndex: number; chapter: number; verse: number }
+): VerseRow | null => {
+  const span = doc.chapters.get(chapterKey(at.bookIndex, at.chapter))
+  if (!span) return null
+  let here = span.start - 1
+  for (let i = span.start; i < span.end; i++) {
+    if ((doc.verses[i]?.v ?? Infinity) > at.verse) break
+    here = i
+  }
+  return doc.verses[here + 1] ?? null
+}
+
 const indexChapters = (rows: VerseRow[]): Map<number, { start: number; end: number }> => {
   const map = new Map<number, { start: number; end: number }>()
   for (let i = 0; i < rows.length; i++) {
@@ -1313,6 +1334,29 @@ export class BibleStore {
   verseFromRow(doc: LoadedBible, row: number): Verse | null {
     const entry = doc.verses[row]
     return entry ? this.verseAt(doc, entry) : null
+  }
+
+  /**
+   * The verse after this one in a translation, for a stage screen's next
+   * verse — from memory only, so a publish never waits on a disk read.
+   * Undefined while the translation is installed but not read in (`warm` it);
+   * null when there is none: the end of the Bible, or a translation that is
+   * not installed (never another one in its place).
+   */
+  verseAfter(id: string, at: { bookIndex: number; chapter: number; verse: number }): Verse | null | undefined {
+    const wanted = normaliseId(id ?? '')
+    if (!wanted || !this.has(wanted)) return null
+    const doc = this.cached(wanted)
+    if (!doc) return undefined
+    const row = rowAfter(doc, at)
+    return row ? this.verseAt(doc, row) : null
+  }
+
+  /** Reads a translation into memory without blocking; false when it cannot be read. */
+  async warm(id: string): Promise<boolean> {
+    const wanted = normaliseId(id ?? '')
+    if (!wanted || !this.has(wanted)) return false
+    return (await this.load(wanted)) !== null
   }
 
   booksOf(idOrEmpty: string): BibleBook[] {

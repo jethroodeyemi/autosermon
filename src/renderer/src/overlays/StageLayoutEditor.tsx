@@ -1319,6 +1319,23 @@ const ShapeTab: React.FC<{
             />
           </>
         )}
+        {obj.kind === 'message' && (
+          <div className={ed.inline}>
+            <Check
+              label="Flash when shown"
+              checked={obj.flash?.on === true}
+              onChange={(on) => onOwn({ flash: { on, color: obj.flash?.color ?? '#e5484d' } })}
+            />
+            {obj.flash?.on && (
+              <ColorField
+                value={toHex(obj.flash.color, '#e5484d')}
+                width={80}
+                title="Flash color"
+                onChange={(color) => onOwn({ flash: { on: true, color } }, 'flash')}
+              />
+            )}
+          </div>
+        )}
       </div>
 
       <div className={s.section}>

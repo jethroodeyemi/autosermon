@@ -13,6 +13,13 @@
    */
   --titlebar-h: 0px;
   /*
+   * On a Mac in a window, the system's three buttons sit over the top-left
+   * corner of whatever fills the window: the app header leaves room for them,
+   * and so must every editor that covers it. Zero in full screen, where macOS
+   * hides them (App.tsx sets data-mac-lights).
+   */
+  --mac-lights: 0px;
+  /*
    * Behind a slide with no fill: the usual sign of transparency. Dark in both
    * themes, as slides are, and strong enough not to pass for a black fill.
    */
@@ -73,6 +80,10 @@
 
 :root[data-titlebar='custom'] {
   --titlebar-h: 32px;
+}
+
+:root[data-mac-lights='on'] {
+  --mac-lights: 72px;
 }
 
 /* Light theme — same structure, inverted ramp. Opt-in via data-theme. */

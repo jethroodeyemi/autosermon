@@ -95,7 +95,7 @@ export interface LibrarySidebarProps {
   addContentItems: () => MenuItemSpec[]
 }
 
-export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, addContentItems }) => {
+const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemMenuFor, addContentItems }) => {
   const leftTab = useStore((st) => st.leftTab)
   const setLeftTab = useStore((st) => st.setLeftTab)
   const libraryView = useStore((st) => st.libraryView)
@@ -1118,3 +1118,6 @@ export const LibrarySidebar: React.FC<LibrarySidebarProps> = ({ onAddContent, it
     </aside>
   )
 }
+
+/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
+export const LibrarySidebar = React.memo(LibrarySidebarView)

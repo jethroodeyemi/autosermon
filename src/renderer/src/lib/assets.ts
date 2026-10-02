@@ -16,8 +16,14 @@
  * while one was already under way was dropped, and an id that missed once was
  * never asked for again; now the one runs again when it is done, and a miss is
  * asked again after a while.
+ *
+ * A change repaints only what drew the ids it touched. Each hook remembers the
+ * ids its component asked for, and is told which ids changed: a picture still
+ * being imported, asked for again every few seconds, used to repaint every
+ * screen that resolves media — the whole Presentation screen included — each
+ * time it was asked.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 /** id → asset:// URL, shared by every window in this renderer process. */
 let cache: Record<string, string> = {}
@@ -25,7 +31,9 @@ let loaded = false
 let inFlight: Promise<void> | null = null
 /** A refresh was asked for while one was under way: run another when it is done. */
 let again = false
-const listeners = new Set<() => void>()
+/** Told which ids changed: every id whose URL is new, different or gone. */
+type Listener = (changed: ReadonlySet<string>) => void
+const listeners = new Set<Listener>()
 
 /** Ids looked up on their own: when, how often, and a pending retry. */
 const asked = new Map<string, { at: number; tries: number }>()
@@ -34,7 +42,10 @@ const retries = new Map<string, ReturnType<typeof setTimeout>>()
 const RETRY_MS = 2000
 const RETRY_MAX_MS = 60_000
 
-const announce = (): void => listeners.forEach((fn) => fn())
+const announce = (changed: ReadonlySet<string>): void => {
+  if (changed.size === 0) return
+  listeners.forEach((fn) => fn(changed))
+}
 
 const waitFor = (tries: number): number => Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** Math.max(0, tries - 1))
 
@@ -54,9 +65,12 @@ export const reloadAssets = async (): Promise<void> => {
       const urls = await window.autosermon['media:urls']()
       const next: Record<string, string> = {}
       for (const [id, url] of Object.entries(urls)) if (url) next[id] = url
+      const changed = new Set<string>()
+      for (const [id, url] of Object.entries(next)) if (cache[id] !== url) changed.add(id)
+      for (const id of Object.keys(cache)) if (!(id in next)) changed.add(id)
       cache = next
       loaded = true
-      announce()
+      announce(changed)
     } catch {
       // Leave the cache alone; individual lookups below still work.
     } finally {
@@ -81,20 +95,20 @@ const lookupOne = (id: string): void => {
       asked.delete(id)
       if (cache[id] === url) return
       cache = { ...cache, [id]: url }
-      announce()
+      announce(new Set([id]))
     })
     .catch(() => {
       /*
        * Not there yet — a file still being imported — or gone. Paint again
        * after a while, which asks again; a file really gone is asked less and
-       * less often rather than every frame.
+       * less often rather than every frame. Only what drew this id repaints.
        */
       if (retries.has(id)) return
       retries.set(
         id,
         setTimeout(() => {
           retries.delete(id)
-          announce()
+          announce(new Set([id]))
         }, waitFor(tries))
       )
     })
@@ -126,10 +140,24 @@ export const resetAssetCache = (): void => {
   listeners.clear()
 }
 
-/** Subscribes `fn` to cache changes; returns the unsubscribe. */
-export const onAssetsChanged = (fn: () => void): (() => void) => {
+/** Subscribes `fn` to cache changes, with the ids that changed; returns the unsubscribe. */
+export const onAssetsChanged = (fn: Listener): (() => void) => {
   listeners.add(fn)
   return () => listeners.delete(fn)
+}
+
+/*
+ * One subscription to library changes for the whole window, however many
+ * components resolve media: a slide grid has one resolver per card.
+ */
+let bridged = false
+const bridgeLibraryEvents = (): void => {
+  if (bridged || typeof window === 'undefined' || !window.autosermon?.on) return
+  bridged = true
+  // Media import and delete both announce themselves as a library change.
+  window.autosermon.on((e) => {
+    if (e.type === 'library:changed') assetsChanged()
+  })
 }
 
 /**
@@ -137,24 +165,35 @@ export const onAssetsChanged = (fn: () => void): (() => void) => {
  *
  * An id that is not in the map is fetched on its own and the component
  * re-renders when it arrives, so media imported after this window opened
- * still resolves.
+ * still resolves. Only a change to an id this component asked for re-renders
+ * it, and the function's identity changes when it does, so a memoised child
+ * that was handed it repaints too.
  */
 export function useAssetResolver(): (id: string) => string | undefined {
-  const [, bump] = useState(0)
+  const [version, bump] = useState(0)
+  const mine = useRef<Set<string>>(new Set())
 
   useEffect(() => {
-    const off = onAssetsChanged(() => bump((n) => n + 1))
-    if (!loaded) void reloadAssets()
-
-    // Media import and delete both announce themselves as a library change.
-    const offEvents = window.autosermon.on((e) => {
-      if (e.type === 'library:changed') assetsChanged()
+    bridgeLibraryEvents()
+    const off = onAssetsChanged((changed) => {
+      for (const id of changed) {
+        if (mine.current.has(id)) {
+          bump((n) => n + 1)
+          return
+        }
+      }
     })
-    return () => {
-      off()
-      offEvents()
-    }
+    if (!loaded) void reloadAssets()
+    return off
   }, [])
 
-  return useCallback((id: string): string | undefined => resolveAsset(id), [])
+  return useCallback(
+    (id: string): string | undefined => {
+      mine.current.add(id)
+      return resolveAsset(id)
+    },
+    // A new function when something this component drew changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [version]
+  )
 }

@@ -28,6 +28,7 @@ interface WireMessage {
   content: string
   images?: string[]
   tool_calls?: Array<{ function: { name: string; arguments: Record<string, unknown> } }>
+  tool_name?: string
 }
 
 interface WireResponse {
@@ -72,7 +73,9 @@ const toOllamaMessages = (messages: AiMessage[]): WireMessage[] =>
     return {
       role: message.role,
       content: text,
-      ...(images.length ? { images } : {})
+      ...(images.length ? { images } : {}),
+      // Recent Ollama matches a result to its function by name; older builds ignore the field.
+      ...(message.role === 'tool' && message.name ? { tool_name: message.name } : {})
     }
   })
 

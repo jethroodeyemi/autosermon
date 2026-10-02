@@ -1145,6 +1145,8 @@ export interface StageObject {
   clock?: { hours?: 12 | 24; seconds?: boolean }
   /** A timer's format: `ms` is 5:00 (1:05:00 past the hour), `hms` always 0:05:00. */
   timer?: { format?: 'ms' | 'hms'; showName?: boolean; overrunColor?: string }
+  /** A stage message box flashes this colour a few times when a message goes up or changes. Absent is off. */
+  flash?: { on: boolean; color: string }
 }
 
 /** What a stage object's visibility reads: the words of what is up and coming, the notes, the stage message, the group, the timer. */
@@ -1270,11 +1272,11 @@ export interface ProgramState {
    */
   stageMessage?: { text: string; at: number } | null
   /**
-   * The slide that comes after the one that is up, for stage screens. Set by
-   * the program service; null when nothing follows or what is up is not a
-   * slide.
+   * What comes after what is up, for stage screens: the next slide of the
+   * item, or the verse after a passage (same translation). Set by the program
+   * service; null when nothing follows, and for a note or a message.
    */
-  next?: Extract<ProgramContent, { type: 'slide' }> | null
+  next?: Extract<ProgramContent, { type: 'slide' | 'scripture' }> | null
 }
 
 /* ------------------------------------------------- autonomous direction */
@@ -1511,6 +1513,94 @@ export interface AiToolCall {
   id: string
   name: string
   args: Record<string, unknown>
+  /**
+   * What the provider attached to the call and wants back with it, unread by
+   * anything else: Gemini 3's thought signature, without which it refuses the
+   * next turn of a conversation that called a function.
+   */
+  signature?: string
+}
+
+/* ------------------------------------------------------------ the assistant */
+
+/**
+ * What an assistant action can do, which decides whether the operator is asked.
+ *
+ * `live` changes what the screens show; `destructive` deletes or overwrites
+ * data; `external` leaves the app (a browser, a folder).
+ */
+export type AssistantRisk = 'read' | 'change' | 'live' | 'destructive' | 'external'
+
+/** Something the drawer can open for the operator: what an action made or changed. */
+export type AssistantTarget =
+  | { kind: 'item'; id: Id; slide?: number }
+  | { kind: 'editor'; id: Id; slide?: number }
+  | { kind: 'prop'; id: Id }
+  | { kind: 'messageTheme'; id: Id }
+  | { kind: 'theme'; id: Id }
+  | { kind: 'stageLayout'; id: Id; outputId?: Id | null }
+  | { kind: 'layout'; outputId?: Id | null }
+  | { kind: 'playlist'; id: Id }
+  | { kind: 'folder'; id: Id }
+  | { kind: 'schedule'; id?: Id }
+  | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'recorder' | 'settings' }
+  | { kind: 'settings'; page: string; tab?: string | null }
+  | { kind: 'media' }
+  | { kind: 'file'; path: string }
+
+export interface AssistantLink {
+  label: string
+  target: AssistantTarget
+}
+
+/** One thing the assistant did, for the log under its reply. */
+export interface AssistantLogEntry {
+  action: string
+  summary: string
+  ok: boolean
+  risk: AssistantRisk
+  link?: AssistantLink
+}
+
+/** Actions waiting on the operator's yes, shown as one Confirm/Cancel card. */
+export interface AssistantConfirm {
+  id: string
+  /** One line per action, in the order they will run. */
+  items: Array<{ action: string; summary: string; risk: AssistantRisk }>
+}
+
+/** A file given to the assistant in the drawer. */
+export interface AssistantAttachment {
+  id: string
+  name: string
+  kind: 'image' | 'video' | 'audio' | 'document' | 'presentation' | 'other'
+  /** Media, once imported into the media library. */
+  assetId?: Id
+  width?: number
+  height?: number
+  /** Seconds, for video and audio. */
+  duration?: number
+  thumb?: string
+  /** Why it could not be taken. */
+  error?: string
+}
+
+/** A call for the window to run. With an id, its result goes back through `ai:assistantResult`. */
+export interface AssistantUiCall {
+  id?: string
+  name: string
+  args: Record<string, unknown>
+}
+
+export interface AssistantReply {
+  text: string
+  actions: AssistantUiCall[]
+  /** What was done since the last reply. */
+  log?: AssistantLogEntry[]
+  /** Actions held for the operator's yes; answered through `ai:assistantConfirm`. */
+  confirm?: AssistantConfirm | null
+  /** The question as it was kept, when a secret had to be taken out of it. */
+  redacted?: string
 }
 
 export interface AiToolResult {
@@ -1939,6 +2029,22 @@ export interface ProPresenterProgress {
 /* ----------------------------------------------------------- app events */
 
 /** Events pushed from the main process to renderers. */
+/** A part of the library a change can name: its collections, and the media index. */
+export type LibraryCollection =
+  | 'items'
+  | 'playlists'
+  | 'folders'
+  | 'themes'
+  | 'templates'
+  | 'schedules'
+  | 'layouts'
+  | 'props'
+  | 'messages'
+  | 'messageThemes'
+  | 'stageLayouts'
+  | 'trash'
+  | 'media'
+
 export type MainEvent =
   | { type: 'transcription:status'; status: TranscriptionStatus }
   | { type: 'transcription:line'; line: TranscriptLine }
@@ -1952,7 +2058,12 @@ export type MainEvent =
   | { type: 'director:state'; state: DirectorState }
   | { type: 'timer:state'; state: TimerState }
   | { type: 'displays:changed'; displays: DisplayInfo[] }
-  | { type: 'library:changed' }
+  /**
+   * The library changed. `collections` names what, when the sender knows;
+   * for items, `itemIds` names which ones (null: any of them). Without
+   * `collections` anything may have changed.
+   */
+  | { type: 'library:changed'; collections?: LibraryCollection[]; itemIds?: Id[] | null }
   | { type: 'settings:changed'; settings: Settings }
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
@@ -1962,7 +2073,11 @@ export type MainEvent =
   /** Device-code sign-in finished, one way or the other. */
   | { type: 'account:signInResult'; ok: boolean; message?: string }
   | { type: 'toast'; level: 'info' | 'success' | 'warn' | 'error'; message: string }
-  | { type: 'assistant:stream'; id: string; delta: string; done: boolean }
+  /**
+   * The assistant at work: `delta` is what the model said between steps,
+   * `step` one action it has just carried out, `done` the end of a leg.
+   */
+  | { type: 'assistant:stream'; id: string; delta: string; done: boolean; step?: string }
   | { type: 'menu:action'; action: string }
   | { type: 'ai:reach'; reach: AiReach }
 

@@ -42,7 +42,8 @@ import { LibrarySidebar } from './LibrarySidebar'
 import { TranscriptColumn } from './TranscriptColumn'
 import { RAIL_PANEL, RightRail, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
-import { cloneSlide, slideText, useAssetResolver } from './SlideCard'
+import { cloneSlide, slideText } from './SlideCard'
+import { useStableCallback } from '@/lib/useStableCallback'
 import { useSlideActionMenu } from './slideActions'
 import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
@@ -106,7 +107,14 @@ export const ServiceScreen: React.FC = () => {
   const slideBuilder = useAiEntitlement()
   const aiProvider = useAiProvider()
   /* ------------------------------------------------------------ store */
-  const settings = useStore((st) => st.settings)
+  /*
+   * The settings this screen reads, section by section. The screen sits over
+   * the whole deck, so subscribing to all of them re-rendered three hundred
+   * thumbnails for a change to anything — a panel dragged on another screen.
+   */
+  const panels = useStore((st) => st.settings?.panels)
+  const songs = useStore((st) => st.settings?.songs)
+  const defaultThemeId = useStore((st) => st.settings?.ui.defaultThemeId ?? null)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
@@ -119,10 +127,9 @@ export const ServiceScreen: React.FC = () => {
   const setView = useStore((st) => st.setView)
   const thumbWidth = useStore((st) => st.thumbWidth)
   const setThumbWidth = useStore((st) => st.setThumbWidth)
+  const saveThumbWidth = useStore((st) => st.saveThumbWidth)
   const slideFilter = useStore((st) => st.slideFilter)
   const setSlideFilter = useStore((st) => st.setSlideFilter)
-  const program = useStore((st) => st.program)
-  const timer = useStore((st) => st.timer)
   const setOverlay = useStore((st) => st.setOverlay)
   const openEditor = useStore((st) => st.openEditor)
   const setScreen = useStore((st) => st.setScreen)
@@ -131,7 +138,6 @@ export const ServiceScreen: React.FC = () => {
   const createItem = useStore((st) => st.createItem)
   const updateItem = useStore((st) => st.updateItem)
   const savePlaylist = useStore((st) => st.savePlaylist)
-  const media = useStore((st) => st.media)
   const deleteItem = useStore((st) => st.deleteItem)
   const addSlides = useStore((st) => st.addSlides)
   const addNewSlides = useStore((st) => st.addNewSlides)
@@ -148,11 +154,10 @@ export const ServiceScreen: React.FC = () => {
   const { menu, openAt, openUnder } = useMenu()
   const slideActions = useSlideActionMenu()
   const { push } = useToast()
-  const resolveAsset = useAssetResolver()
   const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS)
   // Its own group id, so the dock's height is remembered apart from the
   // sidebar and rail widths.
-  const stagePanels = useLocalPanelSizes('serviceStage', settings?.panels, savePanelSizes, STAGE_PANEL_IDS)
+  const stagePanels = useLocalPanelSizes('serviceStage', panels, savePanelSizes, STAGE_PANEL_IDS)
 
   const item = items.find((i) => i.id === activeItemId) ?? null
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
@@ -218,22 +223,27 @@ export const ServiceScreen: React.FC = () => {
    * something else. The grid went on outlining a slide the congregation could
    * not see.
    */
-  const liveIndex = useMemo(() => liveSlideIndex(program, item?.id ?? null), [program, item?.id])
+  /*
+   * Read as numbers, not as the program: the program changes with every push
+   * — a prop, a message, another screen's slide — and this screen re-renders
+   * the whole deck when what it reads changes.
+   */
+  const itemId = item?.id ?? null
+  const liveIndex = useStore((st) => liveSlideIndex(st.program, itemId))
   // In the program but not on the wall: the output is off, or blacked out.
-  const heldIndex = useMemo(
-    () => (liveIndex === null ? programSlideIndex(program, item?.id ?? null) : null),
-    [liveIndex, program, item?.id]
+  const heldIndex = useStore((st) =>
+    liveSlideIndex(st.program, itemId) === null ? programSlideIndex(st.program, itemId) : null
   )
-  const heldWhy = program.blackout ? 'blacked out' : 'the output is off'
+  const heldWhy = useStore((st) => (st.program.blackout ? 'blacked out' : 'the output is off'))
 
 
   const groupColorOf = useCallback(
     (group: string | undefined): string | undefined => {
       if (!group) return undefined
-      const fromSettings = settings?.songs.groups.find((g) => g.name === group)?.color
+      const fromSettings = songs?.groups.find((g) => g.name === group)?.color
       return fromSettings ?? GROUP_COLORS[group]
     },
-    [settings?.songs.groups]
+    [songs?.groups]
   )
 
   /* --------------------------------------------------------- dialogs */
@@ -429,8 +439,6 @@ export const ServiceScreen: React.FC = () => {
   )
 
   /* ----------------------------------------------------------- menus */
-
-  const defaultThemeId = settings?.ui.defaultThemeId ?? null
 
   /**
    * A Theme submenu: the themes ticked "Show in menus" in Settings → Themes,
@@ -785,19 +793,18 @@ export const ServiceScreen: React.FC = () => {
    */
   const isSectionKey = useCallback(
     (key: string): boolean => {
-      const songs = settings?.songs
       if (!item || !songs?.hotkeysEnabled || key.length !== 1) return false
       if (songs.onlyWhenLyricDeck && !item.slides.some((sl) => sl.group)) return false
       return songs.groups.some((g) => g.enabled && g.key.length === 1 && g.key.toUpperCase() === key.toUpperCase())
     },
-    [item, settings?.songs]
+    [item, songs]
   )
 
   const groupOptions = useMemo(
     () =>
-      settings?.songs.groups.map((g) => ({ name: g.name, color: g.color })) ??
+      songs?.groups.map((g) => ({ name: g.name, color: g.color })) ??
       Object.entries(GROUP_COLORS).map(([name, color]) => ({ name, color })),
-    [settings?.songs.groups]
+    [songs?.groups]
   )
 
   const slideMenu = useCallback(
@@ -992,6 +999,55 @@ export const ServiceScreen: React.FC = () => {
     void goLiveSlide(item.id, 0).then(() => setAudience(true))
   }, [goLiveSlide, item, push, setAudience])
 
+  /*
+   * The deck's handlers, each one function for the life of the screen.
+   *
+   * Every card in the grid is memoised, and a new arrow here on each render
+   * reached all of them: three hundred thumbnails re-rendered for a click on
+   * one. These always run the latest code, so nothing they close over goes
+   * stale.
+   */
+  const goLiveAt = useStableCallback((i: number) => {
+    if (item) void goLiveSlide(item.id, i)
+  })
+  const editAt = useStableCallback((i: number) => {
+    if (item) openEditor(item.id, i)
+  })
+  const slideContext = useStableCallback((i: number, e: React.MouseEvent) => {
+    if (!selection.includes(i)) {
+      anchor.current = i
+      setSelection([i])
+      selectSlide(i)
+    }
+    openAt(e, slideMenu(i))
+  })
+  const backgroundContext = useStableCallback((e: React.MouseEvent) => openAt(e, gridMenu()))
+  const newSlideAtEnd = useStableCallback(() => void newSlide())
+  const moveSlideTo = useStableCallback((from: number, to: number) => {
+    if (item) void moveSlide(item.id, from, to)
+  })
+  const clearFilter = useStableCallback(() => setSlideFilter(''))
+  const addContentAt = useStableCallback((e: React.MouseEvent) => openAddContent(e))
+  const dropMedia = useStableCallback((assetIds: string[]) => {
+    // Read when dropped: the screen does not re-render for every media change.
+    const byId = new Map(useStore.getState().media.map((a) => [a.id, a]))
+    addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []))
+  })
+  const selectAt = useStableCallback(onSelect)
+  const addMedia = useStableCallback(addMediaSlides)
+  const menuForItem = useStableCallback(itemMenuFor)
+  const contentItems = useStableCallback(addContentItems)
+
+  /*
+   * The left column as one element for as long as nothing it is given
+   * changes, so the transcript beside the library (TranscriptColumn) does not
+   * re-render with the deck.
+   */
+  const sidebar = useMemo(
+    () => <LibrarySidebar onAddContent={addContentAt} itemMenuFor={menuForItem} addContentItems={contentItems} />,
+    [addContentAt, menuForItem, contentItems]
+  )
+
   const stage = (
     <section
       className={s.stage}
@@ -1076,7 +1132,15 @@ export const ServiceScreen: React.FC = () => {
           max={420}
           value={thumbWidth}
           aria-label="Thumbnail size"
-          onChange={(e) => setThumbWidth(Number(e.target.value))}
+          /*
+           * The deck follows the thumb as it moves; the size is saved once,
+           * when it is let go. Saving at every step wrote settings and
+           * re-sent them to every window dozens of times a drag.
+           */
+          onChange={(e) => setThumbWidth(Number(e.target.value), false)}
+          onPointerUp={saveThumbWidth}
+          onKeyUp={saveThumbWidth}
+          onBlur={saveThumbWidth}
           style={{ width: 100 }}
         />
         <Button size="md" style={{ marginLeft: 8 }} title="Present from the first slide" onClick={present}>
@@ -1107,30 +1171,17 @@ export const ServiceScreen: React.FC = () => {
           heldIndex={heldIndex}
           heldWhy={heldWhy}
           filtering={slideFilter.trim().length > 0}
-          timerSeconds={timer.remaining}
-          timerActive={timer.running}
-          resolveAsset={resolveAsset}
           groupColorOf={groupColorOf}
-          onSelect={onSelect}
-          onGoLive={(i) => void goLiveSlide(item.id, i)}
-          onEdit={(i) => openEditor(item.id, i)}
-          onSlideContext={(i, e) => {
-            if (!selection.includes(i)) {
-              anchor.current = i
-              setSelection([i])
-              selectSlide(i)
-            }
-            openAt(e, slideMenu(i))
-          }}
-          onBackgroundContext={(e) => openAt(e, gridMenu())}
-          onNewSlide={() => void newSlide()}
-          onMove={(from, to) => void moveSlide(item.id, from, to)}
-            onClearFilter={() => setSlideFilter('')}
-            onAddContent={openAddContent}
-            onDropMedia={(assetIds) => {
-              const byId = new Map(media.map((a) => [a.id, a]))
-              addMediaSlides(assetIds.flatMap((id) => byId.get(id) ?? []))
-            }}
+          onSelect={selectAt}
+          onGoLive={goLiveAt}
+          onEdit={editAt}
+          onSlideContext={slideContext}
+          onBackgroundContext={backgroundContext}
+          onNewSlide={newSlideAtEnd}
+          onMove={moveSlideTo}
+          onClearFilter={clearFilter}
+          onAddContent={addContentAt}
+          onDropMedia={dropMedia}
           />
         ) : (
           <div className={s.stageEmpty}>
@@ -1154,7 +1205,7 @@ export const ServiceScreen: React.FC = () => {
           </div>
         )}
 
-        <MediaDock onAddSlides={addMediaSlides} />
+        <MediaDock onAddSlides={addMedia} />
       </PanelGroup>
     </section>
   )
@@ -1169,13 +1220,7 @@ export const ServiceScreen: React.FC = () => {
         className={s.screen}
       >
         {/* The library, above the transcript of the service it is being shown in. */}
-        <TranscriptColumn>
-          <LibrarySidebar
-            onAddContent={openAddContent}
-            itemMenuFor={itemMenuFor}
-            addContentItems={addContentItems}
-          />
-        </TranscriptColumn>
+        <TranscriptColumn>{sidebar}</TranscriptColumn>
         {stage}
         <RightRail className={s.rail} />
       </PanelGroup>

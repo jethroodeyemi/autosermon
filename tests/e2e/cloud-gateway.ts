@@ -118,6 +118,12 @@ export interface CloudGateway {
   charge: number
   /** The next Cloud request is refused with this status and sentence. */
   refuseNext: (status: number, error: string, code?: string) => void
+  /**
+   * Answers Cloud chat requests in place of the canned answer: a spec that
+   * wants a real model behind the stand-in (the assistant's live evaluation)
+   * forwards the body here. Its credits are what it reports, not `charge`.
+   */
+  chat?: (body: Record<string, unknown>) => Promise<{ status: number; json: Record<string, unknown>; credits?: number }>
   close: () => Promise<void>
 }
 
@@ -204,6 +210,21 @@ export async function startCloudGateway(plan: PlanId = 'standard'): Promise<Clou
           const r = refusal
           refusal = null
           return json(r.status, { ok: false, error: r.error, code: r.code })
+        }
+        if (gw.chat) {
+          const forward = gw.chat
+          void forward(body)
+            .then((answer) => {
+              if (answer.status !== 200) return json(answer.status, answer.json)
+              const charged = answer.credits ?? gw.charge
+              gw.snapshot.usage.credits += charged
+              json(200, {
+                ...answer.json,
+                autosermon: { credits: charged, used: gw.snapshot.usage.credits, allowance: PLANS[gw.snapshot.plan].limits.aiCredits }
+              })
+            })
+            .catch(() => json(502, { ok: false, error: 'The stand-in could not reach the model.', code: 'upstream' }))
+          return
         }
         gw.snapshot.usage.credits += gw.charge
         return json(

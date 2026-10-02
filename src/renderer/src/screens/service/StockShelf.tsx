@@ -121,7 +121,7 @@ export const StockShelf: React.FC<StockShelfProps> = ({ nav, filter }) => {
           push('error', res.error ?? 'That file could not be saved.')
           return
         }
-        await refreshLibrary()
+        await refreshLibrary(['media'])
         push('success', `“${result.title}” downloaded to All media.`)
       } catch (err) {
         push('error', `Could not save that file. ${err instanceof Error ? err.message : ''}`.trim())

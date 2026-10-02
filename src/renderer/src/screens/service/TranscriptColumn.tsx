@@ -22,7 +22,7 @@ const PANELS: PanelSpec[] = [
 ]
 const PANEL_IDS = PANELS.map((p) => p.id)
 
-export const TranscriptColumn: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+const TranscriptColumnView: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const split = useLocalPanelSizes('leftColumn', panels, savePanelSizes, PANEL_IDS)
@@ -41,3 +41,6 @@ export const TranscriptColumn: React.FC<{ children: React.ReactNode }> = ({ chil
     </PanelGroup>
   )
 }
+
+/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
+export const TranscriptColumn = React.memo(TranscriptColumnView)

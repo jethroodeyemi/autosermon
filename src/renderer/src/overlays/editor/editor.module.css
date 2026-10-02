@@ -25,7 +25,8 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 12px;
+  /* Clear of a Mac's window buttons (global.css --mac-lights). */
+  padding: 0 12px 0 calc(12px + var(--mac-lights));
   border-bottom: 1px solid var(--border);
 }
 

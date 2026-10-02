@@ -1,0 +1,746 @@
+/**
+ * Where content comes from and goes: the Bible (translations, search, the
+ * chapter browser), transcription (listening, models, the microphone,
+ * transcripts, requests from the room), the recorder, and the media library
+ * with its shelves and the stock shelf.
+ */
+import type { StockResult } from '@shared/ipc'
+import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@shared/types'
+import { MEDIA_FITS } from '@shared/media-fit'
+import { makeId } from '@shared/defaults'
+import { effect, link, q, remember } from '../helpers'
+import * as R from '../resolve'
+import { anyObject, bool, id, int, list, nullable, object, oneOf, opt, str } from '../schema'
+import { ActionError, type ActionEnv, type ActionSpec } from '../types'
+
+const ids = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map((v) => String(v ?? '').trim()).filter(Boolean)
+
+const patchSettings = async (env: ActionEnv, path: string, before: unknown, patch: unknown): Promise<void> => {
+  remember(env, 'settings', path, before)
+  await env.ctx.invoke('settings:patch', patch as never)
+}
+
+const mediaUpdate = async (env: ActionEnv, asset: MediaAsset, patch: Partial<MediaAsset>): Promise<MediaAsset> => {
+  const before: Partial<MediaAsset> = {}
+  for (const key of Object.keys(patch) as Array<keyof MediaAsset>) (before as Record<string, unknown>)[key] = asset[key] ?? null
+  remember(env, 'media', asset.id, before)
+  const saved = await env.ctx.invoke('media:update', asset.id, patch)
+  if (!saved) throw new ActionError(`"${asset.name}" is no longer in the media library.`)
+  return saved
+}
+
+export const sourceActions: ActionSpec[] = [
+  /* ------------------------------------------------------------- bible */
+  {
+    name: 'search_scripture',
+    domain: 'bible',
+    summary: 'Find verses by reference, phrase or topic; returns the verse text.',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['bible:search'],
+    args: object({ query: str('A reference ("John 3:16") or words or a topic.'), translation: opt(str('Translation abbreviation; the one in use when left out.')), limit: opt(int('How many, 1–10.', { minimum: 1, maximum: 10 })) }),
+    async run(a, env) {
+      const query = String(a.query ?? '').trim()
+      if (!query) throw new ActionError('query is required.')
+      const settings = env.ctx.settings()
+      const translation = a.translation ? (await R.translation(env, a.translation)).id : settings.bible.defaultTranslation
+      const limit = typeof a.limit === 'number' ? a.limit : 5
+      const results = await env.ctx.invoke('bible:search', { text: query, translation, mode: 'auto', threshold: settings.bible.threshold, limit })
+      return {
+        summary: `Searched scripture for ${q(query)}`,
+        data: { translation, results: results.slice(0, limit).map((r) => ({ ref: r.verse.ref, text: r.verse.text, score: Math.round(r.score), matchedBy: r.matchedBy })) }
+      }
+    }
+  },
+  {
+    name: 'set_translation',
+    domain: 'bible',
+    summary: 'Choose the Bible translation in use (searches, the browser, what goes on the screens).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch'],
+    store: ['setTranslation'],
+    args: object({ translation: str('Installed translation abbreviation.') }),
+    async run(a, env) {
+      const t = await R.translation(env, a.translation)
+      const was = env.ctx.settings().bible.defaultTranslation
+      await patchSettings(env, 'bible.defaultTranslation', { bible: { defaultTranslation: was } }, { bible: { defaultTranslation: t.id } })
+      return { summary: `Now using ${t.id} (${t.name})`, effects: [effect('reload_chapter')] }
+    }
+  },
+  {
+    name: 'star_translation',
+    domain: 'bible',
+    summary: 'Star a translation (it shows first in the pickers) or unstar it.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch'],
+    args: object({ translation: str('Installed translation abbreviation.'), starred: bool('true stars it.') }),
+    async run(a, env) {
+      const t = await R.translation(env, a.translation)
+      const starred = env.ctx.settings().bible.starred
+      const next = a.starred ? [...new Set([...starred, t.id])] : starred.filter((s) => s.toUpperCase() !== t.id.toUpperCase())
+      await patchSettings(env, 'bible.starred', { bible: { starred } }, { bible: { starred: next } })
+      return { summary: `${a.starred ? 'Starred' : 'Unstarred'} ${t.id}`, data: { starred: next } }
+    }
+  },
+  {
+    name: 'install_translation',
+    domain: 'bible',
+    summary: 'Download and install a free translation from the catalogue (read scope "catalog").',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['bible:install'],
+    notes: 'A licensed translation has to be bought first (buy_translation opens checkout in the browser); once owned it installs here.',
+    args: object({ id: str('Translation id from the catalogue.') }),
+    async run(a, env) {
+      const want = String(a.id).trim()
+      const catalog = await env.ctx.invoke('bible:catalog').catch(() => [])
+      const entry = catalog.find((t) => t.id.toUpperCase() === want.toUpperCase())
+      if (entry?.store && entry.store.state !== 'owned') {
+        throw new ActionError(entry.store.state === 'buy' ? `${entry.id} is sold under its publisher’s licence; it has to be bought first (buy_translation).` : `${entry.id} cannot be installed: it is not available.`)
+      }
+      const installed = await env.ctx.invoke('bible:install', entry?.id ?? want)
+      return { summary: `Installed ${installed.id} (${installed.name})`, data: { translation: installed.id }, link: link('Translations', { kind: 'settings', page: 'bible', tab: 'Translations' }) }
+    }
+  },
+  {
+    name: 'buy_translation',
+    domain: 'bible',
+    summary: 'Open the store’s checkout for a licensed translation in the browser (the purchase happens there).',
+    risk: 'external',
+    runs: 'main',
+    ipc: ['bible:buy'],
+    args: object({ id: str('Translation id from the catalogue.') }),
+    async run(a, env) {
+      const result = await env.ctx.invoke('bible:buy', String(a.id))
+      if (result.signIn) return { summary: 'Buying a translation needs an account; opened nothing', data: { needsSignIn: true }, link: link('Sign in', { kind: 'settings', page: 'account' }) }
+      if (!result.ok) throw new ActionError(result.error ?? 'The checkout could not be opened.')
+      return { summary: `Opened the checkout for ${String(a.id).toUpperCase()} in the browser`, data: { note: 'Nothing is bought until the operator pays in the browser.' } }
+    }
+  },
+  {
+    name: 'uninstall_translation',
+    domain: 'bible',
+    summary: 'Remove an installed translation (not the last one).',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['bible:uninstall'],
+    args: object({ translation: str('Installed translation abbreviation.') }),
+    async describeCall(a, env) {
+      const t = await R.translation(env, a.translation)
+      return `Remove the ${t.id} (${t.name}) translation from this computer`
+    },
+    async run(a, env) {
+      const t = await R.translation(env, a.translation)
+      if ((await R.translations(env)).length <= 1) throw new ActionError(`${t.id} is the only translation; install another before removing it.`)
+      await env.ctx.invoke('bible:uninstall', t.id)
+      return { summary: `Removed ${t.id}` }
+    }
+  },
+  {
+    name: 'import_bible',
+    domain: 'bible',
+    summary: 'Install a translation from an attached Bible file (.asbible, OSIS, Zefania, USFX, JSON…).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['bible:importFile'],
+    args: object({ attachmentId: str('The attached file.') }),
+    async run(a, env) {
+      const file = R.attachment(env, a.attachmentId)
+      const imported = await env.ctx.invoke('bible:importFile', [file.path])
+      if (!imported.length) throw new ActionError(`${file.name} could not be read as a Bible.`)
+      return { summary: `Installed ${imported.map((t) => t.id).join(', ')} from ${file.name}` }
+    }
+  },
+  {
+    name: 'build_search_index',
+    domain: 'bible',
+    summary: 'Build the meaning search index for a translation (better paraphrase and topic search).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['bible:buildIndex'],
+    args: object({ translation: str('Installed translation abbreviation.') }),
+    async run(a, env) {
+      const t = await R.translation(env, a.translation)
+      const res = await env.ctx.invoke('bible:buildIndex', t.id)
+      if (!res.ok) throw new ActionError(`The index for ${t.id} could not be built.`)
+      return { summary: `Built the search index for ${t.id} (${res.vectors} verses)` }
+    }
+  },
+  {
+    name: 'open_chapter',
+    domain: 'bible',
+    summary: 'Open a chapter in the Bible tab’s browser.',
+    risk: 'read',
+    runs: 'renderer',
+    store: ['loadChapter', 'setScreen', 'setVerseTab'],
+    args: object({ ref: str('A reference: "John 3" or "John 3:16".') })
+  },
+  {
+    name: 'star_detection',
+    domain: 'bible',
+    summary: 'Star or unstar a verse in the Detected panel.',
+    risk: 'change',
+    runs: 'renderer',
+    store: ['starDetection'],
+    args: object({ detectionId: str('Detection id from read scope "detections".') })
+  },
+
+  /* ----------------------------------------------------- transcription */
+  {
+    name: 'start_transcription',
+    domain: 'transcription',
+    summary: 'Start listening and transcribing (in the mode set, or the one given).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:start'],
+    store: ['toggleTranscription'],
+    args: object({ mode: opt(oneOf(['local', 'cloud', 'remote'], 'local (on this computer), cloud, or remote (another AutoSermon).')) }),
+    async run(a, env) {
+      await env.ctx.invoke('transcribe:start', a.mode as never)
+      const status = await env.ctx.invoke('transcribe:status')
+      if (status.state === 'error') throw new ActionError(status.message ?? 'Transcription could not start.')
+      return { summary: `Started transcription (${status.mode})`, data: { state: status.state, mode: status.mode, ...(status.setup ? { setup: status.setup } : {}) } }
+    }
+  },
+  {
+    name: 'stop_transcription',
+    domain: 'transcription',
+    summary: 'Stop transcribing.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:stop'],
+    args: object({}),
+    async run(_a, env) {
+      await env.ctx.invoke('transcribe:stop')
+      return { summary: 'Stopped transcription' }
+    }
+  },
+  {
+    name: 'new_transcript',
+    domain: 'transcription',
+    summary: 'Start a new transcript (the last one is kept in history).',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['transcribe:newSession'],
+    store: ['newTranscriptSession'],
+    args: object({})
+  },
+  {
+    name: 'set_transcription_mode',
+    domain: 'transcription',
+    summary: 'Choose how speech is recognised: local, cloud, or remote (another AutoSermon on the network).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch'],
+    args: object({ mode: oneOf(['local', 'cloud', 'remote'], 'The mode.'), remoteUrl: opt(str('For remote: the other computer’s address.')) }),
+    async run(a, env) {
+      const t = env.ctx.settings().transcription
+      const patch: Record<string, unknown> = { mode: a.mode }
+      if (typeof a.remoteUrl === 'string') patch.remoteUrl = a.remoteUrl
+      await patchSettings(env, 'transcription.mode', { transcription: { mode: t.mode, remoteUrl: t.remoteUrl } }, { transcription: patch })
+      return { summary: `Transcription now runs ${a.mode === 'local' ? 'on this computer' : a.mode === 'cloud' ? 'in the cloud' : 'from another AutoSermon'}` }
+    }
+  },
+  {
+    name: 'set_speech_model',
+    domain: 'transcription',
+    summary: 'Choose the speech model Local mode runs (read scope "speech_models").',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:localModels', 'settings:patch'],
+    args: object({ model: str('Model id.') }),
+    async run(a, env) {
+      const models = await env.ctx.invoke('transcribe:localModels')
+      const model = R.pick(models.map((m) => ({ ...m, name: m.name })), a.model, 'speech model', 'read scope "speech_models" lists them.')
+      const was = env.ctx.settings().transcription.localModel
+      await patchSettings(env, 'transcription.localModel', { transcription: { localModel: was } }, { transcription: { localModel: model.id } })
+      return { summary: `Local transcription now uses ${model.name}${model.installed ? '' : ' (it downloads when transcription starts, or install_speech_model)'}`, data: { installed: model.installed } }
+    }
+  },
+  {
+    name: 'install_speech_model',
+    domain: 'transcription',
+    summary: 'Download a speech model.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:installLocalModel'],
+    args: object({ model: str('Model id.') }),
+    async run(a, env) {
+      const res = await env.ctx.invoke('transcribe:installLocalModel', String(a.model))
+      if (!res.ok) throw new ActionError(res.error ?? 'The model could not be installed.')
+      return { summary: `Installed the speech model ${String(a.model)}` }
+    }
+  },
+  {
+    name: 'remove_speech_model',
+    domain: 'transcription',
+    summary: 'Delete an installed speech model’s files (not the one in use).',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['transcribe:removeLocalModel'],
+    args: object({ model: str('Model id.') }),
+    describeCall: async (a) => `Delete the speech model ${String(a.model)} from this computer`,
+    async run(a, env) {
+      const res = await env.ctx.invoke('transcribe:removeLocalModel', String(a.model))
+      if (!res.ok) throw new ActionError(res.error ?? 'The model could not be removed.')
+      return { summary: `Removed the speech model ${String(a.model)}` }
+    }
+  },
+  {
+    name: 'benchmark_speech_model',
+    domain: 'transcription',
+    summary: 'Time a speech model on this computer, to see whether it can keep up live.',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['transcribe:benchmarkModel'],
+    args: object({ model: str('Model id.') }),
+    async run(a, env) {
+      const res = await env.ctx.invoke('transcribe:benchmarkModel', String(a.model))
+      if (!res.ok) throw new ActionError(res.error ?? 'The model could not be timed.')
+      return { summary: `Timed ${String(a.model)}: ${res.ms} ms for ${res.seconds} s of audio`, data: res }
+    }
+  },
+  {
+    name: 'setup_speech_model',
+    domain: 'transcription',
+    summary: 'Install the speech model Local mode needs, as a new install does (Retry).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:setupModel'],
+    args: object({}),
+    async run(_a, env) {
+      await env.ctx.invoke('transcribe:setupModel')
+      return { summary: 'Started setting up the speech model' }
+    }
+  },
+  {
+    name: 'set_transcription_language',
+    domain: 'transcription',
+    summary: 'Set the language transcription listens for (en, es, fr, yo, …).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch'],
+    args: object({ language: str('Language code, e.g. "en".') }),
+    async run(a, env) {
+      const language = String(a.language).trim().toLowerCase()
+      if (!/^[a-z]{2,3}(-[a-z0-9]{2,8})?$/.test(language)) throw new ActionError('language must be a code like "en" or "pt-br".')
+      const was = env.ctx.settings().transcription.language
+      await patchSettings(env, 'transcription.language', { transcription: { language: was } }, { transcription: { language } })
+      return { summary: `Transcription now listens for ${language}` }
+    }
+  },
+  {
+    name: 'set_microphone',
+    domain: 'transcription',
+    summary: 'Choose the microphone transcription listens to (read scope "devices" lists them).',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['settings:patch'],
+    store: ['patchSettings'],
+    args: object({ deviceId: str('Microphone id from read scope "devices"; "default" for the system default.') })
+  },
+  {
+    name: 'test_remote_transcription',
+    domain: 'transcription',
+    summary: 'Check that another AutoSermon can be reached for Remote mode.',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['transcribe:testRemote'],
+    args: object({ url: str('Its address.') }),
+    async run(a, env) {
+      const res = await env.ctx.invoke('transcribe:testRemote', String(a.url))
+      if (!res.ok) throw new ActionError(res.error ?? 'It could not be reached.')
+      return { summary: `Reached ${String(a.url)} in ${res.ms} ms` }
+    }
+  },
+  {
+    name: 'install_speech_engine',
+    domain: 'transcription',
+    summary: 'Download the speech engine Local mode runs, for this computer.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:installLocalEngine', 'transcribe:engineInstallable'],
+    args: object({ replace: opt(bool('Replace the one there is.')) }),
+    async run(a, env) {
+      if (!(await env.ctx.invoke('transcribe:engineInstallable'))) throw new ActionError('There is no engine to download for this computer; one has to be chosen by hand in Settings › Transcription.')
+      const res = await env.ctx.invoke('transcribe:installLocalEngine', { replace: a.replace === true })
+      if (!res.ok) throw new ActionError(res.error ?? 'The engine could not be installed.')
+      return { summary: 'Installed the speech engine' }
+    }
+  },
+  {
+    name: 'choose_speech_engine',
+    domain: 'transcription',
+    summary: 'Open a file picker for the operator to choose a whisper.cpp engine.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:chooseLocalEngine'],
+    args: object({}),
+    async run(_a, env) {
+      const res = await env.ctx.invoke('transcribe:chooseLocalEngine')
+      if (res.error) throw new ActionError(res.error)
+      return { summary: res.path ? `Using the engine at ${res.path}` : 'No engine was chosen' }
+    }
+  },
+  {
+    name: 'clear_speech_engine',
+    domain: 'transcription',
+    summary: 'Forget the chosen speech engine and use the one AutoSermon provides.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:clearLocalEngine'],
+    args: object({}),
+    async run(_a, env) {
+      await env.ctx.invoke('transcribe:clearLocalEngine')
+      return { summary: 'Forgot the chosen speech engine' }
+    }
+  },
+  {
+    name: 'export_transcript',
+    domain: 'transcription',
+    summary: 'Save a transcript as a file: text, subtitles (srt), JSON, or a summary document.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['transcribe:exportSession'],
+    args: object({ sessionId: str('Transcript id from read scope "transcripts".'), format: oneOf(['txt', 'srt', 'json', 'summary'], 'File format.') }),
+    async run(a, env) {
+      const res = await env.ctx.invoke('transcribe:exportSession', String(a.sessionId), a.format as TranscriptExportFormat)
+      if (res.canceled || !res.path) return { summary: 'The export was cancelled' }
+      env.scope.files.add(res.path)
+      return { summary: `Saved the transcript to ${res.path}`, data: { path: res.path }, link: link('Show in folder', { kind: 'file', path: res.path }) }
+    }
+  },
+  {
+    name: 'delete_transcript',
+    domain: 'transcription',
+    summary: 'Delete a transcript from history.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['transcribe:deleteSession'],
+    args: object({ sessionId: str('Transcript id.') }),
+    async describeCall(a, env) {
+      const s = await env.ctx.invoke('transcribe:session', String(a.sessionId))
+      return `Delete the transcript ${q(s?.title ?? String(a.sessionId))} for good`
+    },
+    async run(a, env) {
+      const s = await env.ctx.invoke('transcribe:session', String(a.sessionId))
+      if (!s) throw new ActionError('There is no such transcript. read scope "transcripts" lists them.')
+      await env.ctx.invoke('transcribe:deleteSession', s.id)
+      return { summary: `Deleted the transcript ${q(s.title)}` }
+    }
+  },
+  {
+    name: 'accept_request',
+    domain: 'transcription',
+    summary: 'Carry out a request from the room that the app only offered.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['transcribe:requestAccept'],
+    args: object({ requestId: str('Request id from read scope "requests".') }),
+    async run(a, env) {
+      if (!(await env.ctx.invoke('transcribe:requestAccept', String(a.requestId)))) throw new ActionError('That request can no longer be carried out.')
+      return { summary: 'Carried out the request from the room' }
+    }
+  },
+  {
+    name: 'undo_request',
+    domain: 'transcription',
+    summary: 'Put back what a request from the room changed, while it can still be undone.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['transcribe:requestUndo'],
+    args: object({ requestId: str('Request id.') }),
+    async run(a, env) {
+      if (!(await env.ctx.invoke('transcribe:requestUndo', String(a.requestId)))) throw new ActionError('That request can no longer be undone.')
+      return { summary: 'Undid the request from the room' }
+    }
+  },
+  {
+    name: 'set_auto_live',
+    domain: 'transcription',
+    summary: 'Turn the Auto live switch on or off, for everything. To stop only verses (or only notes) going up by themselves, use set_auto_live_kinds.',
+    risk: 'live',
+    runs: 'renderer',
+    store: ['setAutoLive'],
+    args: object({ on: bool('true turns it on.') })
+  },
+  {
+    name: 'set_auto_live_kinds',
+    domain: 'transcription',
+    summary: 'Choose what Auto live may put on the screens by itself: verses, points, applications, quotes, summaries.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['settings:patch'],
+    notes: '"Turn off auto live for verses" is every kind but verse. The Auto live switch itself is set_auto_live.',
+    args: object({ kinds: list(oneOf(['verse', 'point', 'application', 'quote', 'summary'], 'A kind.'), 'Every kind that may go up by itself ([] for none).') }),
+    async run(a, env) {
+      const was = env.ctx.settings().bible.general.autoLiveKinds
+      const kinds = [...new Set(a.kinds as string[])]
+      await patchSettings(env, 'bible.general.autoLiveKinds', { bible: { general: { autoLiveKinds: was } } }, { bible: { general: { autoLiveKinds: kinds } } })
+      return { summary: kinds.length ? `Auto live may now put up ${kinds.join(', ')}` : 'Auto live puts nothing up by itself now', data: { kinds, was } }
+    }
+  },
+
+  /* ---------------------------------------------------------- recorder */
+  {
+    name: 'start_recording',
+    domain: 'recorder',
+    summary: 'Start recording: video (camera), audio only, or both.',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['recorder:start'],
+    args: object({ what: oneOf(['video', 'audio', 'both'], 'What to record.') })
+  },
+  {
+    name: 'stop_recording',
+    domain: 'recorder',
+    summary: 'Stop recording and save the file(s).',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['recorder:stop'],
+    args: object({ what: opt(oneOf(['video', 'audio', 'both'], 'Which take; every running one when left out.')) })
+  },
+  {
+    name: 'pause_recording',
+    domain: 'recorder',
+    summary: 'Pause a recording, or resume a paused one.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['recorder:pause'],
+    args: object({ what: oneOf(['video', 'audio'], 'Which take.') }),
+    async run(a, env) {
+      await env.ctx.invoke('recorder:pause', a.what as 'video' | 'audio')
+      const status = await env.ctx.invoke('recorder:status')
+      return { summary: `${status[a.what as 'video' | 'audio'].state === 'paused' ? 'Paused' : 'Resumed'} the ${String(a.what)} recording` }
+    }
+  },
+  {
+    name: 'set_camera',
+    domain: 'recorder',
+    summary: 'Choose the camera the recorder uses (read scope "devices").',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['settings:patch'],
+    args: object({ deviceId: str('Camera id from read scope "devices".') })
+  },
+  {
+    name: 'set_recording_microphone',
+    domain: 'recorder',
+    summary: 'Choose the microphone a recording uses: the video’s sound, or the audio-only take.',
+    risk: 'change',
+    runs: 'renderer',
+    ipc: ['settings:patch'],
+    args: object({ deviceId: str('Microphone id from read scope "devices".'), for: oneOf(['video', 'audio'], 'Which recording.') })
+  },
+  {
+    name: 'open_recordings_folder',
+    domain: 'recorder',
+    summary: 'Open the recordings folder in the file browser.',
+    risk: 'external',
+    runs: 'main',
+    ipc: ['recorder:openFolder'],
+    args: object({}),
+    async run(_a, env) {
+      await env.ctx.invoke('recorder:openFolder')
+      return { summary: 'Opened the recordings folder' }
+    }
+  },
+
+  /* ------------------------------------------------------------- media */
+  {
+    name: 'import_media',
+    domain: 'media',
+    summary: 'Put files into the media library: attached files onto a shelf, or open the file picker for the operator.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:import', 'media:move'],
+    notes: 'Attached pictures, videos and audio are already in the media library (their assetId); this files them onto a shelf. With no attachmentIds the operator picks files.',
+    args: object({ attachmentIds: opt(list(str('Attachment id.'), 'Attached files.')), shelfId: opt(nullable(id('Media shelf'))) }),
+    async run(a, env) {
+      const shelf = a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
+      let assets: MediaAsset[] = []
+      if (Array.isArray(a.attachmentIds) && a.attachmentIds.length) {
+        for (const ref of a.attachmentIds) {
+          const file = R.attachment(env, ref)
+          if (!file.assetId) throw new ActionError(`${file.name} is not media; import documents with import_files.`)
+          const asset = env.ctx.services.media?.get(file.assetId)
+          if (asset) assets.push(asset)
+        }
+      } else {
+        assets = await env.ctx.invoke('media:import')
+        if (!assets.length) return { summary: 'No files were chosen' }
+      }
+      if (a.shelfId !== undefined) await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf)
+      return { summary: `Put ${assets.length} file${assets.length === 1 ? '' : 's'} in the media library`, data: { assets: assets.map((x) => ({ assetId: x.id, name: x.name, kind: x.kind })) }, link: link('Media', { kind: 'media' }) }
+    }
+  },
+  {
+    name: 'update_media',
+    domain: 'media',
+    summary: 'Rename a media file, or set how it fits the screen (Scale to Fit, Fill, Stretch, Blur, Custom).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:update'],
+    notes: 'fit: contain (Scale to Fit), cover (Scale to Fill), fill (Stretch), blur (Scale + Blur), custom (with crop {scale, x, y}).',
+    args: object({ assetId: id('Media file'), name: opt(str('New name.')), fit: opt(oneOf(MEDIA_FITS, 'How it fits.')), crop: opt(anyObject('For custom: {scale (1 = fitted), x, y (percent offsets)}.')) }),
+    async run(a, env) {
+      const asset = await R.media(env, a.assetId)
+      const patch: Partial<MediaAsset> = {}
+      if (typeof a.name === 'string' && a.name.trim()) patch.name = a.name.trim()
+      if (a.fit) patch.fit = a.fit as MediaFit
+      if (a.crop) patch.crop = a.crop as MediaCrop
+      if (!Object.keys(patch).length) throw new ActionError('Give a name, a fit or a crop.')
+      const saved = await mediaUpdate(env, asset, patch)
+      return { summary: `Updated ${q(saved.name)}`, data: { assetId: saved.id, fit: saved.fit ?? 'cover' } }
+    }
+  },
+  {
+    name: 'move_media',
+    domain: 'media',
+    summary: 'Put media files on a shelf (null: unfiled).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:move'],
+    args: object({ assetIds: list(id('Media file'), 'Files.'), shelfId: nullable(id('Media shelf')) }),
+    async run(a, env) {
+      const assets: MediaAsset[] = []
+      for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      const shelf = a.shelfId ? await R.mediaShelf(env, a.shelfId) : null
+      for (const asset of assets) remember(env, 'media', asset.id, { folderId: asset.folderId ?? null })
+      await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf?.id ?? null)
+      return { summary: `Moved ${assets.length} file${assets.length === 1 ? '' : 's'} to ${shelf ? q(shelf.name) : 'Unfiled'}` }
+    }
+  },
+  {
+    name: 'reorder_media',
+    domain: 'media',
+    summary: 'Set the order of the files on a shelf (or of All media).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:reorder'],
+    args: object({ assetIds: list(id('Media file'), 'Files in the new order.'), shelfId: opt(nullable(id('Shelf; null is Unfiled; left out is All media'))) }),
+    async run(a, env) {
+      const assets: MediaAsset[] = []
+      for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      const shelf = a.shelfId === undefined ? undefined : a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
+      await env.ctx.invoke('media:reorder', assets.map((x) => x.id), shelf)
+      return { summary: `Reordered ${assets.length} media files` }
+    }
+  },
+  {
+    name: 'create_shelf',
+    domain: 'media',
+    summary: 'Make a media shelf.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:saveFolder'],
+    args: object({ name: str('Shelf name.'), parentId: opt(nullable(id('Parent shelf'))) }),
+    async run(a, env) {
+      const parentId = a.parentId ? (await R.mediaShelf(env, a.parentId)).id : null
+      const saved = await env.ctx.invoke('media:saveFolder', { id: makeId(), name: String(a.name).trim() || 'New shelf', parentId })
+      return { summary: `Made the shelf ${q(saved.name)}`, data: { shelfId: saved.id }, link: link('Media', { kind: 'media' }) }
+    }
+  },
+  {
+    name: 'rename_shelf',
+    domain: 'media',
+    summary: 'Rename a media shelf.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['media:saveFolder'],
+    args: object({ shelfId: id('Shelf'), name: str('New name.') }),
+    async run(a, env) {
+      const shelf = await R.mediaShelf(env, a.shelfId)
+      const saved = await env.ctx.invoke('media:saveFolder', { ...shelf, name: String(a.name).trim() || shelf.name })
+      return { summary: `Renamed the shelf to ${q(saved.name)}` }
+    }
+  },
+  {
+    name: 'delete_shelf',
+    domain: 'media',
+    summary: 'Remove a media shelf; its files move up rather than vanishing.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['media:deleteFolder'],
+    args: object({ shelfId: id('Shelf') }),
+    async describeCall(a, env) {
+      return `Remove the shelf ${q((await R.mediaShelf(env, a.shelfId)).name)}; its files stay in the library`
+    },
+    async run(a, env) {
+      const shelf = await R.mediaShelf(env, a.shelfId)
+      await env.ctx.invoke('media:deleteFolder', shelf.id)
+      return { summary: `Removed the shelf ${q(shelf.name)}` }
+    }
+  },
+  {
+    name: 'delete_media',
+    domain: 'media',
+    summary: 'Delete media files from the library and the disk.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['media:delete'],
+    args: object({ assetIds: list(id('Media file'), 'Files.', { minItems: 1 }) }),
+    async describeCall(a, env) {
+      const names: string[] = []
+      for (const ref of ids(a.assetIds)) names.push((await R.media(env, ref)).name)
+      return `Delete ${names.map(q).join(', ')} from the media library; this cannot be undone`
+    },
+    async run(a, env) {
+      const assets: MediaAsset[] = []
+      for (const ref of ids(a.assetIds)) assets.push(await R.media(env, ref))
+      await env.ctx.invoke('media:delete', assets.map((x) => x.id))
+      return { summary: `Deleted ${assets.length} media file${assets.length === 1 ? '' : 's'}` }
+    }
+  },
+  {
+    name: 'reveal_media',
+    domain: 'media',
+    summary: 'Show a media file in the computer’s file browser.',
+    risk: 'external',
+    runs: 'main',
+    ipc: ['media:reveal'],
+    args: object({ assetId: id('Media file') }),
+    async run(a, env) {
+      const asset = await R.media(env, a.assetId)
+      await env.ctx.invoke('media:reveal', asset.id)
+      return { summary: `Showed ${q(asset.name)} in its folder` }
+    }
+  },
+  {
+    name: 'search_stock',
+    domain: 'media',
+    summary: 'Search the stock shelf for free pictures or videos.',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['stock:search'],
+    args: object({ kind: oneOf(['image', 'video'], 'Pictures or videos.'), query: str('What to look for.') }),
+    async run(a, env) {
+      const results = await env.ctx.invoke('stock:search', a.kind as 'image' | 'video', String(a.query))
+      const listed = results.slice(0, 12).map((r) => {
+        const key = `stock-${env.scope.stock.size + 1}`
+        env.scope.stock.set(key, r)
+        return { resultId: key, title: r.title, kind: r.kind, width: r.width, height: r.height, duration: r.duration, author: r.author, licence: r.licence }
+      })
+      return { summary: `Found ${results.length} stock ${a.kind === 'video' ? 'videos' : 'pictures'} for ${q(String(a.query))}`, data: { results: listed } }
+    }
+  },
+  {
+    name: 'save_stock',
+    domain: 'media',
+    summary: 'Download a stock result into the media library.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['stock:save'],
+    args: object({ resultId: str('A resultId from search_stock.'), shelfId: opt(nullable(id('Media shelf'))) }),
+    async run(a, env) {
+      const result = env.scope.stock.get(String(a.resultId)) as StockResult | undefined
+      if (!result) throw new ActionError('That stock result is not one search_stock returned in this conversation.')
+      const shelf = a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
+      const res = await env.ctx.invoke('stock:save', result, shelf)
+      if (!res.ok || !res.id) throw new ActionError(res.error ?? 'It could not be downloaded.')
+      return { summary: `Saved ${q(result.title)} to the media library`, data: { assetId: res.id }, link: link('Media', { kind: 'media' }) }
+    }
+  }
+]

@@ -387,8 +387,7 @@ const mod: ServiceModule = {
       complete,
       defaults,
       configured,
-      proofread: (text) => slideTools.proofread(text),
-      buildSlides: (drafts) => slideTools.buildSlides(drafts)
+      proofread: (text) => slideTools.proofread(text)
     })
 
     /* ------------------------------------------------------ providers */
@@ -472,6 +471,20 @@ const mod: ServiceModule = {
     ctx.handle('ai:assistantResult', async (conversationId: string, results: AiToolResult[]) => {
       if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
       return assistant.submitResults(conversationId, Array.isArray(results) ? results : [])
+    })
+
+    ctx.handle('ai:assistantConfirm', async (conversationId: string, confirmationId: string, accepted: boolean) => {
+      if (!assistant) return { text: 'The assistant is not available yet.', actions: [] }
+      return assistant.confirm(String(conversationId ?? ''), String(confirmationId ?? ''), accepted === true)
+    })
+
+    ctx.handle('ai:assistantAttach', async (conversationId: string, paths: string[]) => {
+      if (!assistant) return []
+      return assistant.attach(String(conversationId ?? ''), Array.isArray(paths) ? paths : [])
+    })
+
+    ctx.handle('ai:assistantStop', async (conversationId: string) => {
+      assistant?.stop(String(conversationId ?? ''))
     })
 
     /* ---------------------------------------------------- slide tools */

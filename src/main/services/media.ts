@@ -485,6 +485,13 @@ class MediaStoreImpl implements MediaStore {
   private writing: Promise<void> = Promise.resolve()
   private renderer = new OffscreenRenderer()
   /**
+   * The thumbnail window is a whole hidden Chromium page, made for the first
+   * picture nativeImage cannot read and kept for the rest of the session. It
+   * closes once nothing has asked it for a while, as the preview window does.
+   */
+  private thumbIdle: NodeJS.Timeout | null = null
+  private thumbsDrawing = 0
+  /**
    * Posters and lengths, made one at a time; see media-previews.ts. Their
    * window is a second one, so a thumbnail made at import never navigates
    * away from a video halfway through being drawn.
@@ -745,13 +752,33 @@ class MediaStoreImpl implements MediaStore {
       }
       const src = `data:${mime};base64,${data.toString('base64')}`
       const html = `<!doctype html><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#0b0f1a;overflow:hidden}img{width:100%;height:100%;object-fit:contain;display:block}</style><img src="${escapeHtml(src)}">`
-      const png = await this.renderer.capture(html, THUMB_WIDTH, THUMB_HEIGHT, 180)
+      if (this.thumbIdle) clearTimeout(this.thumbIdle)
+      this.thumbIdle = null
+      this.thumbsDrawing += 1
+      let png: Buffer
+      try {
+        png = await this.renderer.capture(html, THUMB_WIDTH, THUMB_HEIGHT, 180)
+      } finally {
+        this.thumbsDrawing -= 1
+        this.releaseThumbWindow()
+      }
       const img = nativeImage.createFromBuffer(png)
       if (img.isEmpty()) return undefined
       return `data:image/jpeg;base64,${img.toJPEG(72).toString('base64')}`
     } catch {
       return undefined
     }
+  }
+
+  /** Closes the thumbnail window once nothing has been asked of it for a while. */
+  private releaseThumbWindow(): void {
+    if (this.thumbIdle) clearTimeout(this.thumbIdle)
+    this.thumbIdle = setTimeout(() => {
+      this.thumbIdle = null
+      if (this.thumbsDrawing > 0) return
+      this.renderer.dispose()
+    }, PREVIEW_IDLE_MS)
+    this.thumbIdle.unref?.()
   }
 
   /** One below everything already placed, so an import sorts to the front. */
@@ -1125,6 +1152,8 @@ class MediaStoreImpl implements MediaStore {
     this.holdPreviewWindow()
     this.previewRenderer?.dispose()
     this.previewRenderer = null
+    if (this.thumbIdle) clearTimeout(this.thumbIdle)
+    this.thumbIdle = null
     this.renderer.dispose()
   }
 }
@@ -1174,7 +1203,7 @@ const mod: ServiceModule = {
       if (removed > 0) {
         log.info(`media: removed ${removed} internal picture(s) nothing uses`)
         await store.flush()
-        ctx.emit({ type: 'library:changed' })
+        ctx.emit({ type: 'library:changed', collections: ['media'] })
       }
       return removed
     }
@@ -1271,7 +1300,7 @@ const mod: ServiceModule = {
       const imported = await store.importPaths(chosen)
       if (imported.length > 0) {
         await store.flush()
-        ctx.emit({ type: 'library:changed' })
+        ctx.emit({ type: 'library:changed', collections: ['media'] })
         ctx.toast('success', `Imported ${imported.length} file${imported.length === 1 ? '' : 's'}.`)
       }
       return imported
@@ -1282,7 +1311,7 @@ const mod: ServiceModule = {
       const ids = (Array.isArray(id) ? id : [id]).filter((x): x is Id => typeof x === 'string' && x !== '')
       for (const one of ids) await store.remove(one)
       await store.flush()
-      ctx.emit({ type: 'library:changed' })
+      ctx.emit({ type: 'library:changed', collections: ['media'] })
     })
 
     ctx.handle('media:url', async (id: Id) => {
@@ -1299,7 +1328,7 @@ const mod: ServiceModule = {
      */
     const settled = async <T>(value: T): Promise<T> => {
       await store.flush()
-      ctx.emit({ type: 'library:changed' })
+      ctx.emit({ type: 'library:changed', collections: ['media'] })
       return value
     }
 

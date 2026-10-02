@@ -59,6 +59,12 @@ export interface SlideViewProps {
    */
   still?: boolean
   /**
+   * Text is fitted only once the slide comes near the visible part of the
+   * list it scrolls in. For long thumbnail lists: a deck of three hundred
+   * slides was fitted, box by box, before the first of them could be seen.
+   */
+  deferFit?: boolean
+  /**
    * When this went up, in wall-clock ms: scrolling text moves, in step with
    * every other screen. Absent (thumbnails, the editor) it stands still.
    */
@@ -207,6 +213,29 @@ function renderHighlighted(text: string, highlights: string[], color: string): R
   )
 }
 
+/** How far ahead of the visible part of a list a deferred box is fitted, in CSS pixels. */
+const FIT_AHEAD_PX = 400
+
+/**
+ * A box's content size as layout has it — what ResizeObserver reports as
+ * `contentRect` — or null when it has none (not rendered).
+ */
+const contentSize = (el: HTMLElement): { w: number; h: number } | null => {
+  const css = getComputedStyle(el)
+  const px = (v: string): number => {
+    const n = parseFloat(v)
+    return Number.isFinite(n) ? n : 0
+  }
+  let w = parseFloat(css.width)
+  let h = parseFloat(css.height)
+  if (!Number.isFinite(w) || !Number.isFinite(h)) return null
+  if (css.boxSizing === 'border-box') {
+    w -= px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth)
+    h -= px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth)
+  }
+  return { w, h }
+}
+
 /**
  * The size text is painted at, once autofit has had its say.
  *
@@ -226,7 +255,8 @@ function useAutofit(
   base: number,
   mode: Autofit,
   deps: unknown[],
-  family: string
+  family: string,
+  defer = false
 ): number {
   const [size, setSize] = useState(base)
 
@@ -239,13 +269,68 @@ function useAutofit(
    * sized by its container rather than by any prop, had no other way to know.
    */
   const [resizes, setResizes] = useState(0)
+  /**
+   * The content size the last fit was measured in. ResizeObserver reports
+   * every box once as it starts watching, at the size it already had, and
+   * that refitted every text box a second time — on a deck of three hundred
+   * slides, the second half of opening it. A size the fit has already seen
+   * is not a resize; any other still refits, the editor canvas's included.
+   */
+  const fittedAt = useRef<{ w: number; h: number } | null>(null)
   useLayoutEffect(() => {
     const outer = outerRef.current
     if (!outer || typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(() => setResizes((n) => n + 1))
+    const ro = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect
+      const at = fittedAt.current
+      if (box && at && Math.abs(box.width - at.w) < 0.01 && Math.abs(box.height - at.h) < 0.01) return
+      setResizes((n) => n + 1)
+    })
     ro.observe(outer)
     return () => ro.disconnect()
   }, [outerRef])
+
+  /*
+   * Near the visible part of its list yet (`defer`). A thumbnail far down a
+   * long deck is fitted when it comes within FIT_AHEAD_PX of the view, not
+   * as the deck opens; one already in view is fitted before its first paint.
+   * The list marks itself with data-fit-root; without one there is nothing to
+   * wait for. Where it is is read from the thumbnail's frame (data-fit-cell)
+   * when it has one, and watched there.
+   */
+  const [near, setNear] = useState(!defer)
+  useLayoutEffect(() => {
+    if (near) return
+    const outer = outerRef.current
+    if (!outer) return
+    const root = outer.closest<HTMLElement>('[data-fit-root]')
+    if (!root || typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
+    const cell = outer.closest<HTMLElement>('[data-fit-cell]') ?? outer
+    const view = root.getBoundingClientRect()
+    const box = cell.getBoundingClientRect()
+    if (
+      box.bottom >= view.top - FIT_AHEAD_PX &&
+      box.top <= view.bottom + FIT_AHEAD_PX &&
+      box.right >= view.left - FIT_AHEAD_PX &&
+      box.left <= view.right + FIT_AHEAD_PX
+    ) {
+      setNear(true)
+      return
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        io.disconnect()
+        setNear(true)
+      },
+      { root, rootMargin: `${FIT_AHEAD_PX}px` }
+    )
+    io.observe(cell)
+    return () => io.disconnect()
+  }, [near, outerRef])
 
   /*
    * And when a font arrives. A face is fetched the first time something is
@@ -271,17 +356,19 @@ function useAutofit(
   useLayoutEffect(() => {
     const outer = outerRef.current
     const inner = innerRef.current
-    if (!outer || !inner) return
+    if (!outer || !inner || !near) return
     if (mode === 'off') {
       inner.style.fontSize = `${base}px`
       // Painted as authored: no anchor shift left behind by an earlier fit.
       inner.style.top = '0px'
       setSize(base)
+      fittedAt.current = contentSize(outer)
       return
     }
     setSize(fitFontSize(outer, inner, base, { grow: mode === 'both' }))
+    fittedAt.current = contentSize(outer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, resizes])
+  }, [...deps, resizes, near])
   return size
 }
 
@@ -299,7 +386,8 @@ const TextLayerView: React.FC<{
   clock?: number
   message?: { text: string; values: Record<string, string> }
   timerSeconds: number
-}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds }) => {
+  deferFit?: boolean
+}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, deferFit }) => {
   const scroll = editing ? null : activeScroll(layer)
   if (scroll) {
     const words = scrollingText(message ? message.text : layer.text, scroll)
@@ -318,6 +406,7 @@ const TextLayerView: React.FC<{
       onEditText={onEditText}
       message={message}
       timerSeconds={timerSeconds}
+      deferFit={deferFit}
     />
   )
 }
@@ -329,7 +418,8 @@ const StillText: React.FC<{
   onEditText?: (id: string, text: string) => void
   message?: { text: string; values: Record<string, string> }
   timerSeconds: number
-}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds }) => {
+  deferFit?: boolean
+}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, deferFit }) => {
   /*
    * A message's words stand in for the box's own. For fitting, the live
    * values count as placeholders of their usual width: the fit follows what
@@ -351,7 +441,7 @@ const StillText: React.FC<{
     layer.style.lineHeight,
     layer.style.fontFamily,
     scale
-  ], layer.style.fontFamily)
+  ], layer.style.fontFamily, deferFit)
 
   const css = textStyleToCss(layer.style, scale)
   const typing = editing && !!onEditText
@@ -505,7 +595,8 @@ const LayerView: React.FC<{
   clock?: number
   message?: { text: string; values: Record<string, string> }
   still?: boolean
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still }) => {
+  deferFit?: boolean
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still, deferFit }) => {
   switch (layer.kind) {
     case 'text':
       return (
@@ -517,6 +608,7 @@ const LayerView: React.FC<{
           clock={clock}
           message={message}
           timerSeconds={timerSeconds}
+          deferFit={deferFit}
         />
       )
 
@@ -658,6 +750,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
   resolveAsset,
   transparency,
   still,
+  deferFit,
   selectedLayerId,
   onSelectLayer,
   onLayerPointerDown,
@@ -755,6 +848,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
               clock={clock}
               message={message && layer.id === messageLayerId ? message : undefined}
               still={still}
+              deferFit={deferFit}
             />
           </div>
         ))}

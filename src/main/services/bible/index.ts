@@ -36,11 +36,10 @@ import type {
 
 /** Neighbours to ask the vector index for when the caller did not say. */
 const DEFAULT_SEMANTIC_LIMIT = 5
-/** Long enough after launch that nothing competes with the first paint. */
-/** Short: the index is what paraphrase detection needs, so start it promptly. */
-const INDEX_WARMUP_MS = 1200
 /** Between the quiet builds of the other installed versions, so they never pile up. */
 const OTHER_INDEX_STAGGER_MS = 15_000
+/** After transcription starts, before paraphrase detection's index is read in. */
+const PARAPHRASE_WARM_DELAY_MS = 10_000
 
 let store: BibleStore | null = null
 let deps: EmbedDeps | null = null
@@ -321,6 +320,15 @@ const mod: ServiceModule = {
       },
       /** The translation a request resolves to is licensed: served a passage at a time, shown with its abbreviation. */
       isLicensed: (translation: string): boolean => active.isLicensed(active.resolve(translation ?? '')),
+      verseAfter: (translation, at) => {
+        try {
+          return active.verseAfter(translation, at)
+        } catch (err) {
+          log.warn('bible: next verse lookup failed', err)
+          return null
+        }
+      },
+      warm: (translation: string): Promise<boolean> => active.warm(translation).catch(() => false),
       search: (q: SearchQuery): Promise<SearchResult[]> => runSearch(embedDeps, q, semanticSearch),
       installed: (): BibleTranslation[] => active.installed(),
       semantic: (
@@ -329,7 +337,34 @@ const mod: ServiceModule = {
         threshold: number,
         limit?: number
       ): Promise<SearchResult[]> =>
-        semanticSearch(text, translation, threshold, limit ?? DEFAULT_SEMANTIC_LIMIT)
+        semanticSearch(text, translation, threshold, limit ?? DEFAULT_SEMANTIC_LIMIT),
+      warmParaphrase: (): void => {
+        if (!ctx.settings().bible.paraphrase.enabled) return
+        const inUse = ctx.settings().bible.defaultTranslation
+        /*
+         * The version in use first, once the engine has had the first seconds
+         * to itself: reading the index in stalls this process for a fifth of a
+         * second, and building it (a first run) takes seconds of it, while the
+         * speech engine is loading and the first line is on its way. A
+         * paraphrase asked for before then reads or builds it on the spot.
+         */
+        scheduleIndex(embedDeps, inUse, PARAPHRASE_WARM_DELAY_MS)
+        /*
+         * And the other installed versions, one after another and without a
+         * word to the operator, so a switch mid-service — a version the
+         * preacher names, or one the operator picks — has its text and its
+         * index ready. The first build of each is a second or two of work,
+         * done once and kept on disk.
+         */
+        const others = active
+          .installed()
+          .map((t) => t.id)
+          .filter((id) => normaliseId(id) !== normaliseId(inUse))
+          .slice(0, MAX_VERSIONS_WARM - 1)
+        others.forEach((id, i) =>
+          scheduleIndex(embedDeps, id, PARAPHRASE_WARM_DELAY_MS + (i + 1) * OTHER_INDEX_STAGGER_MS, true)
+        )
+      }
     }
   },
 
@@ -347,26 +382,17 @@ const mod: ServiceModule = {
         if (active.installed().length === 0) return
         // Warm the default translation now, off the hot path: verse lookup is
         // synchronous for its callers, and a cold read mid-sermon would stall.
+        // The Bible screen opens on it, so it is wanted at launch anyway.
         await active.load(ctx.settings().bible.defaultTranslation)
-        // Paraphrase detection needs vectors; build them while it is quiet.
-        const paraphrase = ctx.settings().bible.paraphrase
-        if (paraphrase.enabled) {
-          const inUse = ctx.settings().bible.defaultTranslation
-          scheduleIndex(embedDeps, inUse, INDEX_WARMUP_MS)
-          /*
-           * And the other installed versions, one after another and without a
-           * word to the operator, so a switch mid-service — a version the
-           * preacher names, or one the operator picks — has its text and its
-           * index ready. The first build of each is a second or two of work,
-           * done once and kept on disk.
-           */
-          const others = active
-            .installed()
-            .map((t) => t.id)
-            .filter((id) => normaliseId(id) !== normaliseId(inUse))
-            .slice(0, MAX_VERSIONS_WARM - 1)
-          others.forEach((id, i) => scheduleIndex(embedDeps, id, INDEX_WARMUP_MS + (i + 1) * OTHER_INDEX_STAGGER_MS, true))
-        }
+        /*
+         * Paraphrase detection's vectors are not touched here. They were read
+         * in (or built, on a first run, with a toast either side) moments
+         * after every launch, and every other installed version after them —
+         * about 15 MB of memory each, and a fifth of a second's stall of this
+         * process each, for a feature that only runs while transcribing. They
+         * are got ready when transcription starts (warmParaphrase, below), and
+         * a semantic search asked for before then builds what it needs itself.
+         */
       })
       .catch((err) => log.error('bible: background setup failed', err))
 

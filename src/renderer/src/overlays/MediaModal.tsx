@@ -263,7 +263,7 @@ export const MediaModal: React.FC = () => {
       setBusy(true)
       try {
         const added = await window.autosermon['media:import'](paths)
-        await useStore.getState().refreshLibrary()
+        await useStore.getState().refreshLibrary(['media'])
         push('success', `Added ${added.length} file${added.length === 1 ? '' : 's'}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
@@ -290,7 +290,7 @@ export const MediaModal: React.FC = () => {
       if (picked.canceled || !picked.paths.length) return
       const assets = await window.autosermon['media:import'](picked.paths)
       if (!assets.length) return
-      await refreshLibrary()
+      await refreshLibrary(['media'])
       await choose(
         assets
           .filter((a) => a.kind !== 'audio')
@@ -340,7 +340,7 @@ export const MediaModal: React.FC = () => {
     async (asset: MediaAsset) => {
       try {
         await window.autosermon['media:delete'](asset.id)
-        await refreshLibrary()
+        await refreshLibrary(['media'])
         setSelected((cur) => (cur === asset.id ? null : cur))
         push('info', `${asset.name} deleted.`)
       } catch (err) {

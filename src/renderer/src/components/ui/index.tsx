@@ -11,6 +11,7 @@ import React, {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState
 } from 'react'
@@ -867,11 +868,17 @@ export const ToastProvider: React.FC<React.PropsWithChildren> = ({ children }) =
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200)
   }, [])
 
+  /*
+   * One value for the life of the provider. A new object here on every toast
+   * re-rendered everything that shows one — the whole app, twice a toast.
+   */
+  const value = useMemo(() => ({ push }), [push])
+
   const colorFor = (l: Toast['level']): string =>
     l === 'error' ? 'var(--danger)' : l === 'warn' ? 'var(--warning)' : l === 'success' ? 'var(--success)' : 'var(--info)'
 
   return (
-    <ToastCtx.Provider value={{ push }}>
+    <ToastCtx.Provider value={value}>
       {children}
       <div className={s.toastStack}>
         {toasts.map((t) => (

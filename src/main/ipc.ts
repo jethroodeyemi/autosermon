@@ -47,6 +47,22 @@ export function broadcast(event: MainEvent): void {
   }
 }
 
+/**
+ * Calls a registered handler in this process, exactly as a renderer's invoke
+ * reaches it: the same implementation, the same validation, the same events.
+ *
+ * The assistant acts through this rather than through reimplementations, so
+ * what it does to the library or the screens is what the operator's own click
+ * would have done.
+ */
+export async function invokeHandler(key: ApiKey, ...args: unknown[]): Promise<unknown> {
+  const handler = handlers.get(key)
+  if (!handler) throw new Error(`No handler registered for IPC key "${String(key)}"`)
+  return await handler(...args)
+}
+
+const invoker = ((key: ApiKey, ...args: unknown[]) => invokeHandler(key, ...args)) as ServiceContext['invoke']
+
 export function createContext(deps: ContextDeps): ServiceContext {
   const services: Services = {}
   const emit = (event: MainEvent): void => broadcast(event)
@@ -59,6 +75,7 @@ export function createContext(deps: ContextDeps): ServiceContext {
       handlers.set(key, handler as unknown as AnyHandler)
       owners.set(key, deps.owner ?? 'unknown')
     },
+    invoke: invoker,
     emit,
     toast: (level, message) => emit({ type: 'toast', level, message }),
     settings: deps.settings,

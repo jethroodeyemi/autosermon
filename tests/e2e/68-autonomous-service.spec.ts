@@ -251,10 +251,10 @@ test('runs the order of service that is loaded, not the first one in the library
   expect(chosen.songCount, 'it chose a playlist with no songs it can follow').toBeGreaterThan(10)
 })
 
-test('sets up the four screens', async () => {
+test('sets up the sample screens', async () => {
   const outputs = await invoke<Array<{ name: string }>>(h.page, 'program:setupScreens')
   expect(outputs.map((o) => o.name)).toEqual(
-    expect.arrayContaining(['Stage', 'Back screen', 'Livestream', 'Audience'])
+    expect.arrayContaining(['Stage', 'Confidence monitor', 'Livestream', 'Audience'])
   )
   await invoke(h.page, 'program:setLive', true)
 })

@@ -11,6 +11,7 @@ import type { Id, OverrunPolicy, Playlist, Schedule, Session, TimerMode, TimerSt
 import { makeId } from '@shared/defaults'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { useStore } from '@/store'
+import { useShallow } from 'zustand/react/shallow'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
   Button,
@@ -73,6 +74,19 @@ function useLiveRemaining(remaining: number, running: boolean, allowOverrun: boo
   if (!running) return remaining
   const live = base.current.remaining - Math.floor((Date.now() - base.current.at) / 1000)
   return allowOverrun ? live : Math.max(0, live)
+}
+
+/**
+ * The clock's digits, ticking on their own.
+ *
+ * The interpolation redraws four times a second; done at the screen it
+ * redrew the whole schedule table with it. Only the digits change.
+ */
+const LiveRemaining: React.FC = () => {
+  const remaining = useStore((s) => s.timer.remaining)
+  const running = useStore((s) => s.timer.running)
+  const allowOverrun = useStore((s) => s.timer.allowOverrun)
+  return <>{timerDisplay(useLiveRemaining(remaining, running, allowOverrun))}</>
 }
 
 /* --------------------------------------------------------- sub-views */
@@ -162,7 +176,18 @@ const TemplatesModal: React.FC<{
 /* ------------------------------------------------------------ screen */
 
 export const TimerScreen: React.FC = () => {
-  const timer = useStore((s) => s.timer)
+  /*
+   * Everything about the timer but the seconds left: those tick every second,
+   * and only the clock (LiveRemaining) and two colour thresholds read them.
+   */
+  const timer = useStore(
+    useShallow((s) => {
+      const { remaining: _remaining, ...rest } = s.timer
+      return rest
+    })
+  )
+  const overrunning = useStore((s) => s.timer.remaining < 0)
+  const nearlyUp = useStore((s) => s.timer.remaining <= 30 && s.timer.running)
   const schedule = useStore((s) => s.schedule)
   const schedules = useStore((s) => s.schedules)
   const playlists = useStore((s) => s.playlists)
@@ -228,7 +253,6 @@ export const TimerScreen: React.FC = () => {
     if (!typing.current) setFields(splitDuration(timer.duration))
   }, [timer.duration])
 
-  const remaining = useLiveRemaining(timer.remaining, timer.running, timer.allowOverrun)
 
   const panelIds = useMemo(() => ['controls', 'clock'], [])
   const { initialSizes, onSizes } = useLocalPanelSizes('timer', panels, savePanelSizes, panelIds)
@@ -652,8 +676,6 @@ export const TimerScreen: React.FC = () => {
 
   /* ------------------------------------------------------- derived UI */
 
-  const overrunning = remaining < 0
-  const nearlyUp = remaining <= 30 && timer.running
   const paneBg = timer.running
     ? nearlyUp || overrunning
       ? 'rgba(229,72,77,.06)'
@@ -870,7 +892,7 @@ export const TimerScreen: React.FC = () => {
           </button>
           <div className={css.compactSession}>{currentName}</div>
           <div className={css.compactClock} style={{ color: clockColor }} title="Time remaining">
-            {timerDisplay(remaining)}
+            <LiveRemaining />
           </div>
           <div className={css.compactNext}>{nextLine}</div>
         </div>
@@ -1043,7 +1065,7 @@ export const TimerScreen: React.FC = () => {
               title={overrunning ? 'Overrun' : 'Time remaining'}
               aria-live="off"
             >
-              {timerDisplay(remaining)}
+              <LiveRemaining />
             </div>
           </div>
         </PanelGroup>

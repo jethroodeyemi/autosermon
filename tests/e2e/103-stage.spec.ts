@@ -203,7 +203,12 @@ test('the stage screen shows the slide now and the one coming', async () => {
   const audience = await awaitWindow(AUDIENCE.id)
   await invoke(h.page, 'program:show', { type: 'slide', itemId: song.id, slideIndex: 0, slide: song.slides[0] })
 
-  await expect.poll(async () => (await program()).next?.slide.id).toBe(`${P}-s2`)
+  await expect
+    .poll(async () => {
+      const next = (await program()).next
+      return next?.type === 'slide' ? next.slide.id : null
+    })
+    .toBe(`${P}-s2`)
   await expect.poll(() => objectText(stage, 'current-text'), { timeout: 10_000 }).toBe(`${P} first line`)
   await expect.poll(() => objectText(stage, 'next-text'), { timeout: 10_000 }).toBe(`${P} second line`)
   await expect.poll(() => painted(audience), { timeout: 10_000 }).toContain(`${P} first line`)
@@ -712,4 +717,66 @@ test('a text style set in the Text tab reaches the stage screen', async () => {
   const saved = (await savedLayout('stage-countdown'))?.objects.find((o) => o.kind === 'text')
   expect(saved?.style.textTransform).toBe('uppercase')
   expect(saved?.style.stroke).toEqual({ width: 2, color: '#000000' })
+})
+
+test('a stage message flashes its box when it goes up, and then stops', async () => {
+  const stage = await awaitWindow(STAGE.id)
+  // The shipped Countdown's message box flashes; its condition shows it only with a message.
+  expect((await savedLayout('stage-countdown'))?.objects.find((o) => o.kind === 'message')?.flash).toEqual({
+    on: true,
+    color: '#e5484d'
+  })
+  const flash = (): Promise<{ name: string; running: number } | null> =>
+    stage.evaluate(() => {
+      const el = document.querySelector('[data-stage-object="message"] > div') as HTMLElement | null
+      if (!el) return null
+      return { name: getComputedStyle(el).animationName, running: el.getAnimations().length }
+    })
+  await invoke(h.page, 'program:stageMessage', `${P} Five minutes`)
+  await expect.poll(() => objectText(stage, 'message'), { timeout: 10_000 }).toBe(`${P} Five minutes`)
+  await expect.poll(async () => (await flash())?.name, { timeout: 5000 }).toBe('stageFlash')
+  expect((await flash())?.running).toBe(1)
+  // About three and a half seconds, then at rest.
+  await expect.poll(async () => (await flash())?.running, { timeout: 8000, intervals: [500] }).toBe(0)
+  // New words flash again.
+  await invoke(h.page, 'program:stageMessage', `${P} Two minutes`)
+  await expect.poll(async () => (await flash())?.running, { timeout: 5000 }).toBe(1)
+  await invoke(h.page, 'program:stageMessage', null)
+})
+
+test('a verse sent from the Bible screen shows the next verse on the stage screen', async () => {
+  const stage = await awaitWindow(STAGE.id)
+  await invoke(h.page, 'program:stageLayout', STAGE.id, 'stage-current-next')
+  await expect.poll(() => stageLayoutOn(stage), { timeout: 10_000 }).toBe('stage-current-next')
+
+  await goTo(h.page, 'bible')
+  await h.page.evaluate(() =>
+    (window as unknown as { __STORE__: { getState: () => { setVerseTab: (t: string) => void } } }).__STORE__
+      .getState()
+      .setVerseTab('bible')
+  )
+  await h.page.getByLabel('Bible reference').fill('Genesis 1:1')
+  await h.page.getByRole('button', { name: 'Load' }).click()
+  await expect
+    .poll(() =>
+      h.page.evaluate(
+        () =>
+          (window as unknown as { __STORE__: { getState: () => { chapterVerses: unknown[] } } }).__STORE__.getState()
+            .chapterVerses.length
+      )
+    )
+    .toBeGreaterThan(1)
+  const list = h.page.getByRole('group', { name: /arrow keys move/i })
+  await list.focus()
+  await list.press('Shift+Enter')
+
+  await expect.poll(async () => (await program()).content).toMatchObject({ type: 'scripture', ref: 'Genesis 1:1' })
+  await expect.poll(async () => (await program()).next, { timeout: 10_000 }).toMatchObject({
+    type: 'scripture',
+    verses: [{ chapter: 1, verse: 2 }]
+  })
+  await expect.poll(() => objectText(stage, 'current-text'), { timeout: 10_000 }).toContain('In the beginning')
+  await expect.poll(() => objectText(stage, 'next-text'), { timeout: 10_000 }).toContain('without form')
+  expect(await objectText(stage, 'next-text')).toContain('Genesis 1:2')
+  await invoke(h.page, 'program:clear')
 })

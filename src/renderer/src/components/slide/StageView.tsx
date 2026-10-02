@@ -29,7 +29,6 @@ import {
   formatStageClock,
   formatStageTimer,
   outputObjectView,
-  slideWords,
   stageConditionsHold,
   stageLayoutFor,
   type StageFacts
@@ -113,8 +112,10 @@ const StageText: React.FC<{
   color?: string
   mono?: boolean
   dim?: boolean
+  /** Flashes the box's background this colour (see StageFlash). */
+  flash?: { color: string; delay: number }
   children: React.ReactNode
-}> = ({ style, scale, fitKey, color, mono, dim, children }) => {
+}> = ({ style, scale, fitKey, color, mono, dim, flash, children }) => {
   const outer = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ w: 0, h: 0 })
@@ -168,12 +169,20 @@ const StageText: React.FC<{
         ...(mono ? { fontVariantNumeric: 'tabular-nums' } : {}),
         ...(color ? { color } : {}),
         ...(dim ? { opacity: 0.4, fontStyle: 'italic' } : {}),
+        ...(flash
+          ? ({
+              '--stage-flash': flash.color,
+              animation: `${FLASH_NAME} ${FLASH_MS}ms ease-in-out ${FLASHES}`,
+              animationDelay: `${-flash.delay}ms`
+            } as React.CSSProperties)
+          : {}),
         width: '100%',
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden'
       }}
+      data-stage-flash={flash ? '' : undefined}
     >
       <div
         ref={inner}
@@ -185,21 +194,56 @@ const StageText: React.FC<{
   )
 }
 
+/*
+ * A stage message box's flash, as ProPresenter's "Flash when message shown":
+ * the box's background goes to the flash colour and back six times over about
+ * three and a half seconds, then rests. A CSS animation started by remounting
+ * the box when the message's stamp changes, so nothing in React ticks for it;
+ * a window that opens part-way through joins it where it is, and one opening
+ * after it has finished does not flash at all.
+ */
+const FLASH_NAME = 'stageFlash'
+const FLASH_MS = 600
+const FLASHES = 6
+if (typeof document !== 'undefined' && !document.getElementById('stage-flash-css')) {
+  const css = document.createElement('style')
+  css.id = 'stage-flash-css'
+  // Only the middle keyframe names a background: the ends are the box's own.
+  css.textContent = `@keyframes ${FLASH_NAME}{50%{background-color:var(--stage-flash)}}`
+  document.head.appendChild(css)
+}
+
 /** Words that change only when what is up does. */
 const WordsBox = React.memo(function WordsBox({
   style,
   scale,
   words,
-  placeholder
+  placeholder,
+  flashColor,
+  flashAt = 0
 }: {
   style: TextStyle
   scale: number
   words: string
   placeholder?: string
+  /** A message box's flash colour, and when the message went up (its stamp). */
+  flashColor?: string
+  flashAt?: number
 }) {
   const shown = words || placeholder || ''
+  // How far into the flash this box is when it mounts (it remounts for each new message).
+  const since = useMemo(() => (flashAt ? Math.max(0, Date.now() - flashAt) : Infinity), [flashAt])
+  const flashing =
+    flashColor && words && since < FLASH_MS * FLASHES ? { color: flashColor, delay: since } : undefined
   return (
-    <StageText style={style} scale={scale} fitKey={shown} dim={!words && Boolean(placeholder)}>
+    <StageText
+      key={flashColor ? flashAt : undefined}
+      style={style}
+      scale={scale}
+      fitKey={shown}
+      dim={!words && Boolean(placeholder)}
+      flash={flashing}
+    >
       {shown}
     </StageText>
   )
@@ -460,7 +504,16 @@ export const StageView: React.FC<StageViewProps> = ({
   const theme = audience?.themeId ? themes?.find((t) => t.id === audience.themeId) ?? null : null
 
   const current = useMemo(() => contentWords(content), [content])
-  const coming = useMemo(() => slideWords(next?.slide), [next])
+  // The next slide's words, or the next verse with its reference, as current-text reads them.
+  const coming = useMemo(() => contentWords(next), [next])
+  // The next verse painted as the audience screen would paint it: its theme and layout, nothing else up.
+  const nextState = useMemo(
+    () =>
+      next?.type === 'scripture'
+        ? { ...state, content: next, blackout: false, media: null, props: [], messages: [] }
+        : null,
+    [next, state]
+  )
   const notes = useMemo(() => contentNotes(content), [content])
   const group = useMemo(() => contentGroup(content), [content])
   const item = contentItemName(content, (id) => itemName?.(id))
@@ -505,14 +558,29 @@ export const StageView: React.FC<StageViewProps> = ({
         const frame = pictureFrame(w, h)
         return (
           <div style={frame} data-stage-picture="next">
-            <SlideView
-              slide={applyThemeToSlide(next.slide, theme)}
-              width={Number(frame.width)}
-              timerSeconds={timerSeconds}
-              timerLabel={timerLabel}
-              timerActive={timerActive}
-              resolveAsset={resolveAsset}
-            />
+            {next.type === 'scripture' && nextState ? (
+              <ProgramView
+                state={nextState}
+                output={pictureOutput}
+                themes={themes}
+                width={Number(frame.width)}
+                layouts={layouts}
+                timerSeconds={timerSeconds}
+                timerActive={timerActive}
+                timerLabel={timerLabel}
+                resolveAsset={resolveAsset}
+                preview
+              />
+            ) : next.type === 'slide' ? (
+              <SlideView
+                slide={applyThemeToSlide(next.slide, theme)}
+                width={Number(frame.width)}
+                timerSeconds={timerSeconds}
+                timerLabel={timerLabel}
+                timerActive={timerActive}
+                resolveAsset={resolveAsset}
+              />
+            ) : null}
           </div>
         )
       }
@@ -523,7 +591,16 @@ export const StageView: React.FC<StageViewProps> = ({
       case 'notes':
         return <WordsBox style={obj.style} scale={scale} words={notes} placeholder={label(obj)} />
       case 'message':
-        return <WordsBox style={obj.style} scale={scale} words={message} placeholder={label(obj)} />
+        return (
+          <WordsBox
+            style={obj.style}
+            scale={scale}
+            words={message}
+            placeholder={label(obj)}
+            flashColor={obj.flash?.on ? obj.flash.color : undefined}
+            flashAt={state.stageMessage?.at ?? 0}
+          />
+        )
       case 'item':
         return <WordsBox style={obj.style} scale={scale} words={item} placeholder={label(obj)} />
       case 'group':

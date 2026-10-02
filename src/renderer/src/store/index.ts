@@ -11,6 +11,11 @@ import { signedOutAccount, type AccountState } from '@shared/entitlements'
 import { segmentSings, segmentSpeaks } from '@shared/types'
 import { themeById, themeItemSlide, themeNewSlides } from '@/lib/theme'
 import type {
+  AiToolResult,
+  AssistantAttachment,
+  AssistantConfirm,
+  AssistantLogEntry,
+  AssistantReply,
   AiNote,
   AiProviderInfo,
   AiReach,
@@ -23,6 +28,7 @@ import type {
   Folder,
   Id,
   ItemKind,
+  LibraryCollection,
   MainEvent,
   MediaAsset,
   Message,
@@ -60,6 +66,7 @@ import { passageOf } from '@shared/passage'
 import { newId } from '@/lib/id'
 import { adoptLegacyTimerOptions } from '@/lib/timerOptions'
 import { leftTabFrom, type LeftTab, type LibraryView } from '@/lib/librarySidebar'
+import { runAssistantCall } from '@/overlays/assistant/windowActions'
 
 const api = (): Window['autosermon'] => window.autosermon
 
@@ -156,41 +163,6 @@ export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): b
 }
 
 /**
- * What an operator set by hand, carried onto a rewritten running order.
- *
- * The assistant is told to send every session back, not only the ones it
- * changed, and it builds each one fresh with a new id — so asking it to move a
- * single start time replaced the whole order of service with model-made
- * sessions. What the model cannot know goes with them: which part of the
- * service an item is, once an operator has corrected the guess, and what that
- * item may put on the screens by itself.
- *
- * Matched by id first, and by name for the sessions the model rebuilt; each
- * old session is claimed once, so two items sharing a name do not both take
- * the first one's settings.
- */
-const carryOperatorChoices = (next: Session[], previous: Session[]): Session[] => {
-  const byId = new Map(previous.map((s) => [s.id, s]))
-  const unclaimed = previous.filter((s) => !next.some((n) => n.id === s.id))
-  const key = (name: string): string => name.trim().toLowerCase()
-  return next.map((session) => {
-    let was = byId.get(session.id)
-    if (!was) {
-      const at = unclaimed.findIndex((s) => key(s.name) === key(session.name))
-      if (at >= 0) was = unclaimed.splice(at, 1)[0]
-    }
-    if (!was) return session
-    return {
-      ...session,
-      // The model derives a kind from the name; an operator's own answer wins.
-      kind: was.kind ?? session.kind,
-      ...(was.autoLive ? { autoLive: was.autoLive } : {}),
-      ...(was.playlistId ? { playlistId: was.playlistId } : {})
-    }
-  })
-}
-
-/**
  * The choice the item of the service now running has made, if it made one.
  *
  * The director is asked first because it resolves the order of service itself
@@ -230,6 +202,32 @@ const sessionKindNow = (state: AppState): SegmentKind | null => {
   return state.schedule?.sessions.find((s) => s.id === id)?.kind ?? null
 }
 
+/**
+ * What the window tells the assistant about the switches only it holds, each
+ * with what the switch governs.
+ *
+ * Auto live went as a bare `false`, and the model read it as the whole
+ * answer: asked to stop verses going up by themselves it said auto live was
+ * already off and changed nothing — but which kinds go up is a setting of its
+ * own, kept whether the switch is on or off. So a switch never travels
+ * without its detail: auto live with its kinds and the running item's own
+ * choice, transcription with its state and mode, the recorder with each take.
+ */
+export const assistantWindowFacts = (state: AppState): Record<string, unknown> => {
+  const own = sessionAutoLive(state)
+  const director = state.director
+  return {
+    autoLive: {
+      on: state.autoLive,
+      kinds: state.settings?.bible.general.autoLiveKinds ?? [],
+      ...(own ? { thisPartOfTheService: own } : {})
+    },
+    transcription: { state: state.transcription.state, mode: state.transcription.mode },
+    recording: { video: state.recorder.video.state, audio: state.recorder.audio.state },
+    runningService: director?.enabled ? { schedule: director.scheduleName, at: director.segmentName, playlistId: director.playlistId } : null
+  }
+}
+
 
 export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
 export type { LeftTab, LibraryView }
@@ -247,6 +245,27 @@ const pendingPanels = new Map<string, number[]>()
 
 const sameSizes = (a: number[] | undefined, b: number[]): boolean =>
   !!a && a.length === b.length && a.every((v, i) => v === b[i])
+
+/**
+ * The incoming settings, keeping every top-level section that has not changed
+ * as the object already held.
+ *
+ * Each change arrives as a whole new settings object, so a component reading
+ * one section — the song groups, the panel sizes — re-rendered for a change
+ * to any other. Keeping the unchanged sections' identity lets it sit still.
+ */
+const shareSettings = (prev: Settings | null, next: Settings): Settings => {
+  if (!prev) return next
+  const out = { ...next } as Record<string, unknown>
+  const before = prev as unknown as Record<string, unknown>
+  for (const key of Object.keys(out)) {
+    const a = before[key]
+    const b = out[key]
+    if (a === b || typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) continue
+    if (JSON.stringify(a) === JSON.stringify(b)) out[key] = a
+  }
+  return out as unknown as Settings
+}
 
 const withPendingPanels = (incoming: Settings): Settings => {
   if (pendingPanels.size === 0) return incoming
@@ -274,8 +293,12 @@ export interface AssistantMessage {
   role: 'user' | 'assistant'
   text: string
   pending?: boolean
-  /** Actions the assistant performed, surfaced as chips under the reply. */
-  actions?: Array<{ name: string; summary: string }>
+  /** What the assistant did for this reply, each line linking to what it made. */
+  log?: AssistantLogEntry[]
+  /** Actions waiting on the operator's yes, and the answer once given. */
+  confirm?: (AssistantConfirm & { answer?: 'yes' | 'no' }) | null
+  /** Files sent with a question. */
+  attachments?: AssistantAttachment[]
 }
 
 export interface ProPresenterRun {
@@ -444,6 +467,10 @@ export interface AppState {
   assistantMessages: AssistantMessage[]
   assistantBusy: boolean
   assistantConversationId: string
+  /** Files attached in the composer, sent with the next question. */
+  assistantAttachments: AssistantAttachment[]
+  /** The step the assistant is on, while it works. */
+  assistantProgress: string | null
 
   /* --------------------------------------------------------- network */
   server: ServerStatus
@@ -482,11 +509,22 @@ export interface AppActions {
   setActivePlaylist: (id: Id | null) => void
   selectSlide: (index: number) => void
   setView: (v: 'grid' | 'list') => void
-  setThumbWidth: (w: number) => void
+  /**
+   * Sizes the deck's thumbnails. `persist: false` while the Size slider is
+   * being dragged: the size follows the thumb, and is saved once, on release
+   * (`saveThumbWidth`), not at every pixel of the drag.
+   */
+  setThumbWidth: (w: number, persist?: boolean) => void
+  /** Saves the thumbnail size as it is now, if it is not what settings already hold. */
+  saveThumbWidth: () => void
   setSlideFilter: (q: string) => void
 
   /* library */
-  refreshLibrary: () => Promise<void>
+  /**
+   * Refetches the library: all of it, or the collections named (and for
+   * items, only `itemIds` when given) — what a `library:changed` names.
+   */
+  refreshLibrary: (collections?: LibraryCollection[], itemIds?: Id[] | null) => Promise<void>
   saveItem: (item: ServiceItem) => Promise<void>
   updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<void>
   deleteItem: (id: Id) => Promise<void>
@@ -598,6 +636,13 @@ export interface AppActions {
 
   /* assistant */
   sendAssistant: (prompt: string) => Promise<void>
+  /** The operator's answer to a confirmation card. */
+  answerAssistant: (messageId: Id, accepted: boolean) => Promise<void>
+  /** Stops the assistant mid-task. */
+  stopAssistant: () => void
+  /** Files given to the assistant by path (the file button, a drop). */
+  attachToAssistant: (paths: string[]) => Promise<void>
+  removeAssistantAttachment: (id: string) => void
   clearAssistant: () => void
 
   /* ProPresenter import */
@@ -787,6 +832,8 @@ export const useStore = create<Store>()(
     assistantMessages: [],
     assistantBusy: false,
     assistantConversationId: newId(),
+    assistantAttachments: [],
+    assistantProgress: null,
 
     server: emptyServer,
     aiProviders: [],
@@ -1116,7 +1163,7 @@ export const useStore = create<Store>()(
           // (the Settings screen, an import, another window) leaves the UI
           // showing the old value.
           set({
-            settings: withPendingPanels(e.settings),
+            settings: shareSettings(get().settings, withPendingPanels(e.settings)),
             thumbWidth: e.settings.ui.thumbWidth,
             view: e.settings.ui.view,
             // The chosen translation is mirrored here too, so a change made
@@ -1130,8 +1177,14 @@ export const useStore = create<Store>()(
         case 'ai:reach':
           set({ aiReach: e.reach })
           break
+        case 'assistant:stream':
+          // What the assistant is doing now, under its reply while it works.
+          if (e.id === get().assistantConversationId && get().assistantBusy && (e.step || e.delta)) {
+            set({ assistantProgress: e.step || e.delta })
+          }
+          break
         case 'library:changed':
-          void get().refreshLibrary()
+          void get().refreshLibrary(e.collections, e.itemIds)
           break
         case 'server:status':
           void get().refreshServer()
@@ -1182,7 +1235,7 @@ export const useStore = create<Store>()(
 
     async patchSettings(patch) {
       const settings = await api()['settings:patch'](patch)
-      set({ settings })
+      set({ settings: shareSettings(get().settings, settings) })
     },
 
     savePanelSizes(groupId, sizes) {
@@ -1224,15 +1277,66 @@ export const useStore = create<Store>()(
       set({ view })
       void get().patchSettings({ ui: { view } })
     },
-    setThumbWidth: (thumbWidth) => {
+    setThumbWidth: (thumbWidth, persist = true) => {
       set({ thumbWidth })
+      if (persist) void api()['settings:patch']({ ui: { thumbWidth } })
+    },
+    saveThumbWidth: () => {
+      const { thumbWidth, settings } = get()
+      if (settings && settings.ui.thumbWidth === thumbWidth) return
       void api()['settings:patch']({ ui: { thumbWidth } })
     },
     setSlideFilter: (slideFilter) => set({ slideFilter }),
 
     /* ------------------------------------------------------ library */
 
-    async refreshLibrary() {
+    async refreshLibrary(collections, itemIds) {
+      if (collections) {
+        if (collections.length === 0) return
+        const got = await api()['library:parts'](collections, itemIds ?? null)
+        const st = get()
+        const next: Partial<AppState> = {}
+        if (got.items) next.items = got.items
+        else if (got.itemOrder && got.changedItems) {
+          /*
+           * The library's order, with the items that changed replaced and the
+           * rest kept as the objects already held — so the item open on the
+           * deck, and everything drawn from it, stays as it is when another
+           * song is saved.
+           */
+          const changed = new Map(got.changedItems.map((item) => [item.id, item]))
+          const held = new Map(st.items.map((item) => [item.id, item]))
+          const items: ServiceItem[] = []
+          for (const id of got.itemOrder) {
+            const item = changed.get(id) ?? held.get(id)
+            // Out of step with the main process: fetch everything rather than guess.
+            if (!item) return get().refreshLibrary()
+            items.push(item)
+          }
+          const same = items.length === st.items.length && items.every((item, i) => item === st.items[i])
+          if (!same) next.items = items
+        }
+        if (got.playlists) next.playlists = got.playlists
+        if (got.folders) next.folders = got.folders
+        if (got.themes) next.themes = got.themes
+        if (got.templates) next.templates = got.templates
+        if (got.layouts) next.layouts = got.layouts
+        if (got.media) next.media = got.media
+        if (got.mediaFolders) next.mediaFolders = got.mediaFolders
+        if (got.props) next.props = got.props
+        if (got.messages) next.messages = got.messages
+        if (got.messageThemes) next.messageThemes = got.messageThemes
+        if (got.stageLayouts) next.stageLayouts = got.stageLayouts
+        if (got.deleted) next.deleted = got.deleted
+        if (got.schedules) {
+          next.schedules = got.schedules
+          // The loaded schedule follows its library copy, as on a full refresh below.
+          const loaded = st.schedule
+          next.schedule = loaded ? (got.schedules.find((x) => x.id === loaded.id) ?? loaded) : null
+        }
+        set(next)
+        return
+      }
       const snapshot = await api()['library:snapshot']()
       const loaded = get().schedule
       set({
@@ -1831,33 +1935,41 @@ export const useStore = create<Store>()(
     /* ---------------------------------------------------- assistant */
 
     async sendAssistant(prompt) {
-      const userMsg: AssistantMessage = { id: newId(), role: 'user', text: prompt }
+      const attachments = get().assistantAttachments.filter((a) => !a.error)
+      const userMsg: AssistantMessage = { id: newId(), role: 'user', text: prompt, ...(attachments.length ? { attachments } : {}) }
       const pendingId = newId()
+      assistantStopped = false
       set((st) => ({
         assistantMessages: [...st.assistantMessages, userMsg, { id: pendingId, role: 'assistant', text: '', pending: true }],
-        assistantBusy: true
+        assistantBusy: true,
+        assistantProgress: null,
+        assistantAttachments: []
       }))
+      const st = get()
+      const conversationId = st.assistantConversationId
       try {
-        const st = get()
         const item = st.items.find((i) => i.id === st.activeItemId)
         const context = {
           screen: st.screen,
+          ...(st.screen === 'settings' ? { settingsPage: st.settingsPage } : {}),
           activeItem: item ? { id: item.id, name: item.name, slides: item.slides.length } : null,
           selectedSlideIndex: st.selectedSlideIndex,
+          openPlaylist: (() => {
+            const pl = st.playlists.find((p) => p.id === st.activePlaylistId)
+            return pl ? { id: pl.id, name: pl.name } : null
+          })(),
           translation: st.translation,
-          playlist: st.playlists.find((p) => p.id === st.activePlaylistId)?.name ?? null,
-          schedule: st.schedule?.sessions.map((x) => ({ name: x.name, duration: x.duration })) ?? [],
-          live: st.program.content?.type ?? null,
-          transcriptTail: st.transcript.slice(-6).map((l) => l.text)
+          timerSchedule: st.schedule ? { id: st.schedule.id, name: st.schedule.name } : null,
+          ...assistantWindowFacts(st),
+          transcriptTail: st.transcript.slice(-6).map((l) => l.text),
+          attachments: attachments.map((a) => a.id)
         }
-        const res = await api()['ai:assistant'](prompt, context, st.assistantConversationId)
-        const actions = await runAssistantActions(res.actions)
-        set((s2) => ({
-          assistantMessages: s2.assistantMessages.map((m) =>
-            m.id === pendingId ? { ...m, text: res.text, pending: false, actions } : m
-          ),
-          assistantBusy: false
-        }))
+        const res = await api()['ai:assistant'](prompt, context, conversationId)
+        // A secret typed into the question is not kept on screen either.
+        if (res.redacted) {
+          set((s2) => ({ assistantMessages: s2.assistantMessages.map((m) => (m.id === userMsg.id ? { ...m, text: res.redacted as string } : m)) }))
+        }
+        await followAssistant(conversationId, pendingId, res)
       } catch (err) {
         set((s2) => ({
           assistantMessages: s2.assistantMessages.map((m) =>
@@ -1865,12 +1977,58 @@ export const useStore = create<Store>()(
               ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() }
               : m
           ),
-          assistantBusy: false
+          assistantBusy: false,
+          assistantProgress: null
         }))
       }
     },
 
-    clearAssistant: () => set({ assistantMessages: [], assistantConversationId: newId() }),
+    async answerAssistant(messageId, accepted) {
+      const message = get().assistantMessages.find((m) => m.id === messageId)
+      const card = message?.confirm
+      if (!card || card.answer || get().assistantBusy) return
+      const conversationId = get().assistantConversationId
+      const pendingId = newId()
+      assistantStopped = false
+      set((st) => ({
+        assistantMessages: [
+          ...st.assistantMessages.map((m) => (m.id === messageId ? { ...m, confirm: { ...card, answer: accepted ? ('yes' as const) : ('no' as const) } } : m)),
+          { id: pendingId, role: 'assistant' as const, text: '', pending: true }
+        ],
+        assistantBusy: true,
+        assistantProgress: null
+      }))
+      try {
+        const res = await api()['ai:assistantConfirm'](conversationId, card.id, accepted)
+        await followAssistant(conversationId, pendingId, res)
+      } catch (err) {
+        set((s2) => ({
+          assistantMessages: s2.assistantMessages.map((m) =>
+            m.id === pendingId ? { ...m, pending: false, text: `Could not reach the assistant. ${err instanceof Error ? err.message : ''}`.trim() } : m
+          ),
+          assistantBusy: false,
+          assistantProgress: null
+        }))
+      }
+    },
+
+    stopAssistant() {
+      if (!get().assistantBusy) return
+      assistantStopped = true
+      set({ assistantProgress: 'Stopping…' })
+      void api()['ai:assistantStop'](get().assistantConversationId).catch(() => undefined)
+    },
+
+    async attachToAssistant(paths) {
+      const wanted = paths.filter((p) => typeof p === 'string' && p)
+      if (!wanted.length) return
+      const added = await api()['ai:assistantAttach'](get().assistantConversationId, wanted)
+      set((st) => ({ assistantAttachments: [...st.assistantAttachments, ...added] }))
+    },
+
+    removeAssistantAttachment: (id) => set((st) => ({ assistantAttachments: st.assistantAttachments.filter((a) => a.id !== id) })),
+
+    clearAssistant: () => set({ assistantMessages: [], assistantConversationId: newId(), assistantAttachments: [], assistantProgress: null }),
 
     /* ------------------------------------------- ProPresenter import */
 
@@ -1921,108 +2079,50 @@ export const useStore = create<Store>()(
   }))
 )
 
+/** Set by Stop: the window runs no more of the assistant's calls and asks it nothing more. */
+let assistantStopped = false
+
+/** More legs than any request needs; a loop that reaches it is stopped rather than left running. */
+const MAX_ASSISTANT_LEGS = 40
+
 /**
- * Executes the tool calls the assistant asked for against the live store.
- * Returning a summary per action lets the drawer show what actually happened.
+ * Follows an assistant reply to its end.
+ *
+ * A reply either answers, holds actions for the operator's yes, or hands the
+ * window calls only it can make (devices, recording, navigation). Those are
+ * carried out here, their results go back, and the assistant carries on —
+ * until it answers or asks. Every step lands in the reply's log as it
+ * happens, so the operator watches the work rather than a spinner.
  */
-async function runAssistantActions(
-  actions: Array<{ name: string; args: Record<string, unknown> }>
-): Promise<Array<{ name: string; summary: string }>> {
-  const store = useStore.getState()
-  const done: Array<{ name: string; summary: string }> = []
-  for (const a of actions) {
-    try {
-      switch (a.name) {
-        case 'navigate': {
-          const screen = a.args.screen as Screen
-          // A settings page, when the main process names one (the AI providers
-          // page when nothing is connected), rather than the first page.
-          if (screen === 'settings' && typeof a.args.page === 'string') store.setSettingsPage(a.args.page)
-          else store.setScreen(screen)
-          // "Slides and playlist": the running order, in the Library tab.
-          if (screen === 'service') store.showPlaylist()
-          const tab: Record<string, string> = {
-            service: 'Presentation',
-            verses: 'Bible',
-            timer: 'Timer',
-            recorder: 'Recorder',
-            settings: 'Settings'
-          }
-          done.push({ name: a.name, summary: `Opened ${tab[screen] ?? screen}` })
-          break
-        }
-        case 'create_slides': {
-          const slides = a.args.slides as Slide[]
-          const name = (a.args.name as string) ?? 'AI slides'
-          const item = await store.createItem({ name, kind: 'presentation' })
-          await store.addNewSlides(item.id, slides)
-          done.push({ name: a.name, summary: `Created “${name}” with ${slides.length} slides` })
-          break
-        }
-        case 'go_live': {
-          const itemId = (a.args.itemId as string) ?? store.activeItemId
-          const index = (a.args.slideIndex as number) ?? 0
-          if (itemId) await store.goLiveSlide(itemId, index)
-          done.push({ name: a.name, summary: 'Sent to the output' })
-          break
-        }
-        case 'clear_output': {
-          await store.clearLive()
-          done.push({ name: a.name, summary: 'Cleared output' })
-          break
-        }
-        case 'set_timer': {
-          const seconds = a.args.seconds as number
-          await window.autosermon['timer:set']({ duration: seconds })
-          await window.autosermon['timer:start']()
-          done.push({ name: a.name, summary: `Timer set to ${Math.round(seconds / 60)} min` })
-          break
-        }
-        case 'search_scripture': {
-          store.setScreen('verses')
-          store.setVerseTab('chat')
-          await store.runSearch(a.args.query as string)
-          done.push({ name: a.name, summary: `Searched “${a.args.query as string}”` })
-          break
-        }
-        case 'show_scripture': {
-          const ref = a.args.ref as string
-          const parsed = await window.autosermon['bible:parseRef'](ref)
-          if (parsed[0]) {
-            const verses = await window.autosermon['bible:verses'](store.translation, parsed[0])
-            /*
-             * A reference that parses is not a reference this translation has.
-             * `bible:verses` answers with what it holds and does not complain,
-             * so an assistant asking for a passage the installed text is
-             * missing put an empty card on the screens. Every neighbouring
-             * path already checks — the LAN API answers 404 and the verse card
-             * says which translation has no text for it — and this one did
-             * not.
-             */
-            if (verses.length) {
-              await store.goLive({ type: 'scripture', verses, ref, translation: store.translation })
-              done.push({ name: a.name, summary: `Showed ${ref}` })
-            } else {
-              done.push({ name: a.name, summary: `${ref} has no text in ${store.translation}` })
-            }
-          }
-          break
-        }
-        case 'update_schedule': {
-          const sessions = a.args.sessions as Schedule['sessions']
-          const cur = store.schedule
-          if (cur) await store.saveSchedule({ ...cur, sessions: carryOperatorChoices(sessions, cur.sessions) })
-          done.push({ name: a.name, summary: `Schedule updated (${sessions.length} sessions)` })
-          break
-        }
-        default:
-          done.push({ name: a.name, summary: 'Unsupported action' })
+async function followAssistant(conversationId: string, messageId: Id, first: AssistantReply): Promise<void> {
+  const patch = (fn: (m: AssistantMessage) => AssistantMessage): void =>
+    useStore.setState((st) => ({ assistantMessages: st.assistantMessages.map((m) => (m.id === messageId ? fn(m) : m)) }))
+  let res = first
+  for (let leg = 0; leg < MAX_ASSISTANT_LEGS; leg++) {
+    const calls = res.actions ?? []
+    const waiting = calls.some((c) => c.id)
+    patch((m) => ({
+      ...m,
+      text: res.text || m.text,
+      log: [...(m.log ?? []), ...(res.log ?? [])],
+      ...(res.confirm ? { confirm: res.confirm } : {})
+    }))
+    const results: AiToolResult[] = []
+    for (const call of calls) {
+      if (assistantStopped && call.id) {
+        results.push({ id: call.id, name: call.name, ok: false, error: 'Stopped by the operator.' })
+        continue
       }
-    } catch (err) {
-      done.push({ name: a.name, summary: `Failed: ${err instanceof Error ? err.message : String(err)}` })
+      const outcome = await runAssistantCall(call)
+      if (call.id) results.push({ id: call.id, name: call.name, ok: outcome.ok, result: outcome.result, error: outcome.error })
     }
+    if (!waiting || res.confirm) break
+    if (useStore.getState().assistantConversationId !== conversationId) return
+    res = await window.autosermon['ai:assistantResult'](conversationId, results)
   }
-  return done
+  // A reply that is only a confirmation card needs no words: the card asks.
+  patch((m) => ({ ...m, pending: false, text: m.text || (m.confirm ? '' : assistantStopped ? 'Stopped.' : 'Done.') }))
+  useStore.setState({ assistantBusy: false, assistantProgress: null })
 }
 
 /* ------------------------------------------------------- selectors */

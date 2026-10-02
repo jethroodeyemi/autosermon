@@ -558,6 +558,8 @@ const cancelWaiting = (): void => {
 const start = async (mode?: TranscriptionMode): Promise<void> => {
   const ctx = ctxOrThrow()
   const target = mode ?? ctx.settings().transcription.mode
+  // Paraphrase detection's indexes are read in now, not at launch (bible/index.ts).
+  ctx.services.bible?.warmParaphrase?.()
 
   if (waitingToStart) {
     if (target === 'local') return

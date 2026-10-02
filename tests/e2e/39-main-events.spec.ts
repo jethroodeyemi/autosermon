@@ -434,7 +434,7 @@ test.describe('displays:changed', () => {
 /* ================================================================= library */
 
 test.describe('library:changed', () => {
-  test('a saved item announces itself and the store reloads the snapshot', async () => {
+  test('a saved item announces itself, by collection and id, and the store reloads it', async () => {
     await clearEvents(h.page)
     const name = `spec39 library event ${Date.now()}`
     await invoke(h.page, 'library:saveItem', {
@@ -448,13 +448,20 @@ test.describe('library:changed', () => {
       updatedAt: Date.now()
     })
 
-    const event = await waitFor(h.page, 'library:changed')
-    // The variant carries no payload at all, so the shape assertion is that it
-    // carries nothing else a consumer might come to depend on.
-    expect(Object.keys(event)).toEqual(['type'])
+    const event = (await waitFor(h.page, 'library:changed')) as {
+      collections?: string[]
+      itemIds?: string[] | null
+    }
+    /*
+     * It names what changed, so each window fetches that rather than the
+     * whole library: the items, and which ones. Nothing else rides on it.
+     */
+    expect(Object.keys(event).every((k) => ['type', 'collections', 'itemIds'].includes(k))).toBe(true)
+    expect(event.collections).toContain('items')
+    expect(Array.isArray(event.itemIds) && event.itemIds.length > 0, 'the saved item was not named').toBe(true)
 
-    // The store's answer to this event is to re-read the library, so the new
-    // item appearing there is the effect worth checking.
+    // The store's answer to this event is to re-read what it names, so the
+    // new item appearing there is the effect worth checking.
     await expect
       .poll(
         async () =>

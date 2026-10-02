@@ -8,12 +8,7 @@ import { TitleBar } from '@/components/TitleBar'
 import { isMac } from '@/lib/chord'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
-import { TimerScreen } from '@/screens/timer/TimerScreen'
-import { RecorderScreen } from '@/screens/recorder/RecorderScreen'
-import { SettingsScreen } from '@/screens/settings/SettingsScreen'
-import { OverlayEditor, SlideEditor } from '@/overlays/SlideEditor'
-import { LayoutEditor } from '@/overlays/LayoutEditor'
-import { StageLayoutEditor } from '@/overlays/StageLayoutEditor'
+import { lazyWithPreload, preloadLazy } from '@/lib/lazy'
 import { AssistantDrawer } from '@/overlays/AssistantDrawer'
 import { CommandPalette } from '@/overlays/CommandPalette'
 import { TranslationsModal } from '@/overlays/TranslationsModal'
@@ -33,6 +28,40 @@ import { useMainEvents } from '@/hooks/useMainEvents'
 import { CaptureProvider } from '@/screens/recorder/CaptureProvider'
 import { Spinner, ToastProvider } from '@/components/ui'
 
+/*
+ * Split out of the first script: the screens and editors a session may never
+ * open. They load once the app is idle (preloadLazy), and render as ordinary
+ * components from then on. Presentation and Bible, the screens the app opens
+ * on, stay in it.
+ */
+const TimerScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/timer/TimerScreen')).TimerScreen as React.FC
+}))
+const RecorderScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/recorder/RecorderScreen')).RecorderScreen as React.FC
+}))
+const SettingsScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/settings/SettingsScreen')).SettingsScreen as React.FC
+}))
+const SlideEditorView = lazyWithPreload(async () => ({
+  default: (await import('@/overlays/SlideEditor')).SlideEditor as React.FC
+}))
+const OverlayEditorView = lazyWithPreload(async () => ({
+  default: (await import('@/overlays/SlideEditor')).OverlayEditor as React.FC
+}))
+const LayoutEditorView = lazyWithPreload(async () => ({
+  default: (await import('@/overlays/LayoutEditor')).LayoutEditor as React.FC
+}))
+const StageLayoutEditorView = lazyWithPreload(async () => ({
+  default: (await import('@/overlays/StageLayoutEditor')).StageLayoutEditor as React.FC
+}))
+
+/** The editors, put on the page only while open: a closed one has no code to fetch. */
+const SlideEditor: React.FC = () => (useStore((s) => s.editorOpen) ? <SlideEditorView /> : null)
+const OverlayEditor: React.FC = () => (useStore((s) => s.overlayEditor !== null) ? <OverlayEditorView /> : null)
+const LayoutEditor: React.FC = () => (useStore((s) => s.layoutOpen) ? <LayoutEditorView /> : null)
+const StageLayoutEditor: React.FC = () => (useStore((s) => s.stageEditor !== null) ? <StageLayoutEditorView /> : null)
+
 const Screens: React.FC = () => {
   const screen = useStore((s) => s.screen)
   return (
@@ -47,17 +76,27 @@ const Screens: React.FC = () => {
 
 const ScreenBody: React.FC = () => {
   const screen = useStore((s) => s.screen)
-  const features = useStore((s) => s.settings?.features)
+  // Whether the screen showing is switched off, as a yes or no: the features
+  // object is new with every settings change, and this re-renders the screen.
+  const off = useStore((s) => {
+    const features = s.settings?.features
+    if (!features) return false
+    if (s.screen === 'service') return features.slides === false
+    if (s.screen === 'verses') return features.bible === false
+    if (s.screen === 'timer') return features.timer === false
+    if (s.screen === 'recorder') return features.recorder === false
+    return false
+  })
 
   switch (screen) {
     case 'service':
-      return features?.slides === false ? <Disabled name="Presentation" /> : <ServiceScreen />
+      return off ? <Disabled name="Presentation" /> : <ServiceScreen />
     case 'verses':
-      return features?.bible === false ? <Disabled name="Bible" /> : <BibleScreen />
+      return off ? <Disabled name="Bible" /> : <BibleScreen />
     case 'timer':
-      return features?.timer === false ? <Disabled name="Timer" /> : <TimerScreen />
+      return off ? <Disabled name="Timer" /> : <TimerScreen />
     case 'recorder':
-      return features?.recorder === false ? <Disabled name="Recorder" /> : <RecorderScreen />
+      return off ? <Disabled name="Recorder" /> : <RecorderScreen />
     case 'settings':
       return <SettingsScreen />
     default:
@@ -116,12 +155,23 @@ const AppInner: React.FC = () => {
   const ready = useStore((s) => s.ready)
   const bootError = useStore((s) => s.bootError)
   const boot = useStore((s) => s.boot)
-  const settings = useStore((s) => s.settings)
+  /*
+   * The two settings this shell reads, not the whole object: everything in
+   * the app hangs below this component, and each settings change used to
+   * re-render all of it.
+   */
+  const theme = useStore((s) => s.settings?.ui.theme)
+  const onboardingDone = useStore((s) => s.settings?.ui.onboardingDone)
   const setOverlay = useStore((s) => s.setOverlay)
 
   useEffect(() => {
     void boot()
   }, [boot])
+
+  // Once the library is in and the first screen drawn, fetch the split-out screens and editors.
+  useEffect(() => {
+    if (ready) preloadLazy()
+  }, [ready])
 
   useMainEvents()
   useHotkeys()
@@ -129,13 +179,13 @@ const AppInner: React.FC = () => {
 
   // Apply the light/dark preference to the document root.
   useEffect(() => {
-    if (settings) document.documentElement.dataset.theme = settings.ui.theme
-  }, [settings?.ui.theme]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (theme) document.documentElement.dataset.theme = theme
+  }, [theme])
 
   // First run: show the guided walkthrough once.
   useEffect(() => {
-    if (settings && !settings.ui.onboardingDone) setOverlay({ onboardingOpen: true })
-  }, [settings?.ui.onboardingDone]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (onboardingDone === false) setOverlay({ onboardingOpen: true })
+  }, [onboardingDone]) // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!ready) {
     return (

@@ -23,7 +23,7 @@ import type {
   Verse
 } from '../../shared/types'
 import { passageOf } from '../../shared/passage'
-import { nextSlideOf } from '../../shared/stage'
+import { nextScriptureOf, nextSlideOf } from '../../shared/stage'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -525,14 +525,42 @@ const cloneState = (): ProgramState => ({
 })
 
 /**
- * The slide after the one that is up, for the stage screens: the next one of
- * the same item in its playback order. Null at the end of the item, for
- * anything that is not a slide, and for a slide of no item in this library.
+ * When each translation was last read in for a next verse, so one that cannot
+ * be kept in memory is not read again on every publish.
+ */
+const warmedAt = new Map<string, number>()
+const REWARM_MS = 10_000
+
+/**
+ * What comes after what is up, for the stage screens.
+ *
+ * A slide: the next one of the same item in its playback order; null at the
+ * end of the item, and for a slide of no item in this library. A passage: the
+ * verse after it in the same translation. A note or a message: nothing.
+ *
+ * Never waits on a disk read. A translation not yet in memory is read in the
+ * background, and the screens are given the next verse when it is.
  */
 const nextSlide = (content: ProgramContent | null): ProgramState['next'] => {
-  if (content?.type !== 'slide') return null
   try {
-    return nextSlideOf(ctx?.services.library?.getItem(content.itemId), content)
+    if (content?.type === 'slide') return nextSlideOf(ctx?.services.library?.getItem(content.itemId), content)
+    if (content?.type !== 'scripture') return null
+    const bible = ctx?.services.bible
+    const verseAfter = bible?.verseAfter
+    if (!bible || !verseAfter) return null
+    // Undefined from the lookup is "not read in yet", not "none": it is passed through as it is.
+    const next = nextScriptureOf(content, verseAfter)
+    if (next !== undefined) return next
+    const translation = content.translation
+    const last = warmedAt.get(translation) ?? 0
+    if (bible.warm && Date.now() - last > REWARM_MS) {
+      warmedAt.set(translation, Date.now())
+      void bible.warm(translation).then((ok) => {
+        // Only while that passage is still up: anything since has published already.
+        if (ok && state.content === content) publish()
+      })
+    }
+    return null
   } catch {
     return null
   }

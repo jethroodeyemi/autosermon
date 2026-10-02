@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ServiceContext } from '../../src/main/context'
 import { defaultSettings, defaultStageLayouts, defaultTextStyle } from '@shared/defaults'
-import type { Output, ServiceItem, Slide, StageLayout } from '@shared/types'
+import type { Output, ProgramState, ServiceItem, Slide, StageLayout, Verse } from '@shared/types'
 
 vi.mock('electron', () => {
   const display = {
@@ -84,14 +84,16 @@ const song: ServiceItem = {
 
 /** The program service on settings holding these outputs, with a library that knows the song. */
 const startProgram = (
-  outputs: unknown[]
+  outputs: unknown[],
+  extra: Record<string, unknown> = {}
 ): { screens: Screens; call: (key: string, ...args: unknown[]) => unknown; patches: unknown[] } => {
   const handlers = new Map<string, Handler>()
   const settings = defaultSettings()
   settings.display.outputs = outputs as Output[]
   const patches: unknown[] = []
   const services: Record<string, unknown> = {
-    library: { getItem: (id: string) => (id === song.id ? song : undefined) }
+    library: { getItem: (id: string) => (id === song.id ? song : undefined) },
+    ...extra
   }
   program.register({
     settings: () => settings,
@@ -230,11 +232,57 @@ describe('the next slide on the program', () => {
     screens.show({ type: 'slide', itemId: 'not-in-the-library', slideIndex: 0, slide: slide('x') })
     expect(screens.state().next).toBeNull()
     screens.show({ type: 'slide', itemId: 'song', slideIndex: 1, slide: song.slides[1]! })
-    expect(screens.state().next?.slide.id).toBe('v3')
+    const after = screens.state().next
+    expect(after?.type === 'slide' ? after.slide.id : null).toBe('v3')
     screens.show({ type: 'message', text: 'Welcome' })
     expect(screens.state().next).toBeNull()
     screens.clearAll()
     expect(screens.state().next).toBeNull()
+  })
+
+  it('is the next verse for a verse, given by the Bible without waiting for it to be read in', async () => {
+    const john = (verse: number): Verse => ({
+      ref: `John 3:${verse}`,
+      bookIndex: 43,
+      book: 'John',
+      chapter: 3,
+      verse,
+      text: `John 3:${verse} words`,
+      translation: 'KJV'
+    })
+    // Not in memory at first: the program is told "not yet" and reads it in the background.
+    let resident = false
+    let warmed = 0
+    const asked: Array<{ chapter: number; verse: number }> = []
+    const bible = {
+      isLicensed: () => false,
+      verseAfter: (_translation: string, at: { bookIndex: number; chapter: number; verse: number }) => {
+        asked.push({ chapter: at.chapter, verse: at.verse })
+        return resident ? john(at.verse + 1) : undefined
+      },
+      warm: async () => {
+        warmed += 1
+        resident = true
+        return true
+      }
+    }
+    const published: Array<ProgramState['next']> = []
+    const { screens } = startProgram([placeholder({ id: 'a' })], {
+      bible,
+      server: { broadcast: (_channel: string, state: ProgramState) => published.push(state.next) }
+    })
+    screens.show({ type: 'scripture', ref: 'John 3:16-17', translation: 'KJV', verses: [john(16), john(17)] })
+    // The publish did not wait: nothing yet, and the translation is being read in.
+    expect(screens.state().next).toBeNull()
+    expect(warmed).toBe(1)
+    expect(asked.at(-1)).toEqual({ chapter: 3, verse: 17 })
+    // Then the screens are given the verse after the range, without anything else happening.
+    await vi.waitFor(() => expect(screens.state().next).toMatchObject({ type: 'scripture', ref: 'John 3:18' }))
+    expect(published.at(-1)).toMatchObject({ type: 'scripture', translation: 'KJV', verses: [{ verse: 18 }] })
+    // A note has none.
+    screens.show({ type: 'note', note: { id: 'n', type: 'point', text: 'Pray' } as never })
+    expect(screens.state().next).toBeNull()
+    screens.clearAll()
   })
 })
 

@@ -420,7 +420,7 @@ export interface TranscriptPanelProps {
   showAddToSlide?: boolean
 }
 
-export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
+const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
   label = 'Live transcription',
   showAddToSlide = true
 }) => {
@@ -814,3 +814,6 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     </div>
   )
 }
+
+/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
+export const TranscriptPanel = React.memo(TranscriptPanelView)

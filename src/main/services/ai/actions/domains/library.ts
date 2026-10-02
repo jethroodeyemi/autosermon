@@ -1,0 +1,667 @@
+/**
+ * The library: items, folders, playlists (running orders), Recovery, and the
+ * text import templates — what the Library tab, the item menus and Settings ›
+ * Text import templates do.
+ */
+import { makeId, textSlide } from '@shared/defaults'
+import { themeNewSlides } from '@shared/theming'
+import type { ItemKind, Playlist, ServiceItem, TextTemplate } from '@shared/types'
+import { buildSlide } from '../build'
+import { andList, clone, defaultTheme, fieldChanges, gist, link, openItem, paragraphs, q, remember, saveItem } from '../helpers'
+import * as R from '../resolve'
+import { anyObject, id, int, list, nullable, object, oneOf, opt, str, objectOrText } from '../schema'
+import { ActionError, type ActionEnv, type ActionSpec } from '../types'
+
+const ITEM_KINDS: ItemKind[] = ['song', 'presentation', 'scripture', 'media', 'assets']
+
+/** A text import template's rules: what changing them changes about every import through it. */
+const TEMPLATE_RULES = ['processing', 'simpleSplit', 'everyN', 'regex', 'javascript', 'aiPrompt', 'layouts']
+
+const colorFor = (kind: ItemKind): string => (kind === 'song' ? '#e5484d' : kind === 'scripture' ? '#46a758' : '#8b9cf5')
+
+const ids = (value: unknown): string[] => (Array.isArray(value) ? value : [value]).map((v) => String(v ?? '').trim()).filter(Boolean)
+
+const savePlaylist = async (env: ActionEnv, next: Playlist, before: Playlist | null): Promise<Playlist> => {
+  remember(env, 'playlist', next.id, before)
+  return env.ctx.invoke('library:savePlaylist', { ...next, updatedAt: Date.now() })
+}
+
+/** A playlist entry by name: the item's, or the heading's. */
+const entryName = (env: ActionEnv, pl: Playlist, entry: string): string =>
+  env.ctx.services.library?.getItem(entry)?.name ?? (pl.separators ?? []).find((s) => s.id === entry)?.name ?? entry
+
+/** A song's order for a card: each slide by its group, else its number. */
+const slideOrder = (item: ServiceItem, slideIds: string[]): string =>
+  slideIds
+    .map((sid) => {
+      const at = item.slides.findIndex((s) => s.id === sid)
+      return at < 0 ? '?' : item.slides[at].group || String(at + 1)
+    })
+    .join(', ')
+
+export const libraryActions: ActionSpec[] = [
+  /* ------------------------------------------------------------- items */
+  {
+    name: 'create_item',
+    domain: 'library',
+    summary: 'Make a library item (presentation, song…) with slides, optionally adding it to a playlist.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'library:savePlaylist'],
+    notes:
+      'slides: a list of slide descriptions (see describe for the slide shape), or plain strings for words-only slides. ' +
+      'text: words split into slides at blank lines (Quick import by paragraph). The item takes the default theme for new items unless themeId says otherwise (null: none). ' +
+      'With no folderId it is filed in the folder for its kind. playlistId adds it to the end of that running order.',
+    args: object({
+      name: str('Name of the item.'),
+      kind: opt(oneOf(ITEM_KINDS, 'What it is; presentation unless it is a song, scripture, media or service assets.')),
+      slides: opt(list(objectOrText('A slide description, or a string of words.'), 'Slides, in order.')),
+      text: opt(str('Words to split into slides at blank lines.')),
+      folderId: opt(nullable(id('Folder'))),
+      playlistId: opt(nullable(id('Playlist to add it to'))),
+      themeId: opt(nullable(id('Slide theme'))),
+      artist: opt(str('Song author.')),
+      ccli: opt(str('CCLI song number.')),
+      copyright: opt(str('Copyright line.')),
+      color: opt(str('Sidebar dot colour, CSS.'))
+    }),
+    async run(a, env) {
+      const kind = (a.kind as ItemKind | undefined) ?? 'presentation'
+      const theme = a.themeId !== undefined ? (a.themeId ? await R.theme(env, a.themeId) : null) : defaultTheme(env)
+      const folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
+      const playlist = a.playlistId ? await R.playlist(env, a.playlistId) : null
+      const slides = ((a.slides as unknown[] | undefined) ?? []).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))
+      if (typeof a.text === 'string') for (const words of paragraphs(a.text)) slides.push(textSlide(words))
+      const now = Date.now()
+      const item: ServiceItem = {
+        id: makeId(),
+        kind,
+        name: String(a.name).trim() || 'Untitled item',
+        color: typeof a.color === 'string' && a.color ? a.color : colorFor(kind),
+        slides: themeNewSlides(slides, theme),
+        tags: [],
+        arrangement: null,
+        folderId,
+        themeId: theme?.id ?? null,
+        createdAt: now,
+        updatedAt: now,
+        ...(typeof a.artist === 'string' ? { artist: a.artist } : {}),
+        ...(typeof a.ccli === 'string' ? { ccli: a.ccli } : {}),
+        ...(typeof a.copyright === 'string' ? { copyright: a.copyright } : {})
+      }
+      const saved = await saveItem(env, item, null)
+      if (playlist) await savePlaylist(env, { ...playlist, itemIds: [...playlist.itemIds, saved.id] }, playlist)
+      return {
+        summary: `Created ${q(saved.name)} with ${saved.slides.length} slide${saved.slides.length === 1 ? '' : 's'}${playlist ? ` in ${q(playlist.name)}` : ''}`,
+        data: { itemId: saved.id, slides: saved.slides.length, folderId: saved.folderId ?? null, themeId: saved.themeId ?? null, ...(playlist ? { playlistId: playlist.id } : {}) },
+        link: openItem(saved.id)
+      }
+    }
+  },
+  {
+    name: 'update_item',
+    domain: 'library',
+    summary: 'Rename an item, move it to another folder, or change its kind, colour, credits, tags or arrangement.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    notes: 'arrangement: slide indices in playback order (a slide may repeat), or null for the natural order.',
+    args: object({
+      itemId: id('Item'),
+      name: opt(str('New name.')),
+      folderId: opt(nullable(id('Folder to move it to'))),
+      kind: opt(oneOf(ITEM_KINDS, 'What it is.')),
+      color: opt(str('Sidebar dot colour, CSS.')),
+      artist: opt(str('Song author.')),
+      ccli: opt(str('CCLI number.')),
+      copyright: opt(str('Copyright line.')),
+      tags: opt(list(str('A tag.'), 'Tags, replacing the old ones.')),
+      arrangement: opt(nullable(list(int('Slide index.'), 'Slide order for playback.')))
+    }),
+    // A song order of its own, replaced or dropped, is the church's work going.
+    async loses(a, env) {
+      if (a.arrangement === undefined) return []
+      const item = await R.item(env, a.itemId)
+      const was = item.arrangement ?? []
+      if (!was.length) return []
+      if (a.arrangement === null) return [`Drop the song order of ${q(item.name)} (${slideOrder(item, was)}); it plays its slides in order`]
+      const next = (a.arrangement as number[]).map((n) => item.slides[R.slideIndex(item, n)].id)
+      if (next.join('|') === was.join('|')) return []
+      return [`Replace the song order of ${q(item.name)}: ${slideOrder(item, was)} → ${slideOrder(item, next)}`]
+    },
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const next = clone(before)
+      const changed: string[] = []
+      if (typeof a.name === 'string' && a.name.trim()) {
+        next.name = a.name.trim()
+        changed.push('renamed')
+      }
+      if (a.folderId !== undefined) {
+        next.folderId = a.folderId ? (await R.folder(env, a.folderId)).id : null
+        changed.push('moved')
+      }
+      if (a.kind) next.kind = a.kind as ItemKind
+      if (typeof a.color === 'string') next.color = a.color
+      if (typeof a.artist === 'string') next.artist = a.artist
+      if (typeof a.ccli === 'string') next.ccli = a.ccli
+      if (typeof a.copyright === 'string') next.copyright = a.copyright
+      if (Array.isArray(a.tags)) next.tags = a.tags.map(String)
+      if (a.arrangement !== undefined) {
+        if (a.arrangement === null) next.arrangement = null
+        else {
+          const order = (a.arrangement as number[]).map((n) => R.slideIndex(next, n))
+          next.arrangement = order.map((n) => next.slides[n].id)
+        }
+      }
+      const saved = await saveItem(env, next, before)
+      const folder = a.folderId ? (await R.folders(env)).find((f) => f.id === saved.folderId)?.name : null
+      return {
+        summary: `Updated ${q(saved.name)}${folder ? `, now in ${q(folder)}` : ''}`,
+        data: { itemId: saved.id, name: saved.name, folderId: saved.folderId ?? null, changed },
+        link: openItem(saved.id)
+      }
+    }
+  },
+  {
+    name: 'duplicate_item',
+    domain: 'library',
+    summary: 'Copy an item ("… copy"), optionally into a playlist after the original.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:duplicateItem', 'library:savePlaylist'],
+    args: object({ itemId: id('Item'), playlistId: opt(id('Playlist to put the copy in')) }),
+    async run(a, env) {
+      const source = await R.item(env, a.itemId)
+      const copy = await env.ctx.invoke('library:duplicateItem', source.id)
+      remember(env, 'item', copy.id, null)
+      if (a.playlistId) {
+        const pl = await R.playlist(env, a.playlistId)
+        const at = pl.itemIds.indexOf(source.id)
+        const itemIds = pl.itemIds.slice()
+        itemIds.splice(at < 0 ? itemIds.length : at + 1, 0, copy.id)
+        await savePlaylist(env, { ...pl, itemIds }, pl)
+      }
+      return { summary: `Copied ${q(source.name)} as ${q(copy.name)}`, data: { itemId: copy.id, name: copy.name }, link: openItem(copy.id) }
+    }
+  },
+  {
+    name: 'delete_item',
+    domain: 'library',
+    summary: 'Delete an item (it goes to Recovery and leaves every playlist).',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:deleteItem'],
+    args: object({ itemId: id('Item') }),
+    async describeCall(a, env) {
+      const item = await R.item(env, a.itemId)
+      return `Delete ${q(item.name)} (${item.slides.length} slide${item.slides.length === 1 ? '' : 's'}); it can be restored from Recovery`
+    },
+    async run(a, env) {
+      const item = await R.item(env, a.itemId)
+      await env.ctx.invoke('library:deleteItem', item.id)
+      remember(env, 'item', item.id, item, true)
+      return { summary: `Deleted ${q(item.name)} (in Recovery)`, data: { itemId: item.id }, link: link('Recovery', { kind: 'settings', page: 'recovery' }) }
+    }
+  },
+  {
+    name: 'restore_deleted',
+    domain: 'library',
+    summary: 'Bring an item, playlist or schedule back from Recovery.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:restoreItem'],
+    notes: 'ids are listed by read scope "recovery".',
+    args: object({ id: str('The Recovery entry id.') }),
+    async run(a, env) {
+      const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
+      const entry = R.pick(deleted.map((d) => ({ ...d, name: d.name })), a.id, 'Recovery entry', 'read scope "recovery" lists them.')
+      await env.ctx.invoke('library:restoreItem', entry.id)
+      return { summary: `Restored ${q(entry.name)} from Recovery`, data: { id: entry.id, kind: entry.kind } }
+    }
+  },
+  {
+    name: 'purge_deleted',
+    domain: 'library',
+    summary: 'Remove one Recovery entry for good, or empty Recovery.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:purgeDeleted'],
+    args: object({ id: opt(str('The Recovery entry id; leave out to empty Recovery.')) }),
+    async describeCall(a, env) {
+      const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
+      if (!a.id) return `Empty Recovery for good (${deleted.length} entr${deleted.length === 1 ? 'y' : 'ies'}); this cannot be undone`
+      const entry = deleted.find((d) => d.id === a.id)
+      return `Remove ${q(entry?.name ?? String(a.id))} from Recovery for good; this cannot be undone`
+    },
+    async run(a, env) {
+      const deleted = (await env.ctx.invoke('library:parts', ['trash'], null)).deleted ?? []
+      if (a.id) {
+        const entry = R.pick(deleted, a.id, 'Recovery entry')
+        await env.ctx.invoke('library:purgeDeleted', entry.id)
+        return { summary: `Removed ${q(entry.name)} for good` }
+      }
+      await env.ctx.invoke('library:purgeDeleted')
+      return { summary: `Emptied Recovery (${deleted.length} entr${deleted.length === 1 ? 'y' : 'ies'})` }
+    }
+  },
+
+  /* ------------------------------------------------------------ folders */
+  {
+    name: 'create_folder',
+    domain: 'library',
+    summary: 'Make a library folder, optionally inside another.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveFolder'],
+    args: object({ name: str('Folder name.'), parentId: opt(nullable(id('Parent folder'))) }),
+    async run(a, env) {
+      const parentId = a.parentId ? (await R.folder(env, a.parentId)).id : null
+      const saved = await env.ctx.invoke('library:saveFolder', { id: makeId(), name: String(a.name).trim() || 'New folder', parentId })
+      remember(env, 'folder', saved.id, null)
+      return { summary: `Made folder ${q(saved.name)}`, data: { folderId: saved.id }, link: link('Open', { kind: 'folder', id: saved.id }) }
+    }
+  },
+  {
+    name: 'update_folder',
+    domain: 'library',
+    summary: 'Rename a folder or move it under another.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveFolder'],
+    args: object({ folderId: id('Folder'), name: opt(str('New name.')), parentId: opt(nullable(id('New parent folder'))) }),
+    async run(a, env) {
+      const before = await R.folder(env, a.folderId)
+      const next = { ...before }
+      if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
+      if (a.parentId !== undefined) next.parentId = a.parentId ? (await R.folder(env, a.parentId)).id : null
+      remember(env, 'folder', before.id, before)
+      const saved = await env.ctx.invoke('library:saveFolder', next)
+      return { summary: `Updated folder ${q(saved.name)}`, data: { folderId: saved.id }, link: link('Open', { kind: 'folder', id: saved.id }) }
+    }
+  },
+  {
+    name: 'delete_folder',
+    domain: 'library',
+    summary: 'Delete a folder; its items and sub-folders move up a level.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:deleteFolder'],
+    args: object({ folderId: id('Folder') }),
+    async describeCall(a, env) {
+      const folder = await R.folder(env, a.folderId)
+      return `Delete the folder ${q(folder.name)}; what is in it moves up a level`
+    },
+    async run(a, env) {
+      const folder = await R.folder(env, a.folderId)
+      remember(env, 'folder', folder.id, folder)
+      await env.ctx.invoke('library:deleteFolder', folder.id)
+      return { summary: `Deleted folder ${q(folder.name)}` }
+    }
+  },
+
+  /* ---------------------------------------------------------- playlists */
+  {
+    name: 'create_playlist',
+    domain: 'library',
+    summary: 'Make a playlist (a service running order), optionally filled with items in order.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({
+      name: str('Playlist name.'),
+      itemIds: opt(list(id('Item'), 'Items in service order.')),
+      date: opt(str('Service date, YYYY-MM-DD.')),
+      notes: opt(str('Notes.'))
+    }),
+    async run(a, env) {
+      const items: ServiceItem[] = []
+      for (const ref of ids(a.itemIds ?? [])) items.push(await R.item(env, ref))
+      const now = Date.now()
+      const saved = await env.ctx.invoke('library:savePlaylist', {
+        id: makeId(),
+        name: String(a.name).trim() || 'New service',
+        itemIds: items.map((i) => i.id),
+        ...(typeof a.date === 'string' && a.date ? { date: a.date } : {}),
+        ...(typeof a.notes === 'string' ? { notes: a.notes } : {}),
+        createdAt: now,
+        updatedAt: now
+      })
+      remember(env, 'playlist', saved.id, null)
+      return {
+        summary: `Made playlist ${q(saved.name)} with ${items.length} item${items.length === 1 ? '' : 's'}`,
+        data: { playlistId: saved.id, itemIds: saved.itemIds },
+        link: link('Open', { kind: 'playlist', id: saved.id })
+      }
+    }
+  },
+  {
+    name: 'update_playlist',
+    domain: 'library',
+    summary: 'Rename a playlist or change its date or notes.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({ playlistId: id('Playlist'), name: opt(str('New name.')), date: opt(str('YYYY-MM-DD.')), notes: opt(str('Notes.')) }),
+    async loses(a, env) {
+      if (typeof a.notes !== 'string') return []
+      const pl = await R.playlist(env, a.playlistId)
+      return pl.notes?.trim() && pl.notes !== a.notes ? [`Replace the notes of ${q(pl.name)} (“${gist(pl.notes)}”)`] : []
+    },
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const next = clone(before)
+      if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
+      if (typeof a.date === 'string') next.date = a.date
+      if (typeof a.notes === 'string') next.notes = a.notes
+      const saved = await savePlaylist(env, next, before)
+      return { summary: `Updated playlist ${q(saved.name)}`, data: { playlistId: saved.id }, link: link('Open', { kind: 'playlist', id: saved.id }) }
+    }
+  },
+  {
+    name: 'add_to_playlist',
+    domain: 'library',
+    summary: 'Add items to a playlist, at the end or at a position.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({
+      playlistId: id('Playlist'),
+      itemIds: list(id('Item'), 'Items to add, in order.'),
+      at: opt(int('0-based position in the running order; the end when left out.', { minimum: 0 }))
+    }),
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const items: ServiceItem[] = []
+      for (const ref of ids(a.itemIds)) items.push(await R.item(env, ref))
+      const itemIds = before.itemIds.slice()
+      const at = typeof a.at === 'number' ? Math.min(a.at, itemIds.length) : itemIds.length
+      itemIds.splice(at, 0, ...items.map((i) => i.id))
+      const saved = await savePlaylist(env, { ...before, itemIds }, before)
+      return {
+        summary: `Added ${items.map((i) => q(i.name)).join(', ')} to ${q(saved.name)}`,
+        data: { playlistId: saved.id, itemIds: saved.itemIds },
+        link: link('Open', { kind: 'playlist', id: saved.id })
+      }
+    }
+  },
+  {
+    name: 'remove_from_playlist',
+    domain: 'library',
+    summary: 'Take items or headings out of a playlist (they stay in the library).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({ playlistId: id('Playlist'), itemIds: list(str('Item or heading id.'), 'What to take out.') }),
+    async loses(a, env) {
+      const pl = await R.playlist(env, a.playlistId)
+      const gone = ids(a.itemIds).filter((g) => pl.itemIds.includes(g))
+      // One it does not hold is refused when it runs; there is nothing to put to the operator.
+      if (!gone.length || gone.length !== ids(a.itemIds).length) return []
+      return [`Take ${andList(gone.map((g) => q(entryName(env, pl, g))))} out of the running order ${q(pl.name)} (they stay in the library)`]
+    },
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const gone = new Set(ids(a.itemIds))
+      const missing = [...gone].filter((g) => !before.itemIds.includes(g))
+      if (missing.length) throw new ActionError(`${q(before.name)} does not hold ${missing.join(', ')}. read scope "playlist" shows what it holds.`)
+      const saved = await savePlaylist(env, { ...before, itemIds: before.itemIds.filter((i) => !gone.has(i)) }, before)
+      return { summary: `Took ${gone.size} out of ${q(saved.name)}`, data: { playlistId: saved.id, itemIds: saved.itemIds } }
+    }
+  },
+  {
+    name: 'reorder_playlist',
+    domain: 'library',
+    summary: 'Put a playlist in a new order (every entry, headings included).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({ playlistId: id('Playlist'), order: list(str('Item or heading id.'), 'Every entry, in the new order.') }),
+    async loses(a, env) {
+      const pl = await R.playlist(env, a.playlistId)
+      const order = ids(a.order)
+      const same = order.length === pl.itemIds.length && [...order].sort().join('|') === [...pl.itemIds].sort().join('|')
+      // An order that is not the playlist's own entries is refused when it runs.
+      if (!same || order.join('|') === pl.itemIds.join('|')) return []
+      const names = (list: string[]): string => list.map((e) => entryName(env, pl, e)).join(', ')
+      return [`Put the running order ${q(pl.name)} in a new order: ${names(pl.itemIds)} → ${names(order)}`]
+    },
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const order = ids(a.order)
+      const same = order.length === before.itemIds.length && [...order].sort().join('|') === [...before.itemIds].sort().join('|')
+      if (!same) throw new ActionError(`order must list every entry of ${q(before.name)} exactly once: ${before.itemIds.join(', ')}.`)
+      const saved = await savePlaylist(env, { ...before, itemIds: order }, before)
+      return { summary: `Reordered ${q(saved.name)}`, data: { playlistId: saved.id, itemIds: saved.itemIds } }
+    }
+  },
+  {
+    name: 'add_playlist_heading',
+    domain: 'library',
+    summary: 'Put a section heading into a playlist ("Worship", "Sermon").',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({ playlistId: id('Playlist'), name: str('Heading.'), at: opt(int('0-based position; the end when left out.', { minimum: 0 })) }),
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const heading = { id: makeId(), name: String(a.name).trim() || 'Section' }
+      const itemIds = before.itemIds.slice()
+      itemIds.splice(typeof a.at === 'number' ? Math.min(a.at, itemIds.length) : itemIds.length, 0, heading.id)
+      const saved = await savePlaylist(env, { ...before, itemIds, separators: [...(before.separators ?? []), heading] }, before)
+      return { summary: `Added the heading ${q(heading.name)} to ${q(saved.name)}`, data: { playlistId: saved.id, headingId: heading.id } }
+    }
+  },
+  {
+    name: 'rename_playlist_heading',
+    domain: 'library',
+    summary: 'Rename a heading in a playlist.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:savePlaylist'],
+    args: object({ playlistId: id('Playlist'), headingId: str('Heading id.'), name: str('New heading.') }),
+    async run(a, env) {
+      const before = await R.playlist(env, a.playlistId)
+      const sep = (before.separators ?? []).find((s) => s.id === a.headingId)
+      if (!sep) throw new ActionError(`${q(before.name)} has no heading ${String(a.headingId)}.`)
+      const separators = (before.separators ?? []).map((s) => (s.id === sep.id ? { ...s, name: String(a.name).trim() || s.name } : s))
+      await savePlaylist(env, { ...before, separators }, before)
+      return { summary: `Renamed the heading to ${q(String(a.name))}` }
+    }
+  },
+  {
+    name: 'delete_playlist',
+    domain: 'library',
+    summary: 'Delete a playlist (to Recovery); its items stay in the library.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:deletePlaylist'],
+    args: object({ playlistId: id('Playlist') }),
+    async describeCall(a, env) {
+      const pl = await R.playlist(env, a.playlistId)
+      return `Delete the playlist ${q(pl.name)} (${pl.itemIds.length} entries); its items stay, and it can be restored from Recovery`
+    },
+    async run(a, env) {
+      const pl = await R.playlist(env, a.playlistId)
+      await env.ctx.invoke('library:deletePlaylist', pl.id)
+      remember(env, 'playlist', pl.id, pl, true)
+      return { summary: `Deleted playlist ${q(pl.name)} (in Recovery)` }
+    }
+  },
+
+  /* ---------------------------------------------------------- templates */
+  {
+    name: 'create_template',
+    domain: 'library',
+    summary: 'Make a text import template (how Quick import splits words into slides).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveTemplate'],
+    notes:
+      'processing: simple (split by simpleSplit: line, paragraph, sentence, everyN lines), regex (a pattern whose matches are slides), ' +
+      'javascript (a function body given the text, returning a list of strings), ai (aiPrompt tells the model how to make slides). ' +
+      'layouts: how many text boxes a slide may have, 1–6. scripture: {autoLoad, translation, verseNumbers}.',
+    args: object({
+      name: str('Template name.'),
+      processing: opt(oneOf(['simple', 'regex', 'javascript', 'ai'], 'How the text is split.')),
+      simpleSplit: opt(oneOf(['line', 'paragraph', 'sentence', 'everyN'], 'For simple processing.')),
+      everyN: opt(int('Lines per slide with everyN.', { minimum: 1, maximum: 40 })),
+      regex: opt(str('Pattern, for regex processing.')),
+      javascript: opt(str('Function body, for javascript processing.')),
+      aiPrompt: opt(str('Instructions, for ai processing.')),
+      color: opt(str('Badge colour.')),
+      initials: opt(str('Two-letter badge.')),
+      layouts: opt(list(int('Text boxes per slide, 1-6.'), 'Layouts it may use.')),
+      scripture: opt(anyObject('{autoLoad, translation, verseNumbers: superscript|inline|hidden}.'))
+    }),
+    async run(a, env) {
+      const now = Date.now()
+      const name = String(a.name).trim() || 'New template'
+      const saved = await env.ctx.invoke('library:saveTemplate', {
+        id: makeId(),
+        name,
+        initials: typeof a.initials === 'string' && a.initials ? a.initials : name.slice(0, 2),
+        color: typeof a.color === 'string' ? a.color : '#4f46e5',
+        processing: (a.processing as TextTemplate['processing']) ?? 'simple',
+        simpleSplit: (a.simpleSplit as TextTemplate['simpleSplit']) ?? 'paragraph',
+        everyN: typeof a.everyN === 'number' ? a.everyN : 2,
+        regex: typeof a.regex === 'string' ? a.regex : '',
+        javascript: typeof a.javascript === 'string' ? a.javascript : '',
+        aiPrompt: typeof a.aiPrompt === 'string' ? a.aiPrompt : '',
+        aiProvider: '',
+        aiModel: '',
+        layouts: Array.isArray(a.layouts) ? (a.layouts as number[]) : [1],
+        scripture: { autoLoad: false, translation: env.ctx.settings().bible.defaultTranslation, verseNumbers: 'superscript', ...((a.scripture as object) ?? {}) },
+        createdAt: now,
+        updatedAt: now
+      } as TextTemplate)
+      remember(env, 'template', saved.id, null)
+      return { summary: `Made the template ${q(saved.name)}`, data: { templateId: saved.id }, link: link('Open', { kind: 'settings', page: 'templates' }) }
+    }
+  },
+  {
+    name: 'update_template',
+    domain: 'library',
+    summary: 'Change a text import template.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveTemplate'],
+    args: object({
+      templateId: id('Template'),
+      name: opt(str('New name.')),
+      processing: opt(oneOf(['simple', 'regex', 'javascript', 'ai'], 'How the text is split.')),
+      simpleSplit: opt(oneOf(['line', 'paragraph', 'sentence', 'everyN'], 'For simple processing.')),
+      everyN: opt(int('Lines per slide.', { minimum: 1, maximum: 40 })),
+      regex: opt(str('Pattern.')),
+      javascript: opt(str('Function body.')),
+      aiPrompt: opt(str('Instructions.')),
+      color: opt(str('Badge colour.')),
+      initials: opt(str('Badge.')),
+      layouts: opt(list(int('Text boxes per slide.'), 'Layouts.')),
+      scripture: opt(anyObject('{autoLoad, translation, verseNumbers}.'))
+    }),
+    // How it splits words is the template; its name and badge are not.
+    async loses(a, env) {
+      const before = await R.template(env, a.templateId)
+      const was = before as unknown as Record<string, unknown>
+      const next: Record<string, unknown> = { ...was }
+      for (const key of TEMPLATE_RULES) if (a[key] !== undefined) next[key] = a[key]
+      if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
+      const changes = fieldChanges(was, next, [...TEMPLATE_RULES, 'scripture'])
+      return changes.length ? [`Change how the template ${q(before.name)} splits words: ${changes.join(', ')}`] : []
+    },
+    async run(a, env) {
+      const before = await R.template(env, a.templateId)
+      const next = clone(before) as unknown as Record<string, unknown>
+      for (const key of ['name', 'processing', 'simpleSplit', 'everyN', 'regex', 'javascript', 'aiPrompt', 'color', 'initials', 'layouts']) {
+        if (a[key] !== undefined) next[key] = a[key]
+      }
+      if (a.scripture) next.scripture = { ...before.scripture, ...(a.scripture as object) }
+      remember(env, 'template', before.id, before)
+      const saved = await env.ctx.invoke('library:saveTemplate', next as unknown as TextTemplate)
+      return { summary: `Updated the template ${q(saved.name)}`, data: { templateId: saved.id } }
+    }
+  },
+  {
+    name: 'delete_template',
+    domain: 'library',
+    summary: 'Delete a text import template.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:deleteTemplate'],
+    args: object({ templateId: id('Template') }),
+    async describeCall(a, env) {
+      return `Delete the text import template ${q((await R.template(env, a.templateId)).name)}`
+    },
+    async run(a, env) {
+      const tpl = await R.template(env, a.templateId)
+      remember(env, 'template', tpl.id, tpl)
+      await env.ctx.invoke('library:deleteTemplate', tpl.id)
+      return { summary: `Deleted the template ${q(tpl.name)}` }
+    }
+  },
+  {
+    name: 'proofread',
+    domain: 'library',
+    summary: 'Correct spelling, grammar and punctuation in some text, keeping the voice and any quoted scripture.',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['ai:proofread'],
+    args: object({ text: str('The text.') }),
+    async run(a, env) {
+      const text = String(a.text ?? '')
+      if (!text.trim()) throw new ActionError('text is required.')
+      const result = await env.deps.proofread(text)
+      return { summary: `Proofread ${text.length} characters (${result.changes.length} change${result.changes.length === 1 ? '' : 's'})`, data: { text: result.text, changes: result.changes } }
+    }
+  },
+  {
+    name: 'recap_slides',
+    domain: 'library',
+    summary: 'Make a sermon recap item from a transcript’s points and verses (the live one unless one is named).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['ai:recapSlides', 'library:saveItem'],
+    args: object({ sessionId: opt(str('Transcript id from read scope "transcripts".')), name: opt(str('Name of the item.')), playlistId: opt(id('Playlist to add it to')) }),
+    async run(a, env) {
+      const slides = await env.ctx.invoke('ai:recapSlides', typeof a.sessionId === 'string' ? a.sessionId : undefined)
+      if (!slides.length) throw new ActionError('Nothing to recap: the transcript has no points or verses yet.')
+      const now = Date.now()
+      const item: ServiceItem = {
+        id: makeId(),
+        kind: 'presentation',
+        name: typeof a.name === 'string' && a.name.trim() ? a.name.trim() : 'Sermon recap',
+        color: '#8b9cf5',
+        slides,
+        tags: [],
+        arrangement: null,
+        folderId: null,
+        themeId: null,
+        createdAt: now,
+        updatedAt: now
+      }
+      const saved = await saveItem(env, item, null)
+      if (a.playlistId) {
+        const pl = await R.playlist(env, a.playlistId)
+        await savePlaylist(env, { ...pl, itemIds: [...pl.itemIds, saved.id] }, pl)
+      }
+      return { summary: `Made ${q(saved.name)} with ${slides.length} slides`, data: { itemId: saved.id }, link: openItem(saved.id) }
+    }
+  },
+  {
+    name: 'search_library',
+    domain: 'library',
+    summary: 'Search items, slides, playlists and more by words (as the command palette does).',
+    risk: 'read',
+    runs: 'main',
+    ipc: ['library:search'],
+    args: object({ query: str('Words to look for.') }),
+    async run(a, env) {
+      const hits = await env.ctx.invoke('library:search', String(a.query ?? ''))
+      return {
+        summary: `Searched the library for ${q(String(a.query))}: ${hits.length} found`,
+        data: { results: hits.slice(0, 30).map((h) => ({ id: h.id, kind: h.kind, title: h.title, sub: h.sub, ...(h.slideIndex !== undefined ? { slideIndex: h.slideIndex } : {}) })) }
+      }
+    }
+  }
+]

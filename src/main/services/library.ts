@@ -32,7 +32,15 @@ import {
   textSlide,
   timerSlide
 } from '@shared/defaults'
-import type { ImportResult, LibrarySnapshot, OpenDialogResult, SaveDialogResult } from '@shared/ipc'
+import type {
+  ImportResult,
+  LibraryLooks,
+  LibraryParts,
+  LibrarySnapshot,
+  OpenDialogResult,
+  SaveDialogResult
+} from '@shared/ipc'
+import type { LibraryCollection } from '@shared/types'
 import type {
   AutoSermonDocKind,
   Background,
@@ -850,6 +858,12 @@ class LibraryStore {
   trash: TrashEntry[] = []
 
   private dirty = new Set<CollectionName>()
+  /**
+   * The items changed since the last write, when only some did; null when
+   * any may have. Announced with the change, so a window fetches those items
+   * rather than the whole library.
+   */
+  private changedItems: Set<Id> | null = new Set()
   private timer: NodeJS.Timeout | null = null
   private chain: Promise<void> = Promise.resolve()
   private index: SearchEntry[] | null = null
@@ -1163,7 +1177,8 @@ class LibraryStore {
     }
 
     for (const item of homeless) item.folderId = folderFor(item.kind)
-    this.markDirty('items')
+    // Named: a window refetches the items filed, not the whole library.
+    this.markItemsDirty(homeless.map((item) => item.id))
     log.info(`library: filed ${homeless.length} item(s) that had no folder`)
   }
 
@@ -1171,6 +1186,16 @@ class LibraryStore {
 
   markDirty(...names: CollectionName[]): void {
     for (const name of names) this.dirty.add(name)
+    // Items marked without saying which: any of them may have changed.
+    if (names.includes('items')) this.changedItems = null
+    this.index = null
+    this.schedule()
+  }
+
+  /** Items changed, by id: the change announced names them, and a window fetches just those. */
+  markItemsDirty(ids: Iterable<Id>): void {
+    this.dirty.add('items')
+    if (this.changedItems) for (const id of ids) this.changedItems.add(id)
     this.index = null
     this.schedule()
   }
@@ -1218,6 +1243,8 @@ class LibraryStore {
     if (this.dirty.size === 0) return this.chain
     const pending = [...this.dirty]
     this.dirty.clear()
+    const itemIds = pending.includes('items') && this.changedItems ? [...this.changedItems] : null
+    this.changedItems = new Set()
 
     this.chain = this.chain
       .then(async () => {
@@ -1235,9 +1262,17 @@ class LibraryStore {
             this.ctx.toast('error', `Could not save your ${COLLECTION_LABELS[name]}. Check disk space.`)
             // Keep it dirty so the next mutation retries the write.
             this.dirty.add(name)
+            if (name === 'items') this.changedItems = null
           }
         }
-        if (wrote > 0) this.ctx.emit({ type: 'library:changed' })
+        /*
+         * Named, so each window fetches what changed rather than the whole
+         * library. What is in memory changed whether or not its write landed,
+         * so every pending collection is named.
+         */
+        if (wrote > 0) {
+          this.ctx.emit({ type: 'library:changed', collections: pending, itemIds: pending.includes('items') ? itemIds : undefined })
+        }
       })
       .catch((err) => {
         log.error('library: write chain failed', err)
@@ -1397,20 +1432,67 @@ class LibraryStore {
       messages: [...this.messages],
       messageThemes: [...this.messageThemes],
       stageLayouts: [...this.stageLayouts],
-      deleted: this.trash.map((entry) => ({
-        id: entry.id,
-        kind: entry.kind,
-        name: entry.name,
-        deletedAt: entry.deletedAt,
-        slides: entry.slides,
-        // What a deleted playlist or schedule held, for the recovery list.
-        ...(entry.playlist
-          ? { count: entry.playlist.itemIds.filter((id) => this.getItem(id)).length }
-          : entry.schedule
-            ? { count: entry.schedule.sessions.length }
-            : {})
-      }))
+      deleted: this.deletedList()
     }
+  }
+
+  /** Recovery's list. */
+  private deletedList(): LibrarySnapshot['deleted'] {
+    return this.trash.map((entry) => ({
+      id: entry.id,
+      kind: entry.kind,
+      name: entry.name,
+      deletedAt: entry.deletedAt,
+      slides: entry.slides,
+      // What a deleted playlist or schedule held, for the recovery list.
+      ...(entry.playlist
+        ? { count: entry.playlist.itemIds.filter((id) => this.getItem(id)).length }
+        : entry.schedule
+          ? { count: entry.schedule.sessions.length }
+          : {})
+    }))
+  }
+
+  /**
+   * The collections a change named, copied as `snapshot` copies them. Items
+   * named by id come as those items and the order of all of them.
+   */
+  parts(collections: readonly LibraryCollection[], itemIds: readonly Id[] | null): LibraryParts {
+    const want = new Set(collections)
+    const out: LibraryParts = {}
+    if (want.has('items')) {
+      if (itemIds) {
+        const ids = new Set(itemIds)
+        out.itemOrder = this.items.map((item) => item.id)
+        out.changedItems = this.items.filter((item) => ids.has(item.id))
+      } else {
+        out.items = [...this.items]
+      }
+    }
+    if (want.has('playlists')) out.playlists = [...this.playlists]
+    if (want.has('folders')) out.folders = [...this.folders]
+    if (want.has('themes')) out.themes = [...this.themes]
+    if (want.has('templates')) out.templates = [...this.templates]
+    if (want.has('schedules')) out.schedules = [...this.schedules]
+    if (want.has('layouts')) out.layouts = [...this.layouts]
+    if (want.has('props')) out.props = [...this.props]
+    if (want.has('messages')) out.messages = [...this.messages]
+    if (want.has('messageThemes')) out.messageThemes = [...this.messageThemes]
+    if (want.has('stageLayouts')) out.stageLayouts = [...this.stageLayouts]
+    if (want.has('media')) {
+      out.media = mediaStore()?.list() ?? []
+      out.mediaFolders = mediaStore()?.folders() ?? []
+    }
+    // Recovery counts what deleted playlists still hold, so it follows the items and playlists too.
+    if (want.has('trash') || want.has('items') || want.has('playlists')) out.deleted = this.deletedList()
+    return out
+  }
+
+  /** What an audience window paints with. */
+  looks(): LibraryLooks {
+    const itemNames: Record<Id, string> = {}
+    for (const item of this.items) itemNames[item.id] = item.name
+    return { layouts: [...this.layouts], themes: [...this.themes], stageLayouts: [...this.stageLayouts], itemNames }
   }
 
   /* -------------------------------------------------------------- search */
@@ -1936,7 +2018,7 @@ const mod: ServiceModule = {
         updatedAt: nowStamp()
       }
       upsert(library.items, saved)
-      library.markDirty('items')
+      library.markItemsDirty([saved.id])
       // Nothing lives outside a folder, whoever saved it and however old the
       // caller is: an importer, a sync peer, a restored backup.
       library.settleFolders()
@@ -1944,6 +2026,10 @@ const mod: ServiceModule = {
     }
 
     ctx.handle('library:snapshot', async () => library.snapshot())
+    ctx.handle('library:parts', async (collections: LibraryCollection[], itemIds?: Id[] | null) =>
+      library.parts(Array.isArray(collections) ? collections : [], Array.isArray(itemIds) ? itemIds : null)
+    )
+    ctx.handle('library:looks', async () => library.looks())
 
     ctx.handle('library:saveItem', async (item) => saveItem(item))
 
@@ -1968,7 +2054,9 @@ const mod: ServiceModule = {
         item,
         playlistIds
       })
-      library.markDirty('items', 'playlists', 'trash')
+      // Named by id: a window drops it from the order and keeps every other item it holds.
+      library.markItemsDirty([id])
+      library.markDirty('playlists', 'trash')
       log.info(`library: "${item.name}" moved to recovery`)
     })
 
@@ -1995,7 +2083,8 @@ const mod: ServiceModule = {
         playlist.itemIds.push(entry.id)
         playlist.updatedAt = nowStamp()
       }
-      library.markDirty('items', 'playlists', 'trash')
+      library.markItemsDirty([entry.id])
+      library.markDirty('playlists', 'trash')
       ctx.toast('success', `"${entry.name}" is back in your library.`)
     })
 

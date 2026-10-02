@@ -16,6 +16,8 @@ import type {
   AiReach,
   Background,
   AiToolResult,
+  AssistantAttachment,
+  AssistantReply,
   AutoSermonDocKind,
   BibleBook,
   BibleBuyResult,
@@ -25,6 +27,7 @@ import type {
   DisplayLayout,
   Folder,
   Id,
+  LibraryCollection,
   MainEvent,
   MediaAsset,
   Message,
@@ -209,6 +212,31 @@ export interface LibrarySnapshot {
   deleted: Array<{ id: Id; kind: string; name: string; deletedAt: number; slides: number; count?: number }>
 }
 
+/**
+ * Some of the library, after a change that named what it touched
+ * (`library:changed` with `collections`).
+ *
+ * The whole snapshot is tens of megabytes for a church with a few thousand
+ * songs, and every window used to fetch all of it for a renamed message or a
+ * moved picture. Items come as the ones that changed plus the order of all of
+ * them, so a window keeps the item objects it already holds for the rest.
+ */
+export interface LibraryParts extends Partial<LibrarySnapshot> {
+  /** Every item id, in the library's order; with `changedItems` instead of `items`. */
+  itemOrder?: Id[]
+  /** The items named as changed that still exist. One in `itemOrder` that is not here is unchanged. */
+  changedItems?: ServiceItem[]
+}
+
+/** What an audience window paints with, and nothing else: not the songs' slides. */
+export interface LibraryLooks {
+  layouts: DisplayLayout[]
+  themes: Theme[]
+  stageLayouts: StageLayout[]
+  /** id → name, for a stage screen's item name. */
+  itemNames: Record<Id, string>
+}
+
 /* ------------------------------------------------- ProPresenter import */
 
 /** One library folder in a ProPresenter workspace. */
@@ -391,6 +419,10 @@ export interface ApiSchema {
 
   /* ----- library ----- */
   'library:snapshot': () => Promise<LibrarySnapshot>
+  /** The named collections; for items, only `itemIds` and the order when they are given. */
+  'library:parts': (collections: LibraryCollection[], itemIds?: Id[] | null) => Promise<LibraryParts>
+  /** Layouts, themes, stage layouts and item names: what an output window needs. */
+  'library:looks': () => Promise<LibraryLooks>
   'library:saveItem': (item: ServiceItem) => Promise<ServiceItem>
   'library:deleteItem': (id: Id) => Promise<void>
   'library:restoreItem': (id: Id) => Promise<void>
@@ -785,12 +817,19 @@ export interface ApiSchema {
   'ai:cancel': (signalId: string) => Promise<void>
   /** Whether the AI provider answered last time it was asked. */
   'ai:reach': () => Promise<AiReach>
-  'ai:assistant': (
-    prompt: string,
-    context: Record<string, unknown>,
-    conversationId: string
-  ) => Promise<{ text: string; actions: Array<{ name: string; args: Record<string, unknown> }> }>
-  'ai:assistantResult': (conversationId: string, results: AiToolResult[]) => Promise<{ text: string; actions: Array<{ name: string; args: Record<string, unknown> }> }>
+  'ai:assistant': (prompt: string, context: Record<string, unknown>, conversationId: string) => Promise<AssistantReply>
+  /** What the window did with the calls the last reply handed it; the assistant carries on from there. */
+  'ai:assistantResult': (conversationId: string, results: AiToolResult[]) => Promise<AssistantReply>
+  /** The operator's answer to a confirmation card: the held actions run, or the assistant is told no. */
+  'ai:assistantConfirm': (conversationId: string, confirmationId: string, accepted: boolean) => Promise<AssistantReply>
+  /**
+   * Files given to the assistant: media is imported into the media library the
+   * way the media window imports it; documents and presentations are kept for
+   * an import the operator asks for. Returns what the drawer shows for each.
+   */
+  'ai:assistantAttach': (conversationId: string, paths: string[]) => Promise<AssistantAttachment[]>
+  /** Stops the assistant's work in this conversation: the request in flight, and any step after it. */
+  'ai:assistantStop': (conversationId: string) => Promise<void>
   'ai:slidesFromText': (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
   /** Pro: a recap deck built from the service's own points and verses. */
   'ai:recapSlides': (sessionId?: Id) => Promise<Slide[]>
@@ -856,7 +895,7 @@ export const API_KEYS: ApiKey[] = [
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',
   'settings:export', 'settings:import',
   'service:import',
-  'library:snapshot', 'library:saveItem', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
+  'library:snapshot', 'library:parts', 'library:looks', 'library:saveItem', 'library:deleteItem', 'library:restoreItem', 'library:purgeDeleted',
   'library:duplicateItem', 'library:savePlaylist', 'library:deletePlaylist', 'library:saveFolder',
   'library:deleteFolder', 'library:saveTheme', 'library:deleteTheme', 'library:saveTemplate',
   'library:deleteTemplate', 'library:saveSchedule', 'library:deleteSchedule', 'library:saveLayout',
@@ -893,6 +932,7 @@ export const API_KEYS: ApiKey[] = [
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
+  'ai:assistantConfirm', 'ai:assistantAttach', 'ai:assistantStop',
   'ai:slidesFromText', 'ai:recapSlides', 'ai:proofread', 'ai:scheduleFromImage', 'ai:testProvider',
   'server:start', 'server:stop', 'server:status', 'server:scan',
   'system:permissions', 'system:requestPermission', 'system:disk',

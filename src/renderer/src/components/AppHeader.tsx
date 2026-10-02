@@ -76,7 +76,8 @@ export const AppHeader: React.FC = () => {
         display: 'flex',
         alignItems: 'center',
         // A Mac's close, minimise and zoom buttons sit inside the header, at its left (windows.ts).
-        padding: isMac ? '0 16px 0 80px' : '0 16px',
+        // Clear of a Mac's window buttons in a window; not in full screen, where macOS hides them.
+        padding: isMac ? '0 16px 0 max(16px, calc(8px + var(--mac-lights)))' : '0 16px',
         gap: 8,
         borderBottom: '1px solid var(--border)',
         background: 'var(--bg)'

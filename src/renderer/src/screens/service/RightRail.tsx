@@ -61,7 +61,7 @@ export function useRailPanelSizes(
   return { initialSizes, onSizes }
 }
 
-export const RightRail: React.FC<{ className?: string }> = ({ className }) => {
+const RightRailView: React.FC<{ className?: string }> = ({ className }) => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const split = useLocalPanelSizes('railSplit', panels, savePanelSizes, SPLIT_PANEL_IDS)
@@ -80,3 +80,6 @@ export const RightRail: React.FC<{ className?: string }> = ({ className }) => {
     </div>
   )
 }
+
+/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
+export const RightRail = React.memo(RightRailView)

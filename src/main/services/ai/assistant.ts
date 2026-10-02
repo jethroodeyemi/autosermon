@@ -1,12 +1,19 @@
 /**
- * The Global Assistant: tool definitions plus the agent loop behind
- * `ai:assistant` / `ai:assistantResult`.
+ * The Global Assistant: the agent loop behind `ai:assistant`,
+ * `ai:assistantResult`, `ai:assistantConfirm`, `ai:assistantAttach` and
+ * `ai:assistantStop`.
  *
- * Tools split two ways. Anything the main process can answer on its own —
- * scripture lookups for grounding, proofreading, settings, library edits —
- * runs here and is fed straight back into the loop as a tool result. Anything
- * that changes what the operator or the congregation sees is returned as an
- * `action` for the renderer to run against the live store.
+ * The model is given four tools rather than hundreds: `read` (anything in the
+ * app), `describe` (one action's arguments), `act` (do one thing a person can
+ * do through the screens — see actions/catalog.ts) and `app_overview`. It
+ * works through as many rounds as a request takes, inside a round and time
+ * budget, and the loop enforces what the prompt asks of it:
+ *
+ *  - deleting or overwriting waits for the operator's yes on a card in the
+ *    drawer, and so does a change to the screens the operator did not ask for;
+ *  - a secret typed into the drawer is taken out before it is kept or sent;
+ *  - what only the window can do (devices, recording, navigation) is handed
+ *    to it and its answer fed back, and the loop carries on.
  */
 import type {
   AiCompletionRequest,
@@ -15,23 +22,25 @@ import type {
   AiProviderId,
   AiToolCall,
   AiToolResult,
-  ServiceItem,
-  Slide
+  AssistantAttachment,
+  AssistantConfirm,
+  AssistantLogEntry,
+  AssistantReply,
+  AssistantUiCall
 } from '@shared/types'
+import { makeId } from '@shared/defaults'
+import type { LibraryParts } from '@shared/ipc'
 import type { ServiceContext } from '../../context'
-import { NO_PROVIDER, asArray, asNumber, asRecord, asString, errorMessage, isCancelled } from './providers'
-import { toDrafts, toSessions, type SlideDraft } from './slides'
-import { themeNewSlides } from '@shared/theming'
+import { NO_PROVIDER, asArray, asRecord, asString, cancelSignal, errorMessage, isCancelled } from './providers'
+import { attachmentLine, intakeAttachments } from './actions/attach'
+import { ALIASES, actionNamed, catalogIndex, describeAction, overview, resolveAlias, scopeIndex } from './actions/catalog'
+import { MAIN_SCOPES, RENDERER_SCOPES, readScope, type ReadParams } from './actions/reads'
+import { checkArgs } from './actions/schema'
+import { holdsSecret, redactSecrets, type SecretFound } from './actions/secrets'
+import { ActionError, NeedsAnswer, type ActionEffect, type ActionEnv, type ActionSpec, type ConversationScope } from './actions/types'
+import { UndoLog } from './actions/undo'
 
-export interface AssistantAction {
-  name: string
-  args: Record<string, unknown>
-}
-
-export interface AssistantReply {
-  text: string
-  actions: AssistantAction[]
-}
+export type { AssistantReply } from '@shared/types'
 
 export interface AssistantDeps {
   ctx: ServiceContext
@@ -39,17 +48,41 @@ export interface AssistantDeps {
   defaults: () => { provider: AiProviderId; model: string }
   configured: () => boolean
   proofread: (text: string) => Promise<{ text: string; changes: string[] }>
-  buildSlides: (drafts: SlideDraft[]) => Slide[]
 }
 
 export interface Assistant {
   ask: (prompt: string, context: Record<string, unknown>, conversationId: string) => Promise<AssistantReply>
   submitResults: (conversationId: string, results: AiToolResult[]) => Promise<AssistantReply>
+  confirm: (conversationId: string, confirmationId: string, accepted: boolean) => Promise<AssistantReply>
+  attach: (conversationId: string, paths: string[]) => Promise<AssistantAttachment[]>
+  stop: (conversationId: string) => void
   reset: (conversationId: string) => void
+  /** The assistant's own changes, for undo (and its tests). */
+  undo: UndoLog
   dispose: () => void
 }
 
-/* ------------------------------------------------------------- tools */
+/* ------------------------------------------------------------- budgets */
+
+const MAX_TURNS = 30
+/** Rounds of model calls for one request; a long build is about a dozen. */
+export const MAX_ROUNDS = 24
+/** Wall time for one request's work, not counting the operator answering a card. */
+export const TIME_BUDGET_MS = 240_000
+const MAX_CONVERSATIONS = 24
+/** Enough for a few slides of JSON in one call. */
+const MAX_TOKENS = 4096
+const MAX_TOOL_RESULT = 12_000
+/** Tool results from earlier requests are cut to this, so a long conversation stays affordable. */
+const OLD_RESULT = 600
+/** AutoSermon Cloud refuses a conversation longer than 400 messages. */
+const MAX_MESSAGES = 300
+/** The app's facts in the system prompt, in characters; past this the library lists are cut. */
+const MAX_FACTS = 10_000
+/** The operator's messages a decision is looked for in: the request and the answers that followed it. */
+const SAID_KEPT = 4
+
+/* --------------------------------------------------------------- tools */
 
 interface ToolSpec {
   name: string
@@ -57,273 +90,351 @@ interface ToolSpec {
   parameters: Record<string, unknown>
 }
 
-const SCREENS = ['service', 'verses', 'timer', 'recorder', 'settings'] as const
+const scopes = [...Object.keys(MAIN_SCOPES), ...Object.keys(RENDERER_SCOPES)]
 
-const SLIDE_ARRAY = {
-  type: 'array',
-  description: 'The slides in presentation order.',
-  items: {
-    type: 'object',
-    properties: {
-      text: { type: 'string', description: 'Body text of the slide; newlines are line breaks.' },
-      group: { type: 'string', description: 'Song section such as "Verse 1" or "Chorus".' },
-      title: { type: 'string', description: 'Short label shown under the thumbnail.' }
-    },
-    required: ['text']
-  }
-}
-
-export const TOOLS: ToolSpec[] = [
+export const META_TOOLS: ToolSpec[] = [
   {
-    name: 'navigate',
+    name: 'read',
     description:
-      'Open one of the main AutoSermon screens by id: service (the Presentation tab: slides and playlists), verses (the Bible tab: scripture and transcript), timer (the Timer tab: schedule and countdown), recorder (the Recorder tab), settings.',
-    parameters: {
-      type: 'object',
-      properties: { screen: { type: 'string', enum: [...SCREENS] } },
-      required: ['screen']
-    }
-  },
-  {
-    name: 'create_slides',
-    description:
-      'Create a new presentation in the library from text and open it. Use this whenever the operator asks for slides to be made.',
+      'Look at anything in AutoSermon: the library, an item and its slides, props, messages, themes, looks, stage layouts, the screens, what is live, the timer and schedules, Bible translations and verses, transcription, recording, media, settings, devices, the account. Lists are paged (offset, limit) and filtered (query).',
     parameters: {
       type: 'object',
       properties: {
-        name: { type: 'string', description: 'Name of the new presentation.' },
-        slides: SLIDE_ARRAY
+        scope: { type: 'string', enum: scopes, description: 'What to read.' },
+        id: { type: 'string', description: 'The record, for single-record scopes (item, prop, theme, playlist, schedule, layout, stage_layout, transcript, attachment_text…).' },
+        query: { type: 'string', description: 'Filter by name or words; for compare, the translations ("KJV,NIV").' },
+        folderId: { type: 'string', description: 'items: a library folder; media: a shelf ("unfiled" for none).' },
+        playlistId: { type: 'string', description: 'items: only this playlist’s.' },
+        kind: { type: 'string', description: 'items: song|presentation|scripture|media|assets; media: image|video|audio.' },
+        section: { type: 'string', description: 'settings: a section such as "bible" or "transcription".' },
+        slide: { type: 'integer', description: 'item: one slide’s details (0-based).' },
+        ref: { type: 'string', description: 'verses / chapter / compare: a Bible reference.' },
+        translation: { type: 'string', description: 'verses / chapter: a translation abbreviation.' },
+        offset: { type: 'integer', description: 'Paging: how many to skip.' },
+        limit: { type: 'integer', description: 'Paging: how many (up to 100).' },
+        full: { type: 'boolean', description: 'item (with slide), prop, theme, message_theme, layout, schedule: the stored JSON.' }
       },
-      required: ['name', 'slides']
+      required: ['scope']
     }
   },
   {
-    name: 'go_live',
+    name: 'act',
     description:
-      'Send a slide to the audience output. Omit itemId to use whatever is open. Only do this when the operator clearly wants something on the screen now.',
+      'Do one thing in AutoSermon, exactly as the operator could through its screens. action is a name from the index; args its arguments (describe shows them). Returns what was done, with the ids it made, or an error to fix.',
     parameters: {
       type: 'object',
       properties: {
-        itemId: { type: 'string', description: 'Library item id from the app context.' },
-        slideIndex: { type: 'number', description: 'Zero-based slide index. Defaults to 0.' }
-      }
-    }
-  },
-  {
-    name: 'clear_output',
-    description: 'Clear the audience output so the screen shows nothing.',
-    parameters: { type: 'object', properties: {} }
-  },
-  {
-    name: 'set_timer',
-    description: 'Set the countdown timer to a number of seconds and start it.',
-    parameters: {
-      type: 'object',
-      properties: {
-        seconds: { type: 'number', description: 'Countdown length in seconds.' },
-        label: { type: 'string', description: 'Optional name for the countdown.' }
-      },
-      required: ['seconds']
-    }
-  },
-  {
-    name: 'search_scripture',
-    description:
-      'Look up verses by reference, phrase or topic. Returns the verse text so you can quote it or choose one to show.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'A reference such as "John 3:16" or a phrase or topic.' },
-        translation: { type: 'string', description: 'Translation id such as KJV. Defaults to the operator setting.' },
-        limit: { type: 'number', description: 'How many results to return, 1-10.' }
-      },
-      required: ['query']
-    }
-  },
-  {
-    name: 'show_scripture',
-    description: 'Put a scripture reference on the audience output.',
-    parameters: {
-      type: 'object',
-      properties: { ref: { type: 'string', description: 'A reference such as "Romans 8:1-4".' } },
-      required: ['ref']
-    }
-  },
-  {
-    name: 'update_schedule',
-    description:
-      'Replace the running order for the service. Send every session, in order, not just the changed ones.',
-    parameters: {
-      type: 'object',
-      properties: {
-        sessions: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              name: { type: 'string' },
-              start: { type: 'string', description: '24-hour clock start time, "HH:MM".' },
-              durationMinutes: { type: 'number' },
-              minister: { type: 'string' }
-            },
-            required: ['name']
-          }
+        // Named from the index in the instructions: listing all of them here again costs every request a thousand tokens.
+        action: { type: 'string', description: 'The action, by its name in the index.' },
+        args: { type: 'object', description: 'The action’s arguments, as describe lists them.' },
+        explicit: {
+          type: 'boolean',
+          description: 'For actions that change what the screens show: true only when the operator’s latest message asked for exactly this on the screens. Otherwise the operator is asked first.'
         }
       },
-      required: ['sessions']
+      required: ['action']
     }
   },
   {
-    name: 'proofread',
-    description:
-      'Correct spelling, grammar and punctuation in a block of text without changing the voice or any quoted scripture. Returns the corrected text.',
-    parameters: {
-      type: 'object',
-      properties: { text: { type: 'string' } },
-      required: ['text']
-    }
+    name: 'describe',
+    description: 'The full arguments of one action, with notes and the shapes of slides, layers, styles and backgrounds it takes. Use before building anything visual, or after an action refused its arguments.',
+    parameters: { type: 'object', properties: { action: { type: 'string', description: 'Action name.' } }, required: ['action'] }
   },
   {
-    name: 'create_playlist',
-    description: 'Create a service playlist, optionally filled with library items in order.',
-    parameters: {
-      type: 'object',
-      properties: {
-        name: { type: 'string' },
-        itemIds: { type: 'array', items: { type: 'string' }, description: 'Library item ids, in service order.' },
-        date: { type: 'string', description: 'Service date, YYYY-MM-DD.' }
-      },
-      required: ['name']
-    }
-  },
-  {
-    name: 'add_slides_to_item',
-    description: 'Append slides to an existing library item.',
-    parameters: {
-      type: 'object',
-      properties: {
-        itemId: { type: 'string', description: 'Library item id from the app context.' },
-        slides: SLIDE_ARRAY
-      },
-      required: ['itemId', 'slides']
-    }
-  },
-  {
-    name: 'set_setting',
-    description:
-      'Change one AutoSermon setting. path is a dotted path such as "ui.theme" or "display.timer.show"; value is a JSON literal such as "dark", 12 or true.',
-    parameters: {
-      type: 'object',
-      properties: {
-        path: { type: 'string' },
-        value: { type: 'string', description: 'JSON literal: "dark", 12, true, ["KJV"].' }
-      },
-      required: ['path', 'value']
-    }
+    name: 'app_overview',
+    description: 'Every action by domain with what it does, and every read scope. Give domain for one.',
+    parameters: { type: 'object', properties: { domain: { type: 'string', description: 'One domain, e.g. "props".' } } }
   }
 ]
 
-/** Tools the renderer runs against the live store. */
-const RENDERER_TOOLS: ReadonlySet<string> = new Set([
-  'navigate',
-  'create_slides',
-  'go_live',
-  'clear_output',
-  'set_timer',
-  'show_scripture',
-  'update_schedule',
-  'create_playlist'
-])
+/* -------------------------------------------------------- conversations */
 
-/* -------------------------------------------------------- conversation */
+interface PendingUi {
+  call: AiToolCall
+  name: string
+  action: string
+  risk: ActionSpec['risk'] | 'read'
+}
+
+interface Held {
+  call: AiToolCall
+  spec: ActionSpec
+  args: Record<string, unknown>
+  summary: string
+  /** What the card shows: destructive for a call that takes something away. */
+  risk: ActionSpec['risk']
+}
+
+/** What the model is told when the operator has to decide first: not a failure, a question to put to them. */
+const needsAnswerResult = (err: NeedsAnswer): Record<string, unknown> => ({ ok: false, needsAnswer: true, ask: err.questions, instruction: err.message })
+
+interface Turn {
+  /** One request, from the question to the answer: what undo takes back together. */
+  key: string
+  startedAt: number
+  rounds: number
+  log: AssistantLogEntry[]
+  effects: ActionEffect[]
+  stopped: boolean
+  /** The model's last words between steps, for a reply that ends on a step. */
+  lastText: string
+}
 
 interface Conversation {
+  /** The id the window knows it by, for progress frames. */
+  id: string
   messages: AiMessage[]
-  /** Renderer-side calls waiting on `ai:assistantResult`. */
-  pending: AiToolCall[]
+  /** Window calls handed out and not yet answered. */
+  pendingUi: PendingUi[]
+  /** Calls held for the operator's yes, once the window has answered. */
+  deferred: Held[]
+  /** The card the operator is looking at. */
+  held: { id: string; calls: Held[] } | null
   context: string
+  scope: ConversationScope
+  turn: Turn
+  usedIds: Set<string>
+  /** The operator’s latest question, as kept (secrets out). */
+  lastQuestion: string
+  /** The operator's last few messages, as kept: what a decision has to be found in to be theirs. */
+  said: string[]
+  /** An action has put a question to the operator since they last spoke. */
+  asked: boolean
+  /** This request is the operator's answer to such a question: their words decide, whatever they are. */
+  answering: boolean
   updatedAt: number
 }
 
-const MAX_TURNS = 30
-const MAX_ROUNDS = 4
-const MAX_CONVERSATIONS = 24
-const MAX_TOOL_RESULT = 8000
+const newTurn = (): Turn => ({ key: makeId(), startedAt: Date.now(), rounds: 0, log: [], effects: [], stopped: false, lastText: '' })
 
-const countUsers = (messages: AiMessage[]): number =>
-  messages.reduce((total, message) => (message.role === 'user' ? total + 1 : total), 0)
+const countUsers = (messages: AiMessage[]): number => messages.reduce((n, m) => (m.role === 'user' ? n + 1 : n), 0)
 
-/** Keeps the last 30 turns, never leaving an orphaned tool result at the front. */
-const trimHistory = (messages: AiMessage[]): AiMessage[] => {
+/** Keeps the last 30 requests and at most 300 messages, never leaving an orphaned tool result at the front. */
+export const trimHistory = (messages: AiMessage[]): AiMessage[] => {
   let out = messages
-  while (countUsers(out) > MAX_TURNS) {
-    const nextTurn = out.findIndex((message, index) => index > 0 && message.role === 'user')
-    if (nextTurn < 0) break
-    out = out.slice(nextTurn)
+  while (countUsers(out) > MAX_TURNS || out.length > MAX_MESSAGES) {
+    const next = out.findIndex((m, i) => i > 0 && m.role === 'user')
+    if (next < 0) break
+    out = out.slice(next)
   }
   while (out.length && (out[0].role === 'tool' || out[0].role === 'assistant')) out = out.slice(1)
   return out
 }
 
+/**
+ * The results of a round in the order its calls were made.
+ *
+ * Main-side results are written at once and the window's later, so a round
+ * that mixed the two had them out of order — which Gemini, matching responses
+ * to calls by position, reads as answers to the wrong calls.
+ */
+export const orderResults = (messages: AiMessage[]): AiMessage[] => {
+  const at = messages.map((m) => m.role === 'assistant' && (m.toolCalls?.length ?? 0) > 0).lastIndexOf(true)
+  if (at < 0) return messages
+  const order = new Map((messages[at].toolCalls ?? []).map((c, i) => [c.id, i]))
+  const tail = messages.slice(at + 1)
+  const results = tail.filter((m) => m.role === 'tool' && order.has(m.toolCallId ?? ''))
+  if (results.length !== tail.length) return messages
+  const sorted = [...results].sort((a, b) => (order.get(a.toolCallId ?? '') ?? 0) - (order.get(b.toolCallId ?? '') ?? 0))
+  return [...messages.slice(0, at + 1), ...sorted]
+}
+
+/** Earlier requests' tool results, cut short: the model has already used them. */
+const compact = (messages: AiMessage[]): AiMessage[] => {
+  const lastUser = messages.map((m) => m.role).lastIndexOf('user')
+  return messages.map((m, i) =>
+    i < lastUser && m.role === 'tool' && m.content.length > OLD_RESULT ? { ...m, content: `${m.content.slice(0, OLD_RESULT)}…` } : m
+  )
+}
+
 const stringify = (value: unknown): string => {
   try {
-    return JSON.stringify(value).slice(0, MAX_TOOL_RESULT)
+    const json = JSON.stringify(value)
+    return json.length > MAX_TOOL_RESULT ? `${json.slice(0, MAX_TOOL_RESULT)}…(cut short: read a narrower scope or a page with offset/limit)` : json
   } catch {
-    return '{"ok":false,"error":"result could not be serialised"}'
+    return '{"ok":false,"error":"The result could not be written down."}'
   }
 }
 
-/* ------------------------------------------------------------ factory */
+const SETTINGS_PAGE_LABEL: Record<SecretFound['page'], string> = { ai: 'AI providers', network: 'Network', account: 'Account' }
+
+/**
+ * Whether the operator's own words ask for something on the screens.
+ *
+ * Models leave `explicit` off for "Black out the screens" often enough that
+ * every plain request came back as a card asking the operator to confirm what
+ * they had just said. So a request in these words counts as asking, whatever
+ * the model sent; a question that does not ask for the screens ("make a
+ * theme", "what's on now?") still puts any change to them to the operator.
+ * "Show me" and "show us" ask to be told, not for the screens.
+ */
+export const askedForScreens = (question: string): boolean =>
+  /\b(?:show(?! me\b| us\b)|put\b.*\b(?:up|on)\b|display|project|go live|send\b.*\b(?:out|live|screens?)\b|clear|black ?out|blank|take\b.*\b(?:down|off)\b|hide|bring\b.*\bback\b|start|stop|pause|resume|reset|switch|play|next slide|previous slide|go back|turn (?:on|off)|countdown|count down)/i.test(question)
+
+/* -------------------------------------------------------------- factory */
 
 export const createAssistant = (deps: AssistantDeps): Assistant => {
   const { ctx } = deps
   const conversations = new Map<string, Conversation>()
+  const undo = new UndoLog()
 
   const notConnected = (): AssistantReply => ({
     text: NO_PROVIDER,
-    actions: [{ name: 'navigate', args: { screen: 'settings', page: 'ai' } }]
+    actions: [{ name: 'open_settings', args: { page: 'ai' } }]
   })
+
+  const envFor = (conv: Conversation): ActionEnv => ({
+    ctx,
+    undo,
+    scope: conv.scope,
+    deps: { proofread: deps.proofread },
+    ...(conv.answering ? {} : { said: conv.said.join('\n') })
+  })
+
+  /** A question an action puts to the operator, remembered so their next words count as the answer. */
+  const askOperator = (conv: Conversation, err: NeedsAnswer): Record<string, unknown> => {
+    conv.asked = true
+    return needsAnswerResult(err)
+  }
+
+  const emit = (id: string, delta: string, done: boolean, step?: string): void => {
+    ctx.emit({ type: 'assistant:stream', id, delta, done, ...(step ? { step } : {}) })
+  }
 
   /* --------------------------------------------------- system prompt */
 
-  const liveFacts = (): Record<string, unknown> => {
-    const settings = ctx.settings()
-    const facts: Record<string, unknown> = {
-      defaultTranslation: settings.bible.defaultTranslation,
-      availableScreens: [...SCREENS]
+  const names = <T extends { id: string; name: string }>(list: T[] | undefined, max: number): Array<{ id: string; name: string }> | string =>
+    !list ? [] : list.length > max ? `${list.length} (read to list them)` : list.map((x) => ({ id: x.id, name: x.name }))
+
+  /**
+   * What the app is doing now, for the system prompt.
+   *
+   * Every switch here travels with what it governs, because the model answers
+   * from the facts it is given: a screen's on/off came without its look, the
+   * output's "showing" was only a type, and auto live was a bare false the
+   * model took for "verses already stay down". `switchState` is the window's
+   * own switches (auto live, transcription, the recorder), merged with the
+   * settings they go with.
+   */
+  const liveFacts = async (switchState: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const facts: Record<string, unknown> = {}
+    let parts: LibraryParts = {}
+    try {
+      parts = await ctx.invoke('library:parts', ['items', 'playlists', 'folders', 'themes', 'props', 'messages', 'messageThemes', 'stageLayouts', 'layouts', 'schedules'], null)
+      const items = parts.items ?? []
+      const playlists = parts.playlists ?? []
+      const schedules = parts.schedules ?? []
+      facts.library = {
+        items: items.length <= 40 ? items.map((i) => ({ id: i.id, name: i.name, kind: i.kind, slides: i.slides.length })) : `${items.length} items (read scope "items" with a query)`,
+        folders: names(parts.folders, 30),
+        playlists: playlists.length <= 20 ? playlists.map((p) => ({ id: p.id, name: p.name, entries: p.itemIds.length })) : `${playlists.length} (read to list them)`
+      }
+      facts.props = names(parts.props, 40)
+      facts.messages = names(parts.messages, 30)
+      facts.messageThemes = names(parts.messageThemes, 20)
+      facts.themes = names(parts.themes, 40)
+      facts.looks = (parts.layouts ?? []).slice(0, 30).map((l) => ({ id: l.id, name: l.name, target: l.target }))
+      facts.stageLayouts = names(parts.stageLayouts, 30)
+      facts.schedules = schedules.length <= 20 ? schedules.map((s) => ({ id: s.id, name: s.name, sessions: s.sessions.length })) : `${schedules.length} (read to list them)`
+    } catch {
+      // A library still opening contributes nothing.
+    }
+    const nameOf = (list: Array<{ id: string; name: string }> | undefined, id: string | null | undefined): string | null => (id ? list?.find((x) => x.id === id)?.name ?? id : null)
+    let settings: ReturnType<ServiceContext['settings']> | null = null
+    try {
+      settings = ctx.settings()
+    } catch {
+      // Same.
     }
     try {
+      const outputs = await ctx.invoke('program:outputs')
+      const display = settings?.display
+      const lookOf = (own: string | null | undefined, fallback: string | null | undefined): string | null =>
+        own ? nameOf(parts.layouts, own) : fallback ? `${nameOf(parts.layouts, fallback)} (the default)` : null
+      facts.screens = outputs.map((o) => ({
+        id: o.id,
+        name: o.name,
+        role: o.role ?? 'audience',
+        on: o.enabled,
+        ...(o.role === 'stage'
+          ? { stageLayout: nameOf(parts.stageLayouts, o.stageLayoutId ?? null) }
+          : {
+              theme: nameOf(parts.themes, o.themeId),
+              scriptureLook: lookOf(o.scriptureLayoutId, display?.scriptureLayoutId),
+              notesLook: lookOf(o.notesLayoutId, display?.notesLayoutId)
+            }),
+        ...(o.background ? { background: o.background } : {}),
+        ...(o.blackout ? { blackout: true } : {})
+      }))
+    } catch {
+      // Same.
+    }
+    try {
+      if (settings) {
+        facts.translationInUse = settings.bible.defaultTranslation
+        facts.translationsInstalled = (ctx.services.bible?.installed() ?? []).map((t) => t.id)
+        // A switch with what it governs: on its own a false reads as "nothing goes up", whatever the kinds say.
+        facts.autoLive = { ...(asRecord(switchState.autoLive) ?? {}), kinds: settings.bible.general.autoLiveKinds, confidence: settings.bible.general.autoLiveThreshold }
+        const requests = settings.voice.requests
+        facts.switches = {
+          aiNotes: settings.bible.aiNotes.enabled,
+          paraphraseDetection: settings.bible.paraphrase.enabled ? settings.bible.paraphrase.mode : false,
+          requestsFromTheRoom: requests.mode === 'off' ? 'off' : { mode: requests.mode, handles: (['scripture', 'deck', 'translation', 'holdTimer', 'takeDown', 'followReader'] as const).filter((k) => requests[k]), songs: requests.song },
+          webOutput: settings.display.web.enabled,
+          featuresOff: (Object.keys(settings.features) as Array<keyof typeof settings.features>).filter((k) => !settings?.features[k])
+        }
+      }
+      for (const key of ['transcription', 'recording', 'runningService'] as const) if (switchState[key] !== undefined) facts[key] = switchState[key]
       const program = ctx.services.program?.state()
       if (program) {
+        const content = program.content
+        const showing = !content
+          ? null
+          : content.type === 'slide'
+            ? `${nameOf(parts.items, content.itemId) ?? 'an item'} slide ${content.slideIndex + 1}`
+            : content.type === 'scripture'
+              ? `${content.ref} (${content.translation})`
+              : content.type === 'note'
+                ? 'an AI note'
+                : 'a message'
         facts.output = {
-          live: program.live,
+          on: program.live,
           blackout: program.blackout,
-          showing: program.content?.type ?? null
+          showing,
+          ...(program.media ? { media: program.media.type } : {}),
+          props: program.props.map((p) => p.name),
+          messages: program.messages.map((m) => m.name),
+          stageMessage: program.stageMessage?.text ?? null
         }
       }
-    } catch {
-      // A service that is still starting up simply contributes no facts.
-    }
-    try {
       const timer = ctx.services.timer?.state()
-      if (timer) {
-        facts.timer = {
-          running: timer.running,
-          mode: timer.mode,
-          remainingSeconds: Math.round(timer.remaining)
-        }
-      }
+      if (timer) facts.timer = { running: timer.running, mode: timer.mode, remainingSeconds: Math.round(timer.remaining), session: timer.currentSessionName }
+      const loaded = ctx.services.timer?.scheduleId()
+      if (loaded) facts.scheduleInTimer = { id: loaded, name: nameOf(parts.schedules, loaded) }
     } catch {
       // Same.
     }
     return facts
   }
 
-  const describeContext = (context: Record<string, unknown>): string => {
-    const merged = { ...liveFacts(), ...context }
+  /** The window's switches, which go with the settings they govern rather than on their own. */
+  const SWITCH_KEYS = ['autoLive', 'transcription', 'recording', 'runningService']
+
+  const describeContext = async (context: Record<string, unknown>, scope: ConversationScope): Promise<string> => {
+    const switchState: Record<string, unknown> = {}
+    const windowState: Record<string, unknown> = {}
+    for (const [key, value] of Object.entries(context)) (SWITCH_KEYS.includes(key) ? switchState : windowState)[key] = value
+    // An older window sends auto live as the bare switch.
+    if (typeof switchState.autoLive === 'boolean') switchState.autoLive = { on: switchState.autoLive }
+    // The attachments first and the window next to them: a long library is what gets cut, not those.
+    const merged: Record<string, unknown> = {
+      ...(scope.attachments.length ? { attachments: scope.attachments.map(attachmentLine) } : {}),
+      window: windowState,
+      ...(await liveFacts(switchState))
+    }
     try {
       const json = JSON.stringify(merged)
-      return json.length > 6000 ? `${json.slice(0, 6000)}…(truncated)` : json
+      return json.length > MAX_FACTS ? `${json.slice(0, MAX_FACTS)}…(cut short; read for more)` : json
     } catch {
       return '{}'
     }
@@ -331,410 +442,451 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
 
   const systemPrompt = (context: string): string =>
     [
-      'You are the AutoSermon Assistant. You run inside AutoSermon, the live production app open in front of the operator right now.',
-      'AutoSermon drives the audience screen, scripture output, countdown timers, slide decks and recording for a church service, and the operator is usually working under time pressure during the service.',
+      'You are the AutoSermon Assistant, built into AutoSermon — the church presentation app open in front of the operator. You can do anything they could do through the app’s screens, end to end, by calling tools. They may be running a live service: be quick and exact, and never surprise them on the screens.',
       '',
-      'Live app context (JSON, refreshed every turn):',
-      context,
+      'Tools: read(scope, …) looks at anything; describe(action) gives an action’s exact arguments and the shapes of slides, layers and styles; act(action, args, explicit) does one thing; app_overview() lists everything.',
       '',
-      'How to behave:',
-      '- Prefer acting over explaining. If a tool does the thing, call the tool; never reply with a list of menus and buttons for the operator to click.',
-      '- You may call several tools in one turn when they belong together.',
-      '- search_scripture and proofread return their answers to you; use those results in your reply rather than describing them.',
-      '- Use only ids that appear in the app context. Never invent a library item id.',
-      '- go_live, show_scripture and clear_output change what the congregation sees. Use them when the operator asks for something on screen, and ask one short question first if the request is genuinely ambiguous.',
-      '- Reply in one or two short sentences, in the past tense, saying what you did.',
-      '- If you cannot do something, say so plainly in one sentence and suggest the nearest thing you can do.'
+      'How to work',
+      '1. Read before you write. Use the real names and ids that read and the facts below give you. Never invent or guess an id.',
+      '2. If something needed is missing — a file (logo, picture, document), which of several items, a position or size, a time, a trigger — ask ONE short question that names the concrete options or proposes a default the operator can accept ("Top right, small, 48 px from the edges?"). Never ask for what you can read yourself.',
+      '3. If the request is vague, say in a sentence what you can do for it and let them pick (for a prop: text, an image or logo, a scrolling ticker, a timer, a shape — at a corner, an edge, the centre or full screen; for "get ready for Sunday": a running order, a schedule, the screens, props).',
+      '4. Then do the whole job, as many actions as it takes. Use describe before building something visual you have not built yet. If an action returns an error, correct the arguments and try again.',
+      '   Do only what was asked. Setting a screen up to show something (a layout with a timer and a message box) is not putting a message up or starting the timer. If what they ask for already exists, say so and offer to change it or make another. Make new things rather than rewriting ones that exist, unless asked to change those.',
+      '',
+      'Words',
+      '- A running order is a playlist (create_playlist). A schedule is the order of service with times, run by the Timer (create_schedule).',
+      '- A screen’s look is its slide theme together with its scripture and AI notes looks: for "use the lower third look" give update_output look: "Lower third", which sets all three of that name at once.',
+      '- A livestream’s green is its keying green, #00b140 (what the video mixer keys out), not CSS green.',
+      '- A prop sits over the slides until taken down; a message is words over everything for a while; a stage layout is what a stage screen shows.',
+      '- Auto live: autoLive.on below is the switch (set_auto_live); autoLive.kinds is what goes up by itself while it is on, kept whether the switch is on or off. "Auto live for verses" (or for notes) means the kinds: change them with set_auto_live_kinds even while the switch is off.',
+      '- Never make up words the operator will show — lyrics, scripture, quotes. Read them from the library or the Bible (read item, verses), or ask for them.',
+      '5. Finish with one or two short sentences, past tense, saying what you did. Do not list menus for the operator to click.',
+      '',
+      'Rules the app enforces',
+      '- Actions marked ! (deleting, overwriting, signing out, restarting) are put to the operator on a Confirm/Cancel card when you call them; just call them. Actions marked ^ are too, whenever they would remove or rewrite something that exists (entries of a playlist or its order, a schedule’s sessions, a slide’s words, a theme or look); adding and making new are not asked. If they cancel, accept it and do not retry.',
+      '- When the operator asks for something (a running order, a schedule, a theme), make a new one unless they named one that exists; never empty or rewrite theirs to get it.',
+      '- Actions marked ~ change what the screens show. When the operator’s latest message asks for that change ("show", "put up", "clear", "black out", "start the countdown"…), pass explicit: true. When it does not, leave it off and the operator is asked first.',
+      '- Never ask for, type, store or repeat a secret (API keys, passwords, PINs, tokens). Open the Settings page where it is entered (act open_settings) and tell them to type it there. A secret typed into the chat has already been removed.',
+      '- Payments: you can only open the existing checkout or billing page in their browser; nothing is bought until they pay there.',
+      '- Attached files are listed under attachments; pictures and videos are already in the media library with an assetId.',
+      '- Slides, props and stage layouts are 1920×1080 pixels; layers take rect {x,y,w,h}, or position (top-left … bottom-right, center, full) with size (small|medium|large) and margin. Scripture looks use percent of the screen.',
+      '- "Undo that" means act undo_last.',
+      '- A result with needsAnswer lists what the operator has to decide (a schedule’s start, its triggers, where an import goes). Ask them exactly that, in one short question offering the options given, and wait; never choose for them. Then call the action again with their answers.',
+      '',
+      `Read scopes: ${scopeIndex()}`,
+      '',
+      'Actions (args? are optional; ! asks the operator; ^ asks when it would remove or rewrite what exists; ~ needs explicit):',
+      catalogIndex(),
+      '',
+      'The app now (JSON; window is what the operator has open):',
+      context
     ].join('\n')
 
-  /* ------------------------------------------------------ main tools */
+  /* ------------------------------------------------------- one action */
 
-  const searchScripture = async (args: Record<string, unknown>): Promise<unknown> => {
-    const bible = ctx.services.bible
-    if (!bible) return { ok: false, error: 'The Bible service is not available.' }
-    const query = asString(args.query).trim()
-    if (!query) return { ok: false, error: 'query is required.' }
+  const logEntry = (conv: Conversation, entry: AssistantLogEntry): void => {
+    conv.turn.log.push(entry)
+  }
 
-    const settings = ctx.settings()
-    const translation = asString(args.translation).trim() || settings.bible.defaultTranslation
-    const limit = Math.min(10, Math.max(1, Math.round(asNumber(args.limit) ?? 5)))
-
+  /** Runs an action the operator need not confirm (or has), returning what the model is told. */
+  const execute = async (conv: Conversation, spec: ActionSpec, args: Record<string, unknown>): Promise<unknown> => {
+    if (!spec.run) return { ok: false, error: `${spec.name} runs in the window.` }
+    // Undo itself is not something to undo, and must not reopen the group it is about to take.
+    const tracked = spec.name !== 'undo_last'
+    if (tracked) undo.begin(spec.name, conv.turn.key)
     try {
-      const results = await bible.search({
-        text: query,
-        translation,
-        mode: 'auto',
-        threshold: settings.bible.threshold,
-        limit
-      })
-      return {
-        ok: true,
-        translation,
-        results: results.slice(0, limit).map((result) => ({
-          ref: result.verse.ref,
-          text: result.verse.text,
-          score: Math.round(result.score),
-          matchedBy: result.matchedBy
-        }))
+      const outcome = await spec.run(args, envFor(conv))
+      if (tracked) undo.end(outcome.summary)
+      logEntry(conv, { action: spec.name, summary: outcome.summary, ok: true, risk: spec.risk, ...(outcome.link ? { link: outcome.link } : {}) })
+      if (outcome.effects?.length) conv.turn.effects.push(...outcome.effects)
+      emit(conv.id, '', false, outcome.summary)
+      return { ok: true, done: outcome.summary, ...(outcome.data ?? {}) }
+    } catch (err) {
+      // Whatever it changed before it failed can still be undone.
+      if (tracked) undo.end(`${spec.name} (partly)`)
+      const message = errorMessage(err)
+      // Not a failure: what the operator has to decide, with the choices to offer them.
+      if (err instanceof NeedsAnswer) return askOperator(conv, err)
+      if (err instanceof ActionError && message.startsWith('SECRET:')) {
+        const page = /page: "([a-z]+)"/.exec(message)?.[1] ?? 'account'
+        conv.turn.effects.push({ name: 'open_settings', args: { page } })
+        logEntry(conv, { action: 'open_settings', summary: 'Opened Settings for you to type it there', ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page } } })
+        return { ok: false, error: message.slice(7).trim(), settingsOpened: page }
       }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) }
+      if (!(err instanceof ActionError)) {
+        logEntry(conv, { action: spec.name, summary: `Could not ${spec.summary.charAt(0).toLowerCase()}${spec.summary.slice(1).replace(/\.$/, '')}: ${message}`, ok: false, risk: spec.risk })
+      }
+      return { ok: false, error: message, hint: `describe("${spec.name}") lists its arguments.` }
     }
   }
 
-  const runProofread = async (args: Record<string, unknown>): Promise<unknown> => {
-    const text = asString(args.text)
-    if (!text.trim()) return { ok: false, error: 'text is required.' }
-    const result = await deps.proofread(text)
-    return { ok: true, text: result.text, changes: result.changes }
-  }
+  type CallOutcome = { kind: 'result'; value: unknown } | { kind: 'ui'; pending: PendingUi; args: Record<string, unknown> } | { kind: 'hold'; held: Held }
 
-  // Anything under these paths is either a secret or too easy to break by
-  // accident, so it stays in the operator's hands.
-  const BLOCKED_SETTINGS = [
-    /^account\b/,
-    /^ai\.providers\b/,
-    /^network\.api\b/,
-    /^network\.remoteMedia\b/,
-    /^network\.remote\b/,
-    /^version\b/
-  ]
-
-  const setSetting = async (args: Record<string, unknown>): Promise<unknown> => {
-    const path = asString(args.path).trim()
-    if (!path || !/^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*$/.test(path)) {
-      return { ok: false, error: 'path must be a dotted settings path such as "ui.theme".' }
+  const actCall = async (conv: Conversation, call: AiToolCall, actionName: string, rawArgs: unknown, explicit: boolean): Promise<CallOutcome> => {
+    const alias = actionNamed(actionName) ? null : resolveAlias(actionName, asRecord(rawArgs) ?? {})
+    const spec = actionNamed(alias?.action ?? actionName)
+    if (!spec) {
+      return { kind: 'result', value: { ok: false, error: `There is no action "${actionName}". The index in the instructions lists them; app_overview describes them.` } }
     }
-    if (BLOCKED_SETTINGS.some((blocked) => blocked.test(path))) {
-      return { ok: false, error: 'That setting has to be changed by hand in Settings.' }
+    const checked = checkArgs(spec.args, alias ? alias.args : rawArgs)
+    if (!checked.ok) return { kind: 'result', value: { ok: false, error: checked.error, hint: `describe("${spec.name}") lists its arguments.` } }
+    if (holdsSecret(checked.value)) {
+      return { kind: 'result', value: { ok: false, error: 'Those arguments hold what looks like an API key. Secrets are never stored through the assistant; the operator types them in Settings (open_settings).' } }
     }
-
-    const raw = args.value
-    let value: unknown = raw
-    if (typeof raw === 'string') {
+    let args = checked.value
+    const env = envFor(conv)
+    if (spec.prepare) {
       try {
-        value = JSON.parse(raw) as unknown
-      } catch {
-        value = raw
+        args = await spec.prepare(args, env)
+      } catch (err) {
+        if (err instanceof NeedsAnswer) return { kind: 'result', value: askOperator(conv, err) }
+        return { kind: 'result', value: { ok: false, error: errorMessage(err) } }
       }
     }
-
-    const patch = path
-      .split('.')
-      .reverse()
-      .reduce<unknown>((nested, key) => ({ [key]: nested }), value)
-
-    try {
-      await ctx.patchSettings(patch)
-      return { ok: true, path, value }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) }
-    }
-  }
-
-  const addSlidesToItem = async (args: Record<string, unknown>): Promise<unknown> => {
-    const library = ctx.services.library
-    if (!library) return { ok: false, error: 'The library is not available.' }
-    const itemId = asString(args.itemId).trim()
-    const item: ServiceItem | undefined = library.getItem(itemId)
-    if (!item) return { ok: false, error: `There is no library item with id ${itemId || '(empty)'}.` }
-
-    const drafts = toDrafts(args.slides)
-    if (!drafts.length) return { ok: false, error: 'slides must contain at least one slide with text.' }
-
-    try {
-      // New slides of this item, so in its theme like any other made in it.
-      const theme = item.themeId ? library.getTheme(item.themeId) : undefined
-      const built = themeNewSlides(deps.buildSlides(drafts), theme)
-      const updated: ServiceItem = {
-        ...item,
-        slides: [...item.slides, ...built],
-        updatedAt: Date.now()
+    /*
+     * What the call would take from records that exist. Making new things and
+     * adding to old ones runs; removing entries, replacing an order, or
+     * overwriting words or a look is put to the operator with exactly what
+     * goes — enforced here because a prompt saying "make new rather than
+     * rewrite" was not enough: asked for a running order, the model emptied
+     * the church's own.
+     */
+    let losses: string[] = []
+    if (spec.loses) {
+      try {
+        losses = await spec.loses(args, env)
+      } catch (err) {
+        if (err instanceof NeedsAnswer) return { kind: 'result', value: askOperator(conv, err) }
+        return { kind: 'result', value: { ok: false, error: errorMessage(err), hint: `describe("${spec.name}") lists its arguments.` } }
       }
-      await library.saveItem(updated)
-      return { ok: true, itemId, added: built.length, total: updated.slides.length }
-    } catch (error) {
-      return { ok: false, error: errorMessage(error) }
     }
-  }
-
-  const runMainTool = async (call: AiToolCall): Promise<unknown> => {
-    switch (call.name) {
-      case 'search_scripture':
-        return await searchScripture(call.args)
-      case 'proofread':
-        return await runProofread(call.args)
-      case 'set_setting':
-        return await setSetting(call.args)
-      case 'add_slides_to_item':
-        return await addSlidesToItem(call.args)
-      default:
-        return { ok: false, error: `${call.name} is not a tool AutoSermon knows.` }
+    const risk = losses.length ? 'destructive' : (spec.riskFor?.(args) ?? spec.risk)
+    const needsYes = risk === 'destructive' || spec.confirm === true || (risk === 'live' && !explicit && !askedForScreens(conv.lastQuestion))
+    if (needsYes) {
+      let summary = spec.summary.replace(/\.$/, '')
+      try {
+        if (losses.length) summary = losses.join('; ')
+        else if (spec.describeCall) summary = await spec.describeCall(args, env)
+      } catch (err) {
+        // A call that names nothing real is refused now rather than put to the operator.
+        return { kind: 'result', value: { ok: false, error: errorMessage(err) } }
+      }
+      return { kind: 'hold', held: { call, spec, args, summary, risk } }
     }
+    if (spec.runs === 'renderer') return { kind: 'ui', pending: { call, name: spec.name, action: spec.name, risk: spec.risk }, args }
+    return { kind: 'result', value: await execute(conv, spec, args) }
   }
 
-  /** add_slides_to_item only reaches the renderer if the library is missing. */
-  const runsInMain = (name: string): boolean => {
-    if (name === 'add_slides_to_item') return Boolean(ctx.services.library)
-    return !RENDERER_TOOLS.has(name)
-  }
-
-  /* -------------------------------------------- renderer-side actions */
-
-  const materialize = (call: AiToolCall): AssistantAction => {
+  const handleCall = async (conv: Conversation, call: AiToolCall): Promise<CallOutcome> => {
     const args = call.args ?? {}
     switch (call.name) {
-      case 'navigate': {
-        const screen = asString(args.screen).trim()
-        return {
-          name: 'navigate',
-          args: { screen: (SCREENS as readonly string[]).includes(screen) ? screen : 'service' }
+      case 'read': {
+        const scope = asString(args.scope)
+        if (RENDERER_SCOPES[scope]) return { kind: 'ui', pending: { call, name: `read:${scope}`, action: `read:${scope}`, risk: 'read' }, args }
+        try {
+          emit(conv.id, '', false, `Reading ${scope.replace(/_/g, ' ')}`)
+          return { kind: 'result', value: await readScope(args as unknown as ReadParams, envFor(conv)) }
+        } catch (err) {
+          return { kind: 'result', value: { ok: false, error: errorMessage(err) } }
         }
       }
-      case 'create_slides': {
-        const drafts = toDrafts(args.slides)
-        return {
-          name: 'create_slides',
-          args: {
-            name: asString(args.name).trim() || 'AI slides',
-            slides: deps.buildSlides(drafts)
-          }
-        }
-      }
-      case 'go_live': {
-        const itemId = asString(args.itemId).trim()
-        const index = asNumber(args.slideIndex)
-        return {
-          name: 'go_live',
-          args: {
-            ...(itemId ? { itemId } : {}),
-            slideIndex: index !== null && index >= 0 ? Math.round(index) : 0
-          }
-        }
-      }
-      case 'set_timer': {
-        const seconds = asNumber(args.seconds) ?? 300
-        const label = asString(args.label).trim()
-        return {
-          name: 'set_timer',
-          args: { seconds: Math.max(1, Math.round(seconds)), ...(label ? { label } : {}) }
-        }
-      }
-      case 'show_scripture':
-        return { name: 'show_scripture', args: { ref: asString(args.ref).trim() } }
-      case 'update_schedule':
-        return { name: 'update_schedule', args: { sessions: toSessions(asArray(args.sessions)) } }
-      case 'create_playlist': {
-        const date = asString(args.date).trim()
-        return {
-          name: 'create_playlist',
-          args: {
-            name: asString(args.name).trim() || 'New service',
-            itemIds: asArray(args.itemIds).map((id) => asString(id)).filter(Boolean),
-            ...(date ? { date } : {})
-          }
-        }
-      }
-      case 'clear_output':
+      case 'describe':
+        return { kind: 'result', value: describeAction(asString(args.action)) }
+      case 'app_overview':
+        return { kind: 'result', value: overview(asString(args.domain) || undefined) }
+      case 'act':
+        return actCall(conv, call, asString(args.action), args.args, args.explicit === true)
       default:
-        return { name: call.name, args }
+        /*
+         * A tool called by an action's name. The tools before the catalog were
+         * used only when the operator asked outright, so those keep that
+         * standing; any other name goes through the same gate as `act`.
+         */
+        return actCall(conv, call, call.name, args, Object.prototype.hasOwnProperty.call(ALIASES, call.name))
     }
   }
 
-  const summarize = (calls: AiToolCall[]): string => {
-    const names = calls.map((call) => call.name.replace(/_/g, ' '))
-    return names.length === 1 ? `Done — ${names[0]}.` : `Done — ${names.join(', ')}.`
+  /* ------------------------------------------------------------- replies */
+
+  const drain = (conv: Conversation, text: string, actions: AssistantUiCall[] = [], confirm: AssistantConfirm | null = null): AssistantReply => {
+    const effects = conv.turn.effects.splice(0).map((e) => ({ name: e.name, args: e.args }))
+    const log = conv.turn.log.splice(0)
+    return { text, actions: [...effects, ...actions], ...(log.length ? { log } : {}), ...(confirm ? { confirm } : {}) }
   }
 
-  /* --------------------------------------------------------- the loop */
-
-  const emitProgress = (conversationId: string, delta: string, done: boolean): void => {
-    ctx.emit({ type: 'assistant:stream', id: conversationId, delta, done })
+  /**
+   * Puts held actions to the operator. The card is the question, so the
+   * model's words from that round are not shown with it: written before the
+   * operator answered, they often say "Done." about something not yet done.
+   */
+  const holdForOperator = (conv: Conversation, calls: Held[]): AssistantReply => {
+    conv.held = { id: makeId(), calls }
+    return drain(conv, '', [], { id: conv.held.id, items: calls.map((h) => ({ action: h.spec.name, summary: h.summary, risk: h.risk })) })
   }
 
-  const run = async (
-    conversationId: string,
-    conversation: Conversation
-  ): Promise<AssistantReply> => {
+  const toolMessage = (call: AiToolCall, value: unknown): AiMessage => ({ role: 'tool', name: call.name, toolCallId: call.id, content: stringify(value) })
+
+  /* -------------------------------------------------------------- loop */
+
+  const uniqueCalls = (conv: Conversation, calls: AiToolCall[]): AiToolCall[] =>
+    calls.map((call) => {
+      let id = call.id || `call_${makeId()}`
+      if (conv.usedIds.has(id)) id = `${id}_${makeId()}`
+      conv.usedIds.add(id)
+      return { ...call, id }
+    })
+
+  const run = async (conversationId: string, conv: Conversation): Promise<AssistantReply> => {
     const chosen = deps.defaults()
-    let lastText = ''
-
-    for (let round = 0; round < MAX_ROUNDS; round++) {
+    for (;;) {
+      if (conv.turn.stopped) return drain(conv, 'Stopped.')
+      if (conv.turn.rounds >= MAX_ROUNDS || Date.now() - conv.turn.startedAt > TIME_BUDGET_MS) {
+        return drain(
+          conv,
+          conv.turn.lastText
+            ? `${conv.turn.lastText}\n\nThat took more steps than I can take in one go; ask me to carry on.`
+            : 'That took more steps than I can take in one go. Ask me to carry on, or for one part at a time.'
+        )
+      }
+      conv.turn.rounds += 1
+      conv.messages = orderResults(conv.messages)
       const res = await deps.complete({
         provider: chosen.provider,
         model: chosen.model,
         temperature: 0.2,
-        maxTokens: 1200,
-        tools: TOOLS,
-        messages: [
-          { role: 'system', content: systemPrompt(conversation.context) },
-          ...conversation.messages
-        ],
+        maxTokens: MAX_TOKENS,
+        tools: META_TOOLS,
+        messages: [{ role: 'system', content: systemPrompt(conv.context) }, ...compact(conv.messages)],
         signalId: `assistant:${conversationId}`
       })
+      if (conv.turn.stopped) return drain(conv, 'Stopped.')
 
-      conversation.messages.push({
-        role: 'assistant',
-        content: res.text,
-        ...(res.toolCalls.length ? { toolCalls: res.toolCalls } : {})
-      })
-      conversation.updatedAt = Date.now()
+      const calls = uniqueCalls(conv, res.toolCalls)
+      conv.messages.push({ role: 'assistant', content: res.text, ...(calls.length ? { toolCalls: calls } : {}) })
+      conv.updatedAt = Date.now()
 
-      if (!res.toolCalls.length) return { text: res.text || lastText, actions: [] }
-      if (res.text) lastText = res.text
-
-      const mainCalls = res.toolCalls.filter((call) => runsInMain(call.name))
-      const uiCalls = res.toolCalls.filter((call) => !runsInMain(call.name))
-
-      for (const call of mainCalls) {
-        const result = await runMainTool(call)
-        conversation.messages.push({
-          role: 'tool',
-          name: call.name,
-          toolCallId: call.id,
-          content: stringify(result)
-        })
+      if (!calls.length) return drain(conv, res.text || conv.turn.lastText || 'Done.')
+      if (res.text) {
+        conv.turn.lastText = res.text
+        emit(conversationId, res.text, false)
       }
 
-      if (uiCalls.length) {
-        conversation.pending = uiCalls
-        return { text: res.text || summarize(uiCalls), actions: uiCalls.map(materialize) }
+      const ui: AssistantUiCall[] = []
+      const held: Held[] = []
+      for (const call of calls) {
+        const outcome = await handleCall(conv, call)
+        if (outcome.kind === 'result') conv.messages.push(toolMessage(call, outcome.value))
+        else if (outcome.kind === 'ui') {
+          conv.pendingUi.push(outcome.pending)
+          ui.push({ id: call.id, name: outcome.pending.name, args: outcome.args })
+        } else held.push(outcome.held)
       }
 
-      // Only main-side tools ran: report progress and let the model continue.
-      if (res.text) emitProgress(conversationId, res.text, false)
-    }
-
-    return {
-      text:
-        lastText ||
-        'That needed more steps than I can take in one go. Try asking for one piece of it at a time.',
-      actions: []
+      if (ui.length) {
+        conv.deferred = held
+        return drain(conv, res.text, ui)
+      }
+      if (held.length) return holdForOperator(conv, held)
     }
   }
 
-  const guarded = async (
-    conversationId: string,
-    conversation: Conversation
-  ): Promise<AssistantReply> => {
+  const guarded = async (conversationId: string, conv: Conversation, work: () => Promise<AssistantReply>): Promise<AssistantReply> => {
     try {
-      const reply = await run(conversationId, conversation)
-      conversation.messages = trimHistory(conversation.messages)
+      const reply = await work()
+      conv.messages = trimHistory(conv.messages)
       return reply
     } catch (error) {
-      if (isCancelled(error)) return { text: 'Stopped.', actions: [] }
+      if (isCancelled(error) || conv.turn.stopped) return drain(conv, 'Stopped.')
       const message = errorMessage(error)
       ctx.toast('error', `Assistant: ${message}`)
-      // Drop the dangling turn so the next question starts from clean history.
-      conversation.messages = trimHistory(
-        conversation.messages.filter((message_) => message_.role !== 'tool')
-      )
-      conversation.pending = []
-      return { text: `I could not finish that. ${message}`, actions: [] }
+      // Close every call still open so the next request starts from history a provider accepts.
+      settleOpen(conv, 'Not done: the request failed.')
+      conv.messages = trimHistory(conv.messages)
+      return drain(conv, `I could not finish that. ${message}`)
     } finally {
-      emitProgress(conversationId, '', true)
+      emit(conversationId, '', true)
     }
   }
 
-  /* ------------------------------------------------------------- api */
+  /** Gives every call still waiting an answer, so the history stays one a provider accepts. */
+  const settleOpen = (conv: Conversation, why: string): void => {
+    for (const p of conv.pendingUi) conv.messages.push(toolMessage(p.call, { ok: false, error: why }))
+    conv.pendingUi = []
+    for (const h of [...conv.deferred, ...(conv.held?.calls ?? [])]) conv.messages.push(toolMessage(h.call, { ok: false, cancelled: true, error: why }))
+    conv.deferred = []
+    conv.held = null
+    // An assistant turn whose calls got no answer at all (stopped mid-round) is answered too.
+    const last = [...conv.messages].reverse().find((m) => m.role === 'assistant')
+    if (last?.toolCalls?.length) {
+      const answered = new Set(conv.messages.filter((m) => m.role === 'tool').map((m) => m.toolCallId))
+      for (const call of last.toolCalls) if (!answered.has(call.id)) conv.messages.push(toolMessage(call, { ok: false, error: why }))
+    }
+  }
+
+  /* --------------------------------------------------------------- api */
 
   const evict = (): void => {
     if (conversations.size <= MAX_CONVERSATIONS) return
     const oldest = [...conversations.entries()].sort((a, b) => a[1].updatedAt - b[1].updatedAt)
-    for (const [id] of oldest.slice(0, conversations.size - MAX_CONVERSATIONS)) {
-      conversations.delete(id)
-    }
+    for (const [id] of oldest.slice(0, conversations.size - MAX_CONVERSATIONS)) conversations.delete(id)
   }
 
-  /**
-   * Renderer-side calls are fire-and-forget unless the UI reports back, so any
-   * still-open call is closed off before the next turn: a provider will reject
-   * history that has tool calls with no matching results.
-   */
-  const settlePending = (conversation: Conversation): void => {
-    for (const call of conversation.pending) {
-      conversation.messages.push({
-        role: 'tool',
-        name: call.name,
-        toolCallId: call.id,
-        content: stringify({ ok: true, note: 'Dispatched to the AutoSermon interface.' })
-      })
-    }
-    conversation.pending = []
-  }
-
-  const ask = async (
-    prompt: string,
-    context: Record<string, unknown>,
-    conversationId: string
-  ): Promise<AssistantReply> => {
-    const id = conversationId || 'default'
-    const question = (prompt ?? '').trim()
-    if (!question) return { text: 'What would you like me to do?', actions: [] }
-    if (!deps.configured()) return notConnected()
-
-    let conversation = conversations.get(id)
-    if (!conversation) {
-      conversation = { messages: [], pending: [], context: '{}', updatedAt: Date.now() }
-      conversations.set(id, conversation)
+  const conversationFor = (id: string): Conversation => {
+    let conv = conversations.get(id)
+    if (!conv) {
+      conv = {
+        id,
+        messages: [],
+        pendingUi: [],
+        deferred: [],
+        held: null,
+        context: '{}',
+        scope: { attachments: [], stock: new Map(), files: new Set() },
+        turn: newTurn(),
+        usedIds: new Set(),
+        lastQuestion: '',
+        said: [],
+        asked: false,
+        answering: false,
+        updatedAt: Date.now()
+      }
+      conversations.set(id, conv)
       evict()
     }
-
-    settlePending(conversation)
-    conversation.context = describeContext(context ?? {})
-    conversation.messages.push({ role: 'user', content: question })
-    conversation.messages = trimHistory(conversation.messages)
-
-    return await guarded(id, conversation)
+    return conv
   }
 
-  const submitResults = async (
-    conversationId: string,
-    results: AiToolResult[]
-  ): Promise<AssistantReply> => {
-    const conversation = conversations.get(conversationId || 'default')
-    if (!conversation) {
-      return { text: 'That conversation has closed. Ask again.', actions: [] }
+  const ask = async (prompt: string, context: Record<string, unknown>, conversationId: string): Promise<AssistantReply> => {
+    const id = typeof conversationId === 'string' && conversationId ? conversationId : 'default'
+    const question = typeof prompt === 'string' ? prompt.trim() : ''
+    if (!question) return { text: 'What would you like me to do?', actions: [] }
+
+    // A secret never reaches the model or the history, connected or not.
+    const kept = redactSecrets(question)
+    const masked = kept.found.length ? redactSecrets(question, () => '••••').text : undefined
+    if (!deps.configured()) return { ...notConnected(), ...(masked ? { redacted: masked } : {}) }
+
+    const conv = conversationFor(id)
+    settleOpen(conv, 'Not done: the operator moved on to something else.')
+    conv.turn = newTurn()
+
+    const ctxRecord = asRecord(context) ?? {}
+    const attachedIds = asArray(ctxRecord.attachments).map((a) => asString(a)).filter(Boolean)
+    const { attachments: _drop, ...windowState } = ctxRecord
+    conv.context = await describeContext(windowState, conv.scope)
+
+    let content = kept.text
+    const fresh = conv.scope.attachments.filter((a) => attachedIds.includes(a.id))
+    if (fresh.length) content += `\n\n[Attached with this message: ${fresh.map(attachmentLine).join('; ')}]`
+    if (kept.found.length) {
+      const first = kept.found[0]
+      content += `\n\n[AutoSermon: the operator typed ${first.what} into the chat. It was removed and not kept. Settings › ${SETTINGS_PAGE_LABEL[first.page]} has been opened for them; tell them to enter it there, and never ask for it in the chat.]`
+      conv.turn.effects.push({ name: 'open_settings', args: { page: first.page } })
+      conv.turn.log.push({ action: 'open_settings', summary: `Opened Settings › ${SETTINGS_PAGE_LABEL[first.page]}`, ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page: first.page } } })
     }
+    conv.lastQuestion = kept.text
+    // What they said is what a decision must be found in; an answer to an action's question decides as it stands.
+    conv.answering = conv.asked
+    conv.asked = false
+    conv.said = [...conv.said, kept.text].slice(-SAID_KEPT)
+    conv.messages.push({ role: 'user', content })
+    conv.messages = trimHistory(conv.messages)
+
+    const reply = await guarded(id, conv, () => run(id, conv))
+    return masked ? { ...reply, redacted: masked } : reply
+  }
+
+  const submitResults = async (conversationId: string, results: AiToolResult[]): Promise<AssistantReply> => {
+    const conv = conversations.get(conversationId || 'default')
+    if (!conv) return { text: 'That conversation has closed. Ask again.', actions: [] }
     if (!deps.configured()) return notConnected()
+    const pending = conv.pendingUi
+    conv.pendingUi = []
+    if (!pending.length) return { text: '', actions: [] }
 
-    const pending = conversation.pending
-    conversation.pending = []
-    if (!pending.length) {
-      return { text: 'Nothing to add.', actions: [] }
-    }
-
-    const reported = asArray(results)
-      .map((entry) => asRecord(entry))
-      .filter((entry): entry is Record<string, unknown> => entry !== null)
-
-    for (const call of pending) {
-      const match =
-        reported.find((entry) => asString(entry.id) === call.id) ??
-        reported.find((entry) => asString(entry.name) === call.name)
-      conversation.messages.push({
-        role: 'tool',
-        name: call.name,
-        toolCallId: call.id,
-        content: stringify(
-          match
-            ? { ok: match.ok !== false, result: match.result, error: match.error }
-            : { ok: true, note: 'Dispatched to the AutoSermon interface.' }
+    const reported = asArray(results).map((r) => asRecord(r)).filter((r): r is Record<string, unknown> => r !== null)
+    for (const p of pending) {
+      const match = reported.find((r) => asString(r.id) === p.call.id) ?? reported.find((r) => asString(r.name) === p.name)
+      const ok = match ? match.ok !== false : false
+      const result = asRecord(match?.result) ?? (match?.result !== undefined ? { value: match.result } : {})
+      const summary = asString(result.summary)
+      // A window change that can be undone says how.
+      const undoInfo = asRecord(result.undo)
+      if (ok && undoInfo && asString(undoInfo.path)) {
+        undo.begin(p.action, conv.turn.key)
+        undo.remember({ kind: 'settings', id: asString(undoInfo.path), before: undoInfo.before ?? null })
+        undo.end(summary || p.action)
+      }
+      if (p.risk !== 'read' && (summary || !ok)) {
+        conv.turn.log.push({ action: p.action, summary: summary || `Could not ${p.action.replace(/_/g, ' ')}${match?.error ? `: ${asString(match.error)}` : ''}`, ok, risk: p.risk })
+      }
+      if (summary) emit(conversationId, '', false, summary)
+      const { undo: _u, ...forModel } = result
+      conv.messages.push(
+        toolMessage(
+          p.call,
+          match ? (ok ? { ok: true, ...forModel } : { ok: false, error: asString(match.error) || 'It could not be done in the window.' }) : { ok: false, error: 'The window did not answer.' }
         )
-      })
+      )
     }
-
-    conversation.messages = trimHistory(conversation.messages)
-    return await guarded(conversationId || 'default', conversation)
+    conv.messages = trimHistory(conv.messages)
+    if (conv.turn.stopped) return guarded(conversationId, conv, async () => drain(conv, 'Stopped.'))
+    if (conv.deferred.length) {
+      const held = conv.deferred
+      conv.deferred = []
+      return guarded(conversationId, conv, async () => holdForOperator(conv, held))
+    }
+    return guarded(conversationId, conv, () => run(conversationId, conv))
   }
 
-  const reset = (conversationId: string): void => {
-    conversations.delete(conversationId)
+  const confirm = async (conversationId: string, confirmationId: string, accepted: boolean): Promise<AssistantReply> => {
+    const conv = conversations.get(typeof conversationId === 'string' && conversationId ? conversationId : 'default')
+    if (!conv || !conv.held || conv.held.id !== confirmationId) return { text: 'Nothing is waiting for an answer.', actions: [] }
+    if (!deps.configured()) return notConnected()
+    const held = conv.held.calls
+    conv.held = null
+    // The operator's answer starts the clock again: the work before it was theirs to read.
+    conv.turn = { ...newTurn(), key: conv.turn.key }
+    const ui: AssistantUiCall[] = []
+    for (const h of held) {
+      if (accepted !== true) {
+        conv.turn.log.push({ action: h.spec.name, summary: `Cancelled: ${h.summary}`, ok: false, risk: h.spec.risk })
+        conv.messages.push(toolMessage(h.call, { ok: false, cancelled: true, error: 'The operator cancelled this. Do not do it again unless they ask.' }))
+        continue
+      }
+      if (h.spec.runs === 'renderer') {
+        conv.pendingUi.push({ call: h.call, name: h.spec.name, action: h.spec.name, risk: h.spec.risk })
+        ui.push({ id: h.call.id, name: h.spec.name, args: h.args })
+        continue
+      }
+      conv.messages.push(toolMessage(h.call, await execute(conv, h.spec, h.args)))
+    }
+    if (ui.length) return guarded(conversationId, conv, async () => drain(conv, '', ui))
+    return guarded(conversationId, conv, () => run(conversationId, conv))
   }
 
-  const dispose = (): void => {
-    conversations.clear()
+  const attach = async (conversationId: string, paths: string[]): Promise<AssistantAttachment[]> => {
+    const id = typeof conversationId === 'string' && conversationId ? conversationId : 'default'
+    return intakeAttachments(ctx, conversationFor(id).scope, paths)
   }
 
-  return { ask, submitResults, reset, dispose }
+  const stop = (conversationId: string): void => {
+    const conv = conversations.get(typeof conversationId === 'string' && conversationId ? conversationId : 'default')
+    if (conv) conv.turn.stopped = true
+    cancelSignal(`assistant:${conversationId}`)
+  }
+
+  return {
+    ask,
+    submitResults,
+    confirm,
+    attach,
+    stop,
+    reset: (conversationId) => void conversations.delete(conversationId),
+    undo,
+    dispose: () => {
+      conversations.clear()
+      undo.clear()
+    }
+  }
 }

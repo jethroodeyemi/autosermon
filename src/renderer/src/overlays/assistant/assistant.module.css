@@ -161,29 +161,169 @@
   color: var(--fg-subtle);
 }
 
-.actions {
+/* What the assistant did, one line per action, under its reply. */
+.log {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 85%;
+}
+.logEntry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--bg);
+  color: var(--fg-muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.logFailed {
+  color: var(--fg-subtle);
+}
+.logText {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.logLink {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+.logLink:hover {
+  text-decoration: underline;
+}
+
+/* The step the assistant is on, under a reply it is still working on. */
+.step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+/* Actions held for the operator's yes. */
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 85%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--bg);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.confirmList {
+  margin: 0;
+  padding: 0 0 0 16px;
+  color: var(--fg);
+}
+.confirmButtons {
+  display: flex;
+  gap: 8px;
+}
+.confirmAnswer {
+  color: var(--fg-subtle);
+  font-size: 11px;
+}
+
+/* Files: under a question, and waiting in the composer. */
+.attachments,
+.composerAttachments {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
   max-width: 85%;
 }
-.actionChip {
+.composerAttachments {
+  flex: none;
+  max-width: none;
+  padding: 8px 12px 0;
+  border-top: 1px solid var(--border);
+}
+/* The files sit with the composer, inside its border. */
+.composerAttachments + .composer {
+  border-top: 0;
+}
+.attachment {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 22px;
-  padding: 0 8px;
+  height: 26px;
+  max-width: 100%;
+  padding: 0 4px 0 6px;
   border: 1px solid var(--border);
-  border-radius: var(--r-pill);
+  border-radius: var(--r);
   background: var(--bg);
   color: var(--fg-muted);
   font-size: 11px;
-  max-width: 100%;
 }
-.actionChip span:last-child {
+.attachmentError {
+  border-color: rgba(229, 72, 77, 0.45);
+}
+.attachmentThumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 3px;
+  object-fit: cover;
+  flex: none;
+}
+.attachmentName {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--fg);
+}
+.attachmentKind {
+  flex: none;
+  color: var(--fg-faint);
+}
+.attachmentRemove {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: none;
+  color: var(--fg-subtle);
+  cursor: pointer;
+}
+.attachmentRemove:hover {
+  background: var(--hover);
+}
+
+/* Files dragged over the drawer. */
+.dragging {
+  outline: 2px dashed var(--accent);
+  outline-offset: -6px;
+}
+.dropZone {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+  color: var(--fg);
+  font-size: 13px;
+  pointer-events: none;
+  z-index: 3;
 }
 
 /* -------------------------------------------------------- footer */

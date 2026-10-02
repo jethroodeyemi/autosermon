@@ -7,6 +7,7 @@
  * the real slide order can never drift apart.
  */
 import React, { useState } from 'react'
+import { useStableCallback } from '@/lib/useStableCallback'
 import type { ServiceItem, Slide } from '@shared/types'
 import { Button, Empty, cx } from '@/components/ui'
 import { SlideCard, slideExcerpt } from './SlideCard'
@@ -34,9 +35,6 @@ export interface SlideGridProps {
   heldWhy?: string
   /** True while a filter is active — reordering is disabled to avoid surprises. */
   filtering: boolean
-  timerSeconds: number
-  timerActive: boolean
-  resolveAsset: (id: string) => string | undefined
   groupColorOf: (group: string | undefined) => string | undefined
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
@@ -51,7 +49,7 @@ export interface SlideGridProps {
   onAddContent: (e: React.MouseEvent) => void
 }
 
-export const SlideGrid: React.FC<SlideGridProps> = ({
+const SlideGridView: React.FC<SlideGridProps> = ({
   item,
   entries,
   view,
@@ -61,9 +59,6 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
   heldIndex = null,
   heldWhy = '',
   filtering,
-  timerSeconds,
-  timerActive,
-  resolveAsset,
   groupColorOf,
   onSelect,
   onGoLive,
@@ -150,6 +145,20 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
     setDragFrom(null)
     setDropAt(null)
   }
+
+  /*
+   * What the cards are handed, one function each for the life of the grid:
+   * the cards are memoised, and a new handler on every render of the grid
+   * re-rendered every one of them.
+   */
+  const cardSelect = useStableCallback(onSelect)
+  const cardGoLive = useStableCallback(onGoLive)
+  const cardEdit = useStableCallback(onEdit)
+  const cardContext = useStableCallback(onSlideContext)
+  const cardDragStart = useStableCallback(startDrag)
+  const cardDragOver = useStableCallback((i: number, e: React.DragEvent) => overDrag(i, e, 'x'))
+  const cardDrop = useStableCallback(finishDrag)
+  const cardDragEnd = useStableCallback(endDrag)
 
   const sideFor = (index: number): 'left' | 'right' | null => {
     if (dragFrom === null || !dropAt || dropAt.index !== index) return null
@@ -312,6 +321,8 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
     <div
       className={cx(s.gridWrap, mediaOver && s.gridMediaDrop)}
       data-tour="slides"
+      // The thumbnails fit their text as they near this scroller's view (SlideView deferFit).
+      data-fit-root=""
       onContextMenu={onBackgroundContext}
       onDragOver={overMedia}
       onDragLeave={() => setMediaOver(false)}
@@ -330,17 +341,14 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
             groupColor={groupColorOf(slide.group)}
             draggable={!filtering}
             dropSide={sideFor(index)}
-            timerSeconds={timerSeconds}
-            timerActive={timerActive}
-            resolveAsset={resolveAsset}
-            onSelect={onSelect}
-            onGoLive={onGoLive}
-            onEdit={onEdit}
-            onContext={onSlideContext}
-            onDragStart={startDrag}
-            onDragOver={(i, e) => overDrag(i, e, 'x')}
-            onDrop={finishDrag}
-            onDragEnd={endDrag}
+            onSelect={cardSelect}
+            onGoLive={cardGoLive}
+            onEdit={cardEdit}
+            onContext={cardContext}
+            onDragStart={cardDragStart}
+            onDragOver={cardDragOver}
+            onDrop={cardDrop}
+            onDragEnd={cardDragEnd}
           />
         ))}
 
@@ -357,3 +365,6 @@ export const SlideGrid: React.FC<SlideGridProps> = ({
     </div>
   )
 }
+
+/** Memoised: a timer tick or a push to the program leaves the deck as it was. */
+export const SlideGrid = React.memo(SlideGridView)

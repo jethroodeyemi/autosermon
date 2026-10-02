@@ -119,6 +119,30 @@ describe('the box, read back', () => {
     expect(junkTimer!.timer).toEqual({})
   })
 
+  it('keeps a message box’s flash, off unless it says on, and on no other kind', () => {
+    const [on, junk, blank, words] = layoutWith([
+      { kind: 'message', flash: { on: true, color: '#00ff00' } },
+      { kind: 'message', flash: { on: 'yes', color: 7 } },
+      { kind: 'message', flash: { on: true, color: '  ' } },
+      { kind: 'current-text', flash: { on: true, color: '#00ff00' } }
+    ])!.objects
+    expect(on!.flash).toEqual({ on: true, color: '#00ff00' })
+    expect(junk!.flash).toEqual({ on: false, color: '#e5484d' })
+    expect(blank!.flash).toEqual({ on: true, color: '#e5484d' })
+    expect('flash' in words!).toBe(false)
+    expect('flash' in one({ kind: 'message' })).toBe(false)
+    expect('flash' in one({ kind: 'message', flash: null })).toBe(false)
+  })
+
+  it('ships every message box flashing red, and nothing else flashing', () => {
+    for (const l of defaultStageLayouts()) {
+      for (const o of l.objects) {
+        if (o.kind === 'message') expect(o.flash, o.id).toEqual({ on: true, color: '#e5484d' })
+        else expect('flash' in o, o.id).toBe(false)
+      }
+    }
+  })
+
   it('comes back unchanged through a save and a read', () => {
     const read = layoutWith([
       {

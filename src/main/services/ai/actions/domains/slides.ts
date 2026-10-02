@@ -1,0 +1,402 @@
+/**
+ * Slides and their layers: what the slide grid's menus and the slide editor
+ * do — adding, rewording, restyling, rearranging and removing slides; adding
+ * and changing text, pictures, video, shapes, timers, icons and HTML; the
+ * slide's background, transition and notes; and the actions a slide runs
+ * when it goes live.
+ *
+ * Layer actions work on any slide: an item's, a prop's, a message theme's, or
+ * the layers a slide theme stamps on every slide (see targets.ts).
+ */
+import { makeId } from '@shared/defaults'
+import { themeNewSlides } from '@shared/theming'
+import { assetSrc } from '@shared/media'
+import type { Layer, Slide, SlideAction } from '@shared/types'
+import { buildBackground, buildLayer, buildSlide, buildSlideAction, buildTransition, layerSummary, primaryText, slideWords, withText } from '../build'
+import { andList, clone, editItem, fieldChanges, gist, indices, q, saveItem, stableJson } from '../helpers'
+import * as R from '../resolve'
+import { anyObject, id, int, list, object, oneOf, opt, str, objectOrText } from '../schema'
+import { SLIDE_FIELDS, TARGET_FIELDS, layerOf, resolveTarget } from '../targets'
+import { ActionError, type ActionSpec } from '../types'
+
+const LAYER_GUIDE = 'See describe for the layer shape; an image or video layer needs an assetId.'
+
+/** A slide action by what it does, its id aside: the same action set again is not one lost. */
+const actionKey = (action: SlideAction): string => {
+  const { id: _id, ...rest } = action as SlideAction & { id?: string }
+  return stableJson(rest)
+}
+
+/** A layer's settings side by side, its place and style among them, for naming what a change does to it. */
+const layerFacts = (layer: Layer): Record<string, unknown> => {
+  const { id: _id, text: _text, rect, style, ...rest } = layer as unknown as Record<string, unknown>
+  return { ...rest, ...((rect as Record<string, unknown> | undefined) ?? {}), ...((style as Record<string, unknown> | undefined) ?? {}) }
+}
+
+/** A slide action for a card: "the timer start action", "the clear (all) action". */
+const describeSlideAction = (action: SlideAction): string => {
+  const { id: _id, kind, ...rest } = action as SlideAction & { id?: string }
+  const detail = Object.values(rest).filter((v) => typeof v === 'string' || typeof v === 'boolean').map(String).slice(0, 2).join(' ')
+  return `the ${kind}${detail ? ` (${detail})` : ''} action`
+}
+
+export const slideActions: ActionSpec[] = [
+  {
+    name: 'add_slides',
+    domain: 'slides',
+    summary: 'Add slides to an item, at the end or at a position. New slides take the item’s theme.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    notes: 'Each slide is a description (see describe) or just its words. For a song, set group ("Verse 1", "Chorus").',
+    args: object({
+      itemId: id('Item'),
+      slides: list(objectOrText('A slide description, or a string of words.'), 'The new slides, in order.', { minItems: 1 }),
+      at: opt(int('0-based index to insert at; the end when left out.', { minimum: 0 }))
+    }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const made = (a.slides as unknown[]).map((spec, i) => buildSlide(spec, env, `slides[${i}]`))
+      const theme = before.themeId ? env.ctx.services.library?.getTheme(before.themeId) : undefined
+      const slides = before.slides.slice()
+      const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
+      slides.splice(at, 0, ...themeNewSlides(made, theme))
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return {
+        summary: `Added ${made.length} slide${made.length === 1 ? '' : 's'} to ${q(saved.name)}`,
+        data: { itemId: saved.id, at, count: made.length, total: saved.slides.length },
+        link: editItem(saved.id, at)
+      }
+    }
+  },
+  {
+    name: 'add_media_slides',
+    domain: 'slides',
+    summary: 'Add one slide per picture or video, each filling the screen (as dropping media on the deck does).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), assetIds: list(id('Media file'), 'Pictures or videos, in order.', { minItems: 1 }), at: opt(int('0-based index to insert at.', { minimum: 0 })) }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const made: Slide[] = []
+      for (const ref of a.assetIds as unknown[]) {
+        const asset = await R.media(env, ref)
+        if (asset.kind === 'audio') throw new ActionError(`"${asset.name}" is audio; only pictures and videos make slides.`)
+        made.push({
+          id: makeId(),
+          kind: asset.kind,
+          title: asset.name.replace(/\.[^.]+$/, ''),
+          background: {
+            type: asset.kind,
+            value: assetSrc(asset),
+            assetId: asset.id,
+            fit: asset.fit ?? 'cover',
+            ...(asset.crop ? { crop: asset.crop } : {}),
+            ...(asset.kind === 'video' ? { loop: true, autoplay: true, muted: true } : {})
+          },
+          layers: [],
+          transition: { kind: 'fade', duration: 220 }
+        })
+      }
+      const slides = before.slides.slice()
+      const at = typeof a.at === 'number' ? Math.min(a.at, slides.length) : slides.length
+      slides.splice(at, 0, ...made)
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Added ${made.length} media slide${made.length === 1 ? '' : 's'} to ${q(saved.name)}`, data: { itemId: saved.id, at }, link: editItem(saved.id, at) }
+    }
+  },
+  {
+    name: 'update_slide',
+    domain: 'slides',
+    summary: 'Change a slide’s words, title, group, notes, background or transition.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'props:save', 'messages:saveTheme'],
+    notes:
+      'text replaces the words of the slide’s first text box (one is added if it has none). background: a colour, a CSS gradient, "none", or {assetId, fit, dim}. ' +
+      'transition: {kind: none|fade|slide|zoom, duration ms}.',
+    args: object({
+      ...SLIDE_FIELDS,
+      text: opt(str('The slide’s words.')),
+      title: opt(str('Label under the thumbnail.')),
+      group: opt(str('Song section: Verse 1, Chorus…; empty to clear.')),
+      notes: opt(str('Speaker notes.')),
+      background: opt(objectOrText('Colour string, gradient, "none", or {assetId, fit, dim}.')),
+      transition: opt(objectOrText('{kind, duration}, or just the kind.'))
+    }),
+    // Its words are what the slide is; the rest is how it looks.
+    async loses(a, env) {
+      if (typeof a.text !== 'string') return []
+      const target = await resolveTarget(a, env)
+      const was = primaryText(target.slide)?.text ?? ''
+      return was.trim() && was.trim() !== a.text.trim() ? [`Replace the words of ${target.label}: “${gist(was)}” → “${gist(a.text)}”`] : []
+    },
+    async run(a, env) {
+      const target = await resolveTarget(a, env)
+      let next = clone(target.slide)
+      if (typeof a.text === 'string') next = withText(next, a.text)
+      if (typeof a.title === 'string') next.title = a.title
+      if (typeof a.group === 'string') {
+        if (a.group.trim()) next.group = a.group.trim()
+        else delete next.group
+      }
+      if (typeof a.notes === 'string') next.notes = a.notes
+      if (a.background !== undefined) next.background = buildBackground(a.background, env)
+      if (a.transition !== undefined) next.transition = buildTransition(a.transition, 'transition')
+      await target.save(next)
+      return { summary: `Updated ${target.label}`, data: { words: slideWords(next) }, link: target.link }
+    }
+  },
+  {
+    name: 'delete_slides',
+    domain: 'slides',
+    summary: 'Remove slides from an item.',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), slides: list(int('0-based slide index.'), 'Which slides.', { minItems: 1 }) }),
+    async describeCall(a, env) {
+      const item = await R.item(env, a.itemId)
+      const gone = indices(a.slides, item.slides.length, 'slide')
+      return `Remove slide${gone.length === 1 ? '' : 's'} ${gone.map((n) => n + 1).join(', ')} from ${q(item.name)}`
+    },
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const gone = new Set(indices(a.slides, before.slides.length, 'slide'))
+      const goneIds = new Set(before.slides.filter((_, i) => gone.has(i)).map((s) => s.id))
+      const next = { ...before, slides: before.slides.filter((_, i) => !gone.has(i)) }
+      if (next.arrangement) next.arrangement = next.arrangement.filter((sid) => !goneIds.has(sid))
+      const saved = await saveItem(env, next, before)
+      return { summary: `Removed ${gone.size} slide${gone.size === 1 ? '' : 's'} from ${q(saved.name)}`, data: { itemId: saved.id, total: saved.slides.length }, link: editItem(saved.id) }
+    }
+  },
+  {
+    name: 'move_slide',
+    domain: 'slides',
+    summary: 'Move a slide to another position in its item.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), from: int('0-based index now.'), to: int('0-based index it should end up at.') }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const from = R.slideIndex(before, a.from)
+      const to = R.slideIndex(before, a.to)
+      const slides = before.slides.slice()
+      const [moved] = slides.splice(from, 1)
+      slides.splice(to, 0, moved)
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Moved slide ${from + 1} of ${q(saved.name)} to position ${to + 1}`, link: editItem(saved.id, to) }
+    }
+  },
+  {
+    name: 'duplicate_slide',
+    domain: 'slides',
+    summary: 'Copy a slide, placing the copy right after it.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), slide: int('0-based slide index.') }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const index = R.slideIndex(before, a.slide)
+      const copy = clone(before.slides[index])
+      copy.id = makeId()
+      copy.layers = copy.layers.map((l) => (l.id.startsWith('theme-layer:') ? l : { ...l, id: makeId() }))
+      const slides = before.slides.slice()
+      slides.splice(index + 1, 0, copy)
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Copied slide ${index + 1} of ${q(saved.name)}`, data: { at: index + 1 }, link: editItem(saved.id, index + 1) }
+    }
+  },
+  {
+    name: 'add_layer',
+    domain: 'slides',
+    summary: 'Add a layer (text, image, video, shape, timer, icon, HTML) to a slide, a prop, a message theme or a slide theme.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'props:save', 'messages:saveTheme', 'library:saveTheme'],
+    notes: `layer: ${LAYER_GUIDE} Place it with rect, or position (top-left … bottom-right, center, full) + size (small|medium|large|{w,h}) + margin. It goes on top unless at says otherwise.`,
+    args: object({
+      ...TARGET_FIELDS,
+      layer: anyObject('The layer to add.'),
+      at: opt(int('0-based stacking position; 0 is at the back. On top when left out.', { minimum: 0 }))
+    }),
+    async run(a, env) {
+      const target = await resolveTarget(a, env)
+      const layer = buildLayer(a.layer, env)
+      const next = clone(target.slide)
+      const at = typeof a.at === 'number' ? Math.min(a.at, next.layers.length) : next.layers.length
+      next.layers.splice(at, 0, layer)
+      await target.save(next)
+      return { summary: `Added a ${layer.kind} layer ${q(layer.name)} to ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
+    }
+  },
+  {
+    name: 'update_layer',
+    domain: 'slides',
+    summary: 'Change a layer: its words, style, place and size, picture, fit, scrolling, fill, timer format…',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'props:save', 'messages:saveTheme', 'library:saveTheme'],
+    notes:
+      'changes: only the fields to change. style is merged into the current style; scroll true/false or a partial scroll setting. ' +
+      'position/size move and resize it (size alone keeps its top-left corner).',
+    args: object({ ...TARGET_FIELDS, layerId: str('Layer id (or its name) from read.'), changes: anyObject('The fields to change.') }),
+    /*
+     * A layer's words replaced, anywhere; and any change at all to a layer of
+     * a slide theme or a message theme, which every slide or message wearing
+     * it shows.
+     */
+    async loses(a, env) {
+      const target = await resolveTarget(a, env)
+      const current = layerOf(target, a.layerId)
+      const layer = buildLayer(a.changes, env, current, 'changes')
+      const out: string[] = []
+      if (current.kind === 'text' && layer.kind === 'text' && current.text.trim() && current.text.trim() !== layer.text.trim()) {
+        out.push(`Replace the words of ${q(current.name)} on ${target.label}: “${gist(current.text)}” → “${gist(layer.text)}”`)
+      }
+      if (a.themeId || a.messageThemeId) {
+        const changes = fieldChanges(layerFacts(current), layerFacts(layer))
+        if (changes.length) out.push(`Restyle ${q(current.name)} on ${target.label}, which everything wearing it shows: ${changes.join(', ')}`)
+      }
+      return out
+    },
+    async run(a, env) {
+      const target = await resolveTarget(a, env)
+      const current = layerOf(target, a.layerId)
+      const layer = buildLayer(a.changes, env, current, 'changes')
+      const next = clone(target.slide)
+      next.layers = next.layers.map((l) => (l.id === current.id ? layer : l))
+      await target.save(next)
+      return { summary: `Changed the layer ${q(layer.name)} on ${target.label}`, data: { layerId: layer.id, layer: layerSummary(layer) }, link: target.link }
+    }
+  },
+  {
+    name: 'remove_layer',
+    domain: 'slides',
+    summary: 'Remove a layer.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'props:save', 'messages:saveTheme', 'library:saveTheme'],
+    args: object({ ...TARGET_FIELDS, layerId: str('Layer id (or its name).') }),
+    async loses(a, env) {
+      const target = await resolveTarget(a, env)
+      const layer = layerOf(target, a.layerId)
+      const words = layer.kind === 'text' && layer.text.trim() ? `: “${gist(layer.text)}”` : ''
+      return [`Remove the ${layer.kind} layer ${q(layer.name)} from ${target.label}${words}`]
+    },
+    async run(a, env) {
+      const target = await resolveTarget(a, env)
+      const layer = layerOf(target, a.layerId)
+      const next = clone(target.slide)
+      next.layers = next.layers.filter((l) => l.id !== layer.id)
+      await target.save(next)
+      return { summary: `Removed the layer ${q(layer.name)} from ${target.label}`, link: target.link }
+    }
+  },
+  {
+    name: 'arrange_layer',
+    domain: 'slides',
+    summary: 'Bring a layer to the front, send it to the back, or move it one step.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem', 'props:save', 'messages:saveTheme', 'library:saveTheme'],
+    args: object({ ...TARGET_FIELDS, layerId: str('Layer id (or its name).'), to: oneOf(['front', 'back', 'forward', 'backward'], 'Where it goes in the stack.') }),
+    async run(a, env) {
+      const target = await resolveTarget(a, env)
+      const layer = layerOf(target, a.layerId)
+      const layers = target.slide.layers.slice()
+      const from = layers.findIndex((l) => l.id === layer.id)
+      layers.splice(from, 1)
+      const to = a.to === 'front' ? layers.length : a.to === 'back' ? 0 : a.to === 'forward' ? Math.min(layers.length, from + 1) : Math.max(0, from - 1)
+      layers.splice(to, 0, layer)
+      await target.save({ ...target.slide, layers })
+      return { summary: `Moved ${q(layer.name)} ${a.to === 'front' ? 'to the front' : a.to === 'back' ? 'to the back' : String(a.to)} on ${target.label}`, link: target.link }
+    }
+  },
+  {
+    name: 'set_slide_actions',
+    domain: 'slides',
+    summary: 'Set what else happens when a slide goes live: clear a layer, show media, a prop or a message, drive the timer, switch stage screens.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    notes:
+      'actions replaces the list ([] clears it). Kinds: clear {target: all|slide|media|props|messages}; media {assetId}; prop {propId, show}; message {messageId, show}; ' +
+      'timer {op: start|pause|reset|next, sessionId (start only: that session of the loaded schedule)}; stage-layout {layoutId, outputId (null: every stage screen)}; stage-message {text, null to take it down}.',
+    args: object({ itemId: id('Item'), slide: int('0-based slide index.'), actions: list(anyObject('A slide action.'), 'The actions, in order.') }),
+    // The list is replaced: an action the slide had and the new list lacks goes.
+    async loses(a, env) {
+      const item = await R.item(env, a.itemId)
+      const index = R.slideIndex(item, a.slide)
+      const had = item.slides[index].actions ?? []
+      if (!had.length) return []
+      const kept = new Set((a.actions as unknown[]).map((spec, i) => actionKey(buildSlideAction(spec, env, `actions[${i}]`))))
+      const gone = had.filter((x) => !kept.has(actionKey(x)))
+      return gone.length ? [`Take ${andList(gone.map(describeSlideAction))} off ${q(item.name)} slide ${index + 1}`] : []
+    },
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const index = R.slideIndex(before, a.slide)
+      const actions = (a.actions as unknown[]).map((spec, i) => buildSlideAction(spec, env, `actions[${i}]`))
+      const slides = before.slides.slice()
+      const next = { ...slides[index] }
+      if (actions.length) next.actions = actions
+      else delete next.actions
+      slides[index] = next
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Set ${actions.length} action${actions.length === 1 ? '' : 's'} on ${q(saved.name)} slide ${index + 1}`, data: { actions }, link: editItem(saved.id, index) }
+    }
+  },
+  {
+    name: 'add_slide_action',
+    domain: 'slides',
+    summary: 'Add one action to a slide’s list (see set_slide_actions for the kinds).',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), slide: int('0-based slide index.'), action: anyObject('The slide action.') }),
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const index = R.slideIndex(before, a.slide)
+      const action = buildSlideAction(a.action, env)
+      const slides = before.slides.slice()
+      slides[index] = { ...slides[index], actions: [...(slides[index].actions ?? []), action] }
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Added a ${action.kind} action to ${q(saved.name)} slide ${index + 1}`, data: { actionId: action.id }, link: editItem(saved.id, index) }
+    }
+  },
+  {
+    name: 'remove_slide_action',
+    domain: 'slides',
+    summary: 'Remove one action from a slide.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['library:saveItem'],
+    args: object({ itemId: id('Item'), slide: int('0-based slide index.'), actionId: str('The action id, from read.') }),
+    async loses(a, env) {
+      const item = await R.item(env, a.itemId)
+      const index = R.slideIndex(item, a.slide)
+      const action = (item.slides[index].actions ?? []).find((x) => x.id === a.actionId)
+      return action ? [`Take ${describeSlideAction(action)} off ${q(item.name)} slide ${index + 1}`] : []
+    },
+    async run(a, env) {
+      const before = await R.item(env, a.itemId)
+      const index = R.slideIndex(before, a.slide)
+      const current = before.slides[index].actions ?? []
+      if (!current.some((x) => x.id === a.actionId)) {
+        throw new ActionError(`Slide ${index + 1} of ${q(before.name)} has no action ${String(a.actionId)}. Its actions: ${current.map((x) => `${x.kind} (${x.id})`).join(', ') || 'none'}.`)
+      }
+      const slides = before.slides.slice()
+      const rest = current.filter((x) => x.id !== a.actionId)
+      const next = { ...slides[index] }
+      if (rest.length) next.actions = rest
+      else delete next.actions
+      slides[index] = next
+      const saved = await saveItem(env, { ...before, slides }, before)
+      return { summary: `Removed an action from ${q(saved.name)} slide ${index + 1}`, link: editItem(saved.id, index) }
+    }
+  }
+]

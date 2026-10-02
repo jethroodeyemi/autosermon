@@ -140,7 +140,7 @@ const sameSet = (a: ReadonlySet<Id>, b: ReadonlySet<Id>): boolean =>
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
 
-export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
+const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const allMedia = useStore((st) => st.media)
   const folders = useStore((st) => st.mediaFolders)
   /*
@@ -398,7 +398,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       // Straight onto the shelf that is open, which is where the operator is
       // looking — otherwise every import lands at the root and has to be moved.
       if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
-      await refreshLibrary()
+      await refreshLibrary(['media'])
       push('success', `Added ${plural(added.length, 'file')}.`)
     } catch (err) {
       push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
@@ -442,7 +442,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       try {
         const added = await window.autosermon['media:import'](paths)
         if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
-        await refreshLibrary()
+        await refreshLibrary(['media'])
         push('success', `Added ${plural(added.length, 'file')}.`)
       } catch (err) {
         push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
@@ -675,7 +675,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     async (ids: Id[]) => {
       try {
         await window.autosermon['media:reorder'](ids, shelf ?? undefined)
-        await refreshLibrary()
+        await refreshLibrary(['media'])
       } catch (err) {
         push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
       }
@@ -784,7 +784,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     async (ids: Id[], folderId: Id | null) => {
       try {
         await window.autosermon['media:move'](ids, folderId)
-        await refreshLibrary()
+        await refreshLibrary(['media'])
       } catch (err) {
         push(
           'error',
@@ -810,7 +810,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     async (folder: Folder) => {
       try {
         await window.autosermon['media:saveFolder'](folder)
-        await refreshLibrary()
+        await refreshLibrary(['media'])
       } catch (err) {
         push('error', `Could not save that shelf. ${err instanceof Error ? err.message : ''}`.trim())
       }
@@ -858,7 +858,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           const updated = await window.autosermon['media:update'](a.id, crop ? { fit, crop } : { fit })
           if (updated && live?.assetId === updated.id) onAir = updated
         }
-        await refreshLibrary()
+        await refreshLibrary(['media'])
         if (onAir && live) {
           // The crop goes with Custom Fit; any other mode leaves none behind on the layer.
           const { crop: _crop, ...rest } = live
@@ -1296,7 +1296,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           void (async () => {
             await window.autosermon['media:deleteFolder'](confirm.id)
             // The history lets go of it when the shelves come back without it.
-            await refreshLibrary()
+            await refreshLibrary(['media'])
           })()
         }}
         onClose={() => setConfirm(null)}
@@ -1343,7 +1343,7 @@ export const MediaDock: React.FC<MediaDockProps> = ({ onAddSlides }) => {
           void (async () => {
             try {
               await window.autosermon['media:delete'](assets.map((a) => a.id))
-              await refreshLibrary()
+              await refreshLibrary(['media'])
               clearSelection()
               push('info', assets.length === 1 ? `${assets[0].name} deleted.` : `${assets.length} files deleted.`)
             } catch (err) {
@@ -1388,3 +1388,6 @@ const dragBadge = (e: React.DragEvent, count: number): void => {
 
 /** What a dropped asset becomes on the deck. Exported so the screen can use it. */
 export { slideForAsset }
+
+/** Memoised: the Presentation screen re-renders with its deck, and this has nothing to redraw then. */
+export const MediaDock = React.memo(MediaDockView)

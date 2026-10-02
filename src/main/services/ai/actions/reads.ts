@@ -1,0 +1,460 @@
+/**
+ * What the assistant can look at: `read(scope, …)`.
+ *
+ * Every scope answers with names and ids the model can act on, in a size it
+ * can afford: lists are paged (offset/limit) and filtered (query), and a
+ * single record is summarised unless `full` asks for its stored JSON. A
+ * library of three thousand songs is never dumped.
+ *
+ * A few scopes only the window can answer — the microphones and cameras it
+ * can see, what it has open, the panels it holds — and are handed to it like
+ * a window action (`RENDERER_SCOPES`).
+ */
+import { PLANS, PLAN_IDS } from '@shared/entitlements'
+import { messageFields } from '@shared/messages'
+import type { Layer, ProgramContent, Slide } from '@shared/types'
+import { formatRef } from '../../bible/parser'
+import { layerSummary, slideWords } from './build'
+import * as R from './resolve'
+import { SETTINGS_BY_ACTION, SETTINGS_GUIDE, redactSettings } from './settings-guide'
+import { ActionError, type ActionEnv } from './types'
+
+export interface ReadParams {
+  scope: string
+  id?: string
+  query?: string
+  folderId?: string
+  playlistId?: string
+  kind?: string
+  section?: string
+  slide?: number
+  ref?: string
+  translation?: string
+  offset?: number
+  limit?: number
+  full?: boolean
+}
+
+/** Scopes the window answers. */
+export const RENDERER_SCOPES: Record<string, string> = {
+  devices: 'Microphones, cameras and MIDI devices this computer has, with the ones chosen.',
+  ui: 'What the window has open: screen, settings page, item and slide selected, editors.',
+  detections: 'Verses the transcript raised (the Detected panel), newest first.',
+  notes: 'AI notes from the sermon (the notes panel), newest first.',
+  requests: 'Requests from the room the app heard, and what it did.',
+  updates: 'Whether an update is available, downloading or ready.'
+}
+
+export const MAIN_SCOPES: Record<string, string> = {
+  library: 'Folders and playlists with counts, and how many items and Recovery entries.',
+  items: 'Library items (query, folderId, playlistId, kind, offset, limit).',
+  item: 'One item (id) with its slides; slide (index) for one slide’s layers, background and actions; full for stored JSON.',
+  playlists: 'Playlists (running orders).',
+  playlist: 'One playlist (id): its entries in order, headings included.',
+  folders: 'Library folders.',
+  recovery: 'Deleted items, playlists and schedules that can be restored.',
+  templates: 'Text import templates.',
+  search: 'Search the library (query).',
+  props: 'Props with their layers.',
+  prop: 'One prop (id) with its layers; full for stored JSON.',
+  messages: 'Messages, their words, fill-ins and themes.',
+  message_themes: 'Message themes with their layers.',
+  message_theme: 'One message theme (id).',
+  themes: 'Slide themes.',
+  theme: 'One slide theme (id).',
+  layouts: 'Scripture and AI notes looks with their regions.',
+  layout: 'One look (id).',
+  stage_layouts: 'Stage layouts with their objects.',
+  stage_layout: 'One stage layout (id).',
+  outputs: 'The screens: role, look, theme, stage layout, colour, layers, monitor.',
+  displays: 'Monitors connected.',
+  program: 'What is on the screens now: slide or verse, media, props, messages, blackout, stage message.',
+  timer: 'The timer and the schedule loaded in it.',
+  schedules: 'Schedules (orders of service).',
+  schedule: 'One schedule (id) with its sessions.',
+  director: 'Whether the app is running the service, and where it is.',
+  translations: 'Installed Bible translations, the one in use and the starred ones.',
+  catalog: 'Translations that can be installed or bought.',
+  verses: 'The words of a passage (ref, translation).',
+  chapter: 'A whole chapter (ref, translation).',
+  compare: 'One passage in several translations (ref, query: "KJV,NIV").',
+  transcription: 'Transcription status and its settings.',
+  speech_models: 'Speech models: installed, recommended, in use.',
+  speech_engine: 'The local speech engine and graphics hardware.',
+  transcripts: 'Past transcripts.',
+  transcript: 'A transcript’s lines, verses and notes (id; the live one when left out).',
+  recorder: 'Recording status and the recorder settings.',
+  media: 'Media files (query, kind, folderId for a shelf, offset, limit).',
+  media_shelves: 'Media shelves.',
+  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, network, features, midi, hotkeys, account, ui).',
+  account: 'Sign-in, plan and usage, and the plans there are.',
+  ai: 'AI providers: which are connected and the one in use.',
+  server: 'The local server: running, its links.',
+  network_peers: 'Other AutoSermon computers on the network.',
+  midi: 'MIDI bindings and settings.',
+  hotkeys: 'Keyboard shortcuts.',
+  permissions: 'Microphone, camera and network permission.',
+  app: 'Version, platform, disk space.',
+  attachments: 'Files attached in this conversation.',
+  attachment_text: 'The words of an attached text file (id).',
+  undo: 'What undo_last can put back, newest last.'
+}
+
+const MAX_LIMIT = 100
+
+const page = <T>(list: T[], p: ReadParams, fallback = 25): { total: number; offset: number; entries: T[] } => {
+  const offset = Math.max(0, Math.floor(p.offset ?? 0))
+  const limit = Math.min(MAX_LIMIT, Math.max(1, Math.floor(p.limit ?? fallback)))
+  return { total: list.length, offset, entries: list.slice(offset, offset + limit) }
+}
+
+const matches = (name: string, query?: string): boolean => !query || name.toLowerCase().includes(query.trim().toLowerCase())
+
+const words = (text: string, max = 160): string => (text.length > max ? `${text.slice(0, max)}…` : text)
+
+const slideBrief = (slide: Slide, index: number): Record<string, unknown> => ({
+  index,
+  id: slide.id,
+  ...(slide.title ? { title: slide.title } : {}),
+  ...(slide.group ? { group: slide.group } : {}),
+  words: words(slideWords(slide)),
+  layers: slide.layers.length,
+  background: slide.background.type,
+  ...(slide.actions?.length ? { actions: slide.actions.length } : {})
+})
+
+const slideDetail = (slide: Slide, full: boolean): Record<string, unknown> =>
+  full
+    ? (slide as unknown as Record<string, unknown>)
+    : {
+        id: slide.id,
+        kind: slide.kind,
+        ...(slide.title ? { title: slide.title } : {}),
+        ...(slide.group ? { group: slide.group } : {}),
+        background: slide.background,
+        layers: slide.layers.map((l: Layer) => layerSummary(l)),
+        transition: slide.transition,
+        ...(slide.notes ? { notes: words(slide.notes, 400) } : {}),
+        ...(slide.actions?.length ? { actions: slide.actions } : {})
+      }
+
+const contentBrief = (content: ProgramContent | null | undefined, itemName: (id: string) => string | undefined): Record<string, unknown> | null => {
+  if (!content) return null
+  switch (content.type) {
+    case 'slide':
+      return { type: 'slide', itemId: content.itemId, item: itemName(content.itemId), slide: content.slideIndex, words: words(slideWords(content.slide)) }
+    case 'scripture':
+      return { type: 'scripture', ref: content.ref, translation: content.translation }
+    case 'note':
+      return { type: 'note', text: words(content.note.text) }
+    default:
+      return { type: content.type, text: words(content.text) }
+  }
+}
+
+/** Answers one main-process scope. */
+export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown> => {
+  const { ctx } = env
+  const lib = ctx.services.library
+  switch (p.scope) {
+    case 'library': {
+      const parts = await ctx.invoke('library:parts', ['folders', 'playlists', 'items', 'trash'], null)
+      const items = parts.items ?? []
+      return {
+        items: items.length,
+        recovery: parts.deleted?.length ?? 0,
+        folders: (parts.folders ?? []).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId, items: items.filter((i) => i.folderId === f.id).length })),
+        playlists: (parts.playlists ?? []).map((pl) => ({ id: pl.id, name: pl.name, entries: pl.itemIds.length, ...(pl.date ? { date: pl.date } : {}) }))
+      }
+    }
+    case 'items': {
+      let items = await R.allItems(env)
+      if (p.playlistId) {
+        const pl = await R.playlist(env, p.playlistId)
+        const byId = new Map(items.map((i) => [i.id, i]))
+        items = pl.itemIds.map((id) => byId.get(id)).filter((i): i is NonNullable<typeof i> => Boolean(i))
+      }
+      if (p.folderId) {
+        const folder = await R.folder(env, p.folderId)
+        items = items.filter((i) => i.folderId === folder.id)
+      }
+      if (p.kind) items = items.filter((i) => i.kind === p.kind)
+      items = items.filter((i) => matches(i.name, p.query))
+      const folders = new Map((await R.folders(env)).map((f) => [f.id, f.name]))
+      const paged = page(items, p, 40)
+      return { ...paged, entries: paged.entries.map((i) => ({ id: i.id, name: i.name, kind: i.kind, slides: i.slides.length, folder: i.folderId ? folders.get(i.folderId) ?? null : null })) }
+    }
+    case 'item': {
+      const item = await R.item(env, p.id)
+      if (p.slide !== undefined) {
+        const index = R.slideIndex(item, p.slide)
+        return { itemId: item.id, name: item.name, slide: index, ...slideDetail(item.slides[index], p.full === true) }
+      }
+      if (p.full) return item
+      const playlists = (await R.playlists(env)).filter((pl) => pl.itemIds.includes(item.id)).map((pl) => ({ id: pl.id, name: pl.name }))
+      const folder = item.folderId ? (await R.folders(env)).find((f) => f.id === item.folderId) : undefined
+      const paged = page(item.slides.map(slideBrief), p, 60)
+      return {
+        id: item.id,
+        name: item.name,
+        kind: item.kind,
+        folder: folder ? { id: folder.id, name: folder.name } : null,
+        themeId: item.themeId ?? null,
+        ...(item.artist ? { artist: item.artist } : {}),
+        playlists,
+        ...(item.arrangement ? { arrangement: item.arrangement.map((sid) => item.slides.findIndex((s) => s.id === sid)) } : {}),
+        slides: paged.entries,
+        slideCount: item.slides.length
+      }
+    }
+    case 'playlists':
+      return page((await R.playlists(env)).filter((pl) => matches(pl.name, p.query)), p, 50).entries.map((pl) => ({ id: pl.id, name: pl.name, entries: pl.itemIds.length, ...(pl.date ? { date: pl.date } : {}) }))
+    case 'playlist': {
+      const pl = await R.playlist(env, p.id)
+      const headings = new Map((pl.separators ?? []).map((s) => [s.id, s.name]))
+      return {
+        id: pl.id,
+        name: pl.name,
+        ...(pl.date ? { date: pl.date } : {}),
+        entries: pl.itemIds.map((entry, at) => {
+          if (headings.has(entry)) return { at, headingId: entry, heading: headings.get(entry) }
+          const item = lib?.getItem(entry)
+          return item ? { at, itemId: item.id, name: item.name, kind: item.kind, slides: item.slides.length } : { at, itemId: entry, missing: true }
+        })
+      }
+    }
+    case 'folders':
+      return (await R.folders(env)).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId }))
+    case 'recovery':
+      return ((await ctx.invoke('library:parts', ['trash'], null)).deleted ?? []).map((d) => ({ id: d.id, kind: d.kind, name: d.name, deletedAt: new Date(d.deletedAt).toISOString() }))
+    case 'templates':
+      return (await R.templates(env)).map((t) => ({ id: t.id, name: t.name, processing: t.processing, simpleSplit: t.simpleSplit, ...(t.processing === 'ai' ? { aiPrompt: words(t.aiPrompt) } : {}) }))
+    case 'search': {
+      if (!p.query) throw new ActionError('search needs a query.')
+      return (await ctx.invoke('library:search', p.query)).slice(0, 30)
+    }
+    case 'props':
+      return (await R.props(env)).filter((x) => matches(x.name, p.query)).map((x) => ({ id: x.id, name: x.name, layers: x.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name, ...(l.kind === 'text' ? { text: words(l.text, 80), ...(l.scroll?.enabled ? { scrolling: true } : {}) } : {}), ...(l.kind === 'image' ? { assetId: l.assetId } : {}) })) }))
+    case 'prop': {
+      const prop = await R.prop(env, p.id)
+      return p.full ? prop : { id: prop.id, name: prop.name, background: prop.slide.background, layers: prop.slide.layers.map(layerSummary) }
+    }
+    case 'messages':
+      return (await R.messages(env)).map((m) => ({ id: m.id, name: m.name, text: m.text, fields: messageFields(m.text), themeId: m.themeId, dismiss: m.dismiss, ...(m.phonePage ? { phonePage: true } : {}) }))
+    case 'message_themes':
+      return (await R.messageThemes(env)).map((t) => ({ id: t.id, name: t.name, textLayerId: t.textLayerId, layers: t.slide.layers.map((l) => ({ id: l.id, kind: l.kind, name: l.name })) }))
+    case 'message_theme': {
+      const t = await R.messageTheme(env, p.id)
+      return p.full ? t : { id: t.id, name: t.name, textLayerId: t.textLayerId, background: t.slide.background, layers: t.slide.layers.map(layerSummary) }
+    }
+    case 'themes': {
+      const def = ctx.settings().ui.defaultThemeId
+      return (await R.themes(env)).map((t) => ({ id: t.id, name: t.name, ...(t.system ? { builtIn: true } : {}), ...(t.active ? {} : { hidden: true }), ...(t.id === def ? { defaultForNewItems: true } : {}), background: t.background.type === 'solid' || t.background.type === 'gradient' ? t.background.value : t.background.type, text: { fontFamily: t.textStyle.fontFamily, color: t.textStyle.color, fontSize: t.textStyle.fontSize, align: t.textStyle.align }, ...(t.textRect ? { textRect: t.textRect } : {}), layers: t.layers.length }))
+    }
+    case 'theme': {
+      const t = await R.theme(env, p.id)
+      return p.full ? t : { ...t, layers: t.layers.map(layerSummary) }
+    }
+    case 'layouts': {
+      const d = ctx.settings().display
+      return (await R.layouts(env)).map((l) => ({ id: l.id, name: l.name, target: l.target, ...(l.id === d.scriptureLayoutId || l.id === d.notesLayoutId ? { default: true } : {}), regions: l.regions.map((r) => ({ kind: r.kind, rect: r.rect, visible: r.visible, fontSize: r.style.fontSize })) }))
+    }
+    case 'layout': {
+      const l = await R.layout(env, p.id)
+      return p.full ? l : { ...l, regions: l.regions.map((r) => ({ kind: r.kind, rect: r.rect, visible: r.visible, style: { fontFamily: r.style.fontFamily, fontSize: r.style.fontSize, color: r.style.color, align: r.style.align, boxBackground: r.style.boxBackground } })), note: 'rects are in percent of the screen' }
+    }
+    case 'stage_layouts':
+      return (await R.stageLayouts(env)).map((l) => ({ id: l.id, name: l.name, ...(l.system ? { builtIn: true } : {}), background: l.background, objects: l.objects.map((o) => ({ id: o.id, kind: o.kind, rect: o.rect, ...(o.text ? { text: o.text } : {}) })) }))
+    case 'stage_layout': {
+      const l = await R.stageLayout(env, p.id)
+      return l
+    }
+    case 'outputs': {
+      const [outputs, themes, layouts, stage] = await Promise.all([R.outputs(env), R.themes(env), R.layouts(env), R.stageLayouts(env)])
+      const name = (list: Array<{ id: string; name: string }>, id: string | null | undefined): string | null => (id ? list.find((x) => x.id === id)?.name ?? null : null)
+      return outputs.map((o) => ({
+        id: o.id,
+        name: o.name,
+        role: o.role ?? 'audience',
+        enabled: o.enabled,
+        windowed: o.windowed,
+        displayId: o.displayId,
+        ...((o.role ?? 'audience') === 'stage'
+          ? { stageLayoutId: o.stageLayoutId ?? null, stageLayout: name(stage, o.stageLayoutId ?? stage[0]?.id) }
+          : { themeId: o.themeId, theme: name(themes, o.themeId), scriptureLayoutId: o.scriptureLayoutId, scriptureLayout: name(layouts, o.scriptureLayoutId), notesLayoutId: o.notesLayoutId }),
+        background: o.background ?? null,
+        showTimer: o.showTimer,
+        blackout: o.blackout,
+        layers: o.layers
+      }))
+    }
+    case 'displays':
+      return ctx.invoke('program:displays')
+    case 'program': {
+      const s = await ctx.invoke('program:state')
+      const itemName = (id: string): string | undefined => lib?.getItem(id)?.name
+      return {
+        outputOn: s.live,
+        blackout: s.blackout,
+        content: contentBrief(s.content, itemName),
+        media: s.media ? { type: s.media.type, assetId: s.media.assetId ?? null } : null,
+        props: s.props.map((x) => ({ id: x.id, name: x.name })),
+        messages: s.messages.map((m) => ({ id: m.id, name: m.name, text: m.text })),
+        stageMessage: s.stageMessage?.text ?? null,
+        next: contentBrief(s.next ?? null, itemName)
+      }
+    }
+    case 'timer': {
+      const state = await ctx.invoke('timer:state')
+      const loadedId = ctx.services.timer?.scheduleId() ?? null
+      const loaded = loadedId ? (await R.schedules(env)).find((s) => s.id === loadedId) : undefined
+      return {
+        ...state,
+        loadedSchedule: loaded ? { id: loaded.id, name: loaded.name, sessions: loaded.sessions.map((s) => ({ id: s.id, name: s.name, minutes: Math.round(s.duration / 6) / 10, ...(s.start ? { start: s.start } : {}), kind: s.kind ?? 'other', ...(s.triggerItemId ? { trigger: { itemId: s.triggerItemId, item: lib?.getItem(s.triggerItemId)?.name, slide: s.triggerSlideIndex ?? 0 } } : {}) })) } : null
+      }
+    }
+    case 'schedules': {
+      const loadedId = ctx.services.timer?.scheduleId() ?? null
+      return (await R.schedules(env)).map((s) => ({ id: s.id, name: s.name, sessions: s.sessions.length, minutes: Math.round(s.sessions.reduce((t, x) => t + x.duration, 0) / 60), ...(s.id === loadedId ? { loaded: true } : {}) }))
+    }
+    case 'schedule': {
+      const s = await R.schedule(env, p.id)
+      return p.full ? s : { id: s.id, name: s.name, sessions: s.sessions.map((x) => ({ id: x.id, name: x.name, minutes: Math.round(x.duration / 6) / 10, ...(x.start ? { start: x.start } : {}), kind: x.kind ?? 'other', ...(x.minister ? { minister: x.minister } : {}), ...(x.triggerItemId ? { trigger: { itemId: x.triggerItemId, item: lib?.getItem(x.triggerItemId)?.name, slide: x.triggerSlideIndex ?? 0 } } : {}), ...(x.playlistId ? { playlistId: x.playlistId } : {}), ...(x.presentationId ? { presentationId: x.presentationId } : {}), ...(x.autoLive ? { autoLive: x.autoLive } : {}) })) }
+    }
+    case 'director':
+      return ctx.invoke('director:state')
+    case 'translations': {
+      const b = ctx.settings().bible
+      return {
+        inUse: b.defaultTranslation,
+        starred: b.starred,
+        installed: (await R.translations(env)).map((t) => ({ id: t.id, name: t.name, language: t.language, ...(t.licensed ? { licensed: true } : {}) }))
+      }
+    }
+    case 'catalog': {
+      const list = await ctx.invoke('bible:catalog')
+      const filtered = list.filter((t) => matches(`${t.id} ${t.name}`, p.query) && (!p.kind || t.language === p.kind))
+      return page(filtered.map((t) => ({ id: t.id, name: t.name, language: t.language, installed: t.installed, ...(t.store ? { store: t.store.state, ...(t.store.price !== undefined ? { price: `${(t.store.price / 100).toFixed(2)} ${t.store.currency ?? ''}`.trim() } : {}) } : { free: true }) })), p, 40)
+    }
+    case 'verses': {
+      const ref = p.ref ?? p.query ?? p.id
+      if (!ref) throw new ActionError('verses needs ref, e.g. "John 3:16".')
+      const translation = p.translation ? (await R.translation(env, p.translation)).id : ctx.settings().bible.defaultTranslation
+      const refs = await ctx.invoke('bible:parseRef', ref)
+      if (!refs[0]) throw new ActionError(`"${ref}" is not a Bible reference.`)
+      const verses = await ctx.invoke('bible:verses', translation, refs[0])
+      return { ref: formatRef(refs[0]), translation, verses: verses.slice(0, 60).map((v) => ({ verse: `${v.chapter}:${v.verse}`, text: v.text })) }
+    }
+    case 'chapter': {
+      const ref = p.ref ?? p.query ?? p.id
+      if (!ref) throw new ActionError('chapter needs ref, e.g. "Psalm 23".')
+      const translation = p.translation ? (await R.translation(env, p.translation)).id : ctx.settings().bible.defaultTranslation
+      const refs = await ctx.invoke('bible:parseRef', ref)
+      if (!refs[0]) throw new ActionError(`"${ref}" is not a Bible reference.`)
+      const verses = await ctx.invoke('bible:chapter', translation, refs[0].book, refs[0].chapter)
+      return { book: refs[0].book, chapter: refs[0].chapter, translation, verses: verses.slice(0, 180).map((v) => ({ verse: v.verse, text: v.text })) }
+    }
+    case 'compare': {
+      const ref = p.ref ?? p.id
+      if (!ref) throw new ActionError('compare needs ref.')
+      const translations = (p.query ?? '').split(/[,\s]+/).filter(Boolean)
+      const all = translations.length ? translations : (await R.translations(env)).map((t) => t.id)
+      const out = await ctx.invoke('bible:compare', ref, all)
+      return Object.fromEntries(Object.entries(out).map(([t, vs]) => [t, vs.map((v) => v.text).join(' ')]))
+    }
+    case 'transcription': {
+      const t = ctx.settings().transcription
+      const status = await ctx.invoke('transcribe:status')
+      return { status: { state: status.state, mode: status.mode, elapsed: status.elapsed, ...(status.message ? { message: status.message } : {}), ...(status.setup ? { setup: status.setup } : {}) }, mode: t.mode, cloudProvider: t.cloudProvider, localModel: t.localModel, language: t.language, microphoneId: t.microphoneId, noiseReduction: t.noiseReduction, remoteUrl: t.remoteUrl }
+    }
+    case 'speech_models':
+      return ctx.invoke('transcribe:localModels')
+    case 'speech_engine': {
+      const [engine, gpu, installable] = await Promise.all([ctx.invoke('transcribe:localEngine'), ctx.invoke('transcribe:gpu'), ctx.invoke('transcribe:engineInstallable')])
+      return { engine, gpu, installable }
+    }
+    case 'transcripts':
+      return page(await ctx.invoke('transcribe:sessions'), p, 20)
+    case 'transcript': {
+      const session = p.id ? await ctx.invoke('transcribe:session', p.id) : ctx.services.transcription?.currentSession() ?? null
+      if (!session) throw new ActionError(p.id ? 'There is no such transcript.' : 'Nothing is being transcribed.')
+      const limit = Math.min(200, p.limit ?? 40)
+      return { id: session.id, title: session.title, lines: session.lines.slice(-limit).map((l) => l.text), verses: session.detections.slice(-20).map((d) => d.ref), notes: session.notes.slice(-20).map((n) => n.text) }
+    }
+    case 'recorder':
+      return { status: await ctx.invoke('recorder:status'), settings: ctx.settings().recorder }
+    case 'media': {
+      let list = await R.mediaList(env)
+      if (p.kind) list = list.filter((m) => m.kind === p.kind)
+      if (p.folderId !== undefined) {
+        const shelf = p.folderId === 'unfiled' ? null : (await R.mediaShelf(env, p.folderId)).id
+        list = list.filter((m) => (m.folderId ?? null) === shelf)
+      }
+      list = list.filter((m) => matches(m.name, p.query))
+      const shelves = new Map((await R.mediaShelves(env)).map((f) => [f.id, f.name]))
+      const paged = page(list, p, 40)
+      return { ...paged, entries: paged.entries.map((m) => ({ assetId: m.id, name: m.name, kind: m.kind, ...(m.width ? { width: m.width, height: m.height } : {}), ...(m.duration ? { duration: Math.round(m.duration) } : {}), shelf: m.folderId ? shelves.get(m.folderId) ?? null : null, ...(m.fit ? { fit: m.fit } : {}) })) }
+    }
+    case 'media_shelves':
+      return (await R.mediaShelves(env)).map((f) => ({ id: f.id, name: f.name, parentId: f.parentId }))
+    case 'settings': {
+      const all = redactSettings(ctx.settings()) as Record<string, unknown>
+      const section = p.section ?? p.id
+      const pick = section ? section.split('.').reduce<unknown>((at, k) => (at && typeof at === 'object' ? (at as Record<string, unknown>)[k] : undefined), all) : null
+      if (section && pick === undefined) throw new ActionError(`There is no settings section ${section}. Sections: ${Object.keys(all).join(', ')}.`)
+      const prefix = section ? `${section}.` : ''
+      const guide = Object.fromEntries(Object.entries(SETTINGS_GUIDE).filter(([k]) => !section || k.startsWith(prefix) || k === section).map(([k, v]) => [k, `${v.desc}${v.values ? ` [${v.values.join('|')}]` : ''}${v.min !== undefined ? ` (${v.min}–${v.max})` : ''}`]))
+      const byAction = Object.fromEntries(Object.entries(SETTINGS_BY_ACTION).filter(([k]) => !section || k.startsWith(prefix) || k === section))
+      if (!section) {
+        return { sections: Object.keys(all).filter((k) => k !== 'version'), meanings: guide, setByAction: byAction, note: 'Read one section for its values.' }
+      }
+      return { section, values: pick, meanings: guide, setByAction: byAction }
+    }
+    case 'account': {
+      const s = await ctx.invoke('account:state')
+      return { signedIn: s.signedIn, email: s.email, plan: s.plan, active: s.active, usage: s.usage, plans: PLAN_IDS.filter((id) => PLANS[id].available).map((id) => ({ id, name: PLANS[id].name, price: PLANS[id].price, blurb: PLANS[id].blurb })) }
+    }
+    case 'ai': {
+      const providers = await ctx.invoke('ai:providers')
+      const a = ctx.settings().ai
+      const inUse = providers.find((x) => x.id === a.defaultProvider) ?? providers.find((x) => x.configured)
+      const models = inUse ? await ctx.invoke('ai:models', inUse.id).catch(() => null) : null
+      return {
+        defaultProvider: a.defaultProvider || null,
+        defaultModel: a.defaultModel || null,
+        providers: providers.map((x) => ({ id: x.id, name: x.name, connected: x.configured })),
+        ...(models ? { modelsOf: models.id, models: models.models.filter((m) => !m.embedding).slice(0, 40).map((m) => m.id) } : {})
+      }
+    }
+    case 'server':
+      return ctx.invoke('server:status')
+    case 'network_peers':
+      return ctx.invoke('server:scan')
+    case 'midi': {
+      const m = ctx.settings().midi
+      return { ...m }
+    }
+    case 'hotkeys':
+      return ctx.settings().hotkeys
+    case 'permissions':
+      return ctx.invoke('system:permissions')
+    case 'app': {
+      const [info, disk] = await Promise.all([ctx.invoke('app:info'), ctx.invoke('system:disk').catch(() => null)])
+      return { version: info.version, platform: info.platform, arch: info.arch, store: info.store, folders: Object.keys(info.paths), disk }
+    }
+    case 'attachments':
+      return env.scope.attachments.map((a) => ({ id: a.id, name: a.name, kind: a.kind, ...(a.assetId ? { assetId: a.assetId } : {}), ...(a.width ? { width: a.width, height: a.height } : {}), ...(a.duration ? { duration: a.duration } : {}) }))
+    case 'attachment_text': {
+      const file = R.attachment(env, p.id)
+      if (!/\.(txt|md|csv|json|srt|lrc|text|chordpro|cho|pro)$/i.test(file.name)) {
+        throw new ActionError(`${file.name} is not plain text; import it with import_files instead.`)
+      }
+      const text = await ctx.invoke('doc:readTextFile', file.path)
+      return { name: file.name, text: text.length > 12000 ? `${text.slice(0, 12000)}…` : text }
+    }
+    case 'undo':
+      return env.undo.list().map((g) => ({ label: g.label, at: new Date(g.at).toISOString() }))
+    default:
+      throw new ActionError(`There is no scope "${p.scope}". Scopes: ${[...Object.keys(MAIN_SCOPES), ...Object.keys(RENDERER_SCOPES)].join(', ')}.`)
+  }
+}

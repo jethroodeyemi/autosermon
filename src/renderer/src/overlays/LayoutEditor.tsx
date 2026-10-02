@@ -533,7 +533,7 @@ const Editor: React.FC = () => {
     setImporting(true)
     try {
       const added = await window.autosermon['media:import']()
-      await refreshLibrary()
+      await refreshLibrary(['media'])
       const want = layout.background.type === 'video' ? 'video' : 'image'
       const first = added.find((a) => a.kind === want)
       if (first) setLayout((l) => ({ ...l, background: { ...l.background, assetId: first.id } }))

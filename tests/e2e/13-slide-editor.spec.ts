@@ -210,15 +210,15 @@ test.describe('inspector', () => {
     // Each row exposes its own select button and a visibility toggle.
     const rows = h.page.locator('[class*="layerMain"]')
     expect(await rows.count()).toBe(before + 1)
-    await expect(h.page.locator('[aria-label^="Hide "]').first()).toBeVisible()
+    await expect(h.page.locator('[data-screen-label="Slide editor"] [aria-label^="Hide "]').first()).toBeVisible()
   })
 
   test('hiding a layer through the list is reflected on the row', async () => {
-    const eye = h.page.locator('[aria-label^="Hide "]').first()
+    const eye = h.page.locator('[data-screen-label="Slide editor"] [aria-label^="Hide "]').first()
     await eye.click()
-    await expect(h.page.locator('[aria-label^="Show "]').first()).toBeVisible()
-    await h.page.locator('[aria-label^="Show "]').first().click()
-    await expect(h.page.locator('[aria-label^="Hide "]').first()).toBeVisible()
+    await expect(h.page.locator('[data-screen-label="Slide editor"] [aria-label^="Show "]').first()).toBeVisible()
+    await h.page.locator('[data-screen-label="Slide editor"] [aria-label^="Show "]').first().click()
+    await expect(h.page.locator('[data-screen-label="Slide editor"] [aria-label^="Hide "]').first()).toBeVisible()
   })
 })
 

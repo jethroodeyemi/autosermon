@@ -336,7 +336,7 @@ const mod: ServiceModule = {
           .join(' · ')
         media.update(asset.id, { name: result.title || asset.name, credit, folderId })
         await media.flush()
-        context.emit({ type: 'library:changed' })
+        context.emit({ type: 'library:changed', collections: ['media'] })
         return { ok: true as const, id: asset.id }
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)

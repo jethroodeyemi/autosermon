@@ -235,6 +235,7 @@ const constraint = (id: string | undefined, exact: boolean): MediaTrackConstrain
   !id || id === 'default' ? true : exact ? { deviceId: { exact: id } } : { deviceId: id }
 
 const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void> => {
+  ensureFormatProbe()
   const e = entries[kind]
   if (e.recorder) return
   releaseCapture(kind)
@@ -474,14 +475,25 @@ const runChain = (kind: CaptureKind, job: () => Promise<void>, quiet = false): v
 }
 
 /*
- * Start probing as soon as the app has a renderer.
+ * Probe once, when a camera or microphone is first opened — the Recorder
+ * screen, the audio-only recording, or a take started from anywhere.
  *
- * By the time anyone presses record the answer is cached, so the first take of
- * the morning is not the one that waits.
+ * It used to run at launch, and its test tone started the browser's audio
+ * process (about 100 MB) and a video encoder on every computer, including the
+ * ones that only ever present. Nothing waits for it: until it answers, a take
+ * records in WebM, which works everywhere, and the main process names the file
+ * from the bytes it receives (recorder.ts sniffExtension). Opening the camera
+ * takes longer than the probe, so a take started cold still usually gets the
+ * proven format.
  */
-if (typeof MediaRecorder !== 'undefined' && typeof document !== 'undefined') {
-  void provenMimeType('video')
-  void provenMimeType('audio')
+let probing = false
+const ensureFormatProbe = (): void => {
+  if (probing || typeof MediaRecorder === 'undefined' || typeof document === 'undefined') return
+  probing = true
+  for (const kind of ['video', 'audio'] as const) {
+    // The label on the Recorder screen names the format; repaint it once it is known.
+    void provenMimeType(kind).then(() => emit(kind))
+  }
 }
 
 const startRecording = async (

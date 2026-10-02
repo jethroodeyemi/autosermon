@@ -7,7 +7,8 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { DisplayLayout, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
+import type { DisplayLayout, LibraryCollection, ProgramState, StageLayout, Theme, TimerState } from '@shared/types'
+import type { LibraryLooks } from '@shared/ipc'
 import { ProgramView } from './components/slide/ProgramView'
 import { StageView } from './components/slide/StageView'
 import { useAssetResolver } from './lib/assets'
@@ -15,6 +16,9 @@ import { defaultLayouts, defaultStageLayouts } from '@shared/defaults'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { preloadSlideFonts } from './lib/fonts'
 import './theme/global.css'
+
+/** The library collections an output paints with (LibraryLooks); a change to any other is not fetched for. */
+const LOOKS = new Set<LibraryCollection>(['layouts', 'themes', 'stageLayouts', 'items'])
 
 preloadSlideFonts()
 
@@ -103,30 +107,35 @@ const Projection: React.FC = () => {
   }, [])
 
   useEffect(() => {
+    /*
+     * What this window paints with — layouts, themes, stage layouts and item
+     * names — and not the library: that is every song's slides, tens of
+     * megabytes for a large one, fetched again by every screen at each change.
+     */
+    const adopt = (looks: LibraryLooks): void => {
+      if (looks.layouts.length) setLayouts(looks.layouts)
+      setThemes(looks.themes)
+      if (looks.stageLayouts.length) setStageLayouts(looks.stageLayouts)
+      setItemNames(new Map(Object.entries(looks.itemNames)))
+    }
     void (async () => {
-      const [p, t, snap] = await Promise.all([
+      const [p, t, looks] = await Promise.all([
         window.autosermon['program:state'](),
         window.autosermon['timer:state'](),
-        window.autosermon['library:snapshot']()
+        window.autosermon['library:looks']()
       ])
       setProgram(p)
       setTimer(t)
-      if (snap.layouts.length) setLayouts(snap.layouts)
-      setThemes(snap.themes)
-      if (snap.stageLayouts?.length) setStageLayouts(snap.stageLayouts)
-      setItemNames(new Map(snap.items.map((i) => [i.id, i.name])))
+      adopt(looks)
     })()
 
     return window.autosermon.on((e) => {
       if (e.type === 'program:state') setProgram(e.state)
       else if (e.type === 'timer:state') setTimer(e.state)
       else if (e.type === 'library:changed') {
-        void window.autosermon['library:snapshot']().then((s) => {
-          if (s.layouts.length) setLayouts(s.layouts)
-          setThemes(s.themes)
-          if (s.stageLayouts?.length) setStageLayouts(s.stageLayouts)
-          setItemNames(new Map(s.items.map((i) => [i.id, i.name])))
-        })
+        // A change that names only what this window does not paint with is not fetched for.
+        if (e.collections && !e.collections.some((c) => LOOKS.has(c))) return
+        void window.autosermon['library:looks']().then(adopt)
       }
     })
   }, [])

@@ -633,6 +633,8 @@ export const defaultStageLayouts = (): StageLayout[] => {
     rect,
     style: stageTextStyle(style),
     ...(text === undefined ? {} : { text }),
+    // A message box flashes when a message goes up, so the platform notices it.
+    ...(kind === 'message' ? { flash: { on: true, color: '#e5484d' } } : {}),
     visible: true
   })
   const mono = { fontFamily: 'Geist Mono', fontWeight: 500 }

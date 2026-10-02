@@ -6,11 +6,12 @@
  * here is the chrome around it: selection ring, live outline, slide number,
  * song-section chip and the two quick actions from the design.
  */
-import React, { useCallback, useRef, useState } from 'react'
+import React from 'react'
 import type { Layer, Slide } from '@shared/types'
 import { makeId } from '@shared/defaults'
 import { SlideView } from '@/components/slide/SlideView'
 import { copiedLayerId } from '@/lib/theme'
+import { useAssetResolver } from '@/lib/assets'
 import { useStore } from '@/store'
 import { Button, cx } from '@/components/ui'
 import { SlideActionBadges } from './slideActions'
@@ -64,9 +65,6 @@ export interface SlideCardProps {
   groupColor?: string
   draggable: boolean
   dropSide: 'left' | 'right' | null
-  timerSeconds: number
-  timerActive: boolean
-  resolveAsset: (id: string) => string | undefined
   onSelect: (index: number, e: React.MouseEvent) => void
   onGoLive: (index: number) => void
   onEdit: (index: number) => void
@@ -77,7 +75,47 @@ export interface SlideCardProps {
   onDragEnd: () => void
 }
 
-export const SlideCard: React.FC<SlideCardProps> = ({
+/** True when a slide draws the countdown, the only thing on a thumbnail that changes by itself. */
+const drawsTimer = (slide: Slide): boolean => slide.layers.some((l) => l.kind === 'timer')
+
+/**
+ * The thumbnail itself.
+ *
+ * Its own asset resolver, so a picture arriving repaints the cards that draw
+ * it and no others; and the clock read only by a slide that shows one, so a
+ * running timer redraws the timer slides instead of the whole deck.
+ */
+const Thumb: React.FC<{ slide: Slide; width: number }> = ({ slide, width }) => {
+  const resolveAsset = useAssetResolver()
+  if (drawsTimer(slide)) return <TimedThumb slide={slide} width={width} resolveAsset={resolveAsset} />
+  return <SlideView transparency still deferFit slide={slide} width={width} resolveAsset={resolveAsset} />
+}
+
+const TimedThumb: React.FC<{ slide: Slide; width: number; resolveAsset: (id: string) => string | undefined }> = ({
+  slide,
+  width,
+  resolveAsset
+}) => {
+  const timerSeconds = useStore((st) => st.timer?.remaining ?? 0)
+  const timerActive = useStore((st) => st.timer?.running ?? false)
+  // The session running now, as the screens show it, so the thumbnail matches them.
+  const timerLabel = useStore((st) => st.timer?.currentSessionName ?? undefined)
+  return (
+    <SlideView
+      transparency
+      still
+      deferFit
+      slide={slide}
+      width={width}
+      timerSeconds={timerSeconds}
+      timerActive={timerActive}
+      timerLabel={timerLabel}
+      resolveAsset={resolveAsset}
+    />
+  )
+}
+
+const SlideCardView: React.FC<SlideCardProps> = ({
   slide,
   index,
   width,
@@ -87,9 +125,6 @@ export const SlideCard: React.FC<SlideCardProps> = ({
   groupColor,
   draggable,
   dropSide,
-  timerSeconds,
-  timerActive,
-  resolveAsset,
   onSelect,
   onGoLive,
   onEdit,
@@ -99,8 +134,6 @@ export const SlideCard: React.FC<SlideCardProps> = ({
   onDrop,
   onDragEnd
 }) => {
-  // The session running now, as the screens show it, so the thumbnail matches them.
-  const timerLabel = useStore((st) => st.timer?.currentSessionName ?? undefined)
   const num = String(index + 1).padStart(2, '0')
   const tip = held
     ? `Slide ${index + 1}${slide.title ? ` · ${slide.title}` : ''} · hidden while ${held}`
@@ -137,15 +170,12 @@ export const SlideCard: React.FC<SlideCardProps> = ({
       }}
       onContextMenu={(e) => onContext(index, e)}
     >
-      <div className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}>
-        <SlideView transparency still
-          slide={slide}
-          width={width - 2}
-          timerSeconds={timerSeconds}
-          timerActive={timerActive}
-          timerLabel={timerLabel}
-          resolveAsset={resolveAsset}
-        />
+      <div
+        className={cx(s.thumb, selected && s.thumbSelected, live && s.thumbLive, held && s.thumbHeld)}
+        // The frame the thumbnail's text fit watches to know when it is near view (SlideView deferFit).
+        data-fit-cell=""
+      >
+        <Thumb slide={slide} width={width - 2} />
         {slide.actions?.length ? <SlideActionBadges actions={slide.actions} /> : null}
       </div>
 
@@ -182,3 +212,6 @@ export const SlideCard: React.FC<SlideCardProps> = ({
     </div>
   )
 }
+
+/** Memoised: a card redraws when its slide, its marks or its size change — not when the deck does. */
+export const SlideCard = React.memo(SlideCardView)

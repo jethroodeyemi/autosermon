@@ -690,6 +690,10 @@ const coerceStageObject = (v: unknown): StageObject | null => {
     if (typeof v.timer.overrunColor === 'string' && v.timer.overrunColor) timer.overrunColor = v.timer.overrunColor
     object.timer = timer
   }
+  // A stage message box's flash: off unless it says on.
+  if (object.kind === 'message' && isRecord(v.flash)) {
+    object.flash = { on: v.flash.on === true, color: str(v.flash.color).trim() || '#e5484d' }
+  }
   return object
 }
 

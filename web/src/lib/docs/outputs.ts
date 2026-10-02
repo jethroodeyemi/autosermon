@@ -225,7 +225,7 @@ export const OUTPUTS: DocGroup = {
           p: 'A stage layout arranges what a stage screen shows. New libraries start with Current & next, Pictures, Words only and Countdown.',
           list: [
             'To edit one, open the Stage tab beside Props and Messages and click Edit, or go to Settings → Themes → Stage.',
-            'Add objects from the toolbar: the current slide’s text, picture or notes, the next slide’s text or picture, Clock, Timer, Stage message, Item, Group, Text and Output. An Output object shows another screen, live, as it shows.',
+            'Add objects from the toolbar: the current slide’s text, picture or notes, the next slide’s text or picture, Clock, Timer, Stage message, Item, Group, Text and Output. With a verse up, next is the verse after it. An Output object shows another screen, live, as it shows.',
             'Drag an object to move it and its handles to resize it. Shift-click or Ctrl-click selects several. Drag a row in Objects to put it in front of or behind another.',
             'The inspector’s Shape tab sets the position, size, rotation, opacity, fill, border, shadow and corners, and Visibility: show an object only when, say, the stage message has text. The Text tab sets the font, size, colour, alignment, outline and shadow.',
             'The slide editor’s keys work here: Delete, Ctrl+C, X, V and D, Ctrl+Z and Ctrl+Y, Ctrl+A, the arrows to nudge, Ctrl+S to save.',
@@ -239,7 +239,7 @@ export const OUTPUTS: DocGroup = {
             'Type the message and click Show. Click Show again to change it while it is up.',
             'Click Hide to take it down.'
           ],
-          note: 'The message shows only on stage screens whose layout has a Stage message object.'
+          note: 'The message shows only on stage screens whose layout has a Stage message object. Its box flashes a few times when the message goes up or changes; turn this off, or change the colour, with Flash when shown in the stage layout editor.'
         },
         {
           h: 'A multiview of your own',

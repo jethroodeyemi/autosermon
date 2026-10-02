@@ -181,6 +181,65 @@ export const RUNNING: DocGroup = {
       ]
     },
 
+    /* -------------------------------------------------------------- assistant */
+    {
+      id: 'assistant',
+      title: 'The assistant',
+      crumb: 'Running a service / The assistant',
+      lede: 'Ask for anything you can do in AutoSermon, in your own words, and the assistant does it.',
+      sections: [
+        {
+          h: 'Opening it',
+          p: 'Press Shift+A, or Assistant in the header. It opens beside the screen you are on. + starts a new conversation.'
+        },
+        {
+          h: 'What it can do',
+          p: 'What the app’s screens do: slides and songs, playlists, props, messages, themes, stage screens, outputs, the timer and schedules, scripture, transcription, recording, media, settings, imports, exports and backups.',
+          list: [
+            'Make a slide that says Welcome to church, in Sample Service.',
+            'Create a prop with our logo in the top right corner.',
+            'Create a schedule for Sunday: worship 20 minutes, announcements 5, sermon 40.',
+            'Show “Wrap up in 5 minutes” to the band.',
+            'Use the second microphone for transcription.',
+            'Back up everything.'
+          ],
+          note: 'When it needs something you have not said, such as a file, which item, a size or a start time, it asks, and lists the choices.'
+        },
+        {
+          h: 'Files',
+          p: 'Press the paperclip, or drop files on the drawer.',
+          list: [
+            'Pictures, videos and audio go into the media library at once, ready to place.',
+            'Presentations and documents wait until you ask for them to be imported. It asks which folder they go in, or which item they join.'
+          ]
+        },
+        {
+          h: 'What it asks first',
+          list: [
+            'Deleting, or removing or rewriting what is already there, shows a card naming exactly what goes, with Confirm and Cancel. Taking songs out of a playlist, replacing a slide’s words and restyling a theme are examples. Nothing happens until you press Confirm.',
+            'Adding to something, or making something new, does not ask.',
+            'Changing what the screens show happens when you ask for it, and shows the same card when you did not.',
+            'Under each reply is a line for each thing it did. Open on a line shows what it made.'
+          ]
+        },
+        {
+          h: 'Keys and passwords',
+          p: 'Do not type an API key, password or PIN into the assistant. One typed there is removed before anything is sent or kept, and the Settings page it belongs on opens. Purchases only open the checkout in your browser.'
+        },
+        {
+          h: 'Undo and Stop',
+          list: [
+            'Undo that puts back what the assistant’s last request changed.',
+            'Stop, in place of Send while it works, ends the request.'
+          ]
+        },
+        {
+          h: 'What it needs',
+          p: 'AutoSermon Cloud, when you are signed in, or your own key under Settings → AI providers. On AutoSermon Cloud each request uses AI credits. To turn it off, use Settings → AI providers → AI assistant.'
+        }
+      ]
+    },
+
     /* ---------------------------------------------------------------- hotkeys */
     {
       id: 'hotkeys-midi',
