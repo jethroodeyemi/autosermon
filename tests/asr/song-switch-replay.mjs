@@ -118,7 +118,20 @@
  * minute is sung (A and B worse); and a named song's pairs counted over the
  * whole half minute rather than one window (a foreign song up 1800 s in B+s03).
  *
- *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
+ * Measured on 2 Oct 2026: the hook hold (hookHeld in director/songs.ts). A song
+ * of AGREE_PAIRS word pairs or fewer, one phrase repeated, takes the screens
+ * only while the gate hears music, on a line whose own new words carry two of
+ * its pairs, and not from a song sung in the last SWITCH_AFTER_MS. HOOK=0
+ * turns it off; a log says in its start row whether it ran (rules.hookHold),
+ * and CHECK replays it so. Every log above, the s05/s08/s14 runs of 14 Sep, the
+ * NVIDIA slices of s14 and s16, s16's whole runs and s02-s11 rebuilt from their
+ * reports replay identically with it but s08, where it takes out "Every
+ * Mountain Move" said over the In Every Situation medley (482 s) and in the
+ * sermon (2500 s), the leader declaring it at 6:47-6:59, and a wrong switch
+ * at 13:47 (14 Sep); another song up 8.5 -> 7.8% and 9.4 -> 9.0%, and nothing
+ * entered later.
+ *
+ *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
  *     [CHECK_RULE=1] ... tests/asr/song-switch-replay.mjs <svc>
@@ -136,6 +149,7 @@ const {
   SongIndex,
   fastMove,
   followsSongUp,
+  hookHeld,
   lyricKeys,
   movesForward,
   newWordsAgree,
@@ -249,7 +263,9 @@ const RULES = {
   spoken: process.env.SPOKEN !== '0',
   wholeGate: process.env.WHOLE_GATE !== '0',
   // The switch's 15 s counted from the last line whose own new words agreed (newWordsAgree); SUNG_SWITCH=0 for any line.
-  sungSwitch: process.env.SUNG_SWITCH !== '0'
+  sungSwitch: process.env.SUNG_SWITCH !== '0',
+  // A song of HOOK_PAIRS word pairs or fewer does not take the screens from a song still sung (hookHeld); HOOK=0 to measure it.
+  hookHold: process.env.HOOK !== '0'
 }
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
@@ -299,8 +315,13 @@ const reportingAt = (at) => {
 /* The rules the app ran when it recorded this log: its 'start' row says, and a log from before them has none. */
 const startRow = events.find((e) => e.k === 'start' && e.rules)
 const RECORDED_RULES = startRow
-  ? { spoken: Boolean(startRow.rules.spokenFollow), wholeGate: Boolean(startRow.rules.wholeLineGate), sungSwitch: Boolean(startRow.rules.sungSwitch) }
-  : { spoken: false, wholeGate: false, sungSwitch: false }
+  ? {
+      spoken: Boolean(startRow.rules.spokenFollow),
+      wholeGate: Boolean(startRow.rules.wholeLineGate),
+      sungSwitch: Boolean(startRow.rules.sungSwitch),
+      hookHold: Boolean(startRow.rules.hookHold)
+    }
+  : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false }
 
 const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
 const truth = truthOf(P.svc)
@@ -525,6 +546,17 @@ const simulate = (switching, inject, idx, rules = RULES) => {
               lastAgreedAt = e.at
             }
           }
+        } else if (
+          rules.hookHold &&
+          hookHeld(
+            idx.pairCount(m.itemId),
+            position ? e.at - lastSungAt : Infinity,
+            idx.pairsInSong(newWords, m.itemId),
+            reporting ? voiced : undefined
+          )
+        ) {
+          // takeSongLine: a song that is one short phrase goes up only while sung, over nothing still sung.
+          stop('hook: held')
         } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)) {
           show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
           lastAgreedAt = e.at
@@ -836,7 +868,7 @@ console.log(
   `== ${LOGKEY}  ${P.label}\n   ${P.file}  from ${P.from}  covers ${clock(logStart)}-${clock(until)}  fast path ${ORDER}  playlist ${listLabel}\n` +
     `   segments ${segs.length ? segs.map((s) => `${clock(s.at)} ${s.kind}`).join(', ') : 'none recorded: all taken as singing'}` +
     `${RECORDED_SWITCHING ? `\n   recorded with the switch (${recordedSwitches.length} of its shows were switches): the model path's shows are found with it on` : ''}` +
-    `\n   gate rules: same-song bar in speech ${RULES.spoken ? 'on' : 'off'}, whole-line gate ${RULES.wholeGate ? 'on' : 'off'}; ` +
+    `\n   gate rules: same-song bar in speech ${RULES.spoken ? 'on' : 'off'}, whole-line gate ${RULES.wholeGate ? 'on' : 'off'}, hook hold ${RULES.hookHold ? 'on' : 'off'}; ` +
     `the log was recorded with ${startRow ? `the bar ${RECORDED_RULES.spoken ? 'on' : 'off'} and the gate ${RECORDED_RULES.wholeGate ? 'on' : 'off'}` : 'neither (it has no start row)'}`
 )
 

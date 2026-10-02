@@ -49,6 +49,7 @@ import {
   SongIndex,
   fastMove,
   followsSongUp,
+  hookHeld,
   newWordsAgree,
   shouldFollow,
   staleReturn,
@@ -1003,6 +1004,16 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean, searc
       lastAgreedAt = at
       return true
     }
+  } else if (
+    hookHeld(
+      searching.pairCount(match.itemId),
+      position ? at - lastSungAt : Infinity,
+      searching.pairsInSong(newWords, match.itemId),
+      reporting ? voicedShare(at) : undefined
+    )
+  ) {
+    // A song that is one short phrase goes up only while it is being sung, over nothing still sung. See `hookHeld`.
+    return false
   } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits, reporting ? voicedShare(at) : undefined)) {
     // A switch, never an entry: with nothing up only SongEntry puts a song there.
     const singingItem = segmentSings(tracker.state.kind)
@@ -1776,7 +1787,12 @@ const start = async (): Promise<void> => {
   gateSlices = []
   minuteSlices = []
   // Which rules this run follows, so a replay of its log can check it under the same ones.
-  follow({ k: 'start', at: 0, rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true }, wall: Date.now() })
+  follow({
+    k: 'start',
+    at: 0,
+    rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true, hookHold: true },
+    wall: Date.now()
+  })
   serviceMs = 0
   serviceKnown = false
   votedText = new Map()

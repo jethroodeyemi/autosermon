@@ -258,16 +258,22 @@ export class SongIndex {
   /** Inverse document frequency per gram, so rare phrases decide matches. */
   private readonly idf = new Map<string, number>()
   private readonly order = new Map<Id, number>()
+  /** Every word pair each song's own slides hold — see `hookHeld`. */
+  private readonly songPairs = new Map<Id, Set<string>>()
 
   constructor(items: ServiceItem[]) {
     const real: Indexed[] = []
     items.forEach((item, position) => {
       if (item.kind !== 'song') return
       this.order.set(item.id, position)
+      const pairs = new Set<string>()
+      this.songPairs.set(item.id, pairs)
       item.slides.forEach((slide, slideIndex) => {
         const keys = lyricKeys(slideText(slide))
         if (!keys.length) return
-        real.push({ itemId: item.id, slideIndex, keys, grams: gramsOf(keys), words: keys.length })
+        const grams = gramsOf(keys)
+        for (const gram of grams) if (gram.includes(PAIR)) pairs.add(gram)
+        real.push({ itemId: item.id, slideIndex, keys, grams, words: keys.length })
       })
     })
 
@@ -347,6 +353,20 @@ export class SongIndex {
       if (gram.includes(PAIR) && slide.grams.has(gram)) pairs += 1
     }
     return pairs
+  }
+
+  /** How many distinct word pairs a song's own slides hold, all of them together. */
+  pairCount(itemId: Id): number {
+    return this.songPairs.get(itemId)?.size ?? 0
+  }
+
+  /** How many distinct word pairs of `heard` are a song's own, on any of its slides. */
+  pairsInSong(heard: string, itemId: Id): number {
+    const pairs = this.songPairs.get(itemId)
+    if (!pairs) return 0
+    let n = 0
+    for (const gram of gramsOf(lyricKeys(heard))) if (gram.includes(PAIR) && pairs.has(gram)) n += 1
+    return n
   }
 
   private weight(grams: Set<string>): number {
@@ -1104,6 +1124,73 @@ export const switchesSooner = (
   voicedShare >= SWITCH_VOICED_SHARE &&
   match.fresh >= SWITCH_PAIRS &&
   match.cover >= AGREE_COVER
+
+/**
+ * The most distinct word pairs a song's whole lyric can hold and be a hook:
+ * the three the entry bar asks of one line. See `hookHeld`.
+ */
+export const HOOK_PAIRS = AGREE_PAIRS
+/** The hook's own word pairs a line's new words must carry: what a switch asks of a whole line. */
+export const HOOK_NEW_PAIRS = SWITCH_PAIRS
+
+/**
+ * Whether a line naming a hook is kept off the screens.
+ *
+ * A hook is a song whose whole lyric holds no more distinct word pairs than
+ * the entry bar asks of one line: one short phrase, repeated. The bar trusts
+ * three consecutive pairs because only singing a song produces them, and for
+ * a hook those three pairs are the whole song, which is also its title, and a
+ * leader says the title. On s08 (2 Oct, NVIDIA) "Every Mountain Move" is
+ * "Every mountain move oh" fifteen times over, and "now" and "move" share a
+ * sound key, so two sentences said over the room carried all three pairs:
+ *
+ *   482 s, the leader over the band while the room sang the In Every Situation
+ *   medley: "it's time to declare now that every 12 pounds will come alive and
+ *   every mountain we move". The medley's own words had agreed seconds before;
+ *   the hook took the screens for about twenty seconds of it.
+ *   2500 s, The WORD, the preacher: "Mountain be thou move, and every mountain
+ *   standing in the way of the people of God". The hook went up over the
+ *   sermon, the gate calling 0.30 of the last ten seconds voiced.
+ *
+ * So a hook is trusted no further than the switch: it takes the screens only
+ * while the gate hears music (where the gate reports), only on a line whose
+ * own new words carry two of its pairs, and never from a song whose own words
+ * were heard in the last `SWITCH_AFTER_MS`. The new words because the match is
+ * made over the last half minute: after the leader says the hook, every line
+ * names it for a while, whatever is being said now. No longer song is affected.
+ *
+ * Replayed (song-switch-replay.mjs, HOOK=0 against the rule) over every
+ * follower log kept: s14 runs A to D, its Sep 14 run and seven NVIDIA and
+ * whisper slices of its worship and three of its sermon; s12 three ways; s13;
+ * s15; s05; s16's eight slices and two whole runs; s02-s11 rebuilt from their
+ * reports; and both s08s. Every log but s08 is unchanged. On s08:
+ *
+ *                       song entries     another song up   right song up
+ *   s08 2 Oct (NVIDIA)    20 -> 16         8.5 -> 7.8%       15.0 -> 15.2%
+ *   s08 14 Sep (whisper)  18 -> 15         9.4 -> 9.0%       13.0 -> 13.4%
+ *
+ * Gone on 2 Oct: the hook at 482 s and the medley's switch back, the hook in
+ * the sermon, and the leader's "we are going to say that every mountain will
+ * move" at 6:59 (gate 0.20), which the captions count as the song because they
+ * hear him say it. On 14 Sep: that declaration again, and a wrong switch at
+ * 13:47 whose new words carried one pair of the hook, with its correction. No
+ * song went up later anywhere. (The 2 Oct log is rebuilt from its saved
+ * transcript, sentences timed by word count, and 14 Sep's gate verdicts for the
+ * same audio; the run kept no follower log.)
+ */
+export const hookHeld = (
+  songPairs: number,
+  /** Since the song up was last sung (`newWordsAgree`, or it went up); Infinity with nothing up. */
+  sinceSungMs: number,
+  /** The hook's own word pairs in the line's new words. */
+  newPairs: number,
+  /** The share of the gate's recent verdicts called voiced, or undefined when no gate is reporting. */
+  voicedShare?: number
+): boolean =>
+  songPairs <= HOOK_PAIRS &&
+  (sinceSungMs < SWITCH_AFTER_MS ||
+    newPairs < HOOK_NEW_PAIRS ||
+    (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE))
 
 /** Word pairs a settled line naming the song up must carry while the gate hears speech. */
 export const SPOKEN_FOLLOW_PAIRS = 1
