@@ -466,7 +466,13 @@ export function usageOf(json: Record<string, unknown>, sent: Upstream): { prompt
 const PASSING_REFUSAL_RETRIES = 2
 const PASSING_REFUSAL_GAP_MS = 400
 
-/** One POST to DigitalOcean. Returns the parsed answer, or the refusal to send. */
+/**
+ * One POST to DigitalOcean. Returns the parsed answer, or the refusal to send.
+ *
+ * package.json pins Node 22 for this fetch: from Node 26 it speaks HTTP/2 over
+ * one pooled session, and a single corrupt TLS record (BAD_RECORD_MAC) leaves
+ * that session dead, so every later request fails until the server restarts.
+ */
 async function post(
   key: string,
   body: Record<string, unknown>

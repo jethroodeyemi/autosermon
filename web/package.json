@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "AutoSermon marketing site, account workspace, and the AutoSermon Cloud gateway.",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "next dev -p 3000",
     "build": "prisma generate && next build",
