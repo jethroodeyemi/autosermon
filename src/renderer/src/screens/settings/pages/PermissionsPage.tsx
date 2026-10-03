@@ -3,7 +3,8 @@
  *
  * Reads the real operating-system permission state and the real device counts;
  * nothing here is simulated. Requesting is only meaningful for the microphone
- * and camera, so the network row offers a re-check instead.
+ * and camera. The network row reports whether the computer is online, and its
+ * button reads that again.
  */
 import React, { useCallback, useEffect, useState } from 'react'
 import type { PermissionState } from '@shared/ipc'
@@ -23,6 +24,13 @@ const LABEL: Record<string, string> = {
   granted: 'Granted',
   denied: 'Denied',
   restricted: 'Restricted',
+  unknown: 'Unknown'
+}
+
+/** A computer has no network permission to deny; this row says whether it is online. */
+const NETWORK_LABEL: Record<string, string> = {
+  granted: 'Online',
+  denied: 'Offline',
   unknown: 'Unknown'
 }
 
@@ -136,8 +144,9 @@ export const PermissionsPage: React.FC = () => {
           />
           <StatusRow
             label="Network"
-            status={LABEL[state('network')] ?? 'Unknown'}
-            tone={TONE[state('network')] ?? 'idle'}
+            desc="Web display, AI providers and updates"
+            status={NETWORK_LABEL[state('network')] ?? 'Unknown'}
+            tone={state('network') === 'denied' ? 'warn' : (TONE[state('network')] ?? 'idle')}
             button="Check"
             busy={loading}
             onClick={() => void refresh()}
