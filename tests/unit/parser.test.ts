@@ -240,6 +240,8 @@ describe('a full stop between a chapter and a number', () => {
     // s13: a range's end is not a chapter the book does not have ("24. Nine…" in Mark, which has 16).
     expect(parseReferences('Mark 9:23-24. Nine twenty three to twenty four').map(formatRef)).toEqual(['Mark 9:23-24'])
     expect(parseReferences('Mark 9:23-24. Twenty three').map(formatRef)).toEqual(['Mark 9:23-24'])
+    // s14: "Mark chapter 11. Chapter 11, verse 22" — the second 11 opens a reference of its own.
+    expect(parseReferences('Mark 11. 11:22, very quickly').map(formatRef)).toEqual(['Mark 11:22'])
     // A piece the engine settled cut right after the next sentence's chapter: nothing after it to tell by.
     expect(parseReferences('in Luke. 17:11-19. 17').map(formatRef)).toEqual(['Luke 17:11-19'])
     expect(parseReferences('Luke 17:11-19. 18').map(formatRef)).toEqual(['Luke 17:11-19'])

@@ -446,6 +446,14 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     const colonEnd = at(COLON, s, i)
     if (colonEnd >= 0) {
       const v = intAt(s, colonEnd)
+      /*
+       * Nor when the number after a spaced full stop has a chapter and verse
+       * of its own: s14's "Mark chapter 11. Chapter 11, verse 22" came out
+       * "Mark 11. 11:22", and Mark 11:11 went on the screens.
+       */
+      const ownReference = /^[ \t]*\.[ \t]+$/.test(s.slice(i, colonEnd)) && /^[ \t]*[:.]\d/.test(s.slice(INT.lastIndex))
+      // The speaker said the reference again, the book left off: read it from there.
+      if (v >= 0 && ownReference) return parseBody(s, colonEnd, book)
       if (v >= 0 && !opensSentence(s, i, colonEnd, INT.lastIndex)) {
         verse = v
         i = INT.lastIndex
