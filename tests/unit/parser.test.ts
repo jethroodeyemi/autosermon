@@ -274,6 +274,12 @@ describe('two verses joined by "and"', () => {
    * read as Psalm 133 and went up over the verse. Four digits are no chapter,
    * and the front three of them are not one either.
    */
+  /* s08, 2 October: "1:8" after "Psalm 118." is the chapter's digits garbled, not Psalm 1:8, which does not exist. */
+  it('does not re-read a reference said again that the book does not have', () => {
+    expect(parseReferences('Psalm 118. 1:8 verses 10 to 12.').map(formatRef)).toEqual(['Psalms 118:1'])
+    expect(parseReferences('Mark 11. 11:22').map(formatRef)).toEqual(['Mark 11:22'])
+  })
+
   it('reads nothing out of the front of a longer number', () => {
     expect(parseReferences('Psalm 1338 888')).toHaveLength(0)
     expect(parseReferences('Psalm chapter 138 verse 8? Psalm 1338 888').map(formatRef)).toEqual(['Psalms 138:8'])

@@ -458,7 +458,20 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
        * of its own: s14's "Mark chapter 11. Chapter 11, verse 22" came out
        * "Mark 11. 11:22", and Mark 11:11 went on the screens.
        */
-      const ownReference = /^[ \t]*\.[ \t]+$/.test(s.slice(i, colonEnd)) && /^[ \t]*[:.]\d/.test(s.slice(INT.lastIndex))
+      /*
+       * And only when the reference said again is one the book has. s08's
+       * "Psalm 118. 1:8 verses 10 to 12" is the chapter's digits said again,
+       * garbled, and Psalm 1 has six verses: read again it named nothing, and
+       * the 10 to 12 the speaker gave after it was lost with it.
+       */
+      const restated = /^[ \t]*[:.](\d{1,3})(?!\d)/.exec(s.slice(INT.lastIndex))
+      const ownReference =
+        /^[ \t]*\.[ \t]+$/.test(s.slice(i, colonEnd)) &&
+        restated !== null &&
+        v >= 1 &&
+        v <= book.chapters &&
+        Number(restated[1]) >= 1 &&
+        Number(restated[1]) <= verseCount(book.index, v)
       // The speaker said the reference again, the book left off: read it from there.
       if (v >= 0 && ownReference) return parseBody(s, colonEnd, book)
       if (v >= 0 && !opensSentence(s, i, colonEnd, INT.lastIndex)) {
