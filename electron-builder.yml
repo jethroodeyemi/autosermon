@@ -16,8 +16,16 @@ directories:
 files:
   - out/**/*
   - package.json
+  # FreeType's source, which nothing compiles (below); each platform keeps its own build of it.
+  - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
 
 afterPack: scripts/after-pack.cjs
+
+# The one native module is FreeType, which the ATEM library draws multiview
+# labels with. It comes built for every platform, in a form Electron loads as
+# it is, so nothing is rebuilt: a rebuild compiles it from source, which the
+# build machines cannot do.
+npmRebuild: false
 
 # Bible translations and other read-only payloads ride along unpacked so they can
 # be streamed from disk rather than unpacked out of the asar at runtime.
@@ -49,6 +57,13 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+  # Another platform's library in the bundle would be signed and notarized as if it were the Mac's.
+  # A platform's list of only exclusions starts from everything, so each repeats the whole list.
+  files:
+    - out/**/*
+    - package.json
+    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
+    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{linux,win32}-*/**'
   extendInfo:
     NSMicrophoneUsageDescription: AutoSermon listens to the service so it can transcribe the sermon and detect scripture references.
     NSCameraUsageDescription: AutoSermon records video of your service when you start the recorder.
@@ -73,6 +88,11 @@ win:
       arch: [x64]
   icon: build/icon.ico
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
+  files:
+    - out/**/*
+    - package.json
+    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
+    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{linux,darwin}-*/**'
 
 # The portable build's own name: win.artifactName ends in -setup, and the two
 # would otherwise write the same file.
@@ -119,6 +139,11 @@ linux:
   icon: build/icon.png
   maintainer: AutoSermon
   artifactName: ${productName}-${version}-${arch}.${ext}
+  files:
+    - out/**/*
+    - package.json
+    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
+    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{darwin,win32}-*/**'
   # A Linux program carries no icon of its own; the windows are given this one (windows.ts).
   extraResources:
     - from: build/icon.png
