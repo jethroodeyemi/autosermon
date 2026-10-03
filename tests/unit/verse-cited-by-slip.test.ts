@@ -87,6 +87,32 @@ describe('a verse cited with the wrong chapter', () => {
     expect(found).toEqual(['Luke 17:11-19', 'Luke 11:19'])
   })
 
+  /* The s12 re-play of 2 October: "119" written as "19", and the verse read straight after. */
+  it('gives way to the verse one digit away that is being read', () => {
+    const found = raised((d, wait) => {
+      const said = 'The word of God. The word of God. Psalm 19, verse 11 said, I have hidden your word in my heart.'
+      d.onFinalLine(said)
+      wait(3_000)
+      d.onFinalLine(`${said} That I may not sin against you.`)
+    })
+    expect(found).toEqual(['Psalms 19:11', 'Psalms 119:11'])
+  })
+
+  /* s14, five recorded runs: "Romans 10 19 says, that if thou shalt confess with thy mouth" is Romans 10:9. */
+  it('reads a digit added as well as one dropped', () => {
+    const found = raised((d) => {
+      d.onFinalLine('Romans 10 19 says that if thou shall confess with thine mouth the Lord Jesus and shall believe that God has risen him from the dead')
+    })
+    expect(found).toEqual(['Romans 10:19', 'Romans 10:9'])
+  })
+
+  it('stands when the verse cited is the one being read', () => {
+    const found = raised((d) => {
+      d.onFinalLine('Psalm 119 verse 11 says, thy word have I hid in mine heart, that I might not sin against thee.')
+    })
+    expect(found).toEqual(['Psalms 119:11'])
+  })
+
   it('stands when no passage of that book was announced', () => {
     const found = raised((d, wait) => {
       d.onFinalLine('Turn with me to John chapter 3 verse 16 for God so loved the world.')

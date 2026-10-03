@@ -10,7 +10,7 @@
  */
 import { makeId } from '../../../shared/defaults'
 import { booksHeardAs, repairHeardBooks } from './books-heard'
-import { AMBIGUOUS_ALIASES, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
+import { AMBIGUOUS_ALIASES, bookByIndex, bookNamePattern, findBook, normaliseBookKey, verseCount } from '../bible/books'
 import type { ServiceContext } from '../../context'
 import type { Detection, Verse, VerseRef } from '../../../shared/types'
 
@@ -765,6 +765,20 @@ export const normaliseForDetection = (text: string, provisional = false): string
     )
   )
 
+/** Every book's name, with the number in front of it: "2 Kings", "First John". */
+const BOOK_NAMES = new RegExp(String.raw`\b(?:[1-3]\s*|first\s+|second\s+|third\s+)?(?:${bookNamePattern()})\b`, 'gi')
+
+/** Every number one digit away from `n`: a digit dropped, a digit added, or two neighbours swapped. */
+const digitEdits = (n: number): number[] => {
+  const s = String(n)
+  const out = new Set<number>()
+  for (let i = 0; i < s.length; i++) out.add(Number(s.slice(0, i) + s.slice(i + 1)))
+  for (let i = 0; i <= s.length; i++) for (const d of '0123456789') out.add(Number(s.slice(0, i) + d + s.slice(i)))
+  for (let i = 0; i + 1 < s.length; i++) out.add(Number(s.slice(0, i) + s[i + 1] + s[i] + s.slice(i + 2)))
+  out.delete(n)
+  return [...out].filter((x) => Number.isFinite(x) && x >= 1)
+}
+
 /* ------------------------------------------------------------ ref helpers */
 
 export const formatRef = (ref: VerseRef): string => {
@@ -933,6 +947,59 @@ const quotedRun = (chunk: string, verseText: string, telling: Set<string>): numb
     }
   }
   return longest
+}
+
+/**
+ * A verse said word for word scores as the quotation it is.
+ *
+ * The verse index scores a sentence against a verse by the words they share,
+ * not by whether they come in the verse's order, so a quotation said near
+ * whole can score under one that only shares its vocabulary. On s12 "the man
+ * that looks into the perfect law of liberty" put James 2:12 ("judged by the
+ * law of liberty") at 75 over James 1:25 at 69, the verse being quoted; on
+ * s02 "after the same manner also he took the cup … this cup is the new"
+ * went up as Mark 14:24 at 91 and not 1 Corinthians 11:25; "Remember now your
+ * Creator in the days of your youth" scored Ecclesiastes 12:1 at 79, under
+ * the auto-live bar.
+ *
+ * Seven words or more of the verse said in its own order (thy and thee as your
+ * and you), holding at least three of its telling words (see `tells`), are a
+ * quotation: the verse scores at least QUOTED_SCORE.
+ *
+ * Over fourteen services' heard paragraphs, settled the way NVIDIA settles
+ * them, it put 23 more verses on the screens and took one wrong one off
+ * (Mark 14:24 for 1 Corinthians 11:25), and every one was the words being
+ * quoted: James 1:25, Ecclesiastes 12:1, 2 Kings 7:4, 7:6 and 7:18 as they
+ * were read, Psalm 23:4 twice, Genesis 1:1, Matthew 19:26, 1 Peter 2:2. The
+ * truth files counted 14 of them right and 9 wrong, and those 9 are
+ * quotations the files do not record — Hebrews 11:6 "without faith it is
+ * impossible to please God", 1 John 5:4, Luke 10:19, Mark 9:23. Readings
+ * found went from 187 to 196 of 289. Six words in a row found one more
+ * reading and three more shows the truth counts wrong; five, nine more,
+ * some of them no quotation at all (Numbers 29:40, Haggai 2:10).
+ */
+const QUOTED_WORDS = 7
+const QUOTED_TELLING = 3
+const QUOTED_SCORE = 90
+const quotedScore = (chunk: string, verseText: string): number => {
+  const verse = contentTokens(verseText)
+  const telling = new Set<string>()
+  for (const token of contentTokens(chunk)) if (verse.has(token) && !PULPIT_WORDS.has(token)) telling.add(token)
+  if (telling.size < QUOTED_TELLING) return 0
+  const said = runWords(chunk)
+  const written = runWords(verseText)
+  for (let i = 0; i < said.length; i++) {
+    for (let j = 0; j < written.length; j++) {
+      let k = 0
+      const told = new Set<string>()
+      while (i + k < said.length && j + k < written.length && said[i + k].word === written[j + k].word) {
+        if (telling.has(said[i + k].content)) told.add(said[i + k].content)
+        k++
+      }
+      if (k >= QUOTED_WORDS && told.size >= QUOTED_TELLING) return QUOTED_SCORE
+    }
+  }
+  return 0
 }
 
 /**
@@ -1329,6 +1396,8 @@ const OPEN_ENDED = /\b\d{1,3}\s*[.,!?]?(?:\s*(?:chapters?|verses?|versus|to|thro
 const PENDING_SAYING_MS = 6_000
 /** How soon a chapter still being said is looked at again: about one pass. */
 const PENDING_RECHECK_MS = 500
+/** How near the end of a settled line a chapter has to be named to wait for its verse: "Genesis chapter 8, now it says." */
+const CHAPTER_TAIL_WORDS = 6
 
 /**
  * How much of a verse's wording the new words must share for it to be the
@@ -1405,7 +1474,23 @@ export const createDetector = (
    * that the chapter was a slip. See `slipCorrected`.
    */
   const SLIP_MS = 20_000
-  let lastCited: { verse: Verse; at: number } | null = null
+  /** How many words after a citation are its reading: a verse is read straight after it is named. */
+  const SLIP_READING_WORDS = 40
+  /*
+   * The words after the citation, as the parser reads them. A line holds what
+   * was said before the citation too, and twenty seconds of a sermon gather
+   * enough of any verse's words: on s07 "2 Kings chapter 7. 2 … a great
+   * mountain before the people of the Lord", and the minute of the lepers'
+   * story after it, read as 2 Kings 17:2 ("…the kings of Israel that were
+   * before him").
+   */
+  const afterCitation = (text: string, verse: Verse): string => {
+    const said = normaliseForDetection(text)
+    let end = -1
+    for (const m of said.matchAll(new RegExp(`\\b${verse.chapter}:${verse.verse}\\b`, 'g'))) end = (m.index ?? 0) + m[0].length
+    return end >= 0 ? said.slice(end) : text
+  }
+  let lastCited: { verse: Verse; at: number; reading: string } | null = null
   /*
    * Words that cannot, on their own, make a verse more than the reading.
    *
@@ -1452,7 +1537,7 @@ export const createDetector = (
           at: now
         }
       ].slice(-12)
-      if (detection.verses.length === 1 && !isChapterOpener(detection)) lastCited = { verse: detection.verses[0], at: now }
+      if (detection.verses.length === 1 && !isChapterOpener(detection)) lastCited = { verse: detection.verses[0], at: now, reading: '' }
     }
     deliver(detection)
   }
@@ -1474,20 +1559,85 @@ export const createDetector = (
    * reading of an announced passage has to clear (READ_ALONG). The chapter
    * number is never guessed at; the reading has to name the verse.
    */
-  const slipCorrected = (words: string): Detection[] => {
+  /*
+   * Whether the words read are this verse: half its wording, and told by
+   * words of its own and not the pulpit's (see `tells`). On s08 "Zechariah
+   * chapter 4 verse 7 … The word of the Lord came" read as Zechariah 7:4 ("Then
+   * came the word of the LORD of hosts unto me") on "word", "Lord" and "came"
+   * before the preacher reached "O great mountain"; told by stock words alone,
+   * it is not a reading of anything.
+   */
+  const readsAs = (words: string, verse: Verse): boolean =>
+    overlapScore(words, verse.text) >= READ_ALONG && tells(words, verse.text)
+  const slipCorrected = (): Detection[] => {
     const cited = lastCited
-    if (!cited || Date.now() - cited.at > SLIP_MS) return []
+    if (!cited || Date.now() - cited.at > SLIP_MS || !cited.reading.trim()) return []
+    // Without the citations or the books named in it: "2 Kings" is not the word "kings" read out of 2 Kings 17:2.
+    const words = withoutCitations(cited.reading)
+      .replace(BOOK_NAMES, ' ')
+      .split(/\s+/)
+      .filter(Boolean)
+      .slice(0, SLIP_READING_WORDS)
+      .join(' ')
     if (overlapScore(words, cited.verse.text) > 0) return []
     for (const a of announcedTexts) {
       if (Date.now() - a.at >= READ_AFTER_ANNOUNCED_MS) continue
       const meant = a.verses.find(
         (v) => v.bookIndex === cited.verse.bookIndex && v.verse === cited.verse.verse && v.chapter !== cited.verse.chapter
       )
-      if (!meant || overlapScore(words, meant.text) < READ_ALONG) continue
+      if (!meant || !readsAs(words, meant)) continue
       lastCited = null
       return [build('direct', meant.ref, [meant], 100, words)]
     }
-    return []
+    /*
+     * Or a number misheard: the recogniser drops, adds or swaps a digit.
+     *
+     * On the s12 re-play of 2 October the engine wrote "Psalm 19, verse 11
+     * said, I have hidden your word in my heart. That I may not sin against
+     * you" — Psalm 119:11, read near word for word, with a digit lost. Psalm
+     * 19:11 went up, faithful to the words and wrong. The same test as above,
+     * over the verses one digit away: the chapter or the verse with a digit
+     * dropped, added or two swapped, or the two numbers the other way round.
+     * Exactly one of them has to be what is being read.
+     *
+     * Over 55 follower logs, slips and digits together raised ten verses:
+     * Luke 17:19 for "Luke 11 19" on two engines' s08, Romans 10:9 for
+     * "Romans 10 19 says, that if thou shalt confess" on six runs of s14, 1
+     * Corinthians 2:12 on s12, Psalm 119:11 on the s12 re-play — each the verse
+     * being read, and no citation the speaker went on to read was replaced.
+     * The truth for s14 records the 10:19 that was said, so the ruler counts
+     * its 10:9 wrong.
+     */
+    const bible = ctx.services.bible
+    if (!bible) return []
+    const book =
+      (Number.isInteger(cited.verse.bookIndex) ? bookByIndex(cited.verse.bookIndex) : undefined) ??
+      (typeof cited.verse.book === 'string' ? findBook(cited.verse.book) : undefined)
+    if (!book || !Number.isInteger(cited.verse.chapter) || !Number.isInteger(cited.verse.verse)) return []
+    const places: Array<[number, number]> = [
+      ...digitEdits(cited.verse.chapter).map((c): [number, number] => [c, cited.verse.verse]),
+      ...digitEdits(cited.verse.verse).map((v): [number, number] => [cited.verse.chapter, v]),
+      [cited.verse.verse, cited.verse.chapter]
+    ]
+    const read: Verse[] = []
+    const tried = new Set<string>()
+    for (const [chapter, verse] of places) {
+      if (chapter < 1 || chapter > book.chapters || verse < 1 || verse > verseCount(book.index, chapter)) continue
+      const key = `${chapter}:${verse}`
+      if (tried.has(key) || (chapter === cited.verse.chapter && verse === cited.verse.verse)) continue
+      tried.add(key)
+      let found: Verse[] = []
+      try {
+        found = bible.verses(translation(), { book: book.name, bookIndex: book.index, chapter, verse })
+      } catch {
+        found = []
+      }
+      const v = found[0]
+      if (v && readsAs(words, v)) read.push(v)
+    }
+    if (read.length !== 1) return []
+    lastCited = null
+    return [build('direct', read[0].ref, read, 100, words)]
   }
   /** Arrivals: what each line added to the one before it. */
   let window: string[] = []
@@ -2106,7 +2256,8 @@ export const createDetector = (
          * detections: over one sermon, 60 to 70 took the count from 37 to 39.
          * The bar is applied here, where it belongs.
          */
-        hits = await bible.semantic(chunk, t, Math.min(para.threshold, RECALL_FLOOR), 3)
+        // Five, so a quotation the index ranks fourth or fifth (James 1:25 behind James 2:12) is still seen.
+        hits = await bible.semantic(chunk, t, Math.min(para.threshold, RECALL_FLOOR), 5)
       } catch {
         continue
       }
@@ -2138,7 +2289,8 @@ export const createDetector = (
        * took the count from 37 to 39.
        */
       const ranked = hits
-        .map((hit) => ({ hit, percent: hit.score <= 1 ? hit.score * 100 : hit.score }))
+        // A quotation said word for word scores as one (see quotedScore).
+        .map((hit) => ({ hit, percent: Math.max(hit.score <= 1 ? hit.score * 100 : hit.score, quotedScore(chunk, hit.verse.text)) }))
         .sort((x, y) => y.percent - x.percent)
 
       const best = ranked[0]
@@ -2546,7 +2698,9 @@ export const createDetector = (
        * same number (see slipCorrected) — in place of the passage it belongs
        * to coming round again, which says less.
        */
-      const corrected = arrived ? slipCorrected(arrived).filter((c) => !saidNow.some((d) => d.ref === c.ref)) : []
+      const citedBefore = lastCited
+      if (citedBefore && arrived) citedBefore.reading = citedBefore.reading ? `${citedBefore.reading} ${arrived}` : afterCitation(arrived, citedBefore.verse)
+      const corrected = arrived ? slipCorrected().filter((c) => !saidNow.some((d) => d.ref === c.ref)) : []
       const parsed = [
         ...beingRead.filter((d) => !corrected.some((c) => d.verses.some((v) => v.ref === c.ref))),
         ...corrected,
@@ -2575,7 +2729,26 @@ export const createDetector = (
        */
       // Normalised, because "Genesis one" ends on a number that is a word.
       const trailing = OPEN_ENDED.test(normaliseNumberWords(line))
-      const provisional = trailing ? direct.filter(isChapterOpener) : []
+      /*
+       * Nor has a speaker moved on who has said a few words after the chapter.
+       * On s13 of 2 October NVIDIA settled "In Genesis chapter 8, now it says."
+       * and the next words were "Eighteen verse twelve" — Genesis 18:12, the
+       * chapter misheard — and Genesis 8:1 went up for the second before it.
+       * A chapter named in the last few words of the line waits like one at
+       * its very end, and the words after it decide (see stillSaying).
+       */
+      const nearEnd = (d: Detection): boolean => {
+        const bible = ctx.services.bible
+        const first = d.verses[0]
+        if (!bible || !first) return false
+        const tail = line.split(/\s+/).filter(Boolean).slice(-CHAPTER_TAIL_WORDS).join(' ')
+        try {
+          return bible.parse(normaliseForDetection(tail)).some((r) => r.bookIndex === first.bookIndex && r.chapter === first.chapter)
+        } catch {
+          return false
+        }
+      }
+      const provisional = direct.filter((d) => isChapterOpener(d) && (trailing || nearEnd(d)))
       emit(direct.filter((d) => !provisional.includes(d)))
       if (arrived) readHeardCitations(arrived, [...inWindow, ...direct], emit)
 
@@ -2617,9 +2790,21 @@ export const createDetector = (
         emit(newlySaid(preferVerses(tier1(`${previous} ${arrived}`)), before))
       }
 
+      // A verse this line cited, read in the words it was cited in (see slipCorrected).
+      if (lastCited && lastCited !== citedBefore && arrived) {
+        lastCited.reading = afterCitation(arrived, lastCited.verse)
+        emit(slipCorrected())
+      }
+
       // The chapter the last line left waiting, now that this line's own references are out; then this line's.
       if (waited) letGo(waited)
-      if (provisional.length) hold({ detections: provisional, line, since: Date.now(), seq: versesRaised, emit }, PENDING_MS)
+      /*
+       * Not a chapter the echo guard has just seen: held, it would outlast
+       * the guard and go up again. On s12 "John chapter six" went up, and nine
+       * seconds later "John chapter 6 I'm ready" waited and came back.
+       */
+      const waiting = provisional.filter((d) => !seen(d.ref))
+      if (waiting.length) hold({ detections: waiting, line, since: Date.now(), seq: versesRaised, emit }, PENDING_MS)
 
 
       /*

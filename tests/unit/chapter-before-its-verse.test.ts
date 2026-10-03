@@ -149,6 +149,44 @@ describe('a chapter the speaker is still saying', () => {
   })
 })
 
+describe('a chapter a few words from the end of a settled piece', () => {
+  /*
+   * s13, 2 October: "In Genesis chapter 8, now it says." settled, then
+   * "Eighteen verse twelve" — Genesis 18:12 — and Genesis 8:1 went up first.
+   */
+  it('waits like one at the very end', () => {
+    const found = raised((d, wait) => {
+      const settled = 'We have example of Sarah. In Genesis chapter 8, now it says.'
+      d.onFinalLine(settled)
+      wait(400)
+      d.onProvisionalLine(`${settled} Eighteen verse twelve`)
+      wait(1_000)
+      d.onProvisionalLine(`${settled} Eighteen verse twelve the Bible say that Sarah laughed`)
+      wait(3_000)
+      d.onFinalLine(`${settled} Genesis 18 verse 12, the Bible says that Sarah laughed.`)
+    })
+    expect(found.map(([ref]) => ref)).toEqual(['Genesis 18:12'])
+  })
+
+  it('goes up as before when the speaker reads on', () => {
+    const found = raised((d, wait) => {
+      d.onFinalLine('so turn with me to Psalm 133, it says')
+      wait(1_000)
+      d.onProvisionalLine('so turn with me to Psalm 133, it says behold how good and how pleasant it is')
+    })
+    expect(found).toEqual([['Psalms 133:1', 2_500]])
+  })
+
+  it('is not held again when it has only just gone up', () => {
+    const found = raised((d, wait) => {
+      d.onFinalLine('I want us to open our Bible to John chapter six. John chapter six I want to read as we bring our communion out')
+      wait(9_000)
+      d.onFinalLine('closely to what is written there. John chapter 6 I am ready')
+    })
+    expect(found.map(([ref]) => ref)).toEqual(['John 6:1'])
+  })
+})
+
 describe('a book name at the end of one window', () => {
   /*
    * s08, 1379 s. The previous window ended "thank him again in Luke." and was

@@ -12,7 +12,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BibleDocument, Verse, VerseRef } from '../../src/shared/types'
 import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
 import { parseReferences } from '../../src/main/services/bible/parser'
@@ -65,7 +65,14 @@ const detected = (...lines: string[]): string[] => {
     (d) => found.push(d.ref)
   )
   detector.reset()
-  for (const line of lines) detector.onFinalLine(line)
+  // A chapter near the end of a line waits for its verse; let every wait run out.
+  vi.useFakeTimers()
+  try {
+    for (const line of lines) detector.onFinalLine(line)
+    vi.advanceTimersByTime(10_000)
+  } finally {
+    vi.useRealTimers()
+  }
   return found
 }
 

@@ -14,7 +14,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import type { BibleDocument, Detection, Verse, VerseRef } from '../../src/shared/types'
 import { bookByIndex, findBook, verseCount } from '../../src/main/services/bible/books'
 import { createDetector } from '../../src/main/services/transcription/detect'
@@ -63,7 +63,14 @@ const raised = (fn: (d: ReturnType<typeof createDetector>) => void): string[] =>
   const found: Detection[] = []
   const detector = createDetector(context(), (d) => found.push(d))
   detector.reset()
-  fn(detector)
+  // A chapter at the end of a line waits for its verse; let every wait run out.
+  vi.useFakeTimers()
+  try {
+    fn(detector)
+    vi.advanceTimersByTime(10_000)
+  } finally {
+    vi.useRealTimers()
+  }
   return found.map((d) => d.ref)
 }
 

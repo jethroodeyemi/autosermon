@@ -96,6 +96,46 @@ describe('a quotation with one word of its own', () => {
   })
 })
 
+describe('a verse said word for word', () => {
+  /* s12, 2 October: the index ranked James 2:12 over the verse being quoted. */
+  it('outranks one that only shares its vocabulary: James 1:25 over James 2:12', async () => {
+    const found: Detection[] = []
+    const detector = detectorWith(
+      (q) =>
+        /law of liberty/i.test(q)
+          ? [
+              hit('James 2:12', 'So speak ye, and so do, as they that shall be judged by the law of liberty.', 75),
+              hit('Galatians 5:13', 'For, brethren, ye have been called unto liberty; only use not liberty for an occasion to the flesh, but by love serve one another.', 74),
+              hit('James 1:25', 'But whoso looketh into the perfect law of liberty, and continueth therein, he being not a forgetful hearer, but a doer of the work, this man shall be blessed in his deed.', 69)
+            ]
+          : [],
+      found
+    )
+    detector.reset()
+    detector.onFinalLine('the man that looks into the perfect law of liberty and sees.')
+    await settle()
+    expect(found.map((d) => [d.ref, d.confidence])).toEqual([['James 1:25', 90]])
+  })
+
+  it('scores as the quotation it is: "Remember now your Creator in the days of your youth"', async () => {
+    const found: Detection[] = []
+    const detector = detectorWith(
+      (q) =>
+        /creator/i.test(q)
+          ? [
+              hit('Ecclesiastes 12:1', 'Remember now thy Creator in the days of thy youth, while the evil days come not, nor the years draw nigh, when thou shalt say, I have no pleasure in them;', 79),
+              hit('Isaiah 43:15', 'I am the LORD, your Holy One, the creator of Israel, your King.', 71)
+            ]
+          : [],
+      found
+    )
+    detector.reset()
+    detector.onFinalLine('So the lesson here is maximize the time you have now. Because The preacher said, Remember now your Creator. In the days of your youth, when the When the days of evil has not come.')
+    await settle()
+    expect(found.map((d) => [d.ref, d.confidence])).toEqual([['Ecclesiastes 12:1', 90]])
+  })
+})
+
 describe('a quotation', () => {
   it('is offered on two words of its own: "my help comes from the Lord"', async () => {
     const psalm = hit('Psalms 121:2', 'My help cometh from the LORD, which made heaven and earth.', 90)
