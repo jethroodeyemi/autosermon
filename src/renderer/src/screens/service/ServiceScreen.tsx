@@ -48,6 +48,7 @@ import { useSlideActionMenu } from './slideActions'
 import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
+import { sectionTarget } from '@/lib/sections'
 
 const PANELS: PanelSpec[] = [
   { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
@@ -792,11 +793,7 @@ export const ServiceScreen: React.FC = () => {
    * section owns is left to it.
    */
   const isSectionKey = useCallback(
-    (key: string): boolean => {
-      if (!item || !songs?.hotkeysEnabled || key.length !== 1) return false
-      if (songs.onlyWhenLyricDeck && !item.slides.some((sl) => sl.group)) return false
-      return songs.groups.some((g) => g.enabled && g.key.length === 1 && g.key.toUpperCase() === key.toUpperCase())
-    },
+    (key: string): boolean => sectionTarget(songs, item, { key, ctrlKey: false, metaKey: false, altKey: false }) !== null,
     [item, songs]
   )
 

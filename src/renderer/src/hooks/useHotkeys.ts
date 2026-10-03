@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
+import { sectionTarget } from '@/lib/sections'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /** True when the user is typing, so shortcuts must not steal the keystroke. */
@@ -141,20 +142,13 @@ export function useHotkeys(): void {
           e.preventDefault()
           void s.prevSlide()
         }
-      } else if (s.settings?.songs.hotkeysEnabled) {
+      } else if (s.screen === 'service') {
         // Song-section hotkeys jump to the first slide of a named group.
-        const group = s.settings.songs.groups.find(
-          (g) => g.enabled && g.key.length === 1 && g.key.toUpperCase() === e.key.toUpperCase()
-        )
-        if (group && s.screen === 'service') {
-          const item = s.items.find((i) => i.id === s.activeItemId)
-          if (!item) return
-          if (s.settings.songs.onlyWhenLyricDeck && !item.slides.some((sl) => sl.group)) return
-          const idx = item.slides.findIndex((sl) => sl.group === group.name)
-          if (idx >= 0) {
-            e.preventDefault()
-            void s.goLiveSlide(item.id, idx)
-          }
+        const item = s.items.find((i) => i.id === s.activeItemId)
+        const idx = sectionTarget(s.settings?.songs, item, e)
+        if (item && idx !== null) {
+          e.preventDefault()
+          void s.goLiveSlide(item.id, idx)
         }
       }
     }
