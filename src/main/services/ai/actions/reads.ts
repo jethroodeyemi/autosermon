@@ -85,9 +85,10 @@ export const MAIN_SCOPES: Record<string, string> = {
   transcripts: 'Past transcripts.',
   transcript: 'A transcript’s lines, verses and notes (id; the live one when left out).',
   recorder: 'Recording status and the recorder settings.',
+  stream: 'The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel.',
   media: 'Media files (query, kind, folderId for a shelf, offset, limit).',
   media_shelves: 'Media shelves.',
-  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, network, features, midi, hotkeys, account, ui).',
+  settings: 'Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, stream, network, features, midi, hotkeys, account, ui).',
   account: 'Sign-in, plan and usage, and the plans there are.',
   ai: 'AI providers: which are connected and the one in use.',
   server: 'The local server: running, its links.',
@@ -269,6 +270,58 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     case 'stage_layout': {
       const l = await R.stageLayout(env, p.id)
       return l
+    }
+    case 'stream': {
+      const st = await env.ctx.invoke('stream:state')
+      const s = env.ctx.settings().stream
+      const name = (k: string | null): string | null => (k ? st.sources.find((x) => x.key === k)?.name ?? k : null)
+      const atem = st.atem
+      return {
+        status: st.status,
+        ...(st.error ? { error: st.error } : {}),
+        health: st.health,
+        destination: s.service === 'youtube' ? 'YouTube' : s.serverUrl || 'custom server (not set)',
+        streamKey: s.hasKey ? '(set)' : '(not set: the operator types it in Settings › Stream)',
+        switcher: s.switcher === 'app' ? 'this computer' : 'ATEM',
+        sentBy: s.sender === 'app' ? 'this computer' : 'the ATEM',
+        quality: `${s.resolution} ${s.fps} fps ${s.videoKbps} kbit/s`,
+        encoder: st.ffmpeg.state,
+        sources: st.sources.map((x) => ({ key: x.key, name: x.name, ...(st.auto.signals[x.key] ? { sees: st.auto.signals[x.key] } : {}) })),
+        program: name(st.program),
+        preview: name(st.preview),
+        overlay: s.switcher === 'app' ? { on: st.overlay, screenId: s.overlayOutputId } : undefined,
+        cameras: s.switcher === 'app' ? s.cameras.map((c) => ({ key: `cam:${c.id}`, name: c.name, device: c.device, state: st.engine.devices[c.device] ?? null })) : undefined,
+        auto: {
+          mode: s.auto.mode,
+          vision: s.auto.vision,
+          lead: name(s.auto.lead),
+          media: name(s.auto.media),
+          minShotSeconds: s.auto.minShotSeconds,
+          manualHoldSeconds: s.auto.manualHoldSeconds,
+          inAuto: s.auto.transition,
+          suggestion: st.auto.suggestion ? { source: name(st.auto.suggestion.source), reason: st.auto.suggestion.reason } : null,
+          rules: s.auto.rules.map((r, i) => ({ number: i + 1, ...r }))
+        },
+        atem:
+          s.switcher === 'atem'
+            ? {
+                status: atem.status,
+                address: atem.address,
+                ...(atem.error ? { error: atem.error } : {}),
+                model: atem.model,
+                firmware: atem.firmware,
+                inputs: atem.inputs.map((i) => ({ number: i.id, name: i.long, short: i.short, kind: i.kind })),
+                transition: atem.me && { style: atem.me.style, seconds: +(atem.me.rate / (atem.frameRate || 30)).toFixed(2), next: atem.me.next, fadeToBlack: atem.me.fadeToBlack.black },
+                keys: atem.me?.keys.map((k, i) => ({ key: i + 1, onAir: k.onAir })),
+                downstreamKeys: atem.dsks.map((d, i) => ({ dsk: i + 1, onAir: d.onAir, tie: d.tie })),
+                streaming: atem.streaming,
+                recording: atem.recording,
+                macros: atem.macros.map((m) => ({ number: m.index + 1, name: m.name })),
+                audio: atem.audio?.channels,
+                multiview: atem.multiview && { windows: atem.multiview.windows.map((w) => ({ window: w.index + 1, source: w.source })) }
+              }
+            : undefined
+      }
     }
     case 'looks': {
       const [{ looks, liveLookId }, outputs, themes, layouts] = await Promise.all([env.ctx.invoke('program:looks'), R.outputs(env), R.themes(env), R.layouts(env)])

@@ -1,14 +1,34 @@
+import { readFileSync } from 'fs'
 import { resolve } from 'path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
+import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import pkg from './package.json'
+
+/**
+ * The person detector's runtime for automatic switching, next to the main
+ * bundle, which hands it to the stream window: one build of it (every
+ * Chromium the app runs on has SIMD), not the package's three.
+ */
+const visionRuntime = (): Plugin => ({
+  name: 'autosermon-vision-runtime',
+  generateBundle() {
+    for (const file of ['vision_wasm_internal.js', 'vision_wasm_internal.wasm']) {
+      this.emitFile({
+        type: 'asset',
+        fileName: `vision/${file}`,
+        source: readFileSync(resolve('node_modules/@mediapipe/tasks-vision/wasm', file))
+      })
+    }
+  }
+})
 
 /** Source maps only for a coverage build, so scripts/e2e-coverage-report.mjs can map the run back onto src. */
 const sourcemap = Boolean(process.env.COVERAGE)
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), visionRuntime()],
     resolve: { alias: { '@shared': resolve('src/shared') } },
     /*
      * The renderer has always been built with the real version; the main
@@ -54,7 +74,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/renderer/index.html'),
-          projection: resolve('src/renderer/projection.html')
+          projection: resolve('src/renderer/projection.html'),
+          stream: resolve('src/renderer/stream.html')
         }
       }
     }

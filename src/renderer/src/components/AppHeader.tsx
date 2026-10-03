@@ -16,6 +16,7 @@ const NAV: Array<{ id: Screen | 'assistant'; label: string; tip: string }> = [
   { id: 'service', label: 'Presentation', tip: 'Playlists and slides' },
   { id: 'timer', label: 'Timer', tip: 'Countdown and schedule' },
   { id: 'recorder', label: 'Recorder', tip: 'Video and audio recording' },
+  { id: 'stream', label: 'Stream', tip: 'Live stream and switcher' },
   { id: 'assistant', label: 'Assistant', tip: 'AI assistant (Shift+A)' }
 ]
 
@@ -45,6 +46,7 @@ export const AppHeader: React.FC = () => {
     if (n.id === 'verses') return features?.bible !== false
     if (n.id === 'timer') return features?.timer !== false
     if (n.id === 'recorder') return features?.recorder !== false
+    if (n.id === 'stream') return features?.stream !== false
     return true
   })
 

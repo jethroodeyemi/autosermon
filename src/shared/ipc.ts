@@ -822,6 +822,45 @@ export interface ApiSchema {
   'recorder:openFolder': () => Promise<void>
   'recorder:devices': () => Promise<DeviceInfo[]>
 
+  /* Stream (services/stream): this computer's switcher and encoder, or an ATEM's. */
+  /** The stream as it is now. */
+  'stream:state': () => Promise<import('./types').StreamState>
+  /** Keeps the stream key, encrypted. It is never sent back to a window. */
+  'stream:setKey': (key: string) => Promise<void>
+  'stream:clearKey': () => Promise<void>
+  /** Starts sending, from this computer or the ATEM as the settings say; the encoder is downloaded first if needed. */
+  'stream:start': () => Promise<import('./types').StreamState>
+  'stream:stop': () => Promise<import('./types').StreamState>
+  /** Downloads the encoder now, rather than at the first stream. */
+  'stream:installEncoder': () => Promise<import('./types').StreamState>
+  /** Puts a source on Preview, on whichever switcher is in use. */
+  'stream:preview': (source: import('./types').StreamSourceKey) => Promise<void>
+  /** Cuts a source straight to air. */
+  'stream:program': (source: import('./types').StreamSourceKey) => Promise<void>
+  /** Preview to air: at once, or with the transition. */
+  'stream:cut': () => Promise<void>
+  'stream:transition': () => Promise<void>
+  /** Takes what automatic switching suggests. */
+  'stream:take': () => Promise<void>
+  'stream:setOverlay': (on: boolean) => Promise<void>
+  'stream:setAutoMode': (mode: import('./types').AutoSwitchSettings['mode']) => Promise<void>
+  /** For the stream window: the person detector's runtime and model, downloaded the first time. */
+  'stream:visionFiles': () => Promise<{ loader: string; wasm: ArrayBuffer; model: ArrayBuffer }>
+  /** The Stream page is open (or not): its cameras and suggestions need the stream window running. */
+  'stream:watch': (open: boolean) => Promise<void>
+  /** From the stream window: a piece of the recording for this run. */
+  'stream:engineChunk': (generation: number, chunk: ArrayBuffer) => Promise<void>
+  /** From the stream window: the devices it opened, and whether it is recording. */
+  'stream:engineStatus': (status: import('./types').StreamEngineStatus) => Promise<void>
+  /** From the stream window: people and movement on each source. */
+  'stream:engineSignals': (signals: Record<string, { people: number | null; motion: number }>) => Promise<void>
+  /** From the stream window: a still of every source together, labelled, for the online vision model. */
+  'stream:engineFrame': (frame: { image: string; tiles: Array<{ source: string; label: string }> }) => Promise<void>
+  /** Connects to an ATEM switcher (the saved address when none is given). */
+  'atem:connect': (address?: string) => Promise<import('./types').AtemView>
+  'atem:disconnect': () => Promise<import('./types').AtemView>
+  'atem:command': (command: import('./types').AtemCommand) => Promise<void>
+
   /* ----- ai ----- */
   'ai:providers': () => Promise<AiProviderInfo[]>
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
@@ -944,6 +983,10 @@ export const API_KEYS: ApiKey[] = [
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',
   'recorder:start', 'recorder:stop', 'recorder:pause', 'recorder:writeChunk', 'recorder:status',
   'recorder:openFolder', 'recorder:devices',
+  'stream:state', 'stream:setKey', 'stream:clearKey', 'stream:start', 'stream:stop', 'stream:installEncoder',
+  'stream:preview', 'stream:program', 'stream:cut', 'stream:transition', 'stream:take', 'stream:setOverlay',
+  'stream:setAutoMode', 'stream:watch', 'stream:visionFiles', 'stream:engineChunk', 'stream:engineStatus', 'stream:engineSignals', 'stream:engineFrame',
+  'atem:connect', 'atem:disconnect', 'atem:command',
   'ai:providers', 'ai:models', 'ai:complete', 'ai:cancel', 'ai:reach', 'ai:assistant', 'ai:assistantResult',
   'ai:assistantConfirm', 'ai:assistantAttach', 'ai:assistantStop',
   'ai:slidesFromText', 'ai:recapSlides', 'ai:proofread', 'ai:scheduleFromImage', 'ai:testProvider',

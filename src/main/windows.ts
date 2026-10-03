@@ -5,7 +5,7 @@
  * media and recordings are served through a privileged custom scheme that is
  * jailed to two directories and supports byte ranges (video scrubbing).
  */
-import { app, BrowserWindow, protocol, screen, shell } from 'electron'
+import { app, BrowserWindow, protocol, screen, session, shell } from 'electron'
 import { createReadStream, existsSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
@@ -82,13 +82,13 @@ function preloadPath(): string {
   return existsSync(esm) ? esm : join(HERE, '../preload/index.js')
 }
 
-function loadPage(win: BrowserWindow, page: 'index' | 'projection', outputId?: string): void {
+function loadPage(win: BrowserWindow, page: 'index' | 'projection' | 'stream', outputId?: string): void {
   const devServer = process.env.ELECTRON_RENDERER_URL
   // The output id rides in the query string so a projection window can tell
   // which of several surfaces it is, before any IPC has happened.
   const query = outputId ? `?output=${encodeURIComponent(outputId)}` : ''
   const promise = devServer
-    ? win.loadURL(page === 'index' ? devServer : `${devServer.replace(/\/$/, '')}/projection.html${query}`)
+    ? win.loadURL(page === 'index' ? devServer : `${devServer.replace(/\/$/, '')}/${page}.html${query}`)
     : win.loadFile(join(HERE, `../renderer/${page}.html`), outputId ? { search: query.slice(1) } : undefined)
   promise.catch((err) => log.error(`windows: failed to load ${page}`, err))
 }
@@ -205,6 +205,86 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
 
 export function getMainWindow(): BrowserWindow | null {
   return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null
+}
+
+/* ---------------------------------------------------------- stream window */
+
+let streamWindow: BrowserWindow | null = null
+let displayMediaWired = false
+
+/**
+ * Screen capture is the stream window's alone: it records itself. Any other
+ * page asking to capture the screen is refused; nothing else in the app does.
+ */
+function wireDisplayMedia(): void {
+  if (displayMediaWired) return
+  displayMediaWired = true
+  session.defaultSession.setDisplayMediaRequestHandler((request, callback) => {
+    const win = streamWindow
+    const own = win && !win.isDestroyed() ? win.webContents.mainFrame : null
+    const asker = request.frame
+    if (own && asker && asker.processId === own.processId && asker.routingId === own.routingId) callback({ video: own })
+    else callback({})
+  })
+}
+
+/**
+ * The stream's own window, never shown: it lays the overlay screen's layers
+ * over the camera on air, records itself for the encoder, and watches the
+ * cameras for automatic switching. Its page is the size of the stream.
+ */
+export function openStreamWindow(width: number, height: number): BrowserWindow {
+  if (streamWindow && !streamWindow.isDestroyed()) {
+    const [w, h] = streamWindow.getContentSize()
+    if (w !== width || h !== height) streamWindow.setContentSize(width, height)
+    return streamWindow
+  }
+  wireDisplayMedia()
+  const win = new BrowserWindow({
+    show: false,
+    width,
+    height,
+    useContentSize: true,
+    // A stream bigger than a small laptop's screen still lays out at the stream's size.
+    enableLargerThanScreen: true,
+    paintWhenInitiallyHidden: true,
+    skipTaskbar: true,
+    focusable: false,
+    backgroundColor: '#000000',
+    title: 'AutoSermon Stream',
+    webPreferences: {
+      preload: preloadPath(),
+      sandbox: false,
+      contextIsolation: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      spellcheck: false,
+      // It records and watches while nobody looks at it.
+      backgroundThrottling: false
+    }
+  })
+  // The overlay's videos would play their sound a second time through the speakers.
+  win.webContents.setAudioMuted(true)
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log.error(`windows: stream window gone (${details.reason})`)
+  })
+  win.on('closed', () => {
+    if (streamWindow === win) streamWindow = null
+  })
+  hardenNavigation(win)
+  loadPage(win, 'stream')
+  streamWindow = win
+  return win
+}
+
+export function getStreamWindow(): BrowserWindow | null {
+  return streamWindow && !streamWindow.isDestroyed() ? streamWindow : null
+}
+
+export function closeStreamWindow(): void {
+  const win = streamWindow
+  streamWindow = null
+  if (win && !win.isDestroyed()) win.destroy()
 }
 
 /* ------------------------------------------------------ projection window */

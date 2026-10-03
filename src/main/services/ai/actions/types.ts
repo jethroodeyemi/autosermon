@@ -30,6 +30,7 @@ export type Domain =
   | 'bible'
   | 'transcription'
   | 'recorder'
+  | 'stream'
   | 'media'
   | 'settings'
   | 'data'
@@ -53,6 +54,7 @@ export const DOMAIN_LABELS: Record<Domain, string> = {
   bible: 'Bible translations, scripture search and display',
   transcription: 'Transcription, speech models, transcripts',
   recorder: 'Recording',
+  stream: 'The live stream: going live, switching cameras or an ATEM, automatic switching and its rules',
   media: 'Media library, shelves, stock media',
   settings: 'Settings',
   data: 'Import, export, backup, restore, ProPresenter',

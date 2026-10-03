@@ -1,0 +1,779 @@
+/**
+ * The stream: a switcher, an encoder, and automatic switching.
+ *
+ * Two ways to make the picture. With this computer as the switcher, the
+ * stream window (stream-engine.tsx) lays the overlay screen's layers over the
+ * camera on air and records itself; the H.264 it makes is handed to ffmpeg,
+ * which sends it to YouTube. With an ATEM, the switcher makes the picture and
+ * this drives its panel over the network; the ATEM can send the stream
+ * itself, or this computer can send the program it feeds back over USB.
+ *
+ * Either way the same calls switch it — preview, program, cut, transition —
+ * so the Stream page, the assistant and automatic switching need not know
+ * which switcher it is. Automatic switching (shared/autoswitch.ts) takes what
+ * the stream window sees on each source and what the app does, and either
+ * puts its choice on Preview for the operator (Assist) or takes it (Auto).
+ */
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import type { ServiceContext, ServiceModule } from '../../context'
+import type {
+  AtemCommand,
+  AtemView,
+  Settings,
+  StreamAppEvent,
+  StreamSettings,
+  StreamSource,
+  StreamSourceKey,
+  StreamState
+} from '../../../shared/types'
+import { decide, emptyMemory, heldBack, noteCut, noteEvent, observe, resolveRules, wanted, type SourceSignal, type SwitchChoice } from '../../../shared/autoswitch'
+import { RESOLUTIONS, YOUTUBE_RTMP, ingestUrl, sourceName } from '../../../shared/stream'
+import { closeStreamWindow, getStreamWindow, openStreamWindow } from '../../windows'
+import { log } from '../../log'
+import { AtemController, type AtemLike } from './atem'
+import { offView } from './atem-view'
+import { encoderError, findEncoder, installEncoder, progressReader, sendArgs } from './encoder'
+import { parseVision, VISION_SCHEMA, VISION_SYSTEM, visionModel, visionPrompt, visionRuntime } from './vision'
+
+declare module '../../context' {
+  interface Services {
+    stream?: {
+      state: () => StreamState
+    }
+  }
+}
+
+/** How often automatic switching looks again. */
+const TICK_MS = 500
+/** How long a reconnect waits, doubling each time, up to the last. */
+const RETRY_MS = [2000, 4000, 8000, 15000]
+/** Recording the encoder has not taken yet, past which the connection is too slow to keep up. */
+const BACKLOG_BYTES = 32 * 1024 * 1024
+const LOG_MAX = 12
+
+let ctx: ServiceContext | null = null
+let atem: AtemController | null = null
+let encoder: ChildProcessWithoutNullStreams | null = null
+let encoderStderr = ''
+/** Whether the running encoder passes the picture through (the window records H.264) or makes it. */
+let encoderCopies = true
+let tickTimer: ReturnType<typeof setInterval> | null = null
+let retryTimer: ReturnType<typeof setTimeout> | null = null
+let mixTimer: ReturnType<typeof setTimeout> | null = null
+let publishQueued = false
+let pageOpen = false
+/** The operator asked for the stream to be on: a dropped connection is retried, not given up. */
+let wantLive = false
+let retries = 0
+let generation = 0
+let memory = emptyMemory()
+/** What automatic switching last offered, with the rule behind it, for Take. */
+let offered: SwitchChoice | null = null
+/** The ATEM program this app last asked for: any other change came from the switcher's own panel. */
+let expectAtemProgram: number | null = null
+let lastAtemProgram: number | null = null
+let lastContent = ''
+let lastItemId: string | null = null
+let lastMedia = ''
+let visionBusy = false
+
+const initialState = (): StreamState => ({
+  status: 'idle',
+  error: null,
+  startedAt: null,
+  health: null,
+  run: null,
+  ffmpeg: { state: 'missing', percent: 0, error: null },
+  sources: [],
+  program: null,
+  preview: null,
+  mix: null,
+  overlay: true,
+  engine: { ready: false, devices: {}, error: null, h264: true, recording: null },
+  auto: { mode: 'assist', suggestion: null, held: null, signals: {}, vision: { state: 'off', error: null }, log: [] },
+  atem: offView()
+})
+
+let state: StreamState = initialState()
+
+const settings = (): StreamSettings => {
+  if (!ctx) throw new Error('stream: not started')
+  return ctx.settings().stream
+}
+
+/** Sent to every window once per turn of the event loop, however many changes it held. */
+const publish = (): void => {
+  if (publishQueued) return
+  publishQueued = true
+  setImmediate(() => {
+    publishQueued = false
+    ctx?.emit({ type: 'stream:state', state })
+  })
+}
+
+/* ------------------------------------------------------------- sources */
+
+const atemInputs = (): Array<{ id: number; name: string }> => state.atem.inputs.map((i) => ({ id: i.id, name: i.long || i.short }))
+
+const sourcesNow = (s: StreamSettings): StreamSource[] =>
+  s.switcher === 'app'
+    ? [...s.cameras.map((c) => ({ key: `cam:${c.id}`, name: c.name })), { key: 'slides', name: 'Slides' }]
+    : atemInputs().map((i) => ({ key: `atem:${i.id}`, name: i.name }))
+
+const nameOf = (key: StreamSourceKey): string => sourceName(key, { cameras: settings().cameras, atemInputs: atemInputs() })
+
+const atemInput = (key: StreamSourceKey): number => {
+  const m = /^atem:(\d+)$/.exec(key)
+  if (!m) throw new Error(`${nameOf(key)} is not on the switcher.`)
+  return Number(m[1])
+}
+
+const requireSource = (key: unknown): StreamSourceKey => {
+  if (typeof key !== 'string' || !state.sources.some((s) => s.key === key)) {
+    throw new Error(typeof key === 'string' ? `There is no source “${key}” on the switcher.` : 'Name a source on the switcher.')
+  }
+  return key
+}
+
+/** What the switcher has on air and next, from whichever switcher it is. */
+const syncBuses = (s: StreamSettings): void => {
+  state.sources = sourcesNow(s)
+  if (s.switcher === 'atem') {
+    const me = state.atem.me
+    state.program = me ? `atem:${me.program}` : null
+    state.preview = me ? `atem:${me.preview}` : null
+    state.mix = null
+    return
+  }
+  const keys = state.sources.map((x) => x.key)
+  if (!state.program || !keys.includes(state.program)) {
+    state.program = s.auto.lead && keys.includes(s.auto.lead) ? s.auto.lead : (keys[0] ?? null)
+  }
+  if (!state.preview || !keys.includes(state.preview) || state.preview === state.program) {
+    state.preview = keys.find((k) => k !== state.program) ?? null
+  }
+}
+
+/* ------------------------------------------------------------ switching */
+
+type By = { ruleId: string | null; manual: boolean }
+
+const remember = (source: StreamSourceKey | null, by: By): void => {
+  memory = noteCut(memory, source, Date.now(), by)
+}
+
+const toPreview = async (key: StreamSourceKey): Promise<void> => {
+  const s = settings()
+  if (s.switcher === 'atem') return atem!.command({ kind: 'preview', input: atemInput(key) })
+  state.preview = key
+  publish()
+}
+
+const finishMix = (): void => {
+  if (mixTimer) clearTimeout(mixTimer)
+  mixTimer = null
+  state.mix = null
+  publish()
+}
+
+/** Preview to air on this computer's switcher: at once, or mixed. */
+const takeLocal = (how: 'cut' | 'transition'): void => {
+  const s = settings()
+  const from = state.program
+  const to = state.preview
+  if (!to) throw new Error('Nothing is on Preview.')
+  state.program = to
+  state.preview = from
+  if (how === 'transition' && s.transition.style === 'mix' && from) {
+    if (mixTimer) clearTimeout(mixTimer)
+    state.mix = { from, startedAt: Date.now(), durationMs: s.transition.durationMs }
+    mixTimer = setTimeout(finishMix, s.transition.durationMs)
+  } else state.mix = null
+  publish()
+}
+
+/** Preview to air, on whichever switcher it is. */
+const take = async (how: 'cut' | 'transition', by: By): Promise<void> => {
+  const s = settings()
+  const target = state.preview
+  if (s.switcher === 'atem') {
+    if (target) expectAtemProgram = atemInput(target)
+    await atem!.command({ kind: how === 'cut' ? 'cut' : 'auto' })
+  } else takeLocal(how)
+  remember(target, by)
+}
+
+/** A source straight to air: a cut, or a transition through Preview. */
+const toProgram = async (key: StreamSourceKey, how: 'cut' | 'transition', by: By): Promise<void> => {
+  const s = settings()
+  if (key === state.program) {
+    if (by.manual) remember(key, by)
+    return
+  }
+  if (how === 'transition') {
+    await toPreview(key)
+    if (s.switcher === 'atem') state.preview = key
+    return take('transition', by)
+  }
+  if (s.switcher === 'atem') {
+    expectAtemProgram = atemInput(key)
+    await atem!.command({ kind: 'program', input: expectAtemProgram })
+  } else {
+    if (state.preview === key) state.preview = state.program
+    state.program = key
+    state.mix = null
+    publish()
+  }
+  remember(key, by)
+}
+
+/* ------------------------------------------------- automatic switching */
+
+const logChoice = (source: StreamSourceKey, reason: string, taken: boolean): void => {
+  state.auto.log = [{ at: Date.now(), source, reason, taken }, ...state.auto.log].slice(0, LOG_MAX)
+}
+
+/** What the app did since the last look, as an event a rule can cut on. */
+const appEvents = (): void => {
+  const program = ctx?.services.program?.state()
+  if (!program) return
+  const now = Date.now()
+  const c = program.content
+  const key = !c ? '' : c.type === 'slide' ? `slide:${c.itemId}:${c.slideIndex}` : c.type === 'scripture' ? `verse:${c.ref}` : `${c.type}`
+  const media = program.media ? `${program.media.type}:${program.media.value}` : ''
+  let event: StreamAppEvent | null = null
+  if (key !== lastContent) {
+    if (!c) event = media ? null : 'clear'
+    else if (c.type === 'scripture') event = 'scripture'
+    else if (c.type === 'slide') {
+      const item = ctx?.services.library?.getItem(c.itemId)
+      event = item?.kind === 'song' ? (c.itemId !== lastItemId ? 'song' : null) : 'slides'
+      lastItemId = c.itemId
+    }
+    lastContent = key
+  }
+  if (media !== lastMedia) {
+    if (media) event = 'media'
+    else if (!c) event = 'clear'
+    lastMedia = media
+  }
+  if (event) memory = noteEvent(memory, event, now)
+}
+
+const tick = (): void => {
+  if (!ctx) return
+  const s = settings()
+  const auto = s.auto
+  state.auto.mode = auto.mode
+  appEvents()
+  // What was on air before switching began. Every change after is noted where it is made.
+  if (memory.onAir.source === null && state.program) remember(state.program, { ruleId: null, manual: false })
+  const rules = resolveRules(auto, state.sources.map((x) => x.key))
+  const now = Date.now()
+  if (auto.mode === 'off') {
+    offered = null
+    state.auto.suggestion = null
+    state.auto.held = null
+    publish()
+    return
+  }
+  const want = wanted(rules, memory, now, nameOf)
+  state.auto.held = want && want.source !== state.program ? heldBack(rules, memory, now) : null
+  const choice = decide(rules, memory, now, nameOf)
+  if (!choice) {
+    if (!want || want.source === state.program) {
+      offered = null
+      state.auto.suggestion = null
+    }
+    publish()
+    return
+  }
+  if (auto.mode === 'assist') {
+    if (offered?.source !== choice.source) {
+      offered = choice
+      state.auto.suggestion = { source: choice.source, reason: choice.reason }
+      logChoice(choice.source, choice.reason, false)
+      if (state.preview !== choice.source) void toPreview(choice.source).catch((err) => log.warn(`stream: preview failed: ${String(err)}`))
+    }
+    publish()
+    return
+  }
+  offered = null
+  state.auto.suggestion = null
+  logChoice(choice.source, choice.reason, true)
+  void toProgram(choice.source, auto.transition === 'cut' ? 'cut' : 'transition', { ruleId: choice.ruleId, manual: false }).catch((err) =>
+    log.warn(`stream: automatic switch failed: ${String(err)}`)
+  )
+  publish()
+}
+
+const syncTicking = (): void => {
+  const on = !!ctx && ctx.settings().features.stream && settings().auto.mode !== 'off'
+  if (on && !tickTimer) tickTimer = setInterval(tick, TICK_MS)
+  if (!on && tickTimer) {
+    clearInterval(tickTimer)
+    tickTimer = null
+    offered = null
+    state.auto.suggestion = null
+    state.auto.held = null
+  }
+}
+
+/* --------------------------------------------------------------- vision */
+
+const takeSignals = (signals: Record<string, SourceSignal>): void => {
+  const s = settings()
+  state.auto.signals = signals
+  memory = observe(resolveRules(s.auto, state.sources.map((x) => x.key)), memory, signals, Date.now())
+  publish()
+}
+
+const lookOnline = async (frame: { image: string; tiles: Array<{ source: string; label: string }> }): Promise<void> => {
+  if (visionBusy || !ctx) return
+  const ai = ctx.services.ai
+  if (!ai?.configured()) {
+    state.auto.vision = { state: 'failed', error: 'Connect an AI provider in Settings › AI, or switch to offline vision.' }
+    publish()
+    return
+  }
+  visionBusy = true
+  try {
+    const jpeg = frame.image.replace(/^data:image\/jpeg;base64,/, '')
+    const text = await ai.see({ system: VISION_SYSTEM, prompt: visionPrompt(frame.tiles), jpegBase64: jpeg, json: VISION_SCHEMA, maxTokens: 500 })
+    const signals = parseVision(text, frame.tiles)
+    state.auto.vision = { state: 'running', error: null }
+    takeSignals(signals)
+  } catch (err) {
+    state.auto.vision = { state: 'failed', error: err instanceof Error ? err.message : String(err) }
+    publish()
+  } finally {
+    visionBusy = false
+  }
+}
+
+/* --------------------------------------------------------- stream window */
+
+const needEngine = (): boolean => {
+  if (!ctx || !ctx.settings().features.stream) return false
+  const s = settings()
+  if (state.run) return true
+  if (pageOpen) return true
+  return s.switcher === 'atem' && s.auto.mode !== 'off' && state.atem.status === 'connected' && !!s.atem.multiviewDevice
+}
+
+/**
+ * Starts the stream window recording the current run. A page may capture
+ * itself only on a user's gesture, so it is started from here as one.
+ */
+const kickRecording = (): void => {
+  const win = getStreamWindow()
+  const run = state.run
+  if (!win || !run || !state.engine.ready || state.engine.recording === run.generation) return
+  const audio = settings().audioDevice
+  win.webContents
+    .executeJavaScript(`window.__streamRecord && window.__streamRecord(${JSON.stringify({ ...run, audio })})`, true)
+    .catch((err) => log.warn(`stream: could not start recording: ${String(err)}`))
+}
+
+const syncEngine = (): void => {
+  const s = settings()
+  const { width, height } = RESOLUTIONS[s.resolution]
+  if (needEngine()) {
+    if (!getStreamWindow()) state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
+    openStreamWindow(width, height)
+  } else if (getStreamWindow()) {
+    closeStreamWindow()
+    state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
+    state.auto.signals = {}
+  }
+  const online = s.auto.vision === 'online' && s.auto.mode !== 'off' && needEngine()
+  if (!online) state.auto.vision = { state: 'off', error: null }
+  else if (state.auto.vision.state === 'off') state.auto.vision = { state: 'starting', error: null }
+}
+
+/* ------------------------------------------------------------- encoder */
+
+const stopEncoder = (): void => {
+  const child = encoder
+  encoder = null
+  if (!child) return
+  try {
+    child.stdin.end()
+  } catch {
+    // Already closed.
+  }
+  // It has a moment to send what it holds; then it goes.
+  setTimeout(() => {
+    if (child.exitCode === null) child.kill()
+  }, 3000).unref?.()
+}
+
+const startEncoder = (binary: string, url: string, key: string): void => {
+  generation += 1
+  const s = settings()
+  const { width, height } = RESOLUTIONS[s.resolution]
+  state.run = { generation, width, height, fps: s.fps, videoKbps: s.videoKbps }
+  encoderStderr = ''
+  encoderCopies = state.engine.h264
+  const child = spawn(binary, sendArgs(url, { copy: encoderCopies, kbps: s.videoKbps, fps: s.fps }), { windowsHide: true })
+  encoder = child
+  const read = progressReader((p) => {
+    if (encoder !== child) return
+    // Copying the picture, ffmpeg counts no frames of its own: what it has sent is the measure.
+    const fps = p.fps || (p.seconds > 0 && p.speed > 0 ? settings().fps : 0)
+    state.health = { kbps: p.kbps, fps, speed: p.speed, reconnects: state.health?.reconnects ?? 0 }
+    if (p.seconds > 0 && p.kbps > 0 && state.status !== 'live') {
+      state.status = 'live'
+      state.startedAt ??= Date.now()
+      state.error = null
+      retries = 0
+    }
+    publish()
+  })
+  child.stdout.on('data', (d: Buffer) => read(d.toString()))
+  child.stderr.on('data', (d: Buffer) => {
+    encoderStderr = (encoderStderr + d.toString()).slice(-4000)
+  })
+  child.stdin.on('error', () => undefined)
+  child.on('error', (err) => {
+    encoderStderr += `\n${err.message}`
+  })
+  child.on('exit', (code) => {
+    if (encoder !== child && encoder !== null) return
+    encoder = null
+    const why = encoderError(encoderStderr, key)
+    if (wantLive) {
+      // Dropped, not stopped: try again, a little later each time.
+      state.status = 'reconnecting'
+      state.error = why
+      state.run = null
+      state.health = { kbps: 0, fps: 0, speed: 0, reconnects: (state.health?.reconnects ?? 0) + 1 }
+      log.warn(`stream: encoder exited (${code}): ${why}`)
+      const wait = RETRY_MS[Math.min(retries, RETRY_MS.length - 1)]
+      retries += 1
+      retryTimer = setTimeout(() => {
+        retryTimer = null
+        if (wantLive) void begin().catch((err) => fail(err))
+      }, wait)
+    } else {
+      state.status = 'idle'
+      state.run = null
+      state.health = null
+      state.startedAt = null
+    }
+    syncEngine()
+    publish()
+  })
+  syncEngine()
+  kickRecording()
+  publish()
+}
+
+const fail = (err: unknown): void => {
+  wantLive = false
+  stopEncoder()
+  state.status = 'idle'
+  state.run = null
+  state.health = null
+  state.startedAt = null
+  state.error = err instanceof Error ? err.message : String(err)
+  syncEngine()
+  publish()
+}
+
+const ensureEncoder = async (): Promise<string> => {
+  const found = findEncoder(ctx!.paths.models)
+  if (found) {
+    state.ffmpeg = { state: 'ready', percent: 100, error: null }
+    return found
+  }
+  state.ffmpeg = { state: 'installing', percent: 0, error: null }
+  publish()
+  try {
+    const bin = await installEncoder(ctx!.paths.models, (percent) => {
+      state.ffmpeg = { state: 'installing', percent, error: null }
+      publish()
+    })
+    state.ffmpeg = { state: 'ready', percent: 100, error: null }
+    publish()
+    return bin
+  } catch (err) {
+    state.ffmpeg = { state: 'failed', percent: 0, error: err instanceof Error ? err.message : String(err) }
+    publish()
+    throw err
+  }
+}
+
+/** Starts (or restarts) sending from this computer. */
+const begin = async (): Promise<void> => {
+  const s = settings()
+  const key = ctx?.services.secrets?.getNamed('stream-key') ?? null
+  const url = key ? ingestUrl(s, key) : null
+  if (!key || !url) throw new Error(s.service === 'custom' && !s.serverUrl ? 'Enter the server address in Settings › Stream.' : 'Add the stream key in Settings › Stream.')
+  if (s.switcher === 'atem' && !s.atem.programDevice) {
+    throw new Error('Choose the capture device that carries the ATEM’s program in Settings › Stream, or let the ATEM send the stream.')
+  }
+  const binary = await ensureEncoder()
+  if (!wantLive) return
+  startEncoder(binary, url, key)
+}
+
+const start = async (): Promise<StreamState> => {
+  if (!ctx) throw new Error('stream: not started')
+  const s = settings()
+  if (s.sender === 'atem') {
+    if (!atem?.connected) throw new Error('Connect to the switcher first.')
+    const key = ctx.services.secrets?.getNamed('stream-key') ?? null
+    if (!key) throw new Error('Add the stream key in Settings › Stream.')
+    const server = s.service === 'youtube' ? YOUTUBE_RTMP : s.serverUrl
+    if (!server) throw new Error('Enter the server address in Settings › Stream.')
+    await atem.setStreamingService(server, key, s.service === 'youtube' ? 'YouTube' : 'Custom')
+    await atem.command({ kind: 'streaming', on: true })
+    return state
+  }
+  if (state.status !== 'idle') return state
+  wantLive = true
+  retries = 0
+  state.status = 'starting'
+  state.error = null
+  state.startedAt = null
+  state.health = { kbps: 0, fps: 0, speed: 0, reconnects: 0 }
+  publish()
+  try {
+    await begin()
+  } catch (err) {
+    fail(err)
+    throw err
+  }
+  return state
+}
+
+const stop = async (): Promise<StreamState> => {
+  const s = settings()
+  if (s.sender === 'atem' && atem?.connected && state.atem.streaming && state.atem.streaming.state !== 'idle') {
+    await atem.command({ kind: 'streaming', on: false })
+  }
+  wantLive = false
+  if (retryTimer) clearTimeout(retryTimer)
+  retryTimer = null
+  if (encoder) {
+    state.status = 'stopping'
+    state.run = null
+    stopEncoder()
+  } else if (s.sender === 'app') {
+    state.status = 'idle'
+    state.run = null
+    state.health = null
+    state.startedAt = null
+  }
+  syncEngine()
+  publish()
+  return state
+}
+
+/** The ATEM's own stream, as the stream's status, when the ATEM sends it. */
+const mirrorAtemStreaming = (view: AtemView): void => {
+  const s = settings()
+  if (s.sender !== 'atem') return
+  const st = view.streaming?.state ?? 'idle'
+  state.status = st === 'streaming' ? 'live' : st === 'connecting' ? 'starting' : st === 'stopping' ? 'stopping' : 'idle'
+  state.startedAt = st === 'streaming' ? (state.startedAt ?? Date.now() - (view.streaming?.seconds ?? 0) * 1000) : null
+  state.health = st === 'streaming' ? { kbps: view.streaming?.kbps ?? 0, fps: view.frameRate, speed: 1, reconnects: 0 } : null
+}
+
+const onAtemView = (view: AtemView): void => {
+  const was = state.atem.status
+  state.atem = view
+  const s = settings()
+  if (s.switcher === 'atem') {
+    syncBuses(s)
+    const program = view.me?.program ?? null
+    if (program !== null && program !== lastAtemProgram) {
+      // A change this app did not ask for came from the switcher's own panel: the operator's.
+      if (expectAtemProgram !== program && lastAtemProgram !== null) remember(`atem:${program}`, { ruleId: null, manual: true })
+      expectAtemProgram = null
+      lastAtemProgram = program
+    }
+  }
+  mirrorAtemStreaming(view)
+  if (was !== view.status) syncEngine()
+  publish()
+}
+
+/* --------------------------------------------------------------- module */
+
+const onSettings = (next: Settings): void => {
+  const s = next.stream
+  state.auto.mode = s.auto.mode
+  syncBuses(s)
+  syncTicking()
+  syncEngine()
+  publish()
+}
+
+const mod: ServiceModule = {
+  name: 'stream',
+
+  register(context) {
+    ctx = context
+    state = initialState()
+    memory = emptyMemory()
+    const createAtem = async (): Promise<AtemLike> => {
+      if (process.env.AUTOSERMON_FAKE_ATEM === '1') {
+        const { FakeAtem } = await import('./atem-fake')
+        return new FakeAtem()
+      }
+      // Loaded on first use: a church that never connects a switcher never loads it.
+      const { Atem } = await import('atem-connection')
+      return new Atem({ disableMultithreaded: true }) as unknown as AtemLike
+    }
+    atem = new AtemController(createAtem, onAtemView, (m) => log.info(m))
+    state.ffmpeg = findEncoder(context.paths.models) ? { state: 'ready', percent: 100, error: null } : { state: 'missing', percent: 0, error: null }
+    onSettings(context.settings())
+    context.onSettingsChanged(onSettings)
+
+    context.services.stream = { state: () => state }
+
+    context.handle('stream:state', async () => state)
+    context.handle('stream:setKey', async (key: string) => {
+      if (typeof key !== 'string' || !key.trim()) throw new Error('Paste the stream key.')
+      if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error('That does not look like a stream key.')
+      await context.services.secrets?.setNamed('stream-key', key)
+    })
+    context.handle('stream:clearKey', async () => context.services.secrets?.clearNamed('stream-key'))
+    context.handle('stream:start', async () => start())
+    context.handle('stream:stop', async () => stop())
+    context.handle('stream:installEncoder', async () => {
+      await ensureEncoder()
+      return state
+    })
+    context.handle('stream:preview', async (source: StreamSourceKey) => {
+      const key = requireSource(source)
+      await toPreview(key)
+      if (settings().switcher === 'atem') state.preview = key
+      publish()
+    })
+    context.handle('stream:program', async (source: StreamSourceKey) => {
+      await toProgram(requireSource(source), 'cut', { ruleId: null, manual: true })
+      publish()
+    })
+    context.handle('stream:cut', async () => take('cut', { ruleId: null, manual: true }))
+    context.handle('stream:transition', async () => take('transition', { ruleId: null, manual: true }))
+    context.handle('stream:take', async () => {
+      const choice = offered
+      if (!choice) throw new Error('Automatic switching has nothing to offer just now.')
+      offered = null
+      state.auto.suggestion = null
+      state.auto.log = state.auto.log.map((l, i) => (i === 0 && l.source === choice.source ? { ...l, taken: true } : l))
+      const how = settings().auto.transition === 'cut' ? 'cut' : 'transition'
+      await toProgram(choice.source, how, { ruleId: choice.ruleId, manual: false })
+      publish()
+    })
+    context.handle('stream:setOverlay', async (on: boolean) => {
+      state.overlay = on === true
+      publish()
+    })
+    context.handle('stream:setAutoMode', async (mode) => {
+      if (mode !== 'off' && mode !== 'assist' && mode !== 'auto') throw new Error('Automatic switching is Off, Assist or Auto.')
+      await context.patchSettings({ stream: { auto: { mode } } })
+    })
+    context.handle('stream:visionFiles', async () => {
+      const [runtime, model] = await Promise.all([visionRuntime(), visionModel(context.paths.models)])
+      const buf = (b: Buffer): ArrayBuffer => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
+      return { loader: runtime.loader, wasm: buf(runtime.wasm), model: buf(model) }
+    })
+    context.handle('stream:watch', async (open: boolean) => {
+      pageOpen = open === true
+      syncEngine()
+      publish()
+    })
+    context.handle('stream:engineChunk', async (gen: number, chunk: ArrayBuffer) => {
+      const child = encoder
+      if (!child || gen !== state.run?.generation || !(chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk))) return
+      if (child.stdin.writableLength > BACKLOG_BYTES) {
+        // The connection cannot keep up: start again rather than fall minutes behind.
+        log.warn('stream: the encoder fell behind; reconnecting')
+        child.kill()
+        return
+      }
+      const data = ArrayBuffer.isView(chunk) ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength) : Buffer.from(chunk)
+      child.stdin.write(data)
+    })
+    context.handle('stream:engineStatus', async (status) => {
+      state.engine = {
+        ready: status?.ready === true,
+        devices: status && typeof status.devices === 'object' ? status.devices : {},
+        error: typeof status?.error === 'string' ? status.error.slice(0, 300) : null,
+        h264: status?.h264 !== false,
+        recording: typeof status?.recording === 'number' ? status.recording : null
+      }
+      // Started before the window said it cannot record H.264: start again, making it here.
+      if (encoder && state.engine.ready && encoderCopies !== state.engine.h264) encoder.kill()
+      // A window that has just loaded, or reloaded, picks up the run on air.
+      kickRecording()
+      publish()
+    })
+    context.handle('stream:engineSignals', async (signals) => {
+      if (settings().auto.vision !== 'offline' || !signals || typeof signals !== 'object') return
+      const clean: Record<string, SourceSignal> = {}
+      for (const [key, sig] of Object.entries(signals)) {
+        if (!state.sources.some((x) => x.key === key) || !sig) continue
+        const people = typeof sig.people === 'number' && Number.isFinite(sig.people) ? Math.max(0, Math.round(sig.people)) : null
+        const motion = typeof sig.motion === 'number' && Number.isFinite(sig.motion) ? Math.min(1, Math.max(0, sig.motion)) : 0
+        clean[key] = { people, motion }
+      }
+      takeSignals(clean)
+    })
+    context.handle('stream:engineFrame', async (frame) => {
+      const s = settings()
+      if (s.auto.vision !== 'online' || s.auto.mode === 'off' || !frame || typeof frame.image !== 'string' || !Array.isArray(frame.tiles)) return
+      if (frame.image.length > 3_000_000) return
+      void lookOnline(frame)
+    })
+    context.handle('atem:connect', async (address?: string) => {
+      const target = typeof address === 'string' && address.trim() ? address.trim() : settings().atem.address
+      if (target && target !== settings().atem.address) await context.patchSettings({ stream: { atem: { address: target } } })
+      return atem!.connect(target)
+    })
+    context.handle('atem:disconnect', async () => atem!.disconnect())
+    context.handle('atem:command', async (command: AtemCommand) => {
+      if (!command || typeof command !== 'object' || typeof command.kind !== 'string') throw new Error('The switcher has no such control.')
+      if (command.kind === 'program') expectAtemProgram = command.input
+      await atem!.command(command)
+    })
+  },
+
+  ready() {
+    // A church that switches with an ATEM finds it connected when the app opens.
+    const c = ctx
+    if (!c || !c.settings().features.stream) return
+    const s = c.settings().stream
+    if (s.switcher === 'atem' && s.atem.address) {
+      void atem?.connect(s.atem.address).catch((err) => log.warn(`stream: could not connect to the switcher: ${String(err)}`))
+    }
+  },
+
+  async dispose() {
+    wantLive = false
+    if (tickTimer) clearInterval(tickTimer)
+    if (retryTimer) clearTimeout(retryTimer)
+    if (mixTimer) clearTimeout(mixTimer)
+    tickTimer = retryTimer = mixTimer = null
+    const child = encoder
+    encoder = null
+    if (child) {
+      try {
+        child.stdin.end()
+      } catch {
+        // Already closed.
+      }
+      child.kill()
+    }
+    closeStreamWindow()
+    await atem?.dispose().catch(() => undefined)
+    atem = null
+    ctx = null
+  }
+}
+
+export default mod

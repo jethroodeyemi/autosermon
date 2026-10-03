@@ -41,6 +41,9 @@ const TimerScreen = lazyWithPreload(async () => ({
 const RecorderScreen = lazyWithPreload(async () => ({
   default: (await import('@/screens/recorder/RecorderScreen')).RecorderScreen as React.FC
 }))
+const StreamScreen = lazyWithPreload(async () => ({
+  default: (await import('@/screens/stream/StreamScreen')).StreamScreen as React.FC
+}))
 const SettingsScreen = lazyWithPreload(async () => ({
   default: (await import('@/screens/settings/SettingsScreen')).SettingsScreen as React.FC
 }))
@@ -86,6 +89,7 @@ const ScreenBody: React.FC = () => {
     if (s.screen === 'verses') return features.bible === false
     if (s.screen === 'timer') return features.timer === false
     if (s.screen === 'recorder') return features.recorder === false
+    if (s.screen === 'stream') return features.stream === false
     return false
   })
 
@@ -98,6 +102,8 @@ const ScreenBody: React.FC = () => {
       return off ? <Disabled name="Timer" /> : <TimerScreen />
     case 'recorder':
       return off ? <Disabled name="Recorder" /> : <RecorderScreen />
+    case 'stream':
+      return off ? <Disabled name="Stream" /> : <StreamScreen />
     case 'settings':
       return <SettingsScreen />
     default:

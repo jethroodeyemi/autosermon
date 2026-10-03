@@ -277,6 +277,7 @@ const DRIVEN: ReadonlySet<string> = new Set([
   'settings:changed',
   'server:status',
   'recorder:status',
+  'stream:state',
   'update:status',
   'account:changed',
   'account:signInResult',
@@ -523,6 +524,23 @@ test.describe('recorder:status', () => {
     await expect
       .poll(async () => (await storeState<RecorderStatus>(h.page, 'recorder')).audio.state)
       .toBe('idle')
+  })
+})
+
+/* ================================================================== stream */
+
+test.describe('stream:state', () => {
+  test('a change on the switcher reaches the window and its store', async () => {
+    await clearEvents(h.page)
+    await invoke(h.page, 'stream:setOverlay', false)
+    const event = await waitFor(h.page, 'stream:state', (e) => e.state.overlay === false)
+    expect(event.state.status).toBe('idle')
+    await expect.poll(async () => (await storeState<{ overlay: boolean }>(h.page, 'stream')).overlay).toBe(false)
+
+    await clearEvents(h.page)
+    await invoke(h.page, 'stream:setOverlay', true)
+    await waitFor(h.page, 'stream:state', (e) => e.state.overlay === true)
+    await expect.poll(async () => (await storeState<{ overlay: boolean }>(h.page, 'stream')).overlay).toBe(true)
   })
 })
 

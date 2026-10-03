@@ -37,6 +37,7 @@ import timerModule from './services/timer'
 import transcriptionModule from './services/transcription'
 import directorModule from './services/director'
 import recorderModule from './services/recorder'
+import streamModule from './services/stream'
 import serverModule from './services/server'
 import systemModule from './services/system'
 import checkinModule from './services/checkin'
@@ -63,6 +64,8 @@ const MODULES: ServiceModule[] = [
   transcriptionModule,
   directorModule,
   recorderModule,
+  // After program and the library: automatic switching reads what they show.
+  streamModule,
   serverModule,
   systemModule,
   // Last, and it waits twenty seconds besides: never part of starting up.

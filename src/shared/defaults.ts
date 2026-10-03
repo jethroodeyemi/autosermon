@@ -24,6 +24,7 @@ import type {
 } from './types'
 import { segmentKind } from './types'
 import { CLOUD_TRANSCRIPTION_LIVE } from './cloud'
+import { defaultStreamSettings } from './stream'
 
 export const CANVAS = { width: 1920, height: 1080 } as const
 
@@ -1068,6 +1069,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     videoBitrate: 6_000_000,
     audioOnlyEnabled: false
   },
+  stream: defaultStreamSettings(),
   network: {
     port: 9876,
     autoStart: false,
@@ -1077,7 +1079,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     syncPeers: [],
     api: { enabled: false, token: '' }
   },
-  features: { slides: true, timer: true, bible: true, recorder: true },
+  features: { slides: true, timer: true, bible: true, recorder: true, stream: true },
   midi: { deviceId: '', channel: 1, note: 60, velocity: 127, inputId: '', bindings: [] },
   hotkeys: DEFAULT_HOTKEYS,
   ai: {

@@ -499,7 +499,9 @@ const NEVER_CALLED: Partial<Record<ApiKey, string>> = {
   'transcribe:installLocalEngine':
     'downloads the whisper.cpp release archive from GitHub — a sweep is not a reason to pull megabytes',
   'transcribe:setupModel':
-    'downloads the speech model Local mode would run, over a gigabyte for NVIDIA’s pair — spec 86 drives the automatic install'
+    'downloads the speech model Local mode would run, over a gigabyte for NVIDIA’s pair — spec 86 drives the automatic install',
+  'stream:installEncoder': 'downloads the stream encoder (about 30 MB) from GitHub — specs 109 and 112 drive it',
+  'stream:visionFiles': 'downloads the person detector (4.6 MB) the first time — spec 112 drives it'
 }
 
 interface Outcome {

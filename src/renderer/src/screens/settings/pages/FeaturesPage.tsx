@@ -40,6 +40,11 @@ export const FeaturesPage: React.FC = () => {
             checked={f.recorder}
             onChange={(recorder) => void patchSettings({ features: { recorder } })}
           />
+          <SwitchRow
+            label="Stream"
+            checked={f.stream}
+            onChange={(stream) => void patchSettings({ features: { stream } })}
+          />
         </Card>
       </Stack>
     </>

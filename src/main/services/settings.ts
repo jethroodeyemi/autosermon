@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
+import { coerceStreamSettings } from '../../shared/stream'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
 import type { AppPaths, ServiceContext, ServiceModule } from '../context'
@@ -28,7 +29,14 @@ export interface SecretsApi {
   clear: (provider: AiProviderId) => Promise<void>
   /** Providers that currently have a key on disk. */
   list: () => AiProviderId[]
+  /** A secret that is not an AI key, such as the stream key, kept the same way. */
+  getNamed: (name: NamedSecret) => string | null
+  setNamed: (name: NamedSecret, value: string) => Promise<void>
+  clearNamed: (name: NamedSecret) => Promise<void>
 }
+
+/** Secrets kept beside the AI keys: the stream key. */
+export type NamedSecret = 'stream-key'
 
 declare module '../context' {
   interface Services {
@@ -353,6 +361,29 @@ const secretsApi: SecretsApi = {
   },
   list() {
     return PROVIDERS.filter((provider) => Boolean(secrets.providers[provider]))
+  },
+  getNamed(name) {
+    const stored = secrets.providers[name]
+    if (!stored) return null
+    const value = decode(stored, secrets.encrypted)
+    return value && value.length > 0 ? value : null
+  },
+  async setNamed(name, value) {
+    const trimmed = typeof value === 'string' ? value.trim() : ''
+    if (!trimmed) return secretsApi.clearNamed(name)
+    const encrypted = alignEncryptionMode()
+    secrets.providers[name] = encode(trimmed, encrypted)
+    await persistSecrets()
+    await applyPatch({})
+    log.info(`settings: stored the secret "${name}"`)
+  },
+  async clearNamed(name) {
+    if (name in secrets.providers) {
+      delete secrets.providers[name]
+      await persistSecrets()
+      log.info(`settings: cleared the secret "${name}"`)
+    }
+    await applyPatch({})
   }
 }
 
@@ -408,7 +439,8 @@ function syncHasKey(settings: Settings): Settings {
     const config = settings.ai.providers[provider] ?? { hasKey: false }
     providers[provider] = { ...config, hasKey: Boolean(secrets.providers[provider]) }
   }
-  return { ...settings, ai: { ...settings.ai, providers } }
+  const stream = { ...settings.stream, hasKey: Boolean(secrets.providers['stream-key']) }
+  return { ...settings, ai: { ...settings.ai, providers }, stream }
 }
 
 /* ----------------------------------------------------------- validation */
@@ -574,6 +606,9 @@ function sanitize(next: Settings): Settings {
       setAt(out, path, at(base, path))
     }
   }
+
+  // Cameras and switching rules are lists the checks above do not look inside.
+  out.stream = coerceStreamSettings(out.stream)
 
   return out as unknown as Settings
 }

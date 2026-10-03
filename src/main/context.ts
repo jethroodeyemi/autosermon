@@ -184,6 +184,12 @@ export interface Services {
      * is not the caller's failure.
      */
     scheduleFromText: (text: string) => Promise<import('../shared/types').Session[]>
+    /**
+     * Asks the provider's image model about one picture and returns its
+     * answer as text (JSON when a schema is given). Throws when there is no
+     * provider, or it has no model that can see.
+     */
+    see: (req: { system: string; prompt: string; jpegBase64: string; json?: Record<string, unknown>; maxTokens?: number }) => Promise<string>
   }
   media?: {
     /** One asset by id, internal ones included; undefined when it is not in the library. */

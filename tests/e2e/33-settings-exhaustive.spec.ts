@@ -454,9 +454,9 @@ test.describe('ai: assistant switch', () => {
 
     await patch({ ai: { assistantEnabled: true } })
     const on = await invoke<{ text: string }>(h.page, 'ai:assistant', 'What is on the screen?', {}, '33-assistant-on')
-    // No provider key is configured here, so the call will not succeed — but
-    // it must fail for a provider reason, never with the turned-off refusal.
-    expect(on.text).not.toMatch(/turned off/i)
+    // Whether or not a provider answers here, it is never the turned-off
+    // refusal. (A real answer may say the output is "turned off": that is not it.)
+    expect(on.text).not.toMatch(/assistant is turned off/i)
   })
 })
 

@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (226)
+## Actions (253)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -223,6 +223,38 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `set_recording_microphone` | change | renderer | Choose the microphone a recording uses: the video’s sound, or the audio-only take. | `settings:patch` |
 | `open_recordings_folder` | external | main | Open the recordings folder in the file browser. | `recorder:openFolder` |
 
+### stream — The live stream: going live, switching cameras or an ATEM, automatic switching and its rules
+
+| Action | Risk | Runs | Does | Through |
+| --- | --- | --- | --- | --- |
+| `start_stream` | external | main | Start the live stream: from this computer or the ATEM, to YouTube or the custom server, as Settings › Stream says. | `stream:start` |
+| `end_stream` | external | main | End the live stream. | `stream:stop` |
+| `install_stream_encoder` | external | main | Download the encoder now (about 30 MB), rather than the first time the stream goes live. | `stream:installEncoder` |
+| `forget_stream_key` | destructive | main | Forget the stored stream key (a new one is typed in Settings › Stream). | `stream:clearKey` |
+| `cut_to_source` | live | main | Put a source on air: a camera, the slides, or an ATEM input. A cut, or the transition when transition is true. | `stream:program`, `stream:preview`, `stream:transition` |
+| `preview_source` | change | main | Put a source on Preview, ready to take. | `stream:preview` |
+| `take_preview` | live | main | Take Preview to air: a cut, or the transition. | `stream:cut`, `stream:transition` |
+| `take_suggestion` | live | main | Take what automatic switching suggests (Assist mode) to air. | `stream:take` |
+| `set_auto_switching` | change | main | Automatic switching: off, assist (its choice goes on Preview for the operator) or auto (it cuts by itself). | `stream:setAutoMode` |
+| `set_stream_overlay` | live | main | Show or hide the overlay screen’s layers (lyrics, scripture, props) over the cameras on this computer’s stream. | `stream:setOverlay` |
+| `connect_atem` | change | main | Connect to the ATEM switcher (at the saved address, or this one, which is then saved). | `atem:connect` |
+| `disconnect_atem` | change | main | Disconnect from the ATEM switcher. | `atem:disconnect` |
+| `atem_fade_to_black` | live | main | Fade the ATEM’s program to black, or back up from black. | `atem:command` |
+| `atem_key` | live | main | Put an ATEM upstream key on air or take it off (key 1 is the first). | `atem:command` |
+| `atem_downstream_key` | live | main | An ATEM downstream key: on, off, auto (fade it in or out), tie or untie (to go with the next transition). | `atem:command` |
+| `atem_transition` | change | main | The ATEM’s next transition: its style, its rate (seconds), and what it takes (background, keys). | `atem:command` |
+| `run_atem_macro` | live | main | Run one of the ATEM’s macros by name or number, or stop the one running. | `atem:command` |
+| `atem_recording` | change | main | Start or stop recording on the ATEM itself (to its USB drive). | `atem:command` |
+| `atem_audio` | live | main | The ATEM’s audio mixer: an input on, off or audio-follow-video, and its level in dB. | `atem:command` |
+| `atem_multiview_window` | change | main | Choose what one window of the ATEM’s multiview shows (window 1 is the first). | `atem:command` |
+| `add_stream_camera` | change | main | Add a camera plugged into this computer to its switcher, by the system’s name for it (read scope "devices" lists them). | `settings:patch` |
+| `update_stream_camera` | change | main | Rename one of this computer’s cameras, or point it at another device. | `settings:patch` |
+| `remove_stream_camera` | change | main | Take a camera off this computer’s switcher. | `settings:patch` |
+| `add_switch_rule` | change | main | Add an automatic-switching rule: cover (nobody on a camera: cut away), activity (movement: cut to it) or event (the app does something: cut). | `settings:patch` |
+| `update_switch_rule` | change | main | Change an automatic-switching rule: switch it on or off, or change its sources and seconds. | `settings:patch` |
+| `move_switch_rule` | change | main | Move an automatic-switching rule up or down the order (the first that wants a source wins). | `settings:patch` |
+| `remove_switch_rule` | change | main | Remove an automatic-switching rule. | `settings:patch` |
+
 ### media — Media library, shelves, stock media
 
 | Action | Risk | Runs | Does | Through |
@@ -314,7 +346,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 | Action | Risk | Runs | Does | Through |
 | --- | --- | --- | --- | --- |
-| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer, recorder, settings. | store.setScreen, store.showPlaylist |
+| `open_screen` | read | renderer | Open a main screen: service (Presentation), verses (Bible), timer, recorder, stream, settings. | store.setScreen, store.showPlaylist |
 | `open_settings` | read | renderer | Open a Settings page (and tab). | store.setSettingsPage |
 | `open_item` | read | renderer | Show an item’s slides on the Presentation screen, with a slide selected. | store.setActiveItem, store.selectSlide, store.setScreen |
 | `select_slide` | read | renderer | Select a slide of the item that is open. | store.selectSlide |
@@ -341,7 +373,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (59)
+## Read scopes (60)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -384,6 +416,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `transcripts` | main | Past transcripts. |
 | `transcript` | main | A transcript’s lines, verses and notes (id; the live one when left out). |
 | `recorder` | main | Recording status and the recorder settings. |
+| `stream` | main | The live stream: whether it is on, the switcher (this computer or an ATEM) with its sources, program and preview, automatic switching with its rules and what it sees, and the ATEM’s panel. |
 | `media` | main | Media files (query, kind, folderId for a shelf, offset, limit). |
 | `media_shelves` | main | Media shelves. |
 | `settings` | main | Settings with what each means (section: transcription, bible, ai, display, songs, props, voice, recovery, integrations, recorder, network, features, midi, hotkeys, account, ui). |
@@ -405,7 +438,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (216)
+## IPC keys (238)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -601,6 +634,28 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `recorder:status` | read `recorder` |  |
 | `recorder:openFolder` | `open_recordings_folder` |  |
 | `recorder:devices` | — | Always empty: the window lists devices (read scope devices). |
+| `stream:state` | read `stream` |  |
+| `stream:setKey` | — | The stream key is a secret the operator types into Settings › Stream; it never passes through the assistant. |
+| `stream:clearKey` | `forget_stream_key` |  |
+| `stream:start` | `start_stream` |  |
+| `stream:stop` | `end_stream` |  |
+| `stream:installEncoder` | `install_stream_encoder` |  |
+| `stream:preview` | `cut_to_source`, `preview_source` |  |
+| `stream:program` | `cut_to_source` |  |
+| `stream:cut` | `take_preview` |  |
+| `stream:transition` | `cut_to_source`, `take_preview` |  |
+| `stream:take` | `take_suggestion` |  |
+| `stream:setOverlay` | `set_stream_overlay` |  |
+| `stream:setAutoMode` | `set_auto_switching` |  |
+| `stream:watch` | — | The Stream page saying it is open, so the stream window runs its cameras; not an operator act. |
+| `stream:visionFiles` | — | The stream window fetching its person detector; plumbing between windows. |
+| `stream:engineChunk` | — | The stream window handing its recording to the encoder; plumbing between windows. |
+| `stream:engineStatus` | — | The stream window reporting its devices; plumbing between windows. |
+| `stream:engineSignals` | — | The stream window reporting what each camera shows; plumbing between windows. |
+| `stream:engineFrame` | — | The stream window sending a still to the online vision model; plumbing between windows. |
+| `atem:connect` | `connect_atem` |  |
+| `atem:disconnect` | `disconnect_atem` |  |
+| `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |
 | `ai:providers` | read `ai` |  |
 | `ai:models` | read `ai` |  |
 | `ai:complete` | — | The assistant’s own model calls. |

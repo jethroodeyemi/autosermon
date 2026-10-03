@@ -1600,7 +1600,7 @@ export type AssistantTarget =
   | { kind: 'playlist'; id: Id }
   | { kind: 'folder'; id: Id }
   | { kind: 'schedule'; id?: Id }
-  | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'recorder' | 'settings' }
+  | { kind: 'screen'; screen: 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings' }
   | { kind: 'settings'; page: string; tab?: string | null }
   | { kind: 'media' }
   | { kind: 'file'; path: string }
@@ -1762,6 +1762,256 @@ export interface RequestSettings {
   deskWords: string[]
   /** How many times one verse may have its clear time extended. */
   holdRenewals: number
+}
+
+/* ------------------------------------------------------------------ stream */
+
+/**
+ * A picture the stream can cut to: `cam:<id>` a camera plugged into this
+ * computer, `slides` the app's own program as the overlay screen shows it,
+ * `atem:<n>` an ATEM input by its number.
+ *
+ * A rule may also name a source by its part, so the same rules work with
+ * either switcher and whatever cameras there are: `@lead` the lead camera,
+ * `@media` the media feed, `@cameras` every camera but those two.
+ */
+export type StreamSourceKey = string
+
+/** A camera plugged into this computer, for the computer's own switcher. */
+export interface StreamCamera {
+  id: Id
+  name: string
+  /** The system's name for it. Device ids differ from one window to the next; names do not. */
+  device: string
+}
+
+/** What the app does that a rule can cut on. */
+export type StreamAppEvent = 'scripture' | 'song' | 'slides' | 'media' | 'clear'
+
+/**
+ * One automatic-switching rule. The first rule that wants a source wins; with
+ * none wanting one, the lead camera is on.
+ *
+ * - cover: nobody on `watch` for `afterSeconds`, cut to `to` (the slides, a
+ *   wide shot); back once someone has been there `backSeconds`.
+ * - activity: movement with people in it on one of `sources` for
+ *   `afterSeconds`, cut to it, for at most `maxSeconds`.
+ * - event: when the app does `event`, cut to `to` for `holdSeconds`.
+ */
+export type SwitchRule =
+  | {
+      id: Id
+      enabled: boolean
+      kind: 'cover'
+      watch: StreamSourceKey
+      to: StreamSourceKey
+      afterSeconds: number
+      backSeconds: number
+    }
+  | {
+      id: Id
+      enabled: boolean
+      kind: 'activity'
+      sources: StreamSourceKey[]
+      level: 'low' | 'medium' | 'high'
+      afterSeconds: number
+      maxSeconds: number
+    }
+  | { id: Id; enabled: boolean; kind: 'event'; event: StreamAppEvent; to: StreamSourceKey; holdSeconds: number }
+
+export interface AutoSwitchSettings {
+  /** Assist puts the choice on Preview for the operator to take; Auto takes it. */
+  mode: 'off' | 'assist' | 'auto'
+  /** Offline finds people and movement on this computer; online asks an AI model every few seconds. */
+  vision: 'offline' | 'online'
+  /** The camera the stream comes home to. */
+  lead: StreamSourceKey | null
+  /** The slides: `slides` on this computer, or the ATEM input the computer feeds. */
+  media: StreamSourceKey | null
+  /** Seconds a shot stays up at least. */
+  minShotSeconds: number
+  /** Seconds automatic switching waits after the operator cuts by hand. */
+  manualHoldSeconds: number
+  /** Auto mode: a cut, or the switcher's transition. */
+  transition: 'cut' | 'auto'
+  rules: SwitchRule[]
+}
+
+export interface StreamSettings {
+  /** Who makes the picture: this computer from its own cameras, or an ATEM switcher. */
+  switcher: 'app' | 'atem'
+  /** Who sends it: this computer, or the ATEM's own streaming (Mini Pro and up). */
+  sender: 'app' | 'atem'
+  /** Where it goes. The stream key is kept encrypted with the other keys, never here. */
+  service: 'youtube' | 'custom'
+  /** Whether a stream key is stored: read from the key store, never from a patch. */
+  hasKey: boolean
+  /** The RTMP or RTMPS server for a custom service; YouTube's is built in. */
+  serverUrl: string
+  resolution: '720p' | '1080p'
+  fps: 30 | 60
+  /** Video bitrate, kbit/s. */
+  videoKbps: number
+  /** The sound sent with the stream: an input's system name, or '' for none. */
+  audioDevice: string
+  cameras: StreamCamera[]
+  /** The screen whose layers (lyrics, scripture, props) go over the cameras; null for none. */
+  overlayOutputId: Id | null
+  /** This computer's switcher: a cut, or a mix of this many ms. */
+  transition: { style: 'cut' | 'mix'; durationMs: number }
+  atem: {
+    /** IP address or host name. */
+    address: string
+    /** The capture device showing the ATEM's multiview: its USB webcam, or a capture card. */
+    multiviewDevice: string
+    /** The capture device carrying the ATEM's program, for streaming it from this computer. */
+    programDevice: string
+  }
+  auto: AutoSwitchSettings
+}
+
+/** A source an ATEM switcher can put on its buses. */
+export interface AtemInputView {
+  id: number
+  short: string
+  long: string
+  /** A camera or other plugged-in source, or one the switcher makes itself. */
+  kind: 'external' | 'black' | 'bars' | 'color' | 'media' | 'supersource' | 'other'
+}
+
+/** What the Stream page shows of an ATEM switcher: a trimmed copy of its state, sent as it changes. */
+export interface AtemView {
+  status: 'off' | 'connecting' | 'connected' | 'lost'
+  address: string
+  /** Why the last connection failed, for the operator. */
+  error: string | null
+  model: string
+  /** The protocol the switcher speaks, as its firmware names it: "8.6". */
+  firmware: string
+  /** Frames a second, for turning transition rates into seconds. */
+  frameRate: number
+  inputs: AtemInputView[]
+  me: {
+    program: number
+    preview: number
+    inTransition: boolean
+    /** How far the running transition is, 0 to 1. */
+    position: number
+    previewTransition: boolean
+    style: 'mix' | 'dip' | 'wipe' | 'dve' | 'sting'
+    /** The next transition's rate, in frames. */
+    rate: number
+    /** What the next transition takes: the background, and each upstream key. */
+    next: { background: boolean; keys: boolean[] }
+    fadeToBlack: { black: boolean; inTransition: boolean; rate: number }
+    keys: Array<{ onAir: boolean }>
+  } | null
+  dsks: Array<{ onAir: boolean; tie: boolean; inTransition: boolean; rate: number }>
+  multiview: { windowCount: number; layout: number; swapped: boolean; windows: Array<{ index: number; source: number }> } | null
+  streaming: {
+    state: 'idle' | 'connecting' | 'streaming' | 'stopping'
+    service: string
+    seconds: number
+    kbps: number
+    /** How much of the switcher's buffer is waiting to go out, 0 to 100. */
+    cache: number
+  } | null
+  recording: { state: 'idle' | 'recording' | 'stopping'; seconds: number; error: string | null } | null
+  macros: Array<{ index: number; name: string }>
+  macroRunning: number | null
+  audio: {
+    kind: 'fairlight' | 'classic'
+    channels: Array<{ input: number; name: string; mix: 'on' | 'off' | 'afv'; gainDb: number }>
+  } | null
+}
+
+/**
+ * One press on an ATEM's panel. Program, preview, cut and the transition go
+ * through the stream's own switcher calls, which work for either switcher;
+ * these are the rest of the panel.
+ */
+export type AtemCommand =
+  | { kind: 'program'; input: number }
+  | { kind: 'preview'; input: number }
+  | { kind: 'cut' }
+  | { kind: 'auto' }
+  | { kind: 'fadeToBlack' }
+  | { kind: 'style'; style: NonNullable<AtemView['me']>['style'] }
+  /** The next transition's rate, in frames. */
+  | { kind: 'rate'; frames: number }
+  /** The fader bar, 0 to 1. */
+  | { kind: 'position'; position: number }
+  | { kind: 'previewTransition'; on: boolean }
+  /** What the next transition takes: the background, or an upstream key by number from 0. */
+  | { kind: 'next'; part: 'background' | number; on: boolean }
+  | { kind: 'keyOnAir'; key: number; on: boolean }
+  | { kind: 'dskOnAir'; dsk: number; on: boolean }
+  | { kind: 'dskTie'; dsk: number; on: boolean }
+  | { kind: 'dskAuto'; dsk: number }
+  | { kind: 'macro'; index: number }
+  | { kind: 'macroStop' }
+  | { kind: 'streaming'; on: boolean }
+  | { kind: 'recording'; on: boolean }
+  | { kind: 'audio'; input: number; mix?: 'on' | 'off' | 'afv'; gainDb?: number }
+  | { kind: 'multiviewWindow'; window: number; source: number }
+
+/** What the stream window says of itself. */
+export interface StreamEngineStatus {
+  /** Its page is loaded and listening. */
+  ready: boolean
+  /** Each device it opened, by system name. */
+  devices: Record<string, 'ok' | 'missing' | 'failed'>
+  error: string | null
+  /** Whether this computer can record H.264 itself; without it the encoder makes it, at a cost. */
+  h264: boolean
+  /** The run it is recording, or null. */
+  recording: number | null
+}
+
+/** A source the switcher offers, by its key and the name the operator knows it by. */
+export interface StreamSource {
+  key: StreamSourceKey
+  name: string
+}
+
+/** The stream as it is now, sent to every window as it changes. */
+export interface StreamState {
+  /** The stream this computer sends. The ATEM's own is in `atem.streaming`. */
+  status: 'idle' | 'starting' | 'live' | 'reconnecting' | 'stopping'
+  error: string | null
+  startedAt: number | null
+  /** What the encoder reports while sending. */
+  health: { kbps: number; fps: number; speed: number; reconnects: number } | null
+  /**
+   * What the stream window records, numbered so a reconnect starts a fresh
+   * recording rather than continuing one the new connection never saw the
+   * start of. Null when nothing is being sent.
+   */
+  run: { generation: number; width: number; height: number; fps: number; videoKbps: number } | null
+  /** The encoder, downloaded the first time someone streams. */
+  ffmpeg: { state: 'missing' | 'installing' | 'ready' | 'failed'; percent: number; error: string | null }
+  sources: StreamSource[]
+  /** This computer's switcher: what is on air, what is next. */
+  program: StreamSourceKey | null
+  preview: StreamSourceKey | null
+  /** A mix under way: from what, when it began, how long it takes. */
+  mix: { from: StreamSourceKey | null; startedAt: number; durationMs: number } | null
+  /** The overlay screen's layers over the cameras. */
+  overlay: boolean
+  /** What the stream window reports of itself. */
+  engine: StreamEngineStatus
+  auto: {
+    mode: AutoSwitchSettings['mode']
+    /** What the rules want on air, and why; null when it is already on. */
+    suggestion: { source: StreamSourceKey; reason: string } | null
+    held: 'manual' | 'shot' | null
+    /** People and movement on each source, as last measured. */
+    signals: Record<StreamSourceKey, { people: number | null; motion: number }>
+    vision: { state: 'off' | 'starting' | 'running' | 'failed'; error: string | null }
+    /** The changes it made or offered lately, newest first. */
+    log: Array<{ at: number; source: StreamSourceKey; reason: string; taken: boolean }>
+  }
+  atem: AtemView
 }
 
 /** A request the app heard, and what it did about it. For the operator. */
@@ -1989,6 +2239,7 @@ export interface Settings {
     videoBitrate: number
     audioOnlyEnabled: boolean
   }
+  stream: StreamSettings
   network: {
     port: number
     autoStart: boolean
@@ -2002,7 +2253,7 @@ export interface Settings {
     syncPeers: string[]
     api: { enabled: boolean; token: string }
   }
-  features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean }
+  features: { slides: boolean; timer: boolean; bible: boolean; recorder: boolean; stream: boolean }
   midi: {
     /** The output the test note goes to. */
     deviceId: string
@@ -2128,6 +2379,7 @@ export type MainEvent =
   | { type: 'settings:changed'; settings: Settings }
   | { type: 'server:status'; running: boolean; url: string | null }
   | { type: 'recorder:status'; status: RecorderStatus }
+  | { type: 'stream:state'; state: StreamState }
   | { type: 'update:status'; status: UpdateStatus }
   | { type: 'propresenter:progress'; progress: ProPresenterProgress }
   | { type: 'account:changed'; account: import('./entitlements').AccountState }

@@ -39,6 +39,7 @@ import type {
   Prop,
   ProPresenterProgress,
   RecorderStatus,
+  StreamState,
   UpdateStatus,
   Schedule,
   SearchResult,
@@ -260,7 +261,7 @@ export const assistantWindowFacts = (state: AppState): Record<string, unknown> =
 }
 
 
-export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'settings'
+export type Screen = 'service' | 'verses' | 'timer' | 'recorder' | 'stream' | 'settings'
 export type { LeftTab, LibraryView }
 
 /*
@@ -431,6 +432,10 @@ export interface AppState {
 
   /* -------------------------------------------------------- recorder */
   recorder: RecorderStatus
+
+  /* ---------------------------------------------------------- stream */
+  /** The stream and its switcher, as the main process sends them; null until it has. */
+  stream: StreamState | null
 
   /* --------------------------------------------------------- account */
   account: AccountState
@@ -832,6 +837,8 @@ export const useStore = create<Store>()(
 
     recorder: emptyRecorder,
 
+    stream: null,
+
     account: signedOutAccount(),
 
     proPresenter: { running: false, path: null, progress: null, result: null },
@@ -919,6 +926,9 @@ export const useStore = create<Store>()(
           ready: true
         })
         await get().loadChapter(get().bibleRef)
+        void api()['stream:state']()
+          .then((stream) => set({ stream }))
+          .catch(() => undefined)
         void get().refreshProviders()
         void adoptLegacyTimerOptions()
       } catch (err) {
@@ -1245,6 +1255,9 @@ export const useStore = create<Store>()(
           break
         case 'server:status':
           void get().refreshServer()
+          break
+        case 'stream:state':
+          set({ stream: e.state })
           break
         case 'recorder:status':
           set({ recorder: e.status })

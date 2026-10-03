@@ -1,0 +1,589 @@
+/**
+ * Stream.
+ *
+ * Where the stream goes and how it looks; which switcher makes it — this
+ * computer with its cameras, or an ATEM on the network — and how automatic
+ * switching chooses what is on air. The stream key is sent to the main
+ * process to keep encrypted and never read back: the page knows only that
+ * one is stored.
+ */
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import type { StreamAppEvent, StreamSettings, StreamSourceKey, SwitchRule } from '@shared/types'
+import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, sourceName } from '@shared/stream'
+import { isStageOutput } from '@shared/stage'
+import { makeId } from '@shared/defaults'
+import { useStore } from '@/store'
+import { Button, Card, Input, Select, Toggle, useMenu, useToast } from '@/components/ui'
+import { listDevices, type DeviceChoice } from '@/stream/devices'
+import {
+  ActionRow,
+  NoteRow,
+  NumberRow,
+  PageBusy,
+  PageHead,
+  PageTabs,
+  SegRow,
+  SelectRow,
+  Stack,
+  StatusRow,
+  TextRow,
+  useSettings,
+  useSettingsTab
+} from '../SettingsScreen'
+
+const TABS = ['Stream', 'Switcher', 'Automatic switching']
+
+const errText = (err: unknown): string => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+
+/** The cameras and sound inputs plugged in, by name; asks once for access when the names are hidden. */
+function useDevices(): { cameras: DeviceChoice[]; sound: DeviceChoice[]; refresh: () => void } {
+  const [cameras, setCameras] = useState<DeviceChoice[]>([])
+  const [sound, setSound] = useState<DeviceChoice[]>([])
+  const refresh = useCallback(() => {
+    void (async () => {
+      try {
+        let cams = await listDevices('videoinput')
+        let mics = await listDevices('audioinput')
+        if (!cams.length && !mics.length) {
+          // The system names devices only once the app has been allowed to use them.
+          const probe = await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).catch(() => null)
+          probe?.getTracks().forEach((t) => t.stop())
+          cams = await listDevices('videoinput')
+          mics = await listDevices('audioinput')
+        }
+        setCameras(cams)
+        setSound(mics)
+      } catch {
+        setCameras([])
+        setSound([])
+      }
+    })()
+  }, [])
+  useEffect(() => {
+    refresh()
+    navigator.mediaDevices.addEventListener('devicechange', refresh)
+    return () => navigator.mediaDevices.removeEventListener('devicechange', refresh)
+  }, [refresh])
+  return { cameras, sound, refresh }
+}
+
+/** A device choice that keeps the one saved, even while it is unplugged. */
+const deviceOptions = (list: DeviceChoice[], current: string, none: string): Array<{ value: string; label: string }> => [
+  { value: '', label: none },
+  ...list.map((d) => ({ value: d.label, label: d.label })),
+  ...(current && !list.some((d) => d.label === current) ? [{ value: current, label: `${current} (not plugged in)` }] : [])
+]
+
+/* ------------------------------------------------------------- Stream */
+
+const KeyRow: React.FC<{ hasKey: boolean }> = ({ hasKey }) => {
+  const { push } = useToast()
+  const [draft, setDraft] = useState('')
+  const save = async (): Promise<void> => {
+    try {
+      await window.autosermon['stream:setKey'](draft)
+      setDraft('')
+      push('success', 'Stream key saved.')
+    } catch (err) {
+      push('error', errText(err))
+    }
+  }
+  return (
+    <ActionRow
+      label="Stream key"
+      desc={hasKey ? 'Saved' : 'From YouTube Studio › Go live › Stream'}
+      button={hasKey ? 'Remove' : 'Save'}
+      danger={hasKey}
+      disabled={!hasKey && !draft.trim()}
+      onClick={() => (hasKey ? void window.autosermon['stream:clearKey']().catch((e) => push('error', errText(e))) : void save())}
+      extra={
+        !hasKey && (
+          <Input
+            type="password"
+            mono
+            value={draft}
+            placeholder="xxxx-xxxx-xxxx-xxxx-xxxx"
+            aria-label="Stream key"
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && draft.trim()) void save()
+            }}
+            style={{ width: 230, height: 26 }}
+          />
+        )
+      }
+    />
+  )
+}
+
+const StreamTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; sound: DeviceChoice[] }> = ({ s, patch, sound }) => {
+  const stream = useStore((st) => st.stream)
+  const { push } = useToast()
+  const ffmpeg = stream?.ffmpeg
+  const suggested = SUGGESTED_KBPS[s.resolution][s.fps]
+  const atemSends = s.switcher === 'atem' && s.sender === 'atem'
+  return (
+    <>
+      <Card title="Destination">
+        <SegRow
+          label="Service"
+          value={s.service}
+          options={[
+            { value: 'youtube', label: 'YouTube' },
+            { value: 'custom', label: 'Custom server' }
+          ]}
+          onChange={(service) => patch({ service })}
+        />
+        {s.service === 'custom' && (
+          <TextRow label="Server" value={s.serverUrl} placeholder="rtmps://live.example.com/app" width={300} onCommit={(serverUrl) => patch({ serverUrl })} />
+        )}
+        <KeyRow hasKey={s.hasKey} />
+      </Card>
+      {atemSends && (
+        <Card title="Quality">
+          <NoteRow>The ATEM sends the stream: its quality and sound are the switcher’s.</NoteRow>
+        </Card>
+      )}
+      {!atemSends && (
+      <>
+      <Card title="Quality">
+        <SegRow
+          label="Resolution"
+          value={s.resolution}
+          options={[
+            { value: '720p', label: '720p' },
+            { value: '1080p', label: '1080p' }
+          ]}
+          onChange={(resolution) => patch({ resolution, videoKbps: SUGGESTED_KBPS[resolution][s.fps] })}
+        />
+        <SegRow
+          label="Frame rate"
+          value={String(s.fps) as '30' | '60'}
+          options={[
+            { value: '30', label: '30' },
+            { value: '60', label: '60' }
+          ]}
+          onChange={(fps) => patch({ fps: Number(fps) as 30 | 60, videoKbps: SUGGESTED_KBPS[s.resolution][Number(fps) as 30 | 60] })}
+        />
+        <NumberRow
+          label="Video bitrate"
+          desc={`kbit/s · YouTube suggests ${suggested}`}
+          value={s.videoKbps}
+          min={VIDEO_KBPS.min}
+          max={VIDEO_KBPS.max}
+          onCommit={(videoKbps) => patch({ videoKbps })}
+        />
+      </Card>
+      <Card title="Sound">
+        <SelectRow label="Input" value={s.audioDevice} options={deviceOptions(sound, s.audioDevice, 'None')} onChange={(audioDevice) => patch({ audioDevice })} />
+      </Card>
+      <Card title="Encoder">
+        <StatusRow
+          label="ffmpeg"
+          status={
+            ffmpeg?.state === 'ready'
+              ? 'Ready'
+              : ffmpeg?.state === 'installing'
+                ? `Downloading · ${ffmpeg.percent}%`
+                : ffmpeg?.state === 'failed'
+                  ? (ffmpeg.error ?? 'Download failed')
+                  : 'Downloaded the first time you go live (about 30 MB)'
+          }
+          tone={ffmpeg?.state === 'ready' ? 'ok' : ffmpeg?.state === 'failed' ? 'bad' : 'idle'}
+          button={ffmpeg?.state === 'ready' ? undefined : 'Download now'}
+          busy={ffmpeg?.state === 'installing'}
+          onClick={() => void window.autosermon['stream:installEncoder']().catch((e) => push('error', errText(e)))}
+        />
+      </Card>
+      </>
+      )}
+    </>
+  )
+}
+
+/* ------------------------------------------------------------ Switcher */
+
+const CamerasCard: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; cameras: DeviceChoice[] }> = ({ s, patch, cameras }) => {
+  const setCamera = (id: string, change: Partial<StreamSettings['cameras'][number]>): void =>
+    patch({ cameras: s.cameras.map((c) => (c.id === id ? { ...c, ...change } : c)) })
+  const free = cameras.find((d) => !s.cameras.some((c) => c.device === d.label))
+  return (
+    <Card
+      title="Cameras"
+      actions={
+        <Button
+          size="sm"
+          disabled={!free || s.cameras.length >= MAX_CAMERAS}
+          title={!free ? 'Every camera plugged in is added' : undefined}
+          onClick={() => free && patch({ cameras: [...s.cameras, { id: makeId(), name: `Camera ${s.cameras.length + 1}`, device: free.label }] })}
+        >
+          Add camera
+        </Button>
+      }
+    >
+      {s.cameras.length === 0 && <NoteRow>No cameras yet</NoteRow>}
+      {s.cameras.map((c) => (
+        <div key={c.id} data-camera={c.id} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 14px', borderTop: '1px solid var(--border)' }}>
+          <Input
+            defaultValue={c.name}
+            aria-label="Camera name"
+            onBlur={(e) => e.target.value.trim() && e.target.value.trim() !== c.name && setCamera(c.id, { name: e.target.value.trim() })}
+            style={{ width: 160, height: 26 }}
+          />
+          <Select
+            value={c.device}
+            aria-label={`${c.name} device`}
+            options={deviceOptions(cameras, c.device, 'Choose…').filter((o) => o.value !== '')}
+            onChange={(e) => setCamera(c.id, { device: e.target.value })}
+            style={{ flex: 1, maxWidth: 320 }}
+          />
+          <Button size="sm" onClick={() => patch({ cameras: s.cameras.filter((x) => x.id !== c.id) })}>
+            Remove
+          </Button>
+        </div>
+      ))}
+    </Card>
+  )
+}
+
+const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void; cameras: DeviceChoice[] }> = ({ s, patch, cameras }) => {
+  const stream = useStore((st) => st.stream)
+  const outputs = useStore((st) => st.program.outputs)
+  const { push } = useToast()
+  const atem = stream?.atem
+  const audience = outputs.filter((o) => !isStageOutput(o))
+  return (
+    <>
+      <Card title="Switcher">
+        <SegRow
+          label="Switch with"
+          value={s.switcher}
+          options={[
+            { value: 'app', label: 'This computer' },
+            { value: 'atem', label: 'ATEM' }
+          ]}
+          onChange={(switcher) => patch({ switcher, sender: switcher === 'app' ? 'app' : 'atem' })}
+        />
+      </Card>
+      {s.switcher === 'app' ? (
+        <>
+          <CamerasCard s={s} patch={patch} cameras={cameras} />
+          <Card title="Overlay">
+            <SelectRow
+              label="Screen"
+              desc="Its lyrics, scripture and props go over the cameras"
+              value={s.overlayOutputId ?? ''}
+              options={[{ value: '', label: 'None' }, ...audience.map((o) => ({ value: o.id, label: o.name }))]}
+              onChange={(id) => patch({ overlayOutputId: id || null })}
+            />
+          </Card>
+        </>
+      ) : (
+        <>
+          <Card title="ATEM">
+            <TextRow label="Address" value={s.atem.address} placeholder="192.168.10.240" width={180} onCommit={(address) => patch({ atem: { ...s.atem, address } })} />
+            <StatusRow
+              label="Switcher"
+              status={
+                atem?.status === 'connected'
+                  ? `${atem.model} · firmware ${atem.firmware}`
+                  : atem?.status === 'connecting'
+                    ? (atem.error ?? 'Connecting…')
+                    : atem?.status === 'lost'
+                      ? 'Lost: trying again'
+                      : 'Not connected'
+              }
+              tone={atem?.status === 'connected' ? 'ok' : atem?.status === 'off' ? 'idle' : 'warn'}
+              button={atem?.status === 'off' ? 'Connect' : 'Disconnect'}
+              onClick={() =>
+                void (atem?.status === 'off' ? window.autosermon['atem:connect'](s.atem.address) : window.autosermon['atem:disconnect']()).catch((e) =>
+                  push('error', errText(e))
+                )
+              }
+            />
+            <SelectRow
+              label="Multiview"
+              desc="Its USB webcam, or a capture card on its multiview output"
+              value={s.atem.multiviewDevice}
+              options={deviceOptions(cameras, s.atem.multiviewDevice, 'None')}
+              onChange={(multiviewDevice) => patch({ atem: { ...s.atem, multiviewDevice } })}
+            />
+          </Card>
+          <Card title="Sending">
+            <SegRow
+              label="Sent by"
+              value={s.sender}
+              options={[
+                { value: 'atem', label: 'The ATEM', disabled: atem?.status === 'connected' && !atem.streaming },
+                { value: 'app', label: 'This computer' }
+              ]}
+              onChange={(sender) => patch({ sender })}
+            />
+            {s.sender === 'app' && (
+              <SelectRow
+                label="Program"
+                desc="The capture device carrying the ATEM’s program"
+                value={s.atem.programDevice}
+                options={deviceOptions(cameras, s.atem.programDevice, 'Choose…')}
+                onChange={(programDevice) => patch({ atem: { ...s.atem, programDevice } })}
+              />
+            )}
+          </Card>
+        </>
+      )}
+    </>
+  )
+}
+
+/* --------------------------------------------------- Automatic switching */
+
+const EVENT_LABEL: Record<StreamAppEvent, string> = {
+  scripture: 'a verse goes up',
+  song: 'a song starts',
+  slides: 'a slide goes up',
+  media: 'media starts',
+  clear: 'the screens clear'
+}
+
+const ROLES: Array<{ value: StreamSourceKey; label: string }> = [
+  { value: '@lead', label: 'the lead camera' },
+  { value: '@media', label: 'the media feed' }
+]
+
+const small: React.CSSProperties = { height: 24, fontSize: 12 }
+
+const RuleRow: React.FC<{
+  rule: SwitchRule
+  index: number
+  count: number
+  sources: Array<{ value: string; label: string }>
+  onChange: (rule: SwitchRule) => void
+  onMove: (dir: -1 | 1) => void
+  onRemove: () => void
+}> = ({ rule, index, count, sources, onChange, onMove, onRemove }) => {
+  const pick = (value: string, onPick: (v: string) => void, label: string, extra: Array<{ value: string; label: string }> = ROLES): React.ReactNode => (
+    <Select
+      value={value}
+      aria-label={label}
+      options={[...extra, ...sources, ...([...extra, ...sources].some((o) => o.value === value) ? [] : [{ value, label: `${value} (gone)` }])]}
+      onChange={(e) => onPick(e.target.value)}
+      style={{ ...small, maxWidth: 170 }}
+    />
+  )
+  const num = (value: number, onSet: (n: number) => void, label: string, min: number, max: number): React.ReactNode => (
+    <Input
+      mono
+      type="number"
+      aria-label={label}
+      defaultValue={value}
+      min={min}
+      max={max}
+      onBlur={(e) => {
+        const n = Math.round(Number(e.target.value))
+        if (Number.isFinite(n) && n >= min && n <= max && n !== value) onSet(n)
+        else e.target.value = String(value)
+      }}
+      style={{ ...small, width: 52, textAlign: 'right' }}
+    />
+  )
+  let sentence: React.ReactNode
+  if (rule.kind === 'cover') {
+    sentence = (
+      <>
+        Nobody on {pick(rule.watch, (watch) => onChange({ ...rule, watch }), 'Camera watched')} for {num(rule.afterSeconds, (afterSeconds) => onChange({ ...rule, afterSeconds }), 'Seconds empty', 1, 600)}s: cut to{' '}
+        {pick(rule.to, (to) => onChange({ ...rule, to }), 'Cut to')}, back after {num(rule.backSeconds, (backSeconds) => onChange({ ...rule, backSeconds }), 'Seconds back', 0, 600)}s
+      </>
+    )
+  } else if (rule.kind === 'activity') {
+    const current = rule.sources[0] ?? '@cameras'
+    sentence = (
+      <>
+        Movement on{' '}
+        {pick(current, (s) => onChange({ ...rule, sources: [s] }), 'Cameras watched', [{ value: '@cameras', label: 'any other camera' }])} (
+        <Select
+          value={rule.level}
+          aria-label="How much movement"
+          options={[
+            { value: 'low', label: 'a little' },
+            { value: 'medium', label: 'some' },
+            { value: 'high', label: 'a lot' }
+          ]}
+          onChange={(e) => onChange({ ...rule, level: e.target.value as 'low' | 'medium' | 'high' })}
+          style={{ ...small, width: 90 }}
+        />
+        ) for {num(rule.afterSeconds, (afterSeconds) => onChange({ ...rule, afterSeconds }), 'Seconds moving', 0, 120)}s: cut to it, for up to{' '}
+        {num(rule.maxSeconds, (maxSeconds) => onChange({ ...rule, maxSeconds }), 'Longest shot', 2, 600)}s
+      </>
+    )
+  } else {
+    sentence = (
+      <>
+        When{' '}
+        <Select
+          value={rule.event}
+          aria-label="What the app does"
+          options={STREAM_EVENTS.map((e) => ({ value: e, label: EVENT_LABEL[e] }))}
+          onChange={(e) => onChange({ ...rule, event: e.target.value as StreamAppEvent })}
+          style={{ ...small, width: 140 }}
+        />
+        : cut to {pick(rule.to, (to) => onChange({ ...rule, to }), 'Cut to')} for {num(rule.holdSeconds, (holdSeconds) => onChange({ ...rule, holdSeconds }), 'Seconds held', 1, 3600)}s
+      </>
+    )
+  }
+  return (
+    <div data-rule={rule.id} data-rule-kind={rule.kind} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 14px', borderTop: '1px solid var(--border)', fontSize: 13 }}>
+      <Toggle checked={rule.enabled} onChange={(enabled) => onChange({ ...rule, enabled })} title={rule.enabled ? 'On' : 'Off'} />
+      <span style={{ flex: 1, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 4, opacity: rule.enabled ? 1 : 0.55 }}>{sentence}</span>
+      <Button size="sm" icon disabled={index === 0} title="Move up" aria-label="Move up" onClick={() => onMove(-1)}>
+        ↑
+      </Button>
+      <Button size="sm" icon disabled={index === count - 1} title="Move down" aria-label="Move down" onClick={() => onMove(1)}>
+        ↓
+      </Button>
+      <Button size="sm" onClick={onRemove}>
+        Remove
+      </Button>
+    </div>
+  )
+}
+
+const AutoTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void }> = ({ s, patch }) => {
+  const stream = useStore((st) => st.stream)
+  const aiConnected = useStore((st) => Object.values(st.settings?.ai.providers ?? {}).some((p) => p?.hasKey) || st.settings?.ai.defaultProvider === 'cloud')
+  const { menu, openUnder } = useMenu()
+  const auto = s.auto
+  const sources = useMemo(
+    () => (stream?.sources ?? []).map((x) => ({ value: x.key, label: x.name })),
+    [stream?.sources]
+  )
+  const setAuto = (p: Partial<StreamSettings['auto']>): void => patch({ auto: { ...auto, ...p } })
+  const setRules = (rules: SwitchRule[]): void => setAuto({ rules })
+  const add = (kind: SwitchRule['kind']): void => {
+    const id = makeId()
+    const rule: SwitchRule =
+      kind === 'cover'
+        ? { id, enabled: true, kind, watch: '@lead', to: '@media', afterSeconds: 6, backSeconds: 3 }
+        : kind === 'activity'
+          ? { id, enabled: true, kind, sources: ['@cameras'], level: 'medium', afterSeconds: 2, maxSeconds: 12 }
+          : { id, enabled: true, kind, event: 'scripture', to: '@media', holdSeconds: 10 }
+    setRules([...auto.rules, rule])
+  }
+  const named = (key: StreamSourceKey | null): string =>
+    key ? sourceName(key, { cameras: s.cameras, atemInputs: stream?.atem.inputs.map((i) => ({ id: i.id, name: i.long || i.short })) }) : ''
+  return (
+    <>
+      <Card title="Automatic switching">
+        <SegRow
+          label="Mode"
+          desc={auto.mode === 'assist' ? 'Puts its choice on Preview for you to take' : auto.mode === 'auto' ? 'Takes its choice to air' : undefined}
+          value={auto.mode}
+          options={[
+            { value: 'off', label: 'Off' },
+            { value: 'assist', label: 'Assist' },
+            { value: 'auto', label: 'Auto' }
+          ]}
+          onChange={(mode) => setAuto({ mode })}
+        />
+        <SegRow
+          label="Vision"
+          desc={auto.vision === 'offline' ? 'People and movement, found on this computer' : 'An AI model looks every few seconds'}
+          value={auto.vision}
+          options={[
+            { value: 'offline', label: 'Offline' },
+            { value: 'online', label: 'Online', disabled: !aiConnected, title: aiConnected ? undefined : 'Connect an AI provider first' }
+          ]}
+          onChange={(vision) => setAuto({ vision })}
+        />
+        <SelectRow
+          label="Lead camera"
+          value={auto.lead ?? ''}
+          options={[{ value: '', label: 'None' }, ...sources, ...(auto.lead && !sources.some((o) => o.value === auto.lead) ? [{ value: auto.lead, label: `${named(auto.lead)} (gone)` }] : [])]}
+          onChange={(lead) => setAuto({ lead: lead || null })}
+        />
+        <SelectRow
+          label="Media feed"
+          desc="The slides: on an ATEM, the input this computer feeds"
+          value={auto.media ?? ''}
+          options={[{ value: '', label: 'None' }, ...sources, ...(auto.media && !sources.some((o) => o.value === auto.media) ? [{ value: auto.media, label: `${named(auto.media)} (gone)` }] : [])]}
+          onChange={(media) => setAuto({ media: media || null })}
+        />
+        <NumberRow label="Shortest shot" desc="Seconds" value={auto.minShotSeconds} min={1} max={120} onCommit={(minShotSeconds) => setAuto({ minShotSeconds })} />
+        <NumberRow label="After a cut by hand, wait" desc="Seconds" value={auto.manualHoldSeconds} min={0} max={600} onCommit={(manualHoldSeconds) => setAuto({ manualHoldSeconds })} />
+        <SegRow
+          label="In Auto"
+          value={auto.transition}
+          options={[
+            { value: 'auto', label: 'Transition' },
+            { value: 'cut', label: 'Cut' }
+          ]}
+          onChange={(transition) => setAuto({ transition })}
+        />
+      </Card>
+      <Card
+        title="Rules"
+        desc="The first that wants a source wins; with none, the lead camera is on"
+        actions={
+          <Button
+            size="sm"
+            disabled={auto.rules.length >= MAX_RULES}
+            onClick={(e) =>
+              openUnder(e, [
+                { label: 'Cover an empty camera', onSelect: () => add('cover') },
+                { label: 'Follow movement', onSelect: () => add('activity') },
+                { label: 'Cut on what the app does', onSelect: () => add('event') }
+              ])
+            }
+          >
+            Add rule
+          </Button>
+        }
+      >
+        {auto.rules.length === 0 && <NoteRow>No rules: the lead camera stays on</NoteRow>}
+        {auto.rules.map((rule, i) => (
+          <RuleRow
+            key={rule.id}
+            rule={rule}
+            index={i}
+            count={auto.rules.length}
+            sources={sources}
+            onChange={(next) => setRules(auto.rules.map((r) => (r.id === rule.id ? next : r)))}
+            onMove={(dir) => {
+              const rules = [...auto.rules]
+              const j = i + dir
+              ;[rules[i], rules[j]] = [rules[j], rules[i]]
+              setRules(rules)
+            }}
+            onRemove={() => setRules(auto.rules.filter((r) => r.id !== rule.id))}
+          />
+        ))}
+      </Card>
+      {menu}
+    </>
+  )
+}
+
+/* ---------------------------------------------------------------- page */
+
+export const StreamPage: React.FC = () => {
+  const settings = useSettings()
+  const patchSettings = useStore((st) => st.patchSettings)
+  const { push } = useToast()
+  const [tab, setTab] = useSettingsTab(TABS)
+  const { cameras, sound } = useDevices()
+  if (!settings) return <PageBusy />
+  const s = settings.stream
+  const patch = (p: Partial<StreamSettings>): void => {
+    void patchSettings({ stream: p }).catch((err) => push('error', errText(err)))
+  }
+  return (
+    <>
+      <PageHead id="stream" />
+      <PageTabs tabs={TABS} value={tab} onChange={setTab} />
+      <Stack>
+        {tab === 'Stream' && <StreamTab s={s} patch={patch} sound={sound} />}
+        {tab === 'Switcher' && <SwitcherTab s={s} patch={patch} cameras={cameras} />}
+        {tab === 'Automatic switching' && <AutoTab s={s} patch={patch} />}
+      </Stack>
+    </>
+  )
+}

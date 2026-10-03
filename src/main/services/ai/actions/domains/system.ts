@@ -26,7 +26,7 @@ const nest = (path: string, value: unknown): Record<string, unknown> =>
     .reverse()
     .reduce<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>
 
-const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
+const SETTINGS_PAGES = ['account', 'permissions', 'transcription', 'bible', 'ai', 'display', 'themes', 'songs', 'recovery', 'templates', 'integrations', 'recorder', 'stream', 'network', 'features', 'midi', 'hotkeys', 'version'] as const
 
 /** A refusal that sends the operator to type a secret where it belongs. */
 const secretRefusal = (page: string, what: string): ActionError =>
@@ -132,7 +132,7 @@ const askWhereItGoes = async (env: ActionEnv, action: string, a: Record<string, 
 
 const MIDI_ACTIONS: MidiAction[] = ['nextSlide', 'prevSlide', 'clearOutput', 'clearSlideLayer', 'clearMediaLayer', 'clearPropsLayer', 'clearMessagesLayer', 'blackout', 'timerStart', 'timerPause', 'timerReset', 'stageGoNext', 'toggleTranscription']
 
-const SCREENS = ['service', 'verses', 'timer', 'recorder', 'settings'] as const
+const SCREENS = ['service', 'verses', 'timer', 'recorder', 'stream', 'settings'] as const
 
 export const systemActions: ActionSpec[] = [
   /* ------------------------------------------------------------ settings */
@@ -878,7 +878,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_screen',
     domain: 'ui',
-    summary: 'Open a main screen: service (Presentation), verses (Bible), timer, recorder, settings.',
+    summary: 'Open a main screen: service (Presentation), verses (Bible), timer, recorder, stream, settings.',
     risk: 'read',
     runs: 'renderer',
     store: ['setScreen', 'showPlaylist'],
@@ -891,7 +891,7 @@ export const systemActions: ActionSpec[] = [
     risk: 'read',
     runs: 'renderer',
     store: ['setSettingsPage'],
-    notes: 'Pages: account, permissions, transcription (tabs Transcription, Microphone, Advanced), bible (Detection, Search, AI notes, General, Translations), ai, display (Screens, Web display, Timer), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), recorder, network, features, midi, hotkeys, version.',
+    notes: 'Pages: account, permissions, transcription (tabs Transcription, Microphone, Advanced), bible (Detection, Search, AI notes, General, Translations), ai, display (Screens, Web display, Timer), themes (Slides, Props, Messages, Stage), songs, recovery, templates, integrations (Services, ProPresenter import), recorder, stream (Stream, Switcher, Automatic switching), network, features, midi, hotkeys, version.',
     args: object({ page: oneOf(SETTINGS_PAGES, 'Which page.'), tab: opt(str('Tab on that page.')) })
   },
   {

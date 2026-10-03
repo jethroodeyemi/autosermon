@@ -51,10 +51,12 @@ import {
   cancelSignal,
   errorMessage,
   getProvider,
+  imagePart,
   isCancelled,
   leaseSignal,
   missingKeyError,
   noProviderError,
+  pickVisionModel,
   readKey
 } from './providers'
 import { recapSlides } from './recap'
@@ -635,6 +637,24 @@ const mod: ServiceModule = {
         } catch {
           return []
         }
+      },
+      see: async ({ system, prompt, jpegBase64, json, maxTokens }) => {
+        const chosen = defaults()
+        const models = await listModels(chosen.provider).catch(() => [])
+        const model = pickVisionModel(models, chosen.model)
+        if (!model) throw new AiError(chosen.provider, `${PROVIDER_LABELS[chosen.provider]} has no model that can see pictures.`)
+        const res = await complete({
+          provider: chosen.provider,
+          model,
+          temperature: 0,
+          maxTokens: maxTokens ?? 600,
+          ...(json ? { json } : {}),
+          messages: [
+            { role: 'system', content: system },
+            { role: 'user', content: `${prompt}${imagePart('image/jpeg', jpegBase64)}` }
+          ]
+        })
+        return res.text
       }
     }
   },

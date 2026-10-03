@@ -30,7 +30,7 @@ import { signedInProfile, startCloudGateway, type CloudGateway } from './cloud-g
 import { drive, resultFor, type Drive } from './assistant-drive'
 import { writeBulkLibrary, writeWorkspace } from './propresenter-fixture'
 import type { AccountState } from '../../src/shared/entitlements'
-import type { Detection, Folder, HeardRequest, ProgramState, RecorderStatus, Schedule, ServiceItem, Settings, TranscriptionStatus, UpdateStatus } from '../../src/shared/types'
+import type { Detection, Folder, HeardRequest, ProgramState, RecorderStatus, Schedule, ServiceItem, Settings, StreamState, TranscriptionStatus, UpdateStatus } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -106,7 +106,15 @@ test.beforeAll(async () => {
   h = await launch({
     userData: profile,
     fakeAudio: true,
-    env: { ...NO_AI_KEYS, OPENAI_API_KEY: 'exercise-not-a-real-key', AUTOSERMON_GATEWAY: gw.url, AUTOSERMON_NO_POWERPOINT: '1', AUTOSERMON_NO_OCR: '1' }
+    env: {
+      ...NO_AI_KEYS,
+      OPENAI_API_KEY: 'exercise-not-a-real-key',
+      AUTOSERMON_GATEWAY: gw.url,
+      AUTOSERMON_NO_POWERPOINT: '1',
+      AUTOSERMON_NO_OCR: '1',
+      // The pretend ATEM Mini Extreme (atem-fake.ts): Blackmagic offers no emulator.
+      AUTOSERMON_FAKE_ATEM: '1'
+    }
   })
   await invoke<Settings>(h.page, 'settings:patch', {
     ai: { defaultProvider: 'openai', defaultModel: 'fake-assistant', assistantEnabled: true, providers: { openai: { baseUrl: `${model.url}/v1` } } },
@@ -476,6 +484,137 @@ test.describe('the account', () => {
     const out = await d.exercise('sign_out')
     expect(out.card).toMatch(/Sign this computer out/)
     expect((await invoke<AccountState>(h.page, 'account:state')).signedIn).toBe(false)
+  })
+})
+
+/* ------------------------------------------------------------- the stream */
+
+test.describe('the stream', () => {
+  const stream = (): Promise<StreamState> => invoke<StreamState>(h.page, 'stream:state')
+  const keyOf = async (name: string): Promise<string> => {
+    const found = (await stream()).sources.find((s) => s.name === name)
+    if (!found) throw new Error(`no source ${name}`)
+    return found.key
+  }
+
+  test('add_stream_camera, update_stream_camera, set_stream_overlay, preview_source, take_preview, cut_to_source, remove_stream_camera', async () => {
+    const cam = await h.page.evaluate(async () => {
+      await navigator.mediaDevices.getUserMedia({ video: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
+      return (await navigator.mediaDevices.enumerateDevices()).find((x) => x.kind === 'videoinput')!.label
+    })
+    await invoke(h.page, 'settings:patch', { stream: { switcher: 'app', sender: 'app', cameras: [], auto: { mode: 'off' } } })
+
+    await d.exercise('add_stream_camera', { device: cam, name: 'Ex pulpit' })
+    await d.exercise('add_stream_camera', { device: cam, name: 'Ex choir' })
+    expect((await settings()).stream.cameras.map((c) => [c.name, c.device])).toEqual([
+      ['Ex pulpit', cam],
+      ['Ex choir', cam]
+    ])
+    await d.exercise('update_stream_camera', { camera: 'Ex choir', name: 'Ex wide' })
+    expect((await settings()).stream.cameras.map((c) => c.name)).toEqual(['Ex pulpit', 'Ex wide'])
+    await expect.poll(async () => (await stream()).sources.map((s) => s.name)).toEqual(['Ex pulpit', 'Ex wide', 'Slides'])
+
+    const outputs = await invoke<Array<{ id: string; role?: string }>>(h.page, 'program:outputs')
+    await invoke(h.page, 'settings:patch', { stream: { overlayOutputId: outputs.find((o) => o.role !== 'stage')!.id } })
+    await d.exercise('set_stream_overlay', { on: false }, { explicit: true })
+    expect((await stream()).overlay).toBe(false)
+    await d.exercise('set_stream_overlay', { on: true }, { explicit: true })
+    expect((await stream()).overlay).toBe(true)
+
+    const wide = await keyOf('Ex wide')
+    const pulpit = await keyOf('Ex pulpit')
+    await d.exercise('preview_source', { source: 'Ex wide' })
+    expect((await stream()).preview).toBe(wide)
+    await d.exercise('take_preview', { how: 'cut' }, { explicit: true })
+    expect((await stream()).program).toBe(wide)
+    await d.exercise('cut_to_source', { source: 'Ex pulpit', transition: true }, { explicit: true })
+    expect((await stream()).program).toBe(pulpit)
+
+    await d.exercise('remove_stream_camera', { camera: 'Ex wide' })
+    expect((await settings()).stream.cameras.map((c) => c.name)).toEqual(['Ex pulpit'])
+  })
+
+  test('set_auto_switching, add_switch_rule, update_switch_rule, move_switch_rule, remove_switch_rule, take_suggestion', async () => {
+    const pulpit = await keyOf('Ex pulpit')
+    await invoke(h.page, 'settings:patch', { stream: { auto: { lead: pulpit, media: 'slides', minShotSeconds: 1, manualHoldSeconds: 0 } } })
+    const rulesBefore = (await settings()).stream.auto.rules.length
+
+    await d.exercise('add_switch_rule', { kind: 'event', event: 'scripture', to: 'media', holdSeconds: 8 })
+    const rules = (await settings()).stream.auto.rules
+    expect(rules).toHaveLength(rulesBefore + 1)
+    expect(rules.at(-1)).toMatchObject({ kind: 'event', event: 'scripture', to: '@media', holdSeconds: 8, enabled: true })
+    await d.exercise('update_switch_rule', { rule: String(rules.length), enabled: false, holdSeconds: 20 })
+    expect((await settings()).stream.auto.rules.at(-1)).toMatchObject({ enabled: false, holdSeconds: 20 })
+    await d.exercise('move_switch_rule', { rule: String(rules.length), to: 1 })
+    expect((await settings()).stream.auto.rules[0]).toMatchObject({ kind: 'event', holdSeconds: 20 })
+    await d.exercise('remove_switch_rule', { rule: '1' })
+    expect((await settings()).stream.auto.rules).toHaveLength(rulesBefore)
+
+    // The slides on air and the lead camera in the room: Assist offers the lead.
+    await invoke(h.page, 'stream:program', 'slides')
+    await d.exercise('set_auto_switching', { mode: 'assist' })
+    expect((await settings()).stream.auto.mode).toBe('assist')
+    await expect.poll(async () => (await stream()).auto.suggestion?.source, { timeout: 15_000 }).toBe(pulpit)
+    await d.exercise('take_suggestion', {}, { explicit: true })
+    expect((await stream()).program).toBe(pulpit)
+    await d.exercise('set_auto_switching', { mode: 'off' })
+    expect((await settings()).stream.auto.mode).toBe('off')
+  })
+
+  test('connect_atem, its panel, start_stream and end_stream on the ATEM, forget_stream_key, disconnect_atem', async () => {
+    await d.exercise('connect_atem', { address: '10.9.9.9' })
+    await expect.poll(async () => (await stream()).atem.status).toBe('connected')
+    expect((await settings()).stream).toMatchObject({ switcher: 'atem', sender: 'atem', atem: { address: '10.9.9.9' } })
+    expect((await stream()).atem.model).toBe('ATEM Mini Extreme')
+    const atem = async (): Promise<StreamState['atem']> => (await stream()).atem
+
+    await d.exercise('atem_transition', { style: 'dip', seconds: 1, key: 1, keyOn: true })
+    await expect.poll(async () => (await atem()).me).toMatchObject({ style: 'dip', rate: 30, next: { background: true, keys: [true, false, false, false] } })
+    await d.exercise('atem_key', { key: 2, on: true }, { explicit: true })
+    await expect.poll(async () => (await atem()).me?.keys[1]?.onAir).toBe(true)
+    await d.exercise('atem_downstream_key', { dsk: 1, action: 'on' }, { explicit: true })
+    await expect.poll(async () => (await atem()).dsks[0]?.onAir).toBe(true)
+    await d.exercise('atem_downstream_key', { dsk: 2, action: 'tie' }, { explicit: true })
+    await expect.poll(async () => (await atem()).dsks[1]?.tie).toBe(true)
+    await d.exercise('atem_fade_to_black', {}, { explicit: true })
+    await expect.poll(async () => (await atem()).me?.fadeToBlack.black, { timeout: 5000 }).toBe(true)
+    await d.exercise('atem_fade_to_black', {}, { explicit: true })
+    await expect.poll(async () => (await atem()).me?.fadeToBlack.black, { timeout: 5000 }).toBe(false)
+    const macro = await d.exercise('run_atem_macro', { macro: 'Wide shot' }, { explicit: true })
+    expect(JSON.stringify(macro.result)).toContain('Wide shot')
+    await d.exercise('atem_recording', { on: true })
+    await expect.poll(async () => (await atem()).recording?.state).toBe('recording')
+    await d.exercise('atem_recording', { on: false })
+    await expect.poll(async () => (await atem()).recording?.state).toBe('idle')
+    await d.exercise('atem_audio', { input: 'Cam2', mix: 'on', levelDb: -6 }, { explicit: true })
+    await expect.poll(async () => (await atem()).audio?.channels.find((c) => c.input === 2)).toMatchObject({ mix: 'on', gainDb: -6 })
+    await d.exercise('atem_multiview_window', { window: 9, source: 'Cam8' })
+    await expect.poll(async () => (await atem()).multiview?.windows.find((w) => w.index === 8)?.source).toBe(8)
+    await d.exercise('cut_to_source', { source: 'Cam4' }, { explicit: true })
+    await expect.poll(async () => (await stream()).program).toBe('atem:4')
+
+    // The key is typed by the operator, never through the assistant.
+    await invoke(h.page, 'stream:setKey', 'exercise-stream-key')
+    const started = await d.exercise('start_stream', {}, { explicit: true })
+    expect(started.card).toMatch(/Start streaming to YouTube, sent by the ATEM/)
+    await expect.poll(async () => (await stream()).status, { timeout: 5000 }).toBe('live')
+    expect((await atem()).streaming).toMatchObject({ state: 'streaming', service: 'YouTube' })
+    const ended = await d.exercise('end_stream', {}, { explicit: true })
+    expect(ended.card).toMatch(/End the live stream/)
+    await expect.poll(async () => (await stream()).status).toBe('idle')
+    const forgot = await d.exercise('forget_stream_key', {})
+    expect(forgot.card).toMatch(/Forget the stored stream key/)
+    expect((await settings()).stream.hasKey).toBe(false)
+
+    await d.exercise('disconnect_atem', {})
+    expect((await atem()).status).toBe('off')
+  })
+
+  test('install_stream_encoder', async () => {
+    test.setTimeout(240_000)
+    const installed = await d.exercise('install_stream_encoder', {})
+    expect(installed.card).toMatch(/Download the stream encoder/)
+    await expect.poll(async () => (await stream()).ffmpeg.state, { timeout: 200_000 }).toBe('ready')
   })
 })
 

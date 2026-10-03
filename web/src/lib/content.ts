@@ -4,6 +4,7 @@ import { GETTING_STARTED } from './docs/getting-started'
 import { OUTPUTS } from './docs/outputs'
 import { RUNNING } from './docs/running'
 import { SERVICE } from './docs/service'
+import { STREAM } from './docs/stream'
 import { TRANSCRIPTION } from './docs/transcription'
 /**
  * Marketing copy, lifted from the design canvas.
@@ -305,7 +306,7 @@ export interface DocGroup {
 }
 
 /** The documentation, one file per group in lib/docs, in sidebar order. */
-export const DOC_GROUPS: DocGroup[] = [GETTING_STARTED, TRANSCRIPTION, BIBLE, SERVICE, OUTPUTS, RUNNING]
+export const DOC_GROUPS: DocGroup[] = [GETTING_STARTED, TRANSCRIPTION, BIBLE, SERVICE, OUTPUTS, STREAM, RUNNING]
 
 export const ALL_DOCS: Doc[] = DOC_GROUPS.flatMap((g) => g.items)
 

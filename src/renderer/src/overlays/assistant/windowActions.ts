@@ -25,7 +25,7 @@ const done = (summary: string, extra: Record<string, unknown> = {}): UiOutcome =
 const fail = (error: string): UiOutcome => ({ ok: false, error })
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
 
-const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Timer', recorder: 'Recorder', settings: 'Settings' }
+const SCREEN_NAMES: Record<Screen, string> = { service: 'Presentation', verses: 'Bible', timer: 'Timer', recorder: 'Recorder', stream: 'Stream', settings: 'Settings' }
 
 /* ------------------------------------------------------------- devices */
 
