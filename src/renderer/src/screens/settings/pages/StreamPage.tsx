@@ -13,6 +13,7 @@ import { MAX_CAMERAS, MAX_RULES, STREAM_EVENTS, SUGGESTED_KBPS, VIDEO_KBPS, sour
 import { isStageOutput } from '@shared/stage'
 import { makeId } from '@shared/defaults'
 import { useStore } from '@/store'
+import { useAiProvider } from '@/hooks/useAiProvider'
 import { Button, Card, Input, Select, Toggle, useMenu, useToast } from '@/components/ui'
 import { listDevices, type DeviceChoice } from '@/stream/devices'
 import {
@@ -453,7 +454,8 @@ const RuleRow: React.FC<{
 
 const AutoTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettings>) => void }> = ({ s, patch }) => {
   const stream = useStore((st) => st.stream)
-  const aiConnected = useStore((st) => Object.values(st.settings?.ai.providers ?? {}).some((p) => p?.hasKey) || st.settings?.ai.defaultProvider === 'cloud')
+  const { provider: aiProvider } = useAiProvider()
+  const aiConnected = aiProvider !== null
   const { menu, openUnder } = useMenu()
   const auto = s.auto
   const sources = useMemo(
