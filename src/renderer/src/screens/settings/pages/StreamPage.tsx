@@ -313,6 +313,7 @@ const SwitcherTab: React.FC<{ s: StreamSettings; patch: (p: Partial<StreamSettin
           <Card title="Sending">
             <SegRow
               label="Sent by"
+              desc={s.sender === 'atem' && atem?.status === 'connected' && !atem.streaming ? 'This switcher cannot stream' : undefined}
               value={s.sender}
               options={[
                 { value: 'atem', label: 'The ATEM', disabled: atem?.status === 'connected' && !atem.streaming },
