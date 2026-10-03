@@ -1181,6 +1181,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 : `Saved “${names[0]}”`
           )
         } else if (item) {
+          /*
+           * What the store holds from the moment updateItem is called, not from
+           * when the library answers: the sync effect above compares the item's
+           * slides with this, and our own write would otherwise read as someone
+           * else's.
+           */
+          externalRef.current = doc.slides
           await updateItem(item.id, (it) => ({
             ...it,
             name: doc.name.trim() || it.name,
@@ -1189,9 +1196,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             ccli: doc.ccli,
             slides: doc.slides
           }))
-          externalRef.current = doc.slides
           push('success', `Saved ${doc.slides.length} slide${doc.slides.length === 1 ? '' : 's'}`)
-          history.markSaved()
+          // What was written, not whatever the draft has become since.
+          history.markSaved({ [history.key]: doc })
         } else {
           push('warn', 'Nothing to save')
           return

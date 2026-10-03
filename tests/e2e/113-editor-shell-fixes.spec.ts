@@ -151,6 +151,8 @@ const layerRows = (scope: Locator): Locator => scope.locator('[data-editor-layer
 const layerIds = (scope: Locator): Promise<string[]> =>
   scope.locator('[data-editor-layer]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
 const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
+/** The newest toast with this text: the one a test just caused, not one left by the test before. */
+const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
 
 /* -------------------------------------------------------------- setup */
 
@@ -198,4 +200,66 @@ test('a picture chosen in the Props editor lands in the prop, not in the service
   await expect
     .poll(async () => (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === PROP)?.slide.layers.length)
     .toBe(before.length + 1)
+})
+
+test('Save does not warn that the item changed elsewhere', async () => {
+  const scope = await openItemEditor()
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+  await scope.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect(toast('Saved 2 slides')).toBeVisible()
+  await expect(unsaved(scope)).toHaveCount(0)
+  // Counted now, not awaited: a toast that is there goes away on its own in a few seconds.
+  expect(await h.page.getByText(/changed elsewhere/).count(), "Save warned that the item changed elsewhere").toBe(0)
+  expect((await savedItem()).slides[0].layers).toHaveLength(4)
+})
+
+test('a change made elsewhere is taken in when the editor is clean and warned about when it is not', async () => {
+  const scope = await openItemEditor()
+  const elsewhere = async (name: string): Promise<void> => {
+    const current = await savedItem()
+    await invoke(h.page, 'library:saveItem', {
+      ...current,
+      slides: [...current.slides, slideOf(`${P}-${name}`, [textLayer(`${P}-${name}-t`, name, name)])]
+    })
+    await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
+  }
+
+  await elsewhere('extra-one')
+  await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
+  expect(await h.page.getByText(/changed elsewhere/).count(), 'a clean editor was warned about a change it took in').toBe(0)
+
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+  await elsewhere('extra-two')
+  await expect(h.page.getByText(/changed elsewhere; saving here overwrites/).first()).toBeVisible()
+  // The draft is kept: it still has the box and the pill.
+  await expect(unsaved(scope)).toBeVisible()
+  await expect(scope.getByText('Slides (3)', { exact: true })).toBeVisible()
+})
+
+test('edits typed while a save is under way are still unsaved afterwards', async () => {
+  const scope = await openItemEditor()
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+  /*
+   * Save, and in the same breath a timer: the click on Save is handled and its
+   * write is sent before the click on the timer tool, so the library cannot
+   * have answered between the two.
+   */
+  await h.page.evaluate(() => {
+    const root = document.querySelector('[data-screen-label="Slide editor"]')!
+    const save = Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Save')!
+    save.click()
+    root.querySelector<HTMLButtonElement>('[class*="toolGroup"] button[aria-label="Timer"]')!.click()
+  })
+  await expect(toast('Saved 2 slides')).toBeVisible({ timeout: 10_000 })
+
+  await expect(unsaved(scope), 'the timer added during the save was marked saved').toBeVisible()
+  expect((await savedItem()).slides[0].layers, 'the save wrote the layer added after it started').toHaveLength(4)
+  await expect(layerRows(scope)).toHaveCount(5)
+
+  // Closing asks, because the timer is not in the library.
+  await scope.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeVisible()
 })
