@@ -343,3 +343,206 @@ test('line height, padding and tracking', async () => {
     (p) => expect(p.leaf!.letterSpacing).toBe(0)
   )
 })
+
+test('list: off, bullets and numbers', async () => {
+  test.setTimeout(180_000)
+  const list = (name: string) => rig.pane.getByRole('button', { name, exact: true })
+
+  await drive(
+    () => list('Bullets').click(),
+    (l) => expect(l.style.list).toBe('bullet'),
+    (p) => {
+      expect(p.leaf!.listType).toBe('disc')
+      // One bullet per line of the text box.
+      expect(p.leaf!.listItems).toBe(2)
+    }
+  )
+  await drive(
+    () => list('Numbers').click(),
+    (l) => expect(l.style.list).toBe('number'),
+    (p) => {
+      expect(p.leaf!.listType).toBe('decimal')
+      expect(p.leaf!.listItems).toBe(2)
+    }
+  )
+  await drive(
+    () => list('Off').click(),
+    (l) => expect(l.style.list).toBe('none'),
+    (p) => {
+      expect(p.leaf!.listType).toBeNull()
+      expect(p.leaf!.listItems).toBe(0)
+    }
+  )
+})
+
+test('text box background and its opacity', async () => {
+  test.setTimeout(180_000)
+  const box = rig.pane.getByLabel('Text box background', { exact: true })
+  const opacity = rig.pane.getByLabel('Text box background opacity')
+
+  // Off to begin with: no fill, and no opacity slider to move.
+  await expect(box).not.toBeChecked()
+  await expect(opacity).toHaveCount(0)
+
+  // On: the default tint at the default 72%. The fill is faded; the words and the box are not.
+  await drive(
+    () => box.check(),
+    (l) => {
+      expect(l.style.boxBackground).toBe('rgba(0,0,0,.55)')
+      expect(l.style.boxOpacity).toBe(72)
+    },
+    (p) => {
+      near(rgba(p.box.backgroundColor)[3], 0.55 * 0.72, 0.01)
+      expect(p.box.opacity).toBe('1')
+      expect(p.wrap.opacity).toBe('1')
+      expect(rgba(p.box.color)).toEqual([255, 255, 255, 1])
+    }
+  )
+  await expect(opacity).toHaveValue('72')
+
+  // 100% is the colour exactly as chosen.
+  await drive(
+    () => opacity.fill('100'),
+    (l) => expect(l.style.boxOpacity).toBe(100),
+    (p) => near(rgba(p.box.backgroundColor)[3], 0.55, 0.01)
+  )
+  // 0% is a fill you cannot see; the words stay.
+  await drive(
+    () => opacity.fill('0'),
+    (l) => expect(l.style.boxOpacity).toBe(0),
+    (p) => {
+      expect(rgba(p.box.backgroundColor)[3]).toBe(0)
+      expect(p.box.opacity).toBe('1')
+    }
+  )
+  await drive(
+    () => opacity.fill('50'),
+    (l) => expect(l.style.boxOpacity).toBe(50),
+    (p) => near(rgba(p.box.backgroundColor)[3], 0.55 * 0.5, 0.01)
+  )
+
+  // Off again takes the fill away.
+  await drive(
+    () => box.uncheck(),
+    (l) => expect(l.style.boxBackground).toBeNull(),
+    (p) => expect(rgba(p.box.backgroundColor)[3]).toBe(0)
+  )
+  await expect(opacity).toHaveCount(0)
+})
+
+/** A look's colour as the page computes it. */
+const hexRgb = (hex: string): [number, number, number] => {
+  const h = hex.replace('#', '')
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]
+}
+
+/** `rgb(1, 2, 3) 4px 5px 6px` as numbers. */
+const shadowOf = (css: string): { color: [number, number, number, number]; x: number; y: number; blur: number } | null => {
+  if (!css || css === 'none') return null
+  const color = css.match(/rgba?\([^)]*\)/)?.[0]
+  const nums = css
+    .replace(/rgba?\([^)]*\)/, '')
+    .match(/-?[\d.]+(?=px)/g)
+    ?.map(Number)
+  if (!color || !nums) return null
+  return { color: rgba(color), x: nums[0], y: nums[1], blur: nums[2] }
+}
+
+interface LookWant {
+  name: string
+  color: string
+  weight: number
+  tf: string
+  ls: number
+  stroke: { width: number; color: [number, number, number, number] } | null
+  shadow: { x: number; y: number; blur: number; color: [number, number, number, number] } | null
+  font?: string
+  align?: string
+  valign?: string
+  lh?: number
+}
+
+test('the looks set the type they show', async () => {
+  test.setTimeout(300_000)
+  const looks: LookWant[] = [
+    { name: 'Neon street', color: '#ffffff', weight: 700, tf: 'uppercase', ls: 0.02, stroke: null, shadow: { x: 0, y: 0, blur: 42, color: [168, 85, 247, 1] } },
+    { name: 'Outline pop', color: 'transparent', weight: 800, tf: 'uppercase', ls: 0.01, stroke: { width: 3, color: [255, 255, 255, 1] }, shadow: null },
+    { name: 'Hollow + serif', color: 'transparent', weight: 700, tf: 'none', ls: 0, stroke: { width: 2, color: [240, 162, 75, 1] }, shadow: null, font: 'Georgia' },
+    { name: 'Retro RGB', color: '#f5f5f5', weight: 700, tf: 'uppercase', ls: 0.04, stroke: { width: 1.5, color: [229, 72, 77, 1] }, shadow: { x: 6, y: 6, blur: 0, color: [34, 211, 238, 1] } },
+    { name: 'Celebrate', color: '#f0a24b', weight: 800, tf: 'uppercase', ls: 0.02, stroke: null, shadow: { x: 0, y: 8, blur: 24, color: [0, 0, 0, 0.65] } },
+    { name: 'Hero split', color: '#ffffff', weight: 800, tf: 'uppercase', ls: -0.01, stroke: null, shadow: { x: 0, y: 4, blur: 18, color: [0, 0, 0, 0.5] }, align: 'left', valign: 'flex-end', lh: 1.05 },
+    { name: 'Warm gold', color: '#f5c451', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 2, blur: 14, color: [0, 0, 0, 0.55] } },
+    { name: 'Cool cyan', color: '#67e8f9', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 0, blur: 30, color: [103, 232, 249, 0.55] } },
+    { name: 'Wide caps', color: '#ffffff', weight: 500, tf: 'uppercase', ls: 0.18, stroke: null, shadow: null },
+    { name: 'Soft glow', color: '#ffffff', weight: 500, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 0, blur: 34, color: [255, 255, 255, 0.45] } },
+    { name: 'Manual', color: '#ffffff', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: null }
+  ]
+
+  for (const look of looks) {
+    const button = rig.pane.locator(`button[title^="${look.name} — "]`)
+    await drive(
+      () => button.click(),
+      (l) => {
+        expect(l.style.color).toBe(look.color)
+        expect(l.style.fontWeight).toBe(look.weight)
+        expect(l.style.textTransform).toBe(look.tf)
+        expect(l.style.letterSpacing).toBe(look.ls)
+        expect(l.style.stroke?.width ?? null).toBe(look.stroke?.width ?? null)
+        expect(l.style.shadow === null).toBe(look.shadow === null)
+        if (look.font) expect(l.style.fontFamily).toBe(look.font)
+        if (look.align) expect(l.style.align).toBe(look.align)
+        if (look.lh) expect(l.style.lineHeight).toBe(look.lh)
+      },
+      (p) => {
+        const c = rgba(p.box.color)
+        if (look.color === 'transparent') expect(c[3]).toBe(0)
+        else expect(c).toEqual([...hexRgb(look.color), 1])
+        expect(p.box.fontWeight).toBe(String(look.weight))
+        expect(p.box.textTransform).toBe(look.tf)
+        near(p.leaf!.letterSpacing, look.ls * p.leaf!.fontSize, 0.6)
+        if (look.stroke) {
+          near(parseFloat(p.box.webkitTextStrokeWidth), look.stroke.width * p.unit, 0.05)
+          expect(rgba(p.box.webkitTextStrokeColor)).toEqual(look.stroke.color)
+        } else {
+          expect(parseFloat(p.box.webkitTextStrokeWidth) || 0).toBe(0)
+        }
+        const sh = shadowOf(p.box.textShadow)
+        if (!look.shadow) expect(sh).toBeNull()
+        else {
+          expect(sh).not.toBeNull()
+          near(sh!.x, look.shadow.x * p.unit, 0.05)
+          near(sh!.y, look.shadow.y * p.unit, 0.05)
+          near(sh!.blur, look.shadow.blur * p.unit, 0.05)
+          expect(sh!.color.slice(0, 3)).toEqual(look.shadow.color.slice(0, 3))
+          near(sh!.color[3], look.shadow.color[3], 0.01)
+        }
+        if (look.font) expect(p.box.fontFamily).toContain(look.font)
+        if (look.align) expect(p.box.textAlign).toBe(look.align)
+        if (look.valign) expect(p.box.justifyContent).toBe(look.valign)
+        if (look.lh) near(p.leaf!.lineHeight, p.leaf!.fontSize * look.lh, 0.6)
+      }
+    )
+    // The look that matches the saved style is the one lit.
+    if (look.name !== 'Manual') await expect(button).toHaveClass(/lookBtnOn/)
+  }
+
+  // Manual clears the stroke, glow and case, and leaves the alignment and the font.
+  // Put the box back the way the next tests expect it.
+  await drive(
+    () => rig.pane.locator('button[title="Align center"]').click(),
+    (l) => expect(l.style.align).toBe('center'),
+    (p) => expect(p.box.textAlign).toBe('center')
+  )
+  await drive(
+    () => rig.pane.locator('button[title="Align middle"]').click(),
+    (l) => expect(l.style.verticalAlign).toBe('middle'),
+    (p) => expect(p.box.justifyContent).toBe('center')
+  )
+  await drive(
+    () => rig.pane.locator('select[title="Font family"]').selectOption('Geist').then(() => undefined),
+    (l) => expect(l.style.fontFamily).toBe('Geist'),
+    (p) => expect(p.box.fontFamily).toContain('Geist')
+  )
+  await rig.pane.getByLabel('Line height', { exact: true }).fill('1.2')
+  await rig.push()
+})
