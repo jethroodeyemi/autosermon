@@ -174,7 +174,9 @@ export interface Services {
     slidesFromText: (
       text: string,
       templateId: import('../shared/types').Id | null,
-      hint?: string
+      hint?: string,
+      /** A template as the editor has it, unsaved; used in place of the one the id names. */
+      draft?: import('../shared/types').TextTemplate
     ) => Promise<import('../shared/types').Slide[]>
     /**
      * Reads an order of service that no parser could.

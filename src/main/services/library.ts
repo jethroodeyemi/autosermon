@@ -110,7 +110,9 @@ import {
   writeDocument,
   writeJsonAtomic
 } from './formats'
-import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
+import { importForeignFile, slidesFromText } from './importers'
+import { runTemplateScript } from './template-sandbox'
+import { buildSlides, scriptureSourceFrom, slidesFromTemplate, toDrafts, type SlideDraft } from './text-templates'
 import { themedItem } from '@shared/theming'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
@@ -1860,7 +1862,7 @@ const retargetTheme = (theme: Theme, map: Map<Id, Id>): void => {
 /* -------------------------------------------------------- text to slides */
 
 /** Optional richer surface the AI service may publish; absent in offline builds. */
-type AiSlidesFn = (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
+type AiSlidesFn = (text: string, templateId: Id | null, hint?: string, draft?: TextTemplate) => Promise<Slide[]>
 
 const aiSlideBridge = (ctx: ServiceContext): AiSlidesFn | null => {
   const ai: unknown = ctx.services.ai
@@ -1905,7 +1907,7 @@ const aiSlidesViaComplete = async (
   ctx: ServiceContext,
   text: string,
   template: TextTemplate
-): Promise<Slide[] | null> => {
+): Promise<SlideDraft[] | null> => {
   const ai = ctx.services.ai
   if (!ai?.configured()) return null
 
@@ -1934,18 +1936,8 @@ const aiSlidesViaComplete = async (
     const rows = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.slides : null
     if (!Array.isArray(rows)) return null
 
-    const slides: Slide[] = []
-    for (const row of rows) {
-      const body = typeof row === 'string' ? row : isRecord(row) ? String(row.text ?? '') : ''
-      if (!body.trim()) continue
-      const over: Partial<Slide> = {}
-      if (isRecord(row)) {
-        if (typeof row.group === 'string' && row.group.trim()) over.group = row.group.trim()
-        if (typeof row.title === 'string' && row.title.trim()) over.title = row.title.trim()
-      }
-      slides.push(textSlide(body.trim(), over))
-    }
-    return slides.length > 0 ? slides : null
+    const drafts = toDrafts(rows)
+    return drafts.length > 0 ? drafts : null
   } catch (err) {
     log.warn('library: AI slide split failed, using the deterministic splitter', err)
     return null
@@ -3295,30 +3287,37 @@ const mod: ServiceModule = {
 
     /* -------------------------------------------------------- text tools */
 
-    ctx.handle('doc:importText', async (text, templateId) => {
+    ctx.handle('doc:importText', async (text, templateId, draftTemplate) => {
       const body = typeof text === 'string' ? text : ''
       if (!body.trim()) return { slides: [] }
 
-      const template = typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined
+      // The editor's preview hands in the template as it stands, saved or not.
+      const draft = draftTemplate ? coerceTemplate(draftTemplate) : null
+      const template =
+        draft ?? (typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined)
       if (!template) return { slides: slidesFromText(body) }
 
+      const bible = scriptureSourceFrom(ctx)
       if (template.processing === 'ai') {
         const bridge = aiSlideBridge(ctx)
         if (bridge) {
           try {
-            const slides = await bridge(body, template.id)
+            const slides = await bridge(body, template.id, undefined, draft ?? undefined)
             if (slides.length > 0) return { slides }
           } catch (err) {
             log.warn('library: the AI service could not split that text', err)
           }
         }
         const viaModel = await aiSlidesViaComplete(ctx, body, template)
-        if (viaModel && viaModel.length > 0) return { slides: viaModel }
+        if (viaModel) return { slides: buildSlides(viaModel, template, bible) }
         // No provider, no internet, or a bad reply — the church still gets slides.
       }
 
-      const slides = slidesFromTemplate(body, template)
-      return { slides: slides.length > 0 ? slides : slidesFromText(body) }
+      const made = await slidesFromTemplate(body, template, { runScript: runTemplateScript, bible })
+      return {
+        slides: made.slides.length > 0 ? made.slides : slidesFromText(body),
+        ...(made.warning ? { warning: made.warning } : {})
+      }
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {

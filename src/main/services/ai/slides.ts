@@ -4,10 +4,11 @@
  * Only the `ai` template processing mode ever calls a model. `simple`,
  * `regex` and `javascript` are deterministic so a church with no provider
  * configured — or no internet on a Sunday morning — still gets its slides.
+ * They, and the slides every mode ends in, are built by text-templates.ts: the
+ * one engine Quick import and the template editor use as well.
  */
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
-import { Worker } from 'node:worker_threads'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -16,13 +17,19 @@ import type {
   Id,
   Session,
   Slide,
-  TextLayer,
-  TextTemplate,
-  Verse
+  TextTemplate
 } from '@shared/types'
-import { CANVAS, builtInTemplates, makeId, textSlide } from '@shared/defaults'
+import { CANVAS, builtInTemplates, makeId } from '@shared/defaults'
 import type { ServiceContext } from '../../context'
 import { segmentKind } from '../docs/service-plan'
+import { runTemplateScript } from '../template-sandbox'
+import {
+  buildSlides as buildTemplateSlides,
+  scriptureSourceFrom,
+  templateDrafts,
+  toDrafts,
+  type SlideDraft
+} from '../text-templates'
 import {
   AiError,
   PROVIDER_LABELS,
@@ -37,12 +44,7 @@ import {
   pickVisionModel
 } from './providers'
 
-export interface SlideDraft {
-  text: string
-  group?: string
-  title?: string
-  highlights?: string[]
-}
+export type { SlideDraft }
 
 export interface SlideToolDeps {
   ctx: ServiceContext
@@ -53,7 +55,8 @@ export interface SlideToolDeps {
 }
 
 export interface SlideTools {
-  slidesFromText: (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
+  /** `draft` is a template as the editor has it, unsaved; it is used in place of the one the id names. */
+  slidesFromText: (text: string, templateId: Id | null, hint?: string, draft?: TextTemplate) => Promise<Slide[]>
   proofread: (text: string) => Promise<{ text: string; changes: string[] }>
   scheduleFromImage: (path: string) => Promise<Session[]>
   /**
@@ -65,212 +68,6 @@ export interface SlideTools {
    */
   scheduleFromText: (text: string) => Promise<Session[]>
   buildSlides: (drafts: SlideDraft[], template?: TextTemplate) => Slide[]
-}
-
-/* ------------------------------------------------------ deterministic */
-
-const SONG_GROUP_RE =
-  /^[[({]?\s*(pre[\s-]?chorus|verse|chorus|bridge|tag|intro|outro|ending|interlude|vamp|turnaround|refrain|hook)\s*([0-9]{1,2})?\s*[\])}]?\s*:?\s*$/i
-
-const GROUP_NAMES: Record<string, string> = {
-  verse: 'Verse',
-  chorus: 'Chorus',
-  prechorus: 'Pre-Chorus',
-  bridge: 'Bridge',
-  tag: 'Tag',
-  intro: 'Intro',
-  outro: 'Outro',
-  ending: 'Ending',
-  interlude: 'Interlude',
-  vamp: 'Vamp',
-  turnaround: 'Turnaround',
-  refrain: 'Chorus',
-  hook: 'Chorus'
-}
-
-/** "Chorus 2", "[Verse 1]", "PRE-CHORUS:" all name a song section. */
-export const songGroup = (line: string): string | null => {
-  const match = SONG_GROUP_RE.exec(line.trim())
-  if (!match) return null
-  const key = match[1].toLowerCase().replace(/[\s-]/g, '')
-  const name = GROUP_NAMES[key]
-  if (!name) return null
-  return match[2] ? `${name} ${match[2]}` : name
-}
-
-const nonEmpty = (values: string[]): string[] => values.map((v) => v.trim()).filter(Boolean)
-
-const splitSimple = (text: string, template: TextTemplate): SlideDraft[] => {
-  const lines = text.split(/\r?\n/)
-  switch (template.simpleSplit) {
-    case 'line':
-      return nonEmpty(lines).map((line) => ({ text: line }))
-    case 'sentence':
-      return nonEmpty(text.split(/(?<=[.!?…])\s+/)).map((sentence) => ({ text: sentence }))
-    case 'everyN': {
-      const size = Math.max(1, Math.round(template.everyN || 2))
-      const kept = nonEmpty(lines)
-      const drafts: SlideDraft[] = []
-      for (let i = 0; i < kept.length; i += size) {
-        drafts.push({ text: kept.slice(i, i + size).join('\n') })
-      }
-      return drafts
-    }
-    case 'paragraph':
-    default:
-      return nonEmpty(text.split(/\r?\n\s*\r?\n/)).map((block) => ({ text: block }))
-  }
-}
-
-/** Accepts either a bare pattern or a "/pattern/flags" literal. */
-const compilePattern = (pattern: string): RegExp | null => {
-  const source = pattern.trim()
-  if (!source) return null
-  const literal = /^\/(.+)\/([a-z]*)$/is.exec(source)
-  try {
-    const flags = literal ? literal[2].replace(/[gy]/g, '') : 'i'
-    return new RegExp(literal ? literal[1] : source, flags)
-  } catch {
-    return null
-  }
-}
-
-const splitRegex = (text: string, template: TextTemplate): SlideDraft[] => {
-  const pattern = compilePattern(template.regex)
-  if (!pattern) return splitSimple(text, { ...template, simpleSplit: 'paragraph' })
-
-  const drafts: SlideDraft[] = []
-  let lines: string[] = []
-  let group: string | undefined
-
-  const flush = (): void => {
-    const body = lines.join('\n').trim()
-    if (body) drafts.push(group ? { text: body, group } : { text: body })
-    lines = []
-  }
-
-  for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim()
-    if (line && pattern.test(line)) {
-      flush()
-      const named = songGroup(line)
-      group = named ?? undefined
-      // A line that only names the section is a marker, not lyrics.
-      if (!named) lines.push(raw)
-      continue
-    }
-    lines.push(raw)
-  }
-  flush()
-
-  return drafts.length ? drafts : splitSimple(text, { ...template, simpleSplit: 'paragraph' })
-}
-
-/* ------------------------------------------------- user javascript */
-
-const SCRIPT_TIMEOUT_MS = 1000
-
-const FORBIDDEN_GLOBALS =
-  /\b(require|process|globalThis|global|module|exports|__dirname|__filename|Buffer|fetch|eval|Function|import|XMLHttpRequest|WebSocket|child_process|Deno)\b/
-
-const SHADOWED =
-  'const require=undefined,process=undefined,globalThis=undefined,global=undefined,' +
-  'module=undefined,exports=undefined,__dirname=undefined,__filename=undefined,' +
-  'Buffer=undefined,fetch=undefined,XMLHttpRequest=undefined,WebSocket=undefined;'
-
-/** The worker body: `new Function` with every Node global shadowed away. */
-const WORKER_SOURCE = [
-  "const { parentPort, workerData } = require('node:worker_threads')",
-  'try {',
-  "  const fn = new Function('text', workerData.body)",
-  '  parentPort.postMessage({ ok: true, value: fn(workerData.text) })',
-  '} catch (err) {',
-  '  parentPort.postMessage({ ok: false, error: err && err.message ? String(err.message) : String(err) })',
-  '}'
-].join('\n')
-
-export const prepareScript = (source: string): string => {
-  let body = source.trim()
-  body = body.replace(/^export\s+default\s+/, '')
-  body = body.replace(/^module\.exports\s*=\s*/, '')
-  body = body.replace(/;+\s*$/, '')
-  if (FORBIDDEN_GLOBALS.test(body)) {
-    throw new Error('The template script uses a blocked global (require, process, fetch, eval…).')
-  }
-  const isExpression = /^(\(|function\b|async\b|[A-Za-z_$][\w$]*\s*=>)/.test(body)
-  return `"use strict";${SHADOWED}${isExpression ? `return (${body})(text);` : body}`
-}
-
-/**
- * Runs the operator's own splitter. It is their code on their machine, but it
- * still runs in a worker so an accidental infinite loop cannot freeze the
- * booth: the worker is terminated after one second.
- */
-const runScript = async (source: string, text: string): Promise<unknown> => {
-  const body = prepareScript(source)
-
-  let worker: Worker
-  try {
-    worker = new Worker(WORKER_SOURCE, {
-      eval: true,
-      workerData: { body, text },
-      execArgv: [],
-      env: {},
-      resourceLimits: { maxOldGenerationSizeMb: 128 }
-    })
-  } catch {
-    // Worker threads unavailable: run inline and hope the script terminates.
-    const fn = new Function('text', body) as (input: string) => unknown
-    return fn(text)
-  }
-
-  return await new Promise<unknown>((resolve, reject) => {
-    let settled = false
-    const finish = (fn: () => void): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      void worker.terminate()
-      fn()
-    }
-    const timer = setTimeout(() => {
-      finish(() => reject(new Error('The template script ran longer than 1 second and was stopped.')))
-    }, SCRIPT_TIMEOUT_MS)
-
-    worker.once('message', (message: unknown) => {
-      const record = asRecord(message)
-      finish(() => {
-        if (record?.ok === true) resolve(record.value)
-        else reject(new Error(asString(record?.error) || 'The template script failed.'))
-      })
-    })
-    worker.once('error', (error: Error) => finish(() => reject(error)))
-    worker.once('exit', () => finish(() => reject(new Error('The template script exited early.'))))
-  })
-}
-
-/** Coerces a model's loosely-shaped slide array into validated drafts. */
-export const toDrafts = (value: unknown): SlideDraft[] => {
-  const drafts: SlideDraft[] = []
-  for (const entry of asArray(value)) {
-    if (typeof entry === 'string') {
-      if (entry.trim()) drafts.push({ text: entry.trim() })
-      continue
-    }
-    const record = asRecord(entry)
-    if (!record) continue
-    const text = asString(record.text).trim()
-    if (!text) continue
-    const draft: SlideDraft = { text }
-    const group = asString(record.group).trim()
-    const title = asString(record.title).trim()
-    const highlights = asArray(record.highlights).map((h) => asString(h)).filter(Boolean)
-    if (group) draft.group = group
-    if (title) draft.title = title
-    if (highlights.length) draft.highlights = highlights
-    drafts.push(draft)
-  }
-  return drafts
 }
 
 /* ------------------------------------------------------------ schemas */
@@ -332,81 +129,6 @@ const SCHEDULE_SCHEMA: Record<string, unknown> = {
   required: ['sessions']
 }
 
-/* --------------------------------------------------------- scripture */
-
-const SUPERSCRIPT = ['⁰', '¹', '²', '³', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹']
-
-const superscript = (value: number): string =>
-  String(value)
-    .split('')
-    .map((digit) => SUPERSCRIPT[Number(digit)] ?? digit)
-    .join('')
-
-const formatVerses = (verses: Verse[], style: TextTemplate['scripture']['verseNumbers']): string =>
-  verses
-    .map((verse) => {
-      if (style === 'hidden') return verse.text
-      if (style === 'inline') return `${verse.verse} ${verse.text}`
-      return `${superscript(verse.verse)}${verse.text}`
-    })
-    .join(' ')
-    .trim()
-
-/* ------------------------------------------------------------ layout */
-
-const chooseLayout = (layouts: number[], lineCount: number): number => {
-  const valid = (layouts ?? []).filter((n) => Number.isFinite(n) && n >= 1 && n <= 6).sort((a, b) => a - b)
-  if (!valid.length) return 1
-  let chosen = valid[0]
-  for (const option of valid) if (option <= lineCount) chosen = option
-  return chosen
-}
-
-/** Splits a slide's single text box into `boxes` stacked boxes. */
-const applyLayout = (slide: Slide, boxes: number): void => {
-  if (boxes <= 1) return
-  const layer = slide.layers[0]
-  if (!layer || layer.kind !== 'text') return
-  const lines = nonEmpty(layer.text.split(/\r?\n/))
-  if (lines.length < boxes) return
-
-  const perBox = Math.ceil(lines.length / boxes)
-  const chunks: string[] = []
-  for (let i = 0; i < lines.length; i += perBox) chunks.push(lines.slice(i, i + perBox).join('\n'))
-
-  const gap = 24
-  const top = layer.rect.y
-  const total = layer.rect.h
-  const height = (total - gap * (chunks.length - 1)) / chunks.length
-
-  slide.layers = chunks.map((text, index) => {
-    const box: TextLayer = {
-      ...layer,
-      id: makeId(),
-      name: text.split('\n')[0]?.slice(0, 40) || `Text ${index + 1}`,
-      text,
-      rect: { x: layer.rect.x, y: top + index * (height + gap), w: layer.rect.w, h: height },
-      highlights: layer.highlights.filter((phrase) => text.includes(phrase))
-    }
-    return box
-  })
-}
-
-const applyHighlights = (slide: Slide, highlights: string[]): void => {
-  const layer = slide.layers[0]
-  if (!layer || layer.kind !== 'text') return
-  const haystack = layer.text.toLowerCase()
-  layer.highlights = highlights
-    .map((phrase) => phrase.trim())
-    .filter((phrase) => phrase.length > 1 && haystack.includes(phrase.toLowerCase()))
-    // Keep the phrase exactly as it appears in the slide so the renderer can
-    // find it when it paints the highlight colour.
-    .map((phrase) => {
-      const at = haystack.indexOf(phrase.toLowerCase())
-      return layer.text.slice(at, at + phrase.length)
-    })
-}
-
 /* ------------------------------------------------------------ factory */
 
 export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
@@ -421,55 +143,8 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     return builtInTemplates().find((tpl) => tpl.id === templateId) ?? fallbackTemplate()
   }
 
-  const scriptureSlideFor = (draft: SlideDraft, template: TextTemplate): Slide | null => {
-    if (!template.scripture.autoLoad) return null
-    const bible = ctx.services.bible
-    if (!bible) return null
-    const line = draft.text.trim()
-    if (!line || line.includes('\n') || line.length > 60) return null
-
-    try {
-      const refs = bible.parse(line)
-      if (refs.length !== 1) return null
-      const translation = template.scripture.translation || ctx.settings().bible.defaultTranslation
-      const verses = bible.verses(translation, refs[0])
-      if (!verses.length) return null
-      const body = formatVerses(verses, template.scripture.verseNumbers)
-      if (!body) return null
-      return textSlide(body, {
-        kind: 'scripture',
-        title: line,
-        scripture: { ref: line, translation }
-      })
-    } catch {
-      // A bad reference just means "not scripture"; fall back to a text slide.
-      return null
-    }
-  }
-
-  const buildSlides = (drafts: SlideDraft[], template: TextTemplate = fallbackTemplate()): Slide[] => {
-    const slides: Slide[] = []
-    for (const draft of drafts) {
-      const body = draft.text.trim()
-      if (!body) continue
-
-      const scripture = scriptureSlideFor(draft, template)
-      const slide =
-        scripture ??
-        textSlide(body, {
-          ...(draft.group ? { group: draft.group } : {}),
-          ...(draft.title ? { title: draft.title } : {})
-        })
-
-      if (scripture && draft.group) slide.group = draft.group
-      if (draft.highlights?.length) applyHighlights(slide, draft.highlights)
-      if (!scripture) {
-        applyLayout(slide, chooseLayout(template.layouts, nonEmpty(body.split(/\r?\n/)).length))
-      }
-      slides.push(slide)
-    }
-    return slides
-  }
+  const buildSlides = (drafts: SlideDraft[], template: TextTemplate = fallbackTemplate()): Slide[] =>
+    buildTemplateSlides(drafts, template, scriptureSourceFrom(ctx))
 
   const aiDrafts = async (text: string, template: TextTemplate, hint?: string): Promise<SlideDraft[]> => {
     const chosen = deps.defaults()
@@ -505,48 +180,38 @@ export const createSlideTools = (deps: SlideToolDeps): SlideTools => {
     return drafts
   }
 
-  const slidesFromText = async (text: string, templateId: Id | null, hint?: string): Promise<Slide[]> => {
+  const paragraphs = (source: string, template: TextTemplate): Promise<SlideDraft[]> =>
+    templateDrafts(source, { ...template, processing: 'simple', simpleSplit: 'paragraph' }, runTemplateScript).then(
+      (made) => made.drafts
+    )
+
+  const slidesFromText = async (
+    text: string,
+    templateId: Id | null,
+    hint?: string,
+    draft?: TextTemplate
+  ): Promise<Slide[]> => {
     const source = (text ?? '').replace(/\r\n/g, '\n')
     if (!source.trim()) return []
-    const template = resolveTemplate(templateId)
+    const template = draft ?? resolveTemplate(templateId)
 
     let drafts: SlideDraft[]
-    switch (template.processing) {
-      case 'regex':
-        drafts = splitRegex(source, template)
-        break
-
-      case 'javascript':
-        try {
-          drafts = toDrafts(await runScript(template.javascript, source))
-          if (!drafts.length) throw new Error('The template script returned no slides.')
-        } catch (error) {
-          ctx.toast('warn', `${template.name}: ${errorMessage(error)} Split by paragraph instead.`)
-          drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
-        }
-        break
-
-      case 'ai':
-        if (!deps.configured()) {
-          ctx.toast(
-            'warn',
-            `${template.name} needs an AI provider. Split by paragraph instead.`
-          )
-          drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
-          break
-        }
+    if (template.processing === 'ai') {
+      if (!deps.configured()) {
+        ctx.toast('warn', `${template.name} needs an AI provider. Split by paragraph instead.`)
+        drafts = await paragraphs(source, template)
+      } else {
         try {
           drafts = await aiDrafts(source, template, hint)
         } catch (error) {
           ctx.toast('warn', `${template.name}: ${errorMessage(error)} Split by paragraph instead.`)
-          drafts = splitSimple(source, { ...template, simpleSplit: 'paragraph' })
+          drafts = await paragraphs(source, template)
         }
-        break
-
-      case 'simple':
-      default:
-        drafts = splitSimple(source, template)
-        break
+      }
+    } else {
+      const made = await templateDrafts(source, template, runTemplateScript)
+      if (made.warning) ctx.toast('warn', made.warning)
+      drafts = made.drafts
     }
 
     return buildSlides(drafts, template)

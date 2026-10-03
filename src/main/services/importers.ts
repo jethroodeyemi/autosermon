@@ -3,16 +3,15 @@
  *
  * Every parser here is best-effort and total: a malformed file yields warnings
  * plus whatever could be salvaged, never an exception. `doc:import` dispatches
- * to `importForeignFile` by extension; the template splitters are also used by
- * `doc:importText`.
+ * to `importForeignFile` by extension. Text import templates are in
+ * text-templates.ts.
  */
 import { readFile, stat } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
-import vm from 'node:vm'
 import { unzipSync } from 'fflate'
 import { makeId, textSlide } from '@shared/defaults'
 import { themedItem } from '@shared/theming'
-import type { Schedule, ServiceItem, Session, Slide, TextTemplate, Theme } from '@shared/types'
+import type { Schedule, ServiceItem, Session, Slide, Theme } from '@shared/types'
 import { coerceItem, coerceSchedule, coerceSlide, isRecord, PRESENTATION_EXTENSIONS } from './formats'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
@@ -77,23 +76,11 @@ export const splitParagraphs = (text: string): string[] =>
     .map((p) => p.replace(/[ \t]+$/gm, '').trim())
     .filter((p) => p.length > 0)
 
-const splitSentences = (text: string): string[] =>
-  normalise(text)
-    .split(/(?<=[.!?…])\s+(?=[A-Z"'“‘(])/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-
 const splitLines = (text: string): string[] =>
   normalise(text)
     .split('\n')
     .map((l) => l.trim())
     .filter(Boolean)
-
-const chunkEvery = (parts: string[], n: number): string[] => {
-  const out: string[] = []
-  for (let i = 0; i < parts.length; i += n) out.push(parts.slice(i, i + n).join('\n'))
-  return out
-}
 
 /* ------------------------------------------------------------ song groups */
 
@@ -177,94 +164,6 @@ export const slidesFromText = (text: string): Slide[] => {
   const lines = splitLines(text)
   return slidesFromChunks(lines.map((l) => ({ text: l })))
 }
-
-/* ---------------------------------------------------- template processing */
-
-const runJavaScriptTemplate = (source: string, text: string): string[] => {
-  const src = source.replace(/^\s*export\s+default\s*/m, '').trim()
-  if (!src) return splitParagraphs(text)
-  const context = vm.createContext({ __text: text })
-  const attempts = [
-    `(() => { const __f = (${src}); return typeof __f === 'function' ? __f(__text) : __f })()`,
-    `(() => { const __f = function (text) { ${src} }; return __f(__text) })()`
-  ]
-  for (const code of attempts) {
-    try {
-      const result: unknown = vm.runInContext(code, context, { timeout: 1500 })
-      if (typeof result === 'string') return splitParagraphs(result)
-      if (Array.isArray(result)) {
-        const strings = result.map((r) => (typeof r === 'string' ? r : isRecord(r) ? String(r.text ?? '') : ''))
-        const kept = strings.filter((s) => s.trim().length > 0)
-        if (kept.length > 0) return kept
-      }
-    } catch {
-      // try the next shape
-    }
-  }
-  return splitParagraphs(text)
-}
-
-const splitByRegex = (text: string, pattern: string): TextChunk[] => {
-  let re: RegExp
-  try {
-    re = new RegExp(pattern, 'gm')
-  } catch {
-    return splitParagraphs(text).map((t) => ({ text: t }))
-  }
-  const src = normalise(text)
-  const marks: Array<{ index: number; label: string; length: number }> = []
-  for (const m of src.matchAll(re)) {
-    if (m.index === undefined) continue
-    marks.push({ index: m.index, label: m[0].trim(), length: m[0].length })
-    if (marks.length > 500) break
-  }
-  if (marks.length === 0) return splitParagraphs(text).map((t) => ({ text: t }))
-
-  const out: TextChunk[] = []
-  const lead = src.slice(0, marks[0].index).trim()
-  if (lead) out.push({ text: lead })
-  marks.forEach((mark, i) => {
-    const end = i + 1 < marks.length ? marks[i + 1].index : src.length
-    const body = src.slice(mark.index + mark.length, end).trim()
-    if (!body) return
-    const group = canonicalGroup(mark.label)
-    for (const part of splitParagraphs(body)) {
-      const chunk: TextChunk = { text: part }
-      if (group) chunk.group = group
-      else chunk.title = mark.label.slice(0, 60)
-      out.push(chunk)
-    }
-  })
-  return out
-}
-
-/** Apply a template's non-AI processing. AI templates are handled by the caller. */
-export const chunksFromTemplate = (text: string, template: TextTemplate): TextChunk[] => {
-  switch (template.processing) {
-    case 'regex':
-      return splitByRegex(text, template.regex)
-    case 'javascript':
-      return runJavaScriptTemplate(template.javascript, text).map((t) => ({ text: t }))
-    case 'ai':
-    case 'simple':
-    default: {
-      switch (template.simpleSplit) {
-        case 'line':
-          return splitLines(text).map((t) => ({ text: t }))
-        case 'sentence':
-          return splitSentences(text).map((t) => ({ text: t }))
-        case 'everyN':
-          return chunkEvery(splitLines(text), Math.max(1, template.everyN)).map((t) => ({ text: t }))
-        case 'paragraph':
-        default:
-          return splitParagraphs(text).map((t) => ({ text: t }))
-      }
-    }
-  }
-}
-
-export const slidesFromTemplate = (text: string, template: TextTemplate): Slide[] =>
-  slidesFromChunks(chunksFromTemplate(text, template))
 
 /* ------------------------------------------------------------- tiny XML */
 
