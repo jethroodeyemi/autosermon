@@ -1047,16 +1047,19 @@ export const useStore = create<Store>()(
           /*
            * And a reference said outright inside a singing item while nothing
            * is being sung goes by the church's own setting, not the singing
-           * item's default of nothing. The sheet's times are the app's least
-           * certain evidence: on s01 (3 Oct) the clock moved into the
+           * item's default of nothing. An item set to Nothing is still obeyed;
+           * this is for one that says nothing. The sheet's times are the app's
+           * least certain evidence: on s01 (3 Oct) the clock moved into the
            * Thanksgiving Celebration at 81:20 with sixteen minutes of sermon
-           * left, and Proverbs 14:12, read out at 81:37, never reached the
-           * screens. And a midweek sheet's twenty-minute
-           * praise row is prayed and read through: on s15 "In Isaiah chapter
-           * 60, verse 1, he said, Arise, shine" and "Isaiah chapter 60, the
-           * fourth verse" were found and held. `singingNow` is still what
-           * protects a song on the screens, and a paraphrase or a quote is
-           * still held there: those are what lyrics look like.
+           * left, and Proverbs 14:12, read out at 81:37, was held as if it
+           * were sung. And a midweek sheet's twenty-minute praise row is
+           * prayed and read through: on s15 "In Isaiah chapter 60, verse 1, he
+           * said, Arise, shine" and "Isaiah chapter 60, the fourth verse" were
+           * found and held. Both runs had set their singing items to Nothing;
+           * a church that has not would have lost the same verses to the
+           * default. `singingNow` is still what protects a song on the
+           * screens, and a paraphrase or a quote is still held there: those
+           * are what lyrics look like.
            */
           const overNothing = e.detection.kind === 'direct' && !singingNow && singingByDefault(get())
           if (
