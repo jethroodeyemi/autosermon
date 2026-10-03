@@ -26,6 +26,7 @@ import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
 import { defaultLayouts } from '../../../shared/defaults'
 import { coerceOutputLayers } from '../../../shared/props'
+import { slidePosition } from '../../../shared/stage'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
 import { mediaStore } from '../media'
@@ -176,8 +177,16 @@ const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemI
   const item = ctx.services.library?.getItem(content.itemId)
   if (!item) return { ok: false, error: 'That presentation is no longer in the library.' }
 
+  /*
+   * The slide that is up is found by its own id in the playback order, not by
+   * its index: the desk numbers slides by the item's list and the phone by the
+   * arrangement, so with a song order set the index alone stepped to the wrong
+   * slide (or to the same one).
+   */
   const slides = orderedSlides(item)
-  const index = content.slideIndex + delta
+  const here = slidePosition(item, content)
+  if (here < 0) return { ok: false, error: 'That slide is no longer in the presentation.' }
+  const index = here + delta
   if (index < 0) return { ok: false, error: 'Already on the first slide.' }
   if (index >= slides.length) return { ok: false, error: 'Already on the last slide.' }
 
