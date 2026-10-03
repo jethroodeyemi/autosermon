@@ -269,6 +269,16 @@ describe('two verses joined by "and"', () => {
     expect(parseReferences('Matthew 5:14 and 16').map(formatRef)).toEqual(['Matthew 5:14', 'Matthew 5:16'])
   })
 
+  /*
+   * s14, 2 October: "Psalm 1338 888" after "Psalm chapter 138 verse 8" was
+   * read as Psalm 133 and went up over the verse. Four digits are no chapter,
+   * and the front three of them are not one either.
+   */
+  it('reads nothing out of the front of a longer number', () => {
+    expect(parseReferences('Psalm 1338 888')).toHaveLength(0)
+    expect(parseReferences('Psalm chapter 138 verse 8? Psalm 1338 888').map(formatRef)).toEqual(['Psalms 138:8'])
+  })
+
   it('leaves the sentence alone when it goes on', () => {
     for (const [text, expected] of [
       ['Genesis 1:1 and 2 Timothy 3:16', ['Genesis 1:1', '2 Timothy 3:16']],

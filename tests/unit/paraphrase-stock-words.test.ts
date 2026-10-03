@@ -136,6 +136,49 @@ describe('a verse said word for word', () => {
   })
 })
 
+describe('a citation after its own quotation', () => {
+  /*
+   * s14, 2 October: the announcements quoted Proverbs 11:30 and then named
+   * it. The quotation raised it under the auto-live bar, and the citation
+   * eight seconds later was thrown away as its echo.
+   */
+  it('is raised, though the quotation raised the verse a moment before', async () => {
+    const found: Detection[] = []
+    const proverbs = hit('Proverbs 11:30', 'The fruit of the righteous is a tree of life; and he that winneth souls is wise.', 80)
+    const detector = createDetector(
+      {
+        settings: () => ({
+          bible: {
+            defaultTranslation: 'KJV',
+            paraphrase: { enabled: true, strict: true, mode: 'offline', threshold: 75, minChunkWords: 6, maxChunkWords: 0, priorChunks: 3 },
+            general: { addDetectedToHistory: false }
+          }
+        }),
+        emit: () => undefined,
+        toast: () => undefined,
+        services: {
+          bible: {
+            parse: (text: string) => (/Proverbs 11:30/.test(text) ? [{ book: 'Proverbs', bookIndex: 20, chapter: 11, verse: 30 }] : []),
+            verses: () => [proverbs.verse],
+            semantic: async (q: string) => (/righteous/i.test(q) ? [proverbs] : [])
+          },
+          director: { state: () => ({ singingNow: false }) }
+        }
+      } as unknown as Parameters<typeof createDetector>[0],
+      (d) => found.push(d)
+    )
+    detector.reset()
+    detector.onFinalLine('So winning a mission at the heart of our calling. The fruit of the righteous is a tree of life.')
+    await settle()
+    detector.onFinalLine('and he that winneth souls is wise. Proverbs 11:30, be an incurable soul winner.')
+    await settle()
+    expect(found.map((d) => [d.ref, d.kind])).toEqual([
+      ['Proverbs 11:30', 'paraphrase'],
+      ['Proverbs 11:30', 'direct']
+    ])
+  })
+})
+
 describe('a quotation', () => {
   it('is offered on two words of its own: "my help comes from the Lord"', async () => {
     const psalm = hit('Psalms 121:2', 'My help cometh from the LORD, which made heaven and earth.', 90)

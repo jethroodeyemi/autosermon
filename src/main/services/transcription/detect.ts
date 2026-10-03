@@ -389,9 +389,31 @@ export const canonicaliseRefs = (text: string): string =>
       '$1:$2-$3'
     )
     .replace(/(?<![:\-])(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
-    // "John three sixteen" once the numbers are digits.
-    .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
-      BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
+    /*
+     * "John three sixteen" once the numbers are digits.
+     *
+     * Not the first two of three numbers that read better another way:
+     * "Psalm chapter one three eight verse" is Psalm 138 said a digit at a
+     * time, and "Philippians four four nineteen" is 4:19 with the chapter said
+     * twice. Read as chapter and verse they put Psalm 1:3 and Philippians 4:4
+     * on the screens on s14 of 2 October, a second before the verse that was
+     * meant. A third number that reads no other way is a word still being
+     * revised — "2 Peter 3 9 6" on its way to "3 9 says" — and the two before
+     * it stand.
+     */
+    .replace(
+      /\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b(?=(?:\s+(\d{1,3})\b)?)/g,
+      (whole, book: string, c: string, v: string, next: string | undefined) => {
+        if (!BOOK_WORDS.has(book.toLowerCase().replace(/\./g, ''))) return whole
+        const named = findBook(book)
+        if (next !== undefined && named) {
+          // The chapter said twice, and then its verse.
+          if (c === v && Number(next) >= 1 && Number(next) <= verseCount(named.index, Number(c))) return whole
+          // A chapter said a digit at a time.
+          if (`${c}${v}${next}`.length === 3 && Number(`${c}${v}${next}`) <= named.chapters) return whole
+        }
+        return `${book} ${c}:${v}`
+      }
     )
     .replace(/(\d+:\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1-$2')
 
@@ -1753,22 +1775,38 @@ export const createDetector = (
     }
   }
 
-  const seen = (ref: string): boolean => {
-    const key = dedupeKey(ref)
-    const at = recent.get(key)
+  /*
+   * The echo guard, kept apart for what was said and what was only
+   * recognised.
+   *
+   * A reference the preacher says outranks a resemblance the app noticed,
+   * and the resemblance often comes first: on s14 of 2 October the
+   * announcements read "The fruit of the righteous is a tree of life … he
+   * that winneth souls is wise. Proverbs 11:30", tier 2 raised the verse at
+   * 3179 s under the auto-live bar, and eight seconds later the citation
+   * itself was thrown away as its echo, so Proverbs 11:30 never went up. A
+   * citation is silenced only by a citation; a paraphrase by either.
+   */
+  const recentParaphrases = new Map<string, number>()
+  const within = (memory: Map<string, number>, ref: string): boolean => {
+    const at = memory.get(dedupeKey(ref))
     return at !== undefined && Date.now() - at < RECENT_MS
   }
+  const seen = (ref: string): boolean => within(recent, ref)
+  const seenAsParaphrase = (ref: string): boolean => within(recent, ref) || within(recentParaphrases, ref)
 
-  const remember = (ref: string): void => {
-    recent.set(dedupeKey(ref), Date.now())
-    if (recent.size > RECENT_LIMIT) {
+  const keep = (memory: Map<string, number>, ref: string): void => {
+    memory.set(dedupeKey(ref), Date.now())
+    if (memory.size > RECENT_LIMIT) {
       // Oldest first; Map keeps insertion order and every write is a re-insert.
-      for (const key of recent.keys()) {
-        recent.delete(key)
-        if (recent.size <= RECENT_LIMIT) break
+      for (const key of memory.keys()) {
+        memory.delete(key)
+        if (memory.size <= RECENT_LIMIT) break
       }
     }
   }
+  const remember = (ref: string): void => keep(recent, ref)
+  const rememberParaphrase = (ref: string): void => keep(recentParaphrases, ref)
 
   const translation = (): string => ctx.settings().bible.defaultTranslation || 'KJV'
 
@@ -2861,8 +2899,8 @@ export const createDetector = (
           const found = announced || sung ? [] : await tier2(snapshot, line)
           if (gen !== generation) return
           for (const detection of found) {
-            if (seen(detection.ref)) continue
-            remember(detection.ref)
+            if (seenAsParaphrase(detection.ref)) continue
+            rememberParaphrase(detection.ref)
             onDetection({ ...detection, heardAt, settled: true })
           }
         })
@@ -2880,6 +2918,7 @@ export const createDetector = (
 
     reset(): void {
       recent.clear()
+      recentParaphrases.clear()
       window = []
       lastLine = ''
       lastProvisional = { line: '', found: [], at: 0 }

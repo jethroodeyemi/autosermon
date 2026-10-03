@@ -187,6 +187,20 @@ describe('a chapter a few words from the end of a settled piece', () => {
   })
 })
 
+describe('three numbers after a book, still being said', () => {
+  /* s14, 2 October: the chapter said twice, and the digits of one chapter said one by one. */
+  it('are not read as the first two for chapter and verse', () => {
+    const found = raised((d, wait) => {
+      d.onProvisionalLine('He is faithful to fulfill everything the Book of Philippians four four nineteen')
+      wait(1_500)
+      d.onFinalLine('He is faithful to fulfill everything. The book of Philippians 4:19.')
+      wait(500)
+      d.onProvisionalLine('Can we open the book of Psalm chapter one three eight verse')
+    })
+    expect(found.map(([ref]) => ref)).toEqual(['Philippians 4:19'])
+  })
+})
+
 describe('a book name at the end of one window', () => {
   /*
    * s08, 1379 s. The previous window ended "thank him again in Luke." and was

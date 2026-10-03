@@ -192,7 +192,14 @@ const bookRegex = (): RegExp => {
 
 const WS = /[ \t]*/y
 const SPACE = /[ \t]+/y
-const INT = /\d{1,3}/y
+/*
+ * A number of one to three digits, and not the front of a longer one. "Psalm
+ * 1338" — NVIDIA's "Psalm one three eight, eight" on s14 of 2 October — was
+ * read as Psalm 133 and put up over the Psalm 138:8 it followed. A run the
+ * detector could not cut into a chapter and verse (see splitRunTogetherRefs)
+ * names nothing.
+ */
+const INT = /\d{1,3}(?!\d)/y
 const CHAPTER_WORD = /(?:chapters|chapter|chapt|chaps|chap|chs|ch)\b\.?/iy
 const VERSE_WORD = /(?:verses|verse|vss|vs|vv|v)\b\.?/iy
 const COLON = /[ \t]*[:.][ \t]*/y
