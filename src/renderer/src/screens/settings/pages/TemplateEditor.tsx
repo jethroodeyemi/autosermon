@@ -2,8 +2,9 @@
  * Template editor.
  *
  * Replaces the templates page while a template is open, as the design does.
- * The preview pane is real: it saves the draft and runs `doc:importText`, so
- * what you see is exactly what an import would produce.
+ * The preview pane is real: it hands the unsaved draft to `doc:importText`,
+ * so what you see is exactly what an import would produce, and running it
+ * changes nothing in the library.
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
@@ -113,6 +114,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
   const [preview, setPreview] = useState<Slide[] | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const [previewWarning, setPreviewWarning] = useState<string | null>(null)
 
   // Re-seed only when a different template is opened, so a background library
   // refresh cannot discard in-progress edits.
@@ -161,18 +163,19 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
   const runPreview = useCallback(async () => {
     setPreviewBusy(true)
     setPreviewError(null)
+    setPreviewWarning(null)
     try {
-      // Import runs against the stored template, so the draft is saved first.
-      await saveTemplate({ ...draft, updatedAt: Date.now() })
-      const res = await window.autosermon['doc:importText'](sample, draft.id)
+      // The draft itself goes over, so nothing is saved by looking.
+      const res = await window.autosermon['doc:importText'](sample, draft.id, draft)
       setPreview(res.slides)
+      setPreviewWarning(res.warning ?? null)
     } catch (err) {
       setPreviewError(err instanceof Error ? err.message : String(err))
       setPreview(null)
     } finally {
       setPreviewBusy(false)
     }
-  }, [draft, sample, saveTemplate])
+  }, [draft, sample])
 
   // '' means "follow the operator's default", so resolve it for display.
   // '' follows the default, and a default of '' is the first connected one.
@@ -537,7 +540,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
         <Card
           title="Preview"
           actions={
-            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title="Saves the template first">
+            <Button variant="primary" onClick={() => void runPreview()} disabled={previewBusy} title="Run the sample text without saving">
               {previewBusy ? <Spinner /> : null}
               Run preview
             </Button>
@@ -552,6 +555,7 @@ export const TemplateEditor: React.FC<{ template: TextTemplate; onClose: () => v
                 style={{ height: 90, fontSize: 12 }}
               />
             </label>
+            {previewWarning ? <span className={c.fieldError}>{previewWarning}</span> : null}
             {previewError ? (
               <span className={c.fieldError}>Preview failed. {previewError}</span>
             ) : preview === null ? (
