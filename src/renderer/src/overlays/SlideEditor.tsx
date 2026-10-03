@@ -1453,6 +1453,26 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  /*
+   * A dialog the editor has open, and the picture chooser, own the keyboard.
+   * The handler above leaves them their keys, which used to let Space, the
+   * arrows and the song letters on to the service's own hotkeys: an arrow
+   * pressed in "Discard unsaved changes?" moved the live slide. Stopped at the
+   * document, after the dialog's own handlers and before the window's, with
+   * Ctrl and Cmd chords left alone (the palette and Settings stay global).
+   */
+  const dialogOpen = confirmClose || confirmDiscard || !!renaming || themePrompt || !!entryRename || !!entryDelete
+  const dialogOpenRef = useRef(false)
+  dialogOpenRef.current = dialogOpen
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.ctrlKey || e.metaKey) return
+      if (dialogOpenRef.current || useStore.getState().mediaModal) e.stopPropagation()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
   /* ----------------------------------------------------------- menus */
 
   const slideMenuItems = (i: number): MenuItemSpec[] => {

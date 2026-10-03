@@ -104,6 +104,8 @@ interface StoreApi {
   closeOverlays: () => void
   refreshLibrary: () => Promise<void>
   setActiveItem: (id: string) => void
+  setScreen: (screen: string) => void
+  clearLive: () => Promise<void>
 }
 type Win = { __STORE__: { getState: () => StoreApi } }
 
@@ -121,12 +123,16 @@ async function reset(): Promise<void> {
     s.closeOverlayEditor()
     s.closeOverlays()
   })
+  await invoke(h.page, 'program:blackout', false)
   await invoke(h.page, 'library:saveItem', seedItem())
   await invoke(h.page, 'props:save', seedProp())
   await h.page.evaluate(async (id) => {
     const s = (window as unknown as Win).__STORE__.getState()
     await s.refreshLibrary()
     s.setActiveItem(id)
+    s.setScreen('service')
+    await s.clearLive()
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }, ITEM)
   await expect.poll(async () => (await storeState<Prop[]>(h.page, 'props')).some((p) => p.id === PROP)).toBe(true)
 }
@@ -153,10 +159,24 @@ const layerIds = (scope: Locator): Promise<string[]> =>
 const unsaved = (scope: Locator): Locator => scope.getByText('Unsaved changes', { exact: true })
 /** The newest toast with this text: the one a test just caused, not one left by the test before. */
 const toast = (text: string | RegExp): Locator => h.page.locator('.pretty').filter({ hasText: text }).last()
+const menuItem = (label: string | RegExp): Locator => h.page.getByRole('menuitem', { name: label }).first()
+
+async function contextMenu(target: Locator): Promise<void> {
+  await target.click({ button: 'right' })
+  await expect(h.page.locator('[role="menu"]').first()).toBeVisible()
+}
+
+interface ProgramState {
+  blackout: boolean
+  content: { type: string; itemId?: string; slideIndex?: number } | null
+}
+/** The slide on the wall as `item:index`, or '' when no slide is up. */
+const wall = async (): Promise<string> => {
+  const c = (await storeState<ProgramState>(h.page, 'program')).content
+  return c?.type === 'slide' ? `${c.itemId}:${c.slideIndex}` : ''
+}
 
 /* -------------------------------------------------------------- setup */
-
-test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
   h = await launch()
@@ -263,3 +283,105 @@ test('edits typed while a save is under way are still unsaved afterwards', async
   await scope.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(h.page.getByRole('dialog', { name: 'Discard unsaved changes?' })).toBeVisible()
 })
+
+/* ------------------------------------------- dialogs own the keyboard */
+
+/** What the service answers to: the next slide (twice over) and the blackout. */
+const SERVICE_KEYS = ['ArrowRight', 'PageDown', 'Shift+B']
+
+interface DialogCase {
+  name: string
+  title: string | RegExp
+  /** Opens it from the item editor, or from the Props editor when `props`. */
+  open: (scope: Locator) => Promise<void>
+  props?: boolean
+}
+
+const saveMenu = async (scope: Locator, label: string): Promise<void> => {
+  await scope.getByRole('button', { name: 'Save options' }).click()
+  await menuItem(label).click()
+}
+
+const DIALOGS: DialogCase[] = [
+  {
+    name: 'Close with unsaved changes',
+    title: 'Discard unsaved changes?',
+    open: async (scope) => {
+      await tool(scope, 'Text box').click()
+      await scope.getByRole('button', { name: 'Close', exact: true }).click()
+    }
+  },
+  {
+    name: 'Discard changes',
+    title: 'Discard changes?',
+    open: async (scope) => {
+      await tool(scope, 'Text box').click()
+      await saveMenu(scope, 'Discard changes')
+    }
+  },
+  {
+    name: 'Rename layer',
+    title: 'Rename layer',
+    open: async (scope) => {
+      await contextMenu(layerRows(scope).first())
+      await menuItem('Rename').click()
+    }
+  },
+  {
+    name: 'Save as theme',
+    title: 'Save as theme',
+    open: (scope) => saveMenu(scope, /^Save as theme/)
+  },
+  {
+    name: 'Choose image',
+    title: 'Choose image',
+    open: async (scope) => {
+      await tool(scope, 'Image').click()
+    }
+  },
+  {
+    name: 'Rename prop',
+    title: 'Rename prop',
+    props: true,
+    open: async (scope) => {
+      await contextMenu(scope.locator(`[data-editor-entry="${PROP}"]`))
+      await menuItem('Rename').click()
+    }
+  },
+  {
+    name: 'Delete prop',
+    title: new RegExp(`^Delete .*${P} Prop`),
+    props: true,
+    open: async (scope) => {
+      await contextMenu(scope.locator(`[data-editor-entry="${PROP}"]`))
+      await menuItem('Delete').click()
+    }
+  }
+]
+
+for (const c of DIALOGS) {
+  test(`with "${c.name}" open, the service's keys do not reach the live deck`, async () => {
+    const scope = await (c.props ? openPropEditor() : openItemEditor())
+    await c.open(scope)
+    const dialog = h.page.getByRole('dialog', { name: c.title })
+    await expect(dialog).toBeVisible()
+
+    // Focus off the dialog's own field, where a hotkey is not typing.
+    await h.page.evaluate(() => (document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined))
+    for (const key of SERVICE_KEYS) await h.page.keyboard.press(key)
+    await h.page.waitForTimeout(500) // an absence has to be waited for
+    expect(await wall(), 'a next-slide key moved the live slide').toBe('')
+    expect((await storeState<ProgramState>(h.page, 'program')).blackout, 'Shift+B blacked the screen out').toBe(false)
+    await expect(dialog).toBeVisible()
+
+    // The same key with nothing open does move the deck, so the check above is not blind.
+    await h.page.evaluate(() => {
+      const s = (window as unknown as Win).__STORE__.getState()
+      s.closeOverlayEditor()
+      s.closeOverlays()
+    })
+    await expect(dialog).toHaveCount(0)
+    await h.page.keyboard.press('ArrowRight')
+    await expect.poll(wall, 'the control key did not move the deck either').toBe(`${ITEM}:1`)
+  })
+}
