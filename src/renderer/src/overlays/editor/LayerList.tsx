@@ -7,6 +7,7 @@ import React, { useState } from 'react'
 import type { Layer, LayerKind } from '@shared/types'
 import { cx } from '@/components/ui'
 import s from './editor.module.css'
+import { pickHow, type PickHow } from './layer-select'
 
 export const LAYER_GLYPH: Record<LayerKind, string> = {
   text: 'T',
@@ -21,7 +22,8 @@ export const LAYER_GLYPH: Record<LayerKind, string> = {
 export interface LayerListProps {
   layers: Layer[]
   selection: string[]
-  onSelect: (id: string, additive: boolean) => void
+  /** Command or Ctrl toggles a layer, Shift takes a run of them: see layer-select. */
+  onSelect: (id: string, how: PickHow) => void
   onToggleVisible: (id: string) => void
   onReorder: (from: number, to: number) => void
   onContextMenu: (id: string, e: React.MouseEvent) => void
@@ -111,7 +113,7 @@ export const LayerList: React.FC<LayerListProps> = ({
                 type="button"
                 className={s.layerMain}
                 title={l.name}
-                onClick={(e) => onSelect(l.id, e.shiftKey)}
+                onClick={(e) => onSelect(l.id, pickHow(e))}
               >
                 <span className={s.layerGlyph}>{LAYER_GLYPH[l.kind]}</span>
                 <span className={s.layerName}>{l.name}</span>

@@ -10,6 +10,7 @@ import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH } from './LayerList'
 import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
+import type { AlignEdge } from './layer-order'
 import { keyLabel } from '@/lib/chord'
 
 export interface InspectorLayerProps {
@@ -253,6 +254,64 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
           Duplicate
         </button>
         <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layer (Del)" onClick={onDelete}>
+          Delete
+        </button>
+      </div>
+    </>
+  )
+}
+
+const ALIGN: Array<[AlignEdge, string, string]> = [
+  ['left', '⇤', 'Align left'],
+  ['center', '↔', 'Align centre'],
+  ['right', '⇥', 'Align right'],
+  ['top', '⤒', 'Align top'],
+  ['middle', '↕', 'Align middle'],
+  ['bottom', '⤓', 'Align bottom']
+]
+
+export interface InspectorLayersProps {
+  layers: Layer[]
+  onAlign: (edge: AlignEdge) => void
+  onOpacity: (opacity: number) => void
+  onDuplicate: () => void
+  onDelete: () => void
+}
+
+/** Several layers picked: what can be done to all of them at once. */
+export const InspectorLayers: React.FC<InspectorLayersProps> = ({ layers, onAlign, onOpacity, onDuplicate, onDelete }) => {
+  const opacity = Math.round((layers.reduce((sum, l) => sum + l.opacity, 0) / layers.length) * 100)
+  const same = layers.every((l) => Math.round(l.opacity * 100) === Math.round(layers[0].opacity * 100))
+  return (
+    <>
+      <div className={s.section}>
+        <div className={s.secLabel}>{layers.length} layers selected</div>
+        <div className={s.inline} role="group" aria-label="Align">
+          {ALIGN.map(([edge, glyph, label]) => (
+            <button key={edge} type="button" className={s.actionBtn} title={label} aria-label={label} onClick={() => onAlign(edge)}>
+              {glyph}
+            </button>
+          ))}
+        </div>
+        <div className={s.inline} style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>
+          Opacity
+          <input
+            type="range"
+            min={0}
+            max={100}
+            value={opacity}
+            aria-label="Opacity of the selected layers"
+            onChange={(e) => onOpacity(Number(e.target.value) / 100)}
+            style={{ flex: 1 }}
+          />
+          <span className={s.mono}>{same ? `${opacity}%` : 'Mixed'}</span>
+        </div>
+      </div>
+      <div className={s.actions}>
+        <button type="button" className={s.actionBtn} title={`Duplicate layers (${keyLabel('Mod+D')})`} onClick={onDuplicate}>
+          Duplicate
+        </button>
+        <button type="button" className={cx(s.actionBtn, s.actionDanger)} title="Delete layers (Del)" onClick={onDelete}>
           Delete
         </button>
       </div>

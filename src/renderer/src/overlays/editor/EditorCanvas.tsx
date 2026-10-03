@@ -99,7 +99,15 @@ const withRect = (layer: Layer, rect: Rect): Layer => ({ ...layer, rect } as Lay
 /* ----------------------------------------------------------------- drag */
 
 type Drag =
-  | { kind: 'move'; ids: string[]; start: { x: number; y: number }; rects: Record<string, Rect>; moved: boolean }
+  | {
+      kind: 'move'
+      ids: string[]
+      start: { x: number; y: number }
+      rects: Record<string, Rect>
+      moved: boolean
+      /** A Shift, Command or Ctrl click on a picked layer: taken out of the selection if it is not dragged. */
+      takeOut?: boolean
+    }
   | { kind: 'resize'; id: string; handle: HandleId; start: { x: number; y: number }; rect: Rect; moved: boolean }
   | { kind: 'marquee'; start: { x: number; y: number }; additive: boolean }
   | { kind: 'pan'; startX: number; startY: number; left: number; top: number }
@@ -331,7 +339,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           onSelect(d.additive ? Array.from(new Set([...selectionRef.current, ...hits])) : hits)
         }
       }
-      if (d.kind === 'move' && !d.moved && d.ids.length > 1) onSelect([d.ids[0]])
+      if (d.kind === 'move' && !d.moved && d.takeOut) onSelect(selectionRef.current.filter((x) => x !== d.ids[0]))
+      else if (d.kind === 'move' && !d.moved && d.ids.length > 1) onSelect([d.ids[0]])
       endDrag()
     }
 
@@ -354,7 +363,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       // suppress the click/dblclick that select and open inline text editing.
       e.stopPropagation()
       const already = selectionRef.current.includes(id)
-      const ids = e.shiftKey
+      // Shift, Command or Ctrl adds a layer; on one already picked, a click that does not drag takes it out (see layer-select).
+      const adding = e.shiftKey || e.metaKey || e.ctrlKey
+      const ids = adding
         ? already
           ? selectionRef.current
           : [...selectionRef.current, id]
@@ -369,7 +380,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         ids: [id, ...ids.filter((x) => x !== id)],
         start: toDoc(e.clientX, e.clientY),
         rects,
-        moved: false
+        moved: false,
+        takeOut: adding && already
       }
     },
     [hand, editingLayerId, onSelect, toDoc]
@@ -390,8 +402,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       return
     }
     if (editingLayerId) onEditLayer(null)
-    if (!e.shiftKey) onSelect([])
-    dragRef.current = { kind: 'marquee', start: toDoc(e.clientX, e.clientY), additive: e.shiftKey }
+    const adding = e.shiftKey || e.metaKey || e.ctrlKey
+    if (!adding) onSelect([])
+    dragRef.current = { kind: 'marquee', start: toDoc(e.clientX, e.clientY), additive: adding }
     setMarquee({ ...toDoc(e.clientX, e.clientY), w: 0, h: 0 })
   }
 
@@ -640,6 +653,22 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     }}
                   />
                 )}
+
+                {/* Several picked: each one outlined inside the group's dashed box, so it is plain which they are. */}
+                {selected.length > 1 &&
+                  selected.map((l) => (
+                    <div
+                      key={l.id}
+                      data-editor-picked={l.id}
+                      className={s.selBox}
+                      style={{
+                        left: offX + l.rect.x * scale,
+                        top: offY + l.rect.y * scale,
+                        width: l.rect.w * scale,
+                        height: l.rect.h * scale
+                      }}
+                    />
+                  ))}
 
                 {single && !single.locked && !editingLayerId && (
                   <div

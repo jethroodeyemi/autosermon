@@ -478,9 +478,12 @@
 .layerRow:hover {
   background: var(--selected);
 }
-.layerRowOn {
+/* Outlined, as the library list marks the open item: hover only shades, so a picked layer reads as picked. */
+.layerRowOn,
+.layerRowOn:hover {
   background: var(--selected);
-  border-color: var(--border-hover);
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
 }
 .layerHidden .layerName {
   color: var(--fg-faint);

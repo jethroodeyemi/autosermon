@@ -59,13 +59,14 @@ import { EditorCanvas, ENTRANCES, SURFACES, surfaceById, type Entrance, type Sur
 import { SlideList } from './editor/SlideList'
 import { EntryList, type EntryRow } from './editor/EntryList'
 import { LAYER_GLYPH, LayerList } from './editor/LayerList'
+import { pickLayers } from './editor/layer-select'
 import { InspectorText } from './editor/InspectorText'
 import { InspectorSlide } from './editor/InspectorSlide'
-import { InspectorLayer } from './editor/InspectorLayer'
+import { InspectorLayer, InspectorLayers } from './editor/InspectorLayer'
 import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
-import { restacked, type Restack } from './editor/layer-order'
+import { aligned, restacked, type Restack } from './editor/layer-order'
 import { receiveEditorMedia, type EditorMediaPick } from './editor/media-pick'
 import { copiedLayerId, themeById, themeNewSlides } from '@/lib/theme'
 import { blankMessageTheme, blankProp, copyMessageTheme, copyProp } from '@/lib/overlays'
@@ -466,6 +467,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     single ? 0 : Math.max(0, Math.min(storeSlideIndex, (item?.slides.length ?? 1) - 1))
   )
   const [selection, setSelection] = useState<string[]>([])
+  // Where a Shift-click in the layer list runs from: the layer last clicked without Shift.
+  const pickAnchor = useRef<string | null>(null)
   const [editingLayerId, setEditingLayerId] = useState<string | null>(null)
   const [panel, setPanel] = useState<Panel>(themeMode ? 'slide' : 'text')
   const [zoom, setZoom] = useState<ZoomMode>('fit')
@@ -1684,6 +1687,24 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           onAddHtml={() => insertLayer(makeHtml())}
         />
       )
+    if (panel === 'layer' && selectedLayers.length > 1)
+      return (
+        <InspectorLayers
+          layers={selectedLayers}
+          onAlign={(edge) => {
+            const next = aligned(layers, selection, edge, { w: surface.width, h: surface.height })
+            if (next !== layers) setLayers(next)
+          }}
+          onOpacity={(opacity) =>
+            setLayers(
+              layers.map((l) => (selection.includes(l.id) ? ({ ...l, opacity } as Layer) : l)),
+              `op:${selection.join(',')}`
+            )
+          }
+          onDuplicate={duplicateSelection}
+          onDelete={deleteSelection}
+        />
+      )
     if (panel === 'layer')
       return (
         <InspectorLayer
@@ -2090,9 +2111,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             <LayerList
               layers={layers}
               selection={selection}
-              onSelect={(id, additive) =>
-                selectLayer(additive ? (selection.includes(id) ? selection.filter((x) => x !== id) : [...selection, id]) : [id])
-              }
+              onSelect={(id, how) => {
+                selectLayer(pickLayers(layers.map((l) => l.id), selection, pickAnchor.current, id, how))
+                if (how !== 'range') pickAnchor.current = id
+              }}
               onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
               onReorder={reorderLayer}
               onContextMenu={(id, e) => {
