@@ -154,3 +154,40 @@ test.describe('the Recorder screen', () => {
     expect(await plays(h.page, file, 'video'), 'a decoder could not read the take to its end').toBe('ok')
   })
 })
+
+/* ================================================== Stream, no 3D graphics */
+
+test.describe('automatic switching on a computer with no 3D graphics', () => {
+  let h: Harness
+
+  test.afterAll(async () => {
+    await h?.close()
+  })
+
+  test('the screen says people cannot be counted, and movement is still watched', async () => {
+    test.setTimeout(120_000)
+    /*
+     * The person detector uploads every frame through WebGL, even on the CPU.
+     * A virtual machine with no graphics card has none (a Mac CI runner is
+     * one), and the detector used to stay silent: no count, no reason. Without
+     * the software rasteriser this machine is the same.
+     */
+    h = await launch({ fakeAudio: true, args: ['--disable-software-rasterizer'] })
+    const cam = await h.page.evaluate(async () => {
+      await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
+      return (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'videoinput')!.label
+    })
+    expect(await h.page.evaluate(() => !!document.createElement('canvas').getContext('webgl2')), 'this machine can still draw WebGL').toBe(false)
+    await invoke(h.page, 'program:setupScreens')
+    await invoke(h.page, 'settings:patch', {
+      stream: { switcher: 'app', cameras: [{ id: 'pulpit', name: 'Pulpit', device: cam }], auto: { mode: 'assist', vision: 'offline', lead: 'cam:pulpit' } }
+    })
+    await goTo(h.page, 'stream')
+    const panel = h.page.getByRole('region', { name: 'Automatic switching' })
+    await expect(panel).toContainText('People cannot be counted: this computer has no 3D graphics support', { timeout: 60_000 })
+    // Movement needs no graphics card: the row for the camera is there, with no count.
+    const row = panel.locator('[data-signal="cam:pulpit"]')
+    await expect(row).toBeVisible({ timeout: 20_000 })
+    await expect(row).toContainText('–')
+  })
+})
