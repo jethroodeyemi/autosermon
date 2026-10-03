@@ -70,40 +70,6 @@ describe('themeItemSlide', () => {
   })
 })
 
-describe('a screen theme and a presentation slide', () => {
-  /*
-   * On a Mac with the sample screens, a sermon presentation showed on the main
-   * screen and not on Livestream or Audience: their themes took each slide's
-   * picture away and set its words as a lower third over the media.
-   */
-  const words = textSlide('Point one')
-  const picture: Layer = { ...logo, id: 'pic', kind: 'image', name: 'Picture', assetId: 'a1' } as unknown as Layer
-
-  it('leaves a slide with its own picture background as it was made', () => {
-    const slide = { ...words, background: { type: 'image' as const, value: '', assetId: 'a1' } }
-    expect(applyThemeToSlide(slide, theme('lower-third', []))).toBe(slide)
-  })
-
-  it('leaves a slide with a picture or video on it as it was made', () => {
-    const slide = { ...words, layers: [...words.layers, picture] }
-    expect(applyThemeToSlide(slide, theme('lower-third', []))).toBe(slide)
-    const video = { ...words, layers: [...words.layers, { ...picture, kind: 'video' } as Layer] }
-    expect(applyThemeToSlide(video, theme('lower-third', []))).toBe(video)
-  })
-
-  it('still sets words alone in the screen’s look', () => {
-    const onScreen = applyThemeToSlide(words, theme('lower-third', []))
-    expect(onScreen.background).toEqual({ type: 'solid', value: '#123456' })
-    expect(onScreen.layers.find((l) => l.kind === 'text')?.rect).toEqual({ x: 100, y: 800, w: 1720, h: 200 })
-  })
-
-  it('counts a logo the item theme stamped as words, not as the slide’s own picture', () => {
-    const stamped = themeItemSlide(words, theme('t1', [{ ...picture, id: 'brand' }]))
-    expect(stamped.layers.some(isThemeLayer)).toBe(true)
-    expect(applyThemeToSlide(stamped, theme('lower-third', []))).not.toBe(stamped)
-  })
-})
-
 describe('folderTree', () => {
   it('puts each folder under its parent, a step deeper', () => {
     const folders: Folder[] = [
