@@ -74,7 +74,7 @@ export const RecorderPage: React.FC = () => {
   const chooseFolder = async (): Promise<void> => {
     setBusy(true)
     try {
-      const res = await window.autosermon['doc:openDialog']([], false)
+      const res = await window.autosermon['doc:openDialog']([], { directory: true })
       if (!res.canceled && res.paths[0]) await patchSettings({ recorder: { outputFolder: res.paths[0] } })
     } catch (err) {
       push('error', `Could not open the folder picker. ${err instanceof Error ? err.message : String(err)}`)

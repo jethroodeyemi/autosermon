@@ -1689,6 +1689,24 @@ export const openDialogRequest = (
 }
 
 /**
+ * The open dialog under E2E: a spec hands it its answer as JSON paths in
+ * AUTOSERMON_E2E_OPEN_PATHS (none is a cancel), and reads back in
+ * AUTOSERMON_E2E_OPEN_ASKED what the OS would have been asked for — so a
+ * "Browse" for a folder is proven to ask for a folder, not a file.
+ */
+export const e2eOpenDialog = (ask: ReturnType<typeof openDialogRequest>): OpenDialogResult => {
+  process.env.AUTOSERMON_E2E_OPEN_ASKED = JSON.stringify(ask)
+  let paths: string[] = []
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
+  } catch {
+    paths = []
+  }
+  return { canceled: paths.length === 0, paths }
+}
+
+/**
  * Ask where to save. Under E2E the OS dialog is replaced by a deterministic
  * temp path so the suite can drive exports end to end.
  */
@@ -3322,17 +3340,7 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {
-      if (isE2E()) {
-        // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
-        let paths: string[] = []
-        try {
-          const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
-          if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
-        } catch {
-          paths = []
-        }
-        return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
-      }
+      if (isE2E()) return e2eOpenDialog(openDialogRequest(multi))
       const safeFilters = Array.isArray(filters)
         ? filters
             .filter((entry): entry is { name: string; extensions: string[] } => isRecord(entry))

@@ -483,7 +483,11 @@ export interface ApiSchema {
   'doc:import': (paths?: string[]) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   'doc:importText': (text: string, templateId: Id | null) => Promise<{ slides: Slide[] }>
-  'doc:openDialog': (filters: Array<{ name: string; extensions: string[] }>, multi?: boolean) => Promise<OpenDialogResult>
+  /** `true` for several files; `{ directory: true }` for a folder picker. */
+  'doc:openDialog': (
+    filters: Array<{ name: string; extensions: string[] }>,
+    multi?: boolean | { multi?: boolean; directory?: boolean }
+  ) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
   'doc:backup': () => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
