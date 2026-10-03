@@ -248,6 +248,78 @@ describe('a full stop between a chapter and a number', () => {
   })
 })
 
+/*
+ * s01, 2 October: "Exodus 33, verse 12 to verse 14", settled by NVIDIA as
+ * "Exodus 33, verse 12. to verse 14." The range stopped at 12, or with the
+ * comma the verse went too and the whole chapter came back.
+ */
+describe('a range whose end is given with "verse"', () => {
+  it('reads "to verse", "through verse", "till verse" and "until verse" as its end', () => {
+    for (const [text, expected] of [
+      ['Exodus 33:12 to verse 14', ['Exodus 33:12-14']],
+      ['Exodus 33 verse 12 through verse 14', ['Exodus 33:12-14']],
+      ['Exodus 33 verse 12 thru verses 14', ['Exodus 33:12-14']],
+      ['Exodus 33:12 till verse 14', ['Exodus 33:12-14']],
+      ['Exodus 33:12 until verse 14', ['Exodus 33:12-14']],
+      ['Exodus 33 verse 12 to 14', ['Exodus 33:12-14']],
+      ['Jude 3 to verse 5', ['Jude 3-5']],
+      ['Psalm 103 verse 1 to verse 2 and 3', ['Psalms 103:1-3']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('across the full stop or comma the recogniser put where the speaker paused', () => {
+    for (const [text, expected] of [
+      ['Exodus 33:12. to verse 14.', ['Exodus 33:12-14']],
+      ['Exercise. Exodus 33:12. To verse 14 I read in the NLT', ['Exodus 33:12-14']],
+      ['Exodus 33:12, to verse 14', ['Exodus 33:12-14']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('takes the number after "verse" as a verse, never a chapter', () => {
+    expect(parseReferences('Genesis 1:1 to verse 2:3').map(formatRef)).toEqual(['Genesis 1:1-2'])
+  })
+
+  it('leaves alone what is not the end of the range', () => {
+    for (const [text, expected] of [
+      // A verse before the start ends nothing.
+      ['Exodus 33:12 to verse 3', ['Exodus 33:12']],
+      // A sentence that goes on to a verse is not a range.
+      ['John 3:16. Turn to verse 18', ['John 3:16']],
+      // "till" and "until" only with the word.
+      ['John 3:16 until 18 people came', ['John 3:16']],
+      ['John 3:16 till 18', ['John 3:16']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+})
+
+describe('a comma between the chapter and "verse"', () => {
+  it('keeps the verse', () => {
+    for (const [text, expected] of [
+      ['Exodus 33, verse 12.', ['Exodus 33:12']],
+      ['Exodus 33, verse 12 to verse 14.', ['Exodus 33:12-14']],
+      ['Exodus 33, verses 12 to 14.', ['Exodus 33:12-14']],
+      ['Exodus chapter 33, verse 12', ['Exodus 33:12']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+
+  it('still reads the chapter when no verse follows', () => {
+    for (const [text, expected] of [
+      ['Romans 8, verses are numbered', ['Romans 8']],
+      ['Psalm 23, and the Lord is my shepherd', ['Psalms 23']]
+    ] as const) {
+      expect(parseReferences(text).map(formatRef), text).toEqual(expected)
+    }
+  })
+})
+
 describe('two verses joined by "and"', () => {
   /*
    * On 27 Sep "Psalm 103 verse 1 and 2" went up as the pair from the unsettled

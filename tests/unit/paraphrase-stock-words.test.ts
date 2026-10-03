@@ -76,6 +76,35 @@ describe('a verse told by one word of its own and stock phrases', () => {
   })
 })
 
+describe('a prayer in the words of a verse', () => {
+  /*
+   * s01, 2 October: the closing prayer "send forth your light. Let your belt.
+   * A light in my life. Let your light" put Genesis 1:3 up at 85 on "let" and
+   * "light" — the only two words the verse has that are not the pulpit's, so
+   * any sentence holding both held the whole of it.
+   */
+  const genesis = hit('Genesis 1:3', 'And God said, Let there be light: and there was light.', 85)
+
+  it('is not offered: "let your light" is not Genesis 1:3', async () => {
+    const refs = await offered('revive me, spirit. Spiritual soul and body send forth your light. Let your belt. A light in my life. Let your light.', (q) =>
+      /light/i.test(q) ? [genesis] : []
+    )
+    expect(refs).toEqual([])
+  })
+
+  it('is offered when the verse is said in its words', async () => {
+    for (const line of [
+      'In the beginning, when everything was dark, God said let there be light, and there was light.',
+      // As the engines heard it: s12 on 2 October, the GPU s12 runs, s16.
+      'Then the Spirit of God moved. And God said, Let ye be light, and the Bible.',
+      'Then the spirit of God moved. God said, "Let the other light." And the Bible says there',
+      'And the default nature of the earth shot forth, which is darkness. But God said let Fear belight now. light does not negotiate.'
+    ]) {
+      expect(await offered(line, (q) => (/light/i.test(q) ? [genesis] : [])), line).toEqual(['Genesis 1:3'])
+    }
+  })
+})
+
 describe('a quotation with one word of its own', () => {
   const psalm = hit('Psalms 23:1', 'The LORD is my shepherd; I shall not want.', 86)
 

@@ -204,7 +204,25 @@ const CHAPTER_WORD = /(?:chapters|chapter|chapt|chaps|chap|chs|ch)\b\.?/iy
 const VERSE_WORD = /(?:verses|verse|vss|vs|vv|v)\b\.?/iy
 const COLON = /[ \t]*[:.][ \t]*/y
 const DASH = /[ \t]*(?:-|through\b|thru\b|to\b)[ \t]*/iy
+/*
+ * "to verse 14": the end of a range given with its own word for verse.
+ *
+ * On s01 of 2 October the preacher said "Exodus 33, verse 12 to verse 14",
+ * and the range stopped at 12, because DASH wants the number straight after
+ * "to". The word makes the number a verse, never a chapter, so nothing after
+ * it is read as one. And "to verse" opens no sentence, so a full stop or comma
+ * the recogniser put where the speaker drew breath does not end the range:
+ * NVIDIA settled that line as "Exodus 33, verse 12. to verse 14." "Till" and
+ * "until" are allowed only here, with the word, where they can mean nothing
+ * else.
+ */
+const RANGE_WORD = /[ \t]*[.,]?[ \t]*(?:-|through\b|thru\b|to\b|till\b|until\b)[ \t]*/iy
 const COMMA = /[ \t]*,[ \t]*/y
+/*
+ * Between a chapter and its "verse": a space, or a comma. "Exodus 33, verse
+ * 12." read as the whole of Exodus 33 for want of the space.
+ */
+const BEFORE_VERSE_WORD = /[ \t]*,[ \t]*|[ \t]+/y
 const AND = /[ \t]*,?[ \t]*and\b[ \t]*/iy
 
 /** A book name starting exactly here — its own regex, so the scan's position is left alone. */
@@ -306,8 +324,15 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
       let endVerse: number | undefined = joined
       joined = undefined
 
-      const dashEnd = at(DASH, s, i)
-      if (dashEnd >= 0) {
+      // "to verse 14" (see RANGE_WORD): a verse, whatever follows it.
+      const rangeWordEnd = at(RANGE_WORD, s, i)
+      const toVerseWord = rangeWordEnd < 0 ? -1 : at(VERSE_WORD, s, rangeWordEnd)
+      const toVerse = toVerseWord < 0 ? -1 : intAt(s, at(WS, s, toVerseWord))
+      const dashEnd = toVerse >= 0 ? -1 : at(DASH, s, i)
+      if (toVerse >= 0) {
+        endVerse = toVerse
+        i = INT.lastIndex
+      } else if (dashEnd >= 0) {
         const a = intAt(s, dashEnd)
         if (a >= 0) {
           let after = INT.lastIndex
@@ -482,7 +507,7 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
     }
 
     if (verse < 0) {
-      const spaceEnd = at(SPACE, s, i)
+      const spaceEnd = at(BEFORE_VERSE_WORD, s, i)
       if (spaceEnd >= 0) {
         const verseWordEnd = at(VERSE_WORD, s, spaceEnd)
         if (verseWordEnd >= 0) {
