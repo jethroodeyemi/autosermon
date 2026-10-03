@@ -192,13 +192,23 @@ const followLiveItem = (st: AppState, program: ProgramState): Partial<AppState> 
   return { activeItemId: content.itemId, selectedSlideIndex: content.slideIndex }
 }
 
-const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
+/** What the current item itself says goes up on its own, or null where it says nothing. */
+const ownAutoLive = (state: AppState): AutoLiveKind[] | null => {
   const director = state.director
-  const own = director?.enabled
+  return director?.enabled
     ? director.autoLiveKinds
     : (state.timer.currentSessionId
         ? state.schedule?.sessions.find((s) => s.id === state.timer.currentSessionId)?.autoLive ?? null
         : null)
+}
+
+/** Whether the current item holds everything back only because it is a singing item. See `sessionAutoLive`. */
+const singingByDefault = (state: AppState): boolean =>
+  !ownAutoLive(state) && segmentSings(state.director?.enabled ? state.director.segmentKind : sessionKindNow(state))
+
+const sessionAutoLive = (state: AppState): AutoLiveKind[] | null => {
+  const director = state.director
+  const own = ownAutoLive(state)
   if (own) return own
   /*
    * A singing item shows the songs, and nothing else.
@@ -1034,12 +1044,27 @@ export const useStore = create<Store>()(
            * quote there is still held: those are what lyrics look like.
            */
           const saidOutright = e.detection.kind === 'direct' && !segmentSings(get().director?.segmentKind)
+          /*
+           * And a reference said outright inside a singing item while nothing
+           * is being sung goes by the church's own setting, not the singing
+           * item's default of nothing. The sheet's times are the app's least
+           * certain evidence: on s01 (3 Oct) the clock moved into the
+           * Thanksgiving Celebration at 81:20 with sixteen minutes of sermon
+           * left, and Proverbs 14:12, read out at 81:37, never reached the
+           * screens. And a midweek sheet's twenty-minute
+           * praise row is prayed and read through: on s15 "In Isaiah chapter
+           * 60, verse 1, he said, Arise, shine" and "Isaiah chapter 60, the
+           * fourth verse" were found and held. `singingNow` is still what
+           * protects a song on the screens, and a paraphrase or a quote is
+           * still held there: those are what lyrics look like.
+           */
+          const overNothing = e.detection.kind === 'direct' && !singingNow && singingByDefault(get())
           if (
             get().autoLive &&
             sure &&
             (!singingNow || saidOutright) &&
             e.detection.verses.length &&
-            autoLives(get().settings, 'verse', sessionAutoLive(get())) &&
+            autoLives(get().settings, 'verse', overNothing ? null : sessionAutoLive(get())) &&
             // Nor one the presentation being followed quotes: that goes up as its slide.
             !quotedByDeck(get().director, e.detection) &&
             // And not one the app has already put up on its own. See above.

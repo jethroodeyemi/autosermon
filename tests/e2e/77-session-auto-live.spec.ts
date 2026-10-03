@@ -153,7 +153,7 @@ test('a session can be silenced without touching the church setting', async () =
   await h.close()
 })
 
-test('a singing item puts up its songs and nothing else', async () => {
+test('a singing item keeps the screens for its songs, and a reference said outright over no singing still goes up', async () => {
   const h: Harness = await launch()
 
   /*
@@ -164,6 +164,10 @@ test('a singing item puts up its songs and nothing else', async () => {
    * Notes were already held back through singing; scripture was not, and went
    * up anyway. This is the default rather than a rule — an item that says what
    * it allows is still obeyed.
+   *
+   * But only while something is being sung. On s01 (3 Oct) the clock moved
+   * into the Thanksgiving Celebration with sixteen minutes of sermon left, and
+   * Proverbs 14:12, read out, never reached the screens.
    */
   const schedule: Schedule = {
     id: makeId(),
@@ -198,27 +202,46 @@ test('a singing item puts up its songs and nothing else', async () => {
   })
   await invoke(h.page, 'director:start')
 
-  const push = async (ref: string): Promise<void> => {
-    await h.page.evaluate((d) => {
-      const store = (window as unknown as {
-        __STORE__: { getState: () => { handleEvent: (e: unknown) => void } }
-      }).__STORE__
-      store.getState().handleEvent({ type: 'transcription:detection', detection: d })
-    }, detection(ref))
+  /** A detection, with the room singing or not. */
+  const push = async (d: Detection, singing: boolean): Promise<ProgramState> => {
+    await invoke(h.page, 'program:clear')
+    await h.page.evaluate(
+      ([det, sung]) => {
+        const store = (window as unknown as {
+          __STORE__: {
+            getState: () => { director: Record<string, unknown> | null; handleEvent: (e: unknown) => void }
+            setState: (p: Record<string, unknown>) => void
+          }
+        }).__STORE__
+        store.setState({ director: { ...store.getState().director, singingNow: sung } })
+        store.getState().handleEvent({ type: 'transcription:detection', detection: det })
+      },
+      [d, singing] as const
+    )
     await h.page.waitForTimeout(600)
+    return invoke<ProgramState>(h.page, 'program:state')
   }
 
   await invoke(h.page, 'director:goToSegment', 0)
   await h.page.waitForTimeout(300)
-  await push('John 3:16')
-  let program = await invoke<ProgramState>(h.page, 'program:state')
-  expect(program.content?.type, 'a verse went up over the singing').not.toBe('scripture')
+  expect((await push(detection('John 3:16'), true)).content?.type, 'a verse went up over the singing').not.toBe(
+    'scripture'
+  )
+  const paraphrase = { ...detection('John 3:16'), kind: 'paraphrase' as const, confidence: 99 }
+  expect(
+    (await push(paraphrase, false)).content?.type,
+    'a paraphrase went up in a singing item: that is what lyrics look like'
+  ).not.toBe('scripture')
+  expect(
+    (await push(detection('Proverbs 14:12'), false)).content?.type,
+    'a reference read out with nothing being sung was held for the item it was in'
+  ).toBe('scripture')
 
   await invoke(h.page, 'director:goToSegment', 1)
   await h.page.waitForTimeout(300)
-  await push('Romans 8:28')
-  program = await invoke<ProgramState>(h.page, 'program:state')
-  expect(program.content?.type, 'the sermon stopped showing scripture too').toBe('scripture')
+  expect((await push(detection('Romans 8:28'), false)).content?.type, 'the sermon stopped showing scripture too').toBe(
+    'scripture'
+  )
 
   await invoke(h.page, 'director:stop')
   await h.close()
