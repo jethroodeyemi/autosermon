@@ -333,6 +333,32 @@ export const roomIsSinging = (
 export const songIsOnTheScreens = (songLive: boolean, sinceSongMs: number, memoryMs: number): boolean =>
   songLive && sinceSongMs < memoryMs
 
+/**
+ * What entering an item does to the song on the screens: leaves it up and
+ * followed ('keep'), leaves the slide up for the follower to find its place
+ * again ('slide'), or takes it down ('clear').
+ *
+ * A song the room is still singing stays when only the clock moved. The
+ * tracker holds a singing item open while its song is sung, but not for ever,
+ * and a set that overran its printed twenty minutes by a quarter of an hour is
+ * still singing when the hold gives out. On s01 (3 Oct, real time) the clock
+ * entered the announcements at 31:26 with My Everything confirmed a second
+ * before, the screens went blank mid-verse, and the follower needed a fresh
+ * three-pair line to put it back at 31:30. A heard cue or the operator is
+ * evidence the part has changed; the printed time is not, and the idle clear
+ * still takes the song down once the singing stops. Over the seven services
+ * played at real time on 2-3 Oct this was the only clock move with the song
+ * up that was still being sung: the other five came 33 s to an hour after its
+ * last agreeing line, and are cleared as before.
+ */
+export const songAtEntry = (
+  kind: SegmentKind | null | undefined,
+  reason: SegmentMove['reason'] | undefined,
+  songUp: boolean,
+  stillSung: boolean
+): 'keep' | 'slide' | 'clear' =>
+  !songUp ? 'clear' : reason === 'clock' && stillSung ? 'keep' : segmentSings(kind) ? 'slide' : 'clear'
+
 export class SegmentTracker {
   private marks: Mark[] = []
   private index = -1

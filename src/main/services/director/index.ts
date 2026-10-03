@@ -38,6 +38,7 @@ import {
   minutesSince,
   roomIsSinging,
   songIsOnTheScreens,
+  songAtEntry,
   SegmentTracker,
   cueKinds,
   sustainsSinging,
@@ -876,7 +877,15 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
   if (reason !== 'clock') ctx().services.program?.releaseHold()
   ctx().services.timer?.startSession(session.id, elapsedSeconds)
 
-  forgetPlace()
+  const kind = session.kind ?? 'other'
+  const songUp = ctx().services.program?.state().content?.type === 'slide'
+  const song = songAtEntry(
+    kind,
+    reason,
+    songUp,
+    songIsOnTheScreens(position !== null, Math.min(now() - lastSongAt, now() - lastLyricAt), SINGING_MEMORY_MS)
+  )
+  if (song !== 'keep') forgetPlace()
   // Lines that agreed about a song in the last part say nothing about this one.
   songEntry.reset()
 
@@ -896,12 +905,10 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
    * wait is real.
    *
    * So the exemption is now about what is on the screens rather than which
-   * part of the service it is.
+   * part of the service it is, and a song still being sung when only the
+   * clock moved stays up with its place: see `songAtEntry`.
    */
-  const kind = session.kind ?? 'other'
-  const singing = kind === 'praise' || kind === 'thanksgiving'
-  const songUp = ctx().services.program?.state().content?.type === 'slide'
-  if (!singing || !songUp) ctx().services.program?.clearSlide()
+  if (song === 'clear') ctx().services.program?.clearSlide()
 
   /*
    * The item's presentation, followed from here. Its first slide goes up only

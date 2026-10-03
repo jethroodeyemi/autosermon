@@ -17,6 +17,7 @@ import {
   SegmentTracker,
   cueKinds,
   roomIsSinging,
+  songAtEntry,
   songIsOnTheScreens,
   sustainsSinging
 } from '../../src/main/services/director/segments'
@@ -754,6 +755,35 @@ describe('roomIsSinging', () => {
 
   it('says nothing is singing before the service has a kind', () => {
     expect(roomIsSinging(null, false, 0, MEMORY)).toBe(false)
+  })
+})
+
+describe('songAtEntry', () => {
+  it('keeps a song still being sung when only the clock moved', () => {
+    // s01, 3 Oct: the clock entered the announcements at 31:26 with My Everything confirmed a second before.
+    expect(songAtEntry('testimony', 'clock', true, true)).toBe('keep')
+    expect(songAtEntry('word', 'clock', true, true)).toBe('keep')
+    expect(songAtEntry('thanksgiving', 'clock', true, true)).toBe('keep')
+  })
+
+  it('takes the song down once its singing has stopped', () => {
+    // s14 at 19:35, 33 s after the last line agreeing with the song up, into the Prayer Session.
+    expect(songAtEntry('prayer', 'clock', true, false)).toBe('clear')
+  })
+
+  it('takes the song down when the part was heard or chosen to change', () => {
+    expect(songAtEntry('prayer', 'cue', true, true)).toBe('clear')
+    expect(songAtEntry('word', 'operator', true, true)).toBe('clear')
+  })
+
+  it('leaves the slide of a singing item for the follower to find its place again', () => {
+    expect(songAtEntry('praise', 'operator', true, true)).toBe('slide')
+    expect(songAtEntry('thanksgiving', 'clock', true, false)).toBe('slide')
+  })
+
+  it('clears whatever else is up', () => {
+    expect(songAtEntry('praise', 'clock', false, false)).toBe('clear')
+    expect(songAtEntry('word', 'clock', false, true)).toBe('clear')
   })
 })
 
