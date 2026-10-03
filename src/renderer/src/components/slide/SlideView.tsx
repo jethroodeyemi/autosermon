@@ -866,6 +866,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
         .map((layer) => (
           <div
             key={layer.id}
+            data-slide-layer={layer.id}
             onClick={
               onSelectLayer
                 ? (e) => {
