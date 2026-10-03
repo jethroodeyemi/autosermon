@@ -737,6 +737,16 @@ export interface ApiSchema {
   'program:displays': () => Promise<DisplayInfo[]>
   'program:state': () => Promise<import('./types').ProgramState>
   'program:snapshot': () => Promise<string>
+  /** The saved looks and the one the screens are in; made from the screens the first time. */
+  'program:looks': () => Promise<{ looks: import('./types').Look[]; liveLookId: Id }>
+  /** Every audience screen into a saved look. */
+  'program:applyLook': (id: Id) => Promise<{ looks: import('./types').Look[]; liveLookId: Id }>
+  /** A look added or replaced; the live one saved goes onto the screens at once. */
+  'program:saveLook': (look: import('./types').Look) => Promise<import('./types').Look>
+  /** A new look made from the screens as they are now. */
+  'program:newLook': (name?: string) => Promise<import('./types').Look>
+  /** A look thrown away; the last one cannot be, and the live one gives way to the first left. */
+  'program:removeLook': (id: Id) => Promise<import('./types').Look[]>
 
   /* ------------------------------------------------- autonomous direction */
 
@@ -928,6 +938,7 @@ export const API_KEYS: ApiKey[] = [
   'program:showMessage', 'program:hideMessage', 'program:toggleMessage', 'program:clearMessages',
   'program:outputs', 'program:addOutput', 'program:removeOutput', 'program:updateOutput', 'program:setupScreens',
   'program:displays', 'program:state', 'program:snapshot',
+  'program:looks', 'program:applyLook', 'program:saveLook', 'program:newLook', 'program:removeLook',
   'director:state', 'director:start', 'director:stop', 'director:use', 'director:goToSegment', 'director:resume',
   'timer:set', 'timer:start', 'timer:pause', 'timer:reset', 'timer:hide', 'timer:startSession', 'timer:next',
   'timer:setSchedule', 'timer:resetTriggers', 'timer:state', 'timer:sessionFromPlaylist', 'timer:scheduleFromPeer',

@@ -257,6 +257,30 @@ export type SlideAction =
   | { id: Id; kind: 'stage-layout'; outputId: Id | null; layoutId: Id }
   /** The stage message: shown with `text`, taken down with null. */
   | { id: Id; kind: 'stage-message'; text: string | null }
+  /** Every audience screen switches to a look: its layers and its themes. */
+  | { id: Id; kind: 'look'; lookId: Id }
+
+/** What one audience screen shows in a look. */
+export interface LookScreen {
+  layers: OutputLayers
+  /** The slide theme: words set in this look's style; null leaves slides as designed. */
+  themeId: Id | null
+  /** null is the default scripture theme in Settings › Outputs. */
+  scriptureLayoutId: Id | null
+  /** null is the default AI notes theme. */
+  notesLayoutId: Id | null
+}
+
+/**
+ * A look: what every audience screen shows, saved under a name to switch to
+ * in one go, as ProPresenter's Looks are. Screens are keyed by output id; a
+ * screen a look does not name keeps what it has.
+ */
+export interface Look {
+  id: Id
+  name: string
+  screens: Record<Id, LookScreen>
+}
 
 /* ------------------------------------------------- library / service items */
 
@@ -1913,6 +1937,10 @@ export interface Settings {
     notesLayoutId: Id | null
     /** The audience surfaces. Empty until the first one is created. */
     outputs: Output[]
+    /** Saved looks: each audience screen's layers and themes, switched in one go. Never empty once the program has run. */
+    looks: Look[]
+    /** The look the screens are in; a change to a screen's layers or themes changes it too. */
+    liveLookId: Id | null
   }
   songs: {
     hotkeysEnabled: boolean

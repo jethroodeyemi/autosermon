@@ -559,12 +559,12 @@ test('the settings card adds, renames, configures and removes a placeholder', as
   }
 })
 
-test('a monitor’s settings choose its slide theme, and right-clicking them edits its own theme', async () => {
+test('the live look chooses a monitor’s slide theme, and right-clicking its settings edits its own theme', async () => {
   /*
    * The slide theme could only be set by "Set up four screens", though every
-   * output has one. Right-clicking a screen's settings opened the theme editor
-   * without saying which screen, and offered a Remove that a monitor always
-   * refuses.
+   * output has one; it is the look's now (Settings › Looks). Right-clicking a
+   * screen's settings opened the theme editor without saying which screen,
+   * and offered a Remove that a monitor always refuses.
    */
   await h.page.evaluate(() => {
     const S = (window as unknown as {
@@ -578,14 +578,16 @@ test('a monitor’s settings choose its slide theme, and right-clicking them edi
 
   const snap = await invoke<{ themes: Theme[] }>(h.page, 'library:snapshot')
   const theme = snap.themes.find((t) => t.active)!
-  await block.locator('select[title="Slide theme"]').selectOption(theme.id)
+  const slideTheme = h.page.locator(`[data-layers-matrix] select[data-look-theme="themeId"][data-screen="${monitor.id}"]`)
+  await expect(slideTheme).toHaveAttribute('title', `Slide theme on ${monitor.name}`)
+  await slideTheme.selectOption(theme.id)
   await until(
     h.page,
     () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),
     (id) => id === theme.id,
     'the Slide theme choice never reached the output'
   )
-  await block.locator('select[title="Slide theme"]').selectOption('')
+  await slideTheme.selectOption('')
   await until(
     h.page,
     () => program().then((p) => p.outputs.find((o) => o.id === monitor.id)?.themeId ?? null),

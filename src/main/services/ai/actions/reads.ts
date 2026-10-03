@@ -67,6 +67,7 @@ export const MAIN_SCOPES: Record<string, string> = {
   stage_layouts: 'Stage layouts with their objects.',
   stage_layout: 'One stage layout (id).',
   outputs: 'The screens: role, look, theme, stage layout, colour, layers, monitor.',
+  looks: 'Saved looks: each audience screen’s layers and themes, and which one is live.',
   displays: 'Monitors connected.',
   program: 'What is on the screens now: slide or verse, media, props, messages, blackout, stage message.',
   timer: 'The timer and the schedule loaded in it.',
@@ -268,6 +269,23 @@ export const readScope = async (p: ReadParams, env: ActionEnv): Promise<unknown>
     case 'stage_layout': {
       const l = await R.stageLayout(env, p.id)
       return l
+    }
+    case 'looks': {
+      const [{ looks, liveLookId }, outputs, themes, layouts] = await Promise.all([env.ctx.invoke('program:looks'), R.outputs(env), R.themes(env), R.layouts(env)])
+      const name = (list: Array<{ id: string; name: string }>, id: string | null): string | null => (id ? list.find((x) => x.id === id)?.name ?? null : null)
+      return looks.map((l) => ({
+        id: l.id,
+        name: l.name,
+        live: l.id === liveLookId,
+        screens: Object.entries(l.screens).map(([outputId, s]) => ({
+          outputId,
+          screen: outputs.find((o) => o.id === outputId)?.name ?? null,
+          layers: s.layers,
+          theme: name(themes, s.themeId),
+          scriptureLayout: name(layouts, s.scriptureLayoutId),
+          notesLayout: name(layouts, s.notesLayoutId)
+        }))
+      }))
     }
     case 'outputs': {
       const [outputs, themes, layouts, stage] = await Promise.all([R.outputs(env), R.themes(env), R.layouts(env), R.stageLayouts(env)])

@@ -11,7 +11,7 @@ import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Empty, useToast } from '@/components/ui'
 import { OutputsCard } from './OutputsCard'
-import { LayersCard } from './LayersCard'
+import { LooksCard } from './LooksCard'
 import {
   ActionRow,
   InfoRow,
@@ -85,7 +85,7 @@ const ScreensTab: React.FC = () => {
       </Card>
       <DefaultThemeCard />
       {/* Above the screens, for the reason Automatic slides is: after four of them it would be out of sight. */}
-      <LayersCard />
+      <LooksCard />
       <OutputsCard />
     </Stack>
   )

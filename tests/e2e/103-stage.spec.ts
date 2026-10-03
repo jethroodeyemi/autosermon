@@ -127,14 +127,16 @@ test('every screen starts as an audience screen, and one becomes a stage screen 
   // The placeholder's tile and its settings both carry the id; the settings come last.
   const block = h.page.locator(`[data-output="${STAGE.id}"]`).last()
   await expect(block).toBeVisible()
-  await expect(block.locator('select[title="Slide theme"]')).toHaveCount(1)
+  // An audience screen takes its slide theme from the look (Settings › Looks).
+  const slideTheme = h.page.locator(`[data-layers-matrix] select[data-look-theme="themeId"][data-screen="${STAGE.id}"]`)
+  await expect(slideTheme).toHaveCount(1)
 
   await block.getByRole('tab', { name: 'Stage', exact: true }).click()
   await expect.poll(async () => (await outputNow(STAGE.id))?.role).toBe('stage')
   await expect(block.getByRole('tab', { name: 'Stage', exact: true })).toHaveAttribute('aria-selected', 'true')
   // A stage screen picks a stage layout, not the audience's looks.
   await expect(block.locator('select[title="Stage layout"]')).toHaveCount(1)
-  await expect(block.locator('select[title="Slide theme"]')).toHaveCount(0)
+  await expect(slideTheme).toHaveCount(0)
   await expect(block.locator('[title^="Timer on this screen"]')).toHaveCount(0)
   // Saved with the screens, so it is a stage screen after a restart too.
   await expect

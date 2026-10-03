@@ -373,19 +373,6 @@ export const OutputsCard: React.FC = () => {
             />
           ) : (
             <>
-              <SelectRow
-                label="Slide theme"
-                // A theme that is gone leaves the slides as designed here, and the field says so.
-                value={o.themeId && themes.some((t) => t.id === o.themeId) ? o.themeId : ''}
-                onChange={(themeId) => void patch(o.id, { themeId: themeId || null })}
-                options={[
-                  { value: '', label: 'As designed' },
-                  ...themes
-                    .filter((t) => t.active || t.id === o.themeId)
-                    .map((t) => ({ value: t.id, label: t.name }))
-                ]}
-              />
-
               {/*
                 The screen's own colour, behind everything: a livestream's
                 green lives here, so any theme can go on any screen.

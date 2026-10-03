@@ -182,7 +182,7 @@ export const SERVICE: DocGroup = {
             'Choose a theme. Every slide in the item takes its background, text style, text position and layers, such as a logo.',
             'To restyle only some slides, select them, right-click one and choose Theme.'
           ],
-          note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen with its own Slide theme in Settings → Outputs restyles slides on that screen only, with that theme’s layers in place of the item theme’s.'
+          note: 'A theme changes the slides themselves, so choosing another later replaces it, layers included. A screen given a Slide theme by the live look (Settings → Outputs → Looks) restyles slides on that screen only, with that theme’s layers in place of the item theme’s.'
         },
         {
           h: 'Managing themes',

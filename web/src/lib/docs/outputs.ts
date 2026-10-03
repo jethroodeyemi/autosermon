@@ -16,7 +16,6 @@ export const OUTPUTS: DocGroup = {
             'Enabled: whether this screen shows the program when you go live.',
             'Display: the monitor it fills. Movable window shows it in a window instead. Pick automatically takes a free monitor other than the one AutoSermon is on.',
             'Type: Audience shows the program to the congregation. Stage shows a stage layout to the people on the platform (see Stage screens).',
-            'Slide theme: restyles slides on this screen with one of your themes. As designed shows them as they were made.',
             'Timer on this screen: shows the countdown in the corner.',
             'Blackout this screen: blacks out this screen alone, until you end it or close AutoSermon.'
           ],
@@ -54,7 +53,7 @@ export const OUTPUTS: DocGroup = {
         },
         {
           h: 'A different look on each screen',
-          p: 'Each output lays out scripture and AI notes with its own themes. Slides appear as designed unless the screen has a Slide theme.',
+          p: 'Each output lays out scripture and AI notes with its own themes. Slides appear as designed unless the live look gives the screen a Slide theme (see Looks).',
           list: [
             'To change a screen’s look, choose Edit “<screen>” scripture theme… on its right-click menu in Settings → Outputs → Screens.',
             'Default themes, above the screens, sets the scripture and AI notes themes for every screen without its own.',
@@ -62,8 +61,15 @@ export const OUTPUTS: DocGroup = {
           ]
         },
         {
-          h: 'Layers',
-          p: 'Settings → Outputs → Screens → Layers chooses which layers each screen shows: Messages, Props, Slides and Media. Slides includes scripture and AI notes. The web display follows the layers of the screen it mirrors.'
+          h: 'Looks',
+          p: 'A look saves what every audience screen shows: its layers (Messages, Props, Slides and Media; Slides includes scripture and AI notes) and its Slide, Scripture and AI notes themes. Keep one for worship, one for the sermon and one for announcements, and switch every screen in one go. Looks are in Settings → Outputs → Looks.',
+          list: [
+            'New look saves the screens as they are now. Choose a look in the menu to edit it, then Use this look to put it on the screens.',
+            'Changes to the live look apply at once. Changes to any other look wait until it is used.',
+            'Switch looks from the look menu under the Program preview, from Output → Looks, or from a slide: right-click it and choose Add action → Look.',
+            'Stage screens show their stage layout and are not part of a look.',
+            'The web display follows the layers of the screen it mirrors.'
+          ]
         },
         {
           h: 'Plugging and unplugging monitors',

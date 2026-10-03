@@ -20,8 +20,11 @@ import type {
   ProgramState,
   Prop,
   Transition,
-  Verse
+  Verse,
+  Id,
+  Look
 } from '../../shared/types'
+import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
 import { passageOf } from '../../shared/passage'
 import { nextScriptureOf, nextSlideOf } from '../../shared/stage'
 import {
@@ -227,6 +230,102 @@ const asStageScreenIfThemed = (o: Output): Output =>
  * refused edit that would lose what the operator just typed.
  */
 let outputWritesInFlight = 0
+
+/* ------------------------------------------------------------------ looks */
+
+/**
+ * The saved looks and the live one, made from the screens as they are the
+ * first time they are asked for: a church that never opens the looks has
+ * one, "Default", which is whatever it set its screens to.
+ */
+const looksNow = (): { looks: Look[]; liveLookId: Id } => {
+  const display = ctx?.settings().display
+  const looks = coerceLooks(display?.looks)
+  if (looks.length > 0) {
+    const live = looks.some((l) => l.id === display?.liveLookId) ? (display?.liveLookId as Id) : looks[0].id
+    return { looks, liveLookId: live }
+  }
+  const first = lookFromOutputs('Default', ensureOutputs())
+  persistLooks([first], first.id)
+  return { looks: [first], liveLookId: first.id }
+}
+
+const persistLooks = (looks: Look[], liveLookId: Id): void => {
+  if (!ctx) return
+  void ctx.patchSettings({ display: { looks, liveLookId } }).catch((err) => {
+    ctx?.toast('warn', `Could not save the looks: ${errorText(err)}`)
+  })
+}
+
+/** Every audience screen into a saved look; false when there is no such look. */
+const applyLookById = (id: Id): boolean => {
+  const { looks } = looksNow()
+  const look = looks.find((l) => l.id === id)
+  if (!look) return false
+  const outputs = ensureOutputs()
+  const next = applyLook(look, outputs)
+  persistLooks(looks, look.id)
+  if (next !== outputs) {
+    state.outputs = next
+    persistOutputs()
+    publish()
+  }
+  return true
+}
+
+/**
+ * A look kept: a new one added, or one that is there replaced. The live look
+ * saved goes onto the screens at once, as editing it in the table should.
+ */
+const saveLook = (raw: unknown): Look => {
+  const look = coerceLook(raw)
+  if (!look) throw new Error('That is not a look the screens can use.')
+  const { looks, liveLookId } = looksNow()
+  const at = looks.findIndex((l) => l.id === look.id)
+  if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`A church can keep ${MAX_LOOKS} looks; remove one first.`)
+  const next = at < 0 ? [...looks, look] : looks.map((l, i) => (i === at ? look : l))
+  persistLooks(next, liveLookId)
+  if (look.id === liveLookId) {
+    const outputs = ensureOutputs()
+    const applied = applyLook(look, outputs)
+    if (applied !== outputs) {
+      state.outputs = applied
+      persistOutputs()
+      publish()
+    }
+  }
+  return look
+}
+
+/** A look thrown away. The last one stays; the live one gives way to the first left, which goes on the screens. */
+const removeLook = (id: Id): Look[] => {
+  const { looks, liveLookId } = looksNow()
+  if (!looks.some((l) => l.id === id)) throw new Error('That look is no longer saved.')
+  if (looks.length === 1) throw new Error('The screens need one look. Make another before removing this one.')
+  const next = looks.filter((l) => l.id !== id)
+  if (id !== liveLookId) {
+    persistLooks(next, liveLookId)
+    return next
+  }
+  persistLooks(next, next[0].id)
+  const outputs = ensureOutputs()
+  const applied = applyLook(next[0], outputs)
+  if (applied !== outputs) {
+    state.outputs = applied
+    persistOutputs()
+    publish()
+  }
+  return next
+}
+
+/** A screen's layers or themes changed by hand: the live look changes with it, so the two never disagree. */
+const keepLiveLook = (output: Output): void => {
+  const { looks, liveLookId } = looksNow()
+  const live = looks.find((l) => l.id === liveLookId)
+  if (!live) return
+  const changed = withScreen(live, output)
+  if (changed !== live) persistLooks(looks.map((l) => (l.id === live.id ? changed : l)), liveLookId)
+}
 
 const persistOutputs = (): void => {
   if (!ctx) return
@@ -1146,6 +1245,7 @@ const actionTargets = (): ActionTargets => ({
     return library?.getStageLayout ? (id: string) => Boolean(library.getStageLayout(id)) : undefined
   })(),
   timer: ctx?.services.timer,
+  applyLook: applyLookById,
   log: (message) => log.info(`program: ${message}`)
 })
 
@@ -1722,9 +1822,31 @@ const mod: ServiceModule = {
       state.outputs = [...outputs.filter((o) => !made.includes(o)), ...made]
       if (state.live) syncOutputs()
       persistOutputs()
+      // The sample screens as set up are the live look's from here.
+      {
+        const { looks, liveLookId } = looksNow()
+        const live = looks.find((l) => l.id === liveLookId)
+        if (live) {
+          const updated = state.outputs.reduce((look, o) => withScreen(look, o), live)
+          if (updated !== live) persistLooks(looks.map((l) => (l.id === live.id ? updated : l)), liveLookId)
+        }
+      }
       publish()
       return state.outputs.map((o) => ({ ...o }))
     })
+
+    /* Looks: what every audience screen shows, saved and switched to in one go (shared/looks.ts). */
+    context.handle('program:looks', async () => looksNow())
+    context.handle('program:applyLook', async (id: string) => {
+      if (!applyLookById(id)) throw new Error('That look is no longer saved.')
+      return looksNow()
+    })
+    context.handle('program:saveLook', async (look: unknown) => saveLook(look))
+    context.handle('program:newLook', async (name?: string) => {
+      const { looks } = looksNow()
+      return saveLook(lookFromOutputs(freeLookName(looks, typeof name === 'string' ? name : 'Look'), ensureOutputs()))
+    })
+    context.handle('program:removeLook', async (id: string) => removeLook(id))
 
     context.handle('program:removeOutput', async (id: string) => {
       const outputs = ensureOutputs()
@@ -1745,6 +1867,9 @@ const mod: ServiceModule = {
       state.outputs = outputs.filter((o) => o.id !== id)
       closeProjectionWindow(id)
       persistOutputs()
+      // A screen thrown away is no screen in any look either.
+      const { looks, liveLookId } = looksNow()
+      persistLooks(withoutScreen(looks, id), liveLookId)
       publish()
     })
 
@@ -1787,6 +1912,11 @@ const mod: ServiceModule = {
         if (state.live) syncOutputs()
       }
       persistOutputs()
+      // Its layers or themes changed by hand: the live look takes the change, as editing it would.
+      if (rest.layers !== undefined || 'themeId' in rest || 'scriptureLayoutId' in rest || 'notesLayoutId' in rest || 'role' in rest) {
+        const changed = state.outputs.find((o) => o.id === id)
+        if (changed) keepLiveLook(changed)
+      }
       publish()
       return { ...(state.outputs.find((o) => o.id === id) ?? next) }
     })

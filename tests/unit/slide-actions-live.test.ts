@@ -13,7 +13,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ServiceContext } from '../../src/main/context'
-import type { MediaAsset, Message, MessageTheme, ProgramContent, Prop, ServiceItem, Slide } from '../../src/shared/types'
+import type { MediaAsset, Message, MessageTheme, Output, ProgramContent, Prop, ServiceItem, Settings, Slide } from '../../src/shared/types'
 import { defaultSettings } from '@shared/defaults'
 
 vi.mock('electron', () => {
@@ -84,6 +84,8 @@ let screens: Screens
 let handlers: Handlers = {}
 let published = 0
 const toast = vi.fn()
+let settings: Settings
+const patchSettings = vi.fn(async (_patch: unknown) => settings)
 
 const start = (): Screens => {
   const services: Record<string, unknown> = {
@@ -96,7 +98,7 @@ const start = (): Screens => {
     media: { get: (id: string) => (id === asset.id ? asset : undefined) },
     timer
   }
-  const settings = defaultSettings()
+  settings = defaultSettings()
   handlers = {}
   program.register({
     settings: () => settings,
@@ -108,7 +110,7 @@ const start = (): Screens => {
       if (event.type === 'program:state') published += 1
     },
     toast,
-    patchSettings: async () => settings,
+    patchSettings,
     services
   } as unknown as ServiceContext)
   return services.program as Screens
@@ -197,6 +199,45 @@ describe('a slide sent live', () => {
     screens.show(content, { actions: true })
     screens.show(content, { actions: true })
     expect(timer.reset).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('a look on a slide', () => {
+  const ALL = { media: true, slides: true, props: true, messages: true }
+  const outputs = async (): Promise<Output[]> => (await handlers['program:outputs']()) as Output[]
+  const twoLooks = async (): Promise<Output> => {
+    const main = (await outputs())[0]
+    settings.display.looks = [
+      { id: 'look-a', name: 'Sermon', screens: { [main.id]: { layers: { ...ALL }, themeId: null, scriptureLayoutId: null, notesLayoutId: null } } },
+      {
+        id: 'look-b',
+        name: 'Worship',
+        screens: { [main.id]: { layers: { ...ALL, media: false, props: false }, themeId: 'theme-lyrics', scriptureLayoutId: null, notesLayoutId: null } }
+      }
+    ]
+    settings.display.liveLookId = 'look-a'
+    await handlers['program:applyLook']('look-a')
+    patchSettings.mockClear()
+    published = 0
+    return main
+  }
+
+  it('switches the screens to it as the slide goes up, as one change', async () => {
+    const main = await twoLooks()
+    expect(screens.show(live([{ kind: 'look', lookId: 'look-b' }]), { actions: true })).toBe(true)
+    expect(published, 'the screens saw the change in pieces').toBe(1)
+    expect(patchSettings).toHaveBeenCalledWith({ display: { looks: expect.any(Array), liveLookId: 'look-b' } })
+    expect((await outputs()).find((o) => o.id === main.id)).toMatchObject({ themeId: 'theme-lyrics', layers: { ...ALL, media: false, props: false } })
+    expect(screens.state().content?.type).toBe('slide')
+  })
+
+  it('a look removed since is skipped, and the slide still goes up', async () => {
+    const main = await twoLooks()
+    expect(screens.show(live([{ kind: 'look', lookId: 'gone' }]), { actions: true })).toBe(true)
+    expect(screens.state().content?.type).toBe('slide')
+    expect((await outputs()).find((o) => o.id === main.id)).toMatchObject({ themeId: null, layers: ALL })
+    expect(patchSettings).not.toHaveBeenCalledWith(expect.objectContaining({ display: expect.objectContaining({ liveLookId: expect.anything() }) }))
+    expect(toast).not.toHaveBeenCalled()
   })
 })
 

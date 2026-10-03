@@ -6,7 +6,7 @@
  */
 import { LAYOUT_SUCCESSORS, THEME_SUCCESSORS } from '@shared/defaults'
 import { assetBackground } from '@shared/media'
-import type { Output, VerseRef } from '@shared/types'
+import type { Look, Output, VerseRef } from '@shared/types'
 import { formatRef } from '../../../bible/parser'
 import { clone, link, q, remember } from '../helpers'
 import * as R from '../resolve'
@@ -181,6 +181,15 @@ const freeDisplay = async (env: ActionEnv, raw: unknown, self: string | null): P
 }
 
 const outputLink = link('Outputs', { kind: 'settings', page: 'display', tab: 'Screens' })
+
+/** A saved look by id or by name, or an error that lists them. */
+const savedLook = async (env: ActionEnv, idOrName: unknown): Promise<Look> => {
+  const wanted = String(idOrName ?? '').trim()
+  const { looks } = await env.ctx.invoke('program:looks')
+  const look = looks.find((l) => l.id === wanted) ?? looks.find((l) => l.name.toLowerCase() === wanted.toLowerCase())
+  if (!look) throw new ActionError(`There is no saved look ${q(wanted)}. Looks: ${looks.map((l) => l.name).join(', ')}.`)
+  return look
+}
 
 export const outputActions: ActionSpec[] = [
   {
@@ -392,6 +401,99 @@ export const outputActions: ActionSpec[] = [
         },
         link: outputLink
       }
+    }
+  },
+  /* --------------------------------------------- saved looks (ProPresenter's Looks) */
+  {
+    name: 'use_look',
+    domain: 'output',
+    summary: 'Switch every audience screen to a saved look: its layers and themes.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['program:applyLook'],
+    notes: 'A saved look (read scope "looks") is not the same as update_output’s look, which names a set of themes for one screen.',
+    args: object({ lookId: id('Saved look, by id or name') }),
+    async run(a, env) {
+      const look = await savedLook(env, a.lookId)
+      remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
+      await env.ctx.invoke('program:applyLook', look.id)
+      return { summary: `Switched the screens to the look ${q(look.name)}`, link: outputLink }
+    }
+  },
+  {
+    name: 'new_look',
+    domain: 'output',
+    summary: 'Save the audience screens as they are now as a new look.',
+    risk: 'change',
+    runs: 'main',
+    ipc: ['program:newLook'],
+    args: object({ name: str('Name, such as Worship or Sermon') }),
+    async run(a, env) {
+      remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
+      const look = await env.ctx.invoke('program:newLook', String(a.name))
+      return { summary: `Saved the screens as the look ${q(look.name)}`, data: { look }, link: outputLink }
+    }
+  },
+  {
+    name: 'update_look',
+    domain: 'output',
+    summary: 'Rename a saved look, or change one screen in it: layers, slide theme, scripture or AI notes look. The live look changes the screens at once.',
+    risk: 'change',
+    riskFor: (a) => (a.outputId ? 'live' : 'change'),
+    runs: 'main',
+    ipc: ['program:saveLook'],
+    args: object({
+      lookId: id('Saved look, by id or name'),
+      name: opt(str('New name')),
+      outputId: opt(id('Audience screen to change in this look')),
+      layers: opt(anyObject('{media, slides, props, messages}: true/false each, for that screen.')),
+      themeId: opt(nullable(id('Slide theme for that screen; null leaves slides as designed'))),
+      scriptureLayoutId: opt(nullable(id('Scripture look for that screen; null uses the default'))),
+      notesLayoutId: opt(nullable(id('AI notes look for that screen; null uses the default')))
+    }),
+    async run(a, env) {
+      const look = await savedLook(env, a.lookId)
+      const next = { ...look, screens: { ...look.screens } }
+      if (typeof a.name === 'string' && a.name.trim()) next.name = a.name.trim()
+      const touches = ['layers', 'themeId', 'scriptureLayoutId', 'notesLayoutId'].some((k) => a[k] !== undefined)
+      if (touches) {
+        if (!a.outputId) throw new ActionError('Give outputId: the screen in this look to change.')
+        const output = await R.output(env, a.outputId)
+        if ((output.role ?? 'audience') === 'stage') throw new ActionError(`${q(output.name)} is a stage screen: it shows a stage layout, and no look sets it.`)
+        const screen = next.screens[output.id] ?? {
+          layers: { ...output.layers },
+          themeId: output.themeId,
+          scriptureLayoutId: output.scriptureLayoutId,
+          notesLayoutId: output.notesLayoutId
+        }
+        next.screens[output.id] = {
+          layers: a.layers !== undefined ? { ...screen.layers, ...(a.layers as object) } : screen.layers,
+          themeId: a.themeId !== undefined ? (a.themeId ? (await R.theme(env, a.themeId)).id : null) : screen.themeId,
+          scriptureLayoutId: a.scriptureLayoutId !== undefined ? (a.scriptureLayoutId ? (await R.layout(env, a.scriptureLayoutId)).id : null) : screen.scriptureLayoutId,
+          notesLayoutId: a.notesLayoutId !== undefined ? (a.notesLayoutId ? (await R.layout(env, a.notesLayoutId)).id : null) : screen.notesLayoutId
+        }
+      } else if (next.name === look.name) throw new ActionError('Nothing to change: give a name, or an outputId with what to change on it.')
+      remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
+      const saved = await env.ctx.invoke('program:saveLook', next)
+      return { summary: `Updated the look ${q(saved.name)}`, data: { look: saved }, link: outputLink }
+    }
+  },
+  {
+    name: 'remove_look',
+    domain: 'output',
+    summary: 'Remove a saved look (the screens need one; the live one gives way to the first left).',
+    risk: 'destructive',
+    runs: 'main',
+    ipc: ['program:removeLook'],
+    args: object({ lookId: id('Saved look, by id or name') }),
+    async describeCall(a, env) {
+      return `Remove the look ${q((await savedLook(env, a.lookId)).name)}`
+    },
+    async run(a, env) {
+      const look = await savedLook(env, a.lookId)
+      remember(env, 'looks', 'looks', await env.ctx.invoke('program:looks'))
+      await env.ctx.invoke('program:removeLook', look.id)
+      return { summary: `Removed the look ${q(look.name)}` }
     }
   },
   {

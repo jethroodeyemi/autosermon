@@ -12,7 +12,7 @@
  * Only the assistant's own changes are here. What the operator does by hand
  * has the app's own undo where it has one, and is never rolled back by this.
  */
-import type { Folder, Id, Message, MessageTheme, Output, Playlist, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
+import type { Folder, Id, Look, Message, MessageTheme, Output, Playlist, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
 import type { ServiceContext } from '../../../context'
 
 export type UndoKind =
@@ -30,6 +30,8 @@ export type UndoKind =
   | 'settings'
   | 'output'
   | 'media'
+  /** Every saved look and the live one, as one record: id is 'looks'. */
+  | 'looks'
 
 export interface UndoChange {
   kind: UndoKind
@@ -197,6 +199,14 @@ const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<void
     case 'media':
       if (before === null) return
       return void (await ctx.invoke('media:update', id, before as never))
+    case 'looks': {
+      // The looks as they were, the ones made since gone, and the screens back in the look that was live.
+      const was = before as { looks: Look[]; liveLookId: Id }
+      for (const look of was.looks) await ctx.invoke('program:saveLook', look)
+      const now = await ctx.invoke('program:looks')
+      for (const look of now.looks) if (!was.looks.some((l) => l.id === look.id)) await ctx.invoke('program:removeLook', look.id)
+      return void (await ctx.invoke('program:applyLook', was.liveLookId))
+    }
   }
 }
 

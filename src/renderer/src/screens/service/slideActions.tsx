@@ -66,6 +66,7 @@ export function useActionNames(): ActionNames {
   const media = useStore((s) => s.media)
   const sessions = useStore((s) => s.schedule?.sessions)
   const stageLayouts = useStore((s) => s.stageLayouts)
+  const looks = useStore((s) => s.settings?.display.looks)
   const outputNames = useOutputNames()
   return useMemo(
     () => ({
@@ -74,15 +75,16 @@ export function useActionNames(): ActionNames {
       message: lookup(messages.map((m) => [m.id, m.name])),
       session: lookup((sessions ?? []).map((x) => [x.id, x.name])),
       stageLayout: lookup((stageLayouts ?? []).map((l) => [l.id, l.name])),
-      output: lookup(unpack(outputNames))
+      output: lookup(unpack(outputNames)),
+      look: lookup((looks ?? []).map((l) => [l.id, l.name]))
     }),
-    [media, messages, outputNames, props, sessions, stageLayouts]
+    [looks, media, messages, outputNames, props, sessions, stageLayouts]
   )
 }
 
 /* ------------------------------------------------------------ badges */
 
-type BadgeKind = 'clear' | 'media' | 'prop' | 'message' | 'timer' | 'stage'
+type BadgeKind = 'clear' | 'media' | 'prop' | 'message' | 'timer' | 'stage' | 'look'
 
 const badgeOf = (a: SlideAction): BadgeKind =>
   a.kind === 'stage-layout' || a.kind === 'stage-message' ? 'stage' : a.kind
@@ -134,6 +136,13 @@ const ICONS: Record<BadgeKind, React.JSX.Element> = {
     <>
       <rect x="2" y="4" width="20" height="13" rx="2" />
       <path d="M8 21h8M12 17v4" />
+    </>
+  ),
+  // Two screens, one behind the other: every screen switched together.
+  look: glyph(
+    <>
+      <rect x="7" y="3" width="14" height="10" rx="2" />
+      <rect x="3" y="9" width="14" height="10" rx="2" />
     </>
   )
 }
@@ -193,6 +202,7 @@ export function useSlideActionMenu(): {
   const messages = useStore((s) => s.messages)
   const sessions = useStore((s) => s.schedule?.sessions)
   const stageLayouts = useStore((s) => s.stageLayouts)
+  const looks = useStore((s) => s.settings?.display.looks)
   const stageNames = useOutputNames(true)
   const names = useActionNames()
   const [stagePrompt, setStagePrompt] = useState<{ itemId: Id; slideIds: Id[] } | null>(null)
@@ -317,6 +327,13 @@ export function useSlideActionMenu(): {
               }))
             ]
           },
+          {
+            label: 'Look',
+            items:
+              (looks ?? []).length === 0
+                ? [{ label: 'No looks', disabled: true }]
+                : (looks ?? []).map((l) => ({ label: l.name, onSelect: to({ kind: 'look', lookId: l.id }) }))
+          },
           { label: 'Stage', items: stage },
           { label: 'Stage message…', onSelect: () => setStagePrompt({ itemId: item.id, slideIds }) },
           { label: 'Hide stage message', onSelect: to({ kind: 'stage-message', text: null }) }
@@ -359,7 +376,7 @@ export function useSlideActionMenu(): {
 
       return [addAction, { label: 'Media action…', onSelect: () => pickMedia(item, targets) }, ...listed]
     },
-    [add, change, messages, names, pickMedia, props, sessions, stageLayouts, stageNames]
+    [add, change, looks, messages, names, pickMedia, props, sessions, stageLayouts, stageNames]
   )
 
   const dialogs = (

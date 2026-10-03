@@ -23,6 +23,10 @@ function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
 }
 
+/** The looks as the menu shows them: a change here is a menu to rebuild. */
+const looksKey = (settings: ReturnType<ServiceContext['settings']>): string =>
+  JSON.stringify([settings.display.liveLookId, (settings.display.looks ?? []).map((l) => [l.id, l.name])])
+
 export function buildMenu(ctx: ServiceContext): void {
   // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
   if (!unsubscribeDisplays) {
@@ -31,9 +35,12 @@ export function buildMenu(ctx: ServiceContext): void {
   // And when the choice is made anywhere else, so its tick follows it.
   if (!unsubscribeSettings) {
     let shown = ctx.settings().display.displayId
+    let looks = looksKey(ctx.settings())
     unsubscribeSettings = ctx.onSettingsChanged((next) => {
-      if (next.display.displayId === shown) return
+      // The display chosen, and the looks with the live one ticked.
+      if (next.display.displayId === shown && looksKey(next) === looks) return
       shown = next.display.displayId
+      looks = looksKey(next)
       buildMenu(ctx)
     })
   }
@@ -133,6 +140,20 @@ export function buildMenu(ctx: ServiceContext): void {
     ]
   }
 
+  /* Every audience screen into a saved look, as ProPresenter's Screens › Looks. */
+  const lookItems: MenuItemConstructorOptions[] = [
+    ...(settings.display.looks ?? []).map(
+      (look): MenuItemConstructorOptions => ({
+        label: look.name,
+        type: 'radio',
+        checked: look.id === settings.display.liveLookId,
+        click: () => void ctx.invoke('program:applyLook', look.id).catch((err) => log.warn(`menu: could not switch looks: ${String(err)}`))
+      })
+    ),
+    ...((settings.display.looks ?? []).length ? [{ type: 'separator' } as MenuItemConstructorOptions] : []),
+    { label: 'Edit Looks…', click: send('looks:edit') }
+  ]
+
   const outputMenu: MenuItemConstructorOptions = {
     label: '&Output',
     submenu: [
@@ -150,6 +171,7 @@ export function buildMenu(ctx: ServiceContext): void {
       },
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
+      { label: 'Looks', submenu: lookItems },
       { type: 'separator' },
       { label: 'Scripture Theme…', click: send('output:layouts') }
     ]

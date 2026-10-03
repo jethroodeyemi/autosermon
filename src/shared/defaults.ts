@@ -1021,7 +1021,10 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     notesLayoutId: 'layout-notes',
     // Created on first use from whatever the display settings point at, so a
     // fresh install still goes live in one click.
-    outputs: []
+    outputs: [],
+    // The first look is made from the screens as they are, the first time the program runs.
+    looks: [],
+    liveLookId: null
   },
   songs: {
     hotkeysEnabled: true,

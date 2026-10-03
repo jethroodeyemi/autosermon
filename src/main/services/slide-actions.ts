@@ -39,6 +39,8 @@ export interface ActionTargets {
   output: (id: Id) => boolean
   /** Whether a stage layout is still in the library; absent when the library cannot say. */
   stageLayout?: (id: Id) => boolean
+  /** Puts every audience screen in a saved look; false when the look has gone. Absent where there are no looks. */
+  applyLook?: (id: Id) => boolean
   timer?: {
     start: () => void
     pause: () => void
@@ -128,6 +130,10 @@ const runOne = (action: SlideAction, t: ActionTargets): boolean => {
     case 'stage-message':
       t.setStageMessage(action.text)
       return true
+
+    case 'look':
+      if (!t.applyLook) return skip('there are no looks to switch to')
+      return t.applyLook(action.lookId) || skip(`look ${action.lookId} is no longer saved`)
   }
 }
 

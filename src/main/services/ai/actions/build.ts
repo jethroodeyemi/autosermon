@@ -484,7 +484,7 @@ export const withText = (slide: Slide, text: string): Slide => {
 
 /* -------------------------------------------------------- slide actions */
 
-export const SLIDE_ACTION_KINDS = ['clear', 'media', 'prop', 'message', 'timer', 'stage-layout', 'stage-message'] as const
+export const SLIDE_ACTION_KINDS = ['clear', 'media', 'prop', 'message', 'timer', 'stage-layout', 'stage-message', 'look'] as const
 
 /** A slide action from a description, with what it points at checked against the library. */
 export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action'): SlideAction => {
@@ -513,6 +513,14 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
       if (!library?.getStageLayout(id)) throw new ActionError(`${path}.layoutId: there is no stage layout "${id}". read scope "stage_layouts" lists them.`)
       break
     }
+    case 'look': {
+      const id = String(raw.lookId ?? '')
+      const looks = env.ctx.settings().display.looks ?? []
+      const look = looks.find((l) => l.id === id) ?? looks.find((l) => l.name.toLowerCase() === id.toLowerCase())
+      if (!look) throw new ActionError(`${path}.lookId: there is no saved look "${id}". read scope "looks" lists them.`)
+      raw.lookId = look.id
+      break
+    }
     case 'timer': {
       if (raw.sessionId && raw.op === 'start' && env.ctx.services.timer && !env.ctx.services.timer.hasSession(String(raw.sessionId))) {
         throw new ActionError(`${path}.sessionId: the schedule loaded in the Timer has no session "${String(raw.sessionId)}". Load its schedule first, or read scope "timer".`)
@@ -526,7 +534,7 @@ export const buildSlideAction = (spec: unknown, env: ActionEnv, path = 'action')
   if (!action) {
     throw new ActionError(
       `${path} is not a slide action. Kinds: clear {target: all|slide|media|props|messages}; media {assetId}; prop {propId, show}; ` +
-        'message {messageId, show}; timer {op: start|pause|reset|next, sessionId? (start only)}; stage-layout {layoutId, outputId? (null: every stage screen)}; stage-message {text, or null to take it down}.'
+        'message {messageId, show}; timer {op: start|pause|reset|next, sessionId? (start only)}; stage-layout {layoutId, outputId? (null: every stage screen)}; stage-message {text, or null to take it down}; look {lookId: a saved look, every audience screen switches to it}.'
     )
   }
   return action

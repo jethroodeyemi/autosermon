@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (222)
+## Actions (226)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -133,6 +133,10 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `setup_screens` | live | main | Set up the standard four screens in one go: Stage, Confidence monitor, Livestream (green, lower third) and Audience. | `program:setupScreens` |
 | `add_output` | change | main | Add a screen: on a monitor, or a placeholder window. | `program:addOutput` |
 | `update_output` | change | main | Change a screen: name, on/off, role, slide theme, scripture/notes look, stage layout, colour, timer, layers, monitor. | `program:updateOutput` |
+| `use_look` | live | main | Switch every audience screen to a saved look: its layers and themes. | `program:applyLook` |
+| `new_look` | change | main | Save the audience screens as they are now as a new look. | `program:newLook` |
+| `update_look` | change | main | Rename a saved look, or change one screen in it: layers, slide theme, scripture or AI notes look. The live look changes the screens at once. | `program:saveLook` |
+| `remove_look` | destructive | main | Remove a saved look (the screens need one; the live one gives way to the first left). | `program:removeLook` |
 | `remove_output` | destructive | main | Remove a placeholder screen (a connected monitor can only be switched off). | `program:removeOutput` |
 | `set_output_display` | live | main | Choose the monitor the main output uses (null: pick automatically). | `program:setDisplay`, store.setDisplay |
 
@@ -337,7 +341,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 
 Still answered when a model calls them by name: `navigate` → `open_screen`, `create_slides` → `create_item`, `go_live` → `show_slide`, `clear_output` → `clear`, `add_slides_to_item` → `add_slides`, `set_timer` → `set_timer`, `search_scripture` → `search_scripture`, `show_scripture` → `show_scripture`, `update_schedule` → `update_schedule`, `proofread` → `proofread`, `create_playlist` → `create_playlist`, `set_setting` → `set_setting`.
 
-## Read scopes (58)
+## Read scopes (59)
 
 | Scope | Runs | Reads |
 | --- | --- | --- |
@@ -362,6 +366,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stage_layouts` | main | Stage layouts with their objects. |
 | `stage_layout` | main | One stage layout (id). |
 | `outputs` | main | The screens: role, look, theme, stage layout, colour, layers, monitor. |
+| `looks` | main | Saved looks: each audience screen’s layers and themes, and which one is live. |
 | `displays` | main | Monitors connected. |
 | `program` | main | What is on the screens now: slide or verse, media, props, messages, blackout, stage message. |
 | `timer` | main | The timer and the schedule loaded in it. |
@@ -400,7 +405,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (211)
+## IPC keys (216)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -434,12 +439,12 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `window:maximize` | `window` |  |
 | `window:close` | — | Closing the window quits AutoSermon; quit_app asks first. |
 | `window:isMaximized` | — | Window chrome state, for the title bar’s button. |
+| `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
 | `settings:get` | read `settings` |  |
 | `settings:patch` | `set_default_theme`, `set_default_layout`, `set_translation`, `star_translation`, `set_transcription_mode`, `set_speech_model`, `set_transcription_language`, `set_microphone`, `set_auto_live_kinds`, `set_camera`, `set_recording_microphone`, `set_setting`, `set_sync`, `add_midi_binding`, `remove_midi_binding`, `set_hotkey` |  |
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
 | `settings:clearSecret` | `remove_ai_key` |  |
-| `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
 | `settings:export` | `export_settings` |  |
 | `settings:import` | `import_settings` |  |
 | `service:import` | `import_service_documents` |  |
@@ -561,6 +566,11 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `program:outputs` | read `outputs` |  |
 | `program:addOutput` | `add_output` |  |
 | `program:removeOutput` | `remove_output` |  |
+| `program:looks` | read `looks` |  |
+| `program:applyLook` | `use_look` |  |
+| `program:saveLook` | `update_look` |  |
+| `program:newLook` | `new_look` |  |
+| `program:removeLook` | `remove_look` |  |
 | `program:updateOutput` | `update_output` |  |
 | `program:setupScreens` | `setup_screens` |  |
 | `program:displays` | read `displays` |  |

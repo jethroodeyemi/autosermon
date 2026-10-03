@@ -67,6 +67,13 @@ describe('reading actions', () => {
     expect(read[5]).toEqual({ id: 'f', kind: 'timer', op: 'start', sessionId: 'sess-1' })
   })
 
+  it('a look action names the look, and one without a look is dropped', () => {
+    expect(coerceSlideAction({ id: 'l', kind: 'look', lookId: 'look-1' })).toEqual({ id: 'l', kind: 'look', lookId: 'look-1' })
+    expect(coerceSlideAction({ id: 'l', kind: 'look' })).toBeNull()
+    expect(coerceSlideAction({ id: 'l', kind: 'look', lookId: '' })).toBeNull()
+    expect(runsBefore(coerceSlideAction({ kind: 'look', lookId: 'look-1' })!)).toBe(false)
+  })
+
   it('drops what cannot be read, and keeps the rest of the slide’s actions', () => {
     const raw = [
       null,
@@ -140,7 +147,8 @@ describe('reading actions', () => {
       asset: () => 'Sunrise',
       session: () => 'Sermon',
       stageLayout: () => 'Lyrics',
-      output: () => 'Stage left'
+      output: () => 'Stage left',
+      look: (id: string) => (id === 'look-1' ? 'Worship' : undefined)
     }
     const say = (a: unknown): string => describeSlideAction(coerceSlideAction(a)!, names)
     expect(say({ kind: 'clear', target: 'media' })).toBe('Clear media')
@@ -155,6 +163,8 @@ describe('reading actions', () => {
     expect(say({ kind: 'stage-layout', layoutId: 'l', outputId: 'o' })).toBe('Stage layout “Lyrics” on “Stage left”')
     expect(say({ kind: 'stage-message', text: 'Wrap up' })).toBe('Stage message “Wrap up”')
     expect(say({ kind: 'stage-message', text: null })).toBe('Hide stage message')
+    expect(say({ kind: 'look', lookId: 'look-1' })).toBe('Look “Worship”')
+    expect(say({ kind: 'look', lookId: 'gone' })).toBe('Look (missing)')
     expect(
       summariseSlideActions(
         coerceSlideActions([
@@ -291,6 +301,11 @@ const recorder = (): { t: ActionTargets; calls: string[]; logs: string[] } => {
     message: (id) => (id === message.id ? message : undefined),
     messageTheme: () => theme,
     output: (id) => id === 'out-1',
+    applyLook: (id) => {
+      if (id !== 'look-1') return false
+      calls.push('look:' + id)
+      return true
+    },
     timer: {
       start: () => calls.push('timer:start'),
       pause: () => calls.push('timer:pause'),
@@ -433,6 +448,26 @@ describe('running actions', () => {
     runSlideActions('after', [{ kind: 'clear', target: 'props' }, { kind: 'rm -rf' }, 'junk'], t)
     expect(calls).toEqual(['clearProps'])
     expect(runSlideActions('after', 'not a list', t)).toBe(0)
+  })
+
+  it('a look switches the screens after the slide goes up; one removed is skipped', () => {
+    const { t, calls, logs } = recorder()
+    const actions = list([
+      { kind: 'look', lookId: 'look-1' },
+      { kind: 'look', lookId: 'gone' }
+    ])
+    expect(runSlideActions('before', actions, t)).toBe(0)
+    expect(runSlideActions('after', actions, t)).toBe(1)
+    expect(calls).toEqual(['look:look-1'])
+    expect(logs).toEqual([expect.stringMatching(/^slide action skipped.*look gone is no longer saved/)])
+  })
+
+  it('without looks, a look action is skipped', () => {
+    const { t, calls, logs } = recorder()
+    delete t.applyLook
+    expect(runSlideActions('after', list([{ kind: 'look', lookId: 'look-1' }]), t)).toBe(0)
+    expect(calls).toEqual([])
+    expect(logs).toHaveLength(1)
   })
 
   it('without a timer, a timer action is skipped', () => {

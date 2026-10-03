@@ -151,7 +151,9 @@ describe('who a screen faces', () => {
       role: 'stage',
       stageLayoutId: 'stage-countdown'
     })
-    expect(JSON.stringify(patches.at(-1))).toContain('"role":"stage"')
+    // Saved with the screens (the live look is saved too, after them).
+    const saved = patches.filter((p) => JSON.stringify(p).includes('"outputs"')).at(-1)
+    expect(JSON.stringify(saved)).toContain('"role":"stage"')
     await call('program:updateOutput', 'a', { role: 'banana', stageLayoutId: 7 })
     expect(screens.state().outputs.find((o) => o.id === 'a')).toMatchObject({ role: 'audience', stageLayoutId: null })
   })

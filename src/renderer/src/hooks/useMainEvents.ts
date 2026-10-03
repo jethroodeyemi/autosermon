@@ -45,6 +45,7 @@ export function useMainEvents(): void {
           case 'settings':
           case 'settings:open': s.setSettingsPage('account'); break
           case 'help:about': s.setSettingsPage('version'); break
+          case 'looks:edit': s.setSettingsPage('display'); break
           case 'window:fullscreen-changed': void syncMacLights(); break
           case 'app:checkUpdates':
             s.setSettingsPage('version')

@@ -3,7 +3,8 @@
  *
  * ProPresenter's slide actions, for the things this app has: clear a layer,
  * put a picture or video on the media layer, show or hide a prop or a message,
- * drive the timer, and change what the stage screens show.
+ * drive the timer, change what the stage screens show, and switch every
+ * audience screen to a look.
  *
  * One reading of them for every side. A slide's actions arrive from files on
  * disk, from the operator's window, from the LAN API and from another desk, so
@@ -77,6 +78,10 @@ export const coerceSlideAction = (raw: unknown): SlideAction | null => {
       // Words show the message; none take it down.
       return { id, kind: 'stage-message', text: text || null }
     }
+    case 'look': {
+      const lookId = ref(raw.lookId)
+      return lookId ? { id, kind: 'look', lookId } : null
+    }
     default:
       return null
   }
@@ -140,6 +145,7 @@ export interface ActionNames {
   session?: (id: Id) => string | undefined
   stageLayout?: (id: Id) => string | undefined
   output?: (id: Id) => string | undefined
+  look?: (id: Id) => string | undefined
 }
 
 const CLEAR_LABEL: Record<ClearTarget, string> = {
@@ -172,6 +178,8 @@ export const describeSlideAction = (action: SlideAction, names: ActionNames = {}
     }
     case 'stage-message':
       return action.text ? `Stage message “${action.text}”` : 'Hide stage message'
+    case 'look':
+      return `Look ${quoted(names.look?.(action.lookId))}`
   }
 }
 

@@ -311,6 +311,36 @@ test.describe('what the screens show', () => {
     expect((await settings()).display.displayId).toBeNull()
   })
 
+  test('new_look, update_look, use_look, remove_look', async () => {
+    const livestream = (await outputs()).find((o) => o.name === 'Livestream') as Output
+    const looks = async (): Promise<{ looks: Array<{ id: string; name: string; screens: Record<string, { layers: { media: boolean }; themeId: string | null }> }>; liveLookId: string }> =>
+      invoke(h.page, 'program:looks')
+
+    await d.exercise('new_look', { name: 'Ex sermon' })
+    const made = (await looks()).looks.find((l) => l.name === 'Ex sermon')
+    expect(made, 'new_look saved no look').toBeTruthy()
+    expect(made?.screens[livestream.id]).toMatchObject({ themeId: livestream.themeId, layers: livestream.layers })
+    expect(livestream.themeId, 'setup_screens gives the livestream a theme').toBeTruthy()
+
+    // The sermon look: the livestream without the background video, its slides as designed.
+    await d.exercise('update_look', { lookId: 'Ex sermon', outputId: livestream.id, layers: { media: false }, themeId: null }, { explicit: true })
+    expect((await looks()).looks.find((l) => l.name === 'Ex sermon')?.screens[livestream.id]).toMatchObject({ layers: { media: false }, themeId: null })
+    // Not live yet: the screen is as it was.
+    expect((await outputs()).find((o) => o.id === livestream.id)).toMatchObject({ themeId: livestream.themeId, layers: livestream.layers })
+
+    await d.exercise('use_look', { lookId: 'Ex sermon' }, { explicit: true })
+    expect((await looks()).liveLookId).toBe(made?.id)
+    expect((await outputs()).find((o) => o.id === livestream.id)).toMatchObject({ themeId: null, layers: { media: false } })
+
+    const first = (await looks()).looks[0]
+    await d.exercise('use_look', { lookId: first.id }, { explicit: true })
+    expect((await outputs()).find((o) => o.id === livestream.id)).toMatchObject({ themeId: livestream.themeId, layers: livestream.layers })
+
+    const removed = await d.exercise('remove_look', { lookId: 'Ex sermon' })
+    expect(removed.card).toMatch(/Remove the look “Ex sermon”/)
+    expect((await looks()).looks.some((l) => l.name === 'Ex sermon')).toBe(false)
+  })
+
   test('set_output_live opens the output windows; show_slide, next_slide, previous_slide', async () => {
     await d.exercise('set_output_live', { live: true }, { explicit: true })
     expect((await program()).live).toBe(true)

@@ -119,6 +119,28 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     watching === 'all' ? 'All outputs' : (program.outputs.find((o) => o.id === watching)?.name ?? 'All outputs')
 
   /*
+   * The look the screens are in, and the others one click away, as
+   * ProPresenter's Looks button has them beside the output.
+   */
+  const looks = useStore((st) => st.settings?.display.looks)
+  const liveLookId = useStore((st) => st.settings?.display.liveLookId)
+  const liveLook = looks?.find((l) => l.id === liveLookId) ?? looks?.[0] ?? null
+  const settingsRead = useStore((st) => st.settings !== null)
+  // The first look is made from the screens as they are, the first time the desk opens.
+  useEffect(() => {
+    if (settingsRead && !looks?.length) void window.autosermon['program:looks']().catch(() => undefined)
+  }, [settingsRead, looks?.length])
+  const lookItems = (): MenuItemSpec[] => [
+    ...(looks ?? []).map((l) => ({
+      label: l.name,
+      checked: l.id === liveLookId,
+      onSelect: () => void window.autosermon['program:applyLook'](l.id).catch(() => undefined)
+    })),
+    { sep: true },
+    { label: 'Edit looks…', onSelect: () => setSettingsPage('display') }
+  ]
+
+  /*
    * The same gate the Settings page applies.
    *
    * These two switches also live in Settings > Display, where they are locked
@@ -400,6 +422,17 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
           </>
         )}
         <span className="spacer" />
+        {liveLook && (
+          <button
+            type="button"
+            className={s.smallBtn}
+            title="Look"
+            data-look-switch=""
+            onClick={(e) => openUnder(e, lookItems(), 240)}
+          >
+            {liveLook.name} ▾
+          </button>
+        )}
         <button
           type="button"
           className={s.smallBtn}
