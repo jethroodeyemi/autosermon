@@ -171,6 +171,69 @@ test.describe('Only when a song is open', () => {
   })
 })
 
+test.describe('Ctrl+Enter is Output On', () => {
+  const live = async (): Promise<boolean> => (await program()).live
+  /** Puts the focus in a field of this kind, made for the purpose. */
+  const focusField = (kind: 'input' | 'editable'): Promise<void> =>
+    h.page.evaluate((k) => {
+      document.getElementById('spec121-field')?.remove()
+      const el = document.createElement(k === 'input' ? 'input' : 'div')
+      el.id = 'spec121-field'
+      if (k === 'editable') {
+        el.setAttribute('contenteditable', 'true')
+        el.textContent = 'words'
+      }
+      el.tabIndex = 0
+      document.body.appendChild(el)
+      el.focus()
+    }, kind)
+  const clearField = (): Promise<void> => h.page.evaluate(() => document.getElementById('spec121-field')?.remove())
+
+  test.beforeEach(async () => {
+    await invoke(h.page, 'program:setLive', false)
+    await expect.poll(live).toBe(false)
+    await openDeck()
+  })
+  test.afterEach(async () => {
+    await clearField()
+    await store('closeOverlays')
+    await invoke(h.page, 'program:setLive', false)
+  })
+
+  test('turns every screen on from the deck', async () => {
+    await nativeKey(h, 'Return', [MOD])
+    await expect.poll(live).toBe(true)
+  })
+
+  test('does not turn them on from a text box or editable text', async () => {
+    for (const kind of ['input', 'editable'] as const) {
+      await focusField(kind)
+      await nativeKey(h, 'Return', [MOD])
+      await h.page.waitForTimeout(500)
+      expect(await live(), `Ctrl+Enter in ${kind === 'input' ? 'a text box' : 'editable text'} turned the output on`).toBe(false)
+    }
+  })
+
+  test('does not turn them on from an open dialog', async () => {
+    await store('setOverlay', { shortcutsOpen: true })
+    await expect(h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
+    await h.page.getByRole('dialog', { name: 'Keyboard shortcuts' }).getByRole('button', { name: 'Close' }).first().focus()
+    await nativeKey(h, 'Return', [MOD])
+    await h.page.waitForTimeout(500)
+    expect(await live(), 'Ctrl+Enter in a dialog turned the output on').toBe(false)
+  })
+
+  test('the menu entry still turns them on while a text box has the focus', async () => {
+    await focusField('input')
+    await h.app.evaluate(({ Menu }) => {
+      const output = Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
+      const item = output?.submenu?.items.find((m) => m.label === 'Output On')
+      setImmediate(() => item?.click())
+    })
+    await expect.poll(live).toBe(true)
+  })
+})
+
 test.describe("Blackout's tick", () => {
   const ticked = (): Promise<boolean> => menuItem<boolean>(['Output', 'Blackout'], 'checked')
   /** Clicks the item, after the evaluate returns so what it does cannot race the reply. */

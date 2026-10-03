@@ -2,16 +2,8 @@ import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
+import { isTypingTarget } from '@/lib/typing'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
-
-/** True when the user is typing, so shortcuts must not steal the keystroke. */
-const isTypingTarget = (t: EventTarget | null): boolean => {
-  const el = t as HTMLElement | null
-  if (!el) return false
-  const tag = el.tagName
-  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
-}
-
 
 /**
  * Global keyboard shortcuts. Bindings come from settings so the Hotkeys page can

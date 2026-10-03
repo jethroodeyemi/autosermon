@@ -173,7 +173,13 @@ export function buildMenu(ctx: ServiceContext): void {
     label: '&Output',
     submenu: [
       // The header's Output on / off button: every screen on, or every screen off.
-      { label: 'Output On', accelerator: 'CmdOrCtrl+Return', click: send('output:on') },
+      {
+        label: 'Output On',
+        accelerator: 'CmdOrCtrl+Return',
+        // Ctrl+Enter also saves a dialog or a text box: the window decides whether this key is for it.
+        click: (_item, _win, event) =>
+          ctx.emit({ type: 'menu:action', action: event?.triggeredByAccelerator ? 'output:on:key' : 'output:on' })
+      },
       { label: 'Output Off', click: send('output:off') },
       { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
