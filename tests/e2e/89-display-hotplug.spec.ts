@@ -51,15 +51,18 @@ test.afterAll(async () => {
 
 /* ------------------------------------------------------------- harness */
 
-/** A monitor arrives, the way Electron reports one. */
-async function plug(id: number): Promise<void> {
-  await h.app.evaluate(({ screen }, displayId) => {
+/**
+ * A monitor arrives, the way Electron reports one. Its name is the monitor's
+ * own: the same monitor back on another id keeps it.
+ */
+async function plug(id: number, label = `E2E monitor ${id}`): Promise<void> {
+  await h.app.evaluate(({ screen }, [displayId, name]) => {
     const g = globalThis as unknown as { __fakeDisplays: { list: Array<{ id: number }> } }
     if (g.__fakeDisplays.list.some((d) => d.id === displayId)) return
-    const display = { ...screen.getPrimaryDisplay(), id: displayId, label: `E2E monitor ${displayId}`, internal: false }
+    const display = { ...screen.getPrimaryDisplay(), id: displayId, label: name, internal: false }
     g.__fakeDisplays.list.push(display)
     screen.emit('display-added', {}, display)
-  }, id)
+  }, [id, label] as const)
 }
 
 /** A monitor goes away. */
@@ -168,7 +171,8 @@ test('the same monitor plugged back in reopens its screen by itself', async () =
 test('a monitor back on a new id takes up the screen it was', async () => {
   await unplug(FAKE_A)
   await awaitNoWindow(screenA.id, 'the unplugged monitor')
-  await plug(FAKE_B)
+  // The same monitor, renumbered: Windows does this across a reboot or another port.
+  await plug(FAKE_B, `E2E monitor ${FAKE_A}`)
 
   const moved = await outputOn(FAKE_B)
   expect(moved.id, 'the same screen, not a second one').toBe(screenA.id)

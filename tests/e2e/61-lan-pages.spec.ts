@@ -140,7 +140,7 @@ test('with remote media off the index says so instead of offering a dead link', 
   await invoke(h.page, 'settings:patch', { network: { remoteMedia: { enabled: false } } })
   const { page } = await open('/')
   expect(await page.locator('a.card[href="/media"]').count(), 'the upload link must not be clickable').toBe(0)
-  await expect(page.locator('.card.off')).toContainText('Turn on remote media')
+  await expect(page.locator('.card.off')).toContainText('Turn on Upload page')
   await page.close()
   await invoke(h.page, 'settings:patch', { network: { remoteMedia: { enabled: true } } })
 })
