@@ -170,3 +170,59 @@ test.describe('Only when a song is open', () => {
     }
   })
 })
+
+test.describe("Blackout's tick", () => {
+  const ticked = (): Promise<boolean> => menuItem<boolean>(['Output', 'Blackout'], 'checked')
+  /** Clicks the item, after the evaluate returns so what it does cannot race the reply. */
+  const clickBlackout = (): Promise<void> =>
+    h.app.evaluate(({ Menu }) => {
+      const item = Menu.getApplicationMenu()?.getMenuItemById('blackout')
+      setImmediate(() => item?.click())
+    })
+
+  test.beforeAll(async () => {
+    await invoke(h.page, 'program:blackout', false)
+    await expect.poll(ticked).toBe(false)
+  })
+  test.afterAll(async () => {
+    await invoke(h.page, 'program:blackout', false)
+  })
+
+  test('follows the program, whoever switches it', async () => {
+    await invoke(h.page, 'program:blackout', true)
+    await expect.poll(ticked, { message: 'the program is blacked out and the menu is not ticked' }).toBe(true)
+    // Shift+B, the key the header's button shares.
+    await openDeck()
+    await h.page.keyboard.press('Shift+B')
+    await expect.poll(async () => (await program()).blackout).toBe(false)
+    await expect.poll(ticked, { message: 'the program is back and the menu is still ticked' }).toBe(false)
+  })
+
+  test('a click after the program moved turns it the right way', async () => {
+    await invoke(h.page, 'program:blackout', true)
+    await expect.poll(ticked).toBe(true)
+    await clickBlackout()
+    await expect.poll(async () => (await program()).blackout).toBe(false)
+    await expect.poll(ticked, { message: 'the tick ended up opposite the program' }).toBe(false)
+    await clickBlackout()
+    await expect.poll(async () => (await program()).blackout).toBe(true)
+    await expect.poll(ticked).toBe(true)
+  })
+
+  test('the title bar shows the tick as it is', async () => {
+    test.skip(process.platform === 'darwin', 'a Mac has no title bar row')
+    await invoke(h.page, 'program:blackout', false)
+    await expect.poll(ticked).toBe(false)
+    await h.page.getByRole('menubar').getByRole('menuitem', { name: 'Output' }).click()
+    const entry = h.page.getByRole('menuitemcheckbox', { name: /Blackout/ })
+    await expect(entry).toHaveAttribute('aria-checked', 'false')
+    await h.page.keyboard.press('Escape')
+    await expect(entry).toBeHidden()
+    await invoke(h.page, 'program:blackout', true)
+    await expect.poll(ticked).toBe(true)
+    await h.page.getByRole('menubar').getByRole('menuitem', { name: 'Output' }).click()
+    await expect(entry).toHaveAttribute('aria-checked', 'true')
+    await h.page.keyboard.press('Escape')
+    await expect(entry).toBeHidden()
+  })
+})

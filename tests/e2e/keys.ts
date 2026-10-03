@@ -34,6 +34,13 @@ export async function nativeKey(
         BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon' && !w.isDestroyed()) ??
         BrowserWindow.getAllWindows()[0]
       const wc = win.webContents
+      /*
+       * A key goes to the window with the focus. On a machine where something
+       * else has just taken it (another app, another test run) an accelerator
+       * is not offered to the menu at all, so the window takes it back first.
+       */
+      if (!win.isFocused()) win.focus()
+      wc.focus()
       type Mods = Array<'shift' | 'control' | 'alt' | 'meta'>
       wc.sendInputEvent({ type: 'keyDown', keyCode: code as string, modifiers: mods as Mods })
       if (text) wc.sendInputEvent({ type: 'char', keyCode: text as string, modifiers: mods as Mods })

@@ -10,6 +10,7 @@
 import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import type { AppMenuItem } from '../shared/chrome'
 import type { ServiceContext } from './context'
+import { onMainEvent } from './ipc'
 import { log } from './log'
 import { listDisplays, onDisplaysChanged } from './windows'
 
@@ -18,6 +19,7 @@ const ISSUES_URL = 'https://autosermon.app/contact'
 
 let unsubscribeDisplays: (() => void) | null = null
 let unsubscribeSettings: (() => void) | null = null
+let unsubscribeEvents: (() => void) | null = null
 
 function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
@@ -26,6 +28,12 @@ function openExternal(url: string): void {
 /** The looks as the menu shows them: a change here is a menu to rebuild. */
 const looksKey = (settings: ReturnType<ServiceContext['settings']>): string =>
   JSON.stringify([settings.display.liveLookId, (settings.display.looks ?? []).map((l) => [l.id, l.name])])
+
+/** Blackout's tick, set to how the program is now: it is switched from the keys, the header and MIDI as well. */
+function tickBlackout(on: boolean): void {
+  const item = Menu.getApplicationMenu()?.getMenuItemById('blackout')
+  if (item && item.checked !== on) item.checked = on
+}
 
 export function buildMenu(ctx: ServiceContext): void {
   // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
@@ -42,6 +50,13 @@ export function buildMenu(ctx: ServiceContext): void {
       shown = next.display.displayId
       looks = looksKey(next)
       buildMenu(ctx)
+    })
+  }
+
+  // And Blackout's, which is changed from many places and was only read when the menu was built.
+  if (!unsubscribeEvents) {
+    unsubscribeEvents = onMainEvent((event) => {
+      if (event.type === 'program:state') tickBlackout(event.state.blackout)
     })
   }
 
@@ -163,11 +178,16 @@ export function buildMenu(ctx: ServiceContext): void {
       { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
       {
+        id: 'blackout',
         label: 'Blackout',
         accelerator: 'CmdOrCtrl+Shift+B',
         type: 'checkbox',
         checked: blackout,
-        click: send('output:blackout')
+        // From how the program is, not from the tick, so a tick that fell behind cannot turn it the wrong way.
+        click: () => {
+          const on = !(ctx.services.program?.state().blackout ?? false)
+          void ctx.invoke('program:blackout', on).catch((err) => log.warn(`menu: could not switch blackout: ${String(err)}`))
+        }
       },
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
@@ -320,4 +340,6 @@ export function disposeMenu(): void {
   unsubscribeDisplays = null
   unsubscribeSettings?.()
   unsubscribeSettings = null
+  unsubscribeEvents?.()
+  unsubscribeEvents = null
 }
