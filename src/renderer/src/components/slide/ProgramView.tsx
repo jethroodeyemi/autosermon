@@ -288,6 +288,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
             muted={media.muted !== false}
             style={{ position: 'absolute', inset: 0 }}
             tag="media"
+            startedAt={state.mediaAt}
           />
         )}
         {typeof media.dim === 'number' && media.dim > 0 && (

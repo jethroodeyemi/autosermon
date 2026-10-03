@@ -577,6 +577,10 @@ let batching = 0
 let publishHeld = false
 
 /** Broadcast the current state everywhere. Safe to call as often as we like. */
+/** What makes two backgrounds the same one, playing on: the picture or video, not its fit or dim. */
+const mediaKey = (media: Background | null): string => (media ? `${media.type}|${media.assetId ?? ''}|${media.value}` : '')
+let lastMediaKey = ''
+
 const publish = (): void => {
   if (!ctx) return
   if (batching > 0) {
@@ -590,6 +594,12 @@ const publish = (): void => {
   state.scriptureLayoutId = display.scriptureLayoutId
   state.notesLayoutId = display.notesLayoutId
   state.propsFadeMs = ctx.settings().props?.fadeMs ?? DEFAULT_PROPS_FADE_MS
+  // When this media went up: the same background sent again keeps its time (see ProgramState.mediaAt).
+  const media = mediaKey(state.media)
+  if (media !== lastMediaKey) {
+    lastMediaKey = media
+    state.mediaAt = media ? Date.now() : undefined
+  }
   // Worked out on every publish rather than only when a slide goes up, so an
   // item edited while it is live gives the stage screens its new next slide
   // with the next change of any kind.

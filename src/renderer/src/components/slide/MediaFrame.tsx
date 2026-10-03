@@ -49,6 +49,68 @@ export interface MediaFrameProps {
   style?: React.CSSProperties
   /** What it is on its surface ("background", "layer", "media", "theme"), as `data-media`. */
   tag?: string
+  /**
+   * Wall-clock time a playing video went up (ProgramState.mediaAt). A video
+   * drawn after that joins where it has got to instead of starting over.
+   */
+  startedAt?: number
+}
+
+/*
+ * The frame each video was on when it was last taken off a page, by source.
+ *
+ * The operator's previews are drawn again on every page change, and a new
+ * video element is black until its first frame decodes: going from Bible to
+ * Presentation blinked every preview and started its background from the top,
+ * while the screens themselves played on. The frame it left on is its poster
+ * when it comes back, and `startedAt` seeks it to where the screens are.
+ */
+const lastFrames = new Map<string, string>()
+const LAST_FRAMES = 12
+
+/** Where a video that went up at `startedAt` has got to, or null to leave it at the start. */
+export const joinedTime = (startedAt: number | undefined, duration: number, loop: boolean | undefined, now = Date.now()): number | null => {
+  if (!startedAt || !Number.isFinite(duration) || duration <= 0) return null
+  const elapsed = (now - startedAt) / 1000
+  if (elapsed < 0.25) return null
+  return loop === false ? Math.min(elapsed, Math.max(0, duration - 0.05)) : elapsed % duration
+}
+
+/** A playing video joins where the screens are, and leaves its last frame behind for next time. */
+function useJoinedVideo(
+  ref: React.RefObject<HTMLVideoElement>,
+  src: string,
+  startedAt: number | undefined,
+  loop: boolean | undefined,
+  still: boolean | undefined
+): { poster: string | undefined; onLoadedMetadata: ((e: React.SyntheticEvent<HTMLVideoElement>) => void) | undefined } {
+  useEffect(() => {
+    if (still) return
+    const video = ref.current
+    return () => {
+      if (!video || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth) return
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = 320
+        canvas.height = Math.max(1, Math.round((320 * video.videoHeight) / video.videoWidth))
+        canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height)
+        lastFrames.delete(src)
+        lastFrames.set(src, canvas.toDataURL('image/jpeg', 0.7))
+        if (lastFrames.size > LAST_FRAMES) lastFrames.delete(lastFrames.keys().next().value as string)
+      } catch {
+        // A frame the page may not read leaves no poster; the video still joins on time.
+      }
+    }
+  }, [ref, src, still])
+  if (still) return { poster: undefined, onLoadedMetadata: undefined }
+  return {
+    poster: lastFrames.get(src),
+    onLoadedMetadata: (e) => {
+      const v = e.currentTarget
+      const at = joinedTime(startedAt, v.duration, loop)
+      if (at !== null && Math.abs(v.currentTime - at) > 0.25) v.currentTime = at
+    }
+  }
 }
 
 /** What every element inside a layered frame shares: the frame's whole box. */
@@ -65,10 +127,13 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   still,
   radius,
   style,
-  tag
+  tag,
+  startedAt
 }) => {
   const objectFit = objectFitOf(fit)
   const video = kind === 'video'
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
   // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
   const videoProps = {
     autoPlay: still ? false : autoPlay,
@@ -76,14 +141,15 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     loop,
     muted: still ? true : muted,
     playsInline: true,
-    onLoadedMetadata: still ? showFirstFrame : undefined
+    poster: joined.poster,
+    onLoadedMetadata: still ? showFirstFrame : joined.onLoadedMetadata
   }
 
   if (fit !== 'blur' && fit !== 'custom') {
     // One element, as before this file existed: nothing about the three classic modes changes.
     const css: React.CSSProperties = { ...style, width: '100%', height: '100%', objectFit, borderRadius: radius }
     return video ? (
-      <video src={src} style={css} data-media={tag} data-media-fit={fit ?? 'cover'} {...videoProps} />
+      <video ref={videoRef} src={src} style={css} data-media={tag} data-media-fit={fit ?? 'cover'} {...videoProps} />
     ) : (
       <img src={src} alt="" style={css} draggable={false} data-media={tag} data-media-fit={fit ?? 'cover'} />
     )
@@ -108,7 +174,7 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     return (
       <div data-media={tag} data-media-fit="custom" style={frame}>
         {video ? (
-          <video src={src} style={moved} {...videoProps} />
+          <video ref={videoRef} src={src} style={moved} {...videoProps} />
         ) : (
           <img src={src} alt="" style={moved} draggable={false} />
         )}
@@ -116,7 +182,7 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
     )
   }
 
-  return <BlurFrame kind={kind} src={src} frame={frame} videoProps={videoProps} still={Boolean(still)} tag={tag} />
+  return <BlurFrame kind={kind} src={src} frame={frame} videoProps={videoProps} still={Boolean(still)} tag={tag} videoRef={videoRef} />
 }
 
 /**
@@ -140,9 +206,9 @@ const BlurFrame: React.FC<{
   videoProps: React.VideoHTMLAttributes<HTMLVideoElement>
   still: boolean
   tag?: string
-}> = ({ kind, src, frame, videoProps, still, tag }) => {
+  videoRef: React.RefObject<HTMLVideoElement>
+}> = ({ kind, src, frame, videoProps, still, tag, videoRef }) => {
   const frameRef = useRef<HTMLDivElement>(null)
-  const videoRef = useRef<HTMLVideoElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
 

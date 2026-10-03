@@ -1248,6 +1248,13 @@ export interface ProgramState {
   propsFadeMs?: number
   /** Wall-clock time the slide layer's content went up, for scrolling text on a slide. */
   contentAt?: number
+  /**
+   * Wall-clock time the media layer's background went up; the same one sent
+   * again keeps it. A video drawn later — the operator's preview after a page
+   * change, a screen turned on mid-song — joins at this point instead of
+   * starting over.
+   */
+  mediaAt?: number
   /** Audience output enabled (the header's "Output on" button). */
   live: boolean
   /**
