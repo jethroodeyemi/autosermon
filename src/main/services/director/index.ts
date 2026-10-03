@@ -54,6 +54,7 @@ import {
   followsSongUp,
   hookHeld,
   newWordsAgree,
+  nextListFor,
   shouldFollow,
   staleReturn,
   switchesSooner,
@@ -132,6 +133,11 @@ let songIndex = new SongIndex([])
  * morning's lyrics inside the hot path.
  */
 let songIndexes = new Map<Id, SongIndex>()
+/**
+ * By item: the service's list and the next item's together, for an item that
+ * names no list and does not sing. See `nextListFor`.
+ */
+let nextIndexes = new Map<number, SongIndex>()
 /** The list the follower searched last, so a change of list clears its place. */
 let lastSearched: SongIndex | null = null
 let tracker = new SegmentTracker([])
@@ -167,6 +173,8 @@ const forgetPlace = (): void => {
 let lastSongAt = -Infinity
 /** When a heard line was last recognised as a song's own words. */
 let lastLyricAt = -Infinity
+/** When a heard line last named the song on the screens, for the idle clear. */
+let lastSongLyricAt = -Infinity
 /** When a heard line last agreed with the song actually on the screens. */
 let lastAgreedAt = -Infinity
 /**
@@ -628,6 +636,25 @@ const reload = async (): Promise<void> => {
     if (list) songIndexes.set(id, new SongIndex(songsOf(list)))
   }
 
+  /*
+   * And for an item with no list of its own that does not sing, the next
+   * item's list beside the service's, when that item sings from one: the room
+   * starts its songs before the sheet gets there. See `nextListFor`.
+   */
+  nextIndexes = new Map()
+  sessions.forEach((_, index) => {
+    const id = nextListFor(sessions, index, playlistId)
+    const list = id ? snapshot.playlists.find((p) => p.id === id) : undefined
+    if (!list) return
+    const seen = new Set<Id>()
+    const both = [...songsOf(playlist), ...songsOf(list)].filter((song) => {
+      if (seen.has(song.id)) return false
+      seen.add(song.id)
+      return true
+    })
+    nextIndexes.set(index, new SongIndex(both))
+  })
+
   // The item's presentation may have been edited, or a different one named.
   const fresh = enabled ? deckFor(tracker.state.index) : null
   const place = fresh && deck?.itemId === fresh.itemId ? deck.slide : null
@@ -926,14 +953,16 @@ const enterSegment = (index: number, elapsedSeconds = 0, reason?: SegmentMove['r
 /**
  * The songs this part of the service is singing from.
  *
- * The item's own list when it names one, and the service's otherwise. A
+ * The item's own list when it names one, and the service's otherwise — with
+ * the next item's beside it in an item that does not sing (`nextListFor`). A
  * position held in one list means nothing in another, so it is dropped at the
  * boundary rather than pointing the follower at a slide of a song that is not
  * in the list it is now searching.
  */
 const songsInPlay = (): SongIndex => {
-  const named = sessions[tracker.state.index]?.playlistId ?? null
-  const searching = (named && songIndexes.get(named)) || songIndex
+  const index = tracker.state.index
+  const named = sessions[index]?.playlistId ?? null
+  const searching = nextIndexes.get(index) ?? ((named && songIndexes.get(named)) || songIndex)
   if (searching !== lastSearched) {
     lastSearched = searching
     forgetPlace()
@@ -1364,6 +1393,7 @@ const onLine = (line: TranscriptLine): void => {
    * long enough to be worth the screens.
    */
   if (match && shouldFollow(match, match.itemId === position?.itemId, true)) lastLyricAt = at
+  if (match && position && match.itemId === position.itemId && shouldFollow(match, true, true)) lastSongLyricAt = at
   /*
    * With no gate to say so, a matched song is what says the room is singing.
    *
@@ -1647,11 +1677,23 @@ const onLine = (line: TranscriptLine): void => {
    * notes on, and it is answered by what the app itself is doing: an item the
    * sheet calls singing, or a song recently confirmed by the words. Both stop
    * being true when a set ends, and neither moves with the microphone gain.
+   *
+   * Confirmed by its own words: a line of another song is not the room still
+   * singing this one. Any song's words used to count, so outside an item that
+   * sings, a song stayed up for as long as the room sang anything the
+   * follower could name but not enter — on 2 Oct's s16, with the next item's
+   * list searched (`nextListFor`), Oluwa e tobi stayed up over all of Glory Be,
+   * whose lines name Glory Be on one word pair. Replayed (song-switch-replay.mjs,
+   * IDLE_OWN=0 against the rule) over every follower log kept, 51 of them:
+   * no entry changed, and on the seven that changed at all the right song
+   * up -26 s, another song up -63 s, a song up in spoken parts -339 s. On s16
+   * with each item's own list: 2 Oct, another song up 365 -> 291 s over the
+   * thanksgiving; 28 Sep, 117 -> 91 s, the right song unchanged.
    */
   const stillSinging = roomIsSinging(
     tracker.state.kind,
     position !== null,
-    Math.min(at - lastSongAt, at - lastLyricAt),
+    Math.min(at - lastSongAt, at - lastSongLyricAt),
     SINGING_MEMORY_MS
   )
   if (position && !stillSinging && at - lastSongAt > SONG_IDLE_MS) {
@@ -1818,6 +1860,7 @@ const start = async (): Promise<void> => {
   lastSungVoteAt = -Infinity
   lastSongAt = -Infinity
   lastLyricAt = -Infinity
+  lastSongLyricAt = -Infinity
   lastAgreedAt = -Infinity
   lastSungAt = -Infinity
   lastReadingAt = -Infinity
@@ -1833,7 +1876,17 @@ const start = async (): Promise<void> => {
   follow({
     k: 'start',
     at: 0,
-    rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true, hookHold: true, novelSwitch: true, announcedEntry: true },
+    rules: {
+      switch: true,
+      spokenFollow: true,
+      wholeLineGate: true,
+      sungSwitch: true,
+      hookHold: true,
+      novelSwitch: true,
+      announcedEntry: true,
+      nextList: true,
+      idleOwnSong: true
+    },
     wall: Date.now()
   })
   serviceMs = 0

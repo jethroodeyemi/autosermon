@@ -23,7 +23,8 @@
  * within a song, and the only thing that separates its fourth appearance from
  * its first is where the choir already was.
  */
-import type { Id, ServiceItem, Slide } from '@shared/types'
+import type { Id, ServiceItem, Session, Slide } from '@shared/types'
+import { segmentSings } from '@shared/types'
 
 /**
  * What a sung word sounds like, as far as a microphone is concerned.
@@ -1348,3 +1349,55 @@ export const followsSongUp = (match: SongMatch, gateReporting: boolean, voicedSh
  */
 export const newWordsAgree = (match: SongMatch | null, songUp: Id): boolean =>
   Boolean(match) && match!.itemId === songUp && (match!.pairs >= 1 || match!.hits >= 2)
+
+/**
+ * The list an item searches beside the service's: the next item's, or null.
+ *
+ * An item that names no list searches the service's, and on 27 Sep that was
+ * the opening worship's. The room began the thanksgiving set during the
+ * Father's Blessing, an item with no list that does not sing, so nothing it
+ * sang was on the list being searched: replayed on 2 Oct, nothing went up from
+ * 6916 s, where Oluwa e tobi began, until sustained singing moved the service
+ * into the thanksgiving at 7042 s; on 28 Sep, held in that item until 7560 s,
+ * two songs of twelve went up. The order of service names the songs coming
+ * next, and a room that starts them early is singing from that list.
+ *
+ * So an item that does not sing and names no list searches the next item's
+ * list too, when that item sings from one of its own. The next item only, for
+ * the reason the tracker's singing rule stops at one. The entry bar, the hook
+ * hold and the announced entry are asked of these songs as of any, and the
+ * model is asked with both lists.
+ *
+ * Replayed with each item's own list (song-switch-replay.mjs ITEM_LISTS=1,
+ * NEXT_LIST=0 against the rule), against the song timelines audited from the
+ * recording, the model's recorded answers only:
+ *
+ *   28 Sep    Consuming Fire up at 2110 s in the video item, not 2262 s:
+ *             right song +140 s. Thanksgiving: Victory Eben, Come Let's Praise
+ *             and My God Is a Good God up 9-21 s after the room began them:
+ *             right song 64 -> 277 s, another song 28 -> 117 s
+ *   2 Oct     Oluwa e tobi up at 6974 s, 71 s after the room began it (the
+ *             whole-line bar), then left up over Glory Be and Tu waraya mama,
+ *             which the follower cannot place: right 341 -> 345 s, another
+ *             song 247 -> 365 s; 291 s once the idle clear asks for the song
+ *             up's own words, which took it down at 7022 s
+ *   the rest  s16's other 17 logs unchanged; every other service names one
+ *             list for the whole morning, so this never applies there
+ *
+ * As a control, every list the plan holds searched in every item with none
+ * that does not sing (NEXT_ALL=1) — the sermon, both prayers, the
+ * announcements — on s16's three whole runs: no entry that was not the song
+ * the room was singing.
+ */
+export const nextListFor = (
+  sessions: ReadonlyArray<Pick<Session, 'kind' | 'playlistId'>>,
+  index: number,
+  /** The service's own list, which every item without one already searches. */
+  serviceList: Id | null
+): Id | null => {
+  const here = sessions[index]
+  const next = sessions[index + 1]
+  if (!here || !next || here.playlistId || segmentSings(here.kind)) return null
+  if (!segmentSings(next.kind) || !next.playlistId || next.playlistId === serviceList) return null
+  return next.playlistId
+}

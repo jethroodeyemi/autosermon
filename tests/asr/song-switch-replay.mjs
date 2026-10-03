@@ -141,6 +141,19 @@
  * Lord over Great Mountains (2 Oct and A-D, 14 Sep) and a We Worship You flip
  * are gone; see switchesSooner for the table and the cost.
  *
+ * Measured on 3 Oct 2026: the next item's list (nextListFor in director/songs.ts).
+ * A plan's items name lists of their own, and the replay used to search all of
+ * them as one for the whole log; ITEM_LISTS=1 searches what the director does,
+ * item by item, and drops the place at a change of list. With it, CHECK=1 on
+ * 2 Oct's s16 reproduces all 302 of the app's shows. NEXT_LIST=0 turns the rule
+ * off. Every log without a plan is untouched by both: the 51 above reproduce
+ * their 2 Oct output. The table is in nextListFor. NEXT_MOVE=1, an entry from
+ * the next list moving the run into that item with its place, changed no second
+ * on either s16 run it touches; NEXT_ALL=1 is the control, every list in every
+ * listless item that does not sing. And the idle clear outside a singing item
+ * now counts only lines naming the song up (IDLE_OWN=0 to measure without; a
+ * log's start row says rules.idleOwnSong): see the director's idle clear.
+ *
  * Experiments, off unless set: ENTRY_NOVEL=1, SWITCH_NEW=<n>, PROBATION=<ms>
  * with PROBATION_MODE=clear|back, ANNOUNCE=<ms> (see RULES). TRACE=<from>-<to>
  * prints every settled line of the variant run in that stretch of the
@@ -150,7 +163,7 @@
  *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [NOVEL=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
- *     [CHECK_RULE=1] ... tests/asr/song-switch-replay.mjs <svc>
+ *     [CHECK_RULE=1] [SAID=<srt> PLAN=<plan json> [PLAN_LISTS=<names> | ITEM_LISTS=1 [NEXT_LIST=0]]] ... tests/asr/song-switch-replay.mjs <svc>
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { readTranscript } from './captions.mjs'
@@ -299,7 +312,13 @@ const RULES = {
   // One novel pair is enough when the line's own new words carry a pair of the named song, as shipped; NOVEL_ESCAPE=0 to measure without.
   novelEscape: process.env.NOVEL_ESCAPE !== '0',
   // A song just announced goes up over nothing on two lines of its own in a row (announcedEntry); ANNOUNCE=0 to measure it.
-  announce: process.env.ANNOUNCE !== '0'
+  announce: process.env.ANNOUNCE !== '0',
+  // Under ITEM_LISTS: an item with no list that does not sing searches the next item's list too (nextListFor); NEXT_LIST=0 to measure it.
+  nextList: process.env.NEXT_LIST !== '0',
+  // Experiment, off unless set: an entry from the next item's list moves the run into that item, the place kept.
+  nextMove: process.env.NEXT_MOVE === '1',
+  // The idle clear outside a singing item counts only lines naming the song up as singing (the director's lastSongLyricAt); IDLE_OWN=0 to measure it.
+  idleOwn: process.env.IDLE_OWN !== '0'
 }
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
@@ -358,7 +377,16 @@ const RECORDED_RULES = startRow
       announce: Boolean(startRow.rules.announcedEntry)
     }
   : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false, novel: false, announce: false }
-Object.assign(RECORDED_RULES, { entryNovel: false, switchNew: 0, probation: 0, probationMode: 'clear', novelEscape: RECORDED_RULES.novel })
+Object.assign(RECORDED_RULES, {
+  entryNovel: false,
+  switchNew: 0,
+  probation: 0,
+  probationMode: 'clear',
+  novelEscape: RECORDED_RULES.novel,
+  nextList: Boolean(startRow?.rules.nextList),
+  nextMove: false,
+  idleOwn: Boolean(startRow?.rules.idleOwnSong)
+})
 
 const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
 const truth = truthOf(P.svc)
@@ -429,6 +457,52 @@ const listLabel = OFF
 const isForeign = (id) => Boolean(foreign) && foreign.kept.some((i) => i.id === id)
 const index = new SongIndex(items)
 const ownIndex = OFF || MIX ? new SongIndex(ownItems) : index
+
+/*
+ * ITEM_LISTS=1, with PLAN: each part of the service searches the list the director gives it
+ * (songsInPlay), not one list for the whole log. An item's own list when it names one; the service's
+ * list otherwise, the first list an item names in the plan's order; and in an item that names none and
+ * does not sing, the next item's list with it when that item sings from a list of its own
+ * (`nextListFor`, NEXT_LIST=0 to measure without). A change of list drops the place, as songsInPlay does.
+ * NEXT_MOVE=1 is an experiment: a song only the next item's list holds, entered, moves the run into that
+ * item with its place kept.
+ */
+const ITEM_LISTS = process.env.ITEM_LISTS === '1' && Boolean(process.env.PLAN) && !OFF && !MIX
+const planDoc = ITEM_LISTS ? JSON.parse(readFileSync(process.env.PLAN, 'utf8')) : null
+const planSongs = (name) => planDoc.playlists.find((l) => l.name === name)?.items.filter((i) => i.kind === 'song') ?? []
+const serviceList = ITEM_LISTS
+  ? (planDoc.playlists.find((l) => planDoc.sessions.some((s) => s.playlist === l.name))?.name ?? planDoc.playlists[0]?.name)
+  : null
+const listIndexes = new Map()
+const indexOfLists = (names) => {
+  const key = names.join(' + ')
+  if (!listIndexes.has(key)) {
+    const seen = new Set()
+    const songs = names.flatMap(planSongs).filter((i) => !seen.has(i.id) && seen.add(i.id))
+    listIndexes.set(key, { key, idx: new SongIndex(songs), ids: new Set(songs.map((i) => i.id)) })
+  }
+  return listIndexes.get(key)
+}
+const planIndexOf = (name) => (planDoc ? planDoc.sessions.findIndex((s) => s.name === name) : -1)
+/* The director's nextListFor: the next item's own list, for an item that names none and does not sing. */
+const nextListOf = (i) => {
+  const here = planDoc.sessions[i]
+  const next = planDoc.sessions[i + 1]
+  if (!here || !next || here.playlist || segmentSings(here.kind)) return null
+  if (!segmentSings(next.kind) || !next.playlist || next.playlist === serviceList) return null
+  return next.playlist
+}
+const listsFor = (i, rules) => {
+  const here = planDoc.sessions[i]
+  if (!here) return indexOfLists([serviceList])
+  const own = here.playlist ?? serviceList
+  // NEXT_ALL=1, a control: every list the plan holds, in every item with none of its own that does not sing.
+  if (process.env.NEXT_ALL === '1' && rules === RULES && !here.playlist && !segmentSings(here.kind)) {
+    return indexOfLists([own, ...planDoc.playlists.map((l) => l.name).filter((n) => n !== own)])
+  }
+  const next = rules.nextList ? nextListOf(i) : null
+  return indexOfLists(next ? [own, next] : [own])
+}
 
 // The exact name first: "You Are Good" is also the start of "You Are Good and Your Mercy Is Forever".
 const byName = (name) =>
@@ -541,12 +615,16 @@ const simulate = (switching, inject, idx, rules = RULES) => {
     if (settled) lastSongAt = e.at
     shows.push({ at: e.at, seq: e.seq, itemId, slideIndex, settled, path, entered: before?.itemId !== itemId, before, ...extra })
   }
-  const forget = (e, why) => {
+  /* `screen` false: the place goes and the slide stays up (a change of list; under ITEM_LISTS, entering a singing item). */
+  const forget = (e, why, screen = true) => {
     if (probe && probe.leftAfter === undefined) probe.leftAfter = e.at - probe.at
-    if (position) shows.push({ at: e.at, seq: e.seq, itemId: null, slideIndex: null, settled: true, path: why, before: position })
+    if (position && screen) shows.push({ at: e.at, seq: e.seq, itemId: null, slideIndex: null, settled: true, path: why, before: position })
     position = null
     left = null
   }
+  /* ITEM_LISTS: the plan item the run is in when NEXT_MOVE took it there ahead of the recorded segments, and the list searched. */
+  let moved = null
+  let searching = null
 
   for (const e of events) {
     const sec = rec(e.at)
@@ -556,7 +634,38 @@ const simulate = (switching, inject, idx, rules = RULES) => {
     if (segIndex === null) segIndex = si
     else if (si !== segIndex) {
       segIndex = si
-      forget(e, 'segment')
+      const recordedItem = planIndexOf(segs[si]?.name)
+      if (moved !== null && recordedItem <= moved) {
+        // The recorded run reaching the item NEXT_MOVE already entered is no move.
+        if (recordedItem === moved) moved = null
+      } else {
+        moved = null
+        // enterSegment clears the screens unless it enters a singing item with a slide up (ITEM_LISTS only, for parity).
+        forget(e, 'segment', !ITEM_LISTS || !segmentSings(segs[si]?.kind))
+      }
+    }
+    /* The item the run is in, its kind, and the list songsInPlay gives it. */
+    const itemNow = moved ?? (ITEM_LISTS ? planIndexOf(segs[segIndex]?.name) : -1)
+    const kindNow = moved !== null ? planDoc.sessions[moved].kind : kindAt(sec)
+    if (ITEM_LISTS) {
+      const lists = listsFor(itemNow, rules)
+      if (lists !== searching) {
+        if (searching !== null) forget(e, 'list', false)
+        searching = lists
+      }
+      idx = lists.idx
+    }
+    // shouldLookForSongs: a singing item always looks; the log's own flag otherwise.
+    const look = lookOf(e) || (moved !== null && segmentSings(kindNow))
+    /* NEXT_MOVE: a song only the next item's list holds, entered, takes the run into that item with its place. */
+    const entersNext = (itemId) => {
+      if (!ITEM_LISTS || !rules.nextMove || itemNow < 0) return
+      const next = nextListOf(itemNow)
+      const own = planDoc.sessions[itemNow].playlist ?? serviceList
+      if (!next || planSongs(own).some((i) => i.id === itemId) || !planSongs(next).some((i) => i.id === itemId)) return
+      moved = itemNow + 1
+      searching = listsFor(moved, rules)
+      idx = searching.idx
     }
 
     if (e.k === 'show') {
@@ -568,6 +677,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       if (position && (position.itemId === item.id || ask - lastAgreedAt <= SONG_STALE_MS)) continue
       injected += 1
       show(e, item.id, e.slide, 'model')
+      entersNext(item.id)
       lastAgreedAt = ask
       lastSungAt = ask
       continue
@@ -584,20 +694,20 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       const before = settledText.get(e.id) ?? ''
       const newWords = e.text.startsWith(before) ? e.text.slice(before.length) : e.text
       settledText.set(e.id, e.text)
-      const m = lookOf(e) ? idx.match(heardText, position) : null
-      if (m && shouldFollow(m, m.itemId === position?.itemId, true)) lastLyricAt = e.at
+      const m = look ? idx.match(heardText, position) : null
+      if (m && shouldFollow(m, m.itemId === position?.itemId, true) && (!rules.idleOwn || m.itemId === position?.itemId)) lastLyricAt = e.at
       if (rules.announce && SONG_ANNOUNCED.test(newWords)) announcedAt = e.at
       const named = lastNamed
-      if (lookOf(e)) lastNamed = m ? { itemId: m.itemId, pairs: m.pairs, good: shouldFollow(m, false, e.sing) } : null
+      if (look) lastNamed = m ? { itemId: m.itemId, pairs: m.pairs, good: shouldFollow(m, false, e.sing) } : null
       const staleMs = position ? e.at - lastAgreedAt : Infinity
       const voiced = voicedAt(e.at)
       if (tracing && sec >= TRACE[0] && sec <= TRACE[1]) {
         console.log(
-          `  TRACE ${clock(sec)} up ${position ? `${short(position.itemId, 18)}#${position.slideIndex}` : '-'} sung ${((e.at - lastSungAt) / 1000).toFixed(0)} agreed ${(staleMs / 1000).toFixed(0)} voiced ${voiced.toFixed(2)} sing ${e.sing ? 1 : 0} kind ${kindAt(sec)} new ${JSON.stringify(newWords)}` +
+          `  TRACE ${clock(sec)} up ${position ? `${short(position.itemId, 18)}#${position.slideIndex}` : '-'} sung ${((e.at - lastSungAt) / 1000).toFixed(0)} agreed ${(staleMs / 1000).toFixed(0)} voiced ${voiced.toFixed(2)} sing ${e.sing ? 1 : 0} kind ${kindNow}${ITEM_LISTS ? ` list ${searching.key}` : ''} new ${JSON.stringify(newWords)}` +
             (m ? `\n        match ${short(m.itemId, 22)}#${m.slideIndex} p${m.pairs} f${m.fresh} n${m.novel} c${m.cover.toFixed(2)} h${m.hits} ${m.confidence}/${m.margin} good ${shouldFollow(m, m.itemId === position?.itemId, e.sing)} newPairs ${idx.pairsInSong(newWords, m.itemId)}` : '\n        match none')
         )
       }
-      if (lookOf(e) && position && staleMs >= SWITCH_AFTER_MS) {
+      if (look && position && staleMs >= SWITCH_AFTER_MS) {
         const part = spokenAt(sec) ? 'spoken' : 'sung'
         staleLines[part] += 1
         // Whether the gate would have kept it out: the 20 s singing memory, and the voiced share.
@@ -646,12 +756,14 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         ) {
           const was = { position, lastAgreedAt, lastSungAt }
           show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
+          entersNext(m.itemId)
           lastAgreedAt = e.at
           lastSungAt = e.at
           probe = { itemId: m.itemId, at: e.at, path: 'settled', was, over: was.position?.itemId ?? null }
           probes.push(probe)
         } else if (rules.announce && announcedEntry(e.at - announcedAt, Boolean(position), m, good, named, reporting ? voiced : undefined)) {
           show(e, m.itemId, m.slideIndex, 'announce', { m, staleMs })
+          entersNext(m.itemId)
           lastAgreedAt = e.at
           lastSungAt = e.at
           probe = { itemId: m.itemId, at: e.at, path: 'announce', was: { position: null, lastAgreedAt, lastSungAt }, over: null }
@@ -668,7 +780,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
               sinceSung,
               staleMs,
               SONG_STALE_MS,
-              segmentSings(kindAt(sec)),
+              segmentSings(kindNow),
               voiced,
               rules.novel && rules.novelEscape ? idx.pairsInSong(newWords, m.itemId) : 0
             ) &&
@@ -716,7 +828,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       }
       if (position) {
         // roomIsSinging, with the run's own segment kind.
-        const stillSinging = segmentSings(kindAt(sec)) || Math.min(e.at - lastSongAt, e.at - lastLyricAt) < SINGING_MEMORY_MS
+        const stillSinging = segmentSings(kindNow) || Math.min(e.at - lastSongAt, e.at - lastLyricAt) < SINGING_MEMORY_MS
         if (!stillSinging && e.at - lastSongAt > SONG_IDLE_MS) forget(e, 'idle')
       }
       continue
@@ -727,7 +839,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       stop('fast: no song up')
       continue
     }
-    if (!lookOf(e) || !e.sing) {
+    if (!look || !e.sing) {
       stop('fast: not looking, or no singing heard')
       continue
     }
@@ -999,6 +1111,7 @@ console.log(
   `== ${LOGKEY}  ${P.label}\n   ${P.file}  from ${P.from}  covers ${clock(logStart)}-${clock(until)}  fast path ${ORDER}  playlist ${listLabel}\n` +
     `   segments ${segs.length ? segs.map((s) => `${clock(s.at)} ${s.kind}`).join(', ') : 'none recorded: all taken as singing'}` +
     `${RECORDED_SWITCHING ? `\n   recorded with the switch (${recordedSwitches.length} of its shows were switches): the model path's shows are found with it on` : ''}` +
+    `${ITEM_LISTS ? `\n   each item's own list (the service's: ${serviceList}); the next item's list in an item with none: ${RULES.nextList ? 'on' : 'off'}${RULES.nextMove ? ', and an entry from it moves the run there' : ''}` : ''}` +
     `\n   gate rules: same-song bar in speech ${RULES.spoken ? 'on' : 'off'}, whole-line gate ${RULES.wholeGate ? 'on' : 'off'}, hook hold ${RULES.hookHold ? 'on' : 'off'}; ` +
     `the log was recorded with ${startRow ? `the bar ${RECORDED_RULES.spoken ? 'on' : 'off'} and the gate ${RECORDED_RULES.wholeGate ? 'on' : 'off'}` : 'neither (it has no start row)'}`
 )
