@@ -138,7 +138,7 @@ export const took = (elapsedMs: number): string => {
 
 export const outcomeHeadline = (r: ProPresenterSyncResult): string => {
   if (!r.ok) return r.reason ?? 'The import did not run.'
-  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}. What it had already imported is in the library.`
+  if (r.cancelled) return `Stopped after ${took(r.elapsedMs)}. Items imported so far are kept.`
   return `Finished in ${took(r.elapsedMs)}.`
 }
 
@@ -196,9 +196,7 @@ export const outcomeWarnings = (r: ProPresenterSyncResult): string[] => {
   const out: string[] = []
   if (r.unreadable) out.push(`${plural(r.unreadable, 'file')} could not be read.`)
   if (r.emptyItems) {
-    out.push(
-      `${plural(r.emptyItems, 'item')} imported with no slides. In ProPresenter they show a picture or video.`
-    )
+    out.push(`${plural(r.emptyItems, 'item')} imported with no slides.`)
   }
   if (r.mediaMissing) {
     out.push(`${plural(r.mediaMissing, 'picture')} could not be found in the Media folder.`)

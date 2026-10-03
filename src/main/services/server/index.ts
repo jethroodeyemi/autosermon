@@ -170,16 +170,16 @@ const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemI
   if (!program) return { ok: false, error: 'AutoSermon is still starting. Try again in a moment.' }
 
   const content = programState()?.content
-  if (!content) return { ok: false, error: 'no slide is showing' }
-  if (content.type !== 'slide') return { ok: false, error: 'next and previous work on slides only' }
+  if (!content) return { ok: false, error: 'No slide is showing.' }
+  if (content.type !== 'slide') return { ok: false, error: 'Next and Previous work only on slides.' }
 
   const item = ctx.services.library?.getItem(content.itemId)
-  if (!item) return { ok: false, error: 'that presentation is no longer in the library' }
+  if (!item) return { ok: false, error: 'That presentation is no longer in the library.' }
 
   const slides = orderedSlides(item)
   const index = content.slideIndex + delta
-  if (index < 0) return { ok: false, error: 'already on the first slide' }
-  if (index >= slides.length) return { ok: false, error: 'already on the last slide' }
+  if (index < 0) return { ok: false, error: 'Already on the first slide.' }
+  if (index >= slides.length) return { ok: false, error: 'Already on the last slide.' }
 
   // Next and Previous from the API and the phone remote send the slide live, actions and all.
   program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] }, { actions: true })
@@ -228,7 +228,7 @@ const controls: Controls = {
     if (!message) return false
     const theme = library.messageThemeFor(message)
     if (!theme) {
-      throw Object.assign(new Error('no message theme; add one in Settings › Themes'), {
+      throw Object.assign(new Error('There is no message theme. Add one in Settings → Themes.'), {
         status: 409
       })
     }
@@ -548,7 +548,7 @@ const startServer = async (): Promise<ServerStatus> => {
           ? `Port ${wanted} is already in use. Pick another port in Settings → Network.`
           : code === 'EACCES'
             ? `Port ${wanted} is not allowed. Choose a port above 1024 in Settings → Network.`
-            : `The network server could not start: ${describe(err)}`
+            : 'Could not start the local server.'
       ctx.toast('error', message)
       log.error(`server: listen on ${wanted} failed: ${describe(err)}`)
       publishStatus()
@@ -778,7 +778,8 @@ const mod: ServiceModule = {
       try {
         return await stopServer()
       } catch (err) {
-        ctx.toast('error', `The network server could not be stopped: ${describe(err)}`)
+        log.error(`server: stop failed: ${describe(err)}`)
+        ctx.toast('error', 'Could not stop the local server.')
         return status()
       }
     })
@@ -789,7 +790,8 @@ const mod: ServiceModule = {
       try {
         return await scan()
       } catch (err) {
-        ctx.toast('error', `The network scan failed: ${describe(err)}`)
+        log.error(`server: scan failed: ${describe(err)}`)
+        ctx.toast('error', 'Could not search the network. Check the network connection.')
         return []
       }
     })

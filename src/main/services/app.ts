@@ -492,7 +492,7 @@ const mod: ServiceModule = {
            */
           try {
             if (Notification.isSupported()) {
-              new Notification({ title: 'Updating AutoSermon', body: 'It opens again by itself.', silent: true }).show()
+              new Notification({ title: 'Updating AutoSermon', body: 'AutoSermon will restart when the update is installed.', silent: true }).show()
             }
           } catch (err) {
             log.warn('update: could not show the updating notice', err)

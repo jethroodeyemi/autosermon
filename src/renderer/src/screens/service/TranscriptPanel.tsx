@@ -662,10 +662,12 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
         >
           {setup.state === 'downloading' ? (
             <>
-              <p className={s.bannerText}>Downloading the speech model · {setup.percent}%</p>
+              <p className={s.bannerText}>
+                {setup.startsAfter ? 'Starting transcription' : 'Setting up transcription'} · {setup.percent}%
+              </p>
               <div
                 role="progressbar"
-                aria-label="Speech model download"
+                aria-label="Transcription setup"
                 aria-valuenow={setup.percent}
                 aria-valuemin={0}
                 aria-valuemax={100}
@@ -673,7 +675,6 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
               >
                 <div style={{ width: `${setup.percent}%`, height: '100%', background: 'var(--accent)' }} />
               </div>
-              {setup.startsAfter ? <p className={s.bannerText}>Transcription starts when it finishes</p> : null}
             </>
           ) : (
             <>
@@ -774,7 +775,6 @@ const TranscriptPanelView: React.FC<TranscriptPanelProps> = ({
               <div
                 key={line.id}
                 className={cx(s.line, !line.final && s.lineInterim)}
-                title={line.final ? undefined : 'Still being refined'}
                 onContextMenu={(e) => openAt(e, lineMenu(line))}
               >
                 <span className={s.lineTime}>{ms(line.t)}</span>

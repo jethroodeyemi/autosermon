@@ -182,7 +182,7 @@ export const MediaModal: React.FC = () => {
           push('warn', 'Choose a file from the media library.')
           return
         }
-        if (!sendMediaPick(first.assetId)) push('error', 'Nothing is waiting for that file. Try again.')
+        if (!sendMediaPick(first.assetId)) push('error', 'Could not use that file; try again.')
         return
       }
 
@@ -199,7 +199,7 @@ export const MediaModal: React.FC = () => {
           ? embedLayer(first.name, first.embed)
           : mediaLayer(first.kind, first.name, first.assetId ?? null, first.url ?? null)
         if (!sendEditorMedia({ ...first, layer })) {
-          push('error', 'Could not reach the slide editor. Close it and try again.')
+          push('error', 'Could not reach the slide editor; close it and try again.')
           return
         }
         push('success', `Added ${first.name}.`)
@@ -257,7 +257,7 @@ export const MediaModal: React.FC = () => {
   const importPaths = useCallback(
     async (paths: string[]) => {
       if (paths.length === 0) {
-        push('warn', 'Could not read that file. Use Upload instead.')
+        push('warn', 'Could not read that file; use Upload instead.')
         return
       }
       setBusy(true)
@@ -627,7 +627,7 @@ export const MediaModal: React.FC = () => {
             )}
             {!starting && !serverError && !lanUrl && (
               <div className={`${s.noteBox} ${s.noteBoxDashed}`}>
-                No network address found. Check Settings → Network.
+                No network address found; check Settings → Network
               </div>
             )}
           </div>

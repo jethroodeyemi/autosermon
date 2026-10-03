@@ -36,7 +36,7 @@ import { AiProviderNeeded } from '@/components/AiProviderNeeded'
 import { effectiveAiProvider } from '@/lib/aiProvider'
 import c from '../settings.module.css'
 
-const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
+export const PROCESSING: Array<{ value: TemplateProcessing; label: string }> = [
   { value: 'simple', label: 'Simple' },
   { value: 'regex', label: 'Regex' },
   { value: 'javascript', label: 'JavaScript' },

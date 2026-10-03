@@ -129,7 +129,6 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               onChange={(e) => onMeta({ name: e.target.value }, 'meta:name')}
             />
           </label>
-          <p className={s.note}>The background and text style become the theme’s defaults</p>
         </div>
       ) : (
         FIELDS.map((f) => (

@@ -685,7 +685,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
   const usedBy = (l: StageLayout): string => {
     const on = stageScreens.filter((o) => stageLayoutFor(stageLayouts, o)?.id === l.id)
-    return on.length ? on.map((o) => o.name).join(', ') : l.system ? 'Shipped' : 'Not in use'
+    return on.length ? on.map((o) => o.name).join(', ') : l.system ? 'Built-in' : 'Not in use'
   }
 
   const tool = (label: string, kind: StageObjectKind): React.ReactNode => (
@@ -890,7 +890,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                   value={draft.name}
                   aria-label="Layout name"
                   disabled={draft.system}
-                  title={draft.system ? 'Shipped layouts keep their names' : undefined}
+                  title={draft.system ? 'Built-in layouts cannot be renamed' : undefined}
                   onChange={(e) => {
                     const name = e.target.value
                     commit((l) => ({ ...l, name }), 'name')
@@ -989,7 +989,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       <ConfirmDialog
         open={deleting !== null}
         title={`Delete “${deleting?.name ?? ''}”?`}
-        message="Stage screens on it go back to the first layout."
+        message="Screens using it switch to the first layout."
         confirmLabel="Delete"
         danger
         onConfirm={() => {
@@ -1168,7 +1168,7 @@ const Check: React.FC<{ label: string; checked: boolean; onChange: (on: boolean)
 
 const ALIGN: Array<[Parameters<typeof alignObjects>[2], string, string]> = [
   ['left', '⇤', 'Align left'],
-  ['center', '↔', 'Align centre'],
+  ['center', '↔', 'Align center'],
   ['right', '⇥', 'Align right'],
   ['top', '⤒', 'Align top'],
   ['middle', '↕', 'Align middle'],

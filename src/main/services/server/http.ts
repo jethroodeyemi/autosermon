@@ -570,7 +570,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   const remoteLocked = (page: RemotePinPage): string =>
     noticePage(
       REMOTE_PIN_PAGES[page].title,
-      `Set a remote PIN in Settings › Network on ${ctx.settings().account.deviceName}.`
+      `Set a remote PIN in Settings → Network on ${ctx.settings().account.deviceName}.`
     )
 
   const remotePin = (page: RemotePinPage, error?: string): string => pinPage({ ...REMOTE_PIN_PAGES[page], error })
@@ -668,7 +668,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   app.get('/media', (req, res) => {
     const s = ctx.settings()
     if (!s.network.remoteMedia.enabled) {
-      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off. Turn on remote media in Settings › Network.'))
+      res.status(404).type('html').send(errorPage(404, 'Media upload is turned off. Turn on Upload page in Settings → Network.'))
       return
     }
     if (!mediaUnlocked(req)) {
@@ -847,7 +847,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   api.use((req, res, next) => {
     if (!limiter.take(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
       res.setHeader('Retry-After', '1')
-      json(res, 429, { ok: false, error: 'too many requests; wait a moment' })
+      json(res, 429, { ok: false, error: 'Too many requests. Try again in a moment.' })
       return
     }
     const s = ctx.settings()
@@ -1122,11 +1122,11 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     }
     const message = controls.messages().find((m) => m.id === id)
     if (!message) {
-      fail(res, 404, 'message not found')
+      fail(res, 404, 'That message is no longer in the library.')
       return null
     }
     if (phoneOnly(res) && message.phonePage !== true) {
-      fail(res, 403, 'that message is not on the phone page')
+      fail(res, 403, 'That message is not on the phone page.')
       return null
     }
     return message
@@ -1149,8 +1149,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           : messageValuesFrom(message.text, raw ?? {})
       if (!values) return fail(res, 400, 'values must be an object')
       const missing = missingFields(message.text, values)
-      if (missing.length > 0) return fail(res, 400, `a value is needed for ${missing.join(', ')}`)
-      if (!(await controls.showMessage(message.id, values))) return fail(res, 404, 'message not found')
+      if (missing.length > 0) return fail(res, 400, `Fill in ${missing.join(', ')}.`)
+      if (!(await controls.showMessage(message.id, values))) return fail(res, 404, 'That message is no longer in the library.')
       json(res, 200, { ok: true, id: message.id, values })
     })
   )
@@ -1186,7 +1186,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   const step = (delta: number): RequestHandler =>
     guard(async (_req, res) => {
       const result = await controls.step(delta)
-      if (!result.ok) return fail(res, 409, result.error ?? 'cannot move from the current output')
+      if (!result.ok) return fail(res, 409, result.error ?? 'Cannot move from the current output.')
       json(res, 200, { ok: true, itemId: result.itemId, slideIndex: result.slideIndex })
     })
 

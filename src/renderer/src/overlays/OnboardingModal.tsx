@@ -44,7 +44,7 @@ import { SignInForm } from './SignInForm'
 import s from './onboarding.module.css'
 import { keyLabel } from '@/lib/chord'
 
-const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready'] as const
+const STEP_NAMES = ['Welcome', 'Account', 'Plan', 'Bible', 'Output', 'Permissions', 'Theme', 'Ready'] as const
 const STEP = { welcome: 0, account: 1, plan: 2, bible: 3, display: 4, permissions: 5, theme: 6, ready: 7 } as const
 
 /** Matches the Recognition language list on the Transcription settings page. */
@@ -216,7 +216,7 @@ const PlanStep: React.FC = () => {
     <>
       {lapsed && (
         <p className={s.warn} role="status">
-          Your {billed.name} subscription is inactive. {inForce.name} limits apply until you renew.
+          Your {billed.name} subscription is inactive; {inForce.name} limits apply until you renew.
         </p>
       )}
 

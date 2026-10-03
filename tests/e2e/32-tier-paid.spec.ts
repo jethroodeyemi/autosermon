@@ -656,7 +656,7 @@ async function launchSeeded(seed: AccountState): Promise<Harness> {
 }
 
 /** What every AI request answers while no provider is connected (ai/providers.ts). */
-const NO_PROVIDER = 'No AI provider is set up; sign in for AutoSermon Cloud or add a key in Settings → AI providers.'
+const NO_PROVIDER = 'No AI provider is set up. Sign in for AutoSermon Cloud, or add an API key in Settings → AI providers.'
 
 /** The error a cloud completion comes back with, or '' when it succeeds. */
 const cloudCompletionError = async (page: Page): Promise<string> => {

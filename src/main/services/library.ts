@@ -2665,7 +2665,7 @@ const mod: ServiceModule = {
         default: {
           // Translations are installed, indexed and removed by the Bible
           // service; the library never holds their verse payload.
-          ctx.toast('info', 'Bible translations are managed in the Bible tab, not the library.')
+          ctx.toast('info', 'Manage Bible translations in the Bible tab.')
           return { canceled: true, path: null }
         }
       }
@@ -2689,7 +2689,7 @@ const mod: ServiceModule = {
         const mb = written.bytes / 1_000_000
         ctx.toast(
           'success',
-          `Exported ${basename(target)}${written.assets > 0 ? ` with ${written.assets} media file(s)` : ''} · ${
+          `Exported ${basename(target)}${written.assets > 0 ? ` with ${written.assets} media file${written.assets === 1 ? '' : 's'}` : ''} · ${
             mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(written.bytes / 1000))} KB`
           }.`
         )
@@ -2841,7 +2841,7 @@ const mod: ServiceModule = {
           break
         }
         default:
-          throw new DocumentError('Bible translations are installed from the Bible tab, not imported here.')
+          throw new DocumentError('Install Bible translations from the Bible tab.')
       }
       await markPowerPointOnly(absorbed.unflagged, addedItems, library.assetHolders())
     }
@@ -3282,7 +3282,7 @@ const mod: ServiceModule = {
         }
       } catch (err) {
         log.error('library: slide image export failed', err)
-        ctx.toast('error', `Slide export failed after ${written} image(s): ${errorText(err)}`)
+        ctx.toast('error', `Could not export the slide images: ${errorText(err)}`)
         return written > 0 ? { canceled: false, path: folder } : { canceled: true, path: null }
       } finally {
         renderer.dispose()

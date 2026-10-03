@@ -264,7 +264,7 @@ export const createSessionStore = (
         }
         index = null
       } catch (err) {
-        ctx.toast('warn', `Transcript history unavailable: ${err instanceof Error ? err.message : String(err)}`)
+        ctx.toast('warn', `Could not open the transcript history: ${err instanceof Error ? err.message : String(err)}`)
       }
     },
 

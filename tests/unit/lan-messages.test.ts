@@ -55,7 +55,7 @@ const controls = {
     const message = library.find((m) => m.id === id)
     if (!message) return false
     if (noTheme) {
-      throw Object.assign(new Error('no message theme; add one in Settings › Themes'), {
+      throw Object.assign(new Error('There is no message theme. Add one in Settings → Themes.'), {
         status: 409
       })
     }
@@ -235,7 +235,7 @@ describe('the messages API with the token', () => {
   it('never puts a fill-in up empty', async () => {
     let res = await api('POST', '/messages/show', { id: 'msg-nursery', values: { Child: '   ' } })
     expect(res.status).toBe(400)
-    expect(res.body.error).toBe('a value is needed for Child')
+    expect(res.body.error).toBe('Fill in Child.')
     res = await api('POST', '/messages/show', { id: 'msg-nursery' })
     expect(res.status, 'nothing was typed last time either').toBe(400)
     expect(up).toEqual([])
@@ -337,7 +337,7 @@ describe('/messages', () => {
     const res = await fetch(`${srv.base()}/messages`)
     expect(res.status).toBe(403)
     const page = await res.text()
-    expect(page).toContain('Set a remote PIN in Settings › Network on Booth PC.')
+    expect(page).toContain('Set a remote PIN in Settings → Network on Booth PC.')
     expect(page, 'a locked page must not carry a session').not.toContain('x-autosermon-remote')
     expect((await tryPin(srv.base(), '/messages/pin', '')).status).toBe(403)
 

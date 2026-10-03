@@ -93,8 +93,8 @@ export const WhatsNewModal: React.FC = () => {
       {(listening || live) && !update.download && (
         <p className={s.warning} role="note">
           {live
-            ? 'Updating now restarts the app and blanks the screens.'
-            : 'Updating now restarts the app and stops transcription.'}
+            ? 'Updating restarts the app and blanks the screens'
+            : 'Updating restarts the app and stops transcription'}
         </p>
       )}
 

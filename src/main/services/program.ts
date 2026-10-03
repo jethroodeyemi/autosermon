@@ -291,7 +291,7 @@ const saveLook = (raw: unknown): Look => {
   if (!look) throw new Error('That is not a look the screens can use.')
   const { looks, liveLookId } = looksNow()
   const at = looks.findIndex((l) => l.id === look.id)
-  if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`A church can keep ${MAX_LOOKS} looks; remove one first.`)
+  if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`You can save up to ${MAX_LOOKS} looks. Remove one first.`)
   const next = at < 0 ? [...looks, look] : looks.map((l, i) => (i === at ? look : l))
   persistLooks(next, liveLookId)
   if (look.id === liveLookId) {
@@ -310,7 +310,7 @@ const saveLook = (raw: unknown): Look => {
 const removeLook = (id: Id): Look[] => {
   const { looks, liveLookId } = looksNow()
   if (!looks.some((l) => l.id === id)) throw new Error('That look is no longer saved.')
-  if (looks.length === 1) throw new Error('The screens need one look. Make another before removing this one.')
+  if (looks.length === 1) throw new Error('Add another look before removing this one.')
   const next = looks.filter((l) => l.id !== id)
   if (id !== liveLookId) {
     persistLooks(next, liveLookId)
@@ -948,8 +948,8 @@ const onDisplaysChanged = (): void => {
     ctx.toast(
       'warn',
       lost.length === 1
-        ? `${names} lost its display. It reopens when the display is back.`
-        : `${names} lost their displays. They reopen when the displays are back.`
+        ? `${names} lost its display. Check the display connection.`
+        : `${names} lost their displays. Check the display connections.`
     )
   }
   const back = state.outputs.filter((o) => before.get(o.id)?.showing === false && showing(o, connected))

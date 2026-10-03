@@ -106,7 +106,7 @@ describe('/remote', () => {
     const res = await fetch(`${base}/remote`)
     expect(res.status).toBe(403)
     const page = await res.text()
-    expect(page).toContain('Set a remote PIN in Settings › Network on Booth PC.')
+    expect(page).toContain('Set a remote PIN in Settings → Network on Booth PC.')
     expect(page, 'a locked remote must not carry a token').not.toContain('x-autosermon-remote')
     expect((await tryPin('/remote/pin', '')).status).toBe(403)
   })

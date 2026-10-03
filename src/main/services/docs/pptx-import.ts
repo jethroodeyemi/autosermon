@@ -301,7 +301,7 @@ export const importPresentation = async (
     if (legacy && !drawn) {
       return {
         item: null,
-        warnings: [`${name}: an old PowerPoint file needs PowerPoint on Windows to read it — save it as .pptx and import that.`],
+        warnings: [`${name}: this PowerPoint format cannot be opened. Save it as .pptx and import it again.`],
         drawnBy: null
       }
     }

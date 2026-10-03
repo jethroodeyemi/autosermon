@@ -782,7 +782,7 @@ test.describe('timer — where a schedule comes from', () => {
       )
       expect(told.schedule).toBeNull()
       expect(told.error).toBe(
-        's36 Desk does not share its schedule with this computer: on s36 Desk, add this computer (127.0.0.1) under Settings → Network → Network sync → Peers.'
+        's36 Desk does not share its schedule with this computer. On s36 Desk, add this computer (127.0.0.1) in Settings → Network → Network sync → Peers.'
       )
 
       // Listed again, the read works — and a write still does not.

@@ -109,11 +109,11 @@ export const SETTINGS_HINT = 'Settings → AI providers'
 export const CLOUD_NOT_CONNECTED = CLOUD_SIGN_IN
 
 /** A Cloud request from a signed-in app whose sign-in could not be renewed: the network. */
-export const CLOUD_UNREACHABLE = 'Could not reach AutoSermon Cloud; check the internet connection.'
+export const CLOUD_UNREACHABLE = 'Could not reach AutoSermon Cloud. Check the internet connection.'
 
 /** Every AI feature's answer when the church has connected no provider at all. */
 export const NO_PROVIDER =
-  'No AI provider is set up; sign in for AutoSermon Cloud or add a key in Settings → AI providers.'
+  'No AI provider is set up. Sign in for AutoSermon Cloud, or add an API key in Settings → AI providers.'
 
 export const noProviderError = (provider: AiProviderId): AiError => new AiError(provider, NO_PROVIDER)
 

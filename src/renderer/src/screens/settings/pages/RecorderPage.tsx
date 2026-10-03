@@ -90,7 +90,7 @@ export const RecorderPage: React.FC = () => {
     { value: 'default', label: fallback },
     ...devices
       .filter((d) => d.kind === kind && d.deviceId && d.deviceId !== 'default')
-      .map((d) => ({ value: d.deviceId, label: d.label || `${kind} ${d.deviceId.slice(0, 6)}` }))
+      .map((d) => ({ value: d.deviceId, label: d.label || `${kind === 'videoinput' ? 'Camera' : 'Microphone'} ${d.deviceId.slice(0, 6)}` }))
   ]
 
   const pick = (list: Array<{ value: string }>, id: string): string =>

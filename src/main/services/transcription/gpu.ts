@@ -142,7 +142,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: 'Apple Silicon',
       driver: null,
       accelerable: true,
-      reason: 'Can run on the graphics chip.'
+      reason: 'Can run on the graphics chip'
     }
   }
 
@@ -176,7 +176,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name,
       driver,
       accelerable: true,
-      reason: 'Can run on the NVIDIA graphics card.'
+      reason: 'Can run on the NVIDIA graphics card'
     }
   }
 
@@ -188,7 +188,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
       name: (amd ?? intel)?.deviceString ?? null,
       driver: null,
       accelerable: false,
-      reason: 'AMD and Intel graphics are not supported.'
+      reason: 'AMD and Intel graphics are not supported'
     }
   }
 
@@ -197,7 +197,7 @@ export const detectGpu = async (): Promise<GpuReport> => {
     name: found[0]?.deviceString ?? null,
     driver: null,
     accelerable: false,
-    reason: 'No supported graphics card.'
+    reason: 'No supported graphics card'
   }
 }
 

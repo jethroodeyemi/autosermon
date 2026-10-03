@@ -106,7 +106,7 @@ describe('createVersionFollower', () => {
     expect(follower.observe(paragraph, 'in the New Living Translation')?.id).toBe('NLT')
     expect(patch).toHaveBeenCalledWith({ bible: { defaultTranslation: 'NLT' } })
     expect(emit).toHaveBeenCalledWith(expect.objectContaining({ type: 'transcription:version', id: 'NLT' }))
-    expect(toast).toHaveBeenCalledWith('info', 'Switched to NLT')
+    expect(toast).toHaveBeenCalledWith('info', 'Switched to NLT.')
   })
 
   it('reads a name whose first words arrived earlier', () => {

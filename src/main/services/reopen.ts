@@ -65,7 +65,7 @@ const progressWindow = (): string[] => [
   '$t.AutoSize = $true',
   '$t.Location = New-Object System.Drawing.Point(20, 16)',
   '$s = New-Object System.Windows.Forms.Label',
-  "$s.Text = 'It opens again by itself.'",
+  "$s.Text = 'AutoSermon will restart when the update is installed.'",
   "$s.Font = New-Object System.Drawing.Font('Segoe UI', 9)",
   '$s.ForeColor = [System.Drawing.Color]::FromArgb(161, 161, 170)',
   '$s.AutoSize = $true',

@@ -125,7 +125,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Redo', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+Shift+Z'), chips('Mod+Y')] },
       { label: 'Select all', fixed: [chips('Mod+A')] },
       { label: 'Select several', fixed: [chips('Shift+Click'), chips('Mod+Click')] },
-      { label: 'Nudge', desc: 'Shift moves ten', fixed: [['←'], ['→'], ['↑'], ['↓']] },
+      { label: 'Nudge', desc: 'Shift moves ten times as far', fixed: [['←'], ['→'], ['↑'], ['↓']] },
       { label: 'Bring forward, send backward', fixed: [chips('Mod+]'), chips('Mod+[')] },
       { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
       { label: 'Save', desc: 'Also in the scripture theme editor', fixed: [chips('Mod+S')] },

@@ -15,25 +15,9 @@
  * while doing nothing.
  */
 import React, { useCallback, useEffect, useState } from 'react'
-import type { DirectorState, SegmentKind } from '@shared/types'
+import type { DirectorState } from '@shared/types'
 import { useStore } from '@/store'
 import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
-
-/** What the app does during each part of the service, for the menu. */
-const DOING: Record<SegmentKind, string> = {
-  praise: 'following the songs',
-  thanksgiving: 'following the songs',
-  prayer: 'catching prayer points',
-  word: 'watching for scripture',
-  reading: 'watching for scripture',
-  communion: 'watching for scripture',
-  testimony: 'watching for scripture',
-  welcome: 'keeping time',
-  offering: 'keeping time',
-  specials: 'keeping time',
-  closing: 'keeping time',
-  other: 'keeping time'
-}
 
 export const AutoService: React.FC = () => {
   const [state, setState] = useState<DirectorState | null>(null)
@@ -268,7 +252,7 @@ export const AutoService: React.FC = () => {
         disabled={busy}
         title={
           running
-            ? `Running ${name ?? 'the service'} — ${DOING[state?.segmentKind ?? 'other']}`
+            ? `Running ${name ?? 'the service'}`
             : name
               ? `Run ${name} automatically`
               : 'Load an order of service in Timer first'

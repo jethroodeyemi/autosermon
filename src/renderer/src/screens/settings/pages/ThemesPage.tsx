@@ -124,7 +124,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
     const copy = newTheme({
       ...t,
       id: newId(),
-      name: `${t.name} Copy`,
+      name: `${t.name} copy`,
       system: false,
       createdAt: Date.now(),
       updatedAt: Date.now()

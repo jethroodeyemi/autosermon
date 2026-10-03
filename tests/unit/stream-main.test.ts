@@ -61,8 +61,8 @@ describe('the encoder', () => {
     expect(encoderError('Error writing trailer of rtmp://x/SECRETKEY: Broken pipe', 'SECRETKEY')).toBe('The streaming server closed the connection.')
     const odd = encoderError('something odd about rtmp://x/SECRETKEY', 'SECRETKEY')
     expect(odd).not.toContain('SECRETKEY')
-    expect(odd).toMatch(/^The encoder stopped: something odd about rtmp:\/\/x\/…/)
-    expect(encoderError('', 'k')).toBe('The encoder stopped.')
+    expect(odd).toMatch(/^The stream stopped: something odd about rtmp:\/\/x\/…/)
+    expect(encoderError('', 'k')).toBe('The stream stopped.')
   })
 })
 

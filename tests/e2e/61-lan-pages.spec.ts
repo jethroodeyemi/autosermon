@@ -369,7 +369,7 @@ test('with no remote PIN set the remote stays locked and says how to open it', a
   await invoke(h.page, 'settings:patch', { network: { remote: { pin: '' } } })
   try {
     const { page } = await open('/remote')
-    await expect(page.locator('body')).toContainText('Set a remote PIN in Settings › Network on Booth Mac.')
+    await expect(page.locator('body')).toContainText('Set a remote PIN in Settings → Network on Booth Mac.')
     expect(await page.locator('form.pinbox').count(), 'nothing to unlock with').toBe(0)
     await page.close()
 

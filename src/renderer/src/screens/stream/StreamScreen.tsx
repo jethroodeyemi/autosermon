@@ -108,9 +108,9 @@ export const StreamScreen: React.FC = () => {
           {isAtem ? (
             <>
               <Dot color={atem.status === 'connected' ? 'var(--success)' : atem.status === 'off' ? 'var(--fg-ghost)' : 'var(--warning)'} pulse={atem.status === 'connecting'} />
-              {atem.status === 'connected' ? `${atem.model} · ${atem.firmware}` : atem.status === 'off' ? 'ATEM not connected' : atem.status === 'lost' ? 'Switcher lost' : 'Connecting…'}
+              {atem.status === 'connected' ? `${atem.model} · ${atem.firmware}` : atem.status === 'off' ? 'ATEM not connected' : atem.status === 'lost' ? 'Connection lost' : 'Connecting…'}
               {atem.status === 'off' ? (
-                <Button size="sm" disabled={!s.atem.address} title={s.atem.address ? undefined : 'Enter its address in Settings › Stream'} onClick={() => void run(() => window.autosermon['atem:connect']())}>
+                <Button size="sm" disabled={!s.atem.address} title={s.atem.address ? undefined : 'Enter its address in Settings → Stream'} onClick={() => void run(() => window.autosermon['atem:connect']())}>
                   Connect
                 </Button>
               ) : (
@@ -128,7 +128,7 @@ export const StreamScreen: React.FC = () => {
           <span className={cx(css.health, status === 'reconnecting' && css.healthWarn)} data-health="">
             {status === 'starting'
               ? stream.ffmpeg.state === 'installing'
-                ? `Downloading the encoder · ${stream.ffmpeg.percent}%`
+                ? `Starting… ${stream.ffmpeg.percent}%`
                 : 'Starting…'
               : status === 'reconnecting'
                 ? `Reconnecting… · ${hms(elapsed)}`
@@ -162,7 +162,7 @@ export const StreamScreen: React.FC = () => {
           )}
           {!isAtem && s.cameras.length === 0 && (
             <div className={css.notice}>
-              Add the cameras plugged into this computer in Settings › Stream.
+              No cameras
               <span className={css.spacer} />
               <Button size="sm" onClick={() => setSettingsPage('stream', 'Switcher')}>
                 Add cameras…
@@ -199,7 +199,6 @@ export const StreamScreen: React.FC = () => {
       <ConfirmDialog
         open={confirmEnd}
         title="End the stream?"
-        message="Viewers see the stream end."
         confirmLabel="End stream"
         danger
         onClose={() => setConfirmEnd(false)}

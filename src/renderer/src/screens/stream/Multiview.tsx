@@ -90,7 +90,7 @@ const SourcePicture: React.FC<{
       ) : camera ? (
         <FeedView feed={feeds.get(camera.device)} />
       ) : (
-        <div className={css.tileState}>Nothing</div>
+        <div className={css.tileState}>No signal</div>
       )}
       {overlay && width > 0 && (
         <div className={css.overlayLayer}>

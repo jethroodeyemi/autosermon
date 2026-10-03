@@ -106,19 +106,19 @@ const DetectionTab: React.FC = () => {
           disabled={!p.enabled}
           onChange={(strict) => void patchSettings({ bible: { paraphrase: { strict } } })}
         />
-        <Row label="Chunk words (min / max)" desc="Words checked at once; 0 means no maximum">
+        <Row label="Phrase length (min / max)" desc="In words; 0 means no maximum">
           <span className={c.controls}>
             <ChunkField
               value={p.minChunkWords}
               disabled={!p.enabled}
-              title="Minimum chunk words"
+              title="Minimum phrase length"
               onCommit={(minChunkWords) => void patchSettings({ bible: { paraphrase: { minChunkWords } } })}
             />
             <span style={{ color: 'var(--fg-subtle)' }}>/</span>
             <ChunkField
               value={p.maxChunkWords}
               disabled={!p.enabled}
-              title="Maximum chunk words (0 = no limit)"
+              title="Maximum phrase length (0 = no limit)"
               onCommit={(maxChunkWords) => void patchSettings({ bible: { paraphrase: { maxChunkWords } } })}
             />
           </span>

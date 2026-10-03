@@ -101,7 +101,7 @@ export const LooksCard: React.FC = () => {
   return (
     <Card
       title="Looks"
-      desc="What each screen shows. Slides includes scripture and AI notes"
+      desc="Slides include scripture and AI notes"
       actions={
         <>
           <Button size="sm" onClick={() => setNaming({ mode: 'new', look: null })}>

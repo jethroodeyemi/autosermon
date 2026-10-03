@@ -332,7 +332,7 @@ const lookOnline = async (frame: { image: string; tiles: Array<{ source: string;
   if (visionBusy || !ctx) return
   const ai = ctx.services.ai
   if (!ai?.configured()) {
-    state.auto.vision = { state: 'failed', error: 'Connect an AI provider in Settings › AI, or switch to offline vision.' }
+    state.auto.vision = { state: 'failed', error: 'Add an AI provider in Settings → AI providers, or set Vision to Offline.' }
     publish()
     return
   }
@@ -509,9 +509,9 @@ const begin = async (): Promise<void> => {
   const s = settings()
   const key = ctx?.services.secrets?.getNamed('stream-key') ?? null
   const url = key ? ingestUrl(s, key) : null
-  if (!key || !url) throw new Error(s.service === 'custom' && !s.serverUrl ? 'Enter the server address in Settings › Stream.' : 'Add the stream key in Settings › Stream.')
+  if (!key || !url) throw new Error(s.service === 'custom' && !s.serverUrl ? 'Enter the server address in Settings → Stream.' : 'Add the stream key in Settings → Stream.')
   if (s.switcher === 'atem' && !s.atem.programDevice) {
-    throw new Error('Choose the capture device that carries the ATEM’s program in Settings › Stream, or let the ATEM send the stream.')
+    throw new Error('Choose a Program device in Settings → Stream → Switcher.')
   }
   const binary = await ensureEncoder()
   if (!wantLive) return
@@ -524,9 +524,9 @@ const start = async (): Promise<StreamState> => {
   if (s.sender === 'atem') {
     if (!atem?.connected) throw new Error('Connect to the switcher first.')
     const key = ctx.services.secrets?.getNamed('stream-key') ?? null
-    if (!key) throw new Error('Add the stream key in Settings › Stream.')
+    if (!key) throw new Error('Add the stream key in Settings → Stream.')
     const server = s.service === 'youtube' ? YOUTUBE_RTMP : s.serverUrl
-    if (!server) throw new Error('Enter the server address in Settings › Stream.')
+    if (!server) throw new Error('Enter the server address in Settings → Stream.')
     await atem.setStreamingService(server, key, s.service === 'youtube' ? 'YouTube' : 'Custom')
     await atem.command({ kind: 'streaming', on: true })
     return state
@@ -637,7 +637,7 @@ const mod: ServiceModule = {
     context.handle('stream:state', async () => state)
     context.handle('stream:setKey', async (key: string) => {
       if (typeof key !== 'string' || !key.trim()) throw new Error('Paste the stream key.')
-      if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error('That does not look like a stream key.')
+      if (key.trim().length > 400 || /\s/.test(key.trim())) throw new Error('That is not a valid stream key.')
       await context.services.secrets?.setNamed('stream-key', key)
     })
     context.handle('stream:clearKey', async () => context.services.secrets?.clearNamed('stream-key'))
@@ -661,7 +661,7 @@ const mod: ServiceModule = {
     context.handle('stream:transition', async () => take('transition', { ruleId: null, manual: true }))
     context.handle('stream:take', async () => {
       const choice = offered
-      if (!choice) throw new Error('Automatic switching has nothing to offer just now.')
+      if (!choice) throw new Error('There is no suggestion to take.')
       offered = null
       state.auto.suggestion = null
       state.auto.log = state.auto.log.map((l, i) => (i === 0 && l.source === choice.source ? { ...l, taken: true } : l))

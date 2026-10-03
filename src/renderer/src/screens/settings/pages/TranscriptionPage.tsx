@@ -438,7 +438,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
       <span className={c.listMain}>
         <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           {/* Named for what it runs: NVIDIA's pair brings its own and never uses it. */}
-          Whisper engine
+          Speech engine
           {engine?.path ? (
             /*
              * What it is actually running on, asked of the engine rather than

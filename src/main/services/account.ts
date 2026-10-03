@@ -267,7 +267,7 @@ const call = async <T>(path: string, opts: FetchOpts = {}): Promise<T> => {
         fromBody ??
         (res.status >= 500
           ? 'The AutoSermon server is not answering. Try again in a moment.'
-          : `Request failed (${res.status}).`)
+          : 'Something went wrong. Try again.')
       throw Object.assign(new Error(message), { status: res.status })
     }
 

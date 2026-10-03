@@ -282,7 +282,7 @@ test('Stop ends an import where it stands, and a second import cannot start besi
   const stop = h.page.getByRole('button', { name: 'Stop', exact: true })
   await expect(stop).toBeVisible()
   await stop.click()
-  await expect(h.page.getByText(/^Stopped after .*What it had already imported is in the library\./)).toBeVisible({
+  await expect(h.page.getByText(/^Stopped after .*Items imported so far are kept\./)).toBeVisible({
     timeout: 15_000
   })
 })

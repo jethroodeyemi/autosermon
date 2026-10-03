@@ -369,7 +369,8 @@ const mod: ServiceModule = {
          * speech engine is loading and the first line is on its way. A
          * paraphrase asked for before then reads or builds it on the spot.
          */
-        scheduleIndex(embedDeps, inUse, PARAPHRASE_WARM_DELAY_MS)
+        // Quietly: it is the app's own preparation, and nothing waits on the operator.
+        scheduleIndex(embedDeps, inUse, PARAPHRASE_WARM_DELAY_MS, true)
         /*
          * And the other installed versions, one after another and without a
          * word to the operator, so a switch mid-service — a version the

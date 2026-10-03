@@ -658,7 +658,7 @@ abstract class BatchHttpDriver implements TranscriptionDriver {
        */
       if (!this.warnedBacklog) {
         this.warnedBacklog = true
-        this.host.ctx.toast('warn', 'Transcription is falling behind. Skipping audio to catch up.')
+        this.host.ctx.toast('warn', 'Transcription fell behind and skipped some audio.')
       }
       log.warn(`transcription: dropped a window at ${at.toFixed(1)}s (${this.dropped} so far)`)
       return
@@ -1034,7 +1034,7 @@ const unreachable = (url: string): string => {
   } catch {
     /* say the URL as it is */
   }
-  return `No AutoSermon answered at ${where}; turn on its server in Settings → Network.`
+  return `No AutoSermon answered at ${where}. Turn on its local server in Settings → Network.`
 }
 
 /**
@@ -1415,11 +1415,11 @@ export const removeLocalModel = async (
   const name = whisper?.name ?? nvidia?.name
   if (!name) return { ok: false, error: `Unknown speech model "${id}".` }
   if (installing === id || installing === name) {
-    return { ok: false, error: `${name} is downloading; wait for it to finish, then remove it.` }
+    return { ok: false, error: `${name} is downloading. Remove it when the download finishes.` }
   }
   const t = ctx.settings().transcription
   if (id === resolveModelId(t.localModel) || id === (await localModelToRun(ctx)) || id === busy) {
-    return { ok: false, error: `${name} is in use; choose another model first.` }
+    return { ok: false, error: `${name} is in use. Choose another model first.` }
   }
   try {
     if (whisper) {
@@ -1444,7 +1444,7 @@ export const removeLocalModel = async (
     return { ok: true }
   } catch (err) {
     log.warn(`transcription: could not remove ${id}`, err)
-    return { ok: false, error: `Could not remove ${name}; restart AutoSermon and try again.` }
+    return { ok: false, error: `Could not remove ${name}. Restart AutoSermon and try again.` }
   }
 }
 

@@ -240,7 +240,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           gives that screen the shared default back.
         */}
         {attachments.length === 0 ? (
-          <span className={s.hint}>No outputs yet — add one in Settings › Outputs.</span>
+          <span className={s.hint}>No outputs yet — add one in Settings → Outputs</span>
         ) : (
           attachments.map((a) => (
             <Check

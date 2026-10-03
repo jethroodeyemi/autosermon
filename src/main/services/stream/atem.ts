@@ -142,7 +142,7 @@ export class AtemController {
       if (this.atem !== atem || this.status === 'off') return
       // The library goes on trying: the switcher back on the network picks up where it was.
       this.status = 'lost'
-      this.error = 'The switcher stopped answering. Trying again…'
+      this.error = 'Lost the connection to the switcher. Reconnecting…'
       this.log(`atem: lost ${host}`)
       this.refresh(true)
     })
@@ -153,7 +153,7 @@ export class AtemController {
     this.refresh(true)
     this.answerTimer = setTimeout(() => {
       if (this.atem !== atem || this.status === 'connected') return
-      this.error = `No switcher answered at ${host}. Check the address, and that this computer is on the switcher’s network.`
+      this.error = `No switcher answered at ${host}. Check the address and the network connection.`
       this.refresh(true)
     }, ANSWER_MS)
     await atem.connect(host)

@@ -261,7 +261,7 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                 ? draft.autoLive.length === 0
                   ? 'Nothing goes live automatically'
                   : 'Only the selected kinds go live automatically'
-                : 'Follows Settings › Bible & AI'}
+                : 'Follows Settings → Bible & AI'}
             </span>
           </div>
           <div className={css.pills}>

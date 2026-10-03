@@ -97,9 +97,9 @@ export const visionModel = (modelsDir: string, fetchImpl: typeof fetch = fetch):
       // Not downloaded yet.
     }
     const res = await fetchImpl(MODEL.url)
-    if (!res.ok) throw new Error('Could not download the person detector. Check the internet connection.')
+    if (!res.ok) throw new Error('Could not set up offline vision. Check the internet connection.')
     const bytes = Buffer.from(await res.arrayBuffer())
-    if (sha256(bytes) !== MODEL.sha256) throw new Error('The person detector download was damaged. Try again.')
+    if (sha256(bytes) !== MODEL.sha256) throw new Error('Could not set up offline vision. Try again.')
     await fs.mkdir(path.dirname(file), { recursive: true })
     await fs.writeFile(`${file}.part`, bytes)
     await fs.rename(`${file}.part`, file)

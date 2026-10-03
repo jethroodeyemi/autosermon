@@ -61,7 +61,7 @@ test.describe('setup opens on first run', () => {
   })
 
   test('all seven steps are reachable and named', async () => {
-    const names = ['Welcome', 'Account', 'Bible', 'Display', 'Permissions', 'Theme', 'Ready']
+    const names = ['Welcome', 'Account', 'Bible', 'Output', 'Permissions', 'Theme', 'Ready']
     for (const [i, name] of names.entries()) {
       await goToStep(h, i)
       await expect(h.page.locator(`${SETUP} [class*="counter"]`)).toContainText(`Step ${i + 1} of 7 · ${name}`)

@@ -265,7 +265,7 @@ describe('what happened when it finished', () => {
      */
     expect(outcomeWarnings(FIRST_RUN)).toEqual([
       '2 files could not be read.',
-      '35 items imported with no slides. In ProPresenter they show a picture or video.'
+      '35 items imported with no slides.'
     ])
     expect(outcomeWarnings({ ...FIRST_RUN, unreadable: 0, emptyItems: 0, playlistItemsMissing: 1 })).toEqual([
       '1 playlist entry points at a presentation that was not imported.'
@@ -275,7 +275,7 @@ describe('what happened when it finished', () => {
 
   it('says a stopped import kept what it had', () => {
     expect(outcomeHeadline({ ...FIRST_RUN, cancelled: true, elapsedMs: 1200 })).toBe(
-      'Stopped after 1.2 s. What it had already imported is in the library.'
+      'Stopped after 1.2 s. Items imported so far are kept.'
     )
   })
 

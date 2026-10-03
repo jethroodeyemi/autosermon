@@ -782,7 +782,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       const first = kept.found[0]
       content += `\n\n[AutoSermon: the operator typed ${first.what} into the chat. It was removed and not kept. Settings › ${SETTINGS_PAGE_LABEL[first.page]} has been opened for them; tell them to enter it there, and never ask for it in the chat.]`
       conv.turn.effects.push({ name: 'open_settings', args: { page: first.page } })
-      conv.turn.log.push({ action: 'open_settings', summary: `Opened Settings › ${SETTINGS_PAGE_LABEL[first.page]}`, ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page: first.page } } })
+      conv.turn.log.push({ action: 'open_settings', summary: `Opened Settings → ${SETTINGS_PAGE_LABEL[first.page]}`, ok: true, risk: 'read', link: { label: 'Open', target: { kind: 'settings', page: first.page } } })
     }
     conv.lastQuestion = kept.text
     // What they said is what a decision must be found in; an answer to an action's question decides as it stands.

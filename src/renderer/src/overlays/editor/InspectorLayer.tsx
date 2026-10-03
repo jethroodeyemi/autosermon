@@ -263,7 +263,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
 const ALIGN: Array<[AlignEdge, string, string]> = [
   ['left', '⇤', 'Align left'],
-  ['center', '↔', 'Align centre'],
+  ['center', '↔', 'Align center'],
   ['right', '⇥', 'Align right'],
   ['top', '⤒', 'Align top'],
   ['middle', '↕', 'Align middle'],

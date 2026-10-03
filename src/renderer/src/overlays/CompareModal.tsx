@@ -97,7 +97,7 @@ export const CompareModal: React.FC = () => {
       .join('\n\n')
     if (!body) return
     void window.autosermon['system:clipboardWrite'](body)
-    push('success', 'Copied every translation.')
+    push('success', 'Copied all translations.')
   }, [cards, push])
 
   return (

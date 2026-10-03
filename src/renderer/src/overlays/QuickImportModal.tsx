@@ -187,7 +187,7 @@ export const QuickImportModal: React.FC = () => {
           : (await window.autosermon['doc:importText'](body, templateId || null)).slides
       }
       if (!made.length) {
-        setError('That text produced no slides. Try a different template.')
+        setError('That text produced no slides; try a different template.')
         return
       }
       const st = useStore.getState()

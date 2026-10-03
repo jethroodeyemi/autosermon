@@ -21,6 +21,10 @@ export const AutoSection: React.FC<{
   const auto = state.auto
   const name = (key: string): string => state.sources.find((s) => s.key === key)?.name ?? key
   const vision = settings.auto.vision
+  const problems = [
+    auto.vision.state === 'failed' ? auto.vision.error : null,
+    vision === 'offline' ? state.engine.error : null
+  ].filter(Boolean)
   return (
     <section className={css.section} aria-label="Automatic switching">
       <div className={css.sectionTitle}>
@@ -41,11 +45,7 @@ export const AutoSection: React.FC<{
       />
       {settings.auto.mode !== 'off' && (
         <>
-          <span className={css.muted}>
-            {vision === 'offline' ? 'Sees people and movement on this computer' : 'An AI model looks every few seconds'}
-            {auto.vision.state === 'failed' && auto.vision.error ? ` · ${auto.vision.error}` : ''}
-            {state.engine.error && vision === 'offline' ? ` · ${state.engine.error}` : ''}
-          </span>
+          {problems.length > 0 && <span className={css.muted}>{problems.join(' · ')}</span>}
           {auto.suggestion ? (
             <div className={css.suggestion} data-suggestion={auto.suggestion.source}>
               <div className={css.suggestionText}>
@@ -59,7 +59,7 @@ export const AutoSection: React.FC<{
               )}
             </div>
           ) : (
-            <span className={css.muted}>{auto.held === 'manual' ? 'Waiting: you cut by hand' : auto.held === 'shot' ? 'Holding the shot' : 'Nothing to change'}</span>
+            <span className={css.muted}>{auto.held === 'manual' ? 'Paused after a manual cut' : auto.held === 'shot' ? 'Holding the shot' : 'No change'}</span>
           )}
           {Object.keys(auto.signals).length > 0 && (
             <div className={css.signals} aria-label="What each source shows">

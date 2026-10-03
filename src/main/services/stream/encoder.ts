@@ -123,13 +123,13 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
   installing ??= (async () => {
     try {
       const build = buildFor()
-      if (!build) throw new Error(`Streaming from this computer is not available on ${process.platform} ${process.arch}.`)
+      if (!build) throw new Error('Streaming from this computer is not supported on this system.')
       const dest = encoderPath(modelsDir)
       const dir = path.dirname(dest)
       await fs.mkdir(dir, { recursive: true })
       const gz = path.join(dir, `${build.asset}.part`)
       const res = await fetchImpl(`${RELEASE}/${build.asset}`)
-      if (!res.ok || !res.body) throw new Error('Could not download the encoder. Check the internet connection.')
+      if (!res.ok || !res.body) throw new Error('Could not set up streaming. Check the internet connection.')
       const total = Number(res.headers.get('content-length') ?? 0) || build.bytes
       const out = createWriteStream(gz)
       const reader = res.body.getReader()
@@ -151,7 +151,7 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
         out.destroy()
         throw err
       }
-      if ((await sha256Of(gz)) !== build.gz) throw new Error('The encoder download was damaged. Try again.')
+      if ((await sha256Of(gz)) !== build.gz) throw new Error('Could not set up streaming. Try again.')
       const unpacked = `${dest}.part`
       let bytes = 0
       const hash = createHash('sha256')
@@ -170,13 +170,13 @@ export const installEncoder = (modelsDir: string, onPercent: (percent: number) =
       await fs.rm(gz, { force: true })
       if (hash.digest('hex') !== build.bin || bytes === 0) {
         await fs.rm(unpacked, { force: true })
-        throw new Error('The encoder download was damaged. Try again.')
+        throw new Error('Could not set up streaming. Try again.')
       }
       await fs.chmod(unpacked, 0o755)
       await fs.rename(unpacked, dest)
       if (!(await encoderRuns(dest))) {
         await fs.rm(dest, { force: true })
-        throw new Error('The encoder does not run on this computer.')
+        throw new Error('Streaming from this computer is not supported on this system.')
       }
       onPercent(100)
       return dest
@@ -298,5 +298,5 @@ export const encoderError = (stderr: string, key: string): string => {
   }
   if (/Input\/output error|Broken pipe|end of file|Connection reset/i.test(said)) return 'The streaming server closed the connection.'
   if (/401|403|Unauthorized|Forbidden/i.test(said)) return 'The streaming server refused the stream key.'
-  return said ? `The encoder stopped: ${said.slice(0, 200)}` : 'The encoder stopped.'
+  return said ? `The stream stopped: ${said.slice(0, 200)}` : 'The stream stopped.'
 }

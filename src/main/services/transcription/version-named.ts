@@ -196,7 +196,7 @@ export const createVersionFollower = (ctx: ServiceContext): VersionFollower => (
 
     void ctx.patchSettings({ bible: { defaultTranslation: found.id } })
     ctx.emit({ type: 'transcription:version', id: found.id, said: found.said, at: Date.now() })
-    ctx.toast('info', `Switched to ${found.id}`)
+    ctx.toast('info', `Switched to ${found.id}.`)
     return found
   }
 })

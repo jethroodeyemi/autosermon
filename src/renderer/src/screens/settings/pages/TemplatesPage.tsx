@@ -11,7 +11,7 @@ import { useStore } from '@/store'
 import { newId } from '@/lib/id'
 import { Button, Card, ConfirmDialog, Empty, Spinner, useMenu, useToast } from '@/components/ui'
 import { PageHead, Stack } from '../SettingsScreen'
-import { TemplateEditor } from './TemplateEditor'
+import { PROCESSING, TemplateEditor } from './TemplateEditor'
 import c from '../settings.module.css'
 
 export const blankTemplate = (over: Partial<TextTemplate> = {}): TextTemplate => {
@@ -165,7 +165,7 @@ export const TemplatesPage: React.FC = () => {
                   {t.glyph || t.initials}
                 </span>
                 <span className={c.tplName}>{t.name}</span>
-                <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{t.processing}</span>
+                <span style={{ fontSize: 12, color: 'var(--fg-subtle)' }}>{PROCESSING.find((p) => p.value === t.processing)?.label ?? t.processing}</span>
                 <Button size="sm" variant="subtle" onClick={() => setEditingId(t.id)}>
                   Edit
                 </Button>

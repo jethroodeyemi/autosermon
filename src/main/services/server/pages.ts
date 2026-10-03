@@ -158,25 +158,25 @@ export const landingPage = (v: LandingVars): string =>
       ? '<a class="card" href="/remote"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
         '<span class="s">Slides and the timer</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#9703;</span><span class="txt"><span class="t">Remote control</span>' +
-        '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
+        '<span class="s">Set a remote PIN in Settings &rarr; Network</span></span></div>',
     // Behind the same PIN as the remote, so offered on the same terms.
     MESSAGES: v.remote
       ? `<a class="card" href="/messages"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
         '<span class="s">Show a message on the screens</span></span><span class="go">&rsaquo;</span></a>'
       : `<div class="card off"><span class="tile">${BUBBLE}</span><span class="txt"><span class="t">Messages</span>` +
-        '<span class="s">Set a remote PIN in Settings &rsaquo; Network</span></span></div>',
+        '<span class="s">Set a remote PIN in Settings &rarr; Network</span></span></div>',
     MEDIA: v.remoteMedia
       ? '<a class="card" href="/media"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
         '<span class="s">Send photos and videos</span></span><span class="go">&rsaquo;</span></a>'
       : '<div class="card off"><span class="tile">&#8593;</span><span class="txt"><span class="t">Upload media</span>' +
-        '<span class="s">Turn on remote media in Settings &rsaquo; Network</span></span></div>',
+        '<span class="s">Turn on Upload page in Settings &rarr; Network</span></span></div>',
     ADDRESSES:
       v.addresses.length === 0
         ? '<span class="pill">No network connection</span>'
         : v.addresses.map((a) => `<span class="pill">http://${escapeHtml(a)}:${v.port}</span>`).join(''),
     API: v.apiEnabled
       ? '<div class="panel"><div class="lbl">Control API</div><div class="s" style="color:var(--fg2);line-height:1.5">' +
-        'Endpoints are under <span class="mono">/api/v1</span>. Use the token from Settings &rsaquo; Network.</div></div>'
+        'Endpoints are under <span class="mono">/api/v1</span>. Use the token from Settings &rarr; Network.</div></div>'
       : ''
   })
 
@@ -1080,7 +1080,7 @@ body{padding:0}
 <span class="clk" id="clk">--:--</span>
 </div>
 <div class="now" id="nowbox">
-<div class="pv"><div><div class="pvt" id="now">nothing</div><div class="pvk" id="nowk"></div></div></div>
+<div class="pv"><div><div class="pvt" id="now">Nothing on screen</div><div class="pvk" id="nowk"></div></div></div>
 <div class="ft"><span id="nowl">Now showing</span><b id="nowct"></b></div>
 </div>
 <div class="tmr">

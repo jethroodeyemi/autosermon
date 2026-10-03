@@ -593,7 +593,7 @@ export const TranslationsModal: React.FC = () => {
                 </Button>
                 <Button onClick={() => void importFile()}>Import files</Button>
               </div>
-              <div className={s.noteBox}>Only use Bible files you have the right to use</div>
+              <div className={s.noteBox}>Use only Bible files you have rights to</div>
             </>
           )}
         </div>

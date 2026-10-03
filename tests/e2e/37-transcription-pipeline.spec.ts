@@ -437,10 +437,10 @@ test.describe('remote mode over a real socket', () => {
     const good = await invoke<{ ok: boolean; ms?: number }>(h.page, 'transcribe:testRemote', asr.url)
     expect(good.ok, 'the stand-in AutoSermon answered').toBe(true)
 
-    // Nothing listens on port 1: the answer says what to turn on, in one sentence.
+    // Nothing listens on port 1: the answer says what to turn on.
     const bad = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:testRemote', '127.0.0.1:1')
     expect(bad.ok).toBe(false)
-    expect(bad.error).toMatch(/^No AutoSermon answered at 127\.0\.0\.1:1; turn on its server in Settings → Network\.$/)
+    expect(bad.error).toMatch(/^No AutoSermon answered at 127\.0\.0\.1:1\. Turn on its local server in Settings → Network\.$/)
 
     await h.page.evaluate(() => {
       const store = (
@@ -1122,7 +1122,7 @@ test.describe('the removed browser mode cannot come back', () => {
         'nvidia-nemotron-parakeet'
       )
       expect(refused.ok).toBe(false)
-      expect(refused.error).toMatch(/in use; choose another model first/)
+      expect(refused.error).toMatch(/is in use. Choose another model first/)
 
       await h.page.evaluate(() => {
         const store = (

@@ -55,6 +55,8 @@ const STATE_LABEL: Record<UpdateStatus['state'], string> = {
   error: 'Check failed'
 }
 
+const PLATFORM_NAME: Record<string, string> = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }
+
 /** The one action an update status offers, the same on every platform. */
 const updateAction = (status: UpdateStatus): 'download' | 'install' | 'retry' | null =>
   status.state === 'available' ? 'download' : status.state === 'ready' ? 'install' : status.state === 'error' ? 'retry' : null
@@ -130,7 +132,7 @@ export const VersionPage: React.FC = () => {
             label="Platform"
             value={
               info
-                ? `${info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
+                ? `${PLATFORM_NAME[info.platform] ?? info.platform} · ${info.arch}${info.store ? ' · Microsoft Store' : ''}`
                 : infoError
                   ? 'Unavailable'
                   : 'Reading…'

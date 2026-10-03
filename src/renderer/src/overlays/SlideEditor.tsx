@@ -520,7 +520,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     if (!dirty) {
       history.reset(buildDoc(item, null))
     } else {
-      push('warn', 'This item changed elsewhere. Saving here overwrites those changes.')
+      push('warn', 'This item changed elsewhere; saving here overwrites those changes.')
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides])
@@ -1018,7 +1018,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const copy = newTheme({
           ...src,
           id: newId(),
-          name: `${src.name} Copy`,
+          name: `${src.name} copy`,
           system: false,
           createdAt: Date.now(),
           updatedAt: Date.now()

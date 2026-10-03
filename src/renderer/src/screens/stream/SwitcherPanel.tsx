@@ -288,9 +288,9 @@ export const SwitcherPanel: React.FC<{
           <span className={css.groupTitle}>Overlay</span>
           <button
             type="button"
-            className={cx(css.key, css.big, state.overlay && css.keyProgram)}
-            aria-pressed={state.overlay}
-            title={settings.overlayOutputId ? 'The overlay screen’s layers over the cameras' : 'Choose an overlay screen in Settings › Stream'}
+            className={cx(css.key, css.big, state.overlay && !!settings.overlayOutputId && css.keyProgram)}
+            aria-pressed={state.overlay && !!settings.overlayOutputId}
+            title={settings.overlayOutputId ? 'The overlay screen’s layers over the cameras' : 'Choose an overlay screen in Settings → Stream'}
             disabled={!settings.overlayOutputId}
             onClick={() => act.overlay(!state.overlay)}
           >

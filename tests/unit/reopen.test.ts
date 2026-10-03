@@ -30,7 +30,7 @@ describe('reopening after a Windows update', () => {
     expect(shown).toBeGreaterThan(-1)
     expect(waitApp).toBeGreaterThan(shown)
     expect(script).toContain("$t.Text = 'Updating AutoSermon'")
-    expect(script).toContain("$s.Text = 'It opens again by itself.'")
+    expect(script).toContain("$s.Text = 'AutoSermon will restart when the update is installed.'")
   })
 
   it('waits for the app, then the installer, then opens the app, then closes the window', () => {

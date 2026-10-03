@@ -126,7 +126,7 @@ const PermissionPanel: React.FC<{
       </button>
       {onExplain && (
         <button type="button" className={css.smallBtnMuted} onClick={onExplain}>
-          Why is this happening?
+          Troubleshoot…
         </button>
       )}
     </div>

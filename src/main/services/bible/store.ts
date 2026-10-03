@@ -452,8 +452,10 @@ export class BibleStore {
   async ensureAny(): Promise<void> {
     if (this.manifest.size > 0) return
     try {
-      this.ctx.toast('info', 'Preparing the King James Version…')
-      await ensureKjv(this.ctx.paths, (level, message) => this.ctx.toast(level, message))
+      // The first run's own work: only a problem the operator must act on is said.
+      await ensureKjv(this.ctx.paths, (level, message) => {
+        if (level === 'warn' || level === 'error') this.ctx.toast(level, message)
+      })
       this.bump(KJV_ID)
       await this.rescan()
     } catch (err) {

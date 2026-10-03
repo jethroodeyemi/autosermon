@@ -103,7 +103,7 @@ export const SignInForm: React.FC = () => {
       await window.autosermon['app:openExternal'](url)
     } catch (err) {
       setBusy(false)
-      setError(err instanceof Error ? err.message : 'Could not reach AutoSermon.')
+      setError(err instanceof Error ? err.message : 'Could not reach AutoSermon; check your connection.')
     }
   }
 

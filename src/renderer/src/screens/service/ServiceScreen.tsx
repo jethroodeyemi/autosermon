@@ -278,7 +278,7 @@ export const ServiceScreen: React.FC = () => {
     const using = playlists.filter((p) => p.itemIds.includes(deleteTarget.id))
     const also =
       using.length > 0
-        ? ` It is also removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
+        ? ` Also removed from ${using.length} playlist${using.length === 1 ? '' : 's'}: ${using
             .map((p) => p.name)
             .join(', ')}.`
         : ''

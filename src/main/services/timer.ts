@@ -736,10 +736,10 @@ const scheduleFromPeer = async (
   try {
     base = new URL(String(url))
   } catch {
-    return { schedule: null, error: 'That computer’s address is not valid: scan the network again.' }
+    return { schedule: null, error: 'That computer’s address is not valid. Scan the network again.' }
   }
   if (base.protocol !== 'http:' && base.protocol !== 'https:') {
-    return { schedule: null, error: 'That computer’s address is not valid: scan the network again.' }
+    return { schedule: null, error: 'That computer’s address is not valid. Scan the network again.' }
   }
   const label = typeof name === 'string' && name.trim() ? name.trim() : base.host
 
@@ -749,7 +749,7 @@ const scheduleFromPeer = async (
   } catch {
     return {
       schedule: null,
-      error: `${label} did not answer: turn on its server in Settings → Network.`
+      error: `${label} did not answer. Turn on its local server in Settings → Network.`
     }
   }
 
@@ -762,25 +762,25 @@ const scheduleFromPeer = async (
     const self = answer.localAddress ? `this computer (${answer.localAddress})` : 'this computer'
     return {
       schedule: null,
-      error: `${label} does not share its schedule with this computer: on ${label}, add ${self} under Settings → Network → Network sync → Peers.`
+      error: `${label} does not share its schedule with this computer. On ${label}, add ${self} in Settings → Network → Network sync → Peers.`
     }
   }
   if (answer.status < 200 || answer.status >= 300) {
-    return { schedule: null, error: `${label} could not send its schedule: try again.` }
+    return { schedule: null, error: `${label} could not send its schedule. Try again.` }
   }
 
   let body: unknown
   try {
     body = JSON.parse(answer.body)
   } catch {
-    return { schedule: null, error: `${label} did not send a schedule: update AutoSermon on both computers.` }
+    return { schedule: null, error: `${label} did not send a schedule. Update AutoSermon on both computers.` }
   }
   const raw = body && typeof body === 'object' ? (body as Record<string, unknown>).schedule : null
   // Nothing loaded over there is an answer, not a failure: the screen says so.
   if (raw === null || raw === undefined) return { schedule: null, error: null }
   const schedule = coerceSchedule(raw)
   if (!schedule) {
-    return { schedule: null, error: `${label} did not send a schedule: update AutoSermon on both computers.` }
+    return { schedule: null, error: `${label} did not send a schedule. Update AutoSermon on both computers.` }
   }
   return { schedule, error: null }
 }

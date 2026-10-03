@@ -168,7 +168,7 @@ describe('Remote mode reading another AutoSermon', () => {
     const { port } = await startHub()
     await cleanups.pop()!() // close it again: the port is now known to be free
     await expect(remoteDriver(`127.0.0.1:${port}`, [])).rejects.toThrow(
-      /No AutoSermon answered at 127\.0\.0\.1:\d+; turn on its server in Settings → Network/
+      /No AutoSermon answered at 127\.0\.0\.1:\d+\. Turn on its local server in Settings → Network/
     )
   })
 })
@@ -185,7 +185,7 @@ describe('testRemote', () => {
     const { port } = await startHub()
     await cleanups.pop()!()
     const res = await modes.testRemote(`127.0.0.1:${port}`)
-    expect(res).toEqual({ ok: false, error: `No AutoSermon answered at 127.0.0.1:${port}; turn on its server in Settings → Network.` })
+    expect(res).toEqual({ ok: false, error: `No AutoSermon answered at 127.0.0.1:${port}. Turn on its local server in Settings → Network.` })
     expect((await modes.testRemote('')).ok).toBe(false)
   })
 })

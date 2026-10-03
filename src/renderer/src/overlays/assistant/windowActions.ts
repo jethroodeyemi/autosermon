@@ -272,10 +272,10 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
       }
       case 'open_settings':
         st.setSettingsPage(str(a.page) || 'account', typeof a.tab === 'string' ? a.tab : null)
-        return done(`Opened Settings › ${str(a.page)}`)
+        return done(`Opened Settings → ${str(a.page)}`)
       case 'sign_in':
         st.setSettingsPage('account')
-        return done('Opened Settings › Account for signing in')
+        return done('Opened Settings → Account for signing in')
       case 'open_item': {
         const item = st.items.find((i) => i.id === a.itemId)
         if (!item) return fail('That item is not in the library.')
