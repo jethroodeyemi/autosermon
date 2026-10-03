@@ -198,8 +198,14 @@ test('offline: nobody on the lead camera (the real detector says so), Assist off
     stream: { auto: { mode: 'assist', vision: 'offline', lead: pulpit, media: 'slides', minShotSeconds: 1, manualHoldSeconds: 0 } }
   })
   await bus('program', pulpit).click()
-  // The fake camera is a turning pie: people counted, none found.
-  await expect.poll(async () => (await stream()).auto.signals[pulpit]?.people ?? null, { timeout: 60_000 }).toBe(0)
+  // The fake camera is a turning pie: people counted, none found. A detector
+  // that cannot start says why in the engine's error, so that is the answer.
+  await expect
+    .poll(async () => {
+      const st = await stream()
+      return st.engine.error ?? st.auto.signals[pulpit]?.people ?? null
+    }, { timeout: 60_000 })
+    .toBe(0)
   await expect.poll(async () => (await stream()).auto.suggestion, { timeout: 20_000 }).toEqual({ source: 'slides', reason: 'Nobody on Pulpit' })
   const card = h.page.locator('[data-suggestion="slides"]')
   await expect(card).toContainText('Nobody on Pulpit')
