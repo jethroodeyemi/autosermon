@@ -154,13 +154,34 @@
  * now counts only lines naming the song up (IDLE_OWN=0 to measure without; a
  * log's start row says rules.idleOwnSong): see the director's idle clear.
  *
+ * Measured on 3 Oct 2026: a line over the entry bar that the song up holds
+ * every word pair of is read again inside the song up (songUpHolds), so two
+ * files of one song no longer take the screens from each other; outside an
+ * item that sings, a line of the pulpit's words alone enters nothing
+ * (pulpitOnly), and a song the model names is taken only while the gate heard
+ * music (modelHeard). HELD=0, STOCK=0 (STOCK=all asks it in every item) and
+ * MODEL_GATE=0 turn them off; a log says in its start row whether it ran them
+ * (rules.heldEntry, pulpitEntry, modelGate). See each for its table.
+ *
+ * Measured the same day and not taken, over the same 70 logs: discounting the
+ * word pairs the room had said over speech in the last five minutes, which
+ * kept The Secret Place off s01's sermon (94:19, "dwelling in the secret place
+ * that's where we"), lost six sung entries on the rebuilt s03-s11 and delayed
+ * nine others 2-27 s, a choir the gate calls speech repeating its chorus;
+ * reading "that's" as the filler it contracts changed the shows on 47 logs;
+ * and opening the switch outside an item that sings wherever the gate called
+ * three quarters of the last minute sung (sustainsSinging) put up I Will
+ * Magnify The Lord in s01's closing songs (108:05) and three right songs on
+ * s16, and with them two wrong songs and one the captions cannot place in
+ * s01's closing item and a wrong one in its prayer session.
+ *
  * Experiments, off unless set: ENTRY_NOVEL=1, SWITCH_NEW=<n>, PROBATION=<ms>
  * with PROBATION_MODE=clear|back, ANNOUNCE=<ms> (see RULES). TRACE=<from>-<to>
  * prints every settled line of the variant run in that stretch of the
  * recording with its match; DETAIL=1 lists each switch's pairs and where the
  * song up holds them.
  *
- *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [NOVEL=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
+ *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [NOVEL=0] [HELD=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
  *     [CHECK_RULE=1] [SAID=<srt> PLAN=<plan json> [PLAN_LISTS=<names> | ITEM_LISTS=1 [NEXT_LIST=0]]] ... tests/asr/song-switch-replay.mjs <svc>
@@ -182,9 +203,12 @@ const {
   followsSongUp,
   hookHeld,
   lyricKeys,
+  modelHeard,
   movesForward,
   newWordsAgree,
+  pulpitOnly,
   shouldFollow,
+  songUpHolds,
   staleReturn,
   switchesSooner
 } = await import('../../src/main/services/director/songs.ts')
@@ -318,7 +342,13 @@ const RULES = {
   // Experiment, off unless set: an entry from the next item's list moves the run into that item, the place kept.
   nextMove: process.env.NEXT_MOVE === '1',
   // The idle clear outside a singing item counts only lines naming the song up as singing (the director's lastSongLyricAt); IDLE_OWN=0 to measure it.
-  idleOwn: process.env.IDLE_OWN !== '0'
+  idleOwn: process.env.IDLE_OWN !== '0',
+  // A line the song up holds every pair of does not take the screens from it (songUpHolds); HELD=0 to measure it.
+  held: process.env.HELD !== '0',
+  // A line of the pulpit's words alone does not enter a song outside an item that sings (pulpitOnly); STOCK=0 to measure it, STOCK=all everywhere.
+  stock: process.env.STOCK ?? 'spoken',
+  // A song the model names outside an item that sings is taken only while the gate heard music (modelHeard); MODEL_GATE=0 to measure it.
+  modelGate: process.env.MODEL_GATE !== '0'
 }
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
@@ -374,9 +404,12 @@ const RECORDED_RULES = startRow
       sungSwitch: Boolean(startRow.rules.sungSwitch),
       hookHold: Boolean(startRow.rules.hookHold),
       novel: Boolean(startRow.rules.novelSwitch),
-      announce: Boolean(startRow.rules.announcedEntry)
+      announce: Boolean(startRow.rules.announcedEntry),
+      held: Boolean(startRow.rules.heldEntry),
+      stock: startRow.rules.pulpitEntry ? 'spoken' : '0',
+      modelGate: Boolean(startRow.rules.modelGate)
     }
-  : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false, novel: false, announce: false }
+  : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false, novel: false, announce: false, held: false, stock: '0', modelGate: false }
 Object.assign(RECORDED_RULES, {
   entryNovel: false,
   switchNew: 0,
@@ -675,6 +708,11 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       if (!item) continue
       const ask = lastFinalAt
       if (position && (position.itemId === item.id || ask - lastAgreedAt <= SONG_STALE_MS)) continue
+      // modelHeard: outside an item that sings, the answer is taken only while the gate heard music when it was asked.
+      if (rules.modelGate && !modelHeard(reportingAt(ask), voicedAt(ask), segmentSings(kindAt(rec(ask))))) {
+        stop('model: asked over speech')
+        continue
+      }
       injected += 1
       show(e, item.id, e.slide, 'model')
       entersNext(item.id)
@@ -694,7 +732,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       const before = settledText.get(e.id) ?? ''
       const newWords = e.text.startsWith(before) ? e.text.slice(before.length) : e.text
       settledText.set(e.id, e.text)
-      const m = look ? idx.match(heardText, position) : null
+      let m = look ? idx.match(heardText, position) : null
       if (m && shouldFollow(m, m.itemId === position?.itemId, true) && (!rules.idleOwn || m.itemId === position?.itemId)) lastLyricAt = e.at
       if (rules.announce && SONG_ANNOUNCED.test(newWords)) announcedAt = e.at
       const named = lastNamed
@@ -704,7 +742,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       if (tracing && sec >= TRACE[0] && sec <= TRACE[1]) {
         console.log(
           `  TRACE ${clock(sec)} up ${position ? `${short(position.itemId, 18)}#${position.slideIndex}` : '-'} sung ${((e.at - lastSungAt) / 1000).toFixed(0)} agreed ${(staleMs / 1000).toFixed(0)} voiced ${voiced.toFixed(2)} sing ${e.sing ? 1 : 0} kind ${kindNow}${ITEM_LISTS ? ` list ${searching.key}` : ''} new ${JSON.stringify(newWords)}` +
-            (m ? `\n        match ${short(m.itemId, 22)}#${m.slideIndex} p${m.pairs} f${m.fresh} n${m.novel} c${m.cover.toFixed(2)} h${m.hits} ${m.confidence}/${m.margin} good ${shouldFollow(m, m.itemId === position?.itemId, e.sing)} newPairs ${idx.pairsInSong(newWords, m.itemId)}` : '\n        match none')
+            (m ? `\n        match ${short(m.itemId, 22)}#${m.slideIndex} p${m.pairs} f${m.fresh} n${m.novel} s${m.stock} c${m.cover.toFixed(2)} h${m.hits} ${m.confidence}/${m.margin} good ${shouldFollow(m, m.itemId === position?.itemId, e.sing)} newPairs ${idx.pairsInSong(newWords, m.itemId)}` : '\n        match none')
         )
       }
       if (look && position && staleMs >= SWITCH_AFTER_MS) {
@@ -713,6 +751,15 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         // Whether the gate would have kept it out: the 20 s singing memory, and the voiced share.
         if (e.sing) staleLines[`${part}Sing`] = (staleLines[`${part}Sing`] ?? 0) + 1
         if (voiced >= SWITCH_VOICED_SHARE) staleLines[`${part}Voiced`] = (staleLines[`${part}Voiced`] ?? 0) + 1
+      }
+      // takeSongLine: a line over the entry bar that the song up holds every word pair of is read inside the song up (songUpHolds).
+      if (rules.held && m && songUpHolds(m, position?.itemId ?? null)) {
+        const reporting = reportingAt(e.at)
+        const hook = rules.hookHold && hookHeld(idx.pairCount(m.itemId), e.at - lastSungAt, idx.pairsInSong(newWords, m.itemId), reporting ? voiced : undefined)
+        const fresh = rules.entryNovel ? Math.min(m.fresh, m.novel) : m.fresh
+        if (!hook && entryRule.observe(m.itemId, e.at, shouldFollow(m, false, e.sing), fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)) {
+          m = idx.match(heardText, position, position.itemId)
+        }
       }
       if (m) {
         const same = m.itemId === position?.itemId
@@ -743,6 +790,14 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         ) {
           // takeSongLine: a song that is one short phrase goes up only while sung, over nothing still sung.
           stop('hook: held')
+        } else if (
+          rules.stock !== '0' &&
+          pulpitOnly(m) &&
+          (rules.stock === 'all' || !segmentSings(kindNow)) &&
+          entryRule.observe(m.itemId, e.at, good, rules.entryNovel && position ? Math.min(m.fresh, m.novel) : m.fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)
+        ) {
+          // takeSongLine: the pulpit's words alone do not put a song up outside an item that sings.
+          stop('entry: pulpit words alone')
         } else if (
           entryRule.observe(
             m.itemId,

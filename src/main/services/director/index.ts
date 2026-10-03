@@ -53,9 +53,12 @@ import {
   fastMove,
   followsSongUp,
   hookHeld,
+  modelHeard,
   newWordsAgree,
   nextListFor,
+  pulpitOnly,
   shouldFollow,
+  songUpHolds,
   staleReturn,
   switchesSooner,
   type SongMatch,
@@ -1026,6 +1029,8 @@ const takeSongLine = (
   heardSinging: boolean,
   searching: SongIndex,
   newWords: string,
+  /** The half minute the match was made over, for `songUpHolds`. */
+  heard: string,
   /** The song the looked-at settled line before this one named, for `announcedEntry`. */
   namedBefore: { itemId: Id; good: boolean } | null = null
 ): boolean => {
@@ -1089,6 +1094,13 @@ const takeSongLine = (
       return false
     }
     switched = true
+  } else if (songUpHolds(match, position?.itemId ?? null)) {
+    // Over the entry bar, but every word pair of it is the song up's too: it is read inside the song up. See `songUpHolds`.
+    const own = searching.match(heard, position, position!.itemId)
+    return own !== null && takeSongLine(own, at, heardSinging, searching, newWords, heard, namedBefore)
+  } else if (pulpitOnly(match) && !segmentSings(tracker.state.kind)) {
+    // The pulpit's words alone, outside an item that sings: a testimony's "praise God". See `pulpitOnly`.
+    return false
   }
   showSlide(match.itemId, match.slideIndex, true, switched ? 'switch' : undefined)
   lastAgreedAt = at
@@ -1461,7 +1473,7 @@ const onLine = (line: TranscriptLine): void => {
      * weak match that the entry rule quite correctly refused, and the second
      * opinion that exists for exactly that case was never asked for once.
      */
-    if (match && takeSongLine(match, at, heardSinging, searching, fresh, namedBefore)) break followSong
+    if (match && takeSongLine(match, at, heardSinging, searching, fresh, heardLately, namedBefore)) break followSong
 
     /*
      * Nothing matched, and the room is singing. Ask.
@@ -1567,6 +1579,8 @@ const onLine = (line: TranscriptLine): void => {
     const songsToName = searching.songs().map((id) => items.get(id)).filter((i): i is ServiceItem => Boolean(i))
     trace('ask-model', { heard: heardLately.slice(-120), songs: songsToName.length })
     const heard = heardLately
+    // What the gate heard as the question went, for `modelHeard`.
+    const heardMusic = modelHeard(gateReporting(at), voicedShare(at), segmentSings(tracker.state.kind))
     void nameSong(ctx(), heard, songsToName)
       .then((named) => {
         naming = false
@@ -1587,6 +1601,11 @@ const onLine = (line: TranscriptLine): void => {
          */
         if (!named || !enabled) return
         if (position && (position.itemId === named || at - lastAgreedAt <= SONG_STALE_MS)) return
+        // Outside an item that sings, only while the gate heard music. See `modelHeard`.
+        if (!heardMusic) {
+          trace('model-refused', { named, heardMusic })
+          return
+        }
         /*
          * And the words have to bear it out.
          *
@@ -1885,7 +1904,10 @@ const start = async (): Promise<void> => {
       novelSwitch: true,
       announcedEntry: true,
       nextList: true,
-      idleOwnSong: true
+      idleOwnSong: true,
+      heldEntry: true,
+      pulpitEntry: true,
+      modelGate: true
     },
     wall: Date.now()
   })

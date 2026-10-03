@@ -33,6 +33,7 @@ const line = (fresh: number, cover: number, novel = fresh): SongMatch => ({
   pairs: fresh,
   fresh,
   novel,
+  stock: 0,
   cover,
   hits: 4
 })

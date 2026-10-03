@@ -164,6 +164,8 @@ export interface SongMatch {
    * for the song up itself it is `pairs` too. See `switchesSooner`.
    */
   novel: number
+  /** Of `pairs`, the ones made of two of the pulpit's own words ("praise God"). See `pulpitOnly`. */
+  stock: number
   /**
    * Words of the heard line found in the slide, as a count.
    *
@@ -223,6 +225,17 @@ export const lyricKeys = (text: string): string[] => {
 }
 
 /**
+ * The words a pulpit says all morning, as sound keys: a pair of two of them is
+ * a song's words and every testimony's. See `pulpitOnly`. "Just", "want" and
+ * "say" are "I just want to say thank you". "Hallelujah" is "holy" once the
+ * vowels go, and "God" is "good", "get" and "got"; "amen" and "bless" are
+ * left out for "am" and "people", which share their keys.
+ */
+const PULPIT_KEYS = new Set(
+  ['god', 'lord', 'jesus', 'christ', 'father', 'holy', 'hallelujah', 'spirit', 'praise', 'thank', 'glory', 'just', 'want', 'say'].map(soundKey)
+)
+
+/**
  * Marks a bigram.
  *
  * Joining two keys with nothing between them makes a pair indistinguishable
@@ -239,6 +252,12 @@ const gramsOf = (keys: string[]): Set<string> => {
     if (i + 1 < keys.length) out.add(`${keys[i]}${PAIR}${keys[i + 1]}`)
   }
   return out
+}
+
+/** Whether a bigram is two of the pulpit's words. */
+const stockPair = (gram: string): boolean => {
+  const [a, b] = gram.split(PAIR)
+  return PULPIT_KEYS.has(a) && PULPIT_KEYS.has(b)
 }
 
 const slideText = (slide: Slide): string =>
@@ -403,8 +422,8 @@ export class SongIndex {
    * chorus is indistinguishable from the first and the slide jumps backwards
    * mid-verse; with it, staying put or moving on is preferred over going back.
    */
-  match(heard: string, from: SongPosition | null = null): SongMatch | null {
-    const path = this.follow(heard, from)
+  match(heard: string, from: SongPosition | null = null, only?: Id): SongMatch | null {
+    const path = this.follow(heard, from, only)
     if (!path.length) return null
     /*
      * Where the choir is, from the end of the line. Whether to believe it,
@@ -452,12 +471,12 @@ export class SongIndex {
    * cost accuracy to gain speed: three consecutive word pairs inside ten words
    * is a great deal harder to collide with than three pairs anywhere in forty.
    */
-  follow(heard: string, from: SongPosition | null = null): SongMatch[] {
+  follow(heard: string, from: SongPosition | null = null, only?: Id): SongMatch[] {
     const keys = lyricKeys(heard)
     if (keys.length < 3 || !this.slides.length) return []
     if (keys.length <= WINDOW_KEYS + WINDOW_STRIDE) {
-      const only = this.score(keys, from, from)
-      return only ? [only] : []
+      const whole = this.score(keys, from, from, only)
+      return whole ? [whole] : []
     }
     const out: SongMatch[] = []
     let at = from
@@ -465,7 +484,7 @@ export class SongIndex {
       const window = keys.slice(start, start + WINDOW_KEYS)
       if (window.length < 3) break
       // `novel` is against the song up, wherever the windows before this one have moved the place.
-      const match = this.score(window, at, from)
+      const match = this.score(window, at, from, only)
       if (!match) continue
       at = match
       const last = out[out.length - 1]
@@ -480,7 +499,8 @@ export class SongIndex {
     return out
   }
 
-  private score(keys: string[], from: SongPosition | null, up: SongPosition | null = from): SongMatch | null {
+  /** `only`: one song's slides alone, for a line the song up holds (`songUpHolds`). */
+  private score(keys: string[], from: SongPosition | null, up: SongPosition | null = from, only?: Id): SongMatch | null {
     // Two keys is a coincidence waiting to happen; a sung line gives more.
     if (keys.length < 3) return null
     const grams = gramsOf(keys)
@@ -497,7 +517,7 @@ export class SongIndex {
     /* Every pair the song up can explain, for `novel`. */
     const upPairs = up ? this.sungPairs.get(up.itemId) : undefined
 
-    let best: { slide: Indexed; score: number; pairs: number; hit: number; fresh: number; novel: number } | null = null
+    let best: { slide: Indexed; score: number; pairs: number; hit: number; fresh: number; novel: number; stock: number } | null = null
     /*
      * The best score each song reached, not the best each slide reached.
      *
@@ -524,15 +544,17 @@ export class SongIndex {
      * So the raw scores are taken first and the prior only sorts out the
      * candidates that were already near the top of them.
      */
-    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number; fresh: number; novel: number }> = []
+    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number; fresh: number; novel: number; stock: number }> = []
     let bestRaw = 0
 
     for (const slide of this.slides) {
+      if (only !== undefined && slide.itemId !== only) continue
       let shared = 0
       let pairs = 0
       let hit = 0
       let fresh = 0
       let novel = 0
+      let stock = 0
       for (const gram of grams) {
         if (!slide.grams.has(gram)) continue
         const idf = this.idf.get(gram) ?? Math.log(2)
@@ -543,6 +565,7 @@ export class SongIndex {
           shared += idf * idf * 2
           if (!held || slide.itemId === held.itemId || !held.grams.has(gram)) fresh += 1
           if (!upPairs || slide.itemId === up!.itemId || !upPairs.has(gram)) novel += 1
+          if (stockPair(gram)) stock += 1
         } else {
           hit += 1
           shared += idf * idf
@@ -552,7 +575,7 @@ export class SongIndex {
 
       const raw = shared / (norm * this.weight(slide.grams))
       if (raw > bestRaw) bestRaw = raw
-      scored.push({ slide, raw, pairs, hit, fresh, novel })
+      scored.push({ slide, raw, pairs, hit, fresh, novel, stock })
     }
     if (!scored.length) return null
 
@@ -565,7 +588,7 @@ export class SongIndex {
      */
     const band = bestRaw * 0.82
 
-    for (const { slide, raw, pairs, hit, fresh, novel } of scored) {
+    for (const { slide, raw, pairs, hit, fresh, novel, stock } of scored) {
       let score = raw
       if (from && raw >= band && slide.itemId === from.itemId) {
         score *= 1.06
@@ -578,7 +601,7 @@ export class SongIndex {
       }
 
       if (score > (bySong.get(slide.itemId)?.score ?? 0)) bySong.set(slide.itemId, { score, slide })
-      if (!best || score > best.score) best = { slide, score, pairs, hit, fresh, novel }
+      if (!best || score > best.score) best = { slide, score, pairs, hit, fresh, novel, stock }
     }
 
     if (!best) return null
@@ -621,6 +644,7 @@ export class SongIndex {
       cover: best.hit / Math.max(1, words),
       fresh: best.fresh,
       novel: best.novel,
+      stock: best.stock,
       hits: best.hit
     }
   }
@@ -1198,6 +1222,115 @@ export const switchesSooner = (
   match.fresh >= SWITCH_PAIRS &&
   (match.novel >= SWITCH_PAIRS || (match.novel >= 1 && newPairs >= 1)) &&
   match.cover >= AGREE_COVER
+
+/**
+ * Whether the song up keeps the screens from a line naming another song,
+ * because it holds every word pair the line shares with that song.
+ *
+ * `SongEntry` asks three fresh pairs, and `fresh` is taken against the slide
+ * up, not the song: any line the song up sings on another slide is fresh
+ * against this one. Two files of one song are that on every line. On s01
+ * (2 Oct, NVIDIA) the list held "In My Life / You Get The Glory" and "I've
+ * Come Back To Say", one medley filed twice, and from 25:26 to 27:37 the room
+ * sang it. "You get the glory, you get the praise" is a slide of both, so the
+ * line naming the file not up carried three fresh pairs and the entry bar
+ * took it: seven entries in two minutes, back and forth, the same words up
+ * each time and the operator's playlist highlight jumping between the files.
+ * The first was right: "I've come back to say" is the second file's own line.
+ *
+ * So with a song up, a line naming another song takes the screens only on a
+ * pair no part of the song up holds (`SongMatch.novel`), as a switch already
+ * must; the whole-line entry the same. A line over the entry bar that the song
+ * up holds is read again inside the song up (`SongIndex.match`'s `only`) and
+ * followed like any line naming it, so the screens go to the song up's own
+ * slide of those words rather than staying where they were. A line under the
+ * bar is untouched: read inside the song up as well, every line naming any
+ * song with a phrase in common moved the slide and counted as agreeing, and
+ * 43 of the logs below changed, with 430 s more song up in spoken parts.
+ * With nothing up there is nothing to hold, and an announced song only ever
+ * goes up over nothing.
+ *
+ * Replayed (song-switch-replay.mjs, HELD=0 against the rule) over 67 follower
+ * logs: every one listed at `hookHeld`, 2 Oct's live s12-s16, s01 to 28:40,
+ * and the lead's 19 slices of 2 Oct. 12 change, song changes 396 -> 374,
+ * switches 105 -> 109, and nothing else moves: entries to a song the song up
+ * does not hold, and the share of placed moments with the right song up (23.7
+ * -> 23.8%) or words on the screens (12.6%), are as they were. The captions,
+ * read where they differ:
+ *
+ *   s01 2 Oct           the six flips after 25:26 gone; I've Come Back To
+ *                       Say stays up, on its own slides, until My Everything
+ *   s14 A, B            Lord You Are Good over the We Worship You / You Are
+ *                       Good medley (which holds all of it) and back, gone;
+ *                       Great Are You Lord over Great Mountains at 34:15,
+ *                       wrong, gone, and I Stand Amazed up 5 and 8 s sooner
+ *   s14 0914, ctx1      the same Lord You Are Good flip and back, gone
+ *   s14 D, wh0925w      We Worship You up 10 s later by the switch, on "you
+ *                       are good all the time"; Lord You Are Good meanwhile
+ *                       on "We worship You for who You are", its own slide
+ *   s14 nv0925w, live-base, sep-base, sep-mdx
+ *                       You Are Great over At The Mention of Your Name, whose
+ *                       slides 4 and 5 are You Are Great word for word, gone;
+ *                       Great Are You Lord 3 s sooner
+ *   s04 rebuilt         two files of Ebenezer, a flip and back, gone
+ *
+ * Words on the screens fall on s01, 62.2 -> 60.6% of its placed moments, and
+ * on three s14 slices, 33.7 -> 32.6%, and rise on four others: where only the
+ * file not up has a slide of just the line being sung ("Thank you, Thank
+ * you"), the song up shows the slide it holds those words on, with more
+ * around them.
+ */
+export const songUpHolds = (match: SongMatch, songUp: Id | null): boolean =>
+  songUp !== null && match.itemId !== songUp && match.novel < 1
+
+/**
+ * Whether every word pair a line shares with the slide it names is two of the
+ * pulpit's words (PULPIT_KEYS): "praise God", "praise the Lord", "just want to
+ * say thank".
+ *
+ * Those pairs are lyrics, and they are what every testimony and prayer says.
+ * On s01 (2 Oct, NVIDIA), in the item after the testimonies, "Can we give God
+ * some praise for healing in the house? Hallelujah. Praise God. Praise God."
+ * put the praise medley Thank You Lord up over nothing on three such pairs,
+ * and at 120:39, in the closing item, a birthday prayer's "And we just want to
+ * say thank you" put up I've Come Back To Say's "I just want to say, thank
+ * You". The gate was no help: 0.64 and 0.36. So outside an item the sheet
+ * calls singing such a line enters nothing; inside one it still does, for a
+ * choir sings "Praise the Lord, oh my soul". It only ever holds an entry:
+ * moving a song already up, a switch and an announced song are as they were.
+ *
+ * Replayed (song-switch-replay.mjs, STOCK=0 against the rule) over 70
+ * follower logs: those two entries go and nothing else changes. Asked in every
+ * item (STOCK=all, before "just", "want" and "say" were among the words) it
+ * also took out six flips on s05 (14 Sep) between You Are
+ * Good and Dependable God / Jesus You Are So Good while the choir sang "Jesus,
+ * you are good"; asked outside singing items, no line of a real song in the
+ * 70 is made of these pairs alone.
+ */
+export const pulpitOnly = (match: SongMatch): boolean => match.pairs > 0 && match.stock >= match.pairs
+
+/**
+ * Whether a song the model named is taken, by what the gate heard as it was
+ * asked: outside an item the sheet calls singing, only while it heard music.
+ *
+ * The model is asked whenever nothing is up and a set seems to be running,
+ * and a set seems to run for three minutes after any line matched a lyric,
+ * which a testimony's "thank God" does. On s01 (2 Oct) it was asked every
+ * half minute through the testimonies and into The WORD, and at 60:45, on "So
+ * I just want to thank God" with the gate at 0.09, it named Thank You Lord and
+ * the line's "just want" and "want thank" bore it out.
+ *
+ * Replayed (MODEL_GATE=0 against the rule) over 70 follower logs, six model
+ * entries go and nothing else changes, all of them over speech: that one;
+ * Shine, Jesus, Shine in s12's Bible study on "Let's read verse 5", on two
+ * runs; Hosanna in s15's sermon on "the King of Kings and Lord of Lords"; and
+ * Adonai on two runs of s14, in the prayer that opens The WORD after the song
+ * had ended, "we glorify you, we magnify you ... as we stand on this last
+ * Sunday of August". With `pulpitOnly`'s first entry, a song up in spoken
+ * parts 14142 -> 13775 s.
+ */
+export const modelHeard = (gateReporting: boolean, voicedShare: number, singingItem: boolean): boolean =>
+  !gateReporting || singingItem || voicedShare >= SWITCH_VOICED_SHARE
 
 /**
  * The most distinct word pairs a song's whole lyric can hold and be a hook:

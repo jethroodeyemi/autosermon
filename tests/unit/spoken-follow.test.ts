@@ -24,6 +24,7 @@ const line = (pairs: number): SongMatch => ({
   pairs,
   fresh: 0,
   novel: 0,
+  stock: 0,
   cover: 0.3,
   hits: 2
 })
