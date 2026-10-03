@@ -361,6 +361,38 @@ export const normaliseNumberWords = (text: string): string => {
  * is invented: the book and the chapter were already read, and this only says
  * which verses of that chapter were asked for.
  */
+/**
+ * Three numbers after a book, read the one way they can be.
+ *
+ * "Psalm chapter one three eight verse" is Psalm 138 said a digit at a time,
+ * and "Philippians four four nineteen" is 4:19 with the chapter said twice.
+ * Read as their first two, chapter and verse, they put Psalm 1:3 and
+ * Philippians 4:4 on the screens on s14 of 2 October, a second before the
+ * verse that was meant — from the unsettled words, and on another run from
+ * the settled ones. Three single digits that make a chapter of the book are
+ * that chapter; a chapter said twice and then a verse of it is that verse.
+ * Anything else is left for the rules after this, so "2 Peter 3 9 6", a word
+ * still being revised on its way to "3 9 says", is still 3:9.
+ */
+const threeNumbers = (whole: string, name: string, a: string, b: string, c: string, offset: number, all: string): string => {
+  if (!BOOK_WORDS.has(name.toLowerCase().replace(/\./g, ''))) return whole
+  const book = findBook(name)
+  if (!book) return whole
+  const digits = `${a}${b}${c}`
+  if (digits.length === 3 && Number(digits) >= 100 && Number(digits) <= book.chapters) return `${name} ${digits}`
+  const chapter = Number(a)
+  const verse = Number(c)
+  /*
+   * Not when a verse is named after them: "Psalms 107 107 7 verse 29" is the
+   * chapter said three times and verse 29, and the 7 is no verse.
+   */
+  const named = /^\s*,?\s*(?:verses?|versus)\b|^\s*[:\-–]\s*\d/i.test(all.slice(offset + whole.length))
+  if (a === b && !named && chapter >= 1 && chapter <= book.chapters && verse >= 1 && verse <= verseCount(book.index, chapter)) {
+    return `${name} ${chapter}:${verse}`
+  }
+  return whole
+}
+
 export const canonicaliseRefs = (text: string): string =>
   text
     .replace(
@@ -369,6 +401,7 @@ export const canonicaliseRefs = (text: string): string =>
     )
     .replace(/\bchapters?\s+(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
     .replace(/\bchapters?\s+(\d+)/gi, '$1')
+    .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})\b/g, threeNumbers)
     /*
      * And not onto a reference already built, which is how a preacher saying
      * it twice lost it.
@@ -389,31 +422,9 @@ export const canonicaliseRefs = (text: string): string =>
       '$1:$2-$3'
     )
     .replace(/(?<![:\-])(\d+)\s*,?\s*(?:and\s+|from\s+)?(?:verses?|versus)\s+(\d+)/gi, '$1:$2')
-    /*
-     * "John three sixteen" once the numbers are digits.
-     *
-     * Not the first two of three numbers that read better another way:
-     * "Psalm chapter one three eight verse" is Psalm 138 said a digit at a
-     * time, and "Philippians four four nineteen" is 4:19 with the chapter said
-     * twice. Read as chapter and verse they put Psalm 1:3 and Philippians 4:4
-     * on the screens on s14 of 2 October, a second before the verse that was
-     * meant. A third number that reads no other way is a word still being
-     * revised — "2 Peter 3 9 6" on its way to "3 9 says" — and the two before
-     * it stand.
-     */
-    .replace(
-      /\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b(?=(?:\s+(\d{1,3})\b)?)/g,
-      (whole, book: string, c: string, v: string, next: string | undefined) => {
-        if (!BOOK_WORDS.has(book.toLowerCase().replace(/\./g, ''))) return whole
-        const named = findBook(book)
-        if (next !== undefined && named) {
-          // The chapter said twice, and then its verse.
-          if (c === v && Number(next) >= 1 && Number(next) <= verseCount(named.index, Number(c))) return whole
-          // A chapter said a digit at a time.
-          if (`${c}${v}${next}`.length === 3 && Number(`${c}${v}${next}`) <= named.chapters) return whole
-        }
-        return `${book} ${c}:${v}`
-      }
+    // "John three sixteen" once the numbers are digits.
+    .replace(/\b([A-Za-z][A-Za-z.']{1,14})\s+(\d{1,3})\s+(\d{1,3})\b/g, (whole, book: string, c: string, v: string) =>
+      BOOK_WORDS.has(book.toLowerCase().replace(/\./g, '')) ? `${book} ${c}:${v}` : whole
     )
     .replace(/(\d+:\d+)\s*(?:-|–|through|thru|to|until)\s*(\d+)/gi, '$1-$2')
 
@@ -1482,8 +1493,23 @@ export const createDetector = (
   const OPENER_AFTER_VERSE_MS = 90_000
   let versesUp: Array<{ chapter: string; at: number }> = []
   const chapterOf = (ref: string): string => ref.split(':')[0].trim().toLowerCase()
-  const verseOfChapterUp = (detection: Detection): boolean =>
-    versesUp.some((v) => v.chapter === chapterOf(detection.ref) && Date.now() - v.at < OPENER_AFTER_VERSE_MS)
+  /*
+   * Or of a chapter this one is the front of, a moment ago: "Psalm chapter
+   * one", settled on s14 just after Psalm 138:8 went up, is "one three eight"
+   * said again and cut, not Psalm 1.
+   */
+  const CHAPTER_FRONT_MS = 15_000
+  const verseOfChapterUp = (detection: Detection): boolean => {
+    const chapter = chapterOf(detection.ref)
+    const front = /^(.*\D)(\d+)$/.exec(chapter)
+    return versesUp.some((v) => {
+      const age = Date.now() - v.at
+      if (v.chapter === chapter) return age < OPENER_AFTER_VERSE_MS
+      if (!front || age >= CHAPTER_FRONT_MS) return false
+      const other = /^(.*\D)(\d+)$/.exec(v.chapter)
+      return !!other && other[1] === front[1] && other[2].length > front[2].length && other[2].startsWith(front[2])
+    })
+  }
   /*
    * The passages tier 1 raised lately, with their words, so tier 2 can tell a
    * reading of one of them from another verse that happens to share its words.
@@ -2825,7 +2851,17 @@ export const createDetector = (
        */
       const unfinished = previous ? endsOnBookName(previous) : false
       if (previous && arrived && (unfinished || !/[.!?]["')\]]*\s*$/.test(previous))) {
-        emit(newlySaid(preferVerses(tier1(`${previous} ${arrived}`)), before))
+        /*
+         * A chapter the join reads at the end of these words waits for its
+         * verse like one the line reads there (see `provisional`). The join
+         * put it straight up: on the s13 re-play of 2 October "we have a" /
+         * "We have example of Sarah in Genesis chapter 8." went up as Genesis
+         * 8:1 five seconds before the Genesis 18:12 being said.
+         */
+        const joined = newlySaid(preferVerses(tier1(`${previous} ${arrived}`)), before)
+        const waits = (d: Detection): boolean => isChapterOpener(d) && (provisional.some((p) => p.ref === d.ref) || trailing || nearEnd(d))
+        for (const d of joined) if (waits(d) && !provisional.some((p) => p.ref === d.ref)) provisional.push(d)
+        emit(joined.filter((d) => !waits(d)))
       }
 
       // A verse this line cited, read in the words it was cited in (see slipCorrected).

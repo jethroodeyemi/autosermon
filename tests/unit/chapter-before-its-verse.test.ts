@@ -201,6 +201,50 @@ describe('three numbers after a book, still being said', () => {
   })
 })
 
+describe('a chapter read by the join across the cut', () => {
+  /*
+   * The s13 re-play of 2 October: the window before ended "we have a" with no
+   * full stop, so the new words were joined to it and read again, and that
+   * reading put Genesis 8:1 straight up, past the wait.
+   */
+  it('waits like one the line reads', () => {
+    const found = raised((d, wait) => {
+      d.onFinalLine('Then viewing things from the lens of nature and time, we have a')
+      wait(3_500)
+      const settled = 'Then viewing things from the lens of nature and time, we have a We have example of Sarah in Genesis chapter 8.'
+      d.onFinalLine(settled)
+      wait(700)
+      d.onProvisionalLine(`${settled} Eighteen`)
+      wait(400)
+      d.onProvisionalLine(`${settled} Eighteen verse twelve`)
+      wait(2_000)
+      d.onProvisionalLine(`${settled} Eighteen verse twelve the Bible say that Sarah laughed`)
+      wait(1_400)
+      d.onFinalLine(`${settled} Genesis 18 verse 12, the Bible says that Sarah laughed.`)
+    })
+    expect(found.map(([ref]) => ref)).toEqual(['Genesis 18:12'])
+  })
+})
+
+describe('the front of a chapter just named', () => {
+  /* s14, 2 October: "Psalm chapter one" settled a moment after Psalm 138:8 went up. */
+  it('is not that chapter', () => {
+    const found = raised((d, wait) => {
+      d.onProvisionalLine('Can we open the book of Psalm chapter one three eight verse eight')
+      wait(3_000)
+      d.onFinalLine('He is perfect in his work. Can we open the book of Psalm chapter one')
+      wait(1_000)
+      d.onProvisionalLine('He is perfect in his work. Can we open the book of Psalm chapter one some won\'t read this')
+    })
+    expect(found.map(([ref]) => ref)).toEqual(['Psalms 138:8'])
+  })
+
+  it('reads three digits as the chapter they make', () => {
+    const found = raised((d) => d.onFinalLine('Can we open the book of Psalm chapter one three eight verse'))
+    expect(found.map(([ref]) => ref)).not.toContain('Psalms 1:3')
+  })
+})
+
 describe('a book name at the end of one window', () => {
   /*
    * s08, 1379 s. The previous window ended "thank him again in Luke." and was
