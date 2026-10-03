@@ -107,6 +107,9 @@ export const OutputsCard: React.FC = () => {
         !program.outputs.some((o) => !o.windowed && o.displayId === d.id)
     )
 
+  /** A screen whose monitor is unplugged: it keeps its settings and waits for it. */
+  const disconnected = (o: Output): boolean => !o.windowed && o.displayId !== null && !displays.some((d) => d.id === o.displayId)
+
   /** The theme currently painting an output, for the tile's caption; a stage screen's layout. */
   const themeNameFor = (o: Output): string =>
     isStageOutput(o)
@@ -135,11 +138,11 @@ export const OutputsCard: React.FC = () => {
             label: o.blackout ? 'End blackout' : 'Black out',
             onSelect: () => void patch(o.id, { blackout: !o.blackout })
           },
-          ...(o.windowed
+          ...(o.windowed || disconnected(o)
             ? [
                 { sep: true },
                 {
-                  label: 'Remove placeholder',
+                  label: o.windowed ? 'Remove placeholder' : 'Remove screen',
                   danger: true,
                   onSelect: () =>
                     void run('Could not remove that output.', () =>
@@ -171,7 +174,7 @@ export const OutputsCard: React.FC = () => {
             size="sm"
             variant="subtle"
             disabled={busy}
-            title="Adds stage, back screen, livestream and audience"
+            title="Adds stage, confidence monitor, livestream and audience screens"
             onClick={() =>
               void run('Could not set up the sample screens.', () =>
                 window.autosermon['program:setupScreens']()
@@ -237,6 +240,25 @@ export const OutputsCard: React.FC = () => {
             </div>
           )
         })}
+
+        {program.outputs.filter(disconnected).map((o) => (
+          <div
+            key={o.id}
+            className={c.monitor}
+            data-output={o.id}
+            data-disconnected=""
+            onContextMenu={(e) => openAt(e, surfaceMenu(o, o.name))}
+            title={`${o.name} — right-click for options`}
+          >
+            <span className={c.monitorTop}>
+              <Badge>Disconnected</Badge>
+              <span />
+            </span>
+            <span className={c.monitorScreen} />
+            <span className={c.monitorName}>{o.monitor?.label ? `${o.name} · ${o.monitor.label}` : o.name}</span>
+            <span className={c.monitorRes}>{o.monitor ? `${o.monitor.width}×${o.monitor.height}` : themeNameFor(o)}</span>
+          </div>
+        ))}
 
         {program.outputs
           .filter((o) => o.windowed)

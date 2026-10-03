@@ -697,7 +697,7 @@ test('each output paints the scripture layout it was given', async () => {
   await invoke(h.page, 'library:deleteLayout', plain.id).catch(() => undefined)
 })
 
-test('a monitor whose id changed comes back as one screen, not two', async () => {
+test('a monitor whose id changed comes back as one screen, not two; an unplugged screen waits, disconnected', async () => {
   /*
    * Windows hands a monitor a new display id across a reboot, a driver update
    * or a cable swap. The app used to read the stored output as pointing at
@@ -705,6 +705,12 @@ test('a monitor whose id changed comes back as one screen, not two', async () =>
    * physical screen — so "Display 1" appeared twice in the output menu and in
    * Settings, one themed and one not, and the operator had no way to tell
    * which one their theme was on.
+   *
+   * A screen remembers its monitor by name and size, so the monitor coming
+   * back under another id takes its own screen again. A screen whose monitor
+   * is not plugged in at all is kept, whatever it has on it, shown as
+   * disconnected: it used to be dropped at launch unless it carried a theme,
+   * so a projector unplugged at home lost its setup by Sunday.
    *
    * The stored setup is edited on disk between launches because that is
    * exactly what a display-id change looks like to the app: a settings file
@@ -717,6 +723,7 @@ test('a monitor whose id changed comes back as one screen, not two', async () =>
   const before = await invoke<Output[]>(h.page, 'program:outputs')
   const real = before.find((o) => !o.windowed && o.displayId !== null)
   test.skip(!real, 'this machine reports no monitors')
+  expect(real!.monitor, 'a screen on a monitor remembers it').toMatchObject({ label: expect.any(String), width: expect.any(Number) })
 
   const profile = h.userData
   await h.app.close()
@@ -725,14 +732,17 @@ test('a monitor whose id changed comes back as one screen, not two', async () =>
   const saved = JSON.parse(readFileSync(file, 'utf8')) as Settings
   const stored = saved.display.outputs
   const mine = stored.find((o) => o.id === real!.id)!
+  const away = (label: string): Output['monitor'] => ({ label, width: 1280, height: 720 })
 
-  // Two ghosts: one whose monitor is gone and that carries a theme the
-  // operator set, one whose monitor is gone with nothing on it at all.
   saved.display.outputs = [
-    ...stored,
-    { ...mine, id: `${P}-ghost-themed`, name: `${P} Ghost themed`, displayId: 987654, themeId: `${P}-theme` },
+    // The real monitor's screen, stored under an id the monitor no longer has.
+    ...stored.map((o) => (o.id === mine.id ? { ...o, name: `${P} Renumbered`, displayId: 987650 } : o)),
+    // Three whose monitors are not plugged in: themed, bare, and a stage screen.
+    { ...mine, id: `${P}-ghost-themed`, name: `${P} Ghost themed`, displayId: 987654, themeId: `${P}-theme`, monitor: away(`${P} Projector`) },
     { ...mine, id: `${P}-ghost-bare`, name: `${P} Ghost bare`, displayId: 987655, themeId: null,
-      scriptureLayoutId: null, notesLayoutId: null }
+      scriptureLayoutId: null, notesLayoutId: null, monitor: away(`${P} Foyer TV`) },
+    { ...mine, id: `${P}-ghost-stage`, name: `${P} Ghost stage`, displayId: 987656, themeId: null,
+      scriptureLayoutId: null, notesLayoutId: null, role: 'stage', stageLayoutId: null, monitor: away(`${P} Stage TV`) }
   ]
   writeFileSync(file, JSON.stringify(saved, null, 2), 'utf8')
 
@@ -740,27 +750,47 @@ test('a monitor whose id changed comes back as one screen, not two', async () =>
   const after = await invoke<Output[]>(h.page, 'program:outputs')
 
   // No monitor is claimed twice: that is the bug, stated directly.
-  const onMonitors = after.filter((o) => !o.windowed && o.displayId !== null).map((o) => o.displayId)
+  const onMonitors = after.filter((o) => !o.windowed && o.displayId !== null && o.displayId < 900000).map((o) => o.displayId)
   expect(
     new Set(onMonitors).size,
     `two outputs claim the same monitor: ${JSON.stringify(after.map((o) => [o.name, o.displayId]))}`
   ).toBe(onMonitors.length)
 
-  // The themed ghost was adopted by a real monitor, or kept pointing at none.
-  const themedGhost = after.find((o) => o.id === `${P}-ghost-themed`)
-  expect(themedGhost, 'a screen the operator had themed was thrown away').toBeDefined()
+  // The renumbered monitor took its own screen back, settings and all; no second screen was made for it.
+  expect(after.find((o) => o.id === mine.id)).toMatchObject({ name: `${P} Renumbered`, displayId: real!.displayId })
+  expect(after.filter((o) => o.displayId === real!.displayId)).toHaveLength(1)
 
-  // The bare one was residue, and residue does not earn a row in the menu.
-  expect(
-    after.find((o) => o.id === `${P}-ghost-bare`),
-    'an un-themed output pointing at no monitor is left over from an id change, not a setting'
-  ).toBeUndefined()
+  // The unplugged ones wait, disconnected, with what they had.
+  expect(after.find((o) => o.id === `${P}-ghost-themed`)).toMatchObject({ displayId: 987654, themeId: `${P}-theme` })
+  expect(after.find((o) => o.id === `${P}-ghost-bare`), 'an unplugged screen was thrown away').toMatchObject({ displayId: 987655 })
+  expect(after.find((o) => o.id === `${P}-ghost-stage`), 'an unplugged stage screen was thrown away').toMatchObject({ role: 'stage' })
 
   // The placeholder is untouched by any of this.
   expect(after.find((o) => o.id === themed.id)?.name).toBe(`${P} Themed screen`)
 
+  // Settings shows them as disconnected, and one whose monitor is gone for good is removed there.
+  await h.page.evaluate(() => {
+    const S = (window as unknown as {
+      __STORE__: { getState: () => { setSettingsPage: (p: string) => void } }
+    }).__STORE__
+    S.getState().setSettingsPage('display')
+  })
+  const tile = h.page.locator(`[data-disconnected][data-output="${P}-ghost-bare"]`)
+  await expect(tile).toBeVisible()
+  await expect(tile).toContainText('Disconnected')
+  await expect(tile).toContainText(`${P} Foyer TV`)
+  await tile.click({ button: 'right' })
+  const menu = h.page.locator('[role="menu"]').last()
+  await menu.getByText('Remove screen', { exact: true }).click()
+  await expect.poll(async () => (await invoke<Output[]>(h.page, 'program:outputs')).some((o) => o.id === `${P}-ghost-bare`)).toBe(false)
+
+  // A connected monitor still cannot be removed, only switched off.
+  await expect(invoke(h.page, 'program:removeOutput', mine.id)).rejects.toThrow(/connected display cannot be removed/)
+
+  await invoke(h.page, 'program:updateOutput', mine.id, { name: real!.name })
   await invoke(h.page, 'program:removeOutput', themed.id)
-  await invoke(h.page, 'program:removeOutput', `${P}-ghost-themed`).catch(() => undefined)
+  await invoke(h.page, 'program:removeOutput', `${P}-ghost-themed`)
+  await invoke(h.page, 'program:removeOutput', `${P}-ghost-stage`)
 })
 
 test('the screen AutoSermon itself is on starts switched off, every launch', async () => {

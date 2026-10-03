@@ -27,6 +27,7 @@ import type {
 import { MAX_LOOKS, applyLook, coerceLook, coerceLooks, freeLookName, lookFromOutputs, withScreen, withoutScreen } from '../../shared/looks'
 import { passageOf } from '../../shared/passage'
 import { nextScriptureOf, nextSlideOf } from '../../shared/stage'
+import { missingFor } from '../../shared/monitors'
 import {
   coerceProgramMessage,
   expiredMessages,
@@ -167,8 +168,16 @@ const readOutput = (raw: unknown, index: number): Output => {
     // A screen saved before stage screens existed faces the congregation, as it always did.
     role: o.role === 'stage' ? 'stage' : 'audience',
     stageLayoutId: idOrNull(o.stageLayoutId),
-    background: screenColour(o.background)
+    background: screenColour(o.background),
+    monitor: readMonitor(o.monitor)
   }
+}
+
+/** A remembered monitor, when it can be read. */
+const readMonitor = (raw: unknown): Output['monitor'] => {
+  const m = raw as { label?: unknown; width?: unknown; height?: unknown } | null | undefined
+  if (!m || typeof m.label !== 'string' || typeof m.width !== 'number' || typeof m.height !== 'number') return null
+  return { label: m.label.slice(0, 200), width: Math.round(m.width), height: Math.round(m.height) }
 }
 
 /**
@@ -510,8 +519,9 @@ const ensureOutputs = (): Output[] => {
    */
   for (const display of free()) {
     if (!arrived.has(display.id)) continue
-    const adopt = missing.shift()
-    if (!adopt) break
+    const adopt = missingFor(missing, display)
+    if (!adopt) continue
+    missing.splice(missing.indexOf(adopt), 1)
     place(adopt, display)
   }
 
@@ -548,25 +558,21 @@ const ensureOutputs = (): Output[] => {
   }
 
   /*
-   * Outputs whose monitor is still missing keep everything they had,
-   * including which monitor it was, so the same screen plugged back in takes
-   * up where it left off — during a service, a cable that is pulled and pushed
-   * back must not cost a church its setup.
-   *
-   * On the first look of a launch, one with nothing configured on it is
-   * dropped instead: an un-themed entry pointing at no monitor is not a
-   * setting anybody made — it is the residue of a display id that changed —
-   * and leaving it behind is what put a second dead "Display 1" in the menu.
-   *
-   * Only when the machine can actually see a monitor. A laptop with the lid
-   * shut reports none, and clearing the operator's setup because a screen
-   * blanked would be far worse than carrying a stale entry for one launch.
+   * Outputs whose monitor is still missing keep everything they had — name,
+   * themes, layers, their place in every look — and wait, shown as
+   * disconnected, until that monitor is back. A projector unplugged at home on
+   * Saturday is the church's screen again on Sunday morning; only the operator
+   * removes one (Settings → Outputs, on its right-click menu).
    */
-  if (firstLook && all.length > 0) {
-    const themed = (o: Output): boolean => Boolean(o.themeId || o.scriptureLayoutId || o.notesLayoutId)
-    const dropped = new Set(missing.filter((o) => !themed(o)).map((o) => o.id))
-    if (dropped.size > 0) {
-      state.outputs = state.outputs.filter((o) => !dropped.has(o.id))
+
+  // Each screen on a monitor remembers it by name and size, to know it again under another id.
+  for (const o of state.outputs) {
+    if (o.windowed || o.displayId === null) continue
+    const display = all.find((d) => d.id === o.displayId)
+    if (!display) continue
+    const seen = { label: display.label, width: display.bounds.width, height: display.bounds.height }
+    if (o.monitor?.label !== seen.label || o.monitor?.width !== seen.width || o.monitor?.height !== seen.height) {
+      o.monitor = seen
       changed = true
     }
   }
@@ -1855,13 +1861,15 @@ const mod: ServiceModule = {
       const target = outputs.find((o) => o.id === id)
       if (!target) throw new Error('That output no longer exists.')
       /*
-       * A monitor cannot be removed, only unplugged.
+       * A connected monitor cannot be removed, only switched off.
        *
-       * Display-backed outputs exist because the screen does; deleting one
-       * would just have it reappear. Placeholders are the ones an operator
-       * made, so they are the ones an operator can throw away.
+       * Its output exists because the screen does; deleting it would just have
+       * it reappear. Placeholders are the ones an operator made, and a
+       * disconnected screen is one whose monitor may be gone for good: those
+       * the operator can throw away.
        */
-      if (!target.windowed) {
+      const connectedNow = target.displayId !== null && displays().some((d) => d.id === target.displayId)
+      if (!target.windowed && connectedNow) {
         throw new Error('A connected display cannot be removed. Switch it off instead.')
       }
       state.outputs = outputs.filter((o) => o.id !== id)

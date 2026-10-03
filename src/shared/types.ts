@@ -1129,6 +1129,12 @@ export interface Output {
    * screen. Absent or null is black.
    */
   background?: string | null
+  /**
+   * The monitor it was last on, by its name and size: how the screen is known
+   * again when that monitor comes back, even under another display id. Null
+   * for a placeholder, or a screen not yet on a monitor.
+   */
+  monitor?: { label: string; width: number; height: number } | null
 }
 
 export type OutputRole = 'audience' | 'stage'
