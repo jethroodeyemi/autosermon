@@ -446,6 +446,8 @@ const StillText: React.FC<{
   ], layer.style.fontFamily, deferFit)
 
   const css = slideTextCss(layer.style, scale)
+  // Tracking is in ems of the type, so it is set where the size is: on the box it was ems of the box's own 12px.
+  const tracking = css.letterSpacing
   const typing = editing && !!onEditText
 
   return (
@@ -453,6 +455,7 @@ const StillText: React.FC<{
       ref={boxRef}
       style={{
         ...css,
+        letterSpacing: undefined,
         width: '100%',
         height: '100%',
         display: 'flex',
@@ -473,6 +476,7 @@ const StillText: React.FC<{
           innerRef={innerRef}
           text={layer.text}
           fontSize={fitted}
+          letterSpacing={tracking}
           onChange={(text) => onEditText?.(layer.id, text)}
         />
       ) : (
@@ -480,6 +484,7 @@ const StillText: React.FC<{
         ref={innerRef}
         style={{
           fontSize: fitted,
+          letterSpacing: tracking,
           whiteSpace: 'pre-wrap',
           textWrap: 'balance',
           /*
@@ -528,8 +533,9 @@ const EditableText: React.FC<{
   innerRef: React.RefObject<HTMLDivElement>
   text: string
   fontSize: number
+  letterSpacing?: React.CSSProperties['letterSpacing']
   onChange: (text: string) => void
-}> = ({ innerRef, text, fontSize, onChange }) => {
+}> = ({ innerRef, text, fontSize, letterSpacing, onChange }) => {
   const initial = useRef(text)
   useLayoutEffect(() => {
     const el = innerRef.current
@@ -557,6 +563,7 @@ const EditableText: React.FC<{
       onDoubleClick={(e) => e.stopPropagation()}
       style={{
         fontSize,
+        letterSpacing,
         whiteSpace: 'pre-wrap',
         textWrap: 'balance',
         overflowWrap: 'anywhere',
@@ -666,12 +673,14 @@ const LayerView: React.FC<{
           : timerDisplay(timerSeconds)
       // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
       const css = slideTextCss(layer.style, scale)
+      const tracking = css.letterSpacing
       const align = layer.style.align
       return (
         <div
           data-timer-blink={overrun && layer.onOverrun === 'blink' ? '' : undefined}
           style={{
             ...css,
+            letterSpacing: undefined,
             width: '100%',
             height: '100%',
             display: 'flex',
@@ -683,9 +692,11 @@ const LayerView: React.FC<{
           }}
         >
           {layer.showSessionName && timerLabel && (
-            <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale * 0.18, opacity: 0.7 }}>{timerLabel}</span>
+            <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale * 0.18, opacity: 0.7, letterSpacing: tracking }}>
+              {timerLabel}
+            </span>
           )}
-          <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale }}>
+          <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale, letterSpacing: tracking }}>
             {timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun ? '' : value}
           </span>
         </div>
