@@ -68,6 +68,19 @@ describe('themeItemSlide', () => {
     const onScreen = applyThemeToSlide(itemThemed, theme('screen', []))
     expect(onScreen.layers.filter(isThemeLayer)).toHaveLength(0)
   })
+
+  it('replaces the slide’s background and keeps its pictures, as ProPresenter does', () => {
+    /*
+     * A presentation's pictures are objects on its slides, and a screen's
+     * theme restyles words: the photo on an announcement stays on the
+     * livestream, while a background the theme replaces is the theme's to set.
+     */
+    const picture = { ...logo, id: 'photo', kind: 'image', name: 'Photo', assetId: 'a1' } as unknown as Layer
+    const slide = { ...textSlide('Welcome'), background: { type: 'image' as const, value: '', assetId: 'bg' } }
+    const onScreen = applyThemeToSlide({ ...slide, layers: [picture, ...slide.layers] }, theme('lower-third', []))
+    expect(onScreen.background).toEqual({ type: 'solid', value: '#123456' })
+    expect(onScreen.layers.find((l) => l.id === 'photo')).toBe(picture)
+  })
 })
 
 describe('folderTree', () => {
