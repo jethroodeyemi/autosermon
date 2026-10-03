@@ -1,16 +1,13 @@
-## Props, messages and a library that holds the playlists
-- Props: lower thirds, logos and scrolling tickers that stay above the slides until you take them down, made in the props editor.
-- Messages: a line over everything else for a while, with blanks you fill in, sent from the desk or from a phone.
-- Each screen can show its own layers: media, slides, props and messages.
-- Clear buttons for each layer, in the order they stack, beside Clear all.
-- The Library tab holds the playlists beside the folders.
-- Select several media files at once, and move, delete or add them as slides together.
-- Sign in, and AI works through AutoSermon Cloud without a key of your own.
-- When the preacher names an installed Bible version, it becomes the one in use.
-- The built-in scripture, AI notes and screen themes have no background, so the media layer shows behind them.
-- On Windows and Linux, the menus sit in the window's own title bar.
-- The Service tab is now Presentation, and Scripture theme is on the Bible screen.
-- ProPresenter songs come in with no background, as in ProPresenter, and a presentation's pictures stay with its slides, out of Media.
-- A new schedule asks for its name and leaves the one you had; click a schedule's name to rename it.
-- Double-clicking a media tile no longer adds a slide.
-- Fixes: PowerPoint imports go to the folder you choose, setup no longer picks your own screen for the output, and a slide's Theme changes that slide only.
+## Stage screens, an assistant that runs the app, and sharper following
+- Stage screens: current and next slide, notes, clock, timer and a stage message, in layouts made in the stage editor.
+- Slide actions: a slide can clear a layer, start a timer, show a prop or message, or change the stage layout as it goes live.
+- Fit modes for media: Fit, Fill, Stretch, Blur and Custom, set per file in the new media bin.
+- The assistant can do anything you can do in the window, and asks before it removes or changes anything.
+- Lighter on small computers: quicker to start, and less memory and processor during a service.
+- Songs: two copies of one song no longer flip back and forth, and testimonies and prayers no longer put a song up.
+- A song sung before the sheet reaches its item is found in that item's playlist.
+- A sermon without slides stays on the sermon past its printed end while scripture is still being read.
+- Verses: a range's end, a list of chapters and a corrected reference are read as they were meant.
+- Session types any church uses, and an anonymous daily check-in you can turn off in Settings › Account.
+- An update shows a window while it installs.
+- Fixes: Stop when the speech engine is behind, a removed Bible keeping its star, the open item's outline in the library, and the transcript covering the list.

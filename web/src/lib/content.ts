@@ -241,7 +241,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.1'
+export const APP_VERSION = '1.0.2'
 
 export interface Download {
   os: string
@@ -321,6 +321,28 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.2',
+    date: 'October 3, 2026',
+    title: 'Stage screens, an assistant that runs the app, and sharper following',
+    items: [
+      { kind: 'NEW', text: 'Stage screens: current and next slide, notes, clock, timer and a stage message, in layouts made in the stage editor. A screen can show another screen live.' },
+      { kind: 'NEW', text: 'Slide actions: a slide can clear a layer, start a timer, show a prop or message, or change the stage layout as it goes live.' },
+      { kind: 'NEW', text: 'Fit modes for media: Fit, Fill, Stretch, Blur and Custom, set per file in the new media bin.' },
+      { kind: 'NEW', text: 'The assistant can do anything you can do in the window, and asks before it removes or changes anything.' },
+      { kind: 'NEW', text: 'An anonymous daily check-in, with the version and country only, which you can turn off in Settings › Account.' },
+      { kind: 'NEW', text: 'An update shows a window while it installs, so the app is not mistaken for closed.' },
+      { kind: 'CHANGE', text: 'Lighter on small computers: quicker to start, and less memory and processor during a service.' },
+      { kind: 'CHANGE', text: 'Session types any church uses: Songs, Sermon, Prayer, Scripture reading, Communion, Announcements, Offering, Closing.' },
+      { kind: 'CHANGE', text: 'A song sung before the sheet reaches its item is found in that item’s playlist.' },
+      { kind: 'CHANGE', text: 'A sermon without slides stays on the sermon past its printed end while scripture is still being read.' },
+      { kind: 'FIX', text: 'Two copies of one song no longer flip the screens back and forth, and testimonies and prayers no longer put a song up.' },
+      { kind: 'FIX', text: 'A song still being sung stays up when the printed time moves the service on.' },
+      { kind: 'FIX', text: 'Verses: the end of a range, a list of chapters, a corrected reference and a verse one said outright are read as they were meant.' },
+      { kind: 'FIX', text: 'Stopping transcription when the speech engine is behind no longer closes the app.' },
+      { kind: 'FIX', text: 'A removed Bible no longer keeps its star, the open item is outlined in the library, and the transcript no longer covers the list.' }
+    ]
+  },
   {
     v: '1.0.1',
     date: 'September 30, 2026',
