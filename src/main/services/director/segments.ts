@@ -150,6 +150,22 @@ const PREACHING_GAP_MAX_MS = 10 * 60_000
  */
 const PREACHING_HOLDS_MS = 45 * 60_000
 
+/**
+ * How long a sermon without a deck may go without reading scripture out or
+ * sounding like preaching before it is taken to be over. See `sermonGoesOn`.
+ *
+ * In the four sermons with a detector log from 2-3 Oct the longest wait from
+ * one to the next was eight and a half minutes (s16, 4528 to 5033 s); on s01 it
+ * was six (4897 to 5246 s). So ten, the most the deck's pace is allowed.
+ */
+const SERMON_QUIET_MS = PREACHING_GAP_MAX_MS
+
+/**
+ * The weight of a spoken handover. A singing item's sung vote is 0.7 and a
+ * matched lyric 0.6; what reaches this is somebody calling the next item up.
+ */
+const HANDOVER_WEIGHT = 0.8
+
 /** How far ahead of its printed start an item may be entered on what is heard. See startsSoon. */
 const EARLY_ENTRY_MINUTES = 5
 
@@ -561,6 +577,51 @@ export class SegmentTracker {
     return now - this.lastPreached < gap
   }
 
+  /** When this item last sounded like a sermon: scripture read out, or a preaching cue. */
+  private lastSermonWord = 0
+
+  /*
+   * A sermon with no deck still going: in the last ten minutes it has read
+   * scripture out or sounded like preaching, and the item after it sings.
+   *
+   * Most churches preach without a deck the app follows, so the deck's pace
+   * cannot be the only evidence. On s01 (3 Oct, real time) the clock moved The
+   * WORD into the Thanksgiving Celebration at 81:25 with the sermon running to
+   * 98:00, and the singing item's own "Nothing" silenced the verses read in it,
+   * the notes were held, and a line the preacher sang ("that's where I wanna
+   * be") entered a song. Proverbs 14:12, Luke 10:38-42, Psalm 91:1 and Genesis
+   * 32 were read in those sixteen minutes, and with the preacher's own
+   * "preachers of the word" between them no wait was longer than six.
+   *
+   * Only before a singing item, because only there is staying cheap and its
+   * end certain: the room singing is the next thing begun (see `advance`), and
+   * somebody calling it up, "it's thanksgiving time", ends it at once. Before a
+   * spoken item nothing would: a communion reads 1 Corinthians 11 and a closing
+   * reads the grace. Replayed, holding s12's sermon on its readings kept it
+   * through the whole communion and the closing.
+   *
+   * A matched lyric ends it too: with no gate reporting, that is how the app
+   * hears the room singing.
+   *
+   * And before an item of no kind the app knows, which is what stands between
+   * this church's sermon and its thanksgiving: The WORD, Father's Blessing,
+   * Thanksgiving Celebration. Replayed with its deck taken away, s16 went into
+   * Father's Blessing at 5157 s and Thanksgiving at 5759 s on the clock, put
+   * 485 s of sermon in the Thanksgiving and sang the real set (6916 s on) in
+   * the closing. Held, the blessing is entered at 6835 s and the Thanksgiving
+   * by its singing at 7042 s, as the run with the deck did. The cost is an
+   * unknown item, a video, entered up to ten minutes after the last reading.
+   */
+  private sermonGoesOn(now: number): boolean {
+    const next = this.kindAt(this.index + 1)
+    if (this.kindAt(this.index) !== 'word' || !(segmentSings(next) || next === 'other')) return false
+    if (this.lastSermonWord <= 0 || now - this.lastSermonWord >= SERMON_QUIET_MS) return false
+    if (this.lyricsNow(now)) return false
+    return !this.marks.some(
+      (m) => m.kind === next && m.weight >= HANDOVER_WEIGHT && now - m.at <= this.tuning.evidenceMs
+    )
+  }
+
   /** A heard line matched a song on the list. */
   observeLyrics(now: number): void {
     this.lastLyrics = now
@@ -603,6 +664,8 @@ export class SegmentTracker {
    */
   observe(kind: SegmentKind, weight: number, now: number): void {
     this.marks.push({ kind, at: now, weight })
+    // A reference read out or a preaching cue: the director's evidence for the sermon. See `sermonGoesOn`.
+    if (kind === 'word') this.lastSermonWord = now
     this.watcher?.({ kind, weight, at: now })
     // Keep the window bounded; anything older cannot count anyway.
     if (this.marks.length > 400) this.marks = this.marks.filter((m) => now - m.at <= this.tuning.evidenceMs)
@@ -687,6 +750,7 @@ export class SegmentTracker {
     this.marks = []
     this.lastPreached = 0
     this.longestPreachGap = 0
+    this.lastSermonWord = 0
     return move
   }
 
@@ -840,9 +904,12 @@ export class SegmentTracker {
        * 11:35 and was preached until 11:55, its slides moving every few
        * minutes to the last; on the clock alone the app left it at 11:35 and
        * followed nothing of the last twenty minutes.
+       *
+       * And, before a singing item, nor while it is still reading scripture:
+       * the evidence a sermon without a deck gives off. See `sermonGoesOn`.
        */
       // A sermon is not still being preached while the room is singing: that is the next thing begun.
-      const preaching = this.preachingNow(now) && !singingNow
+      const preaching = (this.preachingNow(now) || this.sermonGoesOn(now)) && !singingNow
       const cap = Math.max(
         hereSings && (singingNow || this.songSungNow(now)) ? SINGING_HOLDS_MS : 0,
         preaching ? PREACHING_HOLDS_MS : 0
@@ -1059,6 +1126,7 @@ export class SegmentTracker {
     this.slipMs = 0
     this.lastPreached = 0
     this.longestPreachGap = 0
+    this.lastSermonWord = 0
   }
 
   /** Exposed so the director can report how sure it is. */

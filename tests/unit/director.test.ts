@@ -502,6 +502,108 @@ describe('SegmentTracker', () => {
     })
   })
 
+  /*
+   * s01, 3 Oct: The WORD printed to end at 81:25 and preached to 98:00 with no
+   * deck the app followed. The clock put the sermon in the Thanksgiving, whose
+   * "Nothing" silenced the verses read in it, and scripture went on being read
+   * the whole time.
+   */
+  describe('a sermon preached without slides', () => {
+    const minute = 60_000
+    /** `m` minutes after 08:50, when The WORD is printed to begin. */
+    const word = (m: number): Date => new Date(at('08:50').getTime() + m * minute)
+    /** The WORD, printed 08:50 to 09:20, with the Thanksgiving after it; scripture read every five minutes to `until`. */
+    const preached = (until: number): SegmentTracker => {
+      const tracker = new SegmentTracker(sessions())
+      tracker.moveTo(5, 0, 'clock')
+      for (let m = 5; m <= until; m += 5) {
+        tracker.observe('word', 1, m * minute)
+        expect(tracker.advance(m * minute + 1_000, word(m)), `left the sermon ${m} minutes in`).toBeNull()
+      }
+      return tracker
+    }
+
+    it('stays open past its printed end while scripture is still being read, when the singing item is next', () => {
+      const tracker = preached(55)
+      // Nine minutes after the last reading it is still the sermon...
+      expect(tracker.advance(64 * minute, word(64))).toBeNull()
+      // ...and ten minutes after it, the Thanksgiving: the item after, not the one the clock has reached.
+      expect(tracker.advance(65 * minute + 1_000, word(65))?.to).toBe(6)
+      // Which then has its printed fifteen minutes before the closing.
+      expect(tracker.advance(79 * minute, word(79))).toBeNull()
+      expect(tracker.advance(80 * minute + 1_000, word(80))?.to).toBe(7)
+    })
+
+    it('ends when somebody calls the singing item up', () => {
+      const tracker = preached(40)
+      // s01 at 102:00, the sermon and the altar call over.
+      for (const cue of cueKinds("So it's Thanksgiving time. It's Thanksgiving time.")) tracker.observe(cue.kind, cue.weight, 42 * minute)
+      expect(tracker.advance(42 * minute + 1_000, word(42))?.to).toBe(6)
+    })
+
+    it('ends when the room sings', () => {
+      const tracker = preached(40)
+      tracker.observeSinging(42 * minute)
+      expect(tracker.advance(42 * minute + 1_000, word(42))?.to).toBe(6)
+    })
+
+    it('ends on a song’s words where there is no gate to hear the singing', () => {
+      const tracker = preached(40)
+      tracker.observeLyrics(42 * minute)
+      expect(tracker.advance(42 * minute + 1_000, word(42))?.to).toBe(6)
+    })
+
+    it('does not hold a sermon whose scripture stopped long before its printed end', () => {
+      const tracker = preached(15)
+      expect(tracker.advance(30 * minute + 1_000, word(30))?.to).toBe(6)
+    })
+
+    it('does not hold it past forty-five minutes over, however long the reading goes on', () => {
+      const tracker = preached(70)
+      for (let m = 75; m <= 120; m += 5) tracker.observe('word', 1, m * minute)
+      // Held from its printed end at 09:20, so given up at 10:05.
+      expect(tracker.advance(74 * minute, word(74))).toBeNull()
+      expect(tracker.advance(75 * minute + 1_000, word(75))?.to).toBe(6)
+    })
+
+    it('does not hold a sermon before a spoken item', () => {
+      /*
+       * The counter-case. Nothing ends the hold there: s12's communion reads
+       * John 6 and 1 Corinthians 11, and held on its readings that sermon kept
+       * the whole communion and the closing.
+       */
+      const tracker = new SegmentTracker([
+        { id: 'w', name: 'The WORD', kind: 'word', start: '08:50', duration: 2100, triggered: false },
+        { id: 'c', name: 'Communion', kind: 'communion', start: '09:25', duration: 600, triggered: false },
+        { id: 'z', name: 'Closing Prayers and Benediction', kind: 'closing', start: '09:35', duration: 300, triggered: false }
+      ])
+      tracker.moveTo(0, 0, 'clock')
+      for (let m = 5; m <= 35; m += 5) tracker.observe('word', 1, m * minute)
+      expect(tracker.advance(35 * minute + 1_000, word(35))?.to).toBe(1)
+    })
+
+    it('holds a sermon before an item of no known kind, and the singing after it still comes in', () => {
+      // This church's thanksgiving sheet: The WORD, Father's Blessing, Thanksgiving Celebration.
+      const tracker = new SegmentTracker([
+        { id: 'w', name: 'The WORD', kind: 'word', start: '08:50', duration: 1800, triggered: false },
+        { id: 'f', name: "Father's Blessing", kind: 'other', start: '09:20', duration: 600, triggered: false },
+        { id: 't', name: 'Thanksgiving Celebration', kind: 'thanksgiving', start: '09:30', duration: 1200, triggered: false },
+        { id: 'c', name: 'Closing Prayers', kind: 'closing', start: '09:50', duration: 600, triggered: false }
+      ])
+      tracker.moveTo(0, 0, 'clock')
+      for (let m = 5; m <= 45; m += 5) {
+        tracker.observe('word', 1, m * minute)
+        expect(tracker.advance(m * minute + 1_000, word(m)), `left the sermon ${m} minutes in`).toBeNull()
+      }
+      // Ten minutes after the last reading: the blessing, not the Thanksgiving the clock has reached.
+      expect(tracker.advance(54 * minute, word(54))).toBeNull()
+      expect(tracker.advance(55 * minute + 1_000, word(55))?.to).toBe(1)
+      // And the choir brings the Thanksgiving in.
+      for (let i = 0; i < 6; i += 1) tracker.observeSinging(56 * minute + i * 20_000)
+      expect(tracker.advance(57 * minute + 41_000, word(57))?.to).toBe(2)
+    })
+  })
+
   /** A time of day with seconds, for a hold that ends mid-minute. */
   const atSeconds = (clock: string): Date => {
     const [h, m, s] = clock.split(':').map(Number)
