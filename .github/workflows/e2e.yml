@@ -1,0 +1,57 @@
+name: E2E
+
+# The end-to-end suite on another platform's own machine, run by hand: the app
+# built from source and driven exactly as the suite drives it on Windows. A Mac
+# minute costs ten Linux minutes on a private repository, so it runs the specs
+# it is given; left empty, it runs the whole suite.
+
+on:
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Machine
+        type: choice
+        options: [mac, linux, windows]
+        default: mac
+      specs:
+        description: Spec files, separated by spaces (empty runs the whole suite)
+        type: string
+        default: ''
+
+jobs:
+  e2e:
+    name: e2e ${{ inputs.os }}
+    runs-on: ${{ inputs.os == 'mac' && 'macos-latest' || inputs.os == 'linux' && 'ubuntu-24.04' || 'windows-latest' }}
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run bible
+      - run: npm run build
+      - name: A display for Linux
+        if: inputs.os == 'linux'
+        run: sudo apt-get install -y -qq xvfb > /dev/null
+      - name: The suite
+        env:
+          SPECS: ${{ inputs.specs }}
+          MACHINE: ${{ inputs.os }}
+        run: |
+          if [ -z "$SPECS" ]; then SPECS=$(ls tests/e2e/*.spec.ts | grep -v '/zz-' | tr '\n' ' '); fi
+          if [ "$MACHINE" = linux ]; then
+            xvfb-run -a npx playwright test $SPECS --reporter=line
+          else
+            npx playwright test $SPECS --reporter=line
+          fi
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-${{ inputs.os }}-results
+          path: test-results
+          retention-days: 5
