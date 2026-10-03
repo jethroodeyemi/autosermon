@@ -3068,7 +3068,23 @@ export const createDetector = (
           return false
         }
       }
-      const provisional = direct.filter((d) => isChapterOpener(d) && (trailing || nearEnd(d)))
+      /*
+       * Not a verse one the speaker named. `isChapterOpener` reads the
+       * reference, and "Genesis 1 verse 1" comes out as the same Genesis 1:1 a
+       * bare "Genesis 1" does; the words tell them apart, as on the unsettled
+       * path (see onProvisionalLine), because a colon is in the normalised
+       * words only where a verse was said. Held, a named verse one was let go
+       * only if no other verse went up while it waited, so "Turn to Genesis 1
+       * verse 1" followed by another citation within the wait never reached
+       * the panel.
+       */
+      const verseSaid = (d: Detection): boolean => {
+        const first = d.verses[0]
+        if (!first) return false
+        const tail = line.split(/\s+/).filter(Boolean).slice(-CHAPTER_TAIL_WORDS).join(' ')
+        return new RegExp(`\\b${first.chapter}\\s*:\\s*${first.verse}\\b`).test(normaliseForDetection(tail))
+      }
+      const provisional = direct.filter((d) => isChapterOpener(d) && !verseSaid(d) && (trailing || nearEnd(d)))
       emit(direct.filter((d) => !provisional.includes(d)))
       if (arrived) readHeardCitations(arrived, [...inWindow, ...direct], emit)
 
@@ -3115,7 +3131,8 @@ export const createDetector = (
          * 8:1 five seconds before the Genesis 18:12 being said.
          */
         const joined = newlySaid(preferVerses(tier1(`${previous} ${arrived}`)), before)
-        const waits = (d: Detection): boolean => isChapterOpener(d) && (provisional.some((p) => p.ref === d.ref) || trailing || nearEnd(d))
+        const waits = (d: Detection): boolean =>
+          isChapterOpener(d) && !verseSaid(d) && (provisional.some((p) => p.ref === d.ref) || trailing || nearEnd(d))
         for (const d of joined) if (waits(d) && !provisional.some((p) => p.ref === d.ref)) provisional.push(d)
         emit(joined.filter((d) => !waits(d)))
       }

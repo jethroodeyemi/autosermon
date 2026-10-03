@@ -216,13 +216,16 @@ test.describe('written reference forms', () => {
     expect(same[0]).toMatchObject({ chapter: 3, verse: 16, endVerse: 18 })
     expect(same[0].endChapter).toBeUndefined()
 
-    // Past the end of the book: clamped to the last chapter, keeping the verse.
-    expect((await parse('John 20:1-99:5'))[0]).toMatchObject({
-      chapter: 20,
-      verse: 1,
-      endChapter: 21,
-      endVerse: 5
-    })
+    /*
+     * Past the end of the book: a chapter the book does not have ends no range,
+     * so the passage stays in the chapter it began in. It used to be clamped to
+     * the last chapter, and on s13 (2 Oct) "Mark 9:23 to 24. Nine twenty
+     * three" read 24 as a chapter, clamped it to 16, and put Mark 9:23-16:9 on
+     * the screens.
+     */
+    const past = (await parse('John 20:1-99:5'))[0]
+    expect(past).toMatchObject({ chapter: 20, verse: 1, endVerse: 31 })
+    expect(past.endChapter, 'a range ended in a chapter John does not have').toBeUndefined()
   })
 })
 
