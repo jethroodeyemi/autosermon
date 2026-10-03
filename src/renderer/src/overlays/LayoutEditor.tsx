@@ -237,12 +237,16 @@ const Editor: React.FC = () => {
     await window.autosermon['program:updateOutput'](outputId, { [fieldFor(l.target)]: on ? l.id : null })
   }
 
-  /** A new theme starts as a copy of this one, which is how looks evolve. */
-  const addTheme = async (): Promise<void> => {
+  /**
+   * A new theme starts as a copy of one: the one open, with its unsaved
+   * changes, or the one right-clicked in the list.
+   */
+  const addTheme = async (source: DisplayLayout = draft): Promise<void> => {
+    const from = source.id === draft.id ? draft : source
     const copy: DisplayLayout = {
-      ...clone(draft),
+      ...clone(from),
       id: `layout-${Date.now().toString(36)}`,
-      name: `${draft.name} copy`
+      name: `${from.name} copy`
     }
     await saveLayout(copy)
     await refreshLibrary()
@@ -257,7 +261,7 @@ const Editor: React.FC = () => {
       onSelect: () => void attach(l, o.id, o[fieldFor(l.target)] !== l.id)
     })),
     { sep: true },
-    { label: 'Duplicate', onSelect: () => void addTheme() },
+    { label: 'Duplicate', onSelect: () => void addTheme(l) },
     // As a .aslayout file, which File → Import… reads back.
     {
       label: 'Export…',

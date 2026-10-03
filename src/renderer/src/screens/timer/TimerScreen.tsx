@@ -501,7 +501,9 @@ export const TimerScreen: React.FC = () => {
         push('warn', 'No sessions were added.')
         return
       }
-      await persist(built, 'Imported schedule')
+      // A schedule of its own, as From file… and From network… make: the one loaded is kept.
+      const now = Date.now()
+      await saveSchedule({ id: makeId(), name: 'Imported schedule', sessions: built, createdAt: now, updatedAt: now })
       push('success', `Read ${built.length} sessions from the image.`)
     } catch (err) {
       push('error', `Could not read that image. ${errText(err)}`)

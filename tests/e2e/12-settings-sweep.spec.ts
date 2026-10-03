@@ -50,6 +50,7 @@ const SKIP = new Map<string, string>([
   ['ai.providers.gemini.hasKey', 'derived from secure storage'],
   ['ai.providers.groq.hasKey', 'derived from secure storage'],
   ['ai.providers.ollama.hasKey', 'derived from secure storage'],
+  ['stream.hasKey', 'derived from secure storage'],
   // Identity assigned at first run; changing it would orphan the device.
   ['account.deviceId', 'assigned once at first run'],
   // Mirrors the entitlement snapshot, not an operator preference.
@@ -81,7 +82,8 @@ function leaves(obj: unknown, prefix: string[] = []): Array<{ path: string[]; va
  */
 const CHOICES: Record<string, readonly number[]> = {
   'transcription.sampleRate': [16000, 44100, 48000],
-  'display.ndi.fps': [24, 30, 60]
+  'display.ndi.fps': [24, 30, 60],
+  'stream.fps': [30, 60]
 }
 
 /** A different valid value for a leaf, or null when we cannot invent one. */
