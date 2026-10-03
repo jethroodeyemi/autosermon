@@ -10,7 +10,7 @@
  *   npm run build && node scripts/shoot-site.mjs
  */
 import { _electron as electron } from 'playwright'
-import { mkdtempSync, rmSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -175,6 +175,18 @@ await shot('timer')
 // Outputs settings, and the theme editor, for a look at the new shape.
 await store(() => window.__STORE__.getState().setSettingsPage('display'))
 await page.waitForTimeout(900)
+// Down to the screens themselves, which the Looks card pushes below the fold.
+await page
+  .getByText('Looks', { exact: true })
+  .first()
+  .evaluate((el) => {
+    const card = el.closest('section, [class*="card"]') ?? el
+    card.scrollIntoView({ block: 'start' })
+    let box = card.parentElement
+    while (box && box.scrollHeight <= box.clientHeight) box = box.parentElement
+    if (box) box.scrollTop -= 16
+  })
+  .catch(() => {})
 await shot('settings-outputs')
 await store(() => window.__STORE__.getState().setOverlay({ layoutOpen: true }))
 await page.waitForTimeout(1400)
@@ -193,6 +205,114 @@ await page.waitForTimeout(600)
  * and model picker, which is what this region holds. Cropped, never edited.
  */
 await shot('ai-providers', { x: 0, y: 0, width: 1600, height: 600 })
+
+/* ------------------------------------------------------------ 5. stream */
+
+/*
+ * The Stream page needs cameras pointed at a service, and this computer has
+ * none. Three photographs stand in, free to use under the Unsplash License:
+ * each is offered to the page as a camera of that name and drawn into a
+ * canvas with a slow drift, so it moves like a camera's picture. Everything
+ * else is the app as it runs: the people counts are its own detector looking
+ * at the photographs, and the verse over the pulpit camera is the Livestream
+ * screen.
+ */
+const CAMERAS = [
+  { id: 'pulpit', name: 'Pulpit', device: 'Pulpit camera', photo: 'mgPIJGLM0SU' },
+  { id: 'band', name: 'Band', device: 'Stage camera', photo: 'SqDy0ABGHvw' },
+  { id: 'room', name: 'Room', device: 'Wide camera', photo: 'AcknvJN-0d4' }
+]
+const photoDir = resolve(ROOT, '.cache/site-shots')
+mkdirSync(photoDir, { recursive: true })
+const feeds = []
+for (const cam of CAMERAS) {
+  const file = join(photoDir, `${cam.photo}.jpg`)
+  if (!existsSync(file)) {
+    const res = await fetch(`https://unsplash.com/photos/${cam.photo}/download?force=true&w=1280`)
+    if (!res.ok) throw new Error(`photo ${cam.photo}: HTTP ${res.status}`)
+    writeFileSync(file, Buffer.from(await res.arrayBuffer()))
+  }
+  feeds.push({ device: cam.device, src: `data:image/jpeg;base64,${readFileSync(file).toString('base64')}` })
+}
+
+/* Runs in each window that opens cameras: the page, and the stream window that watches them. */
+const cameraShim = (cams) => {
+  const md = navigator.mediaDevices
+  if (md.__siteShots) return
+  md.__siteShots = true
+  const list = cams.map((c, i) => ({ deviceId: `site-${i}`, groupId: `site-${i}`, kind: 'videoinput', label: c.device }))
+  const enumerate = md.enumerateDevices.bind(md)
+  const open = md.getUserMedia.bind(md)
+  md.enumerateDevices = async () => [...(await enumerate().catch(() => [])), ...list]
+  md.getUserMedia = async (c) => {
+    const want = c && typeof c.video === 'object' ? c.video.deviceId : undefined
+    const i = list.findIndex((d) => d.deviceId === (typeof want === 'object' ? want?.exact : want))
+    if (i < 0) return open(c)
+    const img = new Image()
+    img.src = cams[i].src
+    await img.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = 1280
+    canvas.height = 720
+    const g = canvas.getContext('2d')
+    const t0 = performance.now() - i * 2500
+    const draw = () => {
+      const t = (performance.now() - t0) / 1000
+      const s = Math.max(1280 / img.width, 720 / img.height) * (1.06 + 0.03 * Math.sin(t / 3))
+      const w = img.width * s
+      const h = img.height * s
+      g.drawImage(img, (1280 - w) / 2 + 12 * Math.sin(t / 2), (720 - h) / 2 + 6 * Math.cos(t / 2.5), w, h)
+    }
+    draw()
+    setInterval(draw, 1000 / 30)
+    return canvas.captureStream(30)
+  }
+}
+const shimJs = `(${cameraShim})(${JSON.stringify(feeds)})`
+const call = (key, ...args) => page.evaluate(([k, a]) => window.autosermon[k](...a), [key, args])
+
+const outputs = await call('program:setupScreens')
+const livestream = outputs.find((o) => o.name === 'Livestream')
+await call('settings:patch', {
+  stream: {
+    switcher: 'app',
+    overlayOutputId: livestream?.id ?? null,
+    cameras: [],
+    auto: { mode: 'assist', vision: 'offline', lead: 'cam:pulpit', media: 'slides', manualHoldSeconds: 0 }
+  }
+})
+await page.evaluate(shimJs)
+await store(() => window.__STORE__.getState().setScreen('stream'))
+// The stream window opens with the page; it gets the cameras before it is told about them.
+const shimmed = await app.evaluate(async ({ BrowserWindow }, js) => {
+  for (let i = 0; i < 150; i++) {
+    const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('stream.html'))
+    if (w && !w.webContents.isLoading()) {
+      await w.webContents.executeJavaScript(js)
+      return true
+    }
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  return false
+}, shimJs)
+if (!shimmed) throw new Error('the stream window did not open')
+await call('settings:patch', { stream: { cameras: CAMERAS.map(({ id, name, device }) => ({ id, name, device })) } })
+
+const [romans] = await call('bible:parseRef', 'Romans 8:28')
+const verses = await call('bible:verses', 'KJV', romans)
+await call('program:show', { type: 'scripture', verses, ref: 'Romans 8:28', translation: 'KJV' })
+await call('stream:program', 'cam:pulpit')
+await call('stream:preview', 'cam:band')
+await call('stream:setOverlay', true)
+// The detector's model is fetched on first use, then it counts the people in each picture.
+for (let i = 0; ; i++) {
+  const { signals } = (await call('stream:state')).auto
+  if (CAMERAS.every((c) => signals[`cam:${c.id}`]?.people != null)) break
+  if (i === 90) throw new Error(`no people counts: ${JSON.stringify(signals)}`)
+  await page.waitForTimeout(1000)
+}
+await page.waitForTimeout(2500)
+await shot('stream')
 
 await app.close()
 rmSync(userData, { recursive: true, force: true })

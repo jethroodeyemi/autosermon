@@ -182,21 +182,32 @@ export const FEATURE_ROWS: FeatureRow[] = [
   },
   {
     tag: 'OUTPUTS',
-    title: 'Every screen, and the stream',
-    body: 'AutoSermon drives every monitor the computer has, plus movable windows, and streams the service with the lyrics and scripture over the cameras.',
+    title: 'Every screen',
+    body: 'AutoSermon drives every monitor the computer has, plus movable windows. A screen keeps its setup while its monitor is unplugged, and takes it up again when it is back.',
     points: [
       'Stage screens: current and next slide, notes, clock, timer and a stage message',
       'Props and messages over the slides: lower thirds, scrolling tickers, and notices with blanks to fill in, like a child’s name',
       'Timer and blackout per screen, and one Output switch for all of them',
-      'Streaming to YouTube or any RTMP server, from cameras plugged into the computer',
-      'A Blackmagic ATEM switcher, with its multiview and its full panel',
-      'Automatic camera switching by rules, offline or with an AI model',
       'Web output: the audience screen in any browser on your network, and in OBS or vMix as a browser source (Standard)',
       'ProPresenter output: what is on screen, in text files ProPresenter can show (Standard)',
       'A phone remote, a media upload page, an HTTP API and network sync between computers'
     ],
-    shot: 'Outputs settings with screens',
+    shot: 'Outputs settings with looks and screens',
     image: '/shots/settings-outputs.png'
+  },
+  {
+    tag: 'STREAM',
+    title: 'Stream the service',
+    body: 'Stream to YouTube or any RTMP server from the cameras plugged into the computer, with the lyrics and scripture over the picture. Or run a Blackmagic ATEM switcher from the same page.',
+    points: [
+      'Preview and program, cut or mix, and an overlay from any audience screen',
+      'Automatic switching by rules: to the slides when the pulpit is empty, to a camera where something is happening, or when a verse, a song or a slide goes up',
+      'Assist suggests the next shot, Auto takes it, and a manual cut always wins',
+      'People and movement seen on the computer, offline, or by an AI model',
+      'An ATEM with its multiview and its full panel: keys, transitions, macros, audio and recording'
+    ],
+    shot: 'Stream page with cameras, program and preview',
+    image: '/shots/stream.png'
   },
   {
     tag: 'AI',
@@ -353,22 +364,33 @@ export const RELEASES: Release[] = [
   {
     v: '1.0.2',
     date: 'October 3, 2026',
-    title: 'Stage screens, an assistant that runs the app, and sharper following',
+    title: 'Streaming, looks, stage screens and an assistant that runs the app',
     items: [
+      { kind: 'NEW', text: 'Stream: the app streams to YouTube or any RTMP server from the cameras on the computer, with the lyrics and scripture over the picture.' },
+      { kind: 'NEW', text: 'A Blackmagic ATEM switcher on the Stream page, with its multiview and its full panel: keys, transitions, macros, audio and recording.' },
+      { kind: 'NEW', text: 'Automatic camera switching by rules, in Assist or Auto, with people and movement seen on the computer or by an AI model.' },
+      { kind: 'NEW', text: 'Looks: saved sets of layers and themes for every audience screen, switched from a slide, the Output menu or the Program preview.' },
+      { kind: 'NEW', text: 'ProPresenter presentations come in as they were designed, with their pictures, text and shapes as layers.' },
       { kind: 'NEW', text: 'Stage screens: current and next slide, notes, clock, timer and a stage message, in layouts made in the stage editor. A screen can show another screen live.' },
-      { kind: 'NEW', text: 'Slide actions: a slide can clear a layer, start a timer, show a prop or message, or change the stage layout as it goes live.' },
+      { kind: 'NEW', text: 'Slide actions: a slide can clear a layer, start a timer, show a prop or message, or change the look or stage layout as it goes live.' },
       { kind: 'NEW', text: 'Fit modes for media: Fit, Fill, Stretch, Blur and Custom, set per file in the new media bin.' },
       { kind: 'NEW', text: 'The assistant can do anything you can do in the window, and asks before it removes or changes anything.' },
-      { kind: 'NEW', text: 'An anonymous daily check-in, with the version and country only, which you can turn off in Settings › Account.' },
+      { kind: 'NEW', text: 'Command or Ctrl picks several layers at once in the editors.' },
+      { kind: 'NEW', text: 'An anonymous daily check-in, with the version and country only, which you can turn off in Settings → Account.' },
       { kind: 'NEW', text: 'An update shows a window while it installs, so the app is not mistaken for closed.' },
+      { kind: 'CHANGE', text: 'A screen keeps its setup while its monitor is unplugged, shown as disconnected, and takes it up again when the monitor is back.' },
       { kind: 'CHANGE', text: 'Lighter on small computers: quicker to start, and less memory and processor during a service.' },
       { kind: 'CHANGE', text: 'Session types any church uses: Songs, Sermon, Prayer, Scripture reading, Communion, Announcements, Offering, Closing.' },
       { kind: 'CHANGE', text: 'A song sung before the sheet reaches its item is found in that item’s playlist.' },
       { kind: 'CHANGE', text: 'A sermon without slides stays on the sermon past its printed end while scripture is still being read.' },
+      { kind: 'CHANGE', text: 'Shorter, plainer words across the app.' },
       { kind: 'FIX', text: 'Two copies of one song no longer flip the screens back and forth, and testimonies and prayers no longer put a song up.' },
       { kind: 'FIX', text: 'A song still being sung stays up when the printed time moves the service on.' },
       { kind: 'FIX', text: 'Verses: the end of a range, a list of chapters, a corrected reference and a verse one said outright are read as they were meant.' },
       { kind: 'FIX', text: 'Stopping transcription when the speech engine is behind no longer closes the app.' },
+      { kind: 'FIX', text: 'A presentation’s slides reach every screen as designed, and a screen’s theme replaces only their background.' },
+      { kind: 'FIX', text: 'On a Mac the header makes room for the window buttons again.' },
+      { kind: 'FIX', text: 'From image makes a schedule of its own instead of replacing the open one, and Duplicate in the theme editor copies the theme you clicked.' },
       { kind: 'FIX', text: 'A removed Bible no longer keeps its star, the open item is outlined in the library, and the transcript no longer covers the list.' }
     ]
   },
