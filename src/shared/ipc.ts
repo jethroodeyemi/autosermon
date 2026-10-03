@@ -406,6 +406,8 @@ export interface ApiSchema {
   'window:maximize': () => Promise<void>
   'window:close': () => Promise<void>
   'window:isMaximized': () => Promise<boolean>
+  /** Whether the operator window is in full screen, where a Mac hides its window buttons. */
+  'window:isFullScreen': () => Promise<boolean>
 
   /* ----- settings ----- */
   'settings:get': () => Promise<Settings>
@@ -891,7 +893,7 @@ export const API_KEYS: ApiKey[] = [
   'account:formAvailable', 'account:formSignIn', 'account:formSendCode', 'account:formSubmitCode',
   'account:formBeginReset', 'account:formSubmitReset',
   'account:openWorkspace', 'account:renameDevice',
-  'window:minimize', 'window:maximize', 'window:close', 'window:isMaximized',
+  'window:minimize', 'window:maximize', 'window:close', 'window:isMaximized', 'window:isFullScreen',
   'settings:get', 'settings:patch', 'settings:reset', 'settings:setSecret', 'settings:clearSecret',
   'settings:export', 'settings:import',
   'service:import',

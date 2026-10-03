@@ -400,7 +400,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (210)
+## IPC keys (211)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
@@ -439,6 +439,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `settings:reset` | `reset_settings` |  |
 | `settings:setSecret` | — | Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant. |
 | `settings:clearSecret` | `remove_ai_key` |  |
+| `window:isFullScreen` | — | Window chrome state, for the room the Mac window buttons need. |
 | `settings:export` | `export_settings` |  |
 | `settings:import` | `import_settings` |  |
 | `service:import` | `import_service_documents` |  |

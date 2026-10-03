@@ -522,6 +522,9 @@ const mod: ServiceModule = {
 
     ctx.handle('window:isMaximized', async () => chromeTarget(ctx)?.isMaximized() ?? false)
 
+    // On a Mac the window's three buttons sit over the header in a window and are hidden in full screen.
+    ctx.handle('window:isFullScreen', async () => chromeTarget(ctx)?.isFullScreen() ?? false)
+
     /* ----- clipboard ----- */
 
     ctx.handle('system:clipboardWrite', async (text) => {
@@ -535,6 +538,10 @@ const mod: ServiceModule = {
       const push = (): void => ctx.emit({ type: 'menu:action', action: 'window:maximized-changed' })
       win.on('maximize', push)
       win.on('unmaximize', push)
+      // And whether the Mac's window buttons are showing: the header makes room for them only then.
+      const fullScreen = (): void => ctx.emit({ type: 'menu:action', action: 'window:fullscreen-changed' })
+      win.on('enter-full-screen', fullScreen)
+      win.on('leave-full-screen', fullScreen)
     }
     app.on('browser-window-created', (_event, win) => wireWindow(win))
     const existing = ctx.mainWindow()

@@ -6,6 +6,7 @@ import { useStore } from '@/store'
 import { AppHeader } from '@/components/AppHeader'
 import { TitleBar } from '@/components/TitleBar'
 import { isMac } from '@/lib/chord'
+import { syncMacLights } from '@/lib/macLights'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { lazyWithPreload, preloadLazy } from '@/lib/lazy'
@@ -176,6 +177,11 @@ const AppInner: React.FC = () => {
   useMainEvents()
   useHotkeys()
   useMidi()
+
+  // Room for a Mac's window buttons in a window, none in full screen (lib/macLights).
+  useEffect(() => {
+    void syncMacLights()
+  }, [])
 
   // Apply the light/dark preference to the document root.
   useEffect(() => {

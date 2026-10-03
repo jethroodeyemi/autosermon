@@ -63,6 +63,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'window:close': 'Closing the window quits AutoSermon; quit_app asks first.',
   'window:isMaximized': 'Window chrome state, for the title bar’s button.',
   'settings:setSecret': 'Takes an API key. Secrets are typed by the operator in Settings › AI providers, never through the assistant.',
+  'window:isFullScreen': 'Window chrome state, for the room the Mac window buttons need.',
   'library:snapshot': 'The whole library in one answer (tens of megabytes for a large church); the read scopes page it instead.',
   'library:looks': 'What an output window paints with; read scopes themes, layouts and stage_layouts cover it.',
   'props:list': 'The props list; read scope props reads the same records with the rest of the library.',

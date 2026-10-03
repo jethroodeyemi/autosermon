@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { syncMacLights } from '@/lib/macLights'
 import { useStore } from '@/store'
 import { useToast } from '@/components/ui'
 
@@ -44,6 +45,7 @@ export function useMainEvents(): void {
           case 'settings':
           case 'settings:open': s.setSettingsPage('account'); break
           case 'help:about': s.setSettingsPage('version'); break
+          case 'window:fullscreen-changed': void syncMacLights(); break
           case 'app:checkUpdates':
             s.setSettingsPage('version')
             void window.autosermon['app:checkUpdates']()
