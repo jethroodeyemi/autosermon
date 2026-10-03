@@ -1096,7 +1096,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     },
     assistantEnabled: true
   },
-  version_channel: 'main',
   panels: {},
   ui: { theme: 'dark', thumbWidth: 200, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
   ...over

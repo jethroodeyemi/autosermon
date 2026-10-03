@@ -133,8 +133,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     path: ['ai', 'defaultProvider'],
     values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
-  { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
-  { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+  { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] }
 ]
 
 test.describe('validation: numbers', () => {
@@ -755,8 +754,7 @@ test.describe('import', () => {
       bible: { ...before.bible, threshold: 5000, searchMode: 'psychic' },
       transcription: { ...before.transcription, mode: 'telepathy', silenceTimeout: -900, historyDays: 99_999 },
       network: { ...before.network, port: 1, syncMode: 'overlord' },
-      display: { ...before.display, web: { ...before.display.web, port: 70_000 } },
-      version_channel: 'chaos'
+      display: { ...before.display, web: { ...before.display.web, port: 70_000 } }
     })
     expect(result.ok, `import failed: ${result.error ?? ''}`).toBe(true)
 
@@ -772,7 +770,6 @@ test.describe('import', () => {
     expect(after.network.port).toBeGreaterThanOrEqual(1024)
     expect(['off', 'master', 'slave', 'peer']).toContain(after.network.syncMode)
     expect(after.display.web.port).toBeLessThanOrEqual(65_535)
-    expect(['main', 'beta', 'nightly']).toContain(after.version_channel)
 
     // And the app is still usable afterwards, which is the whole point.
     await expect.poll(() => h.page.evaluate(() => document.documentElement.dataset.theme)).toBe(after.ui.theme)

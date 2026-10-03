@@ -498,8 +498,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
-  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },
-  { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] }
 ]
 
 /**

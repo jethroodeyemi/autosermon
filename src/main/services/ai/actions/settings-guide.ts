@@ -162,7 +162,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Account, version, look */
   'account.checkIn': g('account', 'The daily anonymous check-in.'),
-  version_channel: g('version', 'Update channel.', { values: ['main', 'beta', 'nightly'] }),
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
   'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels.', { min: 80, max: 600 }),
   'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] })

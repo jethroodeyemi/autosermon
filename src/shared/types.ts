@@ -2285,7 +2285,6 @@ export interface Settings {
     providers: Record<AiProviderId, AiProviderConfig>
     assistantEnabled: boolean
   }
-  version_channel: 'main' | 'beta' | 'nightly'
   /** Persisted panel sizes, keyed by panel group id. */
   panels: Record<string, number[]>
   ui: {
