@@ -117,10 +117,14 @@ export function buildMenu(ctx: ServiceContext): void {
   const viewMenu: MenuItemConstructorOptions = {
     label: '&View',
     submenu: [
-      { role: 'reload' },
-      { role: 'forceReload' },
-      { role: 'toggleDevTools' },
-      { type: 'separator' },
+      /*
+       * Reload and the developer tools are for building the app. In a church
+       * they are a Command-R away from reloading the desk mid-service, so a
+       * released copy has neither the items nor their keys.
+       */
+      ...(app.isPackaged
+        ? []
+        : ([{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }] as MenuItemConstructorOptions[])),
       { role: 'resetZoom' },
       { role: 'zoomIn' },
       { role: 'zoomOut' },
