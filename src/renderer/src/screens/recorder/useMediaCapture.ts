@@ -525,6 +525,14 @@ const startRecording = async (
       notify(kind, 'error', `Recording could not start. ${err instanceof Error ? err.message : String(err)}`)
       return
     }
+    /*
+     * The main process announces the take before it answers, and the capture
+     * follows announcements from anywhere (the effect in useMediaCapture): by
+     * now it may already have started an encoder for this very take. A second
+     * one here wrote into the same file, two streams interleaved, and only
+     * this one heard Stop.
+     */
+    if (entries[kind].recorder) return
   }
 
   const config: MediaRecorderOptions = {}
