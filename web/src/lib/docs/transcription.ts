@@ -20,13 +20,13 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Cloud providers',
-          p: 'Pick a Provider and paste its API key: OpenAI, Groq or Google Gemini. The key is shared with Settings → AI providers. The provider bills you for what you use, and your own key works on any plan.'
+          p: 'Pick a Provider and paste its API key: OpenAI, Groq or Google Gemini. The key is the same one Settings → AI providers uses. The provider bills you for what you use, on any AutoSermon plan.'
         },
         {
           h: 'Remote: another AutoSermon',
           p: 'Another computer running AutoSermon does the listening. This computer keeps its own transcript, verse detection and history.',
           steps: [
-            'On the computer that listens, press Start server in Settings → Network. Start with AutoSermon keeps it on.',
+            'On the computer that listens, press Start server in Settings → Network. Turn on Start with AutoSermon to keep it on.',
             'On this computer, set Mode to Remote.',
             'In Server address, enter the other computer’s address and port as its Settings → Network shows them, for example 192.168.1.20:9876. Without a port, 9876 is used.',
             'Press Test. Reachable means that computer answered; Unreachable says what to turn on.'
@@ -36,7 +36,7 @@ export const TRANSCRIPTION: DocGroup = {
         {
           h: 'Recognition language',
           p: 'Set the language of the sermon on the same page: English (US), English (UK), Spanish, French, German, Portuguese, Italian, Dutch, Indonesian, Korean or Chinese.',
-          note: 'NVIDIA Nemotron + Parakeet hears English only. For any other language, Local runs Small or Base instead; if neither is installed, install the one the Local list names.'
+          note: 'NVIDIA Nemotron + Parakeet hears English only. For any other language, Local uses Small or Base. If neither is installed, the page names the one to install.'
         },
         {
           h: 'Microphone',
@@ -44,8 +44,8 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'If a mode cannot start',
-          p: 'When Local or Cloud cannot start for a reason the other can solve, such as a model not installed or no API key, AutoSermon switches to the other and says so. Remote never switches: it stops with the reason. If neither can start, the transcript panel shows why, with Try again and Transcription settings.',
-          note: 'A fallback to Cloud sends the audio to your cloud provider. If it must stay on this computer, install the speech model before the service.'
+          p: 'When Local or Cloud cannot start for a reason the other can solve, such as a model not installed or no API key, AutoSermon uses the other and says so. Remote stops and gives the reason. If transcription cannot start at all, the Live transcription panel says why, with Try again and Transcription settings.',
+          note: 'Using Cloud in place of Local sends the audio to your cloud provider. If it must stay on this computer, install the speech model before the service.'
         }
       ]
     },
@@ -59,7 +59,7 @@ export const TRANSCRIPTION: DocGroup = {
           h: 'The models',
           p: 'Set Mode to Local on Settings → Transcription to see them. Recommended marks the model this computer should use; In use marks the one Local mode runs.',
           list: [
-            'NVIDIA Nemotron + Parakeet (fast, accurate): the default. About 1.2 GB. English only; for another language, Small or Base runs instead.',
+            'NVIDIA Nemotron + Parakeet (fast, accurate): the default. About 1.2 GB. English only.',
             'Small (accurate): about 465 MB. Every language on the list.',
             'Base (fast): about 141 MB. For computers where Small cannot keep up.'
           ]
@@ -68,39 +68,39 @@ export const TRANSCRIPTION: DocGroup = {
           h: 'Install a model',
           steps: [
             'Open Settings → Transcription and set Mode to Local.',
-            'Press Install beside the model. Any engine it needs downloads with it.',
-            'When the download finishes, the model is selected. To switch between installed models, press Use.'
+            'Press Install beside the model.',
+            'When it finishes, the model is selected. To switch between installed models, press Use.'
           ],
-          note: 'Install before the service: NVIDIA Nemotron + Parakeet is over a gigabyte, and one download runs at a time.'
+          note: 'Install before the service. One model installs at a time, and NVIDIA Nemotron + Parakeet is over a gigabyte.'
         },
         {
           h: 'Remove a model',
-          p: 'Press Remove beside an installed model, then Remove again to confirm. Install brings it back.',
+          p: 'Press Remove beside an installed model, then Remove again to confirm.',
           note: 'The model Local mode is set to, or is running, has no Remove. Choose another model first.'
         },
         {
-          h: 'The Whisper engine',
-          p: 'Base and Small need the Whisper engine, shown above the models. On Windows and Linux it downloads with your first Base or Small model, or press Get engine.',
+          h: 'The speech engine',
+          p: 'Base and Small need the speech engine, the row above the models. On Windows and Linux, installing Base or Small gets it too; Get engine gets it on its own.',
           list: [
             'Ready · fast: installed and working.',
-            'Ready · graphics card: running on an NVIDIA graphics card.',
-            'Ready · slow: an older engine. It works, about four times slower.',
-            'Needed: no engine yet. Until there is one, Local falls back to Cloud.',
+            'Ready · graphics card: running on the graphics card.',
+            'Ready · slow: an older engine, about four times slower. Update engine replaces it.',
+            'Needed: no engine yet. Until there is one, Local uses Cloud.',
             'For Base and Small: you are using NVIDIA Nemotron + Parakeet, which does not need it.'
           ]
         },
         {
           h: 'Locate engine',
-          p: 'Locate engine picks a Whisper engine program already on the computer. Once one is set, the button reads Change engine, and Clear forgets it. On a Mac there is no download: install the engine with Homebrew, then press Locate engine.',
+          p: 'Locate engine picks a speech engine program already on the computer. Once one is set, the button reads Change engine, and Clear forgets it. On a Mac, install the engine with Homebrew, then press Locate engine.',
           code: 'brew install whisper.cpp'
         },
         {
           h: 'Graphics cards',
-          p: 'Only Base and Small can use a graphics card. On Windows with an NVIDIA graphics card and driver 527.41 or newer, the button reads Get engine · graphics card, a download of about two thirds of a gigabyte. AMD and Intel graphics are not supported.'
+          p: 'Only Base and Small can use a graphics card. On Windows with an NVIDIA graphics card and driver 527.41 or newer, the button reads Get engine · graphics card. AMD and Intel graphics are not supported.'
         },
         {
           h: 'Check speed',
-          p: 'Check speed times Base or Small on 10 seconds of audio. It runs by itself after an install; press it again after changing the engine or the computer. The verdict appears beside the model. Not available for NVIDIA Nemotron + Parakeet.',
+          p: 'Check speed times an installed Base or Small model on 10 seconds of audio, and shows the verdict beside it. Press it again after changing the engine or the computer. It is not offered for NVIDIA Nemotron + Parakeet.',
           list: [
             'Runs comfortably here: twice real time or faster.',
             'Keeps up here: at least 1.2 times real time.',
@@ -118,17 +118,17 @@ export const TRANSCRIPTION: DocGroup = {
       sections: [
         {
           h: 'Start and stop',
-          p: 'The Live transcription panel is at the bottom left of the Presentation and Bible screens; drag the line above it to resize it. Press Start (Shift+T) to listen, and Stop to end. Transcription carries on while you work on other screens.',
-          note: 'While Auto runs the service, the button reads Controlled by Auto and transcription stays on.'
+          p: 'The Live transcription panel is at the bottom left of the Presentation and Bible screens; drag the line above it to resize it. Press Start (Shift+T) to listen, and Stop to end. The clock beside it shows how long it has been listening. Transcription carries on while you work on other screens.',
+          note: 'While Auto runs the service, the button is disabled and transcription stays on.'
         },
         {
           h: 'Reading the transcript',
-          p: 'Each line is a paragraph, with the time it began. A paragraph ends at a pause longer than the Silence timeout (8 seconds by default, on the Advanced tab) or after about 25 seconds of unbroken speech. Faded lines are still being refined.'
+          p: 'Each line is a paragraph, with the time it began. A paragraph ends at a pause longer than the Silence timeout (8 seconds by default, on the Advanced tab) or after about 25 seconds of unbroken speech. A faded line may still change.'
         },
         {
           h: 'Working with lines',
           list: [
-            'Search transcript: shows only the lines with those words. Clear search brings back the rest.',
+            'Search transcript: shows only the lines with those words. × beside it clears the search.',
             'Auto-scroll: keeps the newest line in view.',
             '+ on a line, or Add as slide on its right-click menu: makes the line a slide and asks where to put it.',
             'Copy text on the right-click menu: copies the line.',
@@ -140,7 +140,7 @@ export const TRANSCRIPTION: DocGroup = {
           p: 'The ··· button beside Start:',
           list: [
             'Noise reduction: the same switch as on the Microphone tab.',
-            'Transcript: shows or hides the lines. Transcription carries on while they are hidden.',
+            'Transcript, under Display options: shows or hides the lines. Transcription carries on while they are hidden.',
             'Highlight detected verses: colours the words that produced a detected verse. On by default.',
             'Highlight AI notes: colours the words behind AI notes. Off by default.',
             '+ New session, Transcript history, Transcription settings and Bible & AI settings.'
@@ -156,7 +156,7 @@ export const TRANSCRIPTION: DocGroup = {
           steps: [
             'Choose Transcript history on the ··· menu, or press Open beside Transcript history on the Advanced tab of Settings → Transcription.',
             'Pick a session to see its lines, the scripture detected and its AI notes.',
-            'Press Export to save it, Recap slides to turn it into a presentation, or Delete to remove it.'
+            'Press Export ▾ to save it, Recap slides to turn it into a presentation, or Delete to remove it.'
           ],
           list: [
             'Service summary (.md): outline, quotes, application, scripture and the transcript. Pro plan.',
@@ -172,7 +172,7 @@ export const TRANSCRIPTION: DocGroup = {
         },
         {
           h: 'Keeping history',
-          p: 'Keep transcript history, on the Advanced tab of Settings → Transcription, is on by default. Retention keeps sessions for 90 days; older ones are removed when the app starts.',
+          p: 'Keep transcript history, on the Advanced tab of Settings → Transcription, is on by default. Retention sets how many days sessions are kept: 90 by default.',
           note: 'Turning Keep transcript history off stops saving sessions, and deletes the saved ones the next time the app starts.'
         }
       ]
@@ -225,18 +225,21 @@ export const TRANSCRIPTION: DocGroup = {
             'Slides (on): “next slide please”, “previous slide”, “first slide”. Moves only within the deck that is live.',
             'Translations (on): “switch to the King James”, “can we have it in the Amplified?”. Named with a passage, the version is for that reading; named alone, it changes the verse on screen and becomes the working translation.',
             'Keep a verse up when asked (on): “leave it up”, “don’t take it off”. “You can take it off now” lets it go. A verse the app put up is also kept up while the room is still reading it aloud.',
-            'Holds per verse: 3 by default. Each hold adds one Clear after time from Settings → Outputs, or two minutes when that is off.',
+            'Holds per verse: 3 by default. Each hold restarts the Clear after time from Settings → Outputs, or two minutes when that is off.',
             'Clear the screen when asked (off): “clear the screen”, “take the verse down”.'
           ]
         },
         {
+          h: 'Songs',
+          p: 'A song asked of the choir or band is not started. When the song is in the library, its line on the rail has Open, which opens it on the Presentation screen.'
+        },
+        {
           h: 'What counts as a request',
-          p: 'A request is addressed to the desk (media, technical, graphics, the booth or projectionist), asked (“can you give us”, “show us”), or ended with please or sir. Prayers, quoted speech and ordinary preaching are ignored.',
-          note: 'A song asked of the choir or band is only noted on the rail. Start it yourself.'
+          p: 'A request is addressed to the desk (media, technical, graphics, the booth or projectionist), asked (“can you give us”, “show us”), or ended with please or sir. Prayers, quoted speech and ordinary preaching are ignored.'
         },
         {
           h: 'Voice commands',
-          p: 'Separately, Screen commands, under Voice commands in Settings → Hotkeys, makes a short phrase said on its own act at once. It is off by default, and each command shows a message when it acts.',
+          p: 'Separately, Screen commands, under Voice commands in Settings → Hotkeys, makes a short phrase said on its own act at once while transcription is running. It is off by default, and each command shows a message when it acts.',
           list: [
             '“next verse”, “previous verse”, “go to verse 5”',
             '“next chapter”, “previous chapter”',

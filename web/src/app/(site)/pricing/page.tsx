@@ -7,7 +7,7 @@ import s from '../home.module.css'
 
 export const metadata: Metadata = {
   title: 'Pricing — AutoSermon',
-  description: `AutoSermon is free and needs no account. Standard ($${PLANS.standard.price} a month) and Pro ($${PLANS.pro.price}) add web output, ProPresenter output, 4K slide export and more signed-in devices.`
+  description: `AutoSermon is free and needs no account. Standard ($${PLANS.standard.price} a month) and Pro ($${PLANS.pro.price}) add web output, ProPresenter output, 4K slide export, more AI credits and more signed-in devices.`
 }
 
 export default function PricingPage(): React.JSX.Element {
@@ -19,7 +19,7 @@ export default function PricingPage(): React.JSX.Element {
         </h1>
         <p className={s.lede}>
           AutoSermon is free. Paid plans add web output, ProPresenter output, 4K slide export, the service
-          summary and more signed-in devices.
+          summary, more AI credits and more signed-in devices.
         </p>
       </section>
 

@@ -14,32 +14,32 @@ export const STREAM: DocGroup = {
           h: 'Set it up',
           steps: [
             'In YouTube Studio, choose Go live → Stream and copy the stream key.',
-            'In Settings → Stream → Stream, paste it into Stream key and press Save. AutoSermon keeps it encrypted on this computer and never shows it again.',
-            'Choose the Resolution and Frame rate. Video bitrate follows YouTube’s suggestion; change it if your connection is slow.',
-            'Under Sound, choose the input carrying the sound desk’s mix.',
-            'In Settings → Stream → Switcher, set Switch with to This computer, then press Add camera for each camera plugged in and give each a name, such as Pulpit or Choir.',
-            'Under Overlay, choose the screen whose lyrics, scripture and props go over the cameras. The Livestream screen from Set up four screens is made for it.'
+            'In Settings → Stream → Stream, paste it into Stream key and press Save.',
+            'Under Quality, choose the Resolution and Frame rate. Video bitrate changes to YouTube’s suggestion for them; lower it if the connection is slow.',
+            'Under Sound, choose the Input that carries the sound desk’s mix.',
+            'On the Switcher tab, set Switch with to This computer. Press Add camera for each camera, then name it, such as Pulpit or Choir, and check its device.',
+            'Under Overlay, choose the Screen whose lyrics, scripture and props go over the cameras, such as the Livestream screen from Set up sample screens in Settings → Outputs.'
           ],
-          note: 'For a server other than YouTube, set Service to Custom server and enter its RTMP or RTMPS address.'
+          note: 'For another server, set Service to Custom server and enter its RTMP or RTMPS address under Server. Remove, beside Stream key, deletes the saved key.'
         },
         {
           h: 'The Stream screen',
-          p: 'The Stream tab shows Preview and Program side by side, with every source below: each camera, and Slides, which is the program as the main screen shows it.',
+          p: 'Open Stream in the header. Preview and Program sit side by side, with every source below: each camera, and Slides, the program as the audience screen shows it.',
           list: [
-            'Click a source to put it on Preview; double-click it to cut it straight to air.',
+            'Click a source to put it on Preview. Double-click it, or double-click Preview, to cut it to air.',
             'The Program and Preview rows below work like a switcher’s buttons.',
-            'CUT takes Preview to air at once; AUTO mixes to it. Choose CUT or MIX, and how long a mix takes, beside them.',
-            'Overlay ON AIR shows or hides the overlay screen’s layers over the cameras.'
+            'CUT takes Preview to air at once. AUTO takes it with the transition: CUT or MIX, beside them, with the length of a mix in the list.',
+            'Overlay ON AIR puts the overlay screen’s layers over the cameras, or takes them off.',
+            'A camera that is unplugged or not answering is named above the sources.',
+            'Settings… opens Settings → Stream.'
           ]
         },
         {
           h: 'Going live',
           steps: [
-            'Press Go live. The first time, AutoSermon downloads its encoder (about 30 MB); Settings → Stream → Encoder → Download now does it ahead of time.',
-            'Once live, the time on air, the bitrate and the frame rate show beside the button.',
-            'Press End stream, and confirm, to end it.'
-          ],
-          note: 'If the connection drops, AutoSermon reconnects by itself and shows Reconnecting… until it is back.'
+            'Press Go live. Once the stream is up, the time on air, the bitrate and the frame rate show beside the button.',
+            'To end it, press End stream and confirm.'
+          ]
         }
       ]
     },
@@ -49,35 +49,35 @@ export const STREAM: DocGroup = {
       id: 'stream-atem',
       title: 'ATEM switchers',
       crumb: 'Streaming / ATEM switchers',
-      lede: 'Drive a Blackmagic ATEM switcher from the Stream screen, with its multiview and its whole panel, and let it send the stream.',
+      lede: 'Drive a Blackmagic ATEM switcher from the Stream screen, with its multiview and its panel, and stream from the ATEM or from this computer.',
       sections: [
         {
           h: 'Connect',
           steps: [
-            'Put the ATEM on the same network as this computer. Its IP address is in ATEM Setup.',
-            'In Settings → Stream → Switcher, set Switch with to ATEM, enter the Address and press Connect.',
-            'For the multiview, connect the ATEM’s USB-C port (Mini Pro, Extreme and SDI models) or a capture card on its multiview output, and choose it under Multiview.'
+            'Connect the ATEM to the same network as this computer. Its IP address is in ATEM Setup.',
+            'In Settings → Stream → Switcher, set Switch with to ATEM, enter the Address and press Connect. Switcher then shows the model and firmware.',
+            'Under Multiview, choose the capture device carrying the ATEM’s multiview.'
           ],
-          note: 'Every ATEM on firmware 7.2 or later works. The panel builds itself from what the switcher reports: its inputs, keys, downstream keys, macros, streaming, recording and audio mixer. A plain ATEM Mini has no multiview output; its inputs show as tiles instead.'
+          note: 'Any ATEM on firmware 7.2 or later. The panel shows the keys, downstream keys, macros, recording and audio the switcher has. With no multiview picture, its inputs show as tiles. Connect and Disconnect are also at the top of the Stream screen.'
         },
         {
           h: 'The panel',
           list: [
-            'The multiview is the switcher’s own: click a window to put that input on Preview, double-click it to cut it to air.',
-            'Program and Preview rows, CUT, AUTO and the fader bar work as on the switcher.',
-            'MIX, DIP, WIPE, DVE and STING choose the transition; Rate sets its length in frames.',
-            'Next transition: BKGD and KEY 1–4 choose what the next transition takes. ON AIR puts a key on or off air at once.',
-            'Downstream keys: TIE, ON AIR and AUTO for each.',
-            'FTB fades to black and back.',
-            'Recording on the switcher, Macros and Audio are on the right.'
+            'Click a window of the multiview to put that input on Preview; double-click it to cut it to air.',
+            'The Program and Preview rows, CUT, AUTO and the fader bar work as on the switcher.',
+            'MIX, DIP, WIPE, DVE and STING choose the transition. Rate sets its length in frames.',
+            'Next transition: BKGD and KEY 1, KEY 2… choose what the next transition takes. ON AIR 1, ON AIR 2… put a key on or off air at once.',
+            'Downstream keys: TIE, ON AIR and AUTO for each DSK.',
+            'FTB fades to black, and back.',
+            'On the right: Recording on the switcher (Record and Stop recording), Macros (click one to run it), and Audio (On, AFV or Off for each input, and its level).'
           ]
         },
         {
           h: 'Streaming with an ATEM',
-          p: 'Under Settings → Stream → Switcher → Sending, choose who sends the stream.',
+          p: 'Under Settings → Stream → Switcher → Sending, choose who sends the stream with Sent by. The stream key and service are set on the Stream tab either way.',
           list: [
-            'The ATEM: Go live sets the switcher’s streaming service and key and starts it. For the Mini Pro, Extreme and SDI models with streaming.',
-            'This computer: choose the capture device carrying the ATEM’s program under Program. For an ATEM without streaming, or to stream at a higher quality.'
+            'The ATEM: Go live sets the switcher’s streaming to your service and key, and starts it. Not offered for a switcher that cannot stream.',
+            'This computer: under Program, choose the capture device that carries the ATEM’s program. Quality and Sound on the Stream tab apply only to this choice.'
           ]
         }
       ]
@@ -92,30 +92,32 @@ export const STREAM: DocGroup = {
       sections: [
         {
           h: 'Modes',
+          p: 'Choose the mode under Automatic switching, on the right of the Stream screen, or in Settings → Stream → Automatic switching.',
           list: [
-            'Assist puts its choice on Preview, with the reason, for you to Take. This is where it starts.',
-            'Auto takes its choice to air itself, with the transition or a cut (In Auto, in Settings → Stream → Automatic switching).',
-            'Off leaves the switching to you.'
+            'Assist puts its choice on Preview, with the reason. Press Take to put it on air. This is the default.',
+            'Auto takes its choice to air, with the transition or a cut (In Auto, in Settings).',
+            'Off leaves the switching to you.',
+            'Below the mode, the Stream screen shows the people and movement on each source, and the latest choices. (offered) marks one that Assist offered and nobody took.'
           ],
-          note: 'After you cut by hand, it waits before choosing again (After a cut by hand, wait). A shot also stays up for at least the Shortest shot.'
+          note: 'After you cut by hand, it waits 15 seconds before choosing again (Pause after a manual cut). A shot stays up for at least 4 seconds (Shortest shot).'
         },
         {
-          h: 'Seeing',
+          h: 'Vision',
           list: [
-            'Offline counts the people in each camera and measures movement on this computer. The person detector is downloaded the first time (4.6 MB).',
-            'Online sends a still of every camera to your AI provider every few seconds, and it says how many people each has and how much is happening. It needs an AI provider with a model that reads pictures.'
+            'Offline counts the people in each source and measures movement on this computer.',
+            'Online has an AI model look at every source every few seconds and report the people and how much is happening. It needs an AI provider in Settings → AI providers with a model that reads pictures.'
           ],
-          note: 'With an ATEM, AutoSermon sees through its multiview, so set the multiview’s capture device.'
+          note: 'With an ATEM, automatic switching sees through the multiview, so choose its capture device under Multiview.'
         },
         {
           h: 'Rules',
-          p: 'Settings → Stream → Automatic switching sets the Lead camera, the Media feed (the slides, or the ATEM input this computer feeds) and the rules. The first rule that wants a source wins; with none, the lead camera is on.',
+          p: 'Settings → Stream → Automatic switching sets the Lead camera, the Media feed (the source showing your slides) and the rules. Rules… on the Stream screen opens it. Higher rules take priority; when no rule wants a source, the lead camera is on.',
           list: [
-            'Cover an empty camera: nobody on the lead camera for 6 seconds, cut to the media feed; back once someone has been there 3 seconds.',
-            'Follow movement: movement with people in it on another camera for 2 seconds, cut to it for up to 12 seconds.',
-            'Cut on what the app does: when a verse goes up, a song starts, a slide goes up, media starts or the screens clear, cut to a source for a time.'
+            'Cover an empty camera: nobody on the lead camera for 6 seconds, cut to the media feed; back after someone has been there 3 seconds.',
+            'Follow movement: some movement on any other camera for 2 seconds, cut to it for up to 12 seconds. Choose a little, some or a lot.',
+            'Cut on screen changes: when a verse goes up, a song starts, a slide goes up, media starts or the screens clear, cut to a source for a number of seconds. The verse rule starts switched off.'
           ],
-          note: 'Switch a rule off with its switch, and use the arrows to change the order.'
+          note: 'Choose the Lead camera and the Media feed first: a rule that names one that is not set does nothing. Add rule adds a rule; switch one off with its switch, change the order with the arrows, and Remove deletes it. A source that is no longer there shows (missing).'
         }
       ]
     }

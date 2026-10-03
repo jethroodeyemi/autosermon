@@ -44,11 +44,22 @@ export interface Feature {
   body: string
 }
 
+/* Twelve cells: the home grid is three across. */
 export const FEATURES: Feature[] = [
   {
     tag: 'SCRIPTURE',
     title: 'Verses as they are read',
     body: '"John 3:16", "chapter three verse sixteen" and "turn to Judges four" are caught as they are said. A passage quoted without a reference is matched to its verse, on the computer.'
+  },
+  {
+    tag: 'REQUESTS',
+    title: 'Requests from the room',
+    body: '"Media, can you give us Zechariah 4:7", "next slide please" and "leave it up" are suggested on the desk as they are said, or carried out with undo.'
+  },
+  {
+    tag: 'BIBLE',
+    title: 'Translations and search',
+    body: 'KJV is built in. ASV, YLT, Darby, Geneva 1599 and others install free, or import your own. Search by reference or by words, browse a chapter, and compare translations side by side.'
   },
   {
     tag: 'SONGS',
@@ -61,19 +72,24 @@ export const FEATURES: Feature[] = [
     body: 'Timed items: songs, prayer, sermon, offering, communion and more. Auto moves through them on the printed times and on what it hears, and turns sermon slides as they are preached.'
   },
   {
-    tag: 'BIBLE',
-    title: 'Translations and search',
-    body: 'KJV is built in. ASV, YLT, Darby, Geneva 1599 and others install free, or import your own. Search by reference or by words, browse a chapter, and compare translations side by side.'
-  },
-  {
     tag: 'SLIDES',
     title: 'Slides and lyrics',
-    body: 'Text, timer, image, video, icon, shape and HTML layers, with transitions and themes. Import PowerPoint files, ProPresenter libraries, and songs from OpenSong and OpenLP.'
+    body: 'Text, timer, image, video, icon, shape and HTML layers, with transitions and slide actions. Import PowerPoint, ProPresenter libraries as they were designed, and songs from OpenSong and OpenLP.'
   },
   {
     tag: 'OUTPUT',
     title: 'Every screen',
-    body: 'One output per monitor, plus movable windows, each with its own theme and layers: stage, back screen, livestream, audience. Lower thirds, scrolling tickers and notices go over the slides.'
+    body: 'One output per monitor, plus movable windows. A look switches the layers and themes of every audience screen at once. Lower thirds, scrolling tickers and notices go over the slides.'
+  },
+  {
+    tag: 'STAGE',
+    title: 'Stage screens',
+    body: 'Current and next slide, notes, clock, timer and a stage message for the platform, in layouts you design.'
+  },
+  {
+    tag: 'STREAM',
+    title: 'Live stream',
+    body: 'Stream to YouTube from cameras plugged into the computer, with the lyrics and scripture over them, or control a Blackmagic ATEM switcher. Cameras switch by rules you set.'
   },
   {
     tag: 'RECORD',
@@ -83,12 +99,12 @@ export const FEATURES: Feature[] = [
   {
     tag: 'CONTROL',
     title: 'Hotkeys, MIDI and a phone',
-    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, blackout, the timer and transcription. A phone on the same network works as a remote.'
+    body: 'Every action has a hotkey you can change. A MIDI controller can drive slides, blackout, the timer and transcription. A phone on the network works as a remote, and other apps can use the HTTP API.'
   },
   {
     tag: 'AI',
     title: 'AI on your plan or your own key',
-    body: 'Sermon notes, search by meaning, text to slides and an assistant that can operate the app. Sign in to use your plan’s AI credits, or connect your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, and use none.'
+    body: 'An assistant that can run the whole app, sermon notes, search by meaning and text to slides. Use your plan’s AI credits, or your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model.'
   }
 ]
 
@@ -111,7 +127,9 @@ export const FEATURE_ROWS: FeatureRow[] = [
       'Auto live: references go up by themselves, quoted passages once the match reaches the level you set',
       'Nothing goes up while the room is singing',
       'With Auto live off, each verse waits for Go live or Add as slide',
-      'Requests to the desk, like "Media, can you give us Zechariah 4:7", are suggested, or carried out with undo'
+      'Requests to the desk, like "Media, can you give us Zechariah 4:7", are suggested, or carried out with undo',
+      'A translation the preacher names, if it is installed, becomes the one in use',
+      'Transcription on the computer, offline, or with your own OpenAI, Groq or Gemini key'
     ],
     shot: 'Live transcript with detected verses',
     image: '/shots/detection.png'
@@ -136,41 +154,46 @@ export const FEATURE_ROWS: FeatureRow[] = [
     title: 'A slide editor with layers',
     body: 'Build slides from text, timer, image, video, icon, shape and HTML layers. Put what the preacher will say in a slide’s notes, and AutoSermon turns to it when it is said.',
     points: [
-      'Layers panel, text looks and an HTML inspector',
+      'Layers panel, text styles and an HTML inspector',
       'Slide transitions and layer entrances',
+      'Slide actions: clear a layer, start a timer, show a prop or message, or switch a look or stage layout as the slide goes live',
       'Canvas at 1920×1080, 4K or portrait',
+      'ProPresenter presentations as they were designed, with their pictures, text and shapes as layers',
       'PowerPoint files as editable slides, or as pictures when PowerPoint is installed on Windows',
       'Paste lyrics or notes and they are split into slides',
-      'Export slides as PNG images'
+      'Export slides as PNG images, in 4K on Pro'
     ],
     shot: 'Slide editor with layers panel',
     image: '/shots/editor.png'
   },
   {
-    tag: 'THEMES',
-    title: 'A theme for each screen',
-    body: 'Each output has its own theme for scripture, AI notes, the timer and messages.',
+    tag: 'LOOKS',
+    title: 'Looks and themes',
+    body: 'A look saves what every audience screen shows: its layers, and its themes for slides, scripture and AI notes. Switch them all at once from a slide, the Output menu or the Program preview.',
     points: [
-      'Lower third and full-screen layouts',
+      'Lower third and full-screen scripture layouts',
       'Place the verse and its reference',
       'Translation name and verse numbers on or off',
-      'Solid, gradient, image or video backgrounds'
+      'Solid, gradient, image or video backgrounds',
+      'Themes for props, messages and stage screens'
     ],
     shot: 'Scripture theme editor',
     image: '/shots/theme-editor.png'
   },
   {
     tag: 'OUTPUTS',
-    title: 'Every screen, and a browser',
-    body: 'AutoSermon drives every monitor the computer has, plus movable windows. Set up four screens makes stage, back screen, livestream and audience outputs in one click.',
+    title: 'Every screen, and the stream',
+    body: 'AutoSermon drives every monitor the computer has, plus movable windows, and streams the service with the lyrics and scripture over the cameras.',
     points: [
-      'Timer and blackout per screen, and one Output switch for all of them',
+      'Stage screens: current and next slide, notes, clock, timer and a stage message',
       'Props and messages over the slides: lower thirds, scrolling tickers, and notices with blanks to fill in, like a child’s name',
-      'Choose which screens show media, slides, props and messages',
+      'Timer and blackout per screen, and one Output switch for all of them',
+      'Streaming to YouTube or any RTMP server, from cameras plugged into the computer',
+      'A Blackmagic ATEM switcher, with its multiview and its full panel',
+      'Automatic camera switching by rules, offline or with an AI model',
       'Web output: the audience screen in any browser on your network, and in OBS or vMix as a browser source (Standard)',
       'ProPresenter output: what is on screen, in text files ProPresenter can show (Standard)',
-      'A phone remote, a media upload page and an HTTP API on the local network',
-      'Network sync: the same live output and timer on several computers'
+      'A phone remote, a media upload page, an HTTP API and network sync between computers'
     ],
     shot: 'Outputs settings with screens',
     image: '/shots/settings-outputs.png'
@@ -180,10 +203,11 @@ export const FEATURE_ROWS: FeatureRow[] = [
     title: 'AI on your plan or your own key',
     body: 'Every plan, Free included, comes with AI credits: sign in and the AI features work with no key. Or connect your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, and use no credits.',
     points: [
+      'An assistant that can do anything you can do in the app, and asks before it removes or changes anything',
       'AI notes: points, quotes and applications from the sermon as it is preached',
       'Bible search by meaning',
       'AI slide builder: text into slides',
-      'An assistant that can build slides, show scripture, set the timer and change settings',
+      'Recap slides from the sermon’s points and verses (Pro, on AutoSermon Cloud)',
       'An order of service read from a photo of the run sheet'
     ],
     shot: 'AI settings with provider dropdown',
@@ -194,7 +218,7 @@ export const FEATURE_ROWS: FeatureRow[] = [
 export const FAQ: Array<[string, string]> = [
   [
     'Does it need the internet?',
-    'Not during a service. Transcription, verse detection, songs, slides and every screen run on the computer. It goes online for setup, Bible downloads and updates, and for any cloud transcription or AI service you use.'
+    'Not during a service, unless you stream or use a cloud transcription or AI service. Transcription, verse detection, songs, slides and every screen run on the computer. Setup, Bible downloads and updates need a connection.'
   ],
   [
     'Does it need an account?',
@@ -210,7 +234,11 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Does it work with ProPresenter?',
-    'Yes. Any plan can import a ProPresenter library: presentations, songs, playlists and media. On Standard and Pro, ProPresenter output puts what is on screen in text files ProPresenter can show.'
+    'Yes. Any plan can import a ProPresenter library: presentations as they were designed, songs, playlists and media. On Standard and Pro, ProPresenter output puts what is on screen in text files ProPresenter can show.'
+  ],
+  [
+    'Can it stream the service?',
+    'Yes, on every plan. The Stream tab sends cameras plugged into the computer to YouTube or any RTMP server, with the lyrics and scripture over them. It can also control a Blackmagic ATEM switcher, and switch cameras by rules you set.'
   ],
   [
     'Can OBS or vMix show AutoSermon?',
@@ -218,7 +246,7 @@ export const FAQ: Array<[string, string]> = [
   ],
   [
     'Which AI features does it have?',
-    'Bible search by meaning, AI notes, the AI slide builder, the assistant, and reading an order of service from a photo. They work on every plan, Free included: sign in to use your plan’s AI credits, or add your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, in Settings → AI providers. Your own key uses no credits.'
+    'The assistant, which can do anything you can do in the app, plus Bible search by meaning, AI notes, the AI slide builder, reading an order of service from a photo, and camera switching with an AI model. They work on every plan, Free included: sign in to use your plan’s AI credits, or add your own OpenAI, Anthropic, Gemini or Groq key, or a local Ollama model, in Settings → AI providers. Your own key uses no credits.'
   ],
   [
     'What are AI credits?',

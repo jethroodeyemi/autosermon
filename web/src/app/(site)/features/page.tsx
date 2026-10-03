@@ -9,7 +9,7 @@ import f from './features.module.css'
 export const metadata: Metadata = {
   title: 'Features — AutoSermon',
   description:
-    'Verse detection, song following, the order of service, slides, themes, screens and AI, and which parts need a paid plan.'
+    'Verse detection, song following, the order of service, slides, looks, screens, streaming and AI, and which parts need a paid plan.'
 }
 
 export default function FeaturesPage(): React.JSX.Element {

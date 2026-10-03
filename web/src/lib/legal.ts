@@ -21,7 +21,7 @@
 export const CONTACT = 'hello@autosermon.app'
 
 /** Reviewed whenever the behaviour it describes changes. */
-export const LEGAL_UPDATED = '1 October 2026'
+export const LEGAL_UPDATED = '3 October 2026'
 
 export interface LegalSection {
   heading: string
@@ -56,7 +56,7 @@ export const PRIVACY: LegalDoc = {
       heading: 'Most of your work never leaves your computer',
       body: [
         'The desktop app is local-first. Your service library, slides, themes, layouts, imported media, sermon transcripts and recordings are stored in AutoSermon’s folder on the machine you installed it on. They are not uploaded, not backed up to us, and not readable by us.',
-        'API keys you paste for your own model providers are stored on the same machine and encrypted with your operating system’s keychain. Where the OS offers no keychain, the app stores them unencrypted and warns you in its log rather than implying a protection it cannot provide.'
+        'API keys you paste for your own model providers, and your stream key, are stored on the same machine and encrypted with your operating system’s keychain. Where the OS offers no keychain, the app stores them unencrypted and warns you in its log rather than implying a protection it cannot provide.'
       ]
     },
     {
@@ -94,7 +94,8 @@ export const PRIVACY: LegalDoc = {
         'This is the part worth reading closely, because it is your choice and the app does not make it for you.',
         'In local transcription mode the speech model runs on your own computer and no audio is sent anywhere. In remote mode another AutoSermon computer on your own network does the listening and sends this one its transcript. In cloud mode the audio is sent to the speech provider you selected — OpenAI, Groq or Google Gemini, with your own key — and is processed there under that company’s terms. If local transcription cannot start and you have set up a cloud provider, the app switches to it and says so on screen.',
         'The same applies to the AI features. Scripture search, sermon notes, slide generation, reading an order of service and the assistant send the text they are working on to the AI provider in use: AutoSermon Cloud, or your own OpenAI, Anthropic, Google Gemini or Groq key, or a model running locally through Ollama, which sends nothing outward at all. Your own provider is always used before AutoSermon Cloud unless you choose Cloud, and a signed-out app never uses Cloud.',
-        'With AutoSermon Cloud, each request — the text, and the photo when an order of service is read from one — goes to our gateway at autosermon.app and from there to DigitalOcean’s serverless inference service, which runs the model on DigitalOcean’s own servers and sends back the answer. The model is Z.ai’s GLM-5.3 Flash, which DigitalOcean runs itself, so the request goes to no other company. We keep a count of the credits each request used, not the text, images or answers.'
+        'When you stream, the program — the cameras, the sound and the lyrics or scripture over them — is sent to YouTube, or to the server you entered, and is handled there under that service’s terms. When an ATEM switcher sends the stream, the switcher sends it. Automatic camera switching set to Online sends a still of every camera to the AI provider in use every few seconds; set to Offline, the cameras are looked at only on your computer.',
+        'With AutoSermon Cloud, each request — the text, and the picture when an order of service is read from a photo or the cameras are looked at for switching — goes to our gateway at autosermon.app and from there to DigitalOcean’s serverless inference service, which runs the model on DigitalOcean’s own servers and sends back the answer. The model is Z.ai’s GLM-5.3 Flash, which DigitalOcean runs itself, so the request goes to no other company. We keep a count of the credits each request used, not the text, images or answers.'
       ]
     },
     {
@@ -113,7 +114,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Why we are allowed to hold it',
       body: [
-        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, answering your emails, and counting the copies of AutoSermon in use through the daily check-in, which you can turn off. Your consent: where you choose to send audio or text to a cloud provider, which you give by selecting that mode or provider, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another.'
+        'Under the UK and EU GDPR, we rely on the following bases. Performing our contract with you: your account, your plan, your devices and the allowance counts, without which the service cannot be provided. Our legitimate interests: keeping accounts secure, preventing abuse of allowances, answering your emails, and counting the copies of AutoSermon in use through the daily check-in, which you can turn off. Your consent: where you choose to send audio, text or camera stills to a cloud provider, or to stream, which you give by selecting that mode or provider, by going live, or by signing in and using an AI feature with no provider of your own, and can withdraw by selecting another or ending the stream.'
       ]
     },
     {
@@ -126,7 +127,7 @@ export const PRIVACY: LegalDoc = {
     {
       heading: 'Where it is processed',
       body: [
-        'Our providers — the authentication service, Stripe, DigitalOcean (which hosts the site and runs AutoSermon Cloud’s AI), and whichever speech or model provider you choose — may process data outside the UK and the EEA, including in the United States. They do so under the transfer safeguards each of them publishes. If this matters to your church, local transcription mode and a locally-run model keep everything inside your building.'
+        'Our providers — the authentication service, Stripe, DigitalOcean (which hosts the site and runs AutoSermon Cloud’s AI), whichever speech or model provider you choose, and the service you stream to — may process data outside the UK and the EEA, including in the United States. They do so under the transfer safeguards each of them publishes. If this matters to your church, local transcription mode, a locally-run model and offline camera switching keep everything but the stream itself inside your building.'
       ]
     },
     {
@@ -142,7 +143,8 @@ export const PRIVACY: LegalDoc = {
         'On 29 September 2026 the list of speech providers was corrected to match the app, remote mode was described correctly, and AutoSermon Cloud was marked as not yet available.',
         'Later on 29 September 2026 AutoSermon Cloud’s AI became available. This notice now says where its requests go (our gateway, then DigitalOcean’s inference service), when the app uses it, and what is kept: a credit count per request, not the text. Cloud transcription is still not available.',
         'On 30 September 2026 this notice added what is kept when a church buys a Bible translation, and how long.',
-        'On 1 October 2026 the app began a daily anonymous check-in, so the copies in use can be counted whether or not anyone signs in. The notice now says what it holds, why, how long it is kept and how to turn it off (see The daily check-in).'
+        'On 1 October 2026 the app began a daily anonymous check-in, so the copies in use can be counted whether or not anyone signs in. The notice now says what it holds, why, how long it is kept and how to turn it off (see The daily check-in).',
+        'On 3 October 2026 the app began streaming and switching cameras. This notice now says where a stream goes, that the stream key is kept like an API key, and that automatic switching set to Online sends camera stills to the AI provider in use.'
       ]
     }
   ]
@@ -212,7 +214,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Other people’s services',
       body: [
-        'When you choose a speech or model provider, your use of that provider is governed by its own terms as well as these. We pass your content to the provider you selected and do not control what it does with it.'
+        'When you choose a speech or model provider, or stream to YouTube or another server, your use of that service is governed by its own terms as well as these. We pass your content to the service you selected and do not control what it does with it.'
       ]
     },
     {
@@ -243,7 +245,7 @@ export const TERMS: LegalDoc = {
     {
       heading: 'Changes and law',
       body: [
-        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet. Later that day it changed again: AI credits are measured now that AutoSermon Cloud’s AI is available, a failed payment pauses it, and cloud transcription minutes are not available yet. On 30 September 2026 a section was added for Bible translations bought in the app.',
+        'These terms change as the product does. Material changes are dated and described rather than slipped in. On 29 September 2026 the allowances section was corrected: AutoSermon Cloud, which the allowances are for, is not available yet. Later that day it changed again: AI credits are measured now that AutoSermon Cloud’s AI is available, a failed payment pauses it, and cloud transcription minutes are not available yet. On 30 September 2026 a section was added for Bible translations bought in the app. On 3 October 2026 Other people’s services was extended to the services you stream to.',
         `Nothing here removes rights you have under the consumer or data protection law of the country you are in, and those laws apply whatever these terms say. Questions go to ${CONTACT}. Last updated ${LEGAL_UPDATED}.`
       ]
     }

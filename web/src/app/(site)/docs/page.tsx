@@ -8,7 +8,7 @@ import d from './docs.module.css'
 export const metadata: Metadata = {
   title: 'Documentation — AutoSermon',
   description:
-    'How to install AutoSermon and run a service with it: transcription, verses, songs, the order of service, slides and outputs.'
+    'How to install AutoSermon and run a service with it: transcription, verses, songs, the order of service, slides, outputs and streaming.'
 }
 
 /**

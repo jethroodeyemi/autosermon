@@ -15,7 +15,7 @@ import s from './home.module.css'
 export const metadata: Metadata = {
   title: 'AutoSermon — the verse is on screen before the pastor finishes the sentence',
   description:
-    'AutoSermon puts each verse on screen as it is read, follows the songs and runs the order of service. Slides, lyrics, media, timers and recording too. Free for Windows, Mac and Linux.'
+    'AutoSermon puts each verse on screen as it is read, follows the songs and runs the order of service. Slides, lyrics, media, stage screens, recording and live streaming too. Free for Windows, Mac and Linux.'
 }
 
 export default function HomePage(): React.JSX.Element {
@@ -32,7 +32,7 @@ export default function HomePage(): React.JSX.Element {
         <p className={s.lede}>
           AutoSermon listens to the service on your computer and puts each verse on screen as it is read, whether
           the reference is said aloud or the passage is quoted. It also follows the songs, runs the order of
-          service, and handles slides, lyrics, media, timers and recording.
+          service, and handles slides, lyrics, media, stage screens, recording and the livestream.
         </p>
         <div className={s.heroCta}>
           <Link href="/download" className={s.ctaPrimary}>
@@ -58,6 +58,7 @@ export default function HomePage(): React.JSX.Element {
               <span>Presentation</span>
               <span>Timer</span>
               <span>Recorder</span>
+              <span>Stream</span>
               <span>Assistant</span>
             </span>
           </div>
@@ -133,7 +134,8 @@ export default function HomePage(): React.JSX.Element {
         <div className={s.sectionHead}>
           <h2 className={s.h2}>Free to run.</h2>
           <p className={s.sectionLede}>
-            Paid plans add web output, ProPresenter output, 4K slide export and more signed-in devices.
+            Paid plans add web output, ProPresenter output, 4K slide export, more AI credits and more signed-in
+            devices.
           </p>
         </div>
         <div className={s.miniPlans}>

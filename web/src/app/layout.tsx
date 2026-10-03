@@ -13,7 +13,7 @@ import './globals.css'
 export const metadata: Metadata = {
   title: 'AutoSermon — the verse is on screen before the pastor finishes the sentence',
   description:
-    'AutoSermon listens to the sermon, detects scripture references and paraphrases, and puts the right verse on your display. Slides, lyrics, timers and recording included.',
+    'AutoSermon puts each verse on screen as it is read, follows the songs and runs the order of service. Slides, lyrics, media, stage screens, recording and live streaming too.',
   icons: { icon: '/favicon.svg' }
 }
 

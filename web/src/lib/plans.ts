@@ -73,10 +73,12 @@ export const PLANS: Record<PlanId, PlanDef> = {
       'Verses on screen as they are read',
       'Songs followed line by line',
       'Order of service run automatically',
-      'Slides, lyrics, media, themes and timers on every screen',
+      'Slides, lyrics, media and timers on every screen',
+      'Stage screens, looks, props and messages',
+      'Live streaming, ATEM control and automatic camera switching',
       'Video and audio recording',
       'ProPresenter and PowerPoint import',
-      'Hotkeys, MIDI and a phone remote',
+      'Hotkeys, MIDI, a phone remote and an HTTP API',
       'AI search, notes, slides, schedule photos and assistant',
       '1 signed-in device',
       cloudMinutes('Cloud transcription, 2 hours'),
@@ -114,7 +116,7 @@ export const PLANS: Record<PlanId, PlanDef> = {
       '3 signed-in devices',
       '4K slide image export',
       'Service summary export: outline, quotes, scripture and transcript',
-      'Sermon recap slides (coming soon)',
+      'Sermon recap slides on AutoSermon Cloud',
       cloudMinutes('Cloud transcription, 60 hours / month'),
       aiCredits('40,000 AI credits / month')
     ]

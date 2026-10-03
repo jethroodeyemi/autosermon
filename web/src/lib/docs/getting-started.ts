@@ -7,16 +7,16 @@ export const GETTING_STARTED: DocGroup = {
       id: 'install',
       title: 'Install AutoSermon',
       crumb: 'Getting started / Install AutoSermon',
-      lede: 'Download AutoSermon for Windows, Mac or Linux, and keep it up to date.',
+      lede: 'Download AutoSermon for Windows, Mac or Linux, and install new versions.',
       sections: [
         {
           h: 'What you need',
-          p: 'Download from autosermon.app/download. AutoSermon is free on one computer.',
+          p: 'Download from autosermon.app/download.',
           list: [
             'Windows 10 (64-bit) or later.',
-            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon or macOS 15 on Intel. On an older Mac, AutoSermon uses a Whisper model, whose engine you install with Homebrew: brew install whisper.cpp.',
-            'Linux: Ubuntu 22.04 or later, or an equivalent distribution.',
-            'The default speech model needs at least 6 GB of memory and four processor cores. On a smaller computer, AutoSermon installs a lighter model.'
+            'macOS 13 Ventura or later, on Apple silicon or Intel. The default speech model needs macOS 14 on Apple silicon, or macOS 15 on Intel.',
+            'Linux: Ubuntu 22.04 or later, or another 64-bit distribution.',
+            'For the default speech model: at least 6 GB of memory and four processor cores. On a smaller computer, use the model marked Recommended in Settings → Transcription.'
           ],
           code: 'https://autosermon.app/download'
         },
@@ -27,7 +27,8 @@ export const GETTING_STARTED: DocGroup = {
             'If Windows says it protected your PC, choose More info, then Run anyway.',
             'Follow the installer. AutoSermon is added to the Start menu and the desktop.',
             'Open AutoSermon. Setup starts the first time.'
-          ]
+          ],
+          note: 'AutoSermon is also in the Microsoft Store.'
         },
         {
           h: 'Mac',
@@ -36,13 +37,16 @@ export const GETTING_STARTED: DocGroup = {
             'Open the .dmg and drag AutoSermon into Applications.',
             'Open AutoSermon from Applications. When macOS asks about an app downloaded from the internet, choose Open.',
             'Allow the microphone when asked. Allow local network access too if other devices will show the output or control the timer.'
-          ]
+          ],
+          note: 'On macOS 13, or macOS 14 on Intel, transcription uses Base or Small. Install their speech engine with Homebrew, then press Locate engine in Settings → Transcription (see Speech models).',
+          code: 'brew install whisper.cpp'
         },
         {
           h: 'Linux',
-          p: 'AutoSermon for Linux is an AppImage: one file that runs without installing. It needs FUSE 2, which Ubuntu 22.04 and later leave out.',
+          p: 'AutoSermon for Linux is an AppImage: one file that runs without installing. It needs FUSE 2.',
           steps: [
             'Install FUSE 2: libfuse2t64 on Ubuntu 24.04 and later, libfuse2 on Ubuntu 22.04.',
+            'Keep the AppImage in a folder you can write to, such as your home folder.',
             'Make the file executable: in its Properties, turn on Allow executing file as program, or use chmod.',
             'Double-click the AppImage to open it.'
           ],
@@ -50,14 +54,17 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'Updates',
-          p: 'AutoSermon checks for updates when it opens. Nothing downloads until you ask.',
+          p: 'When a new version is out, the header shows Update available.',
           steps: [
-            'Click Update available in the header to see what changed.',
-            'Choose Update and restart. AutoSermon downloads the update, then closes and reopens on the new version.'
+            'Click Update available to see what changed.',
+            'Choose Update and restart, or Later. AutoSermon closes and reopens on the new version.'
           ],
           list: [
-            'To check by hand: Settings → Version → Check now, or Help → Check for Updates… (on a Mac, AutoSermon → Check for Updates…).',
-            'On Linux, keep the AppImage in a folder you can write to, such as your home folder. The update replaces the file.'
+            'To check now: Help → Check for Updates… (on a Mac, AutoSermon → Check for Updates…), or Settings → Version → Check now.',
+            'In Settings → Version, Update status offers Download, then Install and restart. Release notes shows what changed.',
+            'If the button reads Download on a Mac, it opens the new version in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications.',
+            'Update channel, in Settings → Version: Main, Beta or Nightly. Beta and Nightly get new versions sooner and are less stable.',
+            'A Microsoft Store copy is updated by the Store.'
           ],
           note: 'Updating restarts the app, which stops transcription and blanks the screens. During a service, choose Later.'
         }
@@ -71,48 +78,49 @@ export const GETTING_STARTED: DocGroup = {
       sections: [
         {
           h: 'The steps',
-          p: 'Welcome, Account, Plan (only when you are signed in), Bible, Display, Permissions, Theme and Ready. Each choice saves as you make it and can be changed later in Settings. The dots at the top jump between steps; Skip setup closes the window.'
+          p: 'Welcome, Account, Plan (when you are signed in), Bible, Output, Permissions, Theme and Ready. Each choice is saved as you make it and can be changed later in Settings. The dots at the top jump between steps, and Back returns to the one before.'
         },
         {
           h: 'Account',
-          p: 'Optional. Everything that runs on the computer works without an account.',
+          p: 'Optional. Needed for a paid plan and for AutoSermon Cloud.',
           list: [
-            'Sign in: enter your email and password. Leave the password empty to get a six-digit code by email instead. Forgot? emails a reset code.',
-            'Continue with Google, Create account and Use a browser instead finish in your browser: approve the code the app shows on the Connect a device page.',
-            'Continue without account skips this step.'
+            'Sign in: enter your email and password, then press Sign in. Leave the password empty to get a six-digit code by email. Forgot? emails a reset code.',
+            'Continue with Google, Create account and Use a browser instead finish in your browser: approve the code the app shows.',
+            'Continue without account goes to the next step.'
           ],
           note: 'If every device on your plan is already signed in, sign-in is refused. See Accounts, plans and devices.'
         },
         {
           h: 'Plan',
-          p: 'Shown once you are signed in: Free, Standard and Pro with their prices, and your current plan marked.',
+          p: 'Free, Standard and Pro with their prices. Your plan is marked current.',
           list: [
-            'A paid plan opens checkout in your browser. The app picks up the new plan once payment completes.',
+            'Click a paid plan to subscribe in your browser. AutoSermon shows the new plan once payment completes.',
             'Continue on Free keeps the free plan.',
-            'View plan details opens Plan & billing in your workspace.'
+            'View plan details opens Plan & billing in your workspace.',
+            'Contact us about Scale, for more than three devices, opens an email to us.'
           ]
         },
         {
-          h: 'Bible and language',
-          p: 'Pick the translation detected verses appear in. KJV is built in; a translation marked with a download arrow downloads when you pick it. Sermon language sets the language transcription listens for. The default speech model is English only (see Audio setup).'
+          h: 'Bible',
+          p: 'Pick the translation detected verses appear in. A translation marked ↓ downloads when you pick it. Sermon language sets the language transcription listens for; the default speech model hears English only (see Speech models).'
         },
         {
-          h: 'Display',
-          p: 'Choose where the output goes. This screen marks the one AutoSermon is on.',
+          h: 'Output',
+          p: 'Choose the screen the congregation sees. This screen marks the one AutoSermon is on.',
           list: [
             'A screen: the output fills it when you turn the output on.',
             'Web display: the output in a browser on another device on your network. Standard and above.',
-            'Not now: the output opens in a movable window. Choose this on a computer with one screen, such as a laptop, so the output does not cover AutoSermon. Pick a screen later in Settings → Outputs.'
+            'Not now: the output opens in a movable window. Choose this on a computer with one screen, such as a laptop. Pick a screen later in Settings → Outputs.'
           ]
         },
         {
           h: 'Permissions',
-          p: 'Allow asks the system for access: the microphone for transcription, the camera for video recording. Network cannot be requested; Check reads its state again.',
-          note: 'Denied by mistake? Allow AutoSermon in the system’s privacy settings, then check again in Settings → Permissions.'
+          p: 'Allow asks the system for access: the microphone for transcription and verse detection, the camera for video recording. Network cannot be requested; Check reads its state again.',
+          note: 'Denied by mistake? Allow AutoSermon in the system’s privacy settings, then check Settings → Permissions.'
         },
         {
           h: 'Theme and finishing',
-          p: 'Default theme sets the look new service items start with; change it later in Settings → Themes. Open AutoSermon closes setup and starts a short tour of the main screen.',
+          p: 'Default theme sets the look new service items start with; change it later in Settings → Themes. Ready lists your choices. Open AutoSermon closes setup and starts a short tour of the main screen.',
           list: [
             'Skip setup, or Esc, closes setup without the tour.',
             'Run setup again and Interactive tour are in the account menu (the round button at the right of the header). Settings → Version has them too, as Setup → Open and Tour → Start.'
@@ -130,24 +138,26 @@ export const GETTING_STARTED: DocGroup = {
           h: '1. Install and run setup',
           steps: [
             'Install AutoSermon and open it.',
-            'In setup, pick your Bible translation, choose the screen the congregation sees under Display, and Allow the microphone. With only one screen, such as a laptop, choose Not now: the output opens in a movable window.',
+            'In setup, pick your Bible translation, choose the screen the congregation sees under Output, and Allow the microphone. With only one screen, such as a laptop, choose Not now: the output opens in a movable window.',
             'Finish with Open AutoSermon.'
           ]
         },
         {
           h: '2. Check the microphone',
-          p: 'After setup, AutoSermon downloads a speech model, which can be over 1 GB. The Live transcription panel shows its progress. Open Settings from the account menu at the right of the header, or press Ctrl+, (⌘, on a Mac).',
+          p: 'The first time, the Live transcription panel shows Setting up transcription and a percentage until the speech model is ready. If you press Start before then, transcription starts when it is ready.',
           steps: [
-            'Open Settings → Transcription. On the Microphone tab, choose your input, press Test and speak. The Input level bar should move. Press Stop test.'
+            'Open Settings from the account menu at the right of the header, or press Ctrl+, (⌘, on a Mac).',
+            'Open Transcription, then the Microphone tab. Choose your input, press Test and speak. The Input level bar should move.',
+            'Press Stop test.'
           ],
-          note: 'If the download fails, press Retry in the Live transcription panel or in Settings → Transcription.'
+          note: 'If setup fails, press Retry in the Live transcription panel, or Transcription settings to choose another model.'
         },
         {
           h: '3. Put a verse on the screen',
           steps: [
             'Open Bible in the header.',
             'Click Output off in the header. It changes to Output on and the output screen opens.',
-            'In the Live transcription panel at the bottom left, press Start (Shift+T). If the speech model is still downloading, transcription starts when it finishes.',
+            'In the Live transcription panel at the bottom left, press Start (Shift+T).',
             'Say a reference out loud, such as “John 3:16”.',
             'The verse appears in the Detected panel on the left. Click it to send it to the screen. The Program panel shows what the congregation sees.',
             'To send detected verses without clicking, turn on Auto live at the top of the Detected panel.'
@@ -216,8 +226,8 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'What else affects accuracy',
           list: [
-            'Recognition language, on the Transcription tab of Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, is English only. For another language chosen in setup, AutoSermon installs Small or Base itself; if you change the language later, install Small or Base yourself.',
-            'Speed. Check speed says whether a Small or Base model keeps up on this computer. A model that falls behind drops audio.',
+            'Recognition language, on the Transcription tab of Settings → Transcription. The default model, NVIDIA Nemotron + Parakeet, hears English only. For another language, install Small or Base; the page says which.',
+            'Speed. Check speed says whether Small or Base keeps up on this computer. A model that falls behind loses words.',
             'Other programs. Streaming or video software running at the same time can slow transcription.',
             'Sample rate. Match your audio interface; the default, 48 kHz, suits most USB interfaces.'
           ]
@@ -225,8 +235,9 @@ export const GETTING_STARTED: DocGroup = {
         {
           h: 'If nothing is heard',
           list: [
-            'A red banner in the Live transcription panel means microphone access was refused. Press Request access, or allow AutoSermon in the system’s privacy settings, then check Settings → Permissions.',
+            'A red banner in the Live transcription panel means microphone access was refused. Press Request access, or allow AutoSermon in the system’s privacy settings, then press Permissions.',
             'On Windows, check that Settings → Privacy & security → Microphone lets desktop apps use the microphone.',
+            'If the microphone is unplugged or in use, the banner offers Choose microphone.',
             'If the level bar moves in Test but no transcript appears, check Settings → Transcription for a model that is installed and selected.'
           ]
         }
@@ -247,14 +258,14 @@ export const GETTING_STARTED: DocGroup = {
           list: [
             'Sign in on Settings → Account, or with Sign in in the account menu, using your email and password. Leave the password empty for a code by email.',
             'Continue with Google and Use a browser instead finish in your browser: approve the code the app shows.',
-            'New accounts are made in the browser: Create account in setup, or autosermon.app/sign-up.',
-            'Sign out is in the account menu and on Settings → Account.'
+            'To make an account, choose the Create account tab, or go to autosermon.app/sign-up.',
+            'Sign out is in the account menu and at the top of Settings → Account.'
           ],
           note: 'Signing out keeps this computer’s device seat. To free the seat, sign the computer out from the workspace.'
         },
         {
           h: 'Plans and devices',
-          p: 'Each plan covers a number of computers signed in at once. Signing in again on the same computer reuses its seat.',
+          p: 'Each plan covers a number of computers signed in at once. Signing in again on the same computer reuses its seat. Settings → Account lists the plans, with yours marked current.',
           list: [
             'Free: 1 device.',
             'Standard: 2 devices, $14 a month.',
@@ -266,18 +277,19 @@ export const GETTING_STARTED: DocGroup = {
           h: 'When every seat is taken',
           p: 'The next computer to sign in is refused, and Settings → Account shows a warning under Devices.',
           steps: [
-            'Open the workspace Overview: Settings → Account → Manage devices.',
+            'Press Manage devices beside the warning to open the workspace Overview.',
             'Under Devices, press Sign out beside a computer you no longer use. Its seat is free at once.',
             'Sign in on the new computer.'
           ],
           note: 'After a downgrade, computers already signed in keep working; only new sign-ins are refused.'
         },
         {
-          h: 'Device names',
-          p: 'Each computer signs in under its own name, such as DESKTOP 4F3K2L1, which the workspace and the network pages show.',
-          steps: [
-            'Open Settings → Account → This device.',
-            'Type a new Name, such as Sound desk, and press Enter.'
+          h: 'This device',
+          p: 'Settings → Account → This device.',
+          list: [
+            'Name: the name this computer signs in under, shown in the workspace and on network pages. Type a new one, such as Sound desk, and press Enter.',
+            'Device ID: this computer’s ID. Copy puts it on the clipboard.',
+            'Anonymous check-in: once a day, tells us this copy is in use. The privacy notice lists what it sends. On by default.'
           ]
         },
         {
@@ -291,17 +303,17 @@ export const GETTING_STARTED: DocGroup = {
         },
         {
           h: 'AutoSermon Cloud and AI providers',
-          p: 'AutoSermon Cloud runs the AI features on your plan’s AI credits, with no key of your own. Sign in and it is ready. Settings → AI providers and Settings → Account show the credits left.',
+          p: 'AutoSermon Cloud runs the AI features on your plan’s AI credits, with no key of your own. It needs you to be signed in. Settings → AI providers and Settings → Account show the credits left.',
           list: [
             'Credits: 200 a week on Free, 15,000 a month on Standard, 40,000 a month on Pro. A credit is 1,000 tokens sent or 250 written back; every request costs at least one.',
-            'The Default provider in Settings → AI providers answers. With none set, your own provider comes first, and AutoSermon Cloud only when you have none. Your own key uses no credits.',
+            'The Default provider in Settings → AI providers answers. Set to First connected, your own provider comes first, and AutoSermon Cloud only when you have none. Your own key uses no credits.',
             'When the credits run out, AI on AutoSermon Cloud stops until the next week or month. Add your own key, or upgrade.',
             'Recap slides on AutoSermon Cloud need Pro. With your own key they work on any plan.'
           ]
         },
         {
           h: 'The workspace',
-          p: 'Your plan, billing and devices are managed in the browser. Settings → Account → Plans and billing (See plans or Manage) opens it.',
+          p: 'Your plan, billing and devices are managed in the browser. Settings → Account → Plans and billing (See plans, or Manage on a paid plan) opens it.',
           list: [
             'Overview: your plan, the AI credits left and the devices signed in, each with Sign out.',
             'Plan & billing: status and renewal date. Choose or Change a plan, billed monthly or yearly (10% less per month). Manage opens billing, to update the card, see invoices or cancel.',
