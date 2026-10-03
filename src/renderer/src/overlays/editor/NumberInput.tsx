@@ -24,6 +24,7 @@ export interface NumberInputProps {
   title?: string
   'aria-label'?: string
   placeholder?: string
+  disabled?: boolean
   inputMode?: 'numeric' | 'decimal'
 }
 

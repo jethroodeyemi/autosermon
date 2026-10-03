@@ -1723,17 +1723,24 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               return l
             }, `fill:${primaryLayer.id}`)
           }}
-          onStroke={(stroke) => {
+          onStroke={(stroke, coalesce) => {
             if (!primaryLayer) return
-            updateLayer(primaryLayer.id, (l) => {
-              if (l.kind === 'shape') return { ...l, stroke }
-              if (l.kind === 'text' || l.kind === 'timer') return { ...l, style: { ...l.style, stroke } } as Layer
-              return l
-            })
+            updateLayer(
+              primaryLayer.id,
+              (l) => {
+                if (l.kind === 'shape') return { ...l, stroke }
+                if (l.kind === 'text' || l.kind === 'timer') return { ...l, style: { ...l.style, stroke } } as Layer
+                return l
+              },
+              coalesce
+            )
           }}
-          onRadius={(radius) =>
-            primaryLayer && updateLayer(primaryLayer.id, (l) =>
-              l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' ? ({ ...l, radius } as Layer) : l
+          onRadius={(radius, coalesce) =>
+            primaryLayer &&
+            updateLayer(
+              primaryLayer.id,
+              (l) => (l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' ? ({ ...l, radius } as Layer) : l),
+              coalesce
             )
           }
           onMedia={(patch, coalesce) =>
