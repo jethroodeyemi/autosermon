@@ -64,6 +64,11 @@ exports.default = async function afterPack(context) {
     .filter((file) => file !== archive)
     .map((file) => relative(resources, file).split(sep).join('/'))
   if (!beside.includes(BIBLE)) problems.push(`no bundled Bible at ${BIBLE}: run npm run bible`)
+  // A native library built for another platform: on a Mac it would be signed and notarized as the Mac's.
+  for (const path of beside) {
+    const built = /(?:^|\/)prebuilds\/[^/]*?(darwin|linux|win32)[^/]*\//.exec(path)
+    if (built && built[1] !== context.electronPlatformName) problems.push(`${path} is built for ${built[1]}`)
+  }
   for (const path of [...inArchive, ...beside]) {
     if (SECRET.test(path)) problems.push(`${path} is secrets or cache`)
     else if (RECORDING.test(path)) problems.push(`${path} is a recording`)

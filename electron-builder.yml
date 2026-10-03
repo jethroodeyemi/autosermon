@@ -16,8 +16,16 @@ directories:
 files:
   - out/**/*
   - package.json
-  # FreeType's source, which nothing compiles (below); each platform keeps its own build of it.
+  # FreeType (below): none of its source, and only this platform's build of it.
+  # Another platform's library in a Mac bundle would be signed and notarized as
+  # if it were the Mac's. ${platform} is the build machine's, which is the
+  # target's on every machine that builds a release.
   - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
+  - '!node_modules/@julusian/freetype2/prebuilds/!(freetype2-${platform}-*)/**'
+#
+# Only here: a platform's own files list is a second, separate set. Two lists
+# copied every file twice (EEXIST where the copies are hard links, on the Mac
+# and Linux machines), and a list of only exclusions started from everything.
 
 afterPack: scripts/after-pack.cjs
 
@@ -57,13 +65,6 @@ mac:
   gatekeeperAssess: false
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
-  # Another platform's library in the bundle would be signed and notarized as if it were the Mac's.
-  # A platform's list of only exclusions starts from everything, so each repeats the whole list.
-  files:
-    - out/**/*
-    - package.json
-    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
-    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{linux,win32}-*/**'
   extendInfo:
     NSMicrophoneUsageDescription: AutoSermon listens to the service so it can transcribe the sermon and detect scripture references.
     NSCameraUsageDescription: AutoSermon records video of your service when you start the recorder.
@@ -88,11 +89,6 @@ win:
       arch: [x64]
   icon: build/icon.ico
   artifactName: ${productName}-${version}-${arch}-setup.${ext}
-  files:
-    - out/**/*
-    - package.json
-    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
-    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{linux,darwin}-*/**'
 
 # The portable build's own name: win.artifactName ends in -setup, and the two
 # would otherwise write the same file.
@@ -139,11 +135,6 @@ linux:
   icon: build/icon.png
   maintainer: AutoSermon
   artifactName: ${productName}-${version}-${arch}.${ext}
-  files:
-    - out/**/*
-    - package.json
-    - '!node_modules/@julusian/freetype2/{src,vendor,gyp}/**'
-    - '!node_modules/@julusian/freetype2/prebuilds/freetype2-{darwin,win32}-*/**'
   # A Linux program carries no icon of its own; the windows are given this one (windows.ts).
   extraResources:
     - from: build/icon.png
