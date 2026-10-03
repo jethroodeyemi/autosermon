@@ -23,6 +23,7 @@ const line = (pairs: number): SongMatch => ({
   margin: 10,
   pairs,
   fresh: 0,
+  novel: 0,
   cover: 0.3,
   hits: 2
 })

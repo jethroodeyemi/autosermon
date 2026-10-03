@@ -153,6 +153,17 @@ export interface SongMatch {
    */
   fresh: number
   /**
+   * The fresh word pairs that no part of the song up holds either: not its
+   * slide only, but any slide of it or the join between two.
+   *
+   * `fresh` is taken against one slide, and a slide is two lines, so a pair the
+   * song up sings a verse later is fresh against the verse it is on. Two songs
+   * that share a phrase share it on some slide, and that phrase says nothing
+   * about which of them is being sung. With no song up this is `pairs`, and
+   * for the song up itself it is `pairs` too. See `switchesSooner`.
+   */
+  novel: number
+  /**
    * Words of the heard line found in the slide, as a count.
    *
    * `cover` is the same thing as a proportion, and a proportion cannot tell a
@@ -260,6 +271,8 @@ export class SongIndex {
   private readonly order = new Map<Id, number>()
   /** Every word pair each song's own slides hold — see `hookHeld`. */
   private readonly songPairs = new Map<Id, Set<string>>()
+  /** Those and the pairs across the join of two neighbouring slides: every pair the song can explain. See `novel`. */
+  private readonly sungPairs = new Map<Id, Set<string>>()
 
   constructor(items: ServiceItem[]) {
     const real: Indexed[] = []
@@ -318,6 +331,12 @@ export class SongIndex {
         words: keys.length,
         spansJoin: true
       })
+    }
+
+    for (const slide of this.slides) {
+      let pairs = this.sungPairs.get(slide.itemId)
+      if (!pairs) this.sungPairs.set(slide.itemId, (pairs = new Set()))
+      for (const gram of slide.grams) if (gram.includes(PAIR)) pairs.add(gram)
     }
   }
 
@@ -401,14 +420,16 @@ export class SongIndex {
     const here = path[path.length - 1]
     let evidence = here
     let best = here
+    let novel = here.novel
     for (const step of path) {
       if (step.itemId !== here.itemId) continue
       if (step.pairs > evidence.pairs || (step.pairs === evidence.pairs && step.cover > evidence.cover)) {
         evidence = step
       }
       if (step.fresh > best.fresh) best = step
+      if (step.novel > novel) novel = step.novel
     }
-    return { ...evidence, slideIndex: here.slideIndex, fresh: best.fresh }
+    return { ...evidence, slideIndex: here.slideIndex, fresh: best.fresh, novel }
   }
 
   /**
@@ -434,7 +455,7 @@ export class SongIndex {
     const keys = lyricKeys(heard)
     if (keys.length < 3 || !this.slides.length) return []
     if (keys.length <= WINDOW_KEYS + WINDOW_STRIDE) {
-      const only = this.score(keys, from)
+      const only = this.score(keys, from, from)
       return only ? [only] : []
     }
     const out: SongMatch[] = []
@@ -442,7 +463,8 @@ export class SongIndex {
     for (let start = 0; start < keys.length; start += WINDOW_STRIDE) {
       const window = keys.slice(start, start + WINDOW_KEYS)
       if (window.length < 3) break
-      const match = this.score(window, at)
+      // `novel` is against the song up, wherever the windows before this one have moved the place.
+      const match = this.score(window, at, from)
       if (!match) continue
       at = match
       const last = out[out.length - 1]
@@ -457,7 +479,7 @@ export class SongIndex {
     return out
   }
 
-  private score(keys: string[], from: SongPosition | null): SongMatch | null {
+  private score(keys: string[], from: SongPosition | null, up: SongPosition | null = from): SongMatch | null {
     // Two keys is a coincidence waiting to happen; a sung line gives more.
     if (keys.length < 3) return null
     const grams = gramsOf(keys)
@@ -471,8 +493,10 @@ export class SongIndex {
     const held = from
       ? this.slides.find((s) => s.itemId === from.itemId && s.slideIndex === from.slideIndex && !s.spansJoin)
       : undefined
+    /* Every pair the song up can explain, for `novel`. */
+    const upPairs = up ? this.sungPairs.get(up.itemId) : undefined
 
-    let best: { slide: Indexed; score: number; pairs: number; hit: number; fresh: number } | null = null
+    let best: { slide: Indexed; score: number; pairs: number; hit: number; fresh: number; novel: number } | null = null
     /*
      * The best score each song reached, not the best each slide reached.
      *
@@ -499,7 +523,7 @@ export class SongIndex {
      * So the raw scores are taken first and the prior only sorts out the
      * candidates that were already near the top of them.
      */
-    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number; fresh: number }> = []
+    const scored: Array<{ slide: Indexed; raw: number; pairs: number; hit: number; fresh: number; novel: number }> = []
     let bestRaw = 0
 
     for (const slide of this.slides) {
@@ -507,6 +531,7 @@ export class SongIndex {
       let pairs = 0
       let hit = 0
       let fresh = 0
+      let novel = 0
       for (const gram of grams) {
         if (!slide.grams.has(gram)) continue
         const idf = this.idf.get(gram) ?? Math.log(2)
@@ -516,6 +541,7 @@ export class SongIndex {
           pairs += 1
           shared += idf * idf * 2
           if (!held || slide.itemId === held.itemId || !held.grams.has(gram)) fresh += 1
+          if (!upPairs || slide.itemId === up!.itemId || !upPairs.has(gram)) novel += 1
         } else {
           hit += 1
           shared += idf * idf
@@ -525,7 +551,7 @@ export class SongIndex {
 
       const raw = shared / (norm * this.weight(slide.grams))
       if (raw > bestRaw) bestRaw = raw
-      scored.push({ slide, raw, pairs, hit, fresh })
+      scored.push({ slide, raw, pairs, hit, fresh, novel })
     }
     if (!scored.length) return null
 
@@ -538,7 +564,7 @@ export class SongIndex {
      */
     const band = bestRaw * 0.82
 
-    for (const { slide, raw, pairs, hit, fresh } of scored) {
+    for (const { slide, raw, pairs, hit, fresh, novel } of scored) {
       let score = raw
       if (from && raw >= band && slide.itemId === from.itemId) {
         score *= 1.06
@@ -551,7 +577,7 @@ export class SongIndex {
       }
 
       if (score > (bySong.get(slide.itemId)?.score ?? 0)) bySong.set(slide.itemId, { score, slide })
-      if (!best || score > best.score) best = { slide, score, pairs, hit, fresh }
+      if (!best || score > best.score) best = { slide, score, pairs, hit, fresh, novel }
     }
 
     if (!best) return null
@@ -593,6 +619,7 @@ export class SongIndex {
       pairs: best.pairs,
       cover: best.hit / Math.max(1, words),
       fresh: best.fresh,
+      novel: best.novel,
       hits: best.hit
     }
   }
@@ -1107,6 +1134,49 @@ export const SWITCH_VOICED_WINDOW_MS = 10_000
  * item that sings, and preaching does not hold the gate at half voiced for ten
  * seconds: over six recorded services this switched in no spoken part, and
  * with the sheet held at Praise all service, in none once capped.
+ *
+ * And the two pairs have to be new to the whole of the song up, not only to
+ * the slide it is on (`SongMatch.novel`). A slide is two lines, so a song's own
+ * chorus is fresh against its verse, and the songs on one list share phrases.
+ * On s13 (2 Oct, NVIDIA) How Great Thou Art was up on its first verse when the
+ * leader said "How great thou God?" over the band. "Thou" is one consonant and
+ * drops out, so that is "how great God": two pairs of How Great Is Our God,
+ * and "how great" is How Great Thou Art's own chorus. It switched at 1701 s,
+ * and the same-song bar, which asks no word order, then held How Great Is Our
+ * God through a song off the list and through How Great Thou Art's chorus,
+ * until 1929 s. On s14 "Oh Lord, you are great" is the tail of Great Mountains
+ * and the hook of Great Are You Lord, and the switch took Great Mountains down
+ * for a few seconds at a time, again and again, while the room sang it.
+ *
+ * One shared pair is still enough beside a new one when the line's own new
+ * words carry the named song (`newPairs`): "I praise you, I praise you oh
+ * Lord" is a song's first line though "praise Lord" is the song up's too.
+ * Replayed (song-switch-replay.mjs, NOVEL=0 against the rule) over every
+ * follower log kept, 2 Oct's live s12-s14 among them: it can only take
+ * switches away, so only the 29 logs with one can change, and 14 did.
+ * Switches 126 -> 98, and the captions read by hand where they disagree:
+ *
+ *   s13 2 Oct        How Great Is Our God at 1701 s, wrong for 233 s: gone
+ *   s14 2 Oct        Great Are You Lord over Great Mountains at 32:26 and
+ *                    33:35, each taken back in 6 s, and a We Worship You /
+ *                    Lord You Are Good flip: gone
+ *   s14 A-D, 14 Sep  the same switch at 33:26-34:04 on all five, while the
+ *                    captions have Great Mountains' "oh Lord, you are great"
+ *                    until 34:12: gone
+ *   s14 D, a slice  I Stand Amazed at 29:22 on "I don't have any comments for
+ *                    you": gone, and Great Are You Lord after it, so At The
+ *                    Mention of Your Name stays up 15 s into You Are Great
+ *   s14 C, D, slice  From My Spirit 6 s sooner
+ *   s16 run 2        One Thing We Ask Of You at 125:36 on "lift up", while
+ *                    the room sang "He lifts me up" until 127:02: gone
+ *   later            on A and B Great Are You Lord still goes up wrongly,
+ *                    11 s on, through the entry bar, and holds I Stand Amazed
+ *                    back 8 and 5 s; on the rebuilt s08 a switch the captions
+ *                    cannot place, 19 s later
+ *   twins            five switches between two files of one song (We Worship
+ *                    You and Lord You Are Good; Shine, Jesus, Shine and Set
+ *                    Our Hearts On Fire) not made: the same song stays up, and
+ *                    the right slide's words 1 to 4 points less on three logs
  */
 export const switchesSooner = (
   match: SongMatch,
@@ -1115,7 +1185,9 @@ export const switchesSooner = (
   sinceAgreedMs: number,
   untilMs: number,
   singingItem: boolean,
-  voicedShare: number
+  voicedShare: number,
+  /** The named song's word pairs in the line's own new words (`SongIndex.pairsInSong`). */
+  newPairs = 0
 ): boolean =>
   worthCounting &&
   singingItem &&
@@ -1123,6 +1195,7 @@ export const switchesSooner = (
   sinceAgreedMs < untilMs &&
   voicedShare >= SWITCH_VOICED_SHARE &&
   match.fresh >= SWITCH_PAIRS &&
+  (match.novel >= SWITCH_PAIRS || (match.novel >= 1 && newPairs >= 1)) &&
   match.cover >= AGREE_COVER
 
 /**
@@ -1191,6 +1264,49 @@ export const hookHeld = (
   (sinceSungMs < SWITCH_AFTER_MS ||
     newPairs < HOOK_NEW_PAIRS ||
     (voicedShare !== undefined && voicedShare < SWITCH_VOICED_SHARE))
+
+/**
+ * A leader handing a song to the room: "Choir, please help us with this song",
+ * "let's sing", "sing it with me".
+ */
+export const SONG_ANNOUNCED =
+  /\b(?:help us with (?:this|the|that) song|let'?s (?:all )?sing|let us (?:all )?sing|sing (?:it )?with me|sing along|sing this song|lift up (?:a|this) song)\b/i
+/** How long after such a line `announcedEntry` stays open. */
+export const ANNOUNCED_MS = 30_000
+
+/**
+ * Whether a song goes up over nothing because it was just announced and the
+ * room's first lines are its own.
+ *
+ * Entry asks three fresh pairs because nothing else says anybody is singing.
+ * An announcement says so: on s13 (2 Oct, NVIDIA) the leader said "Let's be on
+ * our feet as we begin to worship our God. Choir, please help us with this
+ * song" at 3438 s and sang "From the rising... Your name is to be our Lord".
+ * Every half-minute window named From The Rising Of The Sun at one pair, 69/54
+ * and clear of everything else, for a minute and a half, inside an item the
+ * sheet calls The WORD, and nothing went up. Two settled lines in a row naming
+ * the same song, each passing the per-line bar, inside ANNOUNCED_MS of the
+ * announcement, with nothing on the screens and the gate hearing music (where
+ * it reports), are enough. Replayed over every follower log kept, 51 of them,
+ * the phrases come 8 times; this entered From The Rising Of The Sun at 3443 s,
+ * 7 s after its first line (gate 0.55), and nothing else anywhere.
+ */
+export const announcedEntry = (
+  sinceAnnouncedMs: number,
+  songUp: boolean,
+  match: SongMatch,
+  worthCounting: boolean,
+  /** The previous looked-at settled line's song, and whether it passed the per-line bar; null if none. */
+  before: { itemId: Id; good: boolean } | null,
+  /** The share of the gate's recent verdicts called voiced, or undefined when no gate is reporting. */
+  voicedShare?: number
+): boolean =>
+  sinceAnnouncedMs <= ANNOUNCED_MS &&
+  !songUp &&
+  worthCounting &&
+  Boolean(before?.good) &&
+  before!.itemId === match.itemId &&
+  (voicedShare === undefined || voicedShare >= SWITCH_VOICED_SHARE)
 
 /** Word pairs a settled line naming the song up must carry while the gate hears speech. */
 export const SPOKEN_FOLLOW_PAIRS = 1

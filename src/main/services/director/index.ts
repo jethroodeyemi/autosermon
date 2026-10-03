@@ -44,9 +44,11 @@ import {
   type SegmentMove
 } from './segments'
 import {
+  SONG_ANNOUNCED,
   SWITCH_VOICED_WINDOW_MS,
   SongEntry,
   SongIndex,
+  announcedEntry,
   fastMove,
   followsSongUp,
   hookHeld,
@@ -173,6 +175,9 @@ let lastAgreedAt = -Infinity
 let lastSungAt = -Infinity
 /** When a reference was last read aloud, which is not singing. */
 let lastReadingAt = -Infinity
+/** When a song was last handed to the room ("help us with this song"), and what the last looked-at line named. See `announcedEntry`. */
+let announcedAt = -Infinity
+let lastNamed: { itemId: Id; good: boolean } | null = null
 
 /** The rule for when a new song has been heard enough to go up. */
 const songEntry = new SongEntry()
@@ -979,7 +984,15 @@ const songsInPlay = (): SongIndex => {
  * not. Showing it again is cheap, restores it if it went, and refreshes the
  * hold so it does not go while the choir is still singing it.
  */
-const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean, searching: SongIndex, newWords: string): boolean => {
+const takeSongLine = (
+  match: SongMatch,
+  at: number,
+  heardSinging: boolean,
+  searching: SongIndex,
+  newWords: string,
+  /** The song the looked-at settled line before this one named, for `announcedEntry`. */
+  namedBefore: { itemId: Id; good: boolean } | null = null
+): boolean => {
   const sameSong = match.itemId === position?.itemId
   const good = shouldFollow(match, sameSong, heardSinging)
   const reporting = gateReporting(at)
@@ -1015,11 +1028,27 @@ const takeSongLine = (match: SongMatch, at: number, heardSinging: boolean, searc
     // A song that is one short phrase goes up only while it is being sung, over nothing still sung. See `hookHeld`.
     return false
   } else if (!songEntry.observe(match.itemId, at, good, match.fresh, match.cover, match.hits, reporting ? voicedShare(at) : undefined)) {
+    // A song just announced, over nothing, on two lines of its own in a row. See `announcedEntry`.
+    if (announcedEntry(at - announcedAt, position !== null, match, good, namedBefore, reporting ? voicedShare(at) : undefined)) {
+      showSlide(match.itemId, match.slideIndex, true, 'announce')
+      lastAgreedAt = at
+      sungNow(at)
+      return true
+    }
     // A switch, never an entry: with nothing up only SongEntry puts a song there.
     const singingItem = segmentSings(tracker.state.kind)
     if (
       !position ||
-      !switchesSooner(match, good, at - lastSungAt, at - lastAgreedAt, SONG_STALE_MS, singingItem, voicedShare(at))
+      !switchesSooner(
+        match,
+        good,
+        at - lastSungAt,
+        at - lastAgreedAt,
+        SONG_STALE_MS,
+        singingItem,
+        voicedShare(at),
+        searching.pairsInSong(newWords, match.itemId)
+      )
     ) {
       return false
     }
@@ -1305,7 +1334,12 @@ const onLine = (line: TranscriptLine): void => {
     .filter((l) => at - l.at < MATCH_WINDOW_MS)
     .slice(-6)
   const heardLately = recentHeard.map((l) => l.text).join(' ')
-  const match = shouldLookForSongs(at) ? searching.match(heardLately, position) : null
+  const looking = shouldLookForSongs(at)
+  const match = looking ? searching.match(heardLately, position) : null
+  // A song handed to the room, and the song the line before named. See `announcedEntry`.
+  if (SONG_ANNOUNCED.test(fresh)) announcedAt = at
+  const namedBefore = lastNamed
+  if (looking) lastNamed = match ? { itemId: match.itemId, good: shouldFollow(match, false, heardSinging) } : null
   /*
    * Words that are a song's words, whether or not the song goes up.
    *
@@ -1390,7 +1424,7 @@ const onLine = (line: TranscriptLine): void => {
      * weak match that the entry rule quite correctly refused, and the second
      * opinion that exists for exactly that case was never asked for once.
      */
-    if (match && takeSongLine(match, at, heardSinging, searching, fresh)) break followSong
+    if (match && takeSongLine(match, at, heardSinging, searching, fresh, namedBefore)) break followSong
 
     /*
      * Nothing matched, and the room is singing. Ask.
@@ -1780,6 +1814,8 @@ const start = async (): Promise<void> => {
   lastAgreedAt = -Infinity
   lastSungAt = -Infinity
   lastReadingAt = -Infinity
+  announcedAt = -Infinity
+  lastNamed = null
   recentHeard = []
   lastAskedAt = -Infinity
   naming = false
@@ -1790,7 +1826,7 @@ const start = async (): Promise<void> => {
   follow({
     k: 'start',
     at: 0,
-    rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true, hookHold: true },
+    rules: { switch: true, spokenFollow: true, wholeLineGate: true, sungSwitch: true, hookHold: true, novelSwitch: true, announcedEntry: true },
     wall: Date.now()
   })
   serviceMs = 0

@@ -131,7 +131,23 @@
  * at 13:47 (14 Sep); another song up 8.5 -> 7.8% and 9.4 -> 9.0%, and nothing
  * entered later.
  *
- *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
+ * Measured on 2 Oct 2026, evening: a switch's two pairs must be new to the
+ * whole song up (SongMatch.novel), or one new to it beside new words carrying
+ * the named song (switchesSooner's newPairs). NOVEL=0 turns it off,
+ * NOVEL_ESCAPE=0 drops the new-words allowance; a log says in its start row
+ * whether it ran (rules.novelSwitch). Over the 49 logs above plus 2 Oct's live
+ * s12, s13 and s14 and the lead's slices, switches 126 -> 98 on the 29 logs
+ * that have any: s13's How Great Is Our God at 1701 s, s14's Great Are You
+ * Lord over Great Mountains (2 Oct and A-D, 14 Sep) and a We Worship You flip
+ * are gone; see switchesSooner for the table and the cost.
+ *
+ * Experiments, off unless set: ENTRY_NOVEL=1, SWITCH_NEW=<n>, PROBATION=<ms>
+ * with PROBATION_MODE=clear|back, ANNOUNCE=<ms> (see RULES). TRACE=<from>-<to>
+ * prints every settled line of the variant run in that stretch of the
+ * recording with its match; DETAIL=1 lists each switch's pairs and where the
+ * song up holds them.
+ *
+ *   LOG=A|B|C|T|s12|s13|s15 [SWITCH=0] [HOOK=0] [NOVEL=0] [CHECK=1] [OFF=<svc>|MIX=<svc>] [STUCK=<kind>] \
  *     [EXPOSE=0] [QUIET=1] [OUT=<jsonl>] npx vite-node --config vitest.config.ts tests/asr/song-switch-replay.mjs
  *   or FOLLOW_LOG=<jsonl> FROM=<s> [SONGS_FROM=transcript] [SEGMENTS=<json>] [ORDER=forward|words]
  *     [CHECK_RULE=1] ... tests/asr/song-switch-replay.mjs <svc>
@@ -142,6 +158,8 @@ import { HEARD_SHARE, RUNS, heardAround, libraryOf, looksLike, referenceOf, shar
 
 const {
   PROVISIONAL_STEPS,
+  SONG_ANNOUNCED,
+  announcedEntry,
   SWITCH_AFTER_MS,
   SWITCH_VOICED_SHARE,
   SWITCH_VOICED_WINDOW_MS,
@@ -265,7 +283,23 @@ const RULES = {
   // The switch's 15 s counted from the last line whose own new words agreed (newWordsAgree); SUNG_SWITCH=0 for any line.
   sungSwitch: process.env.SUNG_SWITCH !== '0',
   // A song of HOOK_PAIRS word pairs or fewer does not take the screens from a song still sung (hookHeld); HOOK=0 to measure it.
-  hookHold: process.env.HOOK !== '0'
+  hookHold: process.env.HOOK !== '0',
+  // The switch's two pairs are pairs no part of the song up holds (SongMatch.novel); NOVEL=0 to measure it.
+  novel: process.env.NOVEL !== '0',
+  /*
+   * Experiments, off unless set, and never in the run that finds the model path's shows: ENTRY_NOVEL=1 asks the
+   * entry's three pairs of a song up to be novel too; SWITCH_NEW=<n> asks a switch's new words for n of the named
+   * song's pairs; PROBATION=<ms> takes a switched-to song whose own new words have not agreed since back
+   * (PROBATION_MODE=back) or down (clear).
+   */
+  entryNovel: process.env.ENTRY_NOVEL === '1',
+  switchNew: Number(process.env.SWITCH_NEW ?? '0'),
+  probation: Number(process.env.PROBATION ?? '0'),
+  probationMode: process.env.PROBATION_MODE ?? 'clear',
+  // One novel pair is enough when the line's own new words carry a pair of the named song, as shipped; NOVEL_ESCAPE=0 to measure without.
+  novelEscape: process.env.NOVEL_ESCAPE !== '0',
+  // A song just announced goes up over nothing on two lines of its own in a row (announcedEntry); ANNOUNCE=0 to measure it.
+  announce: process.env.ANNOUNCE !== '0'
 }
 const STUCK = process.env.STUCK ?? null
 let FORCE_LOOK = false
@@ -319,9 +353,12 @@ const RECORDED_RULES = startRow
       spoken: Boolean(startRow.rules.spokenFollow),
       wholeGate: Boolean(startRow.rules.wholeLineGate),
       sungSwitch: Boolean(startRow.rules.sungSwitch),
-      hookHold: Boolean(startRow.rules.hookHold)
+      hookHold: Boolean(startRow.rules.hookHold),
+      novel: Boolean(startRow.rules.novelSwitch),
+      announce: Boolean(startRow.rules.announcedEntry)
     }
-  : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false }
+  : { spoken: false, wholeGate: false, sungSwitch: false, hookHold: false, novel: false, announce: false }
+Object.assign(RECORDED_RULES, { entryNovel: false, switchNew: 0, probation: 0, probationMode: 'clear', novelEscape: RECORDED_RULES.novel })
 
 const truthOf = (s) => JSON.parse(readFileSync(`${RUNS}/truth-${s}.json`, 'utf8'))
 const truth = truthOf(P.svc)
@@ -403,6 +440,24 @@ const short = (id, n = 24) => {
   const s = itemOf(id)?.name ?? String(id)
   return s.length > n ? `${s.slice(0, n - 2)}..` : s
 }
+/* TRACE=<from s>-<to s>: every settled line of the variant run in that stretch of the recording, with its match. */
+const TRACE = process.env.TRACE ? process.env.TRACE.split('-').map(Number) : null
+let tracing = false
+/* DETAIL=1: the heard line's word pairs a switched-to song holds, and where the song up holds them too. */
+const pairsOfKeys = (ks) => ks.slice(1).map((k, i) => `${ks[i]}>${k}`)
+const slidePairs = (id) =>
+  (itemOf(id)?.slides ?? []).map((s) => new Set(pairsOfKeys(lyricKeys(s.layers.map((l) => (l.kind === 'text' ? l.text : '')).join('\n')))))
+const pairDetail = (heard, to, from, fromSlide) => {
+  const toSlides = slidePairs(to)
+  const fromSlides = slidePairs(from)
+  const out = []
+  for (const p of new Set(pairsOfKeys(lyricKeys(heard)))) {
+    if (!toSlides.some((s) => s.has(p))) continue
+    const where = fromSlides.flatMap((s, i) => (s.has(p) ? [i] : []))
+    out.push(`${p}${where.length ? `[up #${where.join(',')}${where.includes(fromSlide) ? ' ON SLIDE UP' : ''}]` : ''}`)
+  }
+  return `pairs of the new song: ${out.join(' ') || 'none on one slide'}`
+}
 const rec = (at) => P.from + at / 1000
 const clock = (sec) => (Number.isFinite(sec) ? `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}` : '-')
 
@@ -467,10 +522,18 @@ const simulate = (switching, inject, idx, rules = RULES) => {
   let injected = 0
   /** Each paragraph's text when last settled, so a line's new words are known (onLine's votedText). */
   const settledText = new Map()
+  /** Every song change by a settled line: when its own new words first agreed after it, and when it left. */
+  const probes = []
+  let probe = null
+  let announcedAt = -Infinity
+  /** The previous looked-at settled line's match, for ANNOUNCE. */
+  let lastNamed = null
 
   const show = (e, itemId, slideIndex, path, extra = {}) => {
     const settled = path !== 'fast'
     const before = position
+    if (probe && probe.itemId !== itemId && probe.leftAfter === undefined) probe.leftAfter = e.at - probe.at
+    if (tracing && rec(e.at) >= TRACE[0] && rec(e.at) <= TRACE[1]) console.log(`        SHOW ${path} ${short(itemId)}#${slideIndex}`)
     if (position && (position.itemId !== itemId || position.slideIndex !== slideIndex)) {
       left = { ...position, at: e.at, settled }
     }
@@ -479,6 +542,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
     shows.push({ at: e.at, seq: e.seq, itemId, slideIndex, settled, path, entered: before?.itemId !== itemId, before, ...extra })
   }
   const forget = (e, why) => {
+    if (probe && probe.leftAfter === undefined) probe.leftAfter = e.at - probe.at
     if (position) shows.push({ at: e.at, seq: e.seq, itemId: null, slideIndex: null, settled: true, path: why, before: position })
     position = null
     left = null
@@ -522,8 +586,17 @@ const simulate = (switching, inject, idx, rules = RULES) => {
       settledText.set(e.id, e.text)
       const m = lookOf(e) ? idx.match(heardText, position) : null
       if (m && shouldFollow(m, m.itemId === position?.itemId, true)) lastLyricAt = e.at
+      if (rules.announce && SONG_ANNOUNCED.test(newWords)) announcedAt = e.at
+      const named = lastNamed
+      if (lookOf(e)) lastNamed = m ? { itemId: m.itemId, pairs: m.pairs, good: shouldFollow(m, false, e.sing) } : null
       const staleMs = position ? e.at - lastAgreedAt : Infinity
       const voiced = voicedAt(e.at)
+      if (tracing && sec >= TRACE[0] && sec <= TRACE[1]) {
+        console.log(
+          `  TRACE ${clock(sec)} up ${position ? `${short(position.itemId, 18)}#${position.slideIndex}` : '-'} sung ${((e.at - lastSungAt) / 1000).toFixed(0)} agreed ${(staleMs / 1000).toFixed(0)} voiced ${voiced.toFixed(2)} sing ${e.sing ? 1 : 0} kind ${kindAt(sec)} new ${JSON.stringify(newWords)}` +
+            (m ? `\n        match ${short(m.itemId, 22)}#${m.slideIndex} p${m.pairs} f${m.fresh} n${m.novel} c${m.cover.toFixed(2)} h${m.hits} ${m.confidence}/${m.margin} good ${shouldFollow(m, m.itemId === position?.itemId, e.sing)} newPairs ${idx.pairsInSong(newWords, m.itemId)}` : '\n        match none')
+        )
+      }
       if (lookOf(e) && position && staleMs >= SWITCH_AFTER_MS) {
         const part = spokenAt(sec) ? 'spoken' : 'sung'
         staleLines[part] += 1
@@ -539,7 +612,10 @@ const simulate = (switching, inject, idx, rules = RULES) => {
           // followsSongUp: while the gate hears speech, only word order moves the song up or agrees with it.
           if (good && rules.spoken && !followsSongUp(m, reporting, voiced)) stop('spoken: no word pair')
           else if (good) {
-            if (newWordsAgree(idx.match(newWords, position), position.itemId)) lastSungAt = e.at
+            if (newWordsAgree(idx.match(newWords, position), position.itemId)) {
+              lastSungAt = e.at
+              if (probe && probe.itemId === position.itemId && probe.agreedAfter === undefined) probe.agreedAfter = e.at - probe.at
+            }
             if (ORDER === 'words' && staleReturn(left, m, e.at)) lastAgreedAt = e.at
             else {
               show(e, m.itemId, m.slideIndex, 'settled')
@@ -557,21 +633,55 @@ const simulate = (switching, inject, idx, rules = RULES) => {
         ) {
           // takeSongLine: a song that is one short phrase goes up only while sung, over nothing still sung.
           stop('hook: held')
-        } else if (entryRule.observe(m.itemId, e.at, good, m.fresh, m.cover, m.hits, rules.wholeGate && reporting ? voiced : undefined)) {
+        } else if (
+          entryRule.observe(
+            m.itemId,
+            e.at,
+            good,
+            rules.entryNovel && position ? Math.min(m.fresh, m.novel) : m.fresh,
+            m.cover,
+            m.hits,
+            rules.wholeGate && reporting ? voiced : undefined
+          )
+        ) {
+          const was = { position, lastAgreedAt, lastSungAt }
           show(e, m.itemId, m.slideIndex, 'settled', { m, staleMs })
           lastAgreedAt = e.at
           lastSungAt = e.at
+          probe = { itemId: m.itemId, at: e.at, path: 'settled', was, over: was.position?.itemId ?? null }
+          probes.push(probe)
+        } else if (rules.announce && announcedEntry(e.at - announcedAt, Boolean(position), m, good, named, reporting ? voiced : undefined)) {
+          show(e, m.itemId, m.slideIndex, 'announce', { m, staleMs })
+          lastAgreedAt = e.at
+          lastSungAt = e.at
+          probe = { itemId: m.itemId, at: e.at, path: 'announce', was: { position: null, lastAgreedAt, lastSungAt }, over: null }
+          probes.push(probe)
         } else if (switching) {
           // takeSongLine: a switch, never an entry.
           const inWindow = Boolean(position) && staleMs >= SWITCH_AFTER_MS && staleMs < SONG_STALE_MS
           const sinceSung = rules.sungSwitch ? e.at - lastSungAt : staleMs
-          const pass = Boolean(position) && switchesSooner(m, good, sinceSung, staleMs, SONG_STALE_MS, segmentSings(kindAt(sec)), voiced)
+          const pass =
+            Boolean(position) &&
+            switchesSooner(
+              rules.novel ? m : { ...m, novel: m.fresh },
+              good,
+              sinceSung,
+              staleMs,
+              SONG_STALE_MS,
+              segmentSings(kindAt(sec)),
+              voiced,
+              rules.novel && rules.novelEscape ? idx.pairsInSong(newWords, m.itemId) : 0
+            ) &&
+            (!rules.switchNew || idx.pairsInSong(newWords, m.itemId) >= rules.switchNew)
           const feats = { sing: Boolean(e.sing), voiced, logged: typeof e.voiced === 'number' ? e.voiced : null }
           if (inWindow) context.push({ at: e.at, m, pass, spoken: spokenAt(sec), over: position.itemId, staleMs, ...feats })
           if (pass) {
-            show(e, m.itemId, m.slideIndex, 'switch', { m, staleMs, ...feats })
+            const was = { position, lastAgreedAt, lastSungAt }
+            show(e, m.itemId, m.slideIndex, 'switch', { m, staleMs, ...feats, heard: heardText, newWords, newPairs: idx.pairsInSong(newWords, m.itemId) })
             lastAgreedAt = e.at
             lastSungAt = e.at
+            probe = { itemId: m.itemId, at: e.at, path: 'switch', was, over: was.position?.itemId ?? null }
+            probes.push(probe)
           } else {
             stop(
               !position
@@ -584,6 +694,25 @@ const simulate = (switching, inject, idx, rules = RULES) => {
             )
           }
         }
+      }
+      // PROBATION: a song the switch put up whose own new words have not agreed since is taken back, or down.
+      if (
+        rules.probation &&
+        probe &&
+        probe.path === 'switch' &&
+        position?.itemId === probe.itemId &&
+        probe.agreedAfter === undefined &&
+        probe.leftAfter === undefined &&
+        e.at - probe.at >= rules.probation
+      ) {
+        probe.reverted = e.at - probe.at
+        const was = probe.was
+        if (rules.probationMode === 'back' && was.position) {
+          show(e, was.position.itemId, was.position.slideIndex, 'revert')
+          lastAgreedAt = was.lastAgreedAt
+          lastSungAt = was.lastSungAt
+        } else forget(e, 'probation')
+        probe = null
       }
       if (position) {
         // roomIsSinging, with the run's own segment kind.
@@ -637,7 +766,7 @@ const simulate = (switching, inject, idx, rules = RULES) => {
     }
     show(e, m.itemId, m.slideIndex, 'fast')
   }
-  return { shows, stopped, injected, context, staleLines }
+  return { shows, stopped, injected, context, staleLines, probes }
 }
 
 /* ------------------------------------------------------- is it the app */
@@ -676,7 +805,9 @@ if (STUCK) {
   console.log(`   STUCK: the sheet held at ${STUCK} for the whole log (model answers found in the real world); every line looked at: ${FORCE_LOOK}`)
 }
 const base = simulate(false, inject, index)
+tracing = Boolean(TRACE)
 const variant = SWITCHING ? simulate(true, inject, index) : base
+tracing = false
 // SHOWS=<file>: what the screens showed under the variant, on the recording's clock, for scorers of our own.
 if (process.env.SHOWS) {
   const { writeFileSync } = await import('node:fs')
@@ -1082,7 +1213,8 @@ if (SWITCHING) {
         `${s.before && sameSong(s.before.itemId, s.itemId) ? ' (a twin of it)' : ''} -> ${judge(s.itemId, t)}` +
         `${s.before ? ` [song replaced ${[t - 6, t, t + 6].some((w) => placesIds([...group.get(s.before.itemId)], w)) ? 'WAS STILL PLACED' : 'not placed'}; new slide's words ${[t - 6, t, t + 6].some((w) => { const h = heardAt(w); const k = (keysOf.get(s.itemId) ?? [])[s.slideIndex]; return k && k.size >= 3 && h.size >= 3 && shareHeard(k, h) >= HEARD_SHARE }) ? 'heard' : 'not heard'}]` : ''}; ` +
         `sheet ${kindAt(t)}, truth ${truthKindAt(t)}, caption words ${capWords(t)}${spokenAt(t) ? ' SPOKEN PART' : ''}; ` +
-        `f${s.m.fresh} p${s.m.pairs} c${s.m.cover.toFixed(2)} h${s.m.hits} ${s.m.confidence}/${s.m.margin}; unagreed ${f1(s.staleMs / 1000)} s, sing ${s.sing ? 1 : 0}, voiced ${s.voiced.toFixed(2)}` +
+        `f${s.m.fresh} n${s.m.novel} np${s.newPairs} p${s.m.pairs} c${s.m.cover.toFixed(2)} h${s.m.hits} ${s.m.confidence}/${s.m.margin}; unagreed ${f1(s.staleMs / 1000)} s, sing ${s.sing ? 1 : 0}, voiced ${s.voiced.toFixed(2)}` +
+        (process.env.DETAIL === '1' && s.before ? `\n      ${pairDetail(s.heard, s.itemId, s.before.itemId, s.before.slideIndex)}\n      new words: ${JSON.stringify(s.newWords)}` : '') +
         `${s.logged !== null ? ` (logged ${s.logged.toFixed(2)})` : ''}`
     )
   }
@@ -1099,7 +1231,12 @@ if (SWITCHING) {
     staleMs: s.staleMs,
     sing: s.sing,
     voiced: s.voiced,
-    logged: s.logged
+    logged: s.logged,
+    fresh: s.m.fresh,
+    novel: s.m.novel,
+    newPairs: s.newPairs,
+    newWords: s.newWords,
+    overPlaced: s.before ? [rec(s.at) - 6, rec(s.at), rec(s.at) + 6].some((w) => placesIds([...group.get(s.before.itemId)], w)) : null
   }))
 }
 
@@ -1197,5 +1334,16 @@ if (process.env.OUT) {
   out.variant = SWITCHING ? pack(v) : null
   out.perEntry = perEntry.map(({ x, y }) => ({ song: itemOf(x.s.itemId)?.name, t: x.t, onset: x.onset, base: x.lat, switch: y && x.onset !== null && !x.clipped ? y.t - x.onset : null, path: y?.s.path ?? null }))
   out.exposure = exposure
+  out.probes = variant.probes.map((p) => ({
+    t: rec(p.at),
+    song: itemOf(p.itemId)?.name ?? p.itemId,
+    over: p.over ? (itemOf(p.over)?.name ?? p.over) : null,
+    path: p.path,
+    agreedAfter: p.agreedAfter ?? null,
+    leftAfter: p.leftAfter ?? null,
+    reverted: p.reverted ?? null,
+    verdict: judge(p.itemId, rec(p.at)),
+    overPlaced: p.over ? [rec(p.at) - 6, rec(p.at), rec(p.at) + 6].some((w) => placesIds([...group.get(p.over)], w)) : null
+  }))
   appendFileSync(process.env.OUT, `${JSON.stringify(out)}\n`)
 }
