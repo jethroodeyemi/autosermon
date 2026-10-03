@@ -1246,8 +1246,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // The exporter reads the library, so unsaved edits are written first —
       // otherwise the PNGs would not match what is on the canvas.
       if (dirty) await saveNow(false)
-      const res = await window.autosermon['doc:exportSlideImages'](item.id)
-      if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+      // The export says where it went in its own toast.
+      await window.autosermon['doc:exportSlideImages'](item.id)
     } catch (err) {
       push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
     } finally {

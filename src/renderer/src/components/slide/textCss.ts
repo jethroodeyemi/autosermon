@@ -6,6 +6,7 @@
  */
 import type React from 'react'
 import type { TextStyle } from '@shared/types'
+import { boxFill } from '@shared/box-fill'
 
 export const textStyleToCss = (st: TextStyle, scale: number): React.CSSProperties => ({
   fontFamily: st.fontFamily === 'Geist Mono' ? "'Geist Mono', monospace" : `${st.fontFamily}, Geist, sans-serif`,
@@ -24,4 +25,17 @@ export const textStyleToCss = (st: TextStyle, scale: number): React.CSSPropertie
   textShadow: st.shadow
     ? `${st.shadow.x * scale}px ${st.shadow.y * scale}px ${st.shadow.blur * scale}px ${st.shadow.color}`
     : undefined
+})
+
+/**
+ * A slide's text box: its style, with the box's fill at its Box opacity.
+ *
+ * Box opacity is the fill's, not the box's: it used to be set as the whole
+ * box's opacity, so ticking "Text box background" faded the words to 72%
+ * along with it. (A stage layout's box keeps its opacity in the colour's own
+ * alpha, which is why textStyleToCss leaves the fill as it is.)
+ */
+export const slideTextCss = (st: TextStyle, scale: number): React.CSSProperties => ({
+  ...textStyleToCss(st, scale),
+  background: boxFill(st)
 })

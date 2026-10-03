@@ -65,6 +65,9 @@ import type {
 import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
 import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@shared/messages'
 import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
+import { boxFill } from '@shared/box-fill'
+import { htmlLayerShadowMarkup } from '@shared/html-layer'
+import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
@@ -612,7 +615,9 @@ const textCss = (style: TextStyle): string => {
   out += `letter-spacing:${num(style.letterSpacing, 0)}em;`
   out += `text-transform:${cssSafe(style.textTransform) || 'none'};`
   out += `padding:${Math.max(0, num(style.padding, 0))}px;`
-  if (style.boxBackground) out += `background:${cssSafe(style.boxBackground)};border-radius:14px;`
+  // The fill at its Box opacity, square cornered: what the slide renderer draws (box-fill.ts).
+  const fill = boxFill(style)
+  if (fill) out += `background:${cssSafe(fill)};`
   if (style.stroke && num(style.stroke.width, 0) > 0) {
     out += `-webkit-text-stroke:${num(style.stroke.width, 0)}px ${cssSafe(style.stroke.color) || '#000'};`
   }
@@ -702,18 +707,26 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'shape') {
+    if (isPolygonShape(layer.shape)) {
+      // A polygon with its stroke inside the box, as the slide renderer draws it (shape-geometry.ts).
+      const w = num(layer.rect.w, EXPORT_WIDTH)
+      const h = num(layer.rect.h, EXPORT_HEIGHT)
+      const sw = layer.stroke ? Math.max(0, num(layer.stroke.width, 0)) : 0
+      const stroke = sw
+        ? ` stroke="${esc(cssSafe(layer.stroke?.color) || '#000')}" stroke-width="${sw}" stroke-linejoin="round"`
+        : ''
+      return (
+        `<div class="ly" style="${box}"><svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" ` +
+        `preserveAspectRatio="none" style="display:block"><polygon points="${polygonPoints(layer.shape, w, h, sw)}" ` +
+        `fill="${esc(cssSafe(layer.fill) || '#ffffff')}"${stroke}/></svg></div>`
+      )
+    }
     let style = `background:${cssSafe(layer.fill) || '#ffffff'};`
     if (layer.stroke && num(layer.stroke.width, 0) > 0) {
       style += `border:${num(layer.stroke.width, 0)}px solid ${cssSafe(layer.stroke.color) || '#000'};`
     }
     if (layer.shape === 'circle' || layer.shape === 'ellipse') style += 'border-radius:50%;'
-    else if (layer.shape === 'triangle') style += 'clip-path:polygon(50% 0,100% 100%,0 100%);'
-    else if (layer.shape === 'star') {
-      style +=
-        'clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);'
-    } else if (layer.shape === 'arrow') {
-      style += 'clip-path:polygon(0 30%,62% 30%,62% 4%,100% 50%,62% 96%,62% 70%,0 70%);'
-    } else {
+    else {
       style += `border-radius:${Math.max(0, num(layer.radius, layer.shape === 'rounded' ? 28 : 0))}px;`
     }
     return `<div class="ly" style="${box}${style}"></div>`
@@ -728,9 +741,13 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'html') {
-    // The operator's own markup, rendered in a sandboxed offscreen page.
-    const scoped = layer.css ? `<style>${layer.css.split('</').join('')}</style>` : ''
-    return `<div class="ly" style="${box}">${scoped}${layer.html}</div>`
+    // The operator's markup in a shadow root of its own, at the canvas size it was written for (html-layer.ts).
+    const w = num(layer.rect.w, EXPORT_WIDTH)
+    const h = num(layer.rect.h, EXPORT_HEIGHT)
+    return (
+      `<div class="ly" style="${box}"><div style="width:${w}px;height:${h}px">` +
+      `<template shadowrootmode="open">${htmlLayerShadowMarkup(layer)}</template></div></div>`
+    )
   }
 
   const src = mediaUrl(layer.assetId, layer.url, assets)
@@ -3288,7 +3305,8 @@ const mod: ServiceModule = {
         renderer.dispose()
       }
 
-      ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'}.`)
+      // The one toast for an export (the desk's callers add none), and it says where they went.
+      ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'} to ${folder}`)
       log.info(`library: wrote ${written} slide images to ${folder}`)
       return { canceled: false, path: folder }
     })

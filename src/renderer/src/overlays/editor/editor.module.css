@@ -947,11 +947,6 @@
   aspect-ratio: 16 / 9;
   position: relative;
 }
-.htmlPreviewInner {
-  position: absolute;
-  inset: 0;
-  color: #fff;
-}
 
 .emptyPanel {
   display: flex;

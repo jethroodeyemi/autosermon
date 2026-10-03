@@ -3,9 +3,10 @@
  * layer, so the canvas re-renders as you type; Preview shows the layer on its
  * own so you can check it without hunting for it on the slide.
  */
-import React, { useState } from 'react'
-import type { Layer } from '@shared/types'
+import React, { useLayoutEffect, useRef, useState } from 'react'
+import type { HtmlLayer, Layer } from '@shared/types'
 import { Badge, cx, Textarea } from '@/components/ui'
+import { HtmlLayerView } from '@/components/slide/SlideView'
 import s from './editor.module.css'
 import { keyLabel } from '@/lib/chord'
 
@@ -16,6 +17,30 @@ export interface InspectorHtmlProps {
   onDuplicate: () => void
   onDelete: () => void
   onAddHtml: () => void
+}
+
+/** The layer on its own, drawn exactly as on the canvas (the same scoped, scaled view) at the panel's width. */
+const LayerPreview: React.FC<{ layer: HtmlLayer }> = ({ layer }) => {
+  const box = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(0)
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el) return
+    setWidth(el.clientWidth)
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(([entry]) => {
+      if (entry) setWidth(entry.contentRect.width)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  const w = Math.max(1, layer.rect.w)
+  const h = Math.max(1, layer.rect.h)
+  return (
+    <div ref={box} className={s.htmlPreview} style={{ aspectRatio: `${w} / ${h}` }} data-html-preview="">
+      {width > 0 && <HtmlLayerView html={layer.html} css={layer.css} width={w} height={h} scale={width / w} />}
+    </div>
+  )
 }
 
 export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
@@ -73,14 +98,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
       {mode === 'preview' ? (
         <div className={s.section}>
           <div className={s.secLabel}>Preview</div>
-          <div className={s.htmlPreview}>
-            <div
-              className={s.htmlPreviewInner}
-              // Operator-authored markup for their own output — the documented
-              // purpose of the HTML layer, rendered exactly as on the canvas.
-              dangerouslySetInnerHTML={{ __html: `<style>${layer.css}</style>${layer.html}` }}
-            />
-          </div>
+          <LayerPreview layer={layer} />
         </div>
       ) : (
         <>
