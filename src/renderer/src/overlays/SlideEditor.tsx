@@ -1771,7 +1771,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           slide={slide}
           media={media}
           highlightColor={highlightColor}
-          hasTextLayer={layers.some((l) => l.kind === 'text')}
+          hasHighlights={layers.some((l) => l.kind === 'text' && l.highlights.length > 0)}
           onMeta={(patch, coalesce) => commit((d) => ({ ...d, ...patch }), coalesce)}
           onBackground={(background: Background, coalesce?: string) =>
             updateSlideAt(slideIndex, (sl) => ({ ...sl, background }), coalesce)
