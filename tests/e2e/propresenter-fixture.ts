@@ -43,6 +43,7 @@ const f64 = (field: number, value: number): Field => {
   b.writeDoubleLE(value, 0)
   return Buffer.concat([Buffer.from(key(field, 1)), b])
 }
+const int = (field: number, value: number): Field => Buffer.from([...key(field, 0), ...varint(value)])
 /** A UUID, which ProPresenter always wraps in its own message. */
 const uuid = (field: number, id: string): Field => sub(field, msg(str(1, id)))
 
@@ -61,10 +62,13 @@ export interface FixtureCue {
   lines: string[]
   label?: string
   /**
-   * Files the cue shows, as the saving machine's absolute paths: a flyer, a
-   * background under the words, a countdown video. See `assetRef`.
+   * Pictures and videos on the slide, each a whole-slide object behind its
+   * words, as the saving machine's absolute paths: a flyer, a picture under
+   * the words, a countdown video. See `assetRef`.
    */
   media?: string[]
+  /** Files the cue's media actions play on the media layer, behind the slide: a background loop. */
+  mediaActions?: string[]
 }
 
 /** Where a Mac that saved a presentation kept a file in Media/Assets, which the importer finds again in this workspace. */
@@ -88,19 +92,26 @@ export interface FixturePresentation {
   arrangement?: { id: string; name: string; groups: string[] }
 }
 
+/** A URL message: the file:// URL at field 1. */
+const fileUrl = (field: number, path: string): Field => sub(field, msg(str(1, `file://${encodeURI(path)}`)))
+
+/** An object's box: origin at 3.1, size at 3.2. */
+const bounds = (x: number, y: number, w: number, h: number): Field =>
+  sub(3, msg(sub(1, msg(f64(1, x), f64(2, y))), sub(2, msg(f64(1, w), f64(2, h)))))
+
 const cueMessage = (cue: FixtureCue): Buffer => {
-  const element = msg(
-    sub(3, msg(sub(1, msg(f64(1, 96), f64(2, 108))))),
-    sub(13, msg(str(5, rtf(cue.lines))))
-  )
-  // slide.2 → layer.1 → .1 → .1 → the text box.
-  const slide = msg(sub(2, msg(sub(1, msg(sub(1, msg(sub(1, element))))))))
+  // Front to back, as ProPresenter lists them: the words, then the pictures behind them.
+  const objects: Buffer[] = []
+  if (cue.lines.length) objects.push(msg(bounds(96, 108, 1728, 864), f64(5, 1), sub(13, msg(str(5, rtf(cue.lines))))))
+  // A picture object: its fill (9) is the file (9.3, URL at 9.3.2), with the fill's switch (9.4) on.
+  for (const path of cue.media ?? []) objects.push(msg(bounds(0, 0, 1920, 1080), f64(5, 1), sub(9, msg(sub(3, fileUrl(2, path)), int(4, 1)))))
+  // slide action 23 → presentation slide 2 → slide 1 → each object's wrapper 1 → the object 1.
+  const slide = msg(sub(2, msg(sub(1, msg(...objects.map((object) => sub(1, msg(sub(1, object)))))))))
   const parts = [uuid(1, cue.id)]
   if (cue.label) parts.push(str(2, cue.label))
-  if (cue.lines.length) parts.push(sub(10, msg(sub(23, slide))))
-  // A media action. ProPresenter nests the URL deeper and differently for a
-  // background, a fill and a media cue; the reader finds it by the URL alone.
-  for (const path of cue.media ?? []) parts.push(sub(10, msg(sub(2, msg(sub(1, msg(str(1, `file://${encodeURI(path)}`))))))))
+  if (objects.length) parts.push(sub(10, msg(int(6, 1), int(9, 11), sub(23, slide))))
+  // A media action: switched on (6), type 2 (9), its media (20.5) naming the file at 20.5.2.
+  for (const path of cue.mediaActions ?? []) parts.push(sub(10, msg(int(6, 1), int(9, 2), sub(20, msg(sub(5, fileUrl(2, path)))))))
   return msg(...parts)
 }
 

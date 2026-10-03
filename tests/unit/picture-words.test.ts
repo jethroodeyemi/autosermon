@@ -80,9 +80,14 @@ describe('the pictures a ProPresenter slide shows', () => {
     expect(imported).toHaveLength(1)
     // The blank cue is left out.
     expect(slides.map((s) => s.kind)).toEqual(['text', 'image', 'text'])
-    expect(slides[0]?.background).toMatchObject({ type: 'image', assetId: 'asset-1', fit: 'cover' })
-    expect(slides[1]?.background).toMatchObject({ type: 'image', assetId: 'asset-1', fit: 'contain' })
-    expect(slides[2]?.background.type).not.toBe('image')
+    // Read without its design, a file is the whole slide: under the words it fills, alone it fits.
+    const picture = (n: number) => slides[n]?.layers.find((l) => l.kind === 'image')
+    expect(picture(0)).toMatchObject({ assetId: 'asset-1', fit: 'cover', rect: { x: 0, y: 0, w: 1920, h: 1080 } })
+    expect(slides[0]?.layers.map((l) => l.kind)).toEqual(['image', 'text'])
+    expect(picture(1)).toMatchObject({ assetId: 'asset-1', fit: 'contain' })
+    expect(picture(2)).toBeUndefined()
+    // A picture is a layer of the slide's own, never its background, which a screen's theme replaces.
+    expect(slides.map((s) => s.background.type)).toEqual(['none', 'none', 'none'])
     if (process.platform === 'win32') {
       expect(slides[1]?.notes).toContain('Leviticus 6:13')
       expect(slides[1]?.title).toBe('Keep the Fire Burning!')

@@ -12,7 +12,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Background, DisplayLayout, MediaAsset, ServiceItem, Slide } from '../../src/shared/types'
+import type { DisplayLayout, MediaAsset, MediaLayer, ServiceItem, Slide } from '../../src/shared/types'
 import {
   BACKDROP_WIDTH,
   CROP_LIMITS,
@@ -609,12 +609,14 @@ describe('a ProPresenter presentation’s scaling', () => {
     const importMedia = async (paths: string[]): Promise<MediaAsset[]> =>
       paths.map(() => ({ id: `v${++n}`, name: 'clip', kind: 'video', file: 'x', mime: 'video/mp4', size: 1, tags: [], createdAt: 0 }))
     const { slides } = await slidesWithMedia(parsed, workspace, importMedia)
-    const bg = (i: number): Background => slides[i]!.background
-    expect(bg(0)).toMatchObject({ type: 'video', fit: 'blur', loop: true, muted: true })
-    expect(bg(0).crop).toBeUndefined()
-    expect(bg(1)).toMatchObject({ type: 'video', fit: 'custom', crop: { scale: 2, x: 0, y: 10 }, muted: false })
-    // Nothing said: a text slide's background fills, a video slide fits, as before.
-    expect(bg(2)).toEqual({ type: 'video', value: '', assetId: 'v2', fit: 'cover', loop: true, autoplay: true, muted: true })
-    expect(bg(3)).toEqual({ type: 'video', value: '', assetId: 'v2', fit: 'contain', loop: true, autoplay: true, muted: false })
+    const video = (i: number): MediaLayer => slides[i]!.layers.find((l): l is MediaLayer => l.kind === 'video')!
+    expect(video(0)).toMatchObject({ fit: 'blur', loop: true, muted: true })
+    expect(video(0).crop).toBeUndefined()
+    expect(video(1)).toMatchObject({ fit: 'custom', crop: { scale: 2, x: 0, y: 10 }, muted: false })
+    // Nothing said: under words a video fills the slide, on its own it fits, as before.
+    expect(video(2)).toMatchObject({ assetId: 'v2', fit: 'cover', loop: true, autoplay: true, muted: true })
+    expect(video(3)).toMatchObject({ assetId: 'v2', fit: 'contain', loop: true, autoplay: true, muted: false })
+    // The slide's own layer, never its background, which a screen's theme replaces.
+    expect(slides.map((s) => s.background.type)).toEqual(['none', 'none', 'none', 'none'])
   })
 })

@@ -1116,15 +1116,16 @@ const workspaceOf = async (file: string): Promise<string | null> => {
 
 /** A ProPresenter 7 file through the proper reader; null when it is not one. */
 const readProPresenter7 = async (file: string): Promise<ForeignImport | null> => {
+  const song = basename(dirname(file)).toLowerCase() === 'songs'
   let parsed: ReturnType<typeof readPresentation> = null
   try {
-    parsed = readPresentation(new Uint8Array(await readFile(file)))
+    // As the sync reads it: a song for its words, anything else as it was designed.
+    parsed = readPresentation(new Uint8Array(await readFile(file)), { design: !song })
   } catch {
     return null
   }
   if (!parsed || parsed.slides.length === 0) return null
   const result = empty()
-  const song = basename(dirname(file)).toLowerCase() === 'songs'
   const workspace = await workspaceOf(file)
   // Inside a workspace, the folder it sits in is its ProPresenter library: "Announcements".
   const library = workspace ? basename(dirname(file)) : null
@@ -1175,8 +1176,8 @@ export const importForeignFile = async (file: string, theme: Theme | null = null
   /*
    * A ProPresenter 7 presentation, read as the workspace sync reads one: in
    * playing order, a slide's text boxes together, and — outside a Songs
-   * library — with the pictures its cues show, which is most of an
-   * announcement. Reading RTF blocks out of the bytes instead split every
+   * library — each slide as its objects, pictures and all, which is most of
+   * an announcement. Reading RTF blocks out of the bytes instead split every
    * two-box announcement into two slides and lost every flyer.
    */
   if (ext === 'pro') {

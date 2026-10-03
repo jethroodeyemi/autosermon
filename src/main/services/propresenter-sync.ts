@@ -143,7 +143,8 @@ const walkFiles = async (
  *         to its workspace-relative path, which is why the key is read with
  *         lastIndexOf rather than a split — a path may contain anything.
  *   rev   twelve hex of a hash over exactly what was imported: the name, the
- *         arrangement, and every slide's group and text. Same rev means this
+ *         arrangement, every slide's group and text, and a presentation's
+ *         design (see `revOf`). Same rev means this
  *         sync would build the item it already built, so it is left alone —
  *         which is also what keeps an operator's own edits to an imported song
  *         from being reverted every time somebody syncs.
@@ -169,7 +170,7 @@ export const originOf = (item: ServiceItem): { key: string; rev: string } | null
   return null
 }
 
-const revOf = (name: string, arrangement: string | null, slides: Slide[]): string => {
+const revOf = (name: string, arrangement: string | null, slides: Slide[], designed: boolean): string => {
   const hash = createHash('sha256')
   hash.update(name)
   hash.update('\0')
@@ -188,12 +189,37 @@ const revOf = (name: string, arrangement: string | null, slides: Slide[]): strin
       hash.update('\0')
       hash.update(slide.background.assetId)
     }
+    /*
+     * A presentation's design: where its objects sit, how its words are set,
+     * which pictures it shows and plays. A box moved in ProPresenter is a
+     * change, and so is the import itself learning to read one: every
+     * presentation 1.0.2 brought in as a background and words comes in again
+     * once, as its slides. Not the notes or the label read off a picture,
+     * which depend on the machine that read them.
+     */
+    if (designed) {
+      hash.update('\0')
+      hash.update(designKey(slide))
+    }
   }
   return hash.digest('hex').slice(0, 12)
 }
 
+/** A slide's design without what is made fresh on every import: its ids, and the words read off its pictures. */
+const designKey = (slide: Slide): string =>
+  JSON.stringify([
+    slide.kind,
+    slide.background,
+    slide.layers.map(({ id: _id, ...layer }) => layer),
+    (slide.actions ?? []).map(({ id: _id, ...action }) => action)
+  ])
+
+/** The words on a slide, box by box; a box nobody typed in adds no empty line. */
 const slideText = (slide: Slide): string =>
-  slide.layers.map((layer) => (layer.kind === 'text' ? layer.text : '')).join('\n')
+  slide.layers
+    .map((layer) => (layer.kind === 'text' ? layer.text : ''))
+    .filter(Boolean)
+    .join('\n')
 
 /* ----------------------------------------------------------- the item */
 
@@ -517,7 +543,8 @@ export const syncWorkspace = async (
       read += 1
       let parsed: ParsedPresentation | null = null
       try {
-        parsed = readPresentation(new Uint8Array(await readFile(join(dir, entry.name))))
+        // A song is read for its words alone; anything else as it was designed.
+        parsed = readPresentation(new Uint8Array(await readFile(join(dir, entry.name))), { design: kind !== 'song' })
       } catch (err) {
         log.warn(`propresenter: could not read ${entry.name}`, err)
       }
@@ -549,7 +576,7 @@ export const syncWorkspace = async (
       }
       plan.push({
         key: parsed.uuid || relative(library.name, entry.name),
-        rev: revOf(parsed.name, parsed.arrangement, slides),
+        rev: revOf(parsed.name, parsed.arrangement, slides, kind !== 'song'),
         name: parsed.name,
         kind,
         folderName: library.name,

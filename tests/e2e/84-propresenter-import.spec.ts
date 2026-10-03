@@ -16,7 +16,7 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { AMAZING_GRACE, assetRef, encodePresentation, PNG, writeBulkLibrary, writeWorkspace } from './propresenter-fixture'
 import type { LibrarySnapshot, ProPresenterScan, ProPresenterSyncResult } from '../../src/shared/ipc'
-import type { Folder, MediaAsset, ProPresenterProgress, ServiceItem } from '../../src/shared/types'
+import type { Folder, MediaAsset, MediaLayer, ProPresenterProgress, ServiceItem, Slide } from '../../src/shared/types'
 
 let h: Harness
 let ws = ''
@@ -334,13 +334,18 @@ test('a presentation opened on its own goes in the folder of the library it came
 /** Distinct bytes per file: the media library knows a file by its content. */
 const png = (tag: string): Buffer => Buffer.concat([PNG, Buffer.from(tag)])
 
-/** Whether a page paints something under `scope` with the picture at `url`, and the picture loads there. */
+/**
+ * Whether a page paints something under `scope` with the picture at `url`, and
+ * the picture loads there: as a background, or as a picture layer's <img>.
+ */
 const paints = (target: Page, scope: string, url: string): Promise<string> =>
   target.evaluate(
     async ([sel, want]) => {
       const root = document.querySelector(sel)
       if (!root) return 'no root'
-      const hit = [root, ...Array.from(root.querySelectorAll('*'))].find((el) => getComputedStyle(el).backgroundImage.includes(want))
+      const hit = [root, ...Array.from(root.querySelectorAll('*'))].find(
+        (el) => getComputedStyle(el).backgroundImage.includes(want) || (el instanceof HTMLImageElement && el.getAttribute('src') === want)
+      )
       if (!hit) return 'not painted'
       const width = await new Promise<number>((resolve) => {
         const img = new Image()
@@ -354,6 +359,10 @@ const paints = (target: Page, scope: string, url: string): Promise<string> =>
   )
 
 const urlOf = (asset: MediaAsset): string => `asset://media/${encodeURIComponent(asset.file)}`
+
+/** The picture or video a slide shows: a layer of its own, as ProPresenter has it on the slide. */
+const pictureOf = (slide: Slide | undefined): string | undefined =>
+  slide?.layers.find((l): l is MediaLayer => l.kind === 'image' || l.kind === 'video')?.assetId ?? undefined
 
 /** Set by the first test below, read by the ones after it. */
 const pictures = { flyer: '', loop: '', lilies: '', shelf: '' }
@@ -398,7 +407,7 @@ test('a presentation’s pictures stay with its slides, out of Media, and paint 
   const item = (await itemNamed('Harvest Flyer'))!
   expect(item.kind).toBe('presentation')
   const snap = await snapshot()
-  const [flyer, loop, same] = item.slides.map((s) => snap.media.find((a) => a.id === s.background.assetId))
+  const [flyer, loop, same] = item.slides.map((s) => snap.media.find((a) => a.id === pictureOf(s)))
   expect(flyer, 'the flyer was not kept for the slide').toMatchObject({ internal: true, kind: 'image' })
   expect(loop, 'the video was not kept for the slide').toMatchObject({ internal: true, kind: 'video' })
   expect(flyer!.folderId ?? null).toBeNull()
@@ -458,7 +467,7 @@ test('a presentation opened on its own keeps its pictures with its slides too', 
   const opened = await invoke<{ created: { items: string[] } }>(h.page, 'doc:import', [file])
   const snap = await snapshot()
   const item = snap.items.find((i) => i.id === opened.created.items[0])
-  const picture = snap.media.find((a) => a.id === item?.slides[0]?.background.assetId)
+  const picture = snap.media.find((a) => a.id === pictureOf(item?.slides[0]))
   expect(picture, 'the picture was not kept for the slide').toMatchObject({ internal: true })
   expect(snap.mediaFolders.map((f) => f.name), 'a shelf named after the library').not.toContain('Notices')
   expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === picture!.id)).toBe(false)
@@ -479,7 +488,7 @@ test('a media bin the operator chooses comes into Media, a slide’s picture in 
   expect(flyer?.folderId).toBe(bin!.id)
   expect((await invoke<MediaAsset[]>(h.page, 'media:list')).some((a) => a.id === pictures.flyer)).toBe(true)
   // The slide still shows it.
-  expect((await itemNamed('Harvest Flyer'))?.slides[0]?.background.assetId).toBe(pictures.flyer)
+  expect(pictureOf((await itemNamed('Harvest Flyer'))?.slides[0])).toBe(pictures.flyer)
   // The church's own copy of the lilies stays where the church filed it.
   expect(snap.media.find((a) => a.id === pictures.lilies)?.folderId).toBe(pictures.shelf)
 })

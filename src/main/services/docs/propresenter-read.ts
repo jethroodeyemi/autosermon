@@ -20,7 +20,7 @@
 
 import { CANVAS, textSlide } from '@shared/defaults'
 import { coerceCrop } from '@shared/media-fit'
-import type { MediaCrop, MediaFit, Slide } from '@shared/types'
+import type { MediaCrop, MediaFit, ShapeName, Slide, TextAlign, TextTransform, VerticalAlign } from '@shared/types'
 import { canonicalGroup, stripRtf } from '../importers'
 
 /** One field as it came off the wire. */
@@ -216,6 +216,18 @@ export interface ProSlide {
    * out). Absent when no file on the cue is set to anything else.
    */
   fits?: Record<string, ProMediaFit>
+  /**
+   * The slide as ProPresenter draws it: its objects, where they sit and how
+   * they look. Only when the reader is asked for it (see `ReadOptions`).
+   */
+  design?: ProDesign
+  /**
+   * The files the cue's media actions play, with the design. ProPresenter puts
+   * them on its media layer, behind the slide, where they stay until another
+   * replaces them: the purple gradient behind "Sunday Programs" in the
+   * church's Announcements is one, not a picture on the slide.
+   */
+  mediaActions?: string[]
 }
 
 /** A media file's scaling on a cue, as this app's fit. */
@@ -223,6 +235,111 @@ export interface ProMediaFit {
   fit: MediaFit
   /** With `fit: 'custom'`. */
   crop?: MediaCrop
+}
+
+/**
+ * A slide as ProPresenter lays it out, in the slide's own units: the
+ * presentation's size, which is 1920x1080 for 369 of the 383 slides outside
+ * Songs, 1920x600 for the minister videos and the 2026 countdown, and
+ * 834.5x1080 for three. The importer fits that to the canvas.
+ */
+export interface ProDesign {
+  width: number
+  height: number
+  /**
+   * What ProPresenter paints behind the objects, as CSS: the slide's own
+   * background colour when its switch is on (81 slides, all in one PowerPoint
+   * import), otherwise the presentation's when that is on (the six lower-third
+   * presentations, in keying green), otherwise null.
+   */
+  background: string | null
+  /** The label ProPresenter shows under the slide: "FB Watchword". */
+  label: string | null
+  /** Back to front. */
+  objects: ProObject[]
+}
+
+interface ProObjectBase {
+  /** Its name in ProPresenter's object list; often empty. */
+  name: string
+  /** Its box, in the slide's units, before rotation. */
+  x: number
+  y: number
+  w: number
+  h: number
+  /** Degrees. */
+  rotation: number
+  /** 0 to 1. */
+  opacity: number
+  hidden: boolean
+}
+
+/** A picture or a video on the slide, in its own box. */
+export interface ProMediaObject extends ProObjectBase {
+  kind: 'media'
+  /** The file, by the path the presentation names it (see `mediaPathOf`). */
+  path: string
+  video: boolean
+  /** How it sits in its box, where that is anything but Scale to Fit. */
+  fit: ProMediaFit | null
+  /** Its corners' radius, when the object is a rounded rectangle. */
+  radius: number
+}
+
+/** A text box: its words and how they are set. */
+export interface ProTextObject extends ProObjectBase {
+  kind: 'text'
+  /** Line by line; empty for a box nobody typed in. */
+  text: string
+  /** Null for words read without their design (see slidesWithMedia). */
+  look: ProTextLook | null
+  /** The box's own fill, when its switch is on, as CSS. */
+  fill: string | null
+}
+
+/** A shape that paints something: a filled box, a band, an outline. */
+export interface ProShapeObject extends ProObjectBase {
+  kind: 'shape'
+  shape: ShapeName
+  /** CSS colour or gradient; null when only the outline is drawn. */
+  fill: string | null
+  stroke: { width: number; color: string } | null
+  radius: number
+}
+
+export type ProObject = ProMediaObject | ProTextObject | ProShapeObject
+
+/** How a text box's words are set, in the slide's units. */
+export interface ProTextLook {
+  family: string | null
+  /** The size of most of the words; null when the file does not say. */
+  size: number | null
+  weight: number
+  italic: boolean
+  underline: boolean
+  strikethrough: boolean
+  color: string | null
+  align: TextAlign
+  verticalAlign: VerticalAlign
+  /** ProPresenter's line height multiple: 1 is single spacing. */
+  lineSpacing: number
+  /** Extra space between letters. */
+  letterSpacing: number
+  transform: TextTransform
+  /** The box's inner margin. */
+  padding: number
+  stroke: { width: number; color: string } | null
+  shadow: { x: number; y: number; blur: number; color: string } | null
+}
+
+export interface ReadOptions {
+  /**
+   * Read each slide's design too: its objects, their boxes and their looks.
+   * For a presentation imported as it was designed; a song is imported as its
+   * words, and its 34,529 slides would only pay for a second pass over every
+   * RTF they hold.
+   */
+  design?: boolean
 }
 
 export interface ParsedPresentation {
@@ -483,6 +600,494 @@ const fitsFor = (cue: Message, media: string[]): Pick<ProSlide, 'fits'> => {
   return fits ? { fits } : {}
 }
 
+/* ---------------------------------------------------------- the design --- */
+
+const clamp01 = (n: number): number => Math.min(1, Math.max(0, n))
+const round = (n: number, places = 2): number => Math.round(n * 10 ** places) / 10 ** places || 0
+
+/**
+ * A colour message as CSS, or null when it paints nothing.
+ *
+ * Channels are floats and an absent one is 0, alpha included, which is what
+ * keeps a fill nobody set from arriving as a black box: it reads as black with
+ * no alpha, and that is no paint at all. Every one of the 34,650 song boxes
+ * and 439 others with their fill switched off still carries a colour, most of
+ * them ProPresenter's default blue.
+ */
+const paintOf = (colour: Message | null, alphaScale = 1): string | null => {
+  if (!colour) return null
+  const [r, g, b] = [1, 2, 3].map((n) => clamp01(float32(firstOf(colour, n))))
+  const alpha = clamp01(float32(firstOf(colour, 4)) * alphaScale)
+  if (alpha <= 0) return null
+  if (alpha >= 1) return `#${hex(r)}${hex(g)}${hex(b)}`
+  return `rgba(${Math.round(r * 255)}, ${Math.round(g * 255)}, ${Math.round(b * 255)}, ${round(alpha, 3)})`
+}
+
+/**
+ * A gradient fill as CSS.
+ *
+ * ProPresenter's angle runs anticlockwise from left-to-right, CSS's clockwise
+ * from bottom-to-top. A stop's empty colour is a clear one: Chosen
+ * Generation's panels fade from nothing at 10% to black at 35%.
+ */
+const gradientOf = (gradient: Message | null): string | null => {
+  if (!gradient) return null
+  const stops = fieldsOf(gradient, 4)
+    .map((field) => decodeMessage(field.bytes))
+    .map((stop) => ({ at: clamp01(float64(firstOf(stop, 2))), colour: paintOf(nested(stop, 1)) }))
+    .sort((a, b) => a.at - b.at)
+  if (!stops.some((stop) => stop.colour)) return null
+  if (stops.length === 1) return stops[0]!.colour
+  const list = stops.map((stop) => `${stop.colour ?? 'transparent'} ${round(stop.at * 100, 1)}%`).join(', ')
+  if ((firstOf(gradient, 1)?.value ?? 0) === 1) return `radial-gradient(circle, ${list})`
+  const angle = (((90 - float64(firstOf(gradient, 2))) % 360) + 360) % 360
+  return `linear-gradient(${round(angle, 1)}deg, ${list})`
+}
+
+/**
+ * An object's fill as CSS when its switch is on: a colour or a gradient. A
+ * picture is an object of its own, and a background effect (the frosted
+ * "Glass Bar" in I am Redeemed) is a blur this app cannot draw, so it paints
+ * nothing.
+ */
+const fillOf = (fill: Message | null): string | null => {
+  if ((firstOf(fill, 4)?.value ?? 0) !== 1) return null
+  return paintOf(nested(fill, 1)) ?? gradientOf(nested(fill, 2))
+}
+
+/** An object's outline, when its switch is on and it has a width and a colour. */
+const outlineOf = (stroke: Message | null): { width: number; color: string } | null => {
+  if ((firstOf(stroke, 4)?.value ?? 0) !== 1) return null
+  const width = float64(firstOf(stroke, 2))
+  const color = paintOf(nested(stroke, 3))
+  return width > 0 && color ? { width, color } : null
+}
+
+/**
+ * The shapes ProPresenter draws that this app can, by ProPresenter's number.
+ * A custom path — two PowerPoint connectors and freeforms in the workspace —
+ * cannot be, and a box standing in for a connector line would be wrong.
+ */
+const SHAPES: Partial<Record<number, ShapeName>> = {
+  0: 'rectangle',
+  1: 'rectangle',
+  2: 'ellipse',
+  3: 'triangle',
+  6: 'star',
+  9: 'arrow',
+  11: 'rounded'
+}
+
+const MEDIA_FILE = /\.(?:png|jpe?g|gif|webp|bmp|heic|mp4|m4v|mov|webm)$/i
+const VIDEO_FILE = /\.(?:mp4|m4v|mov|webm)$/i
+
+/**
+ * The file a media element names.
+ *
+ * Most carry the saving machine's file:// URL, read as `mediaIn` reads it so
+ * the two agree on the path. The nine pictures in Pastor Wumi carry only the
+ * path inside the workspace, "Media/Assets/6.jpg", which no URL search sees,
+ * and 1.0.2 dropped all nine slides as blanks. That path comes back as it is,
+ * and `findMedia` looks for it in the workspace.
+ */
+const mediaPathOf = (url: Message | null): string | null => {
+  const [absolute] = mediaIn(firstOf(url, 1)?.bytes)
+  if (absolute) return absolute
+  const relative = (stringAt(nested(url, 4), 2) || stringAt(url, 2)).trim()
+  return MEDIA_FILE.test(relative) ? relative : null
+}
+
+/* RTF, for how the words look rather than what they say. */
+
+/** Groups that hold tables and settings, never words. */
+const RTF_TABLES = /\\(?:\*|(?:fonttbl|colortbl|stylesheet|listtable|listoverridetable|info|generator)\b)/y
+const RTF_WORD = /\\([a-zA-Z]+)(-?\d+)?[ ]?/y
+
+/** The group opening at `from`, braces and all. */
+const groupAt = (rtf: string, from: number): string => {
+  let depth = 0
+  for (let i = from; i < rtf.length; i += 1) {
+    const ch = rtf[i]
+    if (ch === '\\') i += 1
+    else if (ch === '{') depth += 1
+    else if (ch === '}' && --depth === 0) return rtf.slice(from, i + 1)
+  }
+  return rtf.slice(from)
+}
+
+/** A table's entries, split at its semicolons: entry 0 is the one before the first, "auto" in a colour table. */
+const tableEntries = (rtf: string, word: string): string[] => {
+  const at = rtf.search(new RegExp(`\\{(?:\\\\\\*)?\\\\${word}\\b`))
+  if (at < 0) return []
+  const group = groupAt(rtf, at)
+  return group.slice(group.indexOf(word) + word.length, -1).split(';')
+}
+
+/** The font table: number to PostScript name, "HelveticaNeue". */
+const rtfFonts = (rtf: string): Map<number, string> => {
+  const fonts = new Map<number, string>()
+  const at = rtf.search(/\{\\fonttbl\b/)
+  if (at < 0) return fonts
+  for (const m of groupAt(rtf, at).matchAll(/\\f(\d+)(?:\\[a-zA-Z]+-?\d*)*\s*([^;{}\\]*);/g)) {
+    const name = (m[2] ?? '').trim()
+    if (name) fonts.set(Number(m[1]), name)
+  }
+  return fonts
+}
+
+/**
+ * The colour table as CSS, by \cf number. The colours are in \colortbl; the
+ * alpha, when there is one, is the fourth \c of the same entry in Cocoa's
+ * \expandedcolortbl, in hundred-thousandths.
+ */
+const rtfColours = (rtf: string): Array<string | null> => {
+  const expanded = tableEntries(rtf, 'expandedcolortbl')
+  return tableEntries(rtf, 'colortbl').map((entry, n) => {
+    const channel = (name: string): number => Number(entry.match(new RegExp(`\\\\${name}(\\d+)`))?.[1] ?? 0)
+    if (!/\\red|\\green|\\blue/.test(entry)) return null
+    const [r, g, b] = [channel('red'), channel('green'), channel('blue')]
+    const numbers = [...(expanded[n] ?? '').matchAll(/\\c(\d+)/g)].map((m) => Number(m[1]))
+    const alpha = numbers.length >= 4 ? numbers[3]! / 100_000 : /\\csgray/.test(expanded[n] ?? '') && numbers.length >= 2 ? numbers[1]! / 100_000 : 1
+    if (alpha <= 0) return null
+    const h = (v: number): string => Math.min(255, Math.max(0, v)).toString(16).padStart(2, '0')
+    return alpha >= 1 ? `#${h(r)}${h(g)}${h(b)}` : `rgba(${r}, ${g}, ${b}, ${round(alpha, 3)})`
+  })
+}
+
+/** What the words of one RTF are set in: the formatting most of its characters share. */
+interface RtfLook {
+  /** PostScript name, "HelveticaNeue-Bold". */
+  font: string | null
+  /** Points. */
+  size: number | null
+  bold: boolean
+  italic: boolean
+  underline: boolean
+  strikethrough: boolean
+  color: string | null
+  align: TextAlign | null
+  /** A line height multiple, when the paragraph sets one. */
+  lineSpacing: number | null
+  /** Points. */
+  letterSpacing: number
+  /** As a fraction of the font size, Cocoa's measure. */
+  stroke: { width: number; color: string | null } | null
+}
+
+/**
+ * The look of an RTF's words.
+ *
+ * A text layer has one look and an RTF can have many, so this is the look
+ * that covers the most characters, as the PowerPoint import does it: a heading
+ * in bold over three plain lines reads as the plain lines. A box with no words
+ * at all still says how it will set them (the empty box under each flyer in
+ * the Announcements is set for 42-point Helvetica Neue), and takes the last
+ * look its RTF sets. The control words are Cocoa's and the Windows build's alike:
+ * \fs is half-points, \expndtw twips, \sl with \slmult1 a multiple of 240, and
+ * \strokewidth twenty times a percentage of the font size.
+ */
+const rtfLook = (rtf: string): RtfLook | null => {
+  if (!rtf.trim()) return null
+  const fonts = rtfFonts(rtf)
+  const colours = rtfColours(rtf)
+  type Chars = { font: number | null; size: number | null; bold: boolean; italic: boolean; underline: boolean; strike: boolean; colour: number | null; expand: number; stroke: number; strokeColour: number | null }
+  type Paragraph = { align: TextAlign | null; sl: number; slmult: number }
+  const plain = (): Chars => ({ font: null, size: null, bold: false, italic: false, underline: false, strike: false, colour: null, expand: 0, stroke: 0, strokeColour: null })
+  let chars = plain()
+  let paragraph: Paragraph = { align: null, sl: 0, slmult: 0 }
+  let drop = false
+  const stack: Array<{ chars: Chars; paragraph: Paragraph; drop: boolean }> = []
+  const tally = new Map<string, { chars: Chars; paragraph: Paragraph; count: number }>()
+  let last: { chars: Chars; paragraph: Paragraph } | null = null
+  const count = (): void => {
+    if (drop) return
+    const key = JSON.stringify([chars, paragraph])
+    const seen = tally.get(key)
+    if (seen) seen.count += 1
+    else tally.set(key, { chars: { ...chars }, paragraph: { ...paragraph }, count: 1 })
+  }
+
+  let i = 0
+  while (i < rtf.length) {
+    const ch = rtf[i]!
+    if (ch === '{') {
+      stack.push({ chars: { ...chars }, paragraph: { ...paragraph }, drop })
+      RTF_TABLES.lastIndex = i + 1
+      if (RTF_TABLES.test(rtf)) drop = true
+      i += 1
+      continue
+    }
+    if (ch === '}') {
+      const outer = stack.pop()
+      if (outer) ({ chars, paragraph, drop } = outer)
+      i += 1
+      continue
+    }
+    if (ch !== '\\') {
+      if (!/\s/.test(ch)) count()
+      i += 1
+      continue
+    }
+    const next = rtf[i + 1] ?? ''
+    if (next === '\\' || next === '{' || next === '}' || next === "'") {
+      count()
+      i += next === "'" ? 4 : 2
+      continue
+    }
+    RTF_WORD.lastIndex = i
+    const word = RTF_WORD.exec(rtf)
+    if (!word) {
+      i += 2
+      continue
+    }
+    i += word[0].length
+    const value = word[2] === undefined ? null : Number(word[2])
+    const on = value !== 0
+    switch (word[1]) {
+      case 'pard': paragraph = { align: 'left', sl: 0, slmult: 0 }; break
+      case 'plain': chars = plain(); break
+      case 'ql': paragraph.align = 'left'; break
+      case 'qc': paragraph.align = 'center'; break
+      case 'qr': paragraph.align = 'right'; break
+      case 'qj': paragraph.align = 'justify'; break
+      case 'sl': paragraph.sl = value ?? 0; break
+      case 'slmult': paragraph.slmult = value ?? 0; break
+      case 'f': chars.font = value; break
+      case 'fs': chars.size = value; break
+      case 'b': chars.bold = on; break
+      case 'i': chars.italic = on; break
+      case 'ul': chars.underline = on; break
+      case 'ulnone': chars.underline = false; break
+      case 'strike': chars.strike = on; break
+      case 'cf': chars.colour = value; break
+      case 'expndtw': chars.expand = value ?? 0; break
+      case 'strokewidth': chars.stroke = value ?? 0; break
+      case 'strokec': chars.strokeColour = value; break
+      case 'u': count(); break
+      default: break
+    }
+    if (!drop) last = { chars: { ...chars }, paragraph: { ...paragraph } }
+  }
+
+  const best = [...tally.values()].sort((a, b) => b.count - a.count)[0] ?? last
+  if (!best) return null
+  const { chars: c, paragraph: p } = best
+  return {
+    font: c.font !== null ? (fonts.get(c.font) ?? null) : null,
+    size: c.size !== null && c.size > 0 ? c.size / 2 : null,
+    bold: c.bold,
+    italic: c.italic,
+    underline: c.underline,
+    strikethrough: c.strike,
+    color: c.colour !== null ? (colours[c.colour] ?? null) : null,
+    align: p.align,
+    lineSpacing: p.slmult === 1 && p.sl > 0 ? p.sl / 240 : null,
+    letterSpacing: c.expand / 20,
+    stroke: c.stroke !== 0 ? { width: Math.abs(c.stroke) / 2000, color: c.strokeColour !== null ? (colours[c.strokeColour] ?? null) : null } : null
+  }
+}
+
+/** "HelveticaNeue-Bold" as a family CSS knows: "Helvetica Neue". "ArialMT" is "Arial". */
+const familyOf = (postscript: string): string =>
+  (postscript.split('-')[0] ?? '')
+    .replace(/(?:PS)?MT$|PS$/, '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .trim()
+
+/** A weight named in a font's style: "Bold", "SemiBold", "Black". Order matters: SemiBold is not Bold. */
+const WEIGHTS: Array<[RegExp, number]> = [
+  [/thin|hairline/i, 100],
+  [/(?:extra|ultra).?light/i, 200],
+  [/light/i, 300],
+  [/medium/i, 500],
+  [/(?:semi|demi).?bold/i, 600],
+  [/(?:extra|ultra).?bold|heavy/i, 800],
+  [/black/i, 900],
+  [/bold/i, 700]
+]
+const weightOf = (style: string): number => WEIGHTS.find(([pattern]) => pattern.test(style))?.[1] ?? 400
+
+/** ProPresenter's paragraph alignment, for an RTF that sets none. */
+const ALIGNS: Partial<Record<number, TextAlign>> = { 0: 'left', 1: 'right', 2: 'center', 3: 'justify' }
+const VERTICAL: Partial<Record<number, VerticalAlign>> = { 0: 'top', 1: 'middle', 2: 'bottom' }
+/**
+ * ProPresenter's capitalisation: 1 is All Caps. 3 is set on every Title box in
+ * the Announcements, over words typed both ways ("SUNDAY Programs", "Theme of
+ * the month"); it is read as ProPresenter's Title Case, the nearest of which
+ * is capitalising each word.
+ */
+const CAPS: Partial<Record<number, TextTransform>> = { 1: 'uppercase', 3: 'capitalize', 4: 'capitalize' }
+
+/** A shadow when its switch is on: angle anticlockwise from the right, as Cocoa draws it. */
+const shadowOf = (shadow: Message | null): ProTextLook['shadow'] => {
+  if ((firstOf(shadow, 7)?.value ?? 0) !== 1) return null
+  const color = paintOf(nested(shadow, 5), float64(firstOf(shadow, 6)))
+  if (!color) return null
+  const angle = (float64(firstOf(shadow, 2)) * Math.PI) / 180
+  const offset = float64(firstOf(shadow, 3))
+  return { x: round(Math.cos(angle) * offset), y: round(-Math.sin(angle) * offset), blur: round(float64(firstOf(shadow, 4))), color }
+}
+
+/**
+ * How a text box's words are set.
+ *
+ * The RTF is what ProPresenter draws, so its look comes first; the box's own
+ * attributes fill in what the RTF leaves out, and give the family by the name
+ * people know it by when the RTF's font is the box's own.
+ */
+const lookOf = (text: Message | null, rtf: string): ProTextLook => {
+  const run = rtfLook(rtf)
+  const attributes = nested(text, 3)
+  const font = nested(attributes, 1)
+  const ownFont = stringAt(font, 1).trim()
+  const postscript = run?.font ?? ownFont
+  const own = postscript !== '' && postscript === ownFont
+  const family = (own ? stringAt(font, 9).trim() : '') || (postscript ? familyOf(postscript) : '') || null
+  const style = `${postscript.split('-').slice(1).join('-')} ${own ? stringAt(font, 10) : ''}`
+  const paragraph = nested(attributes, 6)
+  const margins = nested(text, 8)
+  const size = run?.size ?? (float64(firstOf(font, 2)) || null)
+  const color = run?.color ?? paintOf(nested(attributes, 3))
+  return {
+    family,
+    size,
+    weight: run?.bold ? Math.max(700, weightOf(style)) : weightOf(style),
+    italic: (run?.italic ?? false) || /italic|oblique/i.test(style),
+    underline: run?.underline ?? false,
+    strikethrough: run?.strikethrough ?? false,
+    color,
+    align: run?.align ?? ALIGNS[firstOf(paragraph, 1)?.value ?? 2] ?? 'center',
+    verticalAlign: VERTICAL[firstOf(text, 6)?.value ?? 0] ?? 'top',
+    lineSpacing: run?.lineSpacing ?? (float64(firstOf(paragraph, 5)) || 1),
+    letterSpacing: run ? run.letterSpacing : float64(firstOf(attributes, 7)),
+    transform: CAPS[firstOf(attributes, 2)?.value ?? 0] ?? 'none',
+    padding: round([1, 2, 3, 4].reduce((sum, n) => sum + float64(firstOf(margins, n)), 0) / 4),
+    stroke: run?.stroke && size ? { width: round(run.stroke.width * size), color: run.stroke.color ?? color ?? '#000000' } : null,
+    shadow: shadowOf(nested(text, 4))
+  }
+}
+
+/**
+ * One object on a slide, as what it is.
+ *
+ * A picture is any object whose fill is a file and is switched on. A text box
+ * is one with words in it, or one ProPresenter made as a text box (bit 2 of
+ * the wrapper's flags): the empty box under each of the Announcements' flyers
+ * is one, and it comes across empty rather than being lost. Anything else is a
+ * shape, and only when it paints something — a fill switched on with some
+ * alpha to it, or an outline — because every object in ProPresenter carries a
+ * colour, switched off or not, and those are the black boxes nobody drew.
+ *
+ * A picture that also holds words gives both, the words over it.
+ */
+const objectsOf = (wrapper: Message | null): ProObject[] => {
+  const element = nested(wrapper, 1)
+  if (!element) return []
+  const origin = nested(element, 3, 1)
+  const extent = nested(element, 3, 2)
+  const opacity = firstOf(element, 5)
+  const base: ProObjectBase = {
+    name: stringAt(element, 2).trim(),
+    x: float64(firstOf(origin, 1)),
+    y: float64(firstOf(origin, 2)),
+    w: float64(firstOf(extent, 1)),
+    h: float64(firstOf(extent, 2)),
+    rotation: float64(firstOf(element, 4)),
+    // Every object in the workspace writes its opacity, so one that does not is drawn, not hidden.
+    opacity: opacity ? clamp01(float64(opacity)) : 1,
+    hidden: (firstOf(element, 16)?.value ?? 0) === 1
+  }
+  const shape = nested(element, 8, 3)
+  const type = firstOf(shape, 1)?.value ?? 0
+  // A rounded rectangle's roundness is a fraction of half its shorter side: the Glass Bars' 0.25.
+  const radius = type === 11 ? round((float64(firstOf(nested(shape, 2), 1)) * Math.min(base.w, base.h)) / 2) : 0
+
+  const out: ProObject[] = []
+  const fill = nested(element, 9)
+  const media = (firstOf(fill, 4)?.value ?? 0) === 1 ? nested(fill, 3) : null
+  const path = mediaPathOf(nested(media, 2))
+  if (media && path) {
+    out.push({
+      ...base,
+      kind: 'media',
+      path,
+      video: Boolean(firstOf(media, 6)) || VIDEO_FILE.test(path),
+      fit: mediaFitOf(media, { w: base.w, h: base.h }),
+      radius
+    })
+  }
+
+  const text = nested(element, 13)
+  const rtf = textOf(firstOf(text, 5))
+  const words = rtf ? stripRtf(rtf) : ''
+  const textBox = ((firstOf(wrapper, 4)?.value ?? 0) & 2) !== 0
+  const paint = out.length ? null : fillOf(fill)
+  if (words || (textBox && !out.length)) {
+    out.push({ ...base, kind: 'text', text: words, look: lookOf(text, rtf), fill: paint })
+    return out
+  }
+  if (out.length) return out
+
+  const outline = outlineOf(nested(element, 10))
+  const name = SHAPES[type]
+  if (name && (paint || outline)) out.push({ ...base, kind: 'shape', shape: name, fill: paint, stroke: outline, radius })
+  return out
+}
+
+/** The presentation's own background colour, when its switch is on. */
+const presentationBackground = (top: Message): string | null => {
+  const background = nested(top, 8)
+  return (firstOf(background, 3)?.value ?? 0) === 1 ? paintOf(nested(background, 1)) : null
+}
+
+/**
+ * A cue's slide as ProPresenter draws it, and the files its media actions play.
+ *
+ * ProPresenter lists a slide's objects front to back, and this app stacks
+ * layers back to front, so the list is turned round. The file says which way
+ * it runs by what it hides: across the workspace a box of words is listed
+ * before an opaque picture covering it 105 times, and after one 4 times, all
+ * four a pastor's cut-out portrait over the edge of their name in Ministering
+ * & Topic New. The Offering slide shows it plainly: the new email address,
+ * then the blue box hiding the old one printed on the picture, then the
+ * picture.
+ *
+ * A cue with no slide at all still has a design, an empty one, so that what
+ * its media actions play has somewhere to be.
+ */
+const designFor = (cue: Message, background: string | null): Pick<ProSlide, 'design' | 'mediaActions'> => {
+  const mediaActions: string[] = []
+  let design: ProDesign | null = null
+  for (const action of fieldsOf(cue, 10)) {
+    const body = decodeMessage(action.bytes)
+    const slide = nested(body, 23, 2, 1)
+    if (slide && !design) {
+      const size = nested(slide, 6)
+      const width = float64(firstOf(size, 1))
+      const height = float64(firstOf(size, 2))
+      const own = (firstOf(slide, 4)?.value ?? 0) === 1 ? paintOf(nested(slide, 5)) : null
+      design = {
+        width: width > 0 ? width : CANVAS.width,
+        height: height > 0 ? height : CANVAS.height,
+        background: own ?? background,
+        label: stringAt(nested(body, 3), 2).trim() || null,
+        objects: fieldsOf(slide, 1)
+          .map((field) => decodeMessage(field.bytes))
+          .reverse()
+          .flatMap(objectsOf)
+      }
+    }
+    // A media action switched off plays nothing; all 25 in the workspace write their switch.
+    if ((firstOf(body, 6)?.value ?? 0) !== 1) continue
+    const path = mediaPathOf(nested(body, 20, 5, 2))
+    if (path && !mediaActions.includes(path)) mediaActions.push(path)
+  }
+  return {
+    design: design ?? { width: CANVAS.width, height: CANVAS.height, background, label: null, objects: [] },
+    mediaActions
+  }
+}
+
 /**
  * Reads a .pro file into the slides it holds, in playing order.
  *
@@ -494,12 +1099,16 @@ const fitsFor = (cue: Message, media: string[]): Pick<ProSlide, 'fits'> => {
  * them: a third file was written by the same Windows build of ProPresenter and
  * reads perfectly, so the application header is not the test.
  */
-export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null => {
+export const readPresentation = (bytes: Uint8Array, options: ReadOptions = {}): ParsedPresentation | null => {
   const top = decodeMessage(bytes)
   if (!top) return null
 
   const name = stringAt(top, 3).trim()
   if (!name) return null
+
+  const background = options.design ? presentationBackground(top) : null
+  const designed = (cue: Message): Pick<ProSlide, 'design' | 'mediaActions'> =>
+    options.design ? designFor(cue, background) : {}
 
   const groups: Group[] = []
   const byUuid = new Map<string, Group>()
@@ -581,7 +1190,8 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
         // keeping: it is the only in-file evidence of the intended order.
         label: stringAt(cue, 2).trim() || null,
         media,
-        ...fitsFor(cue, media)
+        ...fitsFor(cue, media),
+        ...designed(cue)
       })
     }
   }
@@ -607,7 +1217,8 @@ export const readPresentation = (bytes: Uint8Array): ParsedPresentation | null =
       colour: null,
       label: stringAt(cue, 2).trim() || null,
       media,
-      ...fitsFor(cue, media)
+      ...fitsFor(cue, media),
+      ...designed(cue)
     })
   }
 

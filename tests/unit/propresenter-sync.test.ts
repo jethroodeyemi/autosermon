@@ -26,7 +26,7 @@ vi.mock('electron', () => ({
   BrowserWindow: class {}
 }))
 
-import type { Folder, Id, MediaAsset, Playlist, ProPresenterProgress, ServiceItem } from '@shared/types'
+import type { Folder, Id, MediaAsset, Playlist, ProPresenterProgress, ServiceItem, Slide } from '@shared/types'
 import type { LibrarySnapshot, ProPresenterSyncResult } from '@shared/ipc'
 import {
   kindForLibrary,
@@ -386,17 +386,14 @@ describe('syncWorkspace', () => {
     expect(itemNamed(fake, 'Chosen Generation').kind).toBe('presentation')
     expect(itemNamed(fake, 'Blessed Assurance').slides).toHaveLength(8)
     expect(result.slides).toBe(8 + 3 + 0 + 17 + 14)
+    // Every box's words: Chosen Generation, a presentation, keeps its slides' boxes apart.
+    const words = (slide: Slide): string =>
+      slide.layers
+        .map((layer) => (layer.kind === 'text' ? layer.text : ''))
+        .filter(Boolean)
+        .join('\n')
     expect(result.lines).toBe(
-      fake.items.reduce(
-        (sum, item) =>
-          sum +
-          item.slides.reduce(
-            (lines, slide) =>
-              lines + (slide.layers[0].kind === 'text' ? slide.layers[0].text.split('\n').length : 0),
-            0
-          ),
-        0
-      )
+      fake.items.reduce((sum, item) => sum + item.slides.reduce((lines, slide) => lines + words(slide).split('\n').length, 0), 0)
     )
   })
 
@@ -581,7 +578,11 @@ describe('syncWorkspace', () => {
       expect((await syncWorkspace(ws, notices, fake.deps)).itemsCreated).toBe(1)
       const flyer = fake.media.find((asset) => asset.name === 'harvest.png')!
       expect(flyer.internal, 'the flyer was imported as media').toBe(true)
-      expect(itemNamed(fake, 'Harvest').slides.map((slide) => slide.background.assetId)).toEqual([flyer.id, flyer.id])
+      // On each slide as a picture of its own, the words over it on the second.
+      expect(itemNamed(fake, 'Harvest').slides.map((slide) => slide.layers.map((l) => (l.kind === 'image' ? l.assetId : l.kind)))).toEqual([
+        [flyer.id],
+        [flyer.id, 'text']
+      ])
       expect(fake.mediaFolders, 'a shelf named after the library').toEqual([])
       expect(fake.media.map((asset) => asset.folderId)).toEqual([undefined])
 
@@ -605,6 +606,108 @@ describe('syncWorkspace', () => {
       else process.env.AUTOSERMON_NO_OCR = ocr
       rmSync(ws, { recursive: true, force: true })
     }
+  })
+
+  /*
+   * The church's Announcements, as the owner synced it on 3 Oct: "FB Watchword"
+   * came in as a background picture and no layers. Its slides now come in as
+   * their objects, and an item 1.0.2 made the old way is rebuilt in place.
+   */
+  describe('the Announcements, as designed', () => {
+    let ws = ''
+    const announcements = { libraries: ['Announcements'], mediaFolders: [], playlists: false }
+    let ocr: string | undefined
+
+    beforeAll(() => {
+      ocr = process.env.AUTOSERMON_NO_OCR
+      process.env.AUTOSERMON_NO_OCR = '1'
+      ws = mkdtempSync(join(tmpdir(), 'autosermon-pro-announcements-'))
+      mkdirSync(join(ws, 'Libraries', 'Announcements'), { recursive: true })
+      mkdirSync(join(ws, 'Media', 'Assets'), { recursive: true })
+      writeFileSync(join(ws, 'Libraries', 'LibraryData'), Buffer.alloc(0))
+      copyFileSync(join(FIXTURES, 'Announcements.pro'), join(ws, 'Libraries', 'Announcements', 'Announcements.pro'))
+      // A stand-in for every file it names, under the name it is filed by in Media/Assets.
+      const parsed = readPresentation(new Uint8Array(require('node:fs').readFileSync(join(FIXTURES, 'Announcements.pro'))), { design: true })!
+      for (const slide of parsed.slides) {
+        const refs = [...(slide.design?.objects ?? []).flatMap((o) => (o.kind === 'media' ? [o.path] : [])), ...(slide.mediaActions ?? [])]
+        for (const ref of refs) writeFileSync(join(ws, 'Media', 'Assets', ref.split('/').pop()!), ref)
+      }
+    })
+
+    afterAll(() => {
+      if (ocr === undefined) delete process.env.AUTOSERMON_NO_OCR
+      else process.env.AUTOSERMON_NO_OCR = ocr
+      rmSync(ws, { recursive: true, force: true })
+    })
+
+    /** The media library hands back the asset it already has for the same file, as its content hash does. */
+    const deduped = (): Fake => {
+      const fake = fakeLibrary()
+      const first = fake.deps.importMedia
+      fake.deps.importMedia = async (paths, options) => {
+        const known = paths.map((path) => fake.media.find((asset) => asset.file === path))
+        return known.every(Boolean) ? (known as MediaAsset[]) : first(paths, options)
+      }
+      return fake
+    }
+
+    it('brings each slide in as its objects, with nothing missing', async () => {
+      const fake = deduped()
+      const result = await syncWorkspace(ws, announcements, fake.deps)
+      expect(result.itemsCreated).toBe(1)
+      expect(result.mediaMissing).toBe(0)
+      const item = itemNamed(fake, 'Announcements')
+      expect(item.kind).toBe('presentation')
+      const watchword = item.slides.find((s) => s.title === 'FB Watchword')!
+      const photo = fake.media.find((a) => a.name === 'PHOTO-2026-01-17-21-37-02.jpg')!
+      expect(watchword.background.type).toBe('none')
+      expect(watchword.layers.map((l) => (l.kind === 'image' ? l.assetId : l.kind))).toEqual(['text', photo.id])
+      const sunday = item.slides.find((s) => s.title === 'Sunday Programs')!
+      const gradient = fake.media.find((a) => a.name === 'Color-geometry-A.jpg')!
+      expect(sunday.layers.map((l) => l.name)).toEqual(['Title', 'Subtitle'])
+      expect(sunday.actions?.map((a) => a.kind === 'media' && a.assetId)).toEqual([gradient.id])
+      // The slides' own pictures, out of the dock, each imported once though the gradient is behind eleven slides.
+      expect(fake.media.every((a) => a.internal)).toBe(true)
+      expect(new Set(fake.imported).size).toBe(fake.imported.length)
+    })
+
+    it('changes nothing and imports nothing twice the second time', async () => {
+      const fake = deduped()
+      await syncWorkspace(ws, announcements, fake.deps)
+      const media = fake.media.length
+      fake.saved.length = 0
+      const again = await syncWorkspace(ws, announcements, fake.deps)
+      expect(again.itemsUnchanged).toBe(1)
+      expect(fake.saved).toEqual([])
+      expect(fake.items).toHaveLength(1)
+      expect(fake.media).toHaveLength(media)
+    })
+
+    it('rebuilds an item 1.0.2 imported as backgrounds, in place, keeping the pictures it still shows', async () => {
+      const fake = deduped()
+      await syncWorkspace(ws, announcements, fake.deps)
+      const item = itemNamed(fake, 'Announcements')
+      const designed = item.slides
+      const origin = originOf(item)!
+      const photo = fake.media.find((a) => a.name === 'PHOTO-2026-01-17-21-37-02.jpg')!
+      // What 1.0.2 left: the photo as the slide's background, no layers, and the revision it hashed then.
+      item.slides = [{ ...designed[0]!, layers: [], actions: undefined, background: { type: 'image', value: '', assetId: photo.id, fit: 'contain' } }]
+      item.tags = [originTag(origin.key, 'a1b2c3d4e5f6')]
+      const media = fake.media.length
+
+      const again = await syncWorkspace(ws, announcements, fake.deps)
+
+      expect(again.itemsUpdated).toBe(1)
+      expect(fake.items).toHaveLength(1)
+      const rebuilt = itemNamed(fake, 'Announcements')
+      expect(rebuilt.id).toBe(item.id)
+      expect(rebuilt.slides).toHaveLength(designed.length)
+      expect(rebuilt.slides.find((s) => s.title === 'FB Watchword')?.layers.map((l) => l.kind)).toEqual(['text', 'image'])
+      expect(rebuilt.slides.every((s) => s.background.type === 'none')).toBe(true)
+      // The same files are the same assets, and the photo it still shows is not offered for removal.
+      expect(fake.media).toHaveLength(media)
+      expect(fake.swept).not.toContain(photo.id)
+    })
   })
 
   it('imports nothing at all when nothing was chosen', async () => {

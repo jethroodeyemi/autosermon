@@ -1,24 +1,35 @@
 /**
- * A ProPresenter presentation's slides with their pictures — for everything
- * that is not a song.
+ * A ProPresenter presentation's slides as ProPresenter draws them — for
+ * everything that is not a song.
  *
  * A song is words, and it is imported as words: the theme draws it. An
  * announcement is not. Half the 27 Sep Announcements presentation was
  * flyers — the Legacy Building project, the house fellowship centres, "Connect
- * with us" — whose cues hold a picture and no text at all, and the words-only
- * import dropped every one of them. The rest are two lines of text over a
- * background picture. So here each slide keeps the pictures its cue names,
- * found in the workspace's Media folder, and a slide that is only a picture
- * gets the words on it, read off the picture, as its notes: that is what the
- * service follows an announcement by.
+ * with us" — and the rest two lines of text over a purple gradient. 1.0.1 and
+ * 1.0.2 kept the words and the pictures but not the slide: each picture became
+ * the slide's background and each text box lost its place and its type, so
+ * "FB Watchword", a photo and a text box, arrived as a background with no
+ * layers at all.
+ *
+ * So each slide comes across as its objects, back to front: a picture or a
+ * video is an image or video layer in its own box, a text box a text layer
+ * with its words set as ProPresenter set them, a filled shape a shape layer.
+ * What the cue's media actions play goes on the media layer when the slide
+ * goes live, as ProPresenter puts it there, and the slide's background is its
+ * own colour only when ProPresenter's switch for it is on. That is also what
+ * keeps a slide's pictures on every screen: a screen's theme replaces a
+ * slide's background and restyles its words, and leaves its other layers be.
+ *
+ * A slide that is only a picture gets the words on it, read off the picture,
+ * as its notes: that is what the service follows an announcement by.
  */
 import { mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { basename, join } from 'node:path'
-import { makeId, textSlide } from '@shared/defaults'
-import type { MediaAsset, MediaCrop, MediaFit, Slide } from '@shared/types'
+import { join, posix } from 'node:path'
+import { CANVAS, defaultTextStyle, makeId, noFill, solidBg } from '@shared/defaults'
+import type { Layer, LayerBase, MediaAsset, Rect, Slide, SlideAction, SlideKind, TextStyle } from '@shared/types'
 import { canonicalGroup } from '../importers'
-import type { ParsedPresentation } from './propresenter-read'
+import type { ParsedPresentation, ProDesign, ProMediaObject, ProObject, ProSlide, ProTextLook } from './propresenter-read'
 import { readPictures, type PictureWords } from './ocr'
 
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|heic)$/i
@@ -38,15 +49,20 @@ const isFile = async (path: string): Promise<boolean> => {
  * The path is the one on the machine that saved the presentation — the
  * church's Mac, here — so it is found again by what follows "ProPresenter/"
  * in it, inside this workspace, and failing that by name in Media/Assets,
- * where ProPresenter copies what it is given.
+ * where ProPresenter copies what it is given. A Windows path is read with its
+ * backslashes as separators on any machine ("/C:\Users\…\Media\Assets\6.jpg"
+ * in Pastor Wumi), and a path with no root at all ("Media/Assets/6.jpg") is
+ * the workspace's own.
  */
 export const findMedia = async (ref: string, workspace: string | null): Promise<string | null> => {
+  const path = ref.replace(/\\/g, '/')
   const candidates: string[] = []
-  const marker = ref.search(/\/ProPresenter\//i)
-  if (workspace && marker >= 0) candidates.push(join(workspace, ref.slice(marker + '/ProPresenter/'.length)))
-  if (workspace) candidates.push(join(workspace, 'Media', 'Assets', basename(ref)))
+  const marker = path.search(/\/ProPresenter\//i)
+  if (workspace && marker >= 0) candidates.push(join(workspace, path.slice(marker + '/ProPresenter/'.length)))
+  if (workspace && !path.startsWith('/') && !/^[a-z]:\//i.test(path)) candidates.push(join(workspace, path))
+  if (workspace) candidates.push(join(workspace, 'Media', 'Assets', posix.basename(path)))
   // Saved on Windows: "/C:/Users/…".
-  if (/^\/[a-z]:\//i.test(ref)) candidates.push(ref.slice(1))
+  if (/^\/[a-z]:\//i.test(path)) candidates.push(path.slice(1))
   candidates.push(ref)
   for (const candidate of candidates) if (await isFile(candidate)) return candidate
   return null
@@ -58,6 +74,84 @@ export interface MediaSlides {
   missing: string[]
 }
 
+/* ------------------------------------------------------------ placement */
+
+/** The slide's own units on the canvas: fitted whole, centred, never stretched. */
+interface Placement {
+  scale: number
+  x: number
+  y: number
+}
+
+const placementFor = (design: ProDesign): Placement => {
+  const scale = Math.min(CANVAS.width / design.width, CANVAS.height / design.height)
+  return { scale, x: (CANVAS.width - design.width * scale) / 2, y: (CANVAS.height - design.height * scale) / 2 }
+}
+
+const round1 = (n: number): number => Math.round(n * 10) / 10 || 0
+const round3 = (n: number): number => Math.round(n * 1000) / 1000 || 0
+
+const rectFor = (o: ProObject, at: Placement): Rect => ({
+  x: Math.round(at.x + o.x * at.scale),
+  y: Math.round(at.y + o.y * at.scale),
+  w: Math.max(1, Math.round(o.w * at.scale)),
+  h: Math.max(1, Math.round(o.h * at.scale))
+})
+
+const baseOf = (o: ProObject, at: Placement, otherwise: string): Omit<LayerBase, 'kind'> => ({
+  id: makeId(),
+  name: (o.name || otherwise).slice(0, 40),
+  rect: rectFor(o, at),
+  // A full turn is no turn: every rotated object in the workspace says 360.
+  rotation: round1(((o.rotation % 360) + 360) % 360),
+  opacity: o.opacity,
+  visible: !o.hidden,
+  locked: false
+})
+
+/* --------------------------------------------------------------- layers */
+
+/**
+ * A text box's look as this app's text style, in canvas units.
+ *
+ * Shrink to fit, with ProPresenter's size as the most it can be: a font this
+ * machine stands another in for can run wider than the one the slide was set
+ * in, and shrinking keeps every word on the screen. ProPresenter's single line
+ * spacing is the font's own, which is what this app's 1.2 is for its fonts.
+ */
+const styleOf = (look: ProTextLook | null, fill: string | null, scale: number): TextStyle => {
+  if (!look) return defaultTextStyle(fill ? { boxBackground: fill, boxOpacity: 100 } : {})
+  return defaultTextStyle({
+    ...(look.family ? { fontFamily: look.family } : {}),
+    fontSize: look.size ? round1(look.size * scale) : null,
+    fontWeight: look.weight,
+    italic: look.italic,
+    underline: look.underline,
+    strikethrough: look.strikethrough,
+    color: look.color ?? '#ffffff',
+    align: look.align,
+    verticalAlign: look.verticalAlign,
+    lineHeight: Math.round(120 * look.lineSpacing) / 100,
+    letterSpacing: look.size ? round3(look.letterSpacing / look.size) : 0,
+    textTransform: look.transform,
+    autofit: 'shrink',
+    padding: Math.round(look.padding * scale),
+    boxBackground: fill,
+    boxOpacity: 100,
+    stroke: look.stroke ? { width: round1(look.stroke.width * scale), color: look.stroke.color } : null,
+    shadow: look.shadow
+      ? { x: round1(look.shadow.x * scale), y: round1(look.shadow.y * scale), blur: round1(look.shadow.blur * scale), color: look.shadow.color }
+      : null
+  })
+}
+
+/** A file the slides name, found and imported. */
+interface Found {
+  ref: string
+  path: string
+  asset: MediaAsset
+}
+
 /**
  * The slides of `parsed`, with their pictures imported through `importMedia`
  * and a picture-only slide's words as its notes.
@@ -67,11 +161,13 @@ export const slidesWithMedia = async (
   workspace: string | null,
   importMedia: (paths: string[]) => Promise<MediaAsset[]>
 ): Promise<MediaSlides> => {
+  const designs = parsed.slides.map((source) => ({ source, ...designOf(source) }))
+
   const found = new Map<string, string | null>()
-  for (const slide of parsed.slides) {
-    for (const ref of slide.media) if (!found.has(ref)) found.set(ref, await findMedia(ref, workspace))
+  for (const { design, actions } of designs) {
+    for (const ref of [...pictureRefs(design), ...actions]) if (!found.has(ref)) found.set(ref, await findMedia(ref, workspace))
   }
-  const missing = [...found.entries()].filter(([, path]) => !path).map(([ref]) => basename(ref))
+  const missing = [...found.entries()].filter(([, path]) => !path).map(([ref]) => posix.basename(ref.replace(/\\/g, '/')))
 
   // One at a time, so each asset is known to be the one its path made.
   const assets = new Map<string, MediaAsset>()
@@ -79,22 +175,20 @@ export const slidesWithMedia = async (
     const [asset] = await importMedia([path])
     if (asset) assets.set(path, asset)
   }
-  const first = (refs: string[], kind: RegExp): { ref: string; path: string; asset: MediaAsset } | null => {
-    for (const ref of refs) {
-      const path = found.get(ref)
-      const asset = path ? assets.get(path) : undefined
-      if (path && asset && kind.test(path)) return { ref, path, asset }
-    }
-    return null
+  const hit = (ref: string): Found | null => {
+    const path = found.get(ref)
+    const asset = path ? assets.get(path) : undefined
+    return path && asset ? { ref, path, asset } : null
   }
 
   /*
-   * The words on every picture, read in one pass: a flyer's, and a text
-   * slide's background too, which can carry more than the text over it — the
-   * 27 Sep "donations@rccgsaskatoon.org" slide sat on a picture listing
-   * Interac, text-to-give and the bank details.
+   * The words on every slide's picture, read in one pass: a flyer's, and the
+   * picture under a text slide's words too, which can carry more than the
+   * words over it — the 27 Sep "donations@rccgsaskatoon.org" slide sat on a
+   * picture listing Interac, text-to-give and the bank details.
    */
-  const flyers = parsed.slides.map((s) => first(s.media, IMAGE)?.path).filter((p): p is string => Boolean(p))
+  const pictures = designs.map(({ design, actions }) => pictureOf(design, actions, hit))
+  const flyers = pictures.map((p) => p?.path).filter((p): p is string => Boolean(p))
   let read: Map<string, PictureWords> | null = null
   if (flyers.length) {
     const work = await mkdtemp(join(tmpdir(), 'autosermon-pro-'))
@@ -106,54 +200,159 @@ export const slidesWithMedia = async (
   }
 
   const slides: Slide[] = []
-  for (const source of parsed.slides) {
-    const image = first(source.media, IMAGE)
-    const video = first(source.media, VIDEO)
-    /*
-     * The scaling the cue gives a file in ProPresenter — Scale to Fill,
-     * Stretch to Fill, Scale + Blur or Custom — and otherwise the fit chosen
-     * here, which is what ProPresenter's default Scale to Fit has always
-     * imported as.
-     */
-    const fitted = (ref: string, otherwise: MediaFit): { fit: MediaFit; crop?: MediaCrop } => {
-      const set = source.fits?.[ref]
-      if (!set) return { fit: otherwise }
-      return set.crop ? { fit: set.fit, crop: set.crop } : { fit: set.fit }
-    }
-    if (source.lines.length) {
-      const group = source.group ? canonicalGroup(source.group) : null
-      const slide = textSlide(source.lines.join('\n'), group ? { group } : {})
-      if (video) {
-        slide.background = { type: 'video', value: '', assetId: video.asset.id, ...fitted(video.ref, 'cover'), loop: true, autoplay: true, muted: true }
-      } else if (image) {
-        slide.background = { type: 'image', value: '', assetId: image.asset.id, ...fitted(image.ref, 'cover') }
-        // A background with words of its own: those are the slide's too. A pattern reads as nothing.
-        const behind = read?.get(image.path)?.text
-        if (behind && behind.split(/\s+/).length >= 3) slide.notes = `${source.lines.join('\n')}\n${behind}`
-      }
-      slides.push(slide)
-    } else if (image) {
-      const words = read?.get(image.path)
-      slides.push({
-        id: makeId(),
-        kind: 'image',
-        title: words?.headline.slice(0, 60) || image.asset.name,
-        background: { type: 'image', value: '', assetId: image.asset.id, ...fitted(image.ref, 'contain') },
-        layers: [],
-        transition: { kind: 'fade', duration: 220 },
-        ...(words ? { notes: words.text } : {})
-      })
-    } else if (video) {
-      slides.push({
-        id: makeId(),
-        kind: 'video',
-        title: video.asset.name,
-        background: { type: 'video', value: '', assetId: video.asset.id, ...fitted(video.ref, 'contain'), loop: true, autoplay: true, muted: false },
-        layers: [],
-        transition: { kind: 'fade', duration: 220 }
-      })
-    }
-    // A cue with neither words nor media is a blank, and is left out as the words-only import leaves it.
-  }
+  designs.forEach(({ source, design, actions }, n) => {
+    const slide = slideOf(source, design, actions, hit, pictures[n] ?? null, read)
+    // A cue with nothing on it is a blank, and is left out as the words-only import leaves it.
+    if (slide) slides.push(slide)
+  })
   return { slides, missing }
+}
+
+/**
+ * A slide read without its design: its words and the files its cue names,
+ * and nothing about where they sit. The words go where a song's go, and each
+ * file is the whole slide behind them, fitted when it is all the slide shows
+ * and filling it when words sit over it, as these were imported before.
+ */
+const designOf = (source: ProSlide): { design: ProDesign; actions: string[] } => {
+  if (source.design) return { design: source.design, actions: source.mediaActions ?? [] }
+  const whole = { name: '', x: 0, y: 0, w: CANVAS.width, h: CANVAS.height, rotation: 0, opacity: 1, hidden: false }
+  const words = source.lines.length > 0
+  const objects: ProObject[] = source.media.map((path) => ({
+    ...whole,
+    kind: 'media',
+    path,
+    video: VIDEO.test(path),
+    fit: source.fits?.[path] ?? { fit: words ? 'cover' : 'contain' },
+    radius: 0
+  }))
+  if (words) {
+    objects.push({ ...whole, x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216, kind: 'text', text: source.lines.join('\n'), look: null, fill: null })
+  }
+  return { design: { width: CANVAS.width, height: CANVAS.height, background: null, label: null, objects }, actions: [] }
+}
+
+const pictureRefs = (design: ProDesign): string[] =>
+  design.objects.filter((o): o is ProMediaObject => o.kind === 'media').map((o) => o.path)
+
+/**
+ * The picture a slide's words would be read off: the biggest one it shows,
+ * else the one its media action plays.
+ */
+const pictureOf = (design: ProDesign, actions: string[], hit: (ref: string) => Found | null): Found | null => {
+  const shown = design.objects
+    .filter((o): o is ProMediaObject => o.kind === 'media' && !o.video && !o.hidden && o.opacity > 0)
+    .sort((a, b) => b.w * b.h - a.w * a.h)
+  for (const ref of [...shown.map((o) => o.path), ...actions]) {
+    const file = hit(ref)
+    if (file && IMAGE.test(file.path)) return file
+  }
+  return null
+}
+
+const slideOf = (
+  source: ProSlide,
+  design: ProDesign,
+  actions: string[],
+  hit: (ref: string) => Found | null,
+  picture: Found | null,
+  read: Map<string, PictureWords> | null
+): Slide | null => {
+  const at = placementFor(design)
+  const words = source.lines.length > 0
+  const files = design.objects.filter((o) => o.kind === 'media').length
+
+  const layers: Layer[] = []
+  const shown: Found[] = []
+  for (const object of design.objects) {
+    if (object.kind === 'media') {
+      // A file that is not on this machine is reported as missing, not drawn as an empty frame on the screens.
+      const file = hit(object.path)
+      if (!file) continue
+      shown.push(file)
+      const video = object.video || VIDEO.test(file.path)
+      layers.push({
+        ...baseOf(object, at, file.asset.name),
+        kind: video ? 'video' : 'image',
+        assetId: file.asset.id,
+        url: null,
+        fit: object.fit?.fit ?? 'contain',
+        ...(object.fit?.crop ? { crop: object.fit.crop } : {}),
+        loop: true,
+        autoplay: true,
+        /*
+         * A video that is the whole slide is one to hear, as a minister's
+         * video is. Under words or beside a picture it is a backdrop: the
+         * strings loop in "Social presence" plays at half opacity behind the
+         * "Connect with us" picture.
+         */
+        muted: words || files > 1,
+        radius: Math.round(object.radius * at.scale)
+      })
+    } else if (object.kind === 'text') {
+      layers.push({
+        ...baseOf(object, at, object.text.split('\n')[0] || 'Text'),
+        kind: 'text',
+        text: object.text,
+        style: styleOf(object.look, object.fill, at.scale),
+        highlights: [],
+        linkedKey: null
+      })
+    } else {
+      layers.push({
+        ...baseOf(object, at, 'Shape'),
+        kind: 'shape',
+        shape: object.shape,
+        fill: object.fill ?? 'transparent',
+        stroke: object.stroke ? { width: round1(object.stroke.width * at.scale), color: object.stroke.color } : null,
+        radius: Math.round(object.radius * at.scale)
+      })
+    }
+  }
+
+  // The media layer, as ProPresenter's media actions set it: the last one played stays up.
+  const played = actions.map(hit).filter((file): file is Found => Boolean(file))
+  const slideActions: SlideAction[] = [...new Set(played.map((file) => file.asset.id))].map((assetId) => ({ id: makeId(), kind: 'media', assetId }))
+
+  /*
+   * A blank is a cue with nothing to show and no file it meant to show. One
+   * whose picture is not on this machine is kept, its picture reported
+   * missing, so the slides still count as ProPresenter counts them: Pastor
+   * Wumi's fourth and sixth name pictures the workspace does not have.
+   */
+  const shows = layers.some(
+    (layer) =>
+      layer.visible &&
+      (layer.kind === 'image' || layer.kind === 'video' || layer.kind === 'shape' || (layer.kind === 'text' && (layer.text.trim() !== '' || layer.style.boxBackground)))
+  )
+  if (!words && !shows && files === 0 && actions.length === 0) return null
+
+  const media = [...layers.flatMap((l) => (l.kind === 'image' || l.kind === 'video' ? [l.kind] : [])), ...played.map((f) => (VIDEO.test(f.path) ? 'video' : 'image'))]
+  const kind: SlideKind = words ? 'text' : media.includes('image') ? 'image' : media.includes('video') ? 'video' : 'text'
+  const group = source.group ? canonicalGroup(source.group) : null
+
+  /*
+   * Its notes and its label. ProPresenter's own label for the slide is what
+   * the operator called it; a slide with no words and no label is named by
+   * the biggest words on its picture, or failing those by its file.
+   */
+  const seen = picture ? read?.get(picture.path) : undefined
+  let notes: string | undefined
+  if (!words && seen) notes = seen.text
+  // A picture with words of its own under the slide's: those are the slide's too. A pattern reads as nothing.
+  if (words && seen?.text && seen.text.split(/\s+/).length >= 3) notes = `${source.lines.join('\n')}\n${seen.text}`
+  const file = picture ?? shown[0] ?? played[played.length - 1]
+  const title = design.label ?? (words ? undefined : seen?.headline.slice(0, 60) || file?.asset.name)
+
+  return {
+    id: makeId(),
+    kind,
+    ...(title ? { title } : {}),
+    ...(group ? { group } : {}),
+    background: design.background ? solidBg(design.background) : noFill(),
+    layers,
+    transition: { kind: 'fade', duration: 220 },
+    ...(notes ? { notes } : {}),
+    ...(slideActions.length ? { actions: slideActions } : {})
+  }
 }
