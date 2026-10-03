@@ -128,3 +128,76 @@ export async function setAccount(h: Harness, account: Record<string, unknown>): 
     store.setState({ account: { ...store.getState().account, ...(a as object) } })
   }, account)
 }
+
+/* ---------------------------------------------------------------- IPC spy */
+
+interface IpcBox {
+  __IPC__?: Record<string, unknown[][]>
+  __IPC_FAIL__?: Record<string, number>
+}
+
+/**
+ * Records every call the renderer makes to the named IPC keys, in main.
+ *
+ * The page cannot be spied on (contextBridge freezes `window.autosermon`), so
+ * the one handler main routes every key through is wrapped. That is the place
+ * a control's click ends up, which is what a spec of a button that only "asks
+ * main to do X" wants to see. Calling it again for more keys adds them.
+ */
+export async function spyIpc(h: Harness, keys: string[]): Promise<void> {
+  await h.app.evaluate(({ ipcMain }, names) => {
+    const box = globalThis as unknown as IpcBox & { __IPC_SPIED__?: boolean }
+    box.__IPC__ = box.__IPC__ ?? {}
+    box.__IPC_FAIL__ = box.__IPC_FAIL__ ?? {}
+    for (const name of names) box.__IPC__[name] = []
+    if (box.__IPC_SPIED__) return
+    box.__IPC_SPIED__ = true
+    const channel = 'autosermon:invoke'
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...args: unknown[]) => unknown> })._invokeHandlers
+    const original = handlers.get(channel)
+    if (!original) throw new Error('the IPC router is not installed')
+    handlers.set(channel, (event: unknown, key: string, ...args: unknown[]) => {
+      if (box.__IPC__![key]) box.__IPC__![key].push(args)
+      if ((box.__IPC_FAIL__![key] ?? 0) > 0) {
+        box.__IPC_FAIL__![key] -= 1
+        return Promise.reject(new Error('Simulated failure'))
+      }
+      return original(event, key, ...args)
+    })
+  }, keys)
+}
+
+/** The arguments of each call to a channel since `spyIpc` (or the last reset). */
+export const ipcCalls = (h: Harness, channel: string): Promise<unknown[][]> =>
+  h.app.evaluate((_, name) => (globalThis as unknown as IpcBox).__IPC__?.[name] ?? [], channel)
+
+/** Makes the next `times` calls to a spied channel fail, as a real fault would. */
+export const failIpc = (h: Harness, channel: string, times = 1): Promise<void> =>
+  h.app.evaluate((_, [name, n]) => {
+    const box = globalThis as unknown as IpcBox
+    box.__IPC_FAIL__ = { ...(box.__IPC_FAIL__ ?? {}), [name as string]: n as number }
+  }, [channel, times] as const)
+
+/** Moves the main process's clock forward, to age things that expire in days; returns the undo. */
+export async function advanceClock(h: Harness, ms: number): Promise<() => Promise<void>> {
+  await h.app.evaluate((_, by) => {
+    const box = globalThis as unknown as { __REAL_NOW__?: () => number }
+    if (!box.__REAL_NOW__) box.__REAL_NOW__ = Date.now
+    const real = box.__REAL_NOW__
+    Date.now = () => real() + (by as number)
+  }, ms)
+  return () =>
+    h.app.evaluate(() => {
+      const box = globalThis as unknown as { __REAL_NOW__?: () => number }
+      if (box.__REAL_NOW__) Date.now = box.__REAL_NOW__
+    })
+}
+
+/** Makes the computer look online or offline to the app. */
+export const setOnline = (h: Harness, online: boolean): Promise<void> =>
+  h.app.evaluate(({ net }, on) => {
+    ;(net as unknown as { isOnline: () => boolean }).isOnline = () => on
+  }, online)
+
+/** The dialog on screen (a confirm, a prompt). */
+export const dialog = (page: Page): Locator => page.getByRole('dialog')
