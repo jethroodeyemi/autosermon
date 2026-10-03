@@ -320,11 +320,15 @@ const parseBody = (s: string, pos: number, book: BibleBook): Body | null => {
              * at: s13's "Mark 9:23 to 24. Nine twenty three…" read 24 as one,
              * clamped it to 16, and Mark 9:23-16:9 went on the screens.
              */
-            const stopped =
-              b >= 0 &&
-              (a > book.chapters ||
-                (/^[ \t]*\.[ \t]+$/.test(s.slice(after, colonEnd)) &&
-                  (/^[ \t]*[:.]\d/.test(s.slice(numberEnd)) || opensSentence(s, after, colonEnd, numberEnd))))
+            /*
+             * And at a range's end a full stop with a space after it is never
+             * the colon. A recogniser writes "2:3" for a chapter and verse;
+             * "19. 17" is a sentence ending and the next one starting — and the
+             * engine settles in pieces, so the piece can end on that 17 with
+             * nothing after it to tell by: Luke 17:11-19:17 went up again from
+             * "…11 to 19. Chapter 17", cut there.
+             */
+            const stopped = b >= 0 && (a > book.chapters || /^[ \t]*\.[ \t]+$/.test(s.slice(after, colonEnd)))
             if (stopped) {
               endVerse = a
             } else if (b >= 0) {
