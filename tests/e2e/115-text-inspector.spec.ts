@@ -748,3 +748,244 @@ test('timer: format, name, visibility, end and overrun', async () => {
   await invoke(rig.page, 'timer:pause')
   await invoke(rig.page, 'timer:reset')
 })
+
+/* -------------------------------------------------------------- scrolling */
+
+const SCROLL_ITEM = `${P}-scroll`
+const SC = `${P}-sc1`
+
+test('scrolling text: direction, speed, start, feather, repeat, gap and line returns', async () => {
+  test.setTimeout(480_000)
+  await rig.putItem(SCROLL_ITEM, `${P} Scroll`, [
+    slideOf(`${P}-ss0`, [textLayer(SC, 'Hi all\nwelcome', { fontSize: 80 })])
+  ])
+  await rig.openEditor(SCROLL_ITEM)
+  await rig.select(SC)
+
+  const scrolling = rig.pane.getByLabel('Scrolling', { exact: true })
+  /** How many copies the plan lays out: the box over one copy and one gap, rounded up, and two more. */
+  const copiesFor = (p: LayerProbe, gap: number): number => {
+    const sideways = p.scroll!.direction === 'left' || p.scroll!.direction === 'right'
+    const length = (sideways ? p.scroll!.copyW : p.scroll!.copyH) / p.unit
+    return Math.ceil((sideways ? 1440 : 540) / (length + gap)) + 2
+  }
+  const moves = (p: LayerProbe, where: 'canvas' | 'output'): void => {
+    // The editor shows the words standing still; only an output moves them.
+    if (where === 'output') expect(p.scroll!.animation).toMatch(/^asScroll/)
+    else expect(p.scroll!.animation).toBe('none')
+  }
+
+  // Turning it on: a left-running ticker that repeats, with the line break replaced by a bullet.
+  await drive(
+    () => scrolling.check(),
+    (l) =>
+      expect(l.scroll).toMatchObject({
+        enabled: true,
+        direction: 'left',
+        speed: 120,
+        start: 'auto',
+        repeat: true,
+        gap: 200,
+        joinLines: true,
+        separator: '•',
+        featherStart: 0,
+        featherEnd: 0
+      }),
+    (p, where) => {
+      expect(p.scroll!.direction).toBe('left')
+      expect(p.scroll!.text).toBe('Hi all • welcome')
+      expect(p.scroll!.copies).toBe(copiesFor(p, 200))
+      near(p.scroll!.gap, 200 * p.unit, 0.05)
+      expect(p.scroll!.mask).toBe('none')
+      moves(p, where)
+      if (where === 'output') expect(p.scroll!.entrance).toMatch(/^asScroll/)
+    },
+    SC
+  )
+
+  // Direction. Up and down keep the lines and measure down the box; left and right make one line.
+  for (const [name, dir] of [
+    ['Right', 'right'],
+    ['Up', 'up'],
+    ['Down', 'down'],
+    ['Left', 'left']
+  ] as const) {
+    const vertical = dir === 'up' || dir === 'down'
+    await drive(
+      () => rig.pane.getByRole('button', { name, exact: true }).click(),
+      (l) => expect(l.scroll!.direction).toBe(dir),
+      (p) => {
+        expect(p.scroll!.direction).toBe(dir)
+        expect(p.scroll!.text).toBe(vertical ? 'Hi all\nwelcome' : 'Hi all • welcome')
+        expect(p.scroll!.copies).toBe(copiesFor(p, 200))
+      },
+      SC
+    )
+    await expect(rig.pane.getByRole('button', { name, exact: true })).toHaveAttribute('aria-pressed', 'true')
+    // The feather fields name the ends along the way the words move; line returns only mean something sideways.
+    await expect(rig.pane.getByLabel(vertical ? 'Feather top' : 'Feather left', { exact: true })).toHaveCount(1)
+    await expect(rig.pane.getByLabel(vertical ? 'Feather left' : 'Feather top', { exact: true })).toHaveCount(0)
+    await expect(rig.pane.getByLabel('Replace line returns')).toHaveCount(vertical ? 0 : 1)
+  }
+
+  // Speed: the loop takes one copy and one gap, over the speed.
+  const speed = rig.pane.getByLabel('Speed', { exact: true })
+  const loopSeconds = (p: LayerProbe, rate: number, gap = 200): number =>
+    (p.scroll!.copyW / p.unit + gap) / rate
+  await drive(
+    () => speed.fill('300'),
+    (l) => expect(l.scroll!.speed).toBe(300),
+    (p, where) => {
+      if (where === 'output') near(p.scroll!.seconds, loopSeconds(p, 300), 0.01)
+    },
+    SC
+  )
+  await drive(
+    () => speed.fill('120'),
+    (l) => expect(l.scroll!.speed).toBe(120),
+    (p, where) => {
+      if (where === 'output') near(p.scroll!.seconds, loopSeconds(p, 120), 0.01)
+    },
+    SC
+  )
+
+  // Start: on screen means no run-up from off screen.
+  const start = rig.select_(/^Start/)
+  await drive(
+    () => start.selectOption('visible').then(() => undefined),
+    (l) => expect(l.scroll!.start).toBe('visible'),
+    (p, where) => {
+      if (where === 'output') expect(p.scroll!.entrance).toBe('none')
+    },
+    SC
+  )
+  await drive(
+    () => start.selectOption('auto').then(() => undefined),
+    (l) => expect(l.scroll!.start).toBe('auto'),
+    (p, where) => {
+      if (where === 'output') expect(p.scroll!.entrance).toMatch(/^asScroll/)
+    },
+    SC
+  )
+
+  // Feather: a percent of the box at each end, a fade, and no more than half.
+  const left = rig.pane.getByLabel('Feather left', { exact: true })
+  const right = rig.pane.getByLabel('Feather right', { exact: true })
+  await drive(
+    () => rig.type(left, '10'),
+    async (l) => expect(l.scroll!.featherStart).toBe(10),
+    (p) => expect(p.scroll!.mask).toContain('rgb(0, 0, 0) 10%'),
+    SC
+  )
+  await drive(
+    () => rig.type(right, '20'),
+    (l) => expect(l.scroll).toMatchObject({ featherStart: 10, featherEnd: 20 }),
+    (p) => {
+      expect(p.scroll!.mask).toContain('to right')
+      expect(p.scroll!.mask).toContain('rgb(0, 0, 0) 10%')
+      expect(p.scroll!.mask).toContain('rgb(0, 0, 0) 80%')
+    },
+    SC
+  )
+  await drive(
+    () => rig.type(left, '80'),
+    (l) => expect(l.scroll!.featherStart).toBe(50),
+    (p) => expect(p.scroll!.mask).toContain('rgb(0, 0, 0) 50%'),
+    SC
+  )
+  await expect(left).toHaveValue('50')
+  await rig.type(left, '0')
+  await drive(
+    () => rig.type(right, '0'),
+    (l) => expect(l.scroll).toMatchObject({ featherStart: 0, featherEnd: 0 }),
+    (p) => expect(p.scroll!.mask).toBe('none'),
+    SC
+  )
+
+  // Line returns and the separator between lines.
+  const join = rig.pane.getByLabel('Replace line returns')
+  const separator = rig.pane.getByLabel('Separator', { exact: true })
+  await drive(
+    () => rig.type(separator, '|'),
+    (l) => expect(l.scroll!.separator).toBe('|'),
+    (p) => expect(p.scroll!.text).toBe('Hi all | welcome'),
+    SC
+  )
+  await drive(
+    () => join.uncheck(),
+    (l) => expect(l.scroll!.joinLines).toBe(false),
+    (p) => expect(p.scroll!.text).toBe('Hi all welcome'),
+    SC
+  )
+  await expect(separator).toBeDisabled()
+  await drive(
+    () => join.check(),
+    (l) => expect(l.scroll!.joinLines).toBe(true),
+    (p) => expect(p.scroll!.text).toBe('Hi all | welcome'),
+    SC
+  )
+  await rig.type(separator, '•')
+
+  // Gap, and what it is limited to.
+  const gap = rig.pane.getByLabel('Gap', { exact: true })
+  await drive(
+    () => rig.type(gap, '1000'),
+    (l) => expect(l.scroll!.gap).toBe(1000),
+    (p) => {
+      near(p.scroll!.gap, 1000 * p.unit, 0.05)
+      expect(p.scroll!.copies).toBe(copiesFor(p, 1000))
+    },
+    SC
+  )
+  await drive(
+    () => rig.type(gap, '5000'),
+    (l) => expect(l.scroll!.gap).toBe(2000),
+    (p) => near(p.scroll!.gap, 2000 * p.unit, 0.05),
+    SC
+  )
+  await expect(gap).toHaveValue('2000')
+
+  // Repeat off: one pass across the box, with no gap to set.
+  const repeat = rig.pane.getByLabel('Repeat', { exact: true })
+  await drive(
+    () => repeat.uncheck(),
+    (l) => expect(l.scroll!.repeat).toBe(false),
+    (p, where) => {
+      expect(p.scroll!.copies).toBe(1)
+      if (where === 'output') {
+        expect(p.scroll!.entrance).toBe('none')
+        // Across the box and out the other side: the box and one copy, over the speed.
+        near(p.scroll!.seconds, (1440 + p.scroll!.copyW / p.unit) / 120, 0.01)
+      }
+    },
+    SC
+  )
+  await expect(gap).toBeDisabled()
+  await drive(
+    () => repeat.check(),
+    (l) => expect(l.scroll!.repeat).toBe(true),
+    (p) => expect(p.scroll!.copies).toBe(copiesFor(p, 2000)),
+    SC
+  )
+  await expect(gap).toBeEnabled()
+  await rig.type(gap, '200')
+
+  // Off keeps the settings: the words stand as ordinary text, and turning it back on brings the ticker back as it was.
+  await rig.pane.getByRole('button', { name: 'Right', exact: true }).click()
+  await speed.fill('250')
+  await drive(
+    () => scrolling.uncheck(),
+    (l) => expect(l.scroll).toMatchObject({ enabled: false, direction: 'right', speed: 250 }),
+    (p) => {
+      expect(p.scroll).toBeNull()
+      expect(p.leaf!.text).toBe('Hi all\nwelcome')
+    },
+    SC
+  )
+  await drive(
+    () => scrolling.check(),
+    (l) => expect(l.scroll).toMatchObject({ enabled: true, direction: 'right', speed: 250 }),
+    (p) => expect(p.scroll!.direction).toBe('right'),
+    SC
+  )
+})

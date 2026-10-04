@@ -121,7 +121,24 @@ export interface LayerProbe {
   box: Record<string, string>
   /** The words' element: the pre-wrap div. */
   leaf: { fontSize: number; lineHeight: number; letterSpacing: number; text: string; listType: string | null; listItems: number } | null
-  scroll: { direction: string; copies: number; mask: string; gap: string; text: string; track: boolean } | null
+  scroll: {
+    direction: string
+    copies: number
+    /** The feather: the mask on the window the words travel through ('none' when there is none). */
+    mask: string
+    /** The gap between copies, in rendered pixels. */
+    gap: number
+    text: string
+    track: boolean
+    /** One copy of the words, in rendered pixels. */
+    copyW: number
+    copyH: number
+    /** The loop's CSS animation: its name ('none' while the text stands still, as in the editor) and its length in seconds. */
+    animation: string
+    seconds: number
+    /** The one-off entrance a repeating ticker plays when it starts off screen ('none' when it starts on screen). */
+    entrance: string
+  } | null
   /** The layer wrapper's inner markup is a polygon (triangle, star, arrow) with these attributes. */
   polygon: { points: string; stroke: string; strokeWidth: string; fill: string } | null
   /** The shape element's computed border and radius (rectangles, circles). */
@@ -187,6 +204,16 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       const ul = leafEl?.querySelector('ul') ?? null
       const sc = wrap.querySelector<HTMLElement>('[data-scroll]')
       const track = sc?.querySelector<HTMLElement>('[data-scroll-track]') ?? null
+      const entranceEl = sc?.querySelector<HTMLElement>('[data-scroll-entrance]') ?? null
+      // The feather is a mask on whichever ancestor of the track carries one.
+      let maskValue = 'none'
+      for (let el = track?.parentElement ?? null; el && sc && el !== sc; el = el.parentElement) {
+        const m = getComputedStyle(el).maskImage
+        if (m && m !== 'none') {
+          maskValue = m
+          break
+        }
+      }
       const poly = wrap.querySelector('polygon')
       const html = wrap.querySelector<HTMLElement>('[data-html-layer]')
       const shapeEl = !poly && !leafEl && !sc && !html && first ? first : null
@@ -219,12 +246,15 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
           ? {
               direction: sc.getAttribute('data-scroll') ?? '',
               copies: sc.querySelectorAll('[data-scroll-copy]').length,
-              mask: (sc.querySelector('[data-scroll-track]')?.parentElement
-                ? getComputedStyle(sc.querySelector('[data-scroll-track]')!.parentElement!).maskImage
-                : '') as string,
-              gap: track ? getComputedStyle(track).columnGap + '|' + getComputedStyle(track).rowGap : '',
+              mask: maskValue,
+              gap: track ? parseFloat(getComputedStyle(track).columnGap) || 0 : 0,
               text: sc.querySelector('[data-scroll-copy]')?.textContent ?? '',
-              track: Boolean(track)
+              track: Boolean(track),
+              copyW: sc.querySelector('[data-scroll-copy]')?.getBoundingClientRect().width ?? 0,
+              copyH: sc.querySelector('[data-scroll-copy]')?.getBoundingClientRect().height ?? 0,
+              animation: track ? getComputedStyle(track).animationName : 'none',
+              seconds: track ? parseFloat(getComputedStyle(track).animationDuration) || 0 : 0,
+              entrance: entranceEl ? getComputedStyle(entranceEl).animationName : 'none'
             }
           : null,
         polygon: poly
