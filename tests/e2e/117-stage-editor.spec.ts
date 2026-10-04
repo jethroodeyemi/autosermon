@@ -371,6 +371,87 @@ test('Border, Shadow, Corner radius and Opacity paint on the box, saved and on t
   await expect(liveObj).not.toHaveCSS('border-radius', '0px')
 })
 
+test('the Text tab: font, align, case, colour, line height, padding, outline and text shadow all paint', async () => {
+  await openEditor(LAYOUT)
+  await row('b').click()
+  await editor().getByRole('tab', { name: 'Text', exact: true }).click()
+  const box = editor().locator('[data-stage-canvas] [data-stage-object-id="b"] > div')
+  const panel = inspector()
+
+  await panel.getByTitle('Font family').selectOption('Inter')
+  await expect(box).toHaveCSS('font-family', /Inter/)
+
+  await panel.getByTitle('Align right').click()
+  await expect(box).toHaveCSS('text-align', 'right')
+  await panel.getByTitle('Align bottom').click()
+  await expect(box).toHaveCSS('justify-content', 'flex-end')
+  await panel.getByTitle('Lowercase').click()
+  await expect(box).toHaveCSS('text-transform', 'lowercase')
+
+  // Transparent fill on, then off: off is by design back to white (owner
+  // decision, not a bug), so the colour wanted for the rest of this test is
+  // set after, not before.
+  await panel.getByLabel('Transparent fill (outline only)').check()
+  await expect(box).toHaveCSS('color', 'rgba(0, 0, 0, 0)')
+  await panel.getByLabel('Transparent fill (outline only)').uncheck()
+  const textColor = panel.getByTitle('Text color').last()
+  await textColor.click()
+  await textColor.press('Control+A')
+  await textColor.pressSequentially('#ff6600', { delay: 20 })
+  await textColor.press('Tab')
+  await expect(box).toHaveCSS('color', 'rgb(255, 102, 0)')
+
+  // A range input is React-controlled: the value setter has to go through
+  // the prototype's, or the assignment is invisible to its onChange.
+  const lineHeight = panel.getByLabel('Line height', { exact: true })
+  await lineHeight.evaluate((el) => {
+    const input = el as HTMLInputElement
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '1.75')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+
+  const padding = panel.getByLabel('Padding', { exact: true })
+  await padding.fill('12')
+  await padding.press('Enter')
+  await expect(box).not.toHaveCSS('padding', '0px')
+
+  await panel.getByLabel('Outline', { exact: true }).check()
+  const outlineWidth = panel.getByLabel('Outline width', { exact: true })
+  await outlineWidth.fill('3')
+  await outlineWidth.press('Enter')
+  const outlineColor = panel.getByLabel('Outline color', { exact: true })
+  await outlineColor.click()
+  await outlineColor.press('Control+A')
+  await outlineColor.pressSequentially('112233', { delay: 20 })
+  await outlineColor.press('Tab')
+  await expect(box).not.toHaveCSS('-webkit-text-stroke-width', '0px')
+  await expect(box).toHaveCSS('-webkit-text-stroke-color', 'rgb(17, 34, 51)')
+
+  await panel.getByLabel('Text shadow', { exact: true }).check()
+  const shadowColor = panel.getByLabel('Text shadow color', { exact: true })
+  await shadowColor.click()
+  await shadowColor.press('Control+A')
+  await shadowColor.pressSequentially('abcdef', { delay: 20 })
+  await shadowColor.press('Tab')
+  await expect(box).toHaveCSS('text-shadow', /rgb\(171, 205, 239\)/)
+
+  await h.page.keyboard.press('Control+s')
+  await expect
+    .poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'b')?.style)
+    .toMatchObject({
+      fontFamily: 'Inter',
+      align: 'right',
+      verticalAlign: 'bottom',
+      textTransform: 'lowercase',
+      color: '#ff6600',
+      lineHeight: 1.75,
+      padding: 12,
+      stroke: { width: 3, color: '#112233' },
+      shadow: { color: '#abcdef' }
+    })
+  await leaveEditor()
+})
+
 test('the editor opened for a screen stops treating it as the host once another layout is open', async () => {
   await openEditor(LAYOUT, STAGE.id)
   const options = (): Promise<string[]> =>
