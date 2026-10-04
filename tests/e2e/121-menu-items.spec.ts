@@ -204,9 +204,26 @@ test.describe('View', () => {
           w?.focus()
           Menu.sendActionToFirstResponder('toggleFullScreen:')
         })
+      // A Mac ignores a second toggle while the first one is still sliding into its Space.
+      const settled = (): Promise<void> =>
+        h.app.evaluate(
+          ({ BrowserWindow }) =>
+            new Promise<void>((resolve) => {
+              const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() === 'AutoSermon' && !x.isDestroyed())
+              if (!w) return resolve()
+              const done = (): void => resolve()
+              w.once('enter-full-screen', done)
+              w.once('leave-full-screen', done)
+              setTimeout(done, 4000)
+            })
+        )
+      let wait = settled()
       await toggle()
+      await wait
       await expect.poll(fullScreen, { timeout: 8000 }).toBe(true)
+      wait = settled()
       await toggle()
+      await wait
       await expect.poll(fullScreen, { timeout: 8000 }).toBe(false)
       return
     }

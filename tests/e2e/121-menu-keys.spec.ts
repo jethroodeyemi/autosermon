@@ -249,6 +249,25 @@ test.describe('Ctrl+Enter is Output On', () => {
     }, kind)
   const clearField = (): Promise<void> => h.page.evaluate(() => document.getElementById('spec121-field')?.remove())
 
+  /*
+   * The key, as the menu's accelerator hands it on. On a Mac a key sent from
+   * a test reaches the system menu in a fresh app and not after the menu has
+   * been rebuilt (a tick that moved), so there the entry's key is checked and
+   * the entry run as its accelerator runs it; what the window does with it is
+   * the same either way.
+   */
+  const pressOutputOn = async (): Promise<void> => {
+    if (process.platform !== 'darwin') return nativeKey(h, 'Return', [MOD])
+    expect(await menuItem<string>(['Output', 'Output On'], 'accelerator')).toBe('CmdOrCtrl+Return')
+    await h.app.evaluate(({ Menu, BrowserWindow }) => {
+      const item = Menu.getApplicationMenu()
+        ?.items.find((m) => m.label.replace(/&/g, '') === 'Output')
+        ?.submenu?.items.find((m) => m.label === 'Output On')
+      const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon') ?? BrowserWindow.getAllWindows()[0]
+      setImmediate(() => item?.click({ triggeredByAccelerator: true } as never, win, win.webContents))
+    })
+  }
+
   test.beforeEach(async () => {
     await invoke(h.page, 'program:setLive', false)
     await expect.poll(live).toBe(false)
@@ -261,14 +280,14 @@ test.describe('Ctrl+Enter is Output On', () => {
   })
 
   test('turns every screen on from the deck', async () => {
-    await nativeKey(h, 'Return', [MOD])
+    await pressOutputOn()
     await expect.poll(live).toBe(true)
   })
 
   test('does not turn them on from a text box or editable text', async () => {
     for (const kind of ['input', 'editable'] as const) {
       await focusField(kind)
-      await nativeKey(h, 'Return', [MOD])
+      await pressOutputOn()
       await h.page.waitForTimeout(500)
       expect(await live(), `Ctrl+Enter in ${kind === 'input' ? 'a text box' : 'editable text'} turned the output on`).toBe(false)
     }
@@ -278,7 +297,7 @@ test.describe('Ctrl+Enter is Output On', () => {
     await store('setOverlay', { shortcutsOpen: true })
     await expect(h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeVisible()
     await h.page.getByRole('dialog', { name: 'Keyboard shortcuts' }).getByRole('button', { name: 'Close' }).first().focus()
-    await nativeKey(h, 'Return', [MOD])
+    await pressOutputOn()
     await h.page.waitForTimeout(500)
     expect(await live(), 'Ctrl+Enter in a dialog turned the output on').toBe(false)
   })

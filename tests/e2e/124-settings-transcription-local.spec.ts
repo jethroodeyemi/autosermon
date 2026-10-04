@@ -14,7 +14,7 @@
  * inside a zip, because the app proves an engine by running it.
  */
 import { expect, test } from '@playwright/test'
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, truncateSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { zipSync } from 'fflate'
 import { invoke, launch, type Harness } from './helpers'
@@ -284,7 +284,8 @@ test.describe('Update engine', () => {
       await expect(toastText(/No speech engine to download for (this computer|macOS)/)).toBeVisible()
     }
     expect(await ipcCalls(h, 'transcribe:installLocalEngine')).toEqual([[{ replace: true }]])
-    expect((await engineOn()).path).toBe(old)
+    // The same file however it is spelled: on a Mac the temporary folder is /var, which is /private/var.
+    expect(realpathSync((await engineOn()).path ?? '')).toBe(realpathSync(old))
     await expect(button(h.page, 'Update engine')).toBeEnabled()
   })
 })
