@@ -21,7 +21,7 @@ import {
   type LiveToken
 } from '@shared/messages'
 import { fitFontSize } from '@/lib/fit'
-import { timerDisplay } from '@/lib/format'
+import { hms, timerDisplay } from '@/lib/format'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { htmlLayerShadowMarkup } from '@shared/html-layer'
 import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
@@ -667,10 +667,10 @@ const LayerView: React.FC<{
     case 'timer': {
       if (layer.hideWhenInactive && !timerActive) return null
       const overrun = timerSeconds < 0
+      // hms() divides out the hours rather than reading them off a Date, which
+      // wraps at 24h and never shows a sign — wrong for a long countdown's overrun.
       const value =
-        layer.format === 'hms'
-          ? `${overrun ? '-' : ''}${new Date(Math.abs(Math.trunc(timerSeconds)) * 1000).toISOString().slice(11, 19)}`
-          : timerDisplay(timerSeconds)
+        layer.format === 'hms' ? `${overrun ? '-' : ''}${hms(timerSeconds)}` : timerDisplay(timerSeconds)
       // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
       const css = slideTextCss(layer.style, scale)
       const tracking = css.letterSpacing
