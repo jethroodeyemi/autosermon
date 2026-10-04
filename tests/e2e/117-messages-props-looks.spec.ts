@@ -1,0 +1,302 @@
+/**
+ * The Messages pane, the Props pane and the Looks card: the keys, fields and
+ * edge cases an operator reaches, and what the screens paint.
+ *
+ * 94 to 97 cover the happy paths. This covers what they leave out: a message
+ * that cannot go up yet, keys on the Edit pencil, fields with a limit, an open
+ * message changed from elsewhere, saves that fail. Run against real output
+ * windows (two placeholders), because what matters is what they paint.
+ */
+import { expect, test, type Locator, type Page } from '@playwright/test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { goTo, invoke, launch, type Harness } from './helpers'
+import type { Message, Output, ProgramState } from '../../src/shared/types'
+
+let h: Harness
+let userData = ''
+let A: Output
+const switchedOff: string[] = []
+
+const P = '117m'
+
+const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
+const upIds = async (): Promise<string[]> => ((await program()).messages ?? []).map((m) => m.id)
+const library = async (): Promise<Message[]> => (await invoke<{ messages: Message[] }>(h.page, 'library:snapshot')).messages
+const saved = async (id: string): Promise<Message | undefined> => (await library()).find((m) => m.id === id)
+
+function windowFor(id: string): Page | null {
+  const needle = `output=${encodeURIComponent(id)}`
+  return h.app.windows().find((w) => w.url().includes('projection.html') && w.url().includes(needle)) ?? null
+}
+
+async function awaitWindow(id: string): Promise<Page> {
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    const win = windowFor(id)
+    if (win) {
+      await win.waitForLoadState('domcontentloaded')
+      await win.waitForSelector('body', { timeout: 10_000 })
+      return win
+    }
+    await h.page.waitForTimeout(150)
+  }
+  throw new Error(`the window for ${id} never opened`)
+}
+
+const painted = (win: Page): Promise<string> => win.evaluate(() => document.body.innerText.replace(/\s+/g, ' '))
+
+/** A message in the Top banner, which does not scroll, so its words read plainly. */
+const banner = (over: Partial<Message>): Message => ({
+  id: `${P}-msg`,
+  name: `${P} Message`,
+  text: `${P} words`,
+  themeId: 'msgtheme-top-banner',
+  dismiss: 'manual',
+  values: {},
+  createdAt: Date.now(),
+  updatedAt: Date.now(),
+  ...over
+})
+
+const row = (id: string): Locator => h.page.locator(`[data-message-row="${id}"]`)
+const detail = (id: string): Locator => h.page.locator(`[data-message-detail="${id}"]`)
+const pencil = (id: string): Locator => row(id).locator('button[aria-label^="Edit"]')
+
+/**
+ * Makes the main process refuse the given IPC keys, the way a full disk or a
+ * locked file would, until called again with none.
+ */
+async function failing(keys: string[]): Promise<void> {
+  await h.app.evaluate(({ ipcMain }, refused) => {
+    const g = globalThis as unknown as { __faults?: { keys: Set<string> } }
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+    if (!g.__faults) {
+      const original = handlers.get('autosermon:invoke')
+      if (!original) throw new Error('the IPC router is not installed')
+      const faults = { keys: new Set<string>() }
+      g.__faults = faults
+      ipcMain.removeHandler('autosermon:invoke')
+      ipcMain.handle('autosermon:invoke', (event, key, ...args) => {
+        if (faults.keys.has(key as string)) throw new Error('Disk full')
+        return original(event, key, ...args)
+      })
+    }
+    g.__faults.keys = new Set(refused)
+  }, keys)
+}
+
+test.describe.configure({ mode: 'serial' })
+
+test.beforeAll(async () => {
+  userData = mkdtempSync(join(tmpdir(), 'autosermon-e2e-117m-'))
+  h = await launch({ userData })
+  for (const o of await invoke<Output[]>(h.page, 'program:outputs')) {
+    if (o.windowed || !o.enabled) continue
+    await invoke(h.page, 'program:updateOutput', o.id, { enabled: false })
+    switchedOff.push(o.id)
+  }
+  A = await invoke<Output>(h.page, 'program:addOutput', `${P} A`, null, { windowed: true })
+  await invoke(h.page, 'program:setLive', true)
+  await awaitWindow(A.id)
+  await goTo(h.page, 'service')
+  await h.page.locator('[data-rail-pane] [role="tab"]', { hasText: 'Messages' }).click()
+})
+
+test.afterAll(async () => {
+  if (h) {
+    await failing([]).catch(() => undefined)
+    await invoke(h.page, 'program:clear').catch(() => undefined)
+    await invoke(h.page, 'program:setLive', false).catch(() => undefined)
+    for (const o of await invoke<Output[]>(h.page, 'program:outputs').catch(() => [] as Output[])) {
+      if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
+    }
+    for (const id of switchedOff) await invoke(h.page, 'program:updateOutput', id, { enabled: true }).catch(() => undefined)
+  }
+  await h?.close()
+})
+
+test.describe('messages', () => {
+  test('a click on a message with an empty fill-in opens it on that field and shows nothing', async () => {
+    const win = await awaitWindow(A.id)
+    expect((await saved('msg-nursery'))?.values).toEqual({})
+    await row('msg-nursery').click()
+    await expect(detail('msg-nursery')).toBeVisible()
+    await expect(detail('msg-nursery').locator('input[aria-label="Child"]')).toBeFocused()
+    await h.page.waitForTimeout(400)
+    expect(await upIds()).toEqual([])
+    expect(await painted(win)).not.toContain('Parent of')
+    // Typed and shown from the detail, it goes up with the name in it.
+    await detail('msg-nursery').locator('input[aria-label="Child"]').fill('Sam')
+    await detail('msg-nursery').getByRole('button', { name: 'Show', exact: true }).click()
+    await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Parent of Sam, please come to the nursery')
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('a message with no words opens on its text instead of going up', async () => {
+    await invoke(h.page, 'messages:save', banner({ id: `${P}-empty`, name: `${P} Empty`, text: '' }))
+    await row(`${P}-empty`).click()
+    await expect(detail(`${P}-empty`)).toBeVisible()
+    await expect(detail(`${P}-empty`).getByLabel('Message text')).toBeFocused()
+    expect(await upIds()).toEqual([])
+  })
+
+  test('the program refuses a message with a gap in it, however it is asked', async () => {
+    const refusal = async (call: () => Promise<unknown>): Promise<string> => {
+      try {
+        await call()
+      } catch (err) {
+        return err instanceof Error ? err.message : String(err)
+      }
+      return ''
+    }
+    // Forgotten first: the test above remembered a name for it.
+    await invoke(h.page, 'messages:save', { ...(await saved('msg-nursery'))!, values: {} })
+    expect(await refusal(() => invoke(h.page, 'program:showMessage', 'msg-nursery'))).toContain('Fill in Child')
+    expect(await refusal(() => invoke(h.page, 'program:showMessage', 'msg-nursery', { Child: '   ' }))).toContain('Fill in Child')
+    expect(await refusal(() => invoke(h.page, 'program:toggleMessage', 'msg-nursery'))).toContain('Fill in Child')
+    expect(await refusal(() => invoke(h.page, 'program:showMessage', `${P}-empty`))).toContain('no words')
+    expect(await upIds()).toEqual([])
+    // A value typed for it goes up, and is remembered for next time.
+    await invoke(h.page, 'program:showMessage', 'msg-nursery', { Child: 'Eve' })
+    expect(await upIds()).toEqual(['msg-nursery'])
+    expect((await saved('msg-nursery'))?.values).toEqual({ Child: 'Eve' })
+    // A second toggle takes it down: a message that is up never needs its values.
+    expect(await invoke(h.page, 'program:toggleMessage', 'msg-nursery')).toBe(false)
+    // Remembered, it goes up from a bare click.
+    expect(await invoke(h.page, 'program:toggleMessage', 'msg-nursery')).toBe(true)
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('Enter and Space on the Edit pencil open the message and put nothing up', async () => {
+    await invoke(h.page, 'messages:save', banner({}))
+    await expect(row(`${P}-msg`)).toBeVisible()
+    // Counts the Spaces that reach the app's own keys, where Space advances the deck.
+    await h.page.evaluate(() => {
+      const w = window as unknown as { __spaces?: number }
+      w.__spaces = 0
+      window.addEventListener('keydown', (e) => { if (e.key === ' ') w.__spaces = (w.__spaces ?? 0) + 1 })
+    })
+    const spaces = (): Promise<number> => h.page.evaluate(() => (window as unknown as { __spaces?: number }).__spaces ?? 0)
+    await pencil(`${P}-msg`).focus()
+    await h.page.keyboard.press('Enter')
+    await expect(detail(`${P}-msg`)).toBeVisible()
+    await h.page.waitForTimeout(400)
+    expect(await upIds(), 'Enter on the pencil put the message up').toEqual([])
+    await h.page.keyboard.press('Space')
+    await expect(detail(`${P}-msg`)).toHaveCount(0)
+    await h.page.waitForTimeout(400)
+    expect(await upIds(), 'Space on the pencil put the message up').toEqual([])
+    // The row itself still answers both keys.
+    await row(`${P}-msg`).focus()
+    await h.page.keyboard.press('Enter')
+    await expect.poll(upIds).toEqual([`${P}-msg`])
+    await h.page.keyboard.press('Space')
+    await expect.poll(upIds).toEqual([])
+    expect(await spaces(), 'a Space meant for the message also advanced the deck').toBe(0)
+  })
+
+  test('the words are capped at what the library keeps, and a fill-in at its own limit', async () => {
+    await pencil('msg-nursery').click()
+    const box = detail('msg-nursery')
+    const text = box.getByLabel('Message text')
+    await text.fill('x'.repeat(2000))
+    await text.press('End')
+    await text.press('x')
+    expect((await text.inputValue()).length).toBe(2000)
+    await text.fill('Parent of {Child}, please come to the nursery')
+    await text.blur()
+    await expect.poll(async () => (await saved('msg-nursery'))?.text).toBe('Parent of {Child}, please come to the nursery')
+
+    const child = box.locator('input[aria-label="Child"]')
+    await child.fill('y'.repeat(200))
+    await child.press('End')
+    await child.press('y')
+    expect((await child.inputValue()).length).toBe(200)
+    await child.fill('')
+    await pencil('msg-nursery').click()
+    await expect(box).toHaveCount(0)
+  })
+
+  test('words typed and then another change are both kept', async () => {
+    await invoke(h.page, 'messages:save', banner({ text: 'Old words' }))
+    await pencil(`${P}-msg`).click()
+    const box = detail(`${P}-msg`)
+    await expect(box.getByLabel('Message text')).toHaveValue('Old words')
+    // The field loses focus and the theme changes in the same instant, as a click on the theme does.
+    await h.page.evaluate((id) => {
+      const root = document.querySelector(`[data-message-detail="${id}"]`)!
+      const ta = root.querySelector('textarea') as HTMLTextAreaElement
+      ta.focus()
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(ta, 'New words')
+      ta.dispatchEvent(new Event('input', { bubbles: true }))
+      ta.blur()
+      const sel = root.querySelector('select[aria-label="Theme"]') as HTMLSelectElement
+      sel.value = 'msgtheme-alert'
+      sel.dispatchEvent(new Event('change', { bubbles: true }))
+    }, `${P}-msg`)
+    await expect.poll(async () => (await saved(`${P}-msg`))?.themeId).toBe('msgtheme-alert')
+    await h.page.waitForTimeout(500)
+    expect((await saved(`${P}-msg`))?.text, 'the theme change saved the old words over the new ones').toBe('New words')
+    await expect(box.getByLabel('Message text')).toHaveValue('New words')
+    await invoke(h.page, 'messages:save', banner({ text: 'New words' }))
+  })
+
+  test('a message changed from elsewhere reaches the one open', async () => {
+    const box = detail(`${P}-msg`)
+    await expect(box).toBeVisible()
+    const stored = (await saved(`${P}-msg`))!
+    await invoke(h.page, 'messages:save', { ...stored, text: 'Hello {Who}', values: { Who: 'Ada' }, dismiss: 7 })
+    await expect(box.locator('input[aria-label="Who"]')).toHaveValue('Ada')
+    await expect(box.getByLabel('Seconds')).toHaveValue('7')
+    await invoke(h.page, 'messages:save', { ...(await saved(`${P}-msg`))!, values: { Who: 'Bea' }, dismiss: 'manual' })
+    await expect(box.locator('input[aria-label="Who"]')).toHaveValue('Bea')
+    await expect(box.getByLabel('Seconds')).toBeDisabled()
+    await pencil(`${P}-msg`).click()
+    await expect(box).toHaveCount(0)
+  })
+
+  test('a save that fails says so, and Show does not go up without the words saved', async () => {
+    const win = await awaitWindow(A.id)
+    await pencil(`${P}-msg`).click()
+    const box = detail(`${P}-msg`)
+    await failing(['messages:save'])
+    await box.getByLabel('Message text').fill('Typed but not saved')
+    await box.getByLabel('Message text').blur()
+    await expect(h.page.getByText(/Could not save/).first()).toBeVisible()
+    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await h.page.waitForTimeout(500)
+    expect(await upIds(), 'Show put up words that were never saved').toEqual([])
+    expect(await painted(win)).not.toContain('Typed but not saved')
+    await failing([])
+    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Typed but not saved')
+    expect((await saved(`${P}-msg`))?.text).toBe('Typed but not saved')
+    await invoke(h.page, 'program:clear')
+  })
+
+  test('a rename, a delete and Clear that fail say so', async () => {
+    await failing(['messages:save', 'messages:delete', 'program:clearMessages'])
+    // Rename from the menu.
+    await row(`${P}-msg`).click({ button: 'right' })
+    await h.page.getByRole('menuitem', { name: 'Rename' }).click()
+    await h.page.getByRole('dialog').getByRole('textbox').fill(`${P} Renamed`)
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click()
+    await expect(h.page.getByText(/Could not rename/).first()).toBeVisible()
+    // Delete.
+    await row(`${P}-msg`).click({ button: 'right' })
+    await h.page.getByRole('menuitem', { name: 'Delete' }).click()
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+    await expect(h.page.getByText(/Could not delete/).first()).toBeVisible()
+    // Clear, with one up.
+    await failing([])
+    await invoke(h.page, 'program:showMessage', `${P}-msg`)
+    await failing(['program:clearMessages'])
+    await h.page.locator('[data-rail-pane]').getByRole('button', { name: 'Clear', exact: true }).click()
+    await expect(h.page.getByText(/Could not clear/).first()).toBeVisible()
+    await failing([])
+    expect((await saved(`${P}-msg`))?.name).toBe(`${P} Message`)
+    await invoke(h.page, 'program:clear')
+  })
+})
