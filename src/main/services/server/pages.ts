@@ -721,29 +721,42 @@ function messageHtml(t){
  * The key is the asset alone rather than the whole object, so adjusting the
  * fit or the dim restyles the element instead of reloading the clip.
  */
-var mediaKey=null;
+var mediaKey=null,mediaLook=null,mediaFit=null;
+function mediaDim(m){return m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':''}
 function applyMedia(st){
   var m=(st&&st.live&&!st.blackout&&layerOn('media'))?st.media:null;
   var el=document.getElementById('medial');
   if(!el)return;
-  var key=m?[m.type,m.assetId||m.value,m.fit,m.dim,JSON.stringify(m.crop||null)].join('|'):'';
-  if(key===mediaKey)return;
-  mediaKey=key;
+  var key=m?[m.type,m.assetId||m.value,m.loop,m.muted].join('|'):'';
+  var look=m?[m.fit,m.dim,JSON.stringify(m.crop||null)].join('|'):'';
+  if(key===mediaKey&&look===mediaLook)return;
+  var sameClip=key===mediaKey,wasFit=mediaFit;
+  mediaKey=key;mediaLook=look;mediaFit=m?m.fit:null;
   if(!m||m.type==='none'){el.innerHTML='';el.style.cssText='';return;}
   if(m.type==='video'){
+    /* The same clip with its dim or plain fit changed keeps playing: only the
+       dim and the fit are restyled, so a slider on the desk does not restart it. */
+    var playing=sameClip?el.querySelector(':scope > video'):null;
+    if(playing&&!layered(m.fit)&&!layered(wasFit)){
+      playing.style.objectFit=fitOf(m.fit);
+      var oldDim=el.querySelector(':scope > .dim');
+      if(oldDim)oldDim.parentNode.removeChild(oldDim);
+      el.insertAdjacentHTML('beforeend',mediaDim(m));
+      return;
+    }
     var src=m.assetId?asset(m.assetId):css(m.value);
     el.style.cssText='';
     el.innerHTML=(layered(m.fit)?
       framed('video',src,m.fit,m.crop,W,H,' autoplay'+(m.loop===false?'':' loop')+(m.muted===false?'':' muted')+' playsinline'):
       ('<video src="'+src+'" autoplay '+(m.loop===false?'':'loop ')+
       (m.muted===false?'':'muted ')+'playsinline style="object-fit:'+fitOf(m.fit)+'"></video>'))+
-      (m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+      mediaDim(m);
     startBlurs(el);
     return;
   }
   /* A picture in Scale + Blur or Custom Fit is drawn inside; any other is the layer's CSS background. */
   var pic=(m.type==='image'&&m.assetId&&layered(m.fit))?framed('image',asset(m.assetId),m.fit,m.crop,W,H,''):'';
-  el.innerHTML=pic+(m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+  el.innerHTML=pic+mediaDim(m);
   el.style.cssText=bgCss(m);
 }
 function sceneHtml(st){
