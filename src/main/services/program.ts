@@ -1974,6 +1974,19 @@ const mod: ServiceModule = {
         const changed = state.outputs.find((o) => o.id === id)
         if (changed) keepLiveLook(changed)
       }
+      /*
+       * The web display cannot show a stage layout, so a screen it was
+       * mirroring that just became one is let go, back to "first active
+       * screen" — rather than Settings → Outputs going on showing the old
+       * choice selected while the browser silently mirrors something else.
+       */
+      if ('role' in rest && next.role === 'stage' && context.settings().display.web.outputId === id) {
+        try {
+          await context.patchSettings({ display: { web: { outputId: null } } })
+        } catch (err) {
+          context.toast('warn', `Could not update the web display's screen: ${errorText(err)}`)
+        }
+      }
       publish()
       return { ...(state.outputs.find((o) => o.id === id) ?? next) }
     })

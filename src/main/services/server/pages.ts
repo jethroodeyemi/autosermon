@@ -906,11 +906,11 @@ function apply(st){
   prog=st;
   /* Settings > Outputs > Timer font size, in pixels on this 1920x1080 stage. */
   if(st)tbar.style.fontSize=Math.max(8,num(st.timerFontSize,150))+'px';
-  var dark=!st||!st.live||st.blackout;
+  var dark=!st||!st.live||st.blackout||disp.blackout;
   black.style.opacity=dark?'1':'0';
   var off=document.getElementById('offair');
   if(off){
-    var why=!st?'':(!st.live?'Output is off':(st.blackout?'Blacked out':''));
+    var why=!st?'':(!st.live?'Output is off':((st.blackout||disp.blackout)?'Blacked out':''));
     off.firstChild.textContent=why+(why&&disp.mirroring?' · '+disp.mirroring:'');
     off.style.opacity=why?'1':'0';
   }
@@ -984,7 +984,7 @@ function paintTokens(){
 function paintTimer(){
   paintTokens();
   var rem=remaining();
-  var visible=!!(prog&&prog.live&&!prog.blackout&&prog.showTimer&&tmr&&!tmr.hidden&&rem!==null);
+  var visible=!!(prog&&prog.live&&!(prog.blackout||disp.blackout)&&(disp.showTimer==null?prog.showTimer:disp.showTimer)&&tmr&&!tmr.hidden&&rem!==null);
   tbar.style.opacity=visible?'1':'0';
   if(visible){
     tbar.textContent=fmt(rem,'auto');

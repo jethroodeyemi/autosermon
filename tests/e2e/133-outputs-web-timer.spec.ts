@@ -188,6 +188,52 @@ test('#37: Mirrors changes which screen the browser follows', async () => {
   await sel.selectOption('')
 })
 
+test('B5: the browser follows the mirrored screen’s own blackout and timer switch, not only the program-wide ones', async () => {
+  const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror C`, null, { windowed: true, enabled: true })
+  await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id }, timer: { show: true } } })
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'timer:hide', false)
+
+  await display.goto(`http://127.0.0.1:${PORT}/display`)
+  const scene = () =>
+    display.evaluate(() => ({
+      black: getComputedStyle(document.getElementById('black')!).opacity,
+      tbar: getComputedStyle(document.getElementById('tbar')!).opacity
+    }))
+
+  // The screen's own "Timer on this screen" is on; the browser shows it
+  // without the program-wide "Show timer" switch needing to agree per output.
+  await invoke(h.page, 'program:updateOutput', out.id, { showTimer: true })
+  await until(scene, (s) => s.tbar === '1', 'the mirrored screen’s own timer switch never reached the browser')
+
+  // Blacking out THIS screen alone must black out the browser that mirrors it.
+  await invoke(h.page, 'program:updateOutput', out.id, { blackout: true })
+  await until(scene, (s) => s.black === '1' && s.tbar !== '1', 'the mirrored screen’s own blackout never reached the browser')
+  await invoke(h.page, 'program:updateOutput', out.id, { blackout: false })
+
+  // Turning the screen's own timer off hides it even while the program-wide switch stays on.
+  await invoke(h.page, 'program:updateOutput', out.id, { showTimer: false })
+  await until(scene, (s) => s.tbar !== '1', 'the mirrored screen’s own timer switch never hid the browser timer')
+
+  await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:removeOutput', out.id)
+  await invoke(h.page, 'settings:patch', { display: { web: { outputId: null }, timer: { show: false } } })
+})
+
+test('B5: a mirrored screen turned into a stage screen lets go of Mirrors instead of leaving a stale, silently-ignored choice', async () => {
+  const out = await invoke<Output>(h.page, 'program:addOutput', `${P} Mirror D`, null, { windowed: true, enabled: true })
+  await invoke(h.page, 'settings:patch', { display: { web: { outputId: out.id } } })
+  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === out.id, 'Mirrors never picked the new screen')
+
+  await invoke(h.page, 'program:updateOutput', out.id, { role: 'stage' })
+  await until(() => settingsOf().then((s) => s.display.web.outputId), (v) => v === null, 'turning the mirrored screen into a stage screen never let Mirrors go')
+  await expect(selectRow(h.page, 'Mirrors')).toHaveValue('')
+
+  await invoke(h.page, 'program:removeOutput', out.id)
+})
+
 test('B8: changing the Port while the server runs shows a restart note, and Restart server applies it', async () => {
   expect((await status()).running).toBe(true)
   const field = numberRow(h.page, 'Port', 1024, 65535)

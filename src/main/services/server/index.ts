@@ -433,6 +433,16 @@ const displayConfig = (): Record<string, unknown> => {
     // Its own colour (a livestream's green), wherever nothing covers it.
     background: mirror?.role === 'stage' ? null : (mirror?.background ?? null),
     /*
+     * A screen can black out or hide the timer on its own, the same as any
+     * real output (ProgramView.tsx's `state.blackout || output?.blackout`
+     * and `output.showTimer`) — the browser used to read only the
+     * program-wide flags, so a screen blacked out individually stayed lit
+     * in every tab watching it on the network.
+     */
+    blackout: mirror?.blackout === true,
+    // With no screen to follow, the page keeps to the program-wide "Show timer".
+    showTimer: mirror ? mirror.showTimer === true : null,
+    /*
      * This computer's clock as the frame left it. Scrolling text keeps time
      * from when a prop went up, by this clock; a phone or a smart TV whose own
      * clock is a few seconds out would otherwise run its ticker out of step
