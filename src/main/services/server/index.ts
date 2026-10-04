@@ -53,6 +53,8 @@ let syncTicker: NodeJS.Timeout | null = null
 let unsubscribeSettings: (() => void) | null = null
 /** The sync settings the open connections were built from. */
 let syncShape = ''
+/** The API switch as the last status told the pages; the API address in the status depends on it. */
+let apiShown: boolean | null = null
 let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
@@ -805,6 +807,9 @@ const mod: ServiceModule = {
      * with nothing on screen to say the change had been read.
      */
     unsubscribeSettings = ctx.onSettingsChanged((next) => {
+      const apiOn = next.network.api.enabled === true
+      if (apiShown !== null && apiShown !== apiOn) publishStatus()
+      apiShown = apiOn
       const shape = `${next.network.syncMode}|${next.network.syncPeers.join(',')}`
       if (shape === syncShape) return
       syncShape = shape
@@ -817,6 +822,7 @@ const mod: ServiceModule = {
       publishStatus()
     })
 
+    apiShown = ctx.settings().network.api.enabled === true
     ctx.services.server = { status, broadcast }
   },
 
