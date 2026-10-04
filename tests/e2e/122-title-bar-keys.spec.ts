@@ -225,7 +225,7 @@ test('a submenu opens on hover, and a monitor chosen from it takes the first out
 test('a Ctrl chord pressed with a menu open closes it and is still that chord', async () => {
   await press('Alt+f')
   await expect(dropdown('File')).toBeVisible()
-  await press('Control+k')
+  await press('ControlOrMeta+k')
   await expect(dropdown('File')).toBeHidden()
   await expect.poll(() => storeState<boolean>(h.page, 'searchOpen'), { message: 'Ctrl+K opened no search' }).toBe(true)
 })

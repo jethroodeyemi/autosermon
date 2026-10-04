@@ -241,15 +241,15 @@ test('Ctrl+B, Ctrl+I and Ctrl+U style the selected text', async () => {
         return { weight: cs.fontWeight, italic: cs.fontStyle, underline: cs.textDecorationLine }
       })
   const before = await style()
-  await h.page.keyboard.press('Control+B')
+  await h.page.keyboard.press('ControlOrMeta+B')
   await expect.poll(async () => (await style()).weight).toBe(Number(before.weight) >= 600 ? '400' : '700')
-  await h.page.keyboard.press('Control+I')
+  await h.page.keyboard.press('ControlOrMeta+I')
   await expect.poll(async () => (await style()).italic).toBe(before.italic === 'italic' ? 'normal' : 'italic')
-  await h.page.keyboard.press('Control+U')
+  await h.page.keyboard.press('ControlOrMeta+U')
   await expect.poll(async () => (await style()).underline).toBe(before.underline.includes('underline') ? 'none' : 'underline')
 
   // Bold goes back and forth as the B button does: 400 (regular) and 700 (bold).
-  await h.page.keyboard.press('Control+B')
+  await h.page.keyboard.press('ControlOrMeta+B')
   await expect.poll(async () => (await style()).weight).toBe(Number(before.weight) >= 600 ? '700' : '400')
   expect((await program()).blackout).toBe(false)
   await leaveEditor()
@@ -291,7 +291,7 @@ test('a hex field keeps what is typed and stores only a whole colour', async () 
   const canvas = editor().locator('[data-stage-canvas]')
   const hex = inspector().getByLabel('Background color', { exact: true })
   await hex.click()
-  await hex.press('Control+A')
+  await hex.press('ControlOrMeta+A')
   await hex.pressSequentially('#33', { delay: 30 })
   // Half a colour is not stored, and not replaced under the caret.
   await expect(hex).toHaveValue('#33')
@@ -301,7 +301,7 @@ test('a hex field keeps what is typed and stores only a whole colour', async () 
   await expect(canvas).toHaveCSS('background-color', 'rgb(51, 102, 153)')
 
   // Something that is not a colour is put back on leaving the field.
-  await hex.press('Control+A')
+  await hex.press('ControlOrMeta+A')
   await hex.pressSequentially('zz', { delay: 30 })
   await expect(canvas).toHaveCSS('background-color', 'rgb(51, 102, 153)')
   await hex.press('Tab')
@@ -312,7 +312,7 @@ test('a hex field keeps what is typed and stores only a whole colour', async () 
   await inspector().getByLabel('Fill', { exact: true }).check()
   const fill = inspector().getByLabel('Fill color', { exact: true })
   await fill.click()
-  await fill.press('Control+A')
+  await fill.press('ControlOrMeta+A')
   await fill.pressSequentially('f00', { delay: 30 })
   await expect(editor().locator('[data-stage-canvas] [data-stage-object-id="a"] > div')).toHaveCSS('background-color', 'rgba(255, 0, 0, 0.72)')
   await leaveEditor()
@@ -331,7 +331,7 @@ test('Border, Shadow, Corner radius and Opacity paint on the box, saved and on t
   await borderWidth.press('Enter')
   const borderColor = inspector().getByLabel('Border color', { exact: true })
   await borderColor.click()
-  await borderColor.press('Control+A')
+  await borderColor.press('ControlOrMeta+A')
   await borderColor.pressSequentially('00ff00', { delay: 20 })
   await borderColor.press('Tab')
   await expect(obj).not.toHaveCSS('border-width', '0px')
@@ -343,7 +343,7 @@ test('Border, Shadow, Corner radius and Opacity paint on the box, saved and on t
   await shadowX.press('Enter')
   const shadowColor = inspector().getByLabel('Shadow color', { exact: true })
   await shadowColor.click()
-  await shadowColor.press('Control+A')
+  await shadowColor.press('ControlOrMeta+A')
   await shadowColor.pressSequentially('0000ff', { delay: 20 })
   await shadowColor.press('Tab')
   await expect(obj).toHaveCSS('box-shadow', /rgb\(0, 0, 255\)/)
@@ -359,7 +359,7 @@ test('Border, Shadow, Corner radius and Opacity paint on the box, saved and on t
   await opacity.fill('100')
   await expect(obj).not.toHaveAttribute('style', /opacity/)
 
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect
     .poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'a'))
     .toMatchObject({ border: { width: 10, color: '#00ff00' }, radius: 20 })
@@ -394,7 +394,7 @@ test('the Text tab: font, align, case, colour, line height, padding, outline and
   await panel.getByLabel('Transparent fill (outline only)').uncheck()
   const textColor = panel.getByTitle('Text color').last()
   await textColor.click()
-  await textColor.press('Control+A')
+  await textColor.press('ControlOrMeta+A')
   await textColor.pressSequentially('#ff6600', { delay: 20 })
   await textColor.press('Tab')
   await expect(box).toHaveCSS('color', 'rgb(255, 102, 0)')
@@ -419,7 +419,7 @@ test('the Text tab: font, align, case, colour, line height, padding, outline and
   await outlineWidth.press('Enter')
   const outlineColor = panel.getByLabel('Outline color', { exact: true })
   await outlineColor.click()
-  await outlineColor.press('Control+A')
+  await outlineColor.press('ControlOrMeta+A')
   await outlineColor.pressSequentially('112233', { delay: 20 })
   await outlineColor.press('Tab')
   await expect(box).not.toHaveCSS('-webkit-text-stroke-width', '0px')
@@ -428,12 +428,12 @@ test('the Text tab: font, align, case, colour, line height, padding, outline and
   await panel.getByLabel('Text shadow', { exact: true }).check()
   const shadowColor = panel.getByLabel('Text shadow color', { exact: true })
   await shadowColor.click()
-  await shadowColor.press('Control+A')
+  await shadowColor.press('ControlOrMeta+A')
   await shadowColor.pressSequentially('abcdef', { delay: 20 })
   await shadowColor.press('Tab')
   await expect(box).toHaveCSS('text-shadow', /rgb\(171, 205, 239\)/)
 
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect
     .poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'b')?.style)
     .toMatchObject({
@@ -526,7 +526,7 @@ test('tracking paints at the size the words are fitted to, not the size of the b
   await expect.poll(() => trackingRatio(leaf), { timeout: 5_000 }).toBeGreaterThan(0.29)
   expect(await trackingRatio(leaf)).toBeLessThan(0.31)
 
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect.poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'a')?.style.letterSpacing).toBe(0.3)
   await leaveEditor()
 
@@ -622,7 +622,7 @@ test('every object kind the toolbar can add paints something, in the canvas and 
   // kinds show as a labelled empty frame rather than `data-stage-picture`.
   for (const kind of kinds) await expect(canvas.locator(`[data-stage-object="${kind}"]`)).toHaveCount(1)
 
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect.poll(async () => (await savedLayout(LAYOUT))?.objects.map((o) => o.kind)).toEqual(
     expect.arrayContaining(kinds)
   )

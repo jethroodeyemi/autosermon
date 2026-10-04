@@ -1391,7 +1391,7 @@ test('the Slide tab: highlight colour for the slide and the list of its actions'
   await expect(rows).toHaveText(['Clear media', 'Stage message “Welcome”', 'Pause timer'])
 
   // Ctrl+Z puts it back, in its place.
-  await rig.page.keyboard.press('Control+z')
+  await rig.page.keyboard.press('ControlOrMeta+z')
   await expect(rows).toHaveText(['Clear media', 'Clear props', 'Stage message “Welcome”', 'Pause timer'])
   await remove('Clear props').click()
   await rig.save()

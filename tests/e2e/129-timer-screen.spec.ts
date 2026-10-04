@@ -717,7 +717,7 @@ test.describe('the session dialog', () => {
 
     // Nothing to save without a name: the button is off, and the shortcut says why.
     await expect(dlg.getByRole('button', { name: 'Add session', exact: true })).toBeDisabled()
-    await field(dlg, 'Session').press('Control+Enter')
+    await field(dlg, 'Session').press('ControlOrMeta+Enter')
     await expect(dlg.getByText('Give the session a name.')).toBeVisible()
     await expect(dlg).toBeVisible()
     expect(await savedNames(sch.id)).toHaveLength(3)
@@ -729,7 +729,7 @@ test.describe('the session dialog', () => {
     await field(dlg, 'Start time').fill('10:15')
     await expect(dlg.getByText(/^10:15/)).toBeVisible()
     await field(dlg, 'Duration (minutes)').fill('0')
-    await field(dlg, 'Session').press('Control+Enter')
+    await field(dlg, 'Session').press('ControlOrMeta+Enter')
     await expect(dlg.getByText('At least one minute.')).toBeVisible()
     await field(dlg, 'Duration (minutes)').fill('12')
     await field(dlg, 'Minister').fill('Elder Sade')
@@ -737,7 +737,7 @@ test.describe('the session dialog', () => {
     await field(dlg, 'Service item').selectOption(item.id)
     await field(dlg, 'Slide').selectOption('2')
 
-    await field(dlg, 'Notes').press('Control+Enter')
+    await field(dlg, 'Notes').press('ControlOrMeta+Enter')
     await expect(dlg).toBeHidden()
     await expect.poll(() => savedNames(sch.id)).toEqual(['New Welcome', 'New Praise', 'New Sermon', 'Thanksgiving'])
     const made = (await savedSession(sch.id, 'Thanksgiving'))!

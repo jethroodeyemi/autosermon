@@ -118,7 +118,7 @@ async function openPalette(query = ''): Promise<void> {
   await page.evaluate(() =>
     (window as unknown as { __STORE__: { getState: () => { closeOverlays: () => void } } }).__STORE__.getState().closeOverlays()
   )
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await expect(box()).toBeVisible()
   if (query) await box().fill(query)
 }

@@ -313,10 +313,10 @@ const CENTRE: Record<string, { x: number; y: number }> = {
 async function clickLayer(id: string, modifiers: Array<'Shift' | 'ControlOrMeta'> = []): Promise<void> {
   const at = await onScreen(CENTRE[id].x, CENTRE[id].y)
   await h.page.mouse.move(at.x, at.y)
-  for (const m of modifiers) await h.page.keyboard.down(m === 'ControlOrMeta' ? 'Control' : m)
+  for (const m of modifiers) await h.page.keyboard.down(m)
   await h.page.mouse.down()
   await h.page.mouse.up()
-  for (const m of modifiers) await h.page.keyboard.up(m === 'ControlOrMeta' ? 'Control' : m)
+  for (const m of modifiers) await h.page.keyboard.up(m)
 }
 
 async function setPrefs(patch: Record<string, unknown>): Promise<void> {
@@ -391,7 +391,7 @@ test.describe('Moving a layer', () => {
     await expect(unsaved(scope)).toBeVisible()
     expect(await pickedRows(scope)).toEqual([A])
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     expect(await boxOf(scope), 'one undo should put it back').toEqual({ x: 100, y: 500, w: 300, h: 200 })
     await expect(unsaved(scope)).toHaveCount(0)
   })
@@ -488,7 +488,7 @@ test.describe('Resizing with the handles', () => {
     for (const [handle, want] of Object.entries(expected)) {
       await dragHandle(scope, handle, 60, 40)
       expect(await boxOf(scope), `the ${handle} handle`).toEqual(want)
-      await h.page.keyboard.press('Control+z')
+      await h.page.keyboard.press('ControlOrMeta+z')
       expect(await boxOf(scope), `undo after the ${handle} handle`).toEqual(start)
     }
   })
@@ -499,7 +499,7 @@ test.describe('Resizing with the handles', () => {
     // The south-east corner dragged to the top left of the box, well past its own north-west corner.
     await dragHandle(scope, 'se', -350, -350)
     expect(await boxOf(scope), 'the box got smaller than 24').toEqual({ x: 100, y: 500, w: 24, h: 24 })
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
 
     // The north-west corner dragged beyond the south-east one.
     await dragHandle(scope, 'nw', 500, 400)
@@ -634,7 +634,7 @@ test.describe('The canvas menu', () => {
     await h.page.keyboard.press('Escape')
 
     const before = await toastCount('Slide copied')
-    await h.page.keyboard.press('Control+c')
+    await h.page.keyboard.press('ControlOrMeta+c')
     await expect.poll(() => toastCount('Slide copied')).toBe(before + 1)
 
     await contextMenu(await onScreen(EMPTY.x, EMPTY.y))
@@ -650,11 +650,11 @@ test.describe('The canvas menu', () => {
 
   test('Paste slide stays off in a prop, which is one slide', async () => {
     const scope = await openPropEditor()
-    await h.page.keyboard.press('Control+c')
+    await h.page.keyboard.press('ControlOrMeta+c')
     await contextMenu(await onScreen(EMPTY.x, EMPTY.y))
     await expect(menuItem('Paste slide')).toBeDisabled()
     await h.page.keyboard.press('Escape')
-    await h.page.keyboard.press('Control+v')
+    await h.page.keyboard.press('ControlOrMeta+v')
     await expect(layerRows(scope), 'Ctrl+V pasted into a prop').toHaveCount(1)
     await expect(unsaved(scope)).toHaveCount(0)
   })
@@ -733,7 +733,7 @@ test.describe('The footer', () => {
 test.describe('The keyboard', () => {
   test('Ctrl/Cmd+A picks every layer that can move, and Delete or Backspace removes what is picked', async () => {
     const scope = await openItemEditor()
-    await h.page.keyboard.press('Control+a')
+    await h.page.keyboard.press('ControlOrMeta+a')
     expect((await pickedRows(scope)).sort()).toEqual([A, B, WORDS])
     await expect(panelTab(scope, 'Layer')).toHaveAttribute('aria-pressed', 'true')
 
@@ -755,13 +755,13 @@ test.describe('The keyboard', () => {
     await h.page.mouse.click(empty.x, empty.y)
     expect(await pickedRows(scope), 'nothing should be picked before Ctrl+D').toEqual([])
 
-    await h.page.keyboard.press('Control+d')
+    await h.page.keyboard.press('ControlOrMeta+d')
     await expect(slideRows(scope)).toHaveCount(3)
     await expect(slideRows(scope).nth(1), 'the copy is not the slide now selected').toHaveAttribute('data-selected', 'true')
     await expect(layerRows(scope), 'the copy did not keep the slide’s layers').toHaveCount(3)
 
     await clickLayer(A)
-    await h.page.keyboard.press('Control+c')
+    await h.page.keyboard.press('ControlOrMeta+c')
     await expect(toast('Layer copied')).toBeVisible()
   })
 
@@ -818,7 +818,7 @@ test.describe('The keyboard', () => {
 
   test('Mod+K still opens the command palette, without closing the editor', async () => {
     await openItemEditor()
-    await h.page.keyboard.press('Control+k')
+    await h.page.keyboard.press('ControlOrMeta+k')
     await expect.poll(() => storeState<boolean>(h.page, 'searchOpen')).toBe(true)
     await expect(editor()).toBeVisible()
     await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().setOverlay({ searchOpen: false }))

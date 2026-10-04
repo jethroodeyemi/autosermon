@@ -158,7 +158,7 @@ test.describe('a section key is a bare letter', () => {
   test('Ctrl+C, Ctrl+V and Ctrl+1 do not send a section live', async () => {
     await openDeck()
     for (const key of ['c', 'v', '1']) {
-      await h.page.keyboard.press(`Control+${key}`)
+      await h.page.keyboard.press(`ControlOrMeta+${key}`)
       await nativeKey(h, key.toUpperCase(), [MOD])
     }
     await h.page.waitForTimeout(500)
@@ -880,9 +880,9 @@ test.describe('Settings → Songs & lyrics', () => {
     await set('Interlude').click()
     await expect(row('Interlude').getByText('Press…')).toBeVisible()
     await h.page.keyboard.down('Shift')
-    await h.page.keyboard.down('Control')
+    await h.page.keyboard.down('ControlOrMeta')
     await expect(row('Interlude').getByText('Press…'), 'a modifier alone ended the recording').toBeVisible()
-    await h.page.keyboard.up('Control')
+    await h.page.keyboard.up('ControlOrMeta')
     await h.page.keyboard.press('Z')
     await h.page.keyboard.up('Shift')
     await expect.poll(async () => (await groupNow('Interlude')).key).toBe('Z')
@@ -946,7 +946,7 @@ test.describe('Settings → Songs & lyrics', () => {
 
   test('a key with Ctrl or Alt is not a section key, and a key that is not a character cannot be one', async () => {
     await set('Interlude').click()
-    await h.page.keyboard.press('Control+V')
+    await h.page.keyboard.press('ControlOrMeta+V')
     await expect(toast(/A section key is pressed on its own/)).toBeVisible()
     await set('Interlude').click()
     await h.page.keyboard.press('ArrowLeft')

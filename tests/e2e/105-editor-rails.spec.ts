@@ -485,7 +485,7 @@ for (const mode of MODES) {
       // Undo and both redos, on Y.
       await h.page.keyboard.press('ControlOrMeta+z')
       await expect.poll(() => layerNames(editor)).toEqual(yBefore)
-      await h.page.keyboard.press('Control+y')
+      await h.page.keyboard.press('ControlOrMeta+y')
       await expect.poll(() => layerNames(editor)).toEqual([...yBefore, BOX])
       await h.page.keyboard.press('ControlOrMeta+z')
       await expect.poll(() => layerNames(editor)).toEqual(yBefore)

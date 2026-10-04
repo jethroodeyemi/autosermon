@@ -262,7 +262,7 @@ test.describe('slide context menu', () => {
     await menuItem('Duplicate').click()
     await expect.poll(slideCount).toBe(before + 1)
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect.poll(slideCount).toBe(before)
   })
 

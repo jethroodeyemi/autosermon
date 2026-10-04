@@ -159,7 +159,7 @@ test.describe('with PowerPoint', () => {
     await expect(notes).toHaveValue(/Speak to the mountain/)
     await notes.press('End')
     await notes.pressSequentially(' Point to Mark 11:23.')
-    await page.keyboard.press('Control+S')
+    await page.keyboard.press('ControlOrMeta+S')
     await expect
       .poll(async () => {
         const after = await invoke<LibrarySnapshot>(page, 'library:snapshot')

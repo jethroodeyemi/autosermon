@@ -252,7 +252,7 @@ test.describe('saving', () => {
     await box('Words').press('Enter')
     await box('Words').pressSequentially('second line')
     await expect(dialog()).toBeVisible()
-    await box('Words').press('Control+Enter')
+    await box('Words').press('ControlOrMeta+Enter')
     await expect(dialog()).toHaveCount(0)
     await expect.poll(async () => layerTexts((await slides())[0])[0]).toBe('First line\nsecond line')
   })

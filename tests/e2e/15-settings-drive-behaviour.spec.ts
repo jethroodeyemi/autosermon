@@ -181,12 +181,12 @@ test.describe('hotkeys: enable flag', () => {
 
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+K', enabled: false } } })
     await h.page.waitForTimeout(200)
-    await h.page.keyboard.press('Control+k')
+    await h.page.keyboard.press('ControlOrMeta+k')
     await expect(palette).toBeHidden()
 
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+K', enabled: true } } })
     await h.page.waitForTimeout(200)
-    await h.page.keyboard.press('Control+k')
+    await h.page.keyboard.press('ControlOrMeta+k')
     await expect(palette).toBeVisible()
     await h.page.keyboard.press('Escape')
   })

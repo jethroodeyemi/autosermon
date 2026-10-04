@@ -312,7 +312,7 @@ test('each screen paints only the layers it is given', async () => {
   for (const win of [winA, winB]) await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Your church')
 
   // Props off on B, from the Layers matrix in Settings › Outputs.
-  await h.page.keyboard.press('Control+Comma')
+  await h.page.keyboard.press('ControlOrMeta+Comma')
   await h.page.locator('nav[aria-label="Settings sections"] button', { hasText: 'Outputs' }).click()
   const box = h.page.locator(`input[aria-label="Props on ${P} B"]`)
   await expect(box).toBeChecked()

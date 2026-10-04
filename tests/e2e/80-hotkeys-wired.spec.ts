@@ -38,7 +38,7 @@ const setStore = (fn: string, ...args: unknown[]): Promise<void> =>
 const keysFor = (chord: string): string =>
   chord
     .split('+')
-    .map((part) => (part === 'Mod' ? 'Control' : part === ',' ? 'Comma' : part.length === 1 ? part.toLowerCase() : part))
+    .map((part) => (part === 'Mod' ? 'ControlOrMeta' : part === ',' ? 'Comma' : part.length === 1 ? part.toLowerCase() : part))
     .join('+')
 
 let deck: ServiceItem

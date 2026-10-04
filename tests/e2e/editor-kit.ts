@@ -573,7 +573,7 @@ export class Rig {
   }
 
   async select(layerId: string, extend = false): Promise<void> {
-    await this.layerRow(layerId).click(extend ? { modifiers: ['Control'] } : undefined)
+    await this.layerRow(layerId).click(extend ? { modifiers: ['ControlOrMeta'] } : undefined)
   }
 
   async tab(name: 'Text' | 'Layer' | 'Slide' | 'HTML' | 'Canvas'): Promise<void> {
@@ -602,7 +602,7 @@ export class Rig {
   /** Types a number char by char, as a person does, and leaves the field. */
   async type(field: Locator, text: string, leave = true): Promise<void> {
     await field.click()
-    await field.press('Control+A')
+    await field.press('ControlOrMeta+A')
     await field.press('Delete')
     if (text !== '') await field.pressSequentially(text)
     if (leave) await field.press('Enter')

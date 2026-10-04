@@ -101,7 +101,7 @@ test.describe('deck keys', () => {
     )
     await open(it)
     await card(1).click()
-    await card(2).click({ modifiers: ['Control'] })
+    await card(2).click({ modifiers: ['ControlOrMeta'] })
 
     await deckKey({ key: 'Delete' })
     const dialog = h.page.getByRole('dialog', { name: 'Delete slides' })

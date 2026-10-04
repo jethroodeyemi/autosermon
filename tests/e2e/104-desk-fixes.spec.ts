@@ -218,7 +218,7 @@ test.describe('editing a slide’s words', () => {
   test('what is typed, line breaks included, is what is saved', async () => {
     const editable = h.page.locator('[data-editing-text]')
     await editable.press('End')
-    await h.page.keyboard.press('Control+End')
+    await h.page.keyboard.press('ControlOrMeta+End')
     await h.page.keyboard.type(' Amen')
     await h.page.keyboard.press('Enter')
     await h.page.keyboard.type('Hallelujah')

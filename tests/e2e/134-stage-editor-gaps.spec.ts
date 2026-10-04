@@ -146,13 +146,13 @@ async function reset(): Promise<void> {
 }
 
 const save = async (): Promise<void> => {
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
 }
 
 async function setHex(field: Locator, hex: string): Promise<void> {
   await field.click()
-  await field.press('Control+A')
+  await field.press('ControlOrMeta+A')
   await field.pressSequentially(hex, { delay: 15 })
   await field.press('Tab')
 }
@@ -276,7 +276,7 @@ test('an object’s menu: Copy then Paste, Duplicate, Cut, Hide and Show, the fo
 test('two objects picked with Ctrl drag together, by the same amount', async () => {
   await reset()
   await region('Alpha').click()
-  await region('Beta').click({ modifiers: ['Control'] })
+  await region('Beta').click({ modifiers: ['ControlOrMeta'] })
   await expect(editor().locator('[data-stage-rect]')).toContainText('2 selected')
   await drag(region('Alpha'), 96, 48)
   await save()

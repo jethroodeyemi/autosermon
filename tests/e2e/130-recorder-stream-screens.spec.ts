@@ -747,7 +747,7 @@ test.describe('the Stream screen', () => {
     const rate = h.page.getByRole('spinbutton', { name: 'Rate in frames' })
     await expect(rate).toHaveValue('25')
     await rate.click()
-    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.press('ControlOrMeta+A')
     await h.page.keyboard.type('1')
     await h.page.keyboard.type('2')
     await h.page.waitForTimeout(500)
@@ -757,7 +757,7 @@ test.describe('the Stream screen', () => {
     await expect(h.page.getByText('0.40s')).toBeVisible()
     // Leaving the field sends it too.
     await rate.click()
-    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.press('ControlOrMeta+A')
     await h.page.keyboard.type('30')
     await h.page.waitForTimeout(300)
     expect((await me()).rate).toBe(12)
@@ -765,7 +765,7 @@ test.describe('the Stream screen', () => {
     await expect.poll(async () => (await me()).rate).toBe(30)
     // It can be emptied and typed again, and Escape gives the number back.
     await rate.click()
-    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.press('ControlOrMeta+A')
     await h.page.keyboard.press('Backspace')
     await expect(rate).toHaveValue('')
     await h.page.keyboard.type('8')
@@ -773,7 +773,7 @@ test.describe('the Stream screen', () => {
     await expect(rate).toHaveValue('30')
     expect((await me()).rate).toBe(30)
     // A number outside 1 to 250 is not sent.
-    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.press('ControlOrMeta+A')
     await h.page.keyboard.type('999')
     await h.page.keyboard.press('Enter')
     await h.page.waitForTimeout(300)

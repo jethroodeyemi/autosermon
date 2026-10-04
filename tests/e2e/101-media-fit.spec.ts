@@ -384,7 +384,7 @@ test('a slide background takes every fit from the inspector, on the canvas and o
   await expect
     .poll(() => paintedIn(h.page, CANVAS, 'background'))
     .toMatchObject(expected('custom', 'background', { scale: 1, x: 0, y: 0 }))
-  await h.page.keyboard.press('Control+z')
+  await h.page.keyboard.press('ControlOrMeta+z')
   await expect.poll(() => paintedIn(h.page, CANVAS, 'background')).toMatchObject(expected('custom', 'background', BG_CROP))
   await save()
   await expect.poll(async () => (await saved()).slides[0]!.background).toMatchObject({ fit: 'custom', crop: BG_CROP })

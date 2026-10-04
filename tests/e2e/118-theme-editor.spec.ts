@@ -132,7 +132,7 @@ test('a font size is kept as it is typed, clamped when the field is left, and sa
   await size.fill('')
   await size.pressSequentially('64')
   await size.press('Enter')
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect.poll(async () => (await layouts()).some((l) => l.regions.some((r) => r.style.fontSize === 64))).toBe(true)
   await leaveEditor()
 })
@@ -156,7 +156,7 @@ test('the gradient colours take a whole hex colour and nothing else', async () =
   await accent.fill('#ff0000')
   await depth.fill('0000ff')
   await depth.press('Enter')
-  await h.page.keyboard.press('Control+s')
+  await h.page.keyboard.press('ControlOrMeta+s')
   await expect
     .poll(async () => (await layouts()).some((l) => l.background.value.includes('#ff0000') && l.background.value.includes('#0000ff')))
     .toBe(true)

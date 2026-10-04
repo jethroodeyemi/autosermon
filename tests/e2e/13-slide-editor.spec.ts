@@ -145,13 +145,13 @@ test.describe('history', () => {
     await tool('Text box').click()
     await expect.poll(layerCount).toBe(before + 1)
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect.poll(layerCount).toBe(before)
 
-    await h.page.keyboard.press('Control+Shift+z')
+    await h.page.keyboard.press('ControlOrMeta+Shift+z')
     await expect.poll(layerCount).toBe(before + 1)
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect.poll(layerCount).toBe(before)
   })
 })
@@ -265,7 +265,7 @@ test.describe('slides panel', () => {
     await h.page.locator('button[title="Add slide"]').click()
     await expect.poll(count).toBe(before + 1)
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect.poll(count).toBe(before)
   })
 })

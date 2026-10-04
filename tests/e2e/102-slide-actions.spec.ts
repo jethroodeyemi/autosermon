@@ -89,8 +89,8 @@ const selectedNow = (): Promise<number[]> =>
 async function multiSelect(indices: number[]): Promise<void> {
   const want = new Set(indices)
   const have = new Set(await selectedNow())
-  for (const i of [...want].filter((i) => !have.has(i))) await card(i).click({ modifiers: ['Control'] })
-  for (const i of [...have].filter((i) => !want.has(i))) await card(i).click({ modifiers: ['Control'] })
+  for (const i of [...want].filter((i) => !have.has(i))) await card(i).click({ modifiers: ['ControlOrMeta'] })
+  for (const i of [...have].filter((i) => !want.has(i))) await card(i).click({ modifiers: ['ControlOrMeta'] })
   await expect.poll(selectedNow).toEqual([...want].sort((a, b) => a - b))
 }
 

@@ -39,7 +39,7 @@ test('navigates between every workspace', async () => {
 test('opens and closes the command palette with the keyboard', async () => {
   const { page } = h
 
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('ControlOrMeta+k')
   await expect(page.getByPlaceholder(/Search title, artist, lyric/i)).toBeVisible()
 
   await page.keyboard.press('Escape')
@@ -49,7 +49,7 @@ test('opens and closes the command palette with the keyboard', async () => {
 test('command palette finds a seeded item and opens it', async () => {
   const { page } = h
 
-  await page.keyboard.press('Control+k')
+  await page.keyboard.press('ControlOrMeta+k')
   const input = page.getByPlaceholder(/Search title, artist, lyric/i)
   await input.fill('Amazing')
   await page.waitForTimeout(350)

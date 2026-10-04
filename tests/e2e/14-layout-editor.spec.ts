@@ -308,12 +308,12 @@ test.describe('keys', () => {
     for (let i = 0; i < 3; i += 1) await h.page.keyboard.press('ArrowLeft')
     await expect.poll(async () => x(await place.innerText())).toBe(Math.max(0, x(start) - 3))
     // A run of presses is one step back.
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect(place).toHaveText(start)
-    await h.page.keyboard.press('Control+y')
+    await h.page.keyboard.press('ControlOrMeta+y')
     await expect.poll(async () => x(await place.innerText())).toBe(Math.max(0, x(start) - 3))
-    await h.page.keyboard.press('Control+Shift+z')
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+Shift+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await expect(place).toHaveText(start)
 
     // Shift+B is the live blackout everywhere else; here it does nothing to the room.
@@ -325,13 +325,13 @@ test.describe('keys', () => {
     const before = JSON.stringify(await layouts())
     await h.page.getByText('Show on output', { exact: true }).click()
     await expect(h.page.getByText('Unsaved', { exact: true })).toBeVisible()
-    await h.page.keyboard.press('Control+s')
+    await h.page.keyboard.press('ControlOrMeta+s')
     await expect(h.page.getByText('Unsaved', { exact: true })).toHaveCount(0)
     await expect.poll(() => storeState<boolean>(h.page, 'layoutOpen')).toBe(true)
     await expect.poll(async () => JSON.stringify(await layouts()) !== before).toBe(true)
     // And put back as it was.
     await h.page.getByText('Show on output', { exact: true }).click()
-    await h.page.keyboard.press('Control+s')
+    await h.page.keyboard.press('ControlOrMeta+s')
     await expect.poll(async () => JSON.stringify(await layouts())).toBe(before)
     await closeLayout()
   })

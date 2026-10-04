@@ -69,10 +69,10 @@ async function multiSelect(indices: number[]): Promise<void> {
   const want = new Set(indices)
   const have = new Set(await selectedNow())
   for (const i of [...want].filter((i) => !have.has(i))) {
-    await slideCard(i).click({ modifiers: ['Control'] })
+    await slideCard(i).click({ modifiers: ['ControlOrMeta'] })
   }
   for (const i of [...have].filter((i) => !want.has(i))) {
-    await slideCard(i).click({ modifiers: ['Control'] })
+    await slideCard(i).click({ modifiers: ['ControlOrMeta'] })
   }
   await h.page.waitForTimeout(150)
   expect(await selectedNow()).toEqual([...want].sort((a, b) => a - b))
@@ -141,7 +141,7 @@ test.describe('single click goes live', () => {
 
   test('shift-click extends a range without sending anything live', async () => {
     await invoke(h.page, 'program:clear')
-    await slideCard(0).click({ modifiers: ['Control'] })
+    await slideCard(0).click({ modifiers: ['ControlOrMeta'] })
     await slideCard(2).click({ modifiers: ['Shift'] })
     await h.page.waitForTimeout(200)
 

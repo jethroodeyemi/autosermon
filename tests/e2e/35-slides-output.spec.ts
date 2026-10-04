@@ -979,7 +979,7 @@ test.describe('drag reorder', () => {
     const after = await slideLabels()
     expect(after, 'the dragged slide should be last now').toEqual([...before.slice(1), before[0]])
 
-    await h.page.keyboard.press('Control+z')
+    await h.page.keyboard.press('ControlOrMeta+z')
     await h.page.waitForTimeout(300)
     expect(await slideLabels(), 'undo should restore the original order').toEqual(before)
   })

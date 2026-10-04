@@ -371,7 +371,7 @@ test.describe('dialog Cancel', () => {
     const it = await saveItem(item('136 Delete Cancel', [textSlide('Keep one'), textSlide('Keep two')]))
     await open(it)
     await card(0).click()
-    await card(1).click({ modifiers: ['Control'] })
+    await card(1).click({ modifiers: ['ControlOrMeta'] })
     await deckKey({ key: 'Delete' })
     const dialog = h.page.getByRole('dialog', { name: 'Delete slides' })
     await expect(dialog).toBeVisible()
@@ -479,7 +479,7 @@ test.describe('deck background menu', () => {
     await card(0).click()
     await backgroundContext()
     await h.page.getByRole('menuitem', { name: 'Select all' }).click()
-    await card(0).click({ modifiers: ['Control'] })
+    await card(0).click({ modifiers: ['ControlOrMeta'] })
     // All three are selected: Ctrl-click on an already-selected card removes
     // only that one, leaving the other two still marked.
     await expect.poll(async () => (await currentItem(it.id)).slides).toHaveLength(3)

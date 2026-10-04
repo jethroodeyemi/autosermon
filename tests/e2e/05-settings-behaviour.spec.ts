@@ -175,11 +175,11 @@ test.describe('hotkey settings', () => {
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+J', enabled: true } } })
     await page.waitForTimeout(150)
 
-    await page.keyboard.press('Control+j')
+    await page.keyboard.press('ControlOrMeta+j')
     await expect(page.getByPlaceholder(/Search title, artist, lyric/i)).toBeVisible()
     await page.keyboard.press('Escape')
 
-    await page.keyboard.press('Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     await expect(page.getByPlaceholder(/Search title, artist, lyric/i)).toBeHidden()
 
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+K', enabled: true } } })
@@ -191,12 +191,12 @@ test.describe('hotkey settings', () => {
 
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+K', enabled: false } } })
     await page.waitForTimeout(150)
-    await page.keyboard.press('Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     await expect(page.getByPlaceholder(/Search title, artist, lyric/i)).toBeHidden()
 
     await patch({ hotkeys: { ...before.hotkeys, slideSearch: { key: 'Mod+K', enabled: true } } })
     await page.waitForTimeout(150)
-    await page.keyboard.press('Control+k')
+    await page.keyboard.press('ControlOrMeta+k')
     await expect(page.getByPlaceholder(/Search title, artist, lyric/i)).toBeVisible()
     await page.keyboard.press('Escape')
   })

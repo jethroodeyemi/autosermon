@@ -413,7 +413,7 @@ for (const c of DIALOGS) {
 /** Picks layers from the list the way a user does: a click, then Ctrl-clicks. */
 async function pickRows(scope: Locator, ids: string[]): Promise<void> {
   for (const [n, id] of ids.entries()) {
-    await scope.locator(`[data-editor-layer="${id}"] button[class*="layerMain"]`).click({ modifiers: n === 0 ? [] : ['Control'] })
+    await scope.locator(`[data-editor-layer="${id}"] button[class*="layerMain"]`).click({ modifiers: n === 0 ? [] : ['ControlOrMeta'] })
   }
 }
 
@@ -491,15 +491,15 @@ test('Ctrl-clicking a picked layer on the canvas takes it out of the selection',
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
 
   const a = await onScreen(...INSIDE_A)
-  await h.page.keyboard.down('Control')
+  await h.page.keyboard.down('ControlOrMeta')
   await h.page.mouse.click(a.x, a.y)
-  await h.page.keyboard.up('Control')
+  await h.page.keyboard.up('ControlOrMeta')
   await expect.poll(() => pickedRows(scope), 'A was not taken out of the selection').toEqual([`${P}-b`])
 
   // And Ctrl-clicking one that is not picked adds it.
-  await h.page.keyboard.down('Control')
+  await h.page.keyboard.down('ControlOrMeta')
   await h.page.mouse.click(a.x, a.y)
-  await h.page.keyboard.up('Control')
+  await h.page.keyboard.up('ControlOrMeta')
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
   expect(await unsaved(scope).count(), 'picking layers marked the slide unsaved').toBe(0)
 })
@@ -602,7 +602,7 @@ test('the layer menu acts on every layer picked, as its shortcuts do', async () 
     `${P} B copy`
   ])
   expect(await pickedRows(scope)).toHaveLength(2)
-  await h.page.keyboard.press('Control+d')
+  await h.page.keyboard.press('ControlOrMeta+d')
   await expect.poll(() => layerIds(scope), 'Ctrl+D and Duplicate disagree about the copies').toHaveLength(7)
   expect(await scope.locator('[data-editor-layer] [class*="layerName"]').allTextContents()).toEqual([
     `${P} A`,
@@ -657,7 +657,7 @@ test('a copy of a linked text box is not linked, so the other slides are not ove
   await expect(linked, 'the original lost its link').toBeChecked()
 
   // Ctrl+D copies the same way.
-  await h.page.keyboard.press('Control+d')
+  await h.page.keyboard.press('ControlOrMeta+d')
   await expect.poll(() => layerIds(scope)).toHaveLength(5)
   await expect(linked).not.toBeChecked()
 })

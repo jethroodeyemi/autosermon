@@ -176,7 +176,7 @@ test('font family and colour', async () => {
 
   // A typed hex is applied only once it is a colour, and the field is not rewritten under the cursor.
   await hex.click()
-  await hex.press('Control+A')
+  await hex.press('ControlOrMeta+A')
   await hex.press('Delete')
   await hex.pressSequentially('#')
   await expect(hex).toHaveValue('#')
@@ -213,7 +213,7 @@ test('size is what is typed, and empty is automatic', async () => {
 
   // 120 typed a digit at a time stays 120: the 1 and the 12 on the way are not sizes.
   await size.click()
-  await size.press('Control+A')
+  await size.press('ControlOrMeta+A')
   await size.press('Delete')
   await size.pressSequentially('120')
   await expect(size).toHaveValue('120')
@@ -1040,7 +1040,7 @@ test('linked text: words and style are shared across slides until it is unlinked
   // So do the words, typed on the canvas.
   const typeOnCanvas = async (id: string, words: string): Promise<void> => {
     await rig.page.locator(`${CANVAS} [data-slide-layer="${id}"]`).dblclick()
-    await rig.page.keyboard.press('Control+A')
+    await rig.page.keyboard.press('ControlOrMeta+A')
     await rig.page.keyboard.type(words)
   }
   await typeOnCanvas(L1, 'Amazing grace')
