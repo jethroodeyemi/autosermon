@@ -255,11 +255,17 @@ const Engine: React.FC = () => {
     if (auto.vision === 'offline') {
       const w = (watcher.current ??= new Watcher())
       void w.load().then(() => reportNow.current())
+      let told = w.error
       const t = setInterval(() => {
         const sources = lookRef.current()
         w.forget(sources.map((x) => x.key))
         const seen = w.look(sources)
         if (Object.keys(seen).length) void window.autosermon['stream:engineSignals'](seen)
+        // A detector that loads and then fails on every frame says so too.
+        if (w.error !== told) {
+          told = w.error
+          reportNow.current()
+        }
       }, WATCH_MS)
       return () => clearInterval(t)
     }

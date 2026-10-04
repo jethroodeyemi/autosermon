@@ -23,7 +23,9 @@ import {
 import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
-import { textStyleToCss } from './textCss'
+import { htmlLayerShadowMarkup } from '@shared/html-layer'
+import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
+import { slideTextCss } from './textCss'
 import { ScrollingText } from './ScrollingText'
 import { MediaFrame } from './MediaFrame'
 
@@ -443,7 +445,9 @@ const StillText: React.FC<{
     scale
   ], layer.style.fontFamily, deferFit)
 
-  const css = textStyleToCss(layer.style, scale)
+  const css = slideTextCss(layer.style, scale)
+  // Tracking is in ems of the type, so it is set where the size is: on the box it was ems of the box's own 12px.
+  const tracking = css.letterSpacing
   const typing = editing && !!onEditText
 
   return (
@@ -451,12 +455,12 @@ const StillText: React.FC<{
       ref={boxRef}
       style={{
         ...css,
+        letterSpacing: undefined,
         width: '100%',
         height: '100%',
         display: 'flex',
         flexDirection: 'column',
         overflow: 'hidden',
-        opacity: layer.style.boxBackground ? layer.style.boxOpacity / 100 : undefined,
         outline: typing ? '1px solid rgba(255,255,255,.45)' : undefined,
         outlineOffset: typing ? -1 : undefined
       }}
@@ -472,6 +476,7 @@ const StillText: React.FC<{
           innerRef={innerRef}
           text={layer.text}
           fontSize={fitted}
+          letterSpacing={tracking}
           onChange={(text) => onEditText?.(layer.id, text)}
         />
       ) : (
@@ -479,6 +484,7 @@ const StillText: React.FC<{
         ref={innerRef}
         style={{
           fontSize: fitted,
+          letterSpacing: tracking,
           whiteSpace: 'pre-wrap',
           textWrap: 'balance',
           /*
@@ -527,8 +533,9 @@ const EditableText: React.FC<{
   innerRef: React.RefObject<HTMLDivElement>
   text: string
   fontSize: number
+  letterSpacing?: React.CSSProperties['letterSpacing']
   onChange: (text: string) => void
-}> = ({ innerRef, text, fontSize, onChange }) => {
+}> = ({ innerRef, text, fontSize, letterSpacing, onChange }) => {
   const initial = useRef(text)
   useLayoutEffect(() => {
     const el = innerRef.current
@@ -556,6 +563,7 @@ const EditableText: React.FC<{
       onDoubleClick={(e) => e.stopPropagation()}
       style={{
         fontSize,
+        letterSpacing,
         whiteSpace: 'pre-wrap',
         textWrap: 'balance',
         overflowWrap: 'anywhere',
@@ -581,6 +589,50 @@ const readEditable = (el: HTMLElement): string => {
   const text = el.innerText.replace(/\r\n?/g, '\n')
   const last = el.lastChild
   return last && last.nodeName === 'BR' && text.endsWith('\n') ? text.slice(0, -1) : text
+}
+
+/**
+ * An HTML layer, drawn in a canvas-sized box scaled with the slide.
+ *
+ * Its markup sits in a shadow root: its CSS reaches only itself, and the
+ * app's own CSS reaches nothing of it, so a stylesheet written for one slide
+ * cannot restyle the operator's window or another slide (see html-layer.ts for
+ * what is made of the markup and the CSS on the way in). Its pixels are canvas
+ * units, scaled like every other layer's: a 96px heading is 96px of a 1920px
+ * slide in the thumbnail, the editor and the projector alike.
+ */
+export const HtmlLayerView: React.FC<{ html: string; css: string; width: number; height: number; scale: number }> = ({
+  html,
+  css,
+  width,
+  height,
+  scale
+}) => {
+  const host = useRef<HTMLDivElement>(null)
+  const markup = useMemo(() => htmlLayerShadowMarkup({ html, css }), [html, css])
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!el) return
+    const root = el.shadowRoot ?? el.attachShadow({ mode: 'open' })
+    root.innerHTML = markup
+  }, [markup])
+  return (
+    <div style={{ width: '100%', height: '100%', overflow: 'hidden', position: 'relative' }}>
+      <div
+        ref={host}
+        data-html-layer=""
+        style={{
+          position: 'absolute',
+          left: 0,
+          top: 0,
+          width,
+          height,
+          transform: `scale(${scale})`,
+          transformOrigin: '0 0'
+        }}
+      />
+    </div>
+  )
 }
 
 const LayerView: React.FC<{
@@ -617,28 +669,34 @@ const LayerView: React.FC<{
       const overrun = timerSeconds < 0
       const value =
         layer.format === 'hms'
-          ? new Date(Math.abs(timerSeconds) * 1000).toISOString().slice(11, 19)
+          ? `${overrun ? '-' : ''}${new Date(Math.abs(Math.trunc(timerSeconds)) * 1000).toISOString().slice(11, 19)}`
           : timerDisplay(timerSeconds)
-      const css = textStyleToCss(layer.style, scale)
+      // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
+      const css = slideTextCss(layer.style, scale)
+      const tracking = css.letterSpacing
+      const align = layer.style.align
       return (
         <div
+          data-timer-blink={overrun && layer.onOverrun === 'blink' ? '' : undefined}
           style={{
             ...css,
+            letterSpacing: undefined,
             width: '100%',
             height: '100%',
             display: 'flex',
             flexDirection: 'column',
-            alignItems: 'center',
-            fontFamily: "'Geist Mono', monospace",
+            alignItems: align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center',
             fontVariantNumeric: 'tabular-nums',
             color: overrun && layer.onOverrun === 'color' ? '#e5484d' : layer.style.color,
             animation: overrun && layer.onOverrun === 'blink' ? 'pulse 1s infinite' : undefined
           }}
         >
           {layer.showSessionName && timerLabel && (
-            <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale * 0.18, opacity: 0.7 }}>{timerLabel}</span>
+            <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale * 0.18, opacity: 0.7, letterSpacing: tracking }}>
+              {timerLabel}
+            </span>
           )}
-          <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale }}>
+          <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale, letterSpacing: tracking }}>
             {timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun ? '' : value}
           </span>
         </div>
@@ -646,14 +704,7 @@ const LayerView: React.FC<{
     }
 
     case 'html':
-      return (
-        <div
-          style={{ width: '100%', height: '100%', overflow: 'hidden' }}
-          // The HTML layer is authored by the operator in their own app; this is
-          // the documented purpose of the layer type.
-          dangerouslySetInnerHTML={{ __html: `<style>${layer.css}</style>${layer.html}` }}
-        />
-      )
+      return <HtmlLayerView html={layer.html} css={layer.css} width={layer.rect.w} height={layer.rect.h} scale={scale} />
 
     case 'icon':
       return (
@@ -673,17 +724,29 @@ const LayerView: React.FC<{
       )
 
     case 'shape': {
+      if (isPolygonShape(layer.shape)) {
+        // Drawn as a polygon in canvas units so the stroke follows the outline (a clip-path cut it off).
+        const sw = layer.stroke && layer.stroke.width > 0 ? layer.stroke.width : 0
+        return (
+          <svg
+            width="100%"
+            height="100%"
+            viewBox={`0 0 ${layer.rect.w} ${layer.rect.h}`}
+            preserveAspectRatio="none"
+            style={{ display: 'block', overflow: 'visible' }}
+          >
+            <polygon
+              points={polygonPoints(layer.shape, layer.rect.w, layer.rect.h, sw)}
+              fill={layer.fill}
+              stroke={sw ? layer.stroke?.color : 'none'}
+              strokeWidth={sw || undefined}
+              strokeLinejoin="round"
+            />
+          </svg>
+        )
+      }
       const radius =
         layer.shape === 'circle' || layer.shape === 'ellipse' ? '50%' : `${layer.radius * scale}px`
-      if (layer.shape === 'triangle' || layer.shape === 'star' || layer.shape === 'arrow') {
-        const clip =
-          layer.shape === 'triangle'
-            ? 'polygon(50% 0%, 100% 100%, 0% 100%)'
-            : layer.shape === 'arrow'
-              ? 'polygon(0% 30%, 60% 30%, 60% 0%, 100% 50%, 60% 100%, 60% 70%, 0% 70%)'
-              : 'polygon(50% 0%,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)'
-        return <div style={{ width: '100%', height: '100%', background: layer.fill, clipPath: clip }} />
-      }
       return (
         <div
           style={{
@@ -814,6 +877,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
         .map((layer) => (
           <div
             key={layer.id}
+            data-slide-layer={layer.id}
             onClick={
               onSelectLayer
                 ? (e) => {

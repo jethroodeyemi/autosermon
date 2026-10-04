@@ -134,7 +134,12 @@ export const AppMultiview: React.FC<{
   return (
     <div className={css.multiview}>
       <div className={css.monitors} ref={monRef}>
-        <div className={cx(css.tile, css.tilePreview)} data-monitor="preview" onDoubleClick={() => state.preview && onProgram(state.preview)}>
+        <div
+          className={cx(css.tile, css.tilePreview)}
+          data-monitor="preview"
+          title={state.preview ? 'Double-click to cut to air' : undefined}
+          onDoubleClick={() => state.preview && onProgram(state.preview)}
+        >
           {state.preview && <SourcePicture source={state.preview} settings={settings} feeds={feeds} width={half} />}
           <span className={cx(css.monitorTitle, css.monitorTitlePreview)}>PREVIEW</span>
         </div>

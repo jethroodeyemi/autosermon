@@ -758,7 +758,7 @@ test('Export images stops when the save before it fails, and goes on when it wor
 
   // The same click once the library takes the save: saved, then exported.
   await exportButton.click()
-  await expect(toast(/^Exported to /)).toBeVisible()
+  await expect(toast(/^Exported \d+ slide images? to /)).toBeVisible()
   await expect(unsaved(scope)).toHaveCount(0)
   expect((await savedItem()).slides[0].layers).toHaveLength(4)
 })
