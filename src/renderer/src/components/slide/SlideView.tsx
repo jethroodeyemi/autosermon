@@ -581,7 +581,7 @@ const TimerLayerView: React.FC<{
       }}
     >
       {shown && (
-        <span style={{ flex: 'none', fontSize: fitted * 0.18, opacity: 0.7, letterSpacing: tracking }}>
+        <span data-timer-label="" style={{ flex: 'none', fontSize: fitted * 0.18, opacity: 0.7, letterSpacing: tracking }}>
           {timerLabel}
         </span>
       )}
@@ -591,7 +591,7 @@ const TimerLayerView: React.FC<{
         ref={boxRef}
         style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column', alignItems: crossAlign }}
       >
-        <span ref={innerRef} style={{ fontSize: fitted, letterSpacing: tracking }}>
+        <span ref={innerRef} data-timer-digits="" style={{ fontSize: fitted, letterSpacing: tracking }}>
           {displayed}
         </span>
       </div>

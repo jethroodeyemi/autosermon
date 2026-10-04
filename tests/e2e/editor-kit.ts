@@ -262,8 +262,8 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       const shapeEl = !poly && !leafEl && !sc && !html && !mediaEl && !iconEl && first ? first : null
       const timerEl =
         first && getComputedStyle(first).fontVariantNumeric.includes('tabular-nums') && first.querySelector('span') ? first : null
-      const timerSpans = timerEl ? Array.from(timerEl.querySelectorAll<HTMLElement>(':scope > span')) : []
-      const timerDigits = timerSpans[timerSpans.length - 1]
+      const timerDigits = timerEl?.querySelector<HTMLElement>('[data-timer-digits]') ?? undefined
+      const timerLabelEl = timerEl?.querySelector<HTMLElement>('[data-timer-label]') ?? null
       return {
         unit,
         wrap: {
@@ -362,10 +362,10 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
         timer: timerEl
           ? {
               text: timerDigits?.textContent ?? '',
-              label: timerSpans.length > 1 ? (timerSpans[0].textContent ?? '') : null,
-              digitSize: parseFloat(getComputedStyle(timerDigits).fontSize),
-              labelSize: timerSpans.length > 1 ? parseFloat(getComputedStyle(timerSpans[0]).fontSize) : 0,
-              letterSpacing: parseFloat(getComputedStyle(timerDigits).letterSpacing) || 0,
+              label: timerLabelEl ? (timerLabelEl.textContent ?? '') : null,
+              digitSize: timerDigits ? parseFloat(getComputedStyle(timerDigits).fontSize) : 0,
+              labelSize: timerLabelEl ? parseFloat(getComputedStyle(timerLabelEl).fontSize) : 0,
+              letterSpacing: timerDigits ? parseFloat(getComputedStyle(timerDigits).letterSpacing) || 0 : 0,
               alignItems: getComputedStyle(timerEl).alignItems,
               blink: timerEl.hasAttribute('data-timer-blink')
             }
