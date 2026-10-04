@@ -388,9 +388,7 @@ test('the Text tab: font, align, case, colour, line height, padding, outline and
   await panel.getByTitle('Lowercase').click()
   await expect(box).toHaveCSS('text-transform', 'lowercase')
 
-  // Transparent fill on, then off: off is by design back to white (owner
-  // decision, not a bug), so the colour wanted for the rest of this test is
-  // set after, not before.
+  // Transparent fill on, then off (134 proves off brings back the colour it had).
   await panel.getByLabel('Transparent fill (outline only)').check()
   await expect(box).toHaveCSS('color', 'rgba(0, 0, 0, 0)')
   await panel.getByLabel('Transparent fill (outline only)').uncheck()
