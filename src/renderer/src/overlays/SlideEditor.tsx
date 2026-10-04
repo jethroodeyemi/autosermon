@@ -332,12 +332,22 @@ const makeMedia = (kind: 'image' | 'video', assetId: string | null, url: string 
 /** What a pick from the media window is for; see the round-trip in the editor. */
 type MediaPurpose = 'layer' | 'layerFile' | 'background'
 
-const cloneLayer = (l: Layer): Layer => ({
-  ...l,
-  id: newId(),
-  name: `${l.name} copy`,
-  rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 }
-})
+const cloneLayer = (l: Layer): Layer =>
+  ({
+    ...l,
+    id: newId(),
+    name: `${l.name} copy`,
+    rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 },
+    // A copy on the same slide is not a second box mirrored across the deck.
+    ...(l.kind === 'text' ? { linkedKey: null } : {})
+  }) as Layer
+
+/** A text box's paragraphs: what is between blank lines. */
+const paragraphs = (text: string): string[] => text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
+
+/** The first text box on the slide with blank lines in it: the one "Split on blank lines" splits. */
+const splittable = (slide: Slide): TextLayer | undefined =>
+  slide.layers.find((l): l is TextLayer => l.kind === 'text' && paragraphs(l.text).length > 1)
 
 /* ============================================================== shell */
 
@@ -576,7 +586,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const commitSlides = useCallback(
     (fn: (list: Slide[]) => Slide[], coalesce?: string) => {
-      commit((d) => ({ ...d, slides: fn(d.slides) }), coalesce)
+      // The same list back is no edit: nothing to undo, nothing unsaved.
+      commit((d) => {
+        const slides = fn(d.slides)
+        return slides === d.slides ? d : { ...d, slides }
+      }, coalesce)
     },
     [commit]
   )
@@ -594,7 +608,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   )
 
   const setLayers = useCallback(
-    (next: Layer[], coalesce?: string) => updateSlideAt(slideIndex, (sl) => ({ ...sl, layers: next }), coalesce),
+    (next: Layer[], coalesce?: string) =>
+      updateSlideAt(slideIndex, (sl) => (next === sl.layers ? sl : { ...sl, layers: next }), coalesce),
     [slideIndex, updateSlideAt]
   )
 
@@ -606,6 +621,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const target = cur?.layers.find((l) => l.id === id)
         if (!cur || !target) return d
         const next = fn(target)
+        if (next === target) return d
         const list = d.slides.slice()
         list[slideIndex] = { ...cur, layers: cur.layers.map((l) => (l.id === id ? next : l)) }
         const key = next.kind === 'text' ? next.linkedKey : null
@@ -727,6 +743,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const moveSlide = useCallback(
     (from: number, to: number) => {
+      if (from === to) return
       commitSlides((list) => {
         const next = list.slice()
         const [moved] = next.splice(from, 1)
@@ -739,15 +756,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     [commitSlides]
   )
 
-  /** Splits the slide's first text box on blank lines into one slide each. */
+  /** Splits the first text box with blank lines in it into one slide per paragraph, as the menu offers when there is one. */
   const splitSlide = useCallback(
     (index: number) => {
       commitSlides((list) => {
         const src = list[index]
-        const text = src.layers.find((l): l is TextLayer => l.kind === 'text')
+        const text = src && splittable(src)
         if (!text) return list
-        const parts = text.text.split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean)
-        if (parts.length < 2) return list
+        const parts = paragraphs(text.text)
         const made = parts.map((part) => ({
           ...src,
           id: newId(),
@@ -763,23 +779,35 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     [commitSlides]
   )
 
-  const deleteSelection = useCallback(() => {
-    if (selection.length === 0) return
-    setLayers(layers.filter((l) => !selection.includes(l.id)))
-    setSelection([])
-    setEditingLayerId(null)
-  }, [layers, selection, setLayers])
+  const deleteLayers = useCallback(
+    (ids: string[]) => {
+      if (ids.length === 0) return
+      setLayers(layers.filter((l) => !ids.includes(l.id)))
+      setSelection([])
+      setEditingLayerId(null)
+    },
+    [layers, setLayers]
+  )
 
-  const duplicateSelection = useCallback(() => {
-    if (selection.length === 0) return
-    const copies = selectedLayers.map(cloneLayer)
-    setLayers([...layers, ...copies])
-    setSelection(copies.map((c) => c.id))
-  }, [layers, selection.length, selectedLayers, setLayers])
+  const deleteSelection = useCallback(() => deleteLayers(selection), [deleteLayers, selection])
+
+  /** Copies of these layers on top of the stack, picked: what Ctrl+D and the layer menu's Duplicate both do. */
+  const duplicateLayers = useCallback(
+    (ids: string[]) => {
+      const copies = layers.filter((l) => ids.includes(l.id)).map(cloneLayer)
+      if (copies.length === 0) return
+      setLayers([...layers, ...copies])
+      setSelection(copies.map((c) => c.id))
+    },
+    [layers, setLayers]
+  )
+
+  const duplicateSelection = useCallback(() => duplicateLayers(selection), [duplicateLayers, selection])
 
   const nudge = useCallback(
     (dx: number, dy: number) => {
-      if (selection.length === 0) return
+      // Locked layers stay put, and nothing to move is no edit.
+      if (!layers.some((l) => selection.includes(l.id) && !l.locked)) return
       setLayers(
         layers.map((l) =>
           selection.includes(l.id) && !l.locked
@@ -798,6 +826,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       const [moved] = next.splice(from, 1)
       if (!moved) return
       next.splice(Math.max(0, Math.min(to, next.length)), 0, moved)
+      if (next.every((l, i) => l === layers[i])) return
       setLayers(next)
     },
     [layers, setLayers]
@@ -834,7 +863,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const here = new Set((slides[target]?.layers ?? []).map((l) => l.id))
     const shift = src.some((l) => here.has(l.id)) ? 24 : 0
     const copies = src.map(
-      (l) => ({ ...structuredClone(l), id: newId(), rect: { ...l.rect, x: l.rect.x + shift, y: l.rect.y + shift } }) as Layer
+      (l) =>
+        ({
+          ...structuredClone(l),
+          id: newId(),
+          rect: { ...l.rect, x: l.rect.x + shift, y: l.rect.y + shift },
+          // Pasted beside the box it came from, it is not a second mirror of it across the deck.
+          ...(l.kind === 'text' && here.has(l.id) ? { linkedKey: null } : {})
+        }) as Layer
     )
     commitSlides((list) => {
       const next = list.length === 0 ? themeNewSlides([textSlide('')], itemTheme) : list.slice()
@@ -1477,9 +1513,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const slideMenuItems = (i: number): MenuItemSpec[] => {
     const target = slides[i]
-    const canSplit = !!target?.layers.some(
-      (l) => l.kind === 'text' && l.text.split(/\n\s*\n/).filter((p) => p.trim()).length > 1
-    )
+    const canSplit = !!target && !!splittable(target)
     return [
       {
         label: 'Go live',
@@ -1534,50 +1568,50 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   }
 
   const layerMenuItems = (id: string): MenuItemSpec[] => {
-    const index = layers.findIndex((l) => l.id === id)
-    const l = layers[index]
+    const l = layers.find((x) => x.id === id)
     if (!l) return []
+    // Right-clicking a picked layer keeps the whole selection, and the menu is for all of it, as its shortcuts are.
+    const ids = selection.includes(id) ? selection : [id]
+    const picked = layers.filter((x) => ids.includes(x.id))
+    const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
     return [
-      { label: 'Rename', onSelect: () => setRenaming({ id, name: l.name }) },
-      {
-        label: 'Duplicate',
-        right: keyLabel('Mod+D'),
-        onSelect: () => {
-          const copy = cloneLayer(l)
-          const next = layers.slice()
-          next.splice(index + 1, 0, copy)
-          setLayers(next)
-          setSelection([copy.id])
-        }
-      },
+      { label: 'Rename', disabled: picked.length > 1, onSelect: () => setRenaming({ id, name: l.name }) },
+      { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
       {
         label: 'Bring forward',
         right: keyLabel('Mod+]'),
-        disabled: index >= layers.length - 1,
-        onSelect: () => reorderLayer(index, index + 1)
+        disabled: restacked(layers, ids, 'forward') === layers,
+        onSelect: stack('forward')
       },
       {
         label: 'Bring to front',
         right: keyLabel('Mod+Shift+]'),
-        disabled: index >= layers.length - 1,
-        onSelect: () => reorderLayer(index, layers.length - 1)
+        disabled: restacked(layers, ids, 'front') === layers,
+        onSelect: stack('front')
       },
-      { label: 'Send backward', right: keyLabel('Mod+['), disabled: index <= 0, onSelect: () => reorderLayer(index, index - 1) },
-      { label: 'Send to back', right: keyLabel('Mod+Shift+['), disabled: index <= 0, onSelect: () => reorderLayer(index, 0) },
       {
-        label: l.visible ? 'Hide' : 'Show',
-        onSelect: () => updateLayer(id, (x) => ({ ...x, visible: !x.visible } as Layer))
+        label: 'Send backward',
+        right: keyLabel('Mod+['),
+        disabled: restacked(layers, ids, 'backward') === layers,
+        onSelect: stack('backward')
       },
-      { sep: true },
       {
-        label: 'Delete',
-        danger: true,
-        right: '⌫',
-        onSelect: () => {
-          setLayers(layers.filter((x) => x.id !== id))
-          setSelection((sel) => sel.filter((x) => x !== id))
+        label: 'Send to back',
+        right: keyLabel('Mod+Shift+['),
+        disabled: restacked(layers, ids, 'back') === layers,
+        onSelect: stack('back')
+      },
+      (() => {
+        // Hidden unless every one is showing, so a mixed pick is shown first and hidden by the next.
+        const hide = picked.every((x) => x.visible)
+        return {
+          label: hide ? 'Hide' : 'Show',
+          onSelect: () =>
+            setLayers(layers.map((x) => (ids.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x)))
         }
-      }
+      })(),
+      { sep: true },
+      { label: 'Delete', danger: true, right: '⌫', onSelect: () => deleteLayers(ids) }
     ]
   }
 
@@ -1605,9 +1639,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     {
       label: 'Select all layers',
       right: keyLabel('Mod+A'),
-      disabled: layers.length === 0,
+      disabled: layers.every((l) => l.locked),
       onSelect: () => {
-        setSelection(layers.map((l) => l.id))
+        // The layers Ctrl+A picks: a locked one cannot be moved, so it is not swept up.
+        setSelection(layers.filter((l) => !l.locked).map((l) => l.id))
         setPanel('layer')
       }
     },

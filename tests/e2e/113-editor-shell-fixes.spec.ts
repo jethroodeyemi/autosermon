@@ -483,3 +483,161 @@ test('Ctrl-clicking a picked layer on the canvas takes it out of the selection',
   await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
   expect(await unsaved(scope).count(), 'picking layers marked the slide unsaved').toBe(0)
 })
+
+/* ------------------------------------------------------ edits that do nothing */
+
+const slideRows = (scope: Locator): Locator => scope.locator('[data-editor-slide]')
+
+test('Split on blank lines splits the text box that has them, whichever box comes first', async () => {
+  const item = seedItem()
+  item.slides[1].layers = [
+    textLayer(`${P}-plain`, `${P} plain`, 'one paragraph only', 160, 100),
+    textLayer(`${P}-verse`, `${P} verse`, 'first part\n\nsecond part\n\nthird part', 160, 500)
+  ]
+  await invoke(h.page, 'library:saveItem', item)
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
+
+  const scope = await openItemEditor()
+  await expect(slideRows(scope)).toHaveCount(2)
+  await contextMenu(slideRows(scope).nth(1))
+  await expect(menuItem('Split on blank lines')).toBeEnabled()
+  await menuItem('Split on blank lines').click()
+
+  await expect(slideRows(scope), 'Split on blank lines did nothing').toHaveCount(4)
+  await saveButton(scope).click()
+  await expect(toast('Saved 4 slides')).toBeVisible()
+  const words = (await savedItem()).slides.map((sl) => sl.layers.filter((l) => l.kind === 'text').map((l) => (l as { text: string }).text))
+  expect(words.slice(1)).toEqual([
+    ['one paragraph only', 'first part'],
+    ['one paragraph only', 'second part'],
+    ['one paragraph only', 'third part']
+  ])
+})
+
+test('an arrow on a locked layer, and an Align that moves nothing, are not unsaved work', async () => {
+  const item = seedItem()
+  item.slides[0].layers = item.slides[0].layers.map((l) => (l.id === `${P}-words` ? ({ ...l, locked: true } as Layer) : l))
+  await invoke(h.page, 'library:saveItem', item)
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
+
+  const scope = await openItemEditor()
+  const undo = scope.getByRole('button', { name: 'Undo' })
+
+  await row(scope, `${P}-words`).locator('button[class*="layerMain"]').click()
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-words`])
+  await h.page.keyboard.press('ArrowRight')
+  await h.page.waitForTimeout(500)
+  expect(await unsaved(scope).count(), 'a locked layer was nudged, or called nudged').toBe(0)
+  expect(await undo.isDisabled(), 'the arrow made an undo step').toBe(true)
+
+  // A and B sit at the same height, so Align top has nothing to do, and Align left has.
+  await pickRows(scope, [`${P}-a`, `${P}-b`])
+  await expect(scope.getByText('2 layers selected')).toBeVisible()
+  await scope.getByRole('button', { name: 'Align top' }).click()
+  await h.page.waitForTimeout(500)
+  expect(await unsaved(scope).count(), 'an Align that moved nothing made unsaved work').toBe(0)
+  expect(await undo.isDisabled(), 'an Align that moved nothing made an undo step').toBe(true)
+  await scope.getByRole('button', { name: 'Align left' }).click()
+  await expect(unsaved(scope), 'Align left, which moves a layer, is not an edit').toBeVisible()
+})
+
+/* ---------------------------------------------------------- layer menu */
+
+const row = (scope: Locator, id: string): Locator => scope.locator(`[data-editor-layer="${id}"]`)
+const hiddenIds = (scope: Locator): Promise<string[]> =>
+  scope.locator('[data-editor-layer]:has(button[aria-pressed="true"])').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
+
+test('the layer menu acts on every layer picked, as its shortcuts do', async () => {
+  const scope = await openItemEditor()
+  await pickRows(scope, [`${P}-a`, `${P}-b`])
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
+
+  // Hide covers both, and Show brings both back.
+  await contextMenu(row(scope, `${P}-a`))
+  await menuItem('Hide').click()
+  await expect.poll(() => hiddenIds(scope), 'Hide left one of the picked layers showing').toEqual([`${P}-a`, `${P}-b`])
+  await contextMenu(row(scope, `${P}-a`))
+  await menuItem('Show').click()
+  await expect.poll(() => hiddenIds(scope)).toEqual([])
+
+  // One name cannot be given to two layers.
+  await contextMenu(row(scope, `${P}-b`))
+  await expect(menuItem('Rename')).toBeDisabled()
+  await h.page.keyboard.press('Escape')
+
+  // Send to back moves both, keeping their order: [a, b, words].
+  await contextMenu(row(scope, `${P}-b`))
+  await menuItem('Send to back').click()
+  await expect.poll(() => layerIds(scope), 'Send to back moved only the layer clicked').toEqual([`${P}-a`, `${P}-b`, `${P}-words`])
+
+  // Duplicate copies both, on top, picked: the same as Ctrl+D.
+  await contextMenu(row(scope, `${P}-a`))
+  await menuItem('Duplicate').click()
+  await expect.poll(() => layerIds(scope), 'Duplicate copied only the layer clicked').toHaveLength(5)
+  expect(await scope.locator('[data-editor-layer] [class*="layerName"]').allTextContents()).toEqual([
+    `${P} A`,
+    `${P} B`,
+    `${P} words`,
+    `${P} A copy`,
+    `${P} B copy`
+  ])
+  expect(await pickedRows(scope)).toHaveLength(2)
+  await h.page.keyboard.press('Control+d')
+  await expect.poll(() => layerIds(scope), 'Ctrl+D and Duplicate disagree about the copies').toHaveLength(7)
+  expect(await scope.locator('[data-editor-layer] [class*="layerName"]').allTextContents()).toEqual([
+    `${P} A`,
+    `${P} B`,
+    `${P} words`,
+    `${P} A copy`,
+    `${P} B copy`,
+    `${P} A copy copy`,
+    `${P} B copy copy`
+  ])
+
+  // Delete takes both of the picked copies and nothing else.
+  await contextMenu(row(scope, (await layerIds(scope))[5]))
+  await menuItem('Delete').click()
+  await expect.poll(() => layerIds(scope), 'Delete took only the layer clicked').toHaveLength(5)
+  expect(await scope.locator('[data-editor-layer] [class*="layerName"]').allTextContents()).toEqual([
+    `${P} A`,
+    `${P} B`,
+    `${P} words`,
+    `${P} A copy`,
+    `${P} B copy`
+  ])
+})
+
+test('a layer clicked in the menu that is not picked is the only one acted on', async () => {
+  const scope = await openItemEditor()
+  await pickRows(scope, [`${P}-a`, `${P}-b`])
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
+
+  await contextMenu(row(scope, `${P}-words`))
+  await menuItem('Hide').click()
+  await expect.poll(() => hiddenIds(scope)).toEqual([`${P}-words`])
+  expect(await pickedRows(scope), 'the right-click did not pick the layer under it').toEqual([`${P}-words`])
+})
+
+test('a copy of a linked text box is not linked, so the other slides are not overwritten by it', async () => {
+  const item = seedItem()
+  for (const sl of item.slides) sl.layers = sl.layers.map((l) => (l.kind === 'text' ? ({ ...l, linkedKey: 'main' } as Layer) : l))
+  await invoke(h.page, 'library:saveItem', item)
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
+
+  const scope = await openItemEditor()
+  const linked = scope.getByRole('checkbox', { name: 'Linked text (shared across slides)' })
+  await row(scope, `${P}-words`).locator('button[class*="layerMain"]').click()
+  await expect(linked).toBeChecked()
+
+  await contextMenu(row(scope, `${P}-words`))
+  await menuItem('Duplicate').click()
+  await expect.poll(() => layerIds(scope)).toHaveLength(4)
+  await expect(linked, 'the copy of a linked box is linked too').not.toBeChecked()
+  await row(scope, `${P}-words`).locator('button[class*="layerMain"]').click()
+  await expect(linked, 'the original lost its link').toBeChecked()
+
+  // Ctrl+D copies the same way.
+  await h.page.keyboard.press('Control+d')
+  await expect.poll(() => layerIds(scope)).toHaveLength(5)
+  await expect(linked).not.toBeChecked()
+})
