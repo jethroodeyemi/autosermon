@@ -114,6 +114,17 @@ describe('sectionKeyClash', () => {
     expect(sectionKeyClash(at('Vamp'), '?', bindings())).toEqual({ kind: 'fixed', use: 'the shortcut sheet' })
     expect(sectionKeyClash(at('Vamp'), 'Z', bindings())).toBeNull()
   })
+
+  it('finds Next slide on the space bar, which a hotkey calls Space', () => {
+    expect(sectionKeyClash(at('Vamp'), ' ', bindings())).toEqual({ kind: 'hotkey', id: 'nextSlide' })
+    const moved = { ...DEFAULT_HOTKEYS, nextSlide: { ...DEFAULT_HOTKEYS.nextSlide, key: 'N' } }
+    expect(sectionKeyClash(at('Vamp'), ' ', bindings({ hotkeys: moved }))).toBeNull()
+  })
+
+  it('does not count a hotkey that is off', () => {
+    const off = { ...DEFAULT_HOTKEYS, toggleAutoTrigger: { ...DEFAULT_HOTKEYS.toggleAutoTrigger, enabled: false } }
+    expect(sectionKeyClash(at('Chorus 1'), 'A', bindings({ hotkeys: off }))).toBeNull()
+  })
 })
 
 describe('isTypingChord', () => {

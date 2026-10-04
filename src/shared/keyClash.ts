@@ -166,12 +166,17 @@ export function hotkeyClash(id: string, chord: string, bindings: KeyBindings, pl
   return null
 }
 
-/** Who already has `key`, if it were group `index`'s section key; null when it is free. */
+/**
+ * Who already has `key`, if it were group `index`'s section key; null when it is free.
+ * `key` is as the Songs page records it: one character, a space being " " where
+ * a hotkey calls it "Space".
+ */
 export function sectionKeyClash(index: number, key: string, bindings: KeyBindings): Clash | null {
   const group = bindings.songs?.groups.find((g, i) => i !== index && g.enabled && g.key.length === 1 && same(g.key, key))
   if (group) return { kind: 'section', name: group.name }
+  const named = key === ' ' ? 'Space' : key
   for (const [id, b] of Object.entries(bindings.hotkeys)) {
-    if (id !== VOICE_KEY && b.enabled && b.key && same(b.key, key)) return { kind: 'hotkey', id }
+    if (id !== VOICE_KEY && b.enabled && b.key && same(b.key, named)) return { kind: 'hotkey', id }
   }
   if (key === '?') return { kind: 'fixed', use: 'the shortcut sheet' }
   return null

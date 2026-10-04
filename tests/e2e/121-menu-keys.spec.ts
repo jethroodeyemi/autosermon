@@ -819,6 +819,223 @@ test.describe('Settings → Hotkeys records a key', () => {
   })
 })
 
+/* ---------------------------------------------------------------- Settings → Songs & lyrics */
+
+test.describe('Settings → Songs & lyrics', () => {
+  type Group = { name: string; color: string; key: string; enabled: boolean }
+  type Songs = { hotkeysEnabled: boolean; onlyWhenLyricDeck: boolean; groups: Group[] }
+  const defaults: Group[] = SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' }))
+  const songs = (): Promise<Songs> => storeState<Songs>(h.page, 'settings.songs')
+  const groupNow = async (name: string): Promise<Group> => (await songs()).groups.find((g) => g.name === name) as Group
+  const resetSongs = (): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', {
+      hotkeys: DEFAULT_HOTKEYS,
+      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: defaults }
+    })
+  /** Changes one group, leaving the rest as the defaults. */
+  const change = (name: string, over: Partial<Group>): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', { songs: { groups: defaults.map((g) => (g.name === name ? { ...g, ...over } : g)) } })
+  const row = (name: string) => h.page.getByLabel(`Enable the ${name} shortcut`).locator('xpath=..')
+  const set = (name: string) => row(name).getByRole('button', { name: 'Set' })
+  const toast = (text: string | RegExp) => h.page.getByRole('status').filter({ hasText: text })
+
+  test.beforeEach(async () => {
+    await resetSongs()
+    await store('closeOverlays')
+    await store('setSettingsPage', 'songs')
+    await expect(h.page.getByLabel('Enable the Chorus shortcut')).toBeVisible({ timeout: 8000 })
+    await expect.poll(async () => (await groupNow('Chorus')).key).toBe('C')
+    await blurFocus(h.page)
+    while ((await h.page.getByTitle('Dismiss').count()) > 0) await h.page.getByTitle('Dismiss').first().click({ timeout: 2000 }).catch(() => undefined)
+    await expect(h.page.getByRole('status')).toHaveCount(0)
+  })
+  test.afterAll(async () => {
+    await resetSongs()
+    await goTo(h.page, 'service')
+  })
+
+  test('Set takes the next letter, and Shift or Ctrl on their own do not end it', async () => {
+    await set('Interlude').click()
+    await expect(row('Interlude').getByText('Press…')).toBeVisible()
+    await h.page.keyboard.down('Shift')
+    await h.page.keyboard.down('Control')
+    await expect(row('Interlude').getByText('Press…'), 'a modifier alone ended the recording').toBeVisible()
+    await h.page.keyboard.up('Control')
+    await h.page.keyboard.press('Z')
+    await h.page.keyboard.up('Shift')
+    await expect.poll(async () => (await groupNow('Interlude')).key).toBe('Z')
+    await expect(row('Interlude').getByText('Press…')).toHaveCount(0)
+    // A key picked for a section that was off stays off until it is switched on.
+    expect((await groupNow('Interlude')).enabled).toBe(false)
+    await row('Interlude').getByLabel('Enable the Interlude shortcut').click()
+    await expect.poll(async () => (await groupNow('Interlude')).enabled).toBe(true)
+  })
+
+  test('Escape and Cancel stop recording and change nothing', async () => {
+    await set('Chorus').click()
+    await h.page.keyboard.press('Escape')
+    await expect(row('Chorus').getByText('Press…')).toHaveCount(0)
+    await set('Chorus').click()
+    await row('Chorus').getByRole('button', { name: 'Cancel' }).click()
+    await expect(row('Chorus').getByText('Press…')).toHaveCount(0)
+    expect((await groupNow('Chorus')).key).toBe('C')
+  })
+
+  test('Backspace takes the key away and switches the section off', async () => {
+    await set('Chorus').click()
+    await h.page.keyboard.press('Backspace')
+    await expect.poll(async () => (await groupNow('Chorus')).key).toBe('Off')
+    expect((await groupNow('Chorus')).enabled).toBe(false)
+    await expect(row('Chorus').getByLabel('Enable the Chorus shortcut')).toBeDisabled()
+  })
+
+  test('a key another section has is refused', async () => {
+    await set('Interlude').click()
+    await h.page.keyboard.press('C')
+    await expect(toast(/C is already used by Chorus/)).toBeVisible()
+    expect((await groupNow('Interlude')).key).toBe('Off')
+    // The section itself may take its own key again.
+    await set('Chorus').click()
+    await h.page.keyboard.press('C')
+    await expect(row('Chorus').getByText('Press…')).toHaveCount(0)
+    await h.page.waitForTimeout(300)
+    expect(await toast(/already used/).count(), 'Chorus was told its own key was taken').toBe(1)
+    expect((await groupNow('Chorus')).key).toBe('C')
+  })
+
+  test('a key a shortcut has is refused: A, Space and ?', async () => {
+    await set('Interlude').click()
+    await h.page.keyboard.press('A')
+    await expect(toast(/A is already used by Auto live on \/ off/)).toBeVisible()
+    await set('Interlude').click()
+    await h.page.keyboard.press('Space')
+    await expect(toast(/Space is already used by Next slide/)).toBeVisible()
+    await set('Interlude').click()
+    await h.page.keyboard.press('Shift+Slash')
+    await expect(toast(/\? is already used by the shortcut sheet/)).toBeVisible()
+    expect(await storeState<boolean>(h.page, 'shortcutsOpen'), 'the ? opened the sheet under the recorder').toBe(false)
+    expect((await groupNow('Interlude')).key).toBe('Off')
+    // A shortcut that is off does not hold its key.
+    await invoke(h.page, 'settings:patch', { hotkeys: { toggleAutoTrigger: { key: 'A', enabled: false } } })
+    await set('Interlude').click()
+    await h.page.keyboard.press('A')
+    await expect.poll(async () => (await groupNow('Interlude')).key).toBe('A')
+  })
+
+  test('a key with Ctrl or Alt is not a section key, and a key that is not a character cannot be one', async () => {
+    await set('Interlude').click()
+    await h.page.keyboard.press('Control+V')
+    await expect(toast(/A section key is pressed on its own/)).toBeVisible()
+    await set('Interlude').click()
+    await h.page.keyboard.press('ArrowLeft')
+    await expect(toast(/A section key is one letter, digit or symbol/)).toBeVisible()
+    expect((await groupNow('Interlude')).key).toBe('Off')
+    test.skip(process.platform === 'darwin', 'a Mac has no title bar menus, and Option+F types a letter')
+    await set('Interlude').click()
+    await h.page.keyboard.press('Alt+F')
+    await expect(h.page.getByRole('menu', { name: 'File' }), 'the File menu opened under the recorder').toHaveCount(0)
+    expect((await groupNow('Interlude')).key).toBe('Off')
+  })
+
+  test('turning a section on gives its key back, and is refused when another has it now', async () => {
+    await change('Interlude', { key: 'C', enabled: false })
+    await expect.poll(async () => (await groupNow('Interlude')).key).toBe('C')
+    await row('Interlude').getByLabel('Enable the Interlude shortcut').click()
+    await expect(toast(/C is already used by Chorus/)).toBeVisible()
+    expect((await groupNow('Interlude')).enabled).toBe(false)
+    await expect(row('Interlude').getByLabel('Enable the Interlude shortcut')).not.toBeChecked()
+    // Chorus itself switches off and back on without a word.
+    await row('Chorus').getByLabel('Enable the Chorus shortcut').click()
+    await expect.poll(async () => (await groupNow('Chorus')).enabled).toBe(false)
+    await row('Chorus').getByLabel('Enable the Chorus shortcut').click()
+    await expect.poll(async () => (await groupNow('Chorus')).enabled).toBe(true)
+  })
+
+  test('Reset groups asks first, and puts the colours and keys back', async () => {
+    await change('Chorus', { key: 'Z', color: '#123456' })
+    await expect.poll(async () => (await groupNow('Chorus')).key).toBe('Z')
+    await h.page.getByRole('button', { name: 'Reset groups' }).click()
+    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset song groups' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect((await groupNow('Chorus')).key, 'Cancel reset the groups').toBe('Z')
+
+    await h.page.getByRole('button', { name: 'Reset groups' }).click()
+    await dialog.getByRole('button', { name: 'Reset', exact: true }).click()
+    await expect.poll(async () => (await songs()).groups).toEqual(defaults)
+  })
+
+  test('the colour box keeps what is typed until it is a colour', async () => {
+    const hex = h.page.getByLabel('Chorus hex colour', { exact: true })
+    // Half a colour is not saved as the colour; the short form is read when the box is left.
+    await hex.fill('#e0')
+    await expect(hex).toHaveAttribute('aria-invalid', 'true')
+    await h.page.waitForTimeout(300)
+    expect((await groupNow('Chorus')).color, 'a half-typed colour was saved').toBe('#e0407a')
+    await hex.fill('#e04')
+    await h.page.waitForTimeout(300)
+    expect((await groupNow('Chorus')).color, 'the short form was saved before it was finished').toBe('#e0407a')
+    await hex.press('Enter')
+    await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#ee0044')
+    await expect(hex).toHaveValue('#ee0044')
+
+    // Not a colour: leaving the box puts the colour back.
+    await hex.fill('nonsense')
+    await hex.blur()
+    await expect(hex).toHaveValue('#ee0044')
+    expect((await groupNow('Chorus')).color).toBe('#ee0044')
+
+    // A whole colour applies as it is typed, upper case or without the #.
+    await hex.fill('ABCDEF')
+    await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#abcdef')
+    await hex.fill('#123456')
+    await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#123456')
+
+    // The picker beside it writes the same way.
+    await h.page.getByLabel('Chorus colour', { exact: true }).fill('#ff0000')
+    await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#ff0000')
+    await expect(hex).toHaveValue('#ff0000')
+  })
+
+  test('a colour that is not one is not kept, wherever it comes from', async () => {
+    const mess = defaults.map((g) =>
+      g.name === 'Verse' ? { ...g, color: 'red;' } : g.name === 'Chorus' ? { ...g, color: '#e04' } : g.name === 'Bridge' ? { ...g, key: 'Off', enabled: true } : g
+    )
+    await invoke(h.page, 'settings:patch', { songs: { groups: mess } })
+    await expect.poll(async () => (await groupNow('Chorus')).color).toBe('#ee0044')
+    expect((await groupNow('Verse')).color, 'text that is not a colour was saved').toBe('#3b82f6')
+    expect((await groupNow('Bridge')).enabled, 'a section with no key was switched on').toBe(false)
+    await expect(h.page.getByLabel('Verse hex colour', { exact: true })).toHaveValue('#3b82f6')
+  })
+
+  test('the Section hotkeys switch stops the keys, and Only when a song is open lets a presentation use them', async () => {
+    const hotkeysSwitch = h.page.getByTitle(/^Section hotkeys/)
+    const onlySwitch = h.page.getByTitle(/^Only when a song is open/)
+    await hotkeysSwitch.click()
+    await expect.poll(async () => (await songs()).hotkeysEnabled).toBe(false)
+    // Greyed out, and a click that reaches it does nothing.
+    await expect(onlySwitch).toHaveClass(/disabledBlock/)
+    await onlySwitch.dispatchEvent('click')
+    await h.page.waitForTimeout(300)
+    expect((await songs()).onlyWhenLyricDeck, 'the greyed switch changed').toBe(true)
+    await openDeck(song)
+    await h.page.keyboard.press('c')
+    await h.page.waitForTimeout(500)
+    expect(await liveIndex(), 'a section key worked with the keys off').toBeNull()
+
+    await store('setSettingsPage', 'songs')
+    await hotkeysSwitch.click()
+    await expect.poll(async () => (await songs()).hotkeysEnabled).toBe(true)
+    await expect(onlySwitch).not.toHaveClass(/disabledBlock/)
+    await onlySwitch.click()
+    await expect.poll(async () => (await songs()).onlyWhenLyricDeck).toBe(false)
+    await openDeck(sectioned)
+    await h.page.keyboard.press('c')
+    await expect.poll(liveIndex, { timeout: 5000 }).toBe(1)
+  })
+})
+
 /* ---------------------------------------------------------------- the list of taken keys */
 
 test.describe('the keys Settings refuses', () => {

@@ -58,7 +58,7 @@ export const formatChord = (chord: string): string =>
     .join(isMac ? ' ' : ' + ')
 
 
-const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)
+export const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)
 
 /**
  * Why `chord` cannot be `id`'s key, or null when it can: another shortcut, a
