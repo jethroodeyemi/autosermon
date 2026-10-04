@@ -13,7 +13,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, type LayerProbe, type SlideProbe } from './editor-kit'
+import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, textLayer, type LayerProbe, type SlideProbe } from './editor-kit'
 import { invoke } from './helpers'
 import { PRESET_BACKGROUNDS } from '../../src/shared/defaults'
 import type {
@@ -25,7 +25,9 @@ import type {
   MediaLayer,
   Rect,
   ShapeLayer,
-  ShapeName
+  ShapeName,
+  SlideAction,
+  TextLayer
 } from '../../src/shared/types'
 
 const P = '116'
@@ -1283,4 +1285,140 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
   )
   // And the first slide kept its own.
   expect((await rig.savedSlide(0)).background).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[4] })
+})
+
+/* ------------------------------------------------- highlight colour, actions */
+
+const HL_ITEM = `${P}-highlight`
+const HT1 = `${P}-ht1`
+const HT2 = `${P}-ht2`
+const HT3 = `${P}-ht3`
+
+/** The coloured phrases a text box paints: each span the box colours, with the colour it has. */
+const phrasesOf = (page: Page, scope: string, id: string): Promise<Array<{ text: string; color: string }>> =>
+  page.evaluate(
+    ([sel, layer]) =>
+      Array.from(document.querySelector(sel)!.querySelectorAll<HTMLElement>(`[data-slide-layer="${layer}"] span`))
+        .filter((e) => e.style.color !== '')
+        .map((e) => ({ text: e.textContent ?? '', color: getComputedStyle(e).color })),
+    [scope, id]
+  )
+
+test('the Slide tab: highlight colour for the slide and the list of its actions', async () => {
+  test.setTimeout(600_000)
+  const actions = (...list: SlideAction[]): { actions: SlideAction[] } => ({ actions: list })
+  await rig.putItem(HL_ITEM, `${P} Highlight`, [
+    {
+      ...slideOf(`${P}-hl0`, [
+        textLayer(HT1, 'The Lord is my shepherd', { fontSize: 60 }, { rect: { x: 100, y: 100, w: 1700, h: 200 }, highlights: ['shepherd'] }),
+        textLayer(HT2, 'Shepherd of the flock', { fontSize: 60 }, { rect: { x: 100, y: 400, w: 1700, h: 200 }, highlights: ['flock'] })
+      ]),
+      ...actions(
+        { id: `${P}-a1`, kind: 'clear', target: 'media' },
+        { id: `${P}-a2`, kind: 'clear', target: 'props' },
+        { id: `${P}-a3`, kind: 'stage-message', text: 'Welcome' },
+        { id: `${P}-a4`, kind: 'timer', op: 'pause' }
+      )
+    },
+    slideOf(`${P}-hl1`, [textLayer(HT3, 'No marked words here', { fontSize: 60 }, { rect: { x: 100, y: 100, w: 1700, h: 200 } })]),
+    {
+      ...slideOf(`${P}-hl2`, [shapeLayer(`${P}-hs`, 'rectangle', { x: 100, y: 100, w: 400, h: 200 })]),
+      ...actions({ id: `${P}-a5`, kind: 'clear', target: 'all' })
+    }
+  ])
+  await rig.openEditor(HL_ITEM)
+  await rig.tab('Slide')
+  const note = rig.pane.getByText('No highlighted phrases on this slide', { exact: true })
+  const hex = hexField('Highlight color')
+
+  // A slide with marked phrases: no note, and the colour they have now.
+  await expect(note).toHaveCount(0)
+  const startColor = await hex.inputValue()
+  expect(startColor).toMatch(/^#[0-9a-f]{6}$/i)
+  await rig.push()
+  for (const [layer, phrase] of [[HT1, 'shepherd'], [HT2, 'flock']] as const) {
+    expect((await phrasesOf(rig.page, CANVAS, layer)).map((p) => p.text.toLowerCase())).toEqual([phrase])
+    expect((await phrasesOf(rig.out, OUTPUT, layer)).map((p) => p.text.toLowerCase())).toEqual([phrase])
+  }
+
+  /** Both boxes' marked phrases, on the canvas and then (after Save) on the output and in the saved slide. */
+  const colouredWith = async (want: [number, number, number, number], saved: string): Promise<void> => {
+    for (const layer of [HT1, HT2]) {
+      await expect.poll(async () => rgba((await phrasesOf(rig.page, CANVAS, layer))[0].color), { timeout: 5_000 }).toEqual(want)
+    }
+    await rig.push()
+    for (const layer of [HT1, HT2]) {
+      expect(rgba((await phrasesOf(rig.out, OUTPUT, layer))[0].color), `${layer} on the output`).toEqual(want)
+      expect(((await rig.savedLayer(layer)) as TextLayer).style.highlightColor, `${layer} saved`).toBe(saved)
+    }
+  }
+  await hex.fill('#ff0000')
+  await colouredWith([255, 0, 0, 1], '#ff0000')
+  await swatch('Highlight color').fill('#00cc66')
+  await colouredWith([0, 204, 102, 1], '#00cc66')
+  // Half a colour changes nothing.
+  await hex.fill('#0')
+  await expect(hex).toHaveValue('#0')
+  expect(rgba((await phrasesOf(rig.page, CANVAS, HT1))[0].color)).toEqual([0, 204, 102, 1])
+  await hex.fill('#3366ff')
+  await colouredWith([51, 102, 255, 1], '#3366ff')
+
+  // The colour is the slide's: its other boxes take it, and the next slide keeps its own. With no marked phrases the note says so.
+  await rig.pickSlide(1)
+  await expect(note).toBeVisible()
+  await expect(hex).toHaveValue(startColor)
+  await hex.fill('#aa00aa')
+  await rig.save()
+  expect(((await rig.savedLayer(HT3, 1)) as TextLayer).style.highlightColor).toBe('#aa00aa')
+  expect(((await rig.savedLayer(HT1, 0)) as TextLayer).style.highlightColor).toBe('#3366ff')
+
+  // A slide without a text box still shows the field; it has nothing to colour.
+  await rig.pickSlide(2)
+  await expect(note).toBeVisible()
+  await expect(hex).toBeVisible()
+  await rig.pickSlide(0)
+
+  /* ------------------------------------------------------------ actions */
+
+  const list = rig.pane.locator('[data-slide-actions-list]')
+  const rows = list.locator('span[title]')
+  const removeAll = list.getByRole('button', { name: 'Remove all', exact: true })
+  const remove = (label: string) => list.getByRole('button', { name: `Remove ${label}`, exact: true })
+  await expect(rows).toHaveText(['Clear media', 'Clear props', 'Stage message “Welcome”', 'Pause timer'])
+
+  // × takes one action off, in place; the others keep their order.
+  await remove('Clear props').click()
+  await expect(rows).toHaveText(['Clear media', 'Stage message “Welcome”', 'Pause timer'])
+
+  // Ctrl+Z puts it back, in its place.
+  await rig.page.keyboard.press('Control+z')
+  await expect(rows).toHaveText(['Clear media', 'Clear props', 'Stage message “Welcome”', 'Pause timer'])
+  await remove('Clear props').click()
+  await rig.save()
+  expect((await rig.savedSlide(0)).actions?.map((a) => a.id)).toEqual([`${P}-a1`, `${P}-a3`, `${P}-a4`])
+  await remove('Clear media').click()
+  await expect(rows).toHaveText(['Stage message “Welcome”', 'Pause timer'])
+
+  // Remove all empties the list, and the saved slide then has no actions at all.
+  await expect(removeAll).toBeVisible()
+  await removeAll.click()
+  await expect(rows).toHaveCount(0)
+  await expect(list.getByText('None', { exact: true })).toBeVisible()
+  await expect(removeAll).toHaveCount(0)
+  await rig.save()
+  const bare = await rig.savedSlide(0)
+  expect('actions' in bare).toBe(false)
+  expect(bare.layers).toHaveLength(2)
+
+  // A slide with none says so; one with a single action has × but no Remove all.
+  await rig.pickSlide(1)
+  await expect(list.getByText('None', { exact: true })).toBeVisible()
+  await expect(removeAll).toHaveCount(0)
+  await rig.pickSlide(2)
+  await expect(rows).toHaveText(['Clear all'])
+  await expect(removeAll).toHaveCount(0)
+  await remove('Clear all').click()
+  await expect(list.getByText('None', { exact: true })).toBeVisible()
+  await rig.save()
+  expect('actions' in (await rig.savedSlide(2))).toBe(false)
 })
