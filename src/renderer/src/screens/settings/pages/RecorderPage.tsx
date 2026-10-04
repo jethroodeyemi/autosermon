@@ -61,6 +61,23 @@ export const RecorderPage: React.FC = () => {
     void enumerate()
   }, [enumerate])
 
+  /*
+   * The disk the recordings go to. The store only hears the free space while a
+   * take is running, so the page asks for it — and again when the folder
+   * changes, because that is a different disk.
+   */
+  const folderNow = useStore((s) => s.settings?.recorder.outputFolder)
+  const [disk, setDisk] = useState<{ free: number; total: number } | null>(null)
+  useEffect(() => {
+    let current = true
+    window.autosermon['recorder:status']()
+      .then((s) => current && setDisk({ free: s.diskFree, total: s.diskTotal }))
+      .catch(() => current && setDisk(null))
+    return () => {
+      current = false
+    }
+  }, [folderNow])
+
   const grant = async (): Promise<void> => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: true })
@@ -85,6 +102,10 @@ export const RecorderPage: React.FC = () => {
 
   if (!settings) return <PageBusy />
   const r = settings.recorder
+  // Live while a take runs; otherwise what the page last asked for.
+  const taking = recorder.video.state !== 'idle' || recorder.audio.state !== 'idle'
+  const live = taking && recorder.diskTotal > 0 ? { free: recorder.diskFree, total: recorder.diskTotal } : null
+  const space = live ?? (disk && disk.total > 0 ? disk : null)
 
   const options = (kind: MediaDeviceKind, fallback: string): Array<{ value: string; label: string }> => [
     { value: 'default', label: fallback },
@@ -188,7 +209,7 @@ export const RecorderPage: React.FC = () => {
           />
           <ActionRow
             label="Recordings folder"
-            desc={recorder.diskTotal > 0 ? `${bytes(recorder.diskFree)} free of ${bytes(recorder.diskTotal)}` : undefined}
+            desc={space ? `${bytes(space.free)} free of ${bytes(space.total)}` : undefined}
             button="Open folder"
             onClick={() => {
               void window.autosermon['recorder:openFolder']().catch(() =>

@@ -13,7 +13,7 @@
 import { once } from 'node:events'
 import { createWriteStream, type WriteStream } from 'node:fs'
 import { access, mkdir, rm, statfs } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { shell } from 'electron'
 import { log } from '../log'
 import { explorerPath } from '../paths'
@@ -63,7 +63,7 @@ const newTrack = (): Track => ({
 
 const tracks: Record<TrackKind, Track> = { video: newTrack(), audio: newTrack() }
 
-let disk = { free: 0, total: 0, at: 0 }
+let disk = { free: 0, total: 0, at: 0, dir: '' }
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
@@ -74,20 +74,37 @@ const outputRoot = (): string => {
   return folder && folder.length > 0 ? folder : (ctx?.paths.recordings ?? '.')
 }
 
+/**
+ * Free and total space on the disk the recordings go to.
+ *
+ * Read for the folder as it is now, so choosing another folder shows its disk
+ * at once rather than the old one's for the next few seconds. A folder that is
+ * not made yet is measured by the nearest folder above it that is: the disk it
+ * will be made on.
+ */
 const readDisk = async (): Promise<{ free: number; total: number }> => {
   const now = Date.now()
-  if (now - disk.at < DISK_TTL_MS) return { free: disk.free, total: disk.total }
-  try {
-    const stats = await statfs(outputRoot())
-    disk = {
-      free: Number(stats.bavail) * Number(stats.bsize),
-      total: Number(stats.blocks) * Number(stats.bsize),
-      at: now
+  const dir = outputRoot()
+  if (dir === disk.dir && now - disk.at < DISK_TTL_MS) return { free: disk.free, total: disk.total }
+  disk = { free: 0, total: 0, at: now, dir }
+  let probe = dir
+  for (;;) {
+    try {
+      const stats = await statfs(probe)
+      disk = {
+        free: Number(stats.bavail) * Number(stats.bsize),
+        total: Number(stats.blocks) * Number(stats.bsize),
+        at: now,
+        dir
+      }
+      break
+    } catch {
+      // Not there yet, or statfs is unavailable on this file system: try the
+      // folder above; at the top, report unknown rather than failing the call.
+      const above = dirname(probe)
+      if (above === probe) break
+      probe = above
     }
-  } catch {
-    // statfs is unavailable on some platforms/filesystems — report unknown
-    // rather than failing the status call.
-    disk = { free: 0, total: 0, at: now }
   }
   return { free: disk.free, total: disk.total }
 }
