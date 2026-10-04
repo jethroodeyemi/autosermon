@@ -20,6 +20,9 @@ const LABEL: Record<HeardRequest['decision'], string> = {
   declined: 'No'
 }
 
+/** "show" -> "Show", "next slide" -> "Next slide": the button's own label. */
+const cap = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
+
 const line = (request: HeardRequest): string => {
   const what = [request.action, request.target].filter(Boolean).join(' ')
   if (request.decision === 'declined') return request.why ?? 'nothing to do'
@@ -33,6 +36,17 @@ export const HeardRail: React.FC = () => {
   const setScreen = useStore((st) => st.setScreen)
   const { push } = useToast()
   const [dismissed, setDismissed] = React.useState<string[]>([])
+  /*
+   * Nothing else makes this component re-render once a request's undo
+   * window has passed, so the button sat there offering an undo that would
+   * only ever answer "That can no longer be undone." A tick a second is
+   * cheap for a rail of at most four rows, and keeps the button honest.
+   */
+  const [, tick] = React.useState(0)
+  React.useEffect(() => {
+    const id = setInterval(() => tick((n) => n + 1), 1000)
+    return () => clearInterval(id)
+  }, [])
   const now = Date.now()
   const showing = requests.filter((r) => !dismissed.includes(r.id)).slice(0, 4)
   if (!showing.length) return null
@@ -51,15 +65,25 @@ export const HeardRail: React.FC = () => {
   }
 
   const accept = async (request: HeardRequest): Promise<void> => {
-    const done = await window.autosermon['transcribe:requestAccept'](request.id)
-    if (!done) push('warn', 'Could not do that now.')
-    setDismissed((was) => [...was, request.id])
+    try {
+      const done = await window.autosermon['transcribe:requestAccept'](request.id)
+      if (!done) push('warn', 'Could not do that now.')
+    } catch (err) {
+      push('error', err instanceof Error ? err.message : 'Could not do that now.')
+    } finally {
+      setDismissed((was) => [...was, request.id])
+    }
   }
 
   const undo = async (request: HeardRequest): Promise<void> => {
-    const done = await window.autosermon['transcribe:requestUndo'](request.id)
-    push(done ? 'info' : 'warn', done ? 'Undone.' : 'That can no longer be undone.')
-    setDismissed((was) => [...was, request.id])
+    try {
+      const done = await window.autosermon['transcribe:requestUndo'](request.id)
+      push(done ? 'info' : 'warn', done ? 'Undone.' : 'That can no longer be undone.')
+    } catch (err) {
+      push('error', err instanceof Error ? err.message : 'That can no longer be undone.')
+    } finally {
+      setDismissed((was) => [...was, request.id])
+    }
   }
 
   return (
@@ -80,7 +104,7 @@ export const HeardRail: React.FC = () => {
             </span>
             {request.decision === 'offered' && !isSong && (
               <Button size="xs" onClick={() => void accept(request)} title="Do this now">
-                Show
+                {cap(request.action)}
               </Button>
             )}
             {song && (
