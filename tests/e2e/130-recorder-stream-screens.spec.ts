@@ -12,11 +12,11 @@
  * Stand-ins: Chromium's fake camera and microphone, and the pretend ATEM Mini
  * Extreme (atem-fake.ts).
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
-import type { RecorderStatus, Settings } from '../../src/shared/types'
+import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
+import type { RecorderStatus, Settings, StreamState } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -548,5 +548,389 @@ test.describe('automatic switching on a computer with no 3D graphics', () => {
     const row = panel.locator('[data-signal="cam:pulpit"]')
     await expect(row).toBeVisible({ timeout: 20_000 })
     await expect(row).toContainText('–')
+  })
+})
+
+/* ============================================================ Stream, its controls */
+
+test.describe('the Stream screen', () => {
+  test.setTimeout(120_000)
+  let h: Harness
+  let cam = ''
+  const stream = (): Promise<StreamState> => invoke<StreamState>(h.page, 'stream:state')
+  const settings = (): Promise<Settings> => invoke<Settings>(h.page, 'settings:get')
+  const patch = (streamSettings: Record<string, unknown>): Promise<unknown> => invoke(h.page, 'settings:patch', { stream: streamSettings })
+  const toast = (text: string | RegExp): Locator => h.page.getByRole('status').filter({ hasText: text })
+  const bus = (which: 'program' | 'preview', source: string): Locator => h.page.locator(`[data-bus="${which}"][data-source="${source}"]`)
+  const press = (name: string, scope?: Locator): Locator => (scope ?? h.page.locator('body')).getByRole('button', { name, exact: true })
+  const me = async (): Promise<NonNullable<StreamState['atem']['me']>> => (await stream()).atem.me!
+  const channel = async (input: number): Promise<NonNullable<StreamState['atem']['audio']>['channels'][number]> =>
+    (await stream()).atem.audio!.channels.find((c) => c.input === input)!
+  const autoPanel = (): Locator => h.page.getByRole('region', { name: 'Automatic switching' })
+  const styles = (): Locator => h.page.getByRole('group', { name: 'Transition style' })
+
+  /** The pretend ATEM, connected and shown, with its stream going to a made-up server. */
+  async function connectAtem(): Promise<void> {
+    await patch({
+      switcher: 'atem',
+      sender: 'atem',
+      service: 'custom',
+      serverUrl: 'rtmp://127.0.0.1:20180/live',
+      atem: { address: '192.168.10.240', multiviewDevice: '' }
+    })
+    if ((await stream()).atem.status !== 'connected') await invoke(h.page, 'atem:connect')
+    await expect.poll(async () => (await stream()).atem.status).toBe('connected')
+    await goTo(h.page, 'stream')
+    await expect(h.page.locator('[data-switcher-status="connected"]')).toBeVisible()
+  }
+
+  test.beforeAll(async () => {
+    // The macros last a minute in the pretend ATEM, so the Stop button has something to stop.
+    h = await launch({ fakeAudio: true, env: { ...NO_AI_KEYS, AUTOSERMON_FAKE_ATEM: '1', AUTOSERMON_FAKE_ATEM_MACRO_MS: '60000' } })
+    cam = await h.page.evaluate(async () => {
+      await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
+      return (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === 'videoinput')!.label
+    })
+    await invoke(h.page, 'program:setupScreens')
+  })
+
+  test.afterAll(async () => {
+    if (h) {
+      await invoke(h.page, 'stream:stop').catch(() => undefined)
+      await invoke(h.page, 'atem:disconnect').catch(() => undefined)
+      await invoke(h.page, 'stream:clearKey').catch(() => undefined)
+    }
+    await h?.close()
+  })
+
+  test('with no cameras, "Add cameras…" and "Settings…" open Settings → Stream, and Go live asks for the key first', async () => {
+    await patch({ switcher: 'app', sender: 'app', cameras: [], auto: { mode: 'off' } })
+    await invoke(h.page, 'stream:clearKey')
+    await goTo(h.page, 'stream')
+    await expect(press('Add cameras…').locator('..')).toContainText('No cameras')
+
+    await press('Add cameras…').click()
+    await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('stream')
+    expect(await storeState<string>(h.page, 'settingsTab')).toBe('Switcher')
+
+    await goTo(h.page, 'stream')
+    await press('Settings…').click()
+    await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('settings')
+    expect(await storeState<string>(h.page, 'settingsPage')).toBe('stream')
+    expect(await storeState<string | null>(h.page, 'settingsTab')).toBeNull()
+
+    // No stream key: it says so, takes the operator to the place, and starts nothing.
+    await goTo(h.page, 'stream')
+    expect((await settings()).stream.hasKey).toBe(false)
+    await press('Go live').click()
+    await expect(toast('Add the stream key first.')).toBeVisible()
+    await expect.poll(() => storeState<string>(h.page, 'screen')).toBe('settings')
+    expect(await storeState<string>(h.page, 'settingsPage')).toBe('stream')
+    expect((await stream()).status).toBe('idle')
+  })
+
+  test('this computer: the preview monitor cuts on a double-click, CUT and MIX set the transition, the overlay waits for a screen', async () => {
+    await patch({
+      switcher: 'app',
+      cameras: [
+        { id: 'pulpit', name: 'Pulpit', device: cam },
+        { id: 'choir', name: 'Choir', device: cam }
+      ],
+      transition: { style: 'cut', durationMs: 500 },
+      auto: { mode: 'off' }
+    })
+    await goTo(h.page, 'stream')
+    await bus('program', 'cam:pulpit').click()
+    await bus('preview', 'cam:choir').click()
+    await expect.poll(async () => (await stream()).preview).toBe('cam:choir')
+    expect((await stream()).program).toBe('cam:pulpit')
+
+    // A double-click on the Preview monitor takes what is on it to air.
+    const monitor = h.page.locator('[data-monitor="preview"]')
+    await expect(monitor).toHaveAttribute('title', 'Double-click to cut to air')
+    await monitor.dblclick()
+    await expect.poll(async () => (await stream()).program).toBe('cam:choir')
+    expect((await stream()).preview).toBe('cam:pulpit')
+
+    // The transition: CUT or MIX, and a length that only a mix has.
+    const duration = h.page.getByRole('combobox', { name: 'Mix duration' })
+    await expect(press('CUT', styles())).toHaveAttribute('aria-pressed', 'true')
+    await expect(duration).toBeDisabled()
+    await press('MIX', styles()).click()
+    await expect.poll(async () => (await settings()).stream.transition.style).toBe('mix')
+    await expect(press('MIX', styles())).toHaveAttribute('aria-pressed', 'true')
+    await expect(press('CUT', styles())).toHaveAttribute('aria-pressed', 'false')
+    await expect(duration).toBeEnabled()
+    await duration.selectOption('1500')
+    await expect.poll(async () => (await settings()).stream.transition.durationMs).toBe(1500)
+    // AUTO now mixes for that long.
+    await h.page.locator('[data-action="auto"]').click()
+    await expect.poll(async () => (await stream()).mix?.durationMs).toBe(1500)
+    await expect.poll(async () => (await stream()).program).toBe('cam:pulpit')
+    await press('CUT', styles()).click()
+    await expect.poll(async () => (await settings()).stream.transition.style).toBe('cut')
+    await expect(duration).toBeDisabled()
+    // The length is kept for the next mix.
+    expect((await settings()).stream.transition.durationMs).toBe(1500)
+
+    // The overlay button needs a screen for the overlay.
+    const overlay = press('ON AIR')
+    await expect(overlay).toBeDisabled()
+    await expect(overlay).toHaveAttribute('title', 'Choose an overlay screen in Settings → Stream')
+  })
+
+  test('Automatic switching: Off, Assist and Auto reach the settings and the service, and Rules… opens its page', async () => {
+    await goTo(h.page, 'stream')
+    for (const [label, mode] of [['Assist', 'assist'], ['Auto', 'auto'], ['Off', 'off']] as const) {
+      const tab = autoPanel().getByRole('tab', { name: label, exact: true })
+      await tab.click()
+      await expect.poll(async () => (await settings()).stream.auto.mode, label).toBe(mode)
+      await expect.poll(async () => (await stream()).auto.mode, label).toBe(mode)
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+    }
+    await press('Rules…', autoPanel()).click()
+    await expect.poll(() => storeState<string>(h.page, 'settingsPage')).toBe('stream')
+    expect(await storeState<string>(h.page, 'settingsTab')).toBe('Automatic switching')
+  })
+
+  test('an ATEM: Connect needs an address, then the header names the switcher', async () => {
+    await patch({ switcher: 'atem', sender: 'atem', atem: { address: '', multiviewDevice: '' } })
+    await goTo(h.page, 'stream')
+    await expect(h.page.locator('[data-switcher-status="off"]')).toContainText('ATEM not connected')
+    const connect = press('Connect')
+    await expect(connect).toBeDisabled()
+    await expect(connect).toHaveAttribute('title', 'Enter its address in Settings → Stream')
+
+    await patch({ atem: { address: '192.168.10.240' } })
+    await expect(connect).toBeEnabled()
+    await connect.click()
+    await expect(h.page.locator('[data-switcher-status="connected"]')).toContainText('ATEM Mini Extreme · 8.1.1')
+    expect((await stream()).atem.status).toBe('connected')
+    await expect(press('Disconnect')).toBeVisible()
+  })
+
+  test('an ATEM with no multiview picture: its inputs are tiles, a click is Preview and a double-click is Program', async () => {
+    await connectAtem()
+    const tile = (n: number): Locator => h.page.locator(`div[data-source="atem:${n}"]`)
+    await tile(3).click()
+    await expect.poll(async () => (await me()).preview).toBe(3)
+    expect((await stream()).preview).toBe('atem:3')
+    await tile(5).dblclick()
+    await expect.poll(async () => (await me()).program).toBe(5)
+    expect((await stream()).program).toBe('atem:5')
+  })
+
+  test('an ATEM with its multiview on a capture device: each window is clickable, a double-click is Program', async () => {
+    await connectAtem()
+    await patch({ atem: { multiviewDevice: cam } })
+    const win = (n: number): Locator => h.page.locator(`button[data-window][data-source="atem:${n}"]`)
+    await expect(win(2)).toHaveCount(1, { timeout: 30_000 })
+    await win(2).click()
+    await expect.poll(async () => (await me()).preview).toBe(2)
+    await expect(win(2)).toHaveClass(/mvWindowPreview/)
+    await win(7).dblclick()
+    await expect.poll(async () => (await me()).program).toBe(7)
+    await expect(win(7)).toHaveClass(/mvWindowProgram/)
+    await patch({ atem: { multiviewDevice: '' } })
+    await expect(win(2)).toHaveCount(0)
+  })
+
+  test('the ATEM panel: every transition style, the rate typed or stepped, and the fader bar', async () => {
+    await connectAtem()
+    for (const [label, style] of [['DIP', 'dip'], ['WIPE', 'wipe'], ['DVE', 'dve'], ['STING', 'sting'], ['MIX', 'mix']] as const) {
+      await press(label, styles()).click()
+      await expect.poll(async () => (await me()).style, label).toBe(style)
+      await expect(press(label, styles())).toHaveAttribute('aria-pressed', 'true')
+    }
+
+    // The rate: typed, it is sent when Enter is pressed or the field is left, not at every digit.
+    const rate = h.page.getByRole('spinbutton', { name: 'Rate in frames' })
+    await expect(rate).toHaveValue('25')
+    await rate.click()
+    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.type('1')
+    await h.page.keyboard.type('2')
+    await h.page.waitForTimeout(500)
+    expect((await me()).rate, 'a half-typed rate was sent').toBe(25)
+    await h.page.keyboard.press('Enter')
+    await expect.poll(async () => (await me()).rate).toBe(12)
+    await expect(h.page.getByText('0.40s')).toBeVisible()
+    // Leaving the field sends it too.
+    await rate.click()
+    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.type('30')
+    await h.page.waitForTimeout(300)
+    expect((await me()).rate).toBe(12)
+    await rate.blur()
+    await expect.poll(async () => (await me()).rate).toBe(30)
+    // It can be emptied and typed again, and Escape gives the number back.
+    await rate.click()
+    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.press('Backspace')
+    await expect(rate).toHaveValue('')
+    await h.page.keyboard.type('8')
+    await h.page.keyboard.press('Escape')
+    await expect(rate).toHaveValue('30')
+    expect((await me()).rate).toBe(30)
+    // A number outside 1 to 250 is not sent.
+    await h.page.keyboard.press('Control+A')
+    await h.page.keyboard.type('999')
+    await h.page.keyboard.press('Enter')
+    await h.page.waitForTimeout(300)
+    expect((await me()).rate).toBe(30)
+    await expect(rate).toHaveValue('30')
+    // The arrows step it, one frame at a time.
+    await h.page.keyboard.press('ArrowUp')
+    await expect.poll(async () => (await me()).rate).toBe(31)
+    await h.page.keyboard.press('ArrowDown')
+    await expect.poll(async () => (await me()).rate).toBe(30)
+    await rate.blur()
+
+    // The fader bar: a click in the middle runs the transition by hand to about half.
+    const fader = h.page.getByRole('slider', { name: 'Fader bar' })
+    const box = (await fader.boundingBox())!
+    await fader.click({ position: { x: box.width / 2, y: box.height / 2 } })
+    await expect.poll(async () => (await me()).position).toBeGreaterThan(0.35)
+    expect((await me()).position).toBeLessThan(0.65)
+    // Taken to the end by a key, the transition is done and the bar goes home with the switcher.
+    const before = await me()
+    await fader.focus()
+    await h.page.keyboard.press('End')
+    await expect.poll(async () => (await me()).program, { timeout: 5000 }).toBe(before.preview)
+    await expect.poll(async () => (await me()).position).toBe(0)
+    await expect(fader, 'the bar stayed where the key left it').toHaveValue('0')
+  })
+
+  test('the ATEM panel: next transition, upstream keys, downstream keys and fade to black', async () => {
+    await connectAtem()
+    // Next transition: BKGD and the keys. A transition always takes something.
+    await press('KEY 1').click()
+    await expect.poll(async () => (await me()).next.keys[0]).toBe(true)
+    await press('KEY 3').click()
+    await expect.poll(async () => (await me()).next.keys[2]).toBe(true)
+    await press('BKGD').click()
+    await expect.poll(async () => (await me()).next.background).toBe(false)
+    await expect(press('BKGD')).toHaveAttribute('aria-pressed', 'false')
+    await press('BKGD').click()
+    await expect.poll(async () => (await me()).next.background).toBe(true)
+    await press('KEY 1').click()
+    await press('KEY 3').click()
+    await expect.poll(async () => (await me()).next.keys).toEqual([false, false, false, false])
+    // With only the background left, pressing it keeps it: something must go on air.
+    await press('BKGD').click()
+    await h.page.waitForTimeout(300)
+    expect((await me()).next.background).toBe(true)
+
+    // Upstream keys on air, one at a time.
+    for (let k = 0; k < (await me()).keys.length; k++) {
+      await press(`ON AIR ${k + 1}`).click()
+      await expect.poll(async () => (await me()).keys[k].onAir, `key ${k + 1} on`).toBe(true)
+      await press(`ON AIR ${k + 1}`).click()
+      await expect.poll(async () => (await me()).keys[k].onAir, `key ${k + 1} off`).toBe(false)
+    }
+
+    // Each downstream key has TIE, ON AIR and AUTO.
+    const dsks = (await stream()).atem.dsks.length
+    expect(dsks).toBe(2)
+    for (let d = 0; d < dsks; d++) {
+      const group = h.page.getByRole('group', { name: `DSK ${d + 1}` })
+      await press('TIE', group).click()
+      await expect.poll(async () => (await stream()).atem.dsks[d].tie, `DSK ${d + 1} tie`).toBe(true)
+      await expect(press('TIE', group)).toHaveAttribute('aria-pressed', 'true')
+      await press('TIE', group).click()
+      await expect.poll(async () => (await stream()).atem.dsks[d].tie).toBe(false)
+      await press('ON AIR', group).click()
+      await expect.poll(async () => (await stream()).atem.dsks[d].onAir, `DSK ${d + 1} on air`).toBe(true)
+      await expect(press('ON AIR', group)).toHaveAttribute('aria-pressed', 'true')
+      await press('ON AIR', group).click()
+      await expect.poll(async () => (await stream()).atem.dsks[d].onAir).toBe(false)
+    }
+    // A tied key goes with the next transition, and is done tying.
+    const first = h.page.getByRole('group', { name: 'DSK 1' })
+    await press('TIE', first).click()
+    await expect.poll(async () => (await stream()).atem.dsks[0].tie).toBe(true)
+    await h.page.locator('[data-action="auto"]').click()
+    await expect.poll(async () => (await stream()).atem.dsks[0].onAir, { timeout: 5000 }).toBe(true)
+    expect((await stream()).atem.dsks[0].tie).toBe(false)
+    await press('ON AIR', first).click()
+    await expect.poll(async () => (await stream()).atem.dsks[0].onAir).toBe(false)
+
+    // Fade to black, and back.
+    await press('FTB').click()
+    await expect.poll(async () => (await me()).fadeToBlack.black, { timeout: 5000 }).toBe(true)
+    await expect(press('FTB')).toHaveAttribute('aria-pressed', 'true')
+    await press('FTB').click()
+    await expect.poll(async () => (await me()).fadeToBlack.black, { timeout: 5000 }).toBe(false)
+  })
+
+  test('the ATEM inspector: macros run and stop, audio is On, AFV or Off with a level', async () => {
+    await connectAtem()
+    // Macros: one runs, another replaces it, Stop ends it.
+    const section = h.page.getByRole('region', { name: 'Macros' })
+    await expect(press('Stop', section)).toHaveCount(0)
+    await press('Wide shot', section).click()
+    await expect.poll(async () => (await stream()).atem.macroRunning).toBe(0)
+    await expect(press('Stop', section)).toBeVisible()
+    await press('Picture in picture', section).click()
+    await expect.poll(async () => (await stream()).atem.macroRunning).toBe(1)
+    await press('Stop', section).click()
+    await expect.poll(async () => (await stream()).atem.macroRunning).toBeNull()
+    await expect(press('Stop', section)).toHaveCount(0)
+
+    // Audio: all three mixes.
+    const strip = h.page.locator('[data-audio="1"]')
+    for (const [label, mix] of [['Off', 'off'], ['On', 'on'], ['AFV', 'afv']] as const) {
+      await strip.getByRole('tab', { name: label, exact: true }).click()
+      await expect.poll(async () => (await channel(1)).mix, label).toBe(mix)
+      await expect(strip.getByRole('tab', { name: label, exact: true })).toHaveAttribute('aria-selected', 'true')
+    }
+    // And the level: a click in the middle, then the ends.
+    const level = strip.getByRole('slider')
+    const box = (await level.boundingBox())!
+    await level.click({ position: { x: box.width / 2, y: box.height / 2 } })
+    await expect.poll(async () => (await channel(1)).gainDb).toBeLessThan(-15)
+    expect((await channel(1)).gainDb).toBeGreaterThan(-35)
+    await level.focus()
+    await h.page.keyboard.press('Home')
+    await expect.poll(async () => (await channel(1)).gainDb).toBe(-60)
+    await expect(strip).toContainText('-∞')
+    await h.page.keyboard.press('End')
+    await expect.poll(async () => (await channel(1)).gainDb).toBe(10)
+    await expect(strip).toContainText('10.0 dB')
+    // The other channels are theirs: this one's level did not move them.
+    expect((await channel(2)).gainDb).toBe(0)
+  })
+
+  test('Go live through the ATEM, and End stream asks first: Cancel and Esc keep streaming, End stream ends it', async () => {
+    await connectAtem()
+    await invoke(h.page, 'stream:setKey', 'spec-130-key')
+    await expect.poll(async () => (await settings()).stream.hasKey).toBe(true)
+    await goTo(h.page, 'stream')
+    await press('Go live').click()
+    await expect.poll(async () => (await stream()).status, { timeout: 10_000 }).toBe('live')
+    await expect(h.page.locator('[data-health]')).toBeVisible()
+    await expect(press('Go live')).toHaveCount(0)
+    expect((await stream()).atem.streaming?.state).toBe('streaming')
+
+    const dialog = h.page.getByRole('dialog', { name: 'End the stream?' })
+    await press('End stream').click()
+    await expect(dialog).toBeVisible()
+    await press('Cancel', dialog).click()
+    await expect(dialog).toBeHidden()
+    await h.page.waitForTimeout(500)
+    expect((await stream()).status, 'Cancel ended the stream').toBe('live')
+
+    await press('End stream').click()
+    await expect(dialog).toBeVisible()
+    await h.page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await h.page.waitForTimeout(500)
+    expect((await stream()).status, 'Esc ended the stream').toBe('live')
+
+    await press('End stream').click()
+    await press('End stream', dialog).click()
+    await expect.poll(async () => (await stream()).status, { timeout: 10_000 }).toBe('idle')
+    expect((await stream()).atem.streaming?.state).toBe('idle')
+    await expect(press('Go live')).toBeVisible()
   })
 })
