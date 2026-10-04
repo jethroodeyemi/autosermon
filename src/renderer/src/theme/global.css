@@ -294,7 +294,7 @@ input[type='radio'] {
  * scrolling text and the prop and message fades are left out.
  */
 @media (prefers-reduced-motion: reduce) {
-  *:not([data-program-content]):not([data-scroll-track]):not([data-scroll-entrance]):not([data-program-prop]):not([data-program-message]),
+  *:not([data-program-content]):not([data-scroll-track]):not([data-scroll-entrance]):not([data-program-prop]):not([data-program-message]):not([data-timer-blink]),
   *::before,
   *::after {
     animation-duration: 0.01ms !important;

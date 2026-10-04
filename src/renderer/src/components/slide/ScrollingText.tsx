@@ -17,7 +17,7 @@ import React, { useLayoutEffect, useRef, useState } from 'react'
 import type { TextLayer, TextScroll } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { featherMask, scrollAxis, scrollPlan, scrollTimings, type ScrollAxis, type ScrollPlan } from '@shared/props'
-import { textStyleToCss } from './textCss'
+import { slideTextCss } from './textCss'
 
 export interface ScrollingTextProps {
   layer: TextLayer
@@ -134,14 +134,13 @@ export const ScrollingText: React.FC<ScrollingTextProps> = ({ layer, scroll, sca
     <div
       data-scroll={scroll.direction}
       style={{
-        ...textStyleToCss(st, scale),
+        ...slideTextCss(st, scale),
         padding: 0,
         width: '100%',
         height: '100%',
         position: 'relative',
         overflow: 'hidden',
-        fontSize,
-        opacity: st.boxBackground ? st.boxOpacity / 100 : undefined
+        fontSize
       }}
     >
       {/* Off-stage: one copy, laid out the way a copy on the track is. */}

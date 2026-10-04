@@ -153,6 +153,8 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
   const submit = (): void => {
     setTouched(true)
     if (!valid) return
+    // The Trigger fields are hidden once a song list is chosen, so what they held is not saved.
+    const trigger = draft.playlistId ? null : triggerItem
     const next: Session = {
       id: session?.id ?? makeId(),
       name: draft.name.trim(),
@@ -174,13 +176,13 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
       duration: durationSeconds,
       minister: draft.minister.trim() ? draft.minister.trim() : undefined,
       notes: draft.notes.trim() ? draft.notes.trim() : undefined,
-      triggerItemId: triggerItem ? triggerItem.id : null,
-      triggerSlideIndex: triggerItem ? draft.triggerSlideIndex : null,
+      triggerItemId: trigger ? trigger.id : null,
+      triggerSlideIndex: trigger ? draft.triggerSlideIndex : null,
       // Re-arm the trigger whenever the target changed.
       triggered:
         session?.triggered === true &&
-        session.triggerItemId === (triggerItem ? triggerItem.id : null) &&
-        session.triggerSlideIndex === (triggerItem ? draft.triggerSlideIndex : null)
+        session.triggerItemId === (trigger ? trigger.id : null) &&
+        session.triggerSlideIndex === (trigger ? draft.triggerSlideIndex : null)
     }
     onSubmit(next)
     onClose()
@@ -283,7 +285,9 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
             </button>
             <span className={css.pillGap} aria-hidden="true" />
             {AUTO_LIVE_KINDS.map(({ kind, label, hint }) => {
-              const on = draft.autoLive?.includes(kind) ?? false
+              // Following the setting, the kinds it allows are the ones shown on.
+              const shown = draft.autoLive ?? inheritedAutoLive
+              const on = shown.includes(kind)
               return (
                 <button
                   key={kind}
@@ -295,9 +299,8 @@ export const SessionDialog: React.FC<SessionDialogProps> = ({
                     // Picking one out of "use the setting" starts from what
                     // the church allows, so the operator subtracts from a
                     // familiar list rather than building one from nothing.
-                    const from = draft.autoLive ?? [...inheritedAutoLive]
                     patch({
-                      autoLive: on ? from.filter((k) => k !== kind) : [...from, kind]
+                      autoLive: on ? shown.filter((k) => k !== kind) : [...shown, kind]
                     })
                   }}
                 >
