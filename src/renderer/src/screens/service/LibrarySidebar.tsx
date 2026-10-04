@@ -215,9 +215,11 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const persistOrder = useCallback(
     (itemIds: Id[]) => {
       if (!playlist) return
-      void savePlaylist({ ...playlist, itemIds, updatedAt: Date.now() })
+      void savePlaylist({ ...playlist, itemIds, updatedAt: Date.now() }).catch((err: unknown) =>
+        push('error', `Could not save that order. ${err instanceof Error ? err.message : ''}`.trim())
+      )
     },
-    [playlist, savePlaylist]
+    [playlist, push, savePlaylist]
   )
 
   /**
@@ -250,6 +252,10 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
       const itemIds = target.itemIds.filter((x) => x !== itemId)
       itemIds.push(itemId)
       void savePlaylist({ ...target, itemIds, updatedAt: Date.now() })
+        .then(() => push('success', `Added to “${target.name}”.`))
+        .catch((err: unknown) =>
+          push('error', `Could not add to “${target.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+        )
 
       /*
        * Filing into the running order that is open follows the item, because
@@ -264,7 +270,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
        * folder would otherwise be taken out of the folder after each one.
        */
       if (target.id === activePlaylistId) setActiveItem(itemId)
-      push('success', `Added to “${target.name}”.`)
     },
     [activePlaylistId, push, savePlaylist, setActiveItem]
   )
@@ -320,9 +325,13 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
 
   const duplicatePlaylist = useCallback(
     async (p: Playlist): Promise<void> => {
-      const now = Date.now()
-      await savePlaylist({ ...p, id: newId(), name: `${p.name} Copy`, createdAt: now, updatedAt: now })
-      push('success', `Duplicated “${p.name}”.`)
+      try {
+        const now = Date.now()
+        await savePlaylist({ ...p, id: newId(), name: `${p.name} Copy`, createdAt: now, updatedAt: now })
+        push('success', `Duplicated “${p.name}”.`)
+      } catch (err) {
+        push('error', `Could not duplicate “${p.name}”. ${err instanceof Error ? err.message : ''}`.trim())
+      }
     },
     [push, savePlaylist]
   )
@@ -369,14 +378,18 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
   const removeSeparator = useCallback(
     async (id: Id): Promise<void> => {
       if (!playlist) return
-      await savePlaylist({
-        ...playlist,
-        itemIds: playlist.itemIds.filter((x) => x !== id),
-        separators: (playlist.separators ?? []).filter((sep) => sep.id !== id),
-        updatedAt: Date.now()
-      })
+      try {
+        await savePlaylist({
+          ...playlist,
+          itemIds: playlist.itemIds.filter((x) => x !== id),
+          separators: (playlist.separators ?? []).filter((sep) => sep.id !== id),
+          updatedAt: Date.now()
+        })
+      } catch (err) {
+        push('error', `Could not remove that heading. ${err instanceof Error ? err.message : ''}`.trim())
+      }
     },
-    [playlist, savePlaylist]
+    [playlist, push, savePlaylist]
   )
 
   /* ----------------------------------------------------------- folders */

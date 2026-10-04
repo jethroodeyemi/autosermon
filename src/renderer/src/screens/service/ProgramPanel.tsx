@@ -104,6 +104,17 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
   const shown = program.outputs.find((o) => o.id === watching) ?? program.outputs[0] ?? null
   const multiview = watching === 'all' && program.outputs.length > 1
   /*
+   * Back to "All outputs" when the one being watched is gone.
+   *
+   * Without this the preview quietly fell back to the first output while the
+   * dropdown kept its own fallback text — "All outputs" — so the button and
+   * the picture it sat over disagreed about what was being shown.
+   */
+  useEffect(() => {
+    if (watching === 'all' || program.outputs.some((o) => o.id === watching)) return
+    setWatching('all')
+  }, [watching, program.outputs, setWatching])
+  /*
    * One screen fills the space it has, as wide as fits both its width and its
    * height. The grid of every screen takes the full width and scrolls when
    * there are more screens than the height shows.
@@ -276,7 +287,12 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         disabled: !l.up,
         onSelect: () => void l.clear()
       })),
-      { label: 'Edit scripture theme', onSelect: () => setOverlay({ layoutOpen: true }) },
+      {
+        label: 'Edit scripture theme',
+        // Scoped to the output this preview is showing, not whatever output
+        // the theme editor was last opened for from somewhere else.
+        onSelect: () => setOverlay({ layoutOpen: true, layoutOutputId: shown?.id ?? null })
+      },
       {
         label: target ? `Open on Display ${targetIndex}` : 'No display available',
         disabled: !target,
@@ -288,7 +304,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       { sep: true },
       { label: 'Output settings…', onSelect: () => setSettingsPage('display') }
     ]
-  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage])
+  }, [clearLive, displays, hotkey, layers, program.displayId, setAudience, setDisplay, setOverlay, setSettingsPage, shown])
 
   /*
    * Only says something when there is something to say.
@@ -348,6 +364,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       <div ref={areaRef} className={s.previewArea}>
       <div
         className={s.preview}
+        data-program-preview=""
         onContextMenu={(e) => openAt(e, previewItems())}
         style={previewWidth ? { width: previewWidth } : { width: '100%', aspectRatio: '16 / 9' }}
       >

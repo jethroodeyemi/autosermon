@@ -479,7 +479,7 @@ export interface AppState {
   addSlideTo: { slides: Slide[]; label: string; kind?: ItemKind } | null
   assistantOpen: boolean
   /** 'pick' chooses one picture or video for a caller (lib/mediaPick.ts) rather than adding slides. */
-  mediaModal: null | 'media' | 'image' | 'video' | 'pick'
+  mediaModal: null | 'media' | 'image' | 'video' | 'pick' | 'library'
   translationsModal: boolean
   /** Quick import, open as itself, as New song, or as the AI slide builder. */
   quickImportOpen: boolean | 'song' | 'ai'
@@ -572,7 +572,10 @@ export interface AppActions {
    * Makes an item in the default theme (unless `themeId` is given, null
    * meaning none). The `slides` passed are made for it and take that theme.
    */
-  createItem: (partial?: Partial<ServiceItem> & { playlistId?: Id | null }) => Promise<ServiceItem>
+  createItem: (
+    partial?: Partial<ServiceItem> & { playlistId?: Id | null },
+    opts?: { activate?: boolean }
+  ) => Promise<ServiceItem>
   /** Inserts slides as they are: copies, pasted slides, media. */
   addSlides: (itemId: Id, slides: Slide[], at?: number) => Promise<void>
   /** Inserts slides made for this item, which take its theme. */
@@ -1506,7 +1509,7 @@ export const useStore = create<Store>()(
       }
     },
 
-    async createItem(partial) {
+    async createItem(partial, opts) {
       const now = Date.now()
       /*
        * The default theme, unless the caller names one — and worn, not just
@@ -1536,7 +1539,20 @@ export const useStore = create<Store>()(
       item.slides = themeNewSlides(item.slides ?? [], theme)
       delete (item as Partial<ServiceItem> & { playlistId?: Id | null }).playlistId
       const saved = await api()['library:saveItem'](item)
-      set((st) => ({ items: [...st.items, saved], activeItemId: saved.id, selectedSlideIndex: 0 }))
+      /*
+       * Opens the new item on the deck unless the caller says otherwise.
+       *
+       * A background helper — "Add to quick outputs" making its container the
+       * first time, the media dialog filing a stray drop — wants the library
+       * entry and nothing else: switching the deck to it moved the operator
+       * away from whatever they were running mid-service, for an item they
+       * never asked to see.
+       */
+      const activate = opts?.activate !== false
+      set((st) => ({
+        items: [...st.items, saved],
+        ...(activate ? { activeItemId: saved.id, selectedSlideIndex: 0 } : {})
+      }))
       /*
        * Into the active playlist unless the caller says otherwise.
        *
@@ -1650,10 +1666,18 @@ export const useStore = create<Store>()(
       await api()['library:deletePlaylist'](id)
       set((st) => {
         const playlists = st.playlists.filter((p) => p.id !== id)
-        return {
-          playlists,
-          activePlaylistId: st.activePlaylistId === id ? playlists[0]?.id ?? null : st.activePlaylistId
-        }
+        const wasActive = st.activePlaylistId === id
+        /*
+         * No guess at which playlist takes its place.
+         *
+         * Jumping to whatever is first in the list put the sidebar on a
+         * stranger's running order while the deck kept showing the item that
+         * had been open — list and deck disagreeing about what service was
+         * on. "Nothing chosen" is honest; the deck is left exactly as it was,
+         * since the item it shows was never deleted, only this playlist's
+         * reference to it.
+         */
+        return { playlists, ...(wasActive ? { activePlaylistId: null } : {}) }
       })
     },
 
@@ -1661,10 +1685,18 @@ export const useStore = create<Store>()(
       const now = Date.now()
       const pl: Playlist = { id: newId(), name, itemIds: [], createdAt: now, updatedAt: now }
       const saved = await api()['library:savePlaylist'](pl)
+      /*
+       * Shown in the sidebar, but the deck is left alone.
+       *
+       * This used to also null the active item to match the new playlist's
+       * empty running order — blanking the deck of whatever was on it, live
+       * service or not, for a playlist that has nothing to put there yet. The
+       * running order below follows the new playlist, as an operator about to
+       * fill it wants; the stage keeps showing whatever it was showing.
+       */
       set((st) => ({
         playlists: [...st.playlists, saved],
         activePlaylistId: saved.id,
-        activeItemId: null,
         libraryView: { kind: 'playlist' }
       }))
       return saved
