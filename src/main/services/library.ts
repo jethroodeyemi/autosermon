@@ -1955,6 +1955,10 @@ const aiSlidesViaComplete = async (
 /* ------------------------------------------------------------------ module */
 
 let store: LibraryStore | null = null
+let unsubscribeRetention: (() => void) | null = null
+let retentionTimer: ReturnType<typeof setInterval> | null = null
+/** How often a running desk looks for Recovery entries that have outlived their days. */
+const RETENTION_CHECK_MS = 60 * 60 * 1000
 
 const mod: ServiceModule = {
   name: 'library',
@@ -1976,6 +1980,24 @@ const mod: ServiceModule = {
       log.error('library: failed to open the library', err)
       ctx.toast('error', `Your library could not be opened: ${errorText(err)}`)
     }
+
+    /*
+     * Recovery keeps what was deleted for `retentionDays`. It was applied once,
+     * when the library loaded: a desk left running for weeks held on to what had
+     * expired, and shortening the days changed nothing until the next start.
+     */
+    const applyRetention = (): void => {
+      if (store !== library) return
+      const kept = library.trash.length
+      library.purgeExpired()
+      if (library.trash.length === kept) return
+      void ctx.services.media?.sweepInternal(library.takePurgedAssets())
+    }
+    unsubscribeRetention?.()
+    unsubscribeRetention = ctx.onSettingsChanged(applyRetention)
+    if (retentionTimer) clearInterval(retentionTimer)
+    retentionTimer = setInterval(applyRetention, RETENTION_CHECK_MS)
+    retentionTimer.unref?.()
 
     /* ------------------------------------------------- cross-service API */
 
@@ -3386,6 +3408,10 @@ const mod: ServiceModule = {
   async dispose(): Promise<void> {
     const library = store
     store = null
+    unsubscribeRetention?.()
+    unsubscribeRetention = null
+    if (retentionTimer) clearInterval(retentionTimer)
+    retentionTimer = null
     if (!library) return
     try {
       await library.close()
