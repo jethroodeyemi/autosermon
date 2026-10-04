@@ -548,12 +548,23 @@ const ensureOutputs = (): Output[] => {
   for (const display of free()) {
     const first = state.outputs.length === 0
     const onOperatorScreen = all.length > 1 && display.id === operator
-    const enabled = !(state.live && !firstLook) && !onOperatorScreen
+    /*
+     * A connected monitor can go from claimed to free only one way: the
+     * output driving it just became a placeholder ("Movable window", or
+     * onboarding's "Not now"). That is a deliberate choice to take the
+     * screen off auto-duty, not a fresh connection, so its replacement here
+     * waits switched off — otherwise the operator's own "Not now" left a
+     * full-screen, always-on-top window over the very screen they just
+     * said not to use, and a freed monitor mid-service got a duplicate that
+     * went full-screen at the next go-live.
+     */
+    const freedByChoice = !firstLook && !arrived.has(display.id)
+    const enabled = !(state.live && !firstLook) && !onOperatorScreen && !freedByChoice
     const output = newOutput(first ? 'Main screen' : display.label, display.id, false, enabled)
     state.outputs = [...state.outputs, output]
     claimed.add(display.id)
     changed = true
-    if (!enabled && state.live && !firstLook) {
+    if (!enabled && state.live && !firstLook && !freedByChoice) {
       ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs.`)
     }
   }
@@ -1917,8 +1928,26 @@ const mod: ServiceModule = {
       next.role = next.role === 'stage' ? 'stage' : 'audience'
       next.stageLayoutId = typeof next.stageLayoutId === 'string' && next.stageLayoutId ? next.stageLayoutId : null
       next.background = screenColour(next.background)
+      // A placeholder is "no display backs it" (Output.windowed, shared/types.ts);
+      // keeping the monitor id it just left would read as still pinned to it.
+      if (next.windowed) next.displayId = null
       const before = new Map(outputs.map((o) => [o.id, placement(o)]))
-      state.outputs = outputs.map((o) => (o.id === id ? next : o))
+      /*
+       * Only one output may claim a monitor. Picking one that already
+       * belongs to another output steals it — the same give-up ensureOutputs()
+       * already does for a monitor an output abandons; this makes the give-up
+       * explicit and immediate, instead of leaving two outputs pointed at the
+       * same screen until the next reconcile happens to pick a winner by
+       * array order. The dispossessed output is never deleted: ensureOutputs,
+       * called below, gives it another free monitor or leaves it unplaced.
+       */
+      const stolenFrom =
+        next.displayId !== null && !next.windowed
+          ? outputs.find((o) => o.id !== id && !o.windowed && o.displayId === next.displayId)
+          : undefined
+      state.outputs = outputs.map((o) =>
+        o.id === id ? next : stolenFrom && o.id === stolenFrom.id ? { ...o, displayId: null } : o
+      )
 
       /*
        * A new placement is settled at once: "Pick automatically" takes a free
