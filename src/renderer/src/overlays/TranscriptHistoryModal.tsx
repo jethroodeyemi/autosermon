@@ -115,9 +115,14 @@ export const TranscriptHistoryModal: React.FC = () => {
   const deleteSession = useCallback(
     async (row: SessionRow) => {
       try {
-        await window.autosermon['transcribe:deleteSession'](row.id)
+        const { live } = await window.autosermon['transcribe:deleteSession'](row.id)
         setRows((list) => list.filter((r) => r.id !== row.id))
         setSelectedId((cur) => (cur === row.id ? null : cur))
+        // The service starts a fresh session in this case (see its own
+        // comment), but what the transcript and detected-scripture panels
+        // were showing for the one just deleted is not that fresh session's
+        // — the same clearing "+ New session" does.
+        if (live) useStore.setState({ transcript: [], detections: [], aiNotes: [], requests: [] })
         push('info', `“${row.title}” deleted.`)
       } catch (err) {
         push('error', `Could not delete that transcript. ${err instanceof Error ? err.message : ''}`.trim())

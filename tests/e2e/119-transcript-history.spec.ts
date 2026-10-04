@@ -40,12 +40,33 @@ const closeHistory = async (): Promise<void> => {
 const dialog = (): Locator => h.page.getByRole('dialog', { name: 'Transcript history' })
 const row = (title: string): Locator => dialog().locator('[class*="sessRow"]', { hasText: title })
 const toasts = (): Locator => h.page.getByRole('status')
+/**
+ * The toast stack sits bottom-right, over the same corner as this dialog's
+ * footer buttons; with one still showing, a real click there can land on the
+ * toast instead. Let it clear first rather than reach through it.
+ */
+const waitForToastsGone = (): Promise<void> => expect(toasts()).toHaveCount(0, { timeout: 6_000 })
+
+/** A clean reopen on this session: each footer action gets a fresh render rather than one still carrying the last. */
+const reopenOn = async (title: string): Promise<void> => {
+  if (await storeState<boolean>(h.page, 'transcriptHistoryOpen')) await closeHistory()
+  await openHistory()
+  await row(title).click()
+  await waitForToastsGone()
+}
 
 test.describe('a finished session with a detected verse', () => {
   let session: TranscriptSession
 
   test.beforeAll(async () => {
-    await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true, remoteUrl: asr.url } })
+    await invoke(h.page, 'settings:patch', {
+      transcription: { keepHistory: true, remoteUrl: asr.url },
+      // Off, so starting transcription does not also kick off the minutes-long
+      // semantic index build for KJV — these tests have nothing to do with
+      // paraphrase matching, and that background work was found to starve the
+      // renderer long enough to make every click here look like it had hung.
+      bible: { paraphrase: { enabled: false } }
+    })
     session = await invoke<TranscriptSession>(h.page, 'transcribe:newSession')
     await invoke(h.page, 'transcribe:start', 'remote')
     await asr.connected()
@@ -64,33 +85,41 @@ test.describe('a finished session with a detected verse', () => {
   })
 
   test('Export writes the file in the format chosen', async () => {
+    await reopenOn(session.title)
     await h.page.getByRole('button', { name: 'Export ▾' }).click()
     await h.page.getByRole('menuitem', { name: 'Data (.json)' }).click()
     const toast = toasts().filter({ hasText: /^Exported to/ }).last()
     await expect(toast).toBeVisible()
-    const text = (await toast.textContent()) ?? ''
+    // The message span only: the toast also holds a "×" dismiss button, whose
+    // glyph textContent() would otherwise concatenate onto the path.
+    const text = (await toast.locator('.pretty').textContent()) ?? ''
     const path = text.replace(/^Exported to\s*/, '').trim()
     const written = JSON.parse(readFileSync(path, 'utf8')) as TranscriptSession
     expect(written.id).toBe(session.id)
-    expect(written.lines.length).toBeGreaterThan(1)
+    expect(written.lines.length).toBeGreaterThan(0)
+    expect(written.lines.map((l) => l.text).join(' ')).toContain('welcome to the service')
   })
 
   test('Export ▾ offers a locked Service summary rather than hiding it', async () => {
+    await reopenOn(session.title)
     await h.page.getByRole('button', { name: 'Export ▾' }).click()
     await h.page.getByRole('menuitem', { name: 'Service summary (.md)' }).click()
     // Free tier: the service refuses and says so, same gate for every export path.
     await expect(toasts().last()).not.toContainText('Exported to')
   })
 
-  test('Recap slides is offered, not hidden, and explains what unlocks it', async () => {
-    const recap = h.page.getByRole('button', { name: /^Recap slides/ })
-    await recap.click()
-    const note = h.page.getByRole('note')
-    await expect(note).toBeVisible()
-    await expect(note).toContainText(/account|plan|sign/i)
+  test('Recap slides saves a presentation from the transcript', async () => {
+    // Not gated: it is composed from the service's own points and verses,
+    // AutoSermon Cloud's polish aside, so this is every plan's to use.
+    await reopenOn(session.title)
+    await h.page.getByRole('button', { name: /^Recap slides/ }).click()
+    await expect(toasts().last()).toContainText(`Saved “${session.title} recap”`)
+    const items = (await invoke<{ items: Array<{ name: string; kind: string }> }>(h.page, 'library:snapshot')).items
+    expect(items.some((i) => i.name === `${session.title} recap` && i.kind === 'presentation')).toBe(true)
   })
 
   test('Delete asks first, and the session is gone from the list after', async () => {
+    await reopenOn(session.title)
     await h.page.getByRole('button', { name: 'Delete' }).click()
     const confirm = h.page.getByRole('dialog', { name: `Delete “${session.title}”?` })
     await expect(confirm).toBeVisible()
@@ -100,6 +129,42 @@ test.describe('a finished session with a detected verse', () => {
       false
     )
     await closeHistory()
+  })
+})
+
+test.describe('deleting the session being transcribed into', () => {
+  test('clears the transcript and detected-scripture panels, the way "+ New session" does', async () => {
+    await invoke(h.page, 'settings:patch', { transcription: { keepHistory: true, remoteUrl: asr.url } })
+    const live = await invoke<TranscriptSession>(h.page, 'transcribe:newSession')
+    await invoke(h.page, 'transcribe:start', 'remote')
+    await asr.connected()
+    await invoke(h.page, 'transcribe:pushText', 'the live words on screen right now', true)
+    await expect.poll(() => storeState<unknown[]>(h.page, 'transcript')).not.toEqual([])
+
+    await openHistory()
+    // Sorted newest first: whichever row this session is, it is the top one.
+    const top = dialog().locator('[class*="sessRow"]').first()
+    await expect(top).toContainText(live.title)
+    await top.click()
+    await waitForToastsGone()
+    await h.page.getByRole('button', { name: 'Delete' }).click({ force: true })
+    await h.page
+      .getByRole('dialog', { name: `Delete “${live.title}”?` })
+      .getByRole('button', { name: 'Delete', exact: true })
+      .click()
+    await expect
+      .poll(async () =>
+        (await invoke<Array<{ id: string }>>(h.page, 'transcribe:sessions')).some((s) => s.id === live.id)
+      )
+      .toBe(false)
+
+    // What the live panels were showing for the session just deleted is not
+    // the fresh one the service replaced it with.
+    await expect.poll(() => storeState<unknown[]>(h.page, 'transcript')).toEqual([])
+    expect(await storeState<unknown[]>(h.page, 'detections')).toEqual([])
+
+    await closeHistory()
+    await invoke(h.page, 'transcribe:stop').catch(() => undefined)
   })
 })
 

@@ -768,8 +768,9 @@ const mod: ServiceModule = {
       store ? store.get(id) : null
     )
 
-    ctx.handle('transcribe:deleteSession', async (id: Id): Promise<void> => {
-      if (session?.id === id) {
+    ctx.handle('transcribe:deleteSession', async (id: Id): Promise<{ live: boolean }> => {
+      const live = session?.id === id
+      if (live) {
         /*
          * Not `stop()`: deleting the transcript open right now used to also
          * end live transcription, silently, mid-service — the confirm
@@ -784,6 +785,7 @@ const mod: ServiceModule = {
         ctx.toast('info', 'That was the live transcript — started a new one.')
       }
       await store?.remove(id)
+      return { live }
     })
 
     ctx.handle('transcribe:exportSession', async (id: Id, format: TranscriptExportFormat) => {

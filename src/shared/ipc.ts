@@ -595,7 +595,8 @@ export interface ApiSchema {
   'transcribe:newSession': () => Promise<TranscriptSession>
   'transcribe:sessions': () => Promise<Array<{ id: Id; title: string; startedAt: number; lines: number }>>
   'transcribe:session': (id: Id) => Promise<TranscriptSession | null>
-  'transcribe:deleteSession': (id: Id) => Promise<void>
+  /** `live`: this was the session being transcribed into, which a fresh one now replaces. */
+  'transcribe:deleteSession': (id: Id) => Promise<{ live: boolean }>
   'transcribe:exportSession': (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   'transcribe:detect': (text: string) => Promise<Detection[]>
   'transcribe:devices': () => Promise<DeviceInfo[]>
