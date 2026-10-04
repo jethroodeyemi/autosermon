@@ -69,6 +69,12 @@ const buildSession = async (spec: unknown, env: ActionEnv, current: Session | nu
     }
   }
   if (spec.playlistId !== undefined) s.playlistId = spec.playlistId ? (await R.playlist(env, spec.playlistId)).id : null
+  // A session that sings from a list has no slide trigger, as in the session dialog, which hides it.
+  if (s.playlistId) {
+    if (spec.trigger && spec.playlistId) throw new ActionError(`${path} has a trigger and a playlistId; a session has one or the other.`)
+    s.triggerItemId = null
+    s.triggerSlideIndex = null
+  }
   if (spec.presentationId !== undefined) s.presentationId = spec.presentationId ? (await R.item(env, spec.presentationId)).id : null
   if (spec.autoLive !== undefined) {
     if (spec.autoLive === null) delete s.autoLive

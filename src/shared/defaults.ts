@@ -1011,7 +1011,7 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
   },
   display: {
     displayId: null,
-    web: { enabled: false, port: 9876, outputId: null },
+    web: { enabled: false, outputId: null },
     timer: { show: false, fontSize: 150 },
     /*
      * Two minutes: long enough that a verse is still up while it is being
@@ -1096,7 +1096,6 @@ export const defaultSettings = (over: Partial<Settings> = {}): Settings => ({
     },
     assistantEnabled: true
   },
-  version_channel: 'main',
   panels: {},
   ui: { theme: 'dark', thumbWidth: 200, view: 'grid', onboardingDone: false, tourDone: false, defaultThemeId: null },
   ...over

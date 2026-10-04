@@ -16,6 +16,7 @@ import React, {
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
+import { isColorText, swatchHex } from '@/lib/color'
 import s from './ui.module.css'
 
 export const cx = (...parts: Array<string | false | null | undefined>): string =>
@@ -285,23 +286,32 @@ export const CardBody: React.FC<React.PropsWithChildren<{ className?: string; st
   </div>
 )
 
-/** A settings row: label + description on the left, control on the right. */
+/**
+ * A settings row: label + description on the left, control on the right.
+ *
+ * A row a click would normally act on (`onClick`) stays a real `<button>`
+ * when `disabled` takes the handler away, so it keeps the disabled semantics
+ * (and the native `:disabled` state Playwright's `toBeDisabled()` and a
+ * screen reader both look for) instead of silently becoming an inert `<div>`.
+ */
 export const Row: React.FC<{
   label?: React.ReactNode
   desc?: React.ReactNode
   children?: React.ReactNode
   onClick?: () => void
+  disabled?: boolean
   title?: string
   className?: string
   style?: React.CSSProperties
-}> = ({ label, desc, children, onClick, title, className, style }) => {
-  const Tag = (onClick ? 'button' : 'div') as 'div'
+}> = ({ label, desc, children, onClick, disabled, title, className, style }) => {
+  const isButton = Boolean(onClick) || disabled
+  const Tag = (isButton ? 'button' : 'div') as 'div'
   return (
     <Tag
-      className={cx(s.row, onClick && s.rowButton, className)}
+      className={cx(s.row, isButton && s.rowButton, className)}
       title={title}
       style={style}
-      {...(onClick ? { onClick, type: 'button' as const } : {})}
+      {...(isButton ? { onClick, disabled, type: 'button' as const } : {})}
     >
       {(label || desc) && (
         <span className={s.rowLabel}>
@@ -968,38 +978,56 @@ export const ChevronIcon: React.FC<{ size?: number; color?: string; dir?: 'right
   </svg>
 )
 
-/** Colour swatch + hex field pair, used across settings and the editors. */
+/**
+ * Colour swatch + hex field pair, used across settings and the editors.
+ *
+ * What is typed stays as typed until it is a whole colour, and only then is
+ * it applied: a half-typed "#" is not one, and writing it made the field
+ * snap back to black under the cursor (and a slide lose its fill). The
+ * swatch shows the nearest #rrggbb, since a native picker shows nothing else.
+ */
 export const ColorField: React.FC<{
   value: string
   onChange: (hex: string) => void
   title?: string
   width?: number
-}> = ({ value, onChange, title, width = 110 }) => (
-  <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-    <input
-      type="color"
-      value={value}
-      title={title ?? 'Pick a color'}
-      onChange={(e) => onChange(e.target.value)}
-      style={{
-        width: 28,
-        height: 24,
-        padding: 0,
-        border: '1px solid var(--border-strong)',
-        borderRadius: 'var(--r)',
-        background: 'transparent',
-        cursor: 'pointer'
-      }}
-    />
-    <Input
-      mono
-      value={value}
-      title={title ?? 'Hex color'}
-      onChange={(e) => onChange(e.target.value)}
-      style={{ width, height: 24 }}
-    />
-  </span>
-)
+}> = ({ value, onChange, title, width = 110 }) => {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <input
+        type="color"
+        value={swatchHex(value)}
+        title={title ?? 'Pick a color'}
+        onChange={(e) => {
+          setDraft(null)
+          onChange(e.target.value)
+        }}
+        style={{
+          width: 28,
+          height: 24,
+          padding: 0,
+          border: '1px solid var(--border-strong)',
+          borderRadius: 'var(--r)',
+          background: 'transparent',
+          cursor: 'pointer'
+        }}
+      />
+      <Input
+        mono
+        value={draft ?? value}
+        title={title ?? 'Hex color'}
+        onChange={(e) => {
+          const typed = e.target.value
+          setDraft(typed)
+          if (isColorText(typed)) onChange(typed.trim())
+        }}
+        onBlur={() => setDraft(null)}
+        style={{ width, height: 24 }}
+      />
+    </span>
+  )
+}
 
 /** Range input with a monospace read-out, as used throughout settings. */
 export const RangeField: React.FC<{
@@ -1011,7 +1039,8 @@ export const RangeField: React.FC<{
   onChange: (n: number) => void
   width?: number
   title?: string
-}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title }) => (
+  disabled?: boolean
+}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title, disabled }) => (
   <>
     <input
       type="range"
@@ -1020,6 +1049,7 @@ export const RangeField: React.FC<{
       step={step}
       value={value}
       title={title}
+      disabled={disabled}
       onChange={(e) => onChange(Number(e.target.value))}
       style={{ width }}
     />

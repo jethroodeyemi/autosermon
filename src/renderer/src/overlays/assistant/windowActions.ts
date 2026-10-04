@@ -326,11 +326,14 @@ export async function runAssistantCall(call: AssistantUiCall): Promise<UiOutcome
         return done('Opened the folder')
       case 'open_window':
         return openWindow(str(a.window))
-      case 'close_windows':
-        st.closeOverlays()
-        st.closeOverlayEditor()
+      case 'close_windows': {
+        // An editor with unsaved edits stays: closing it is the operator's to confirm.
+        const held = st.unsavedWork
+        st.closeOverlays(true)
+        if (!held.includes('overlay-editor')) st.closeOverlayEditor()
         st.closeStageEditor()
-        return done('Closed the open windows')
+        return done(held.length ? 'Closed the open windows, except an editor with unsaved edits' : 'Closed the open windows')
+      }
       case 'set_view':
         if (a.view === 'grid' || a.view === 'list') st.setView(a.view)
         if (typeof a.thumbnailWidth === 'number') st.setThumbWidth(a.thumbnailWidth)

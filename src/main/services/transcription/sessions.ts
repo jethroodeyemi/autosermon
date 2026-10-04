@@ -3,8 +3,8 @@
  *
  * One JSON document per session at `paths.transcripts/<id>.json`, written
  * atomically (tmp + rename) and debounced so a long sermon does not hammer the
- * disk. Retention is applied once at startup from
- * `settings.transcription.keepHistory` / `historyDays`.
+ * disk. Retention follows `settings.transcription.keepHistory` / `historyDays`:
+ * applied at startup, when either changes, and once an hour.
  */
 import { dialog } from 'electron'
 import fs from 'node:fs/promises'
@@ -16,6 +16,9 @@ import os from 'node:os'
 
 const DEBOUNCE_MS = 1500
 
+/** How often transcripts past the retention period are dropped while the app stays open. */
+const RETENTION_SWEEP_MS = 60 * 60 * 1000
+
 export interface SessionSummary {
   id: Id
   title: string
@@ -24,7 +27,7 @@ export interface SessionSummary {
 }
 
 export interface SessionStore {
-  /** Applies the retention policy. Safe to call once at startup. */
+  /** Applies the retention policy now and keeps applying it. Safe to call once at startup. */
   init: () => Promise<void>
   /** Queue a debounced atomic write. */
   save: (session: TranscriptSession) => void
@@ -241,9 +244,21 @@ export const createSessionStore = (
     return built
   }
 
-  return {
-    async init(): Promise<void> {
+  /**
+   * Deletes what the settings say to drop: everything with history off,
+   * otherwise what is older than the retention period.
+   *
+   * It ran only when the app started, so turning history off or shortening the
+   * period changed nothing until the next launch, and then deleted everything
+   * at once with nothing said. Now it runs when either setting changes and
+   * once an hour, so the page does what it says when it is used.
+   */
+  let sweeping: Promise<void> = Promise.resolve()
+  const applyRetention = (): Promise<void> => {
+    sweeping = sweeping.then(async () => {
       const { keepHistory, historyDays } = ctx.settings().transcription
+      // Turned off with a write still queued: it would land after the delete below.
+      if (!keepHistory) pending.clear()
       try {
         await fs.mkdir(dir, { recursive: true })
         const names = await fs.readdir(dir)
@@ -251,7 +266,9 @@ export const createSessionStore = (
         for (const name of names) {
           const file = path.join(dir, name)
           if (name.endsWith('.tmp')) {
-            await fs.rm(file, { force: true }) // crashed mid-write
+            // Left by a write that never finished; a write under way here is renamed within a moment.
+            const stale = await fs.stat(file).then((s) => Date.now() - s.mtimeMs > 60_000, () => false)
+            if (stale) await fs.rm(file, { force: true })
             continue
           }
           if (!name.endsWith('.json')) continue
@@ -265,6 +282,36 @@ export const createSessionStore = (
         index = null
       } catch (err) {
         ctx.toast('warn', `Could not open the transcript history: ${err instanceof Error ? err.message : String(err)}`)
+      }
+    })
+    return sweeping
+  }
+
+  let stopWatching: (() => void) | null = null
+
+  return {
+    async init(): Promise<void> {
+      await applyRetention()
+      stopWatching?.()
+      let keep = ctx.settings().transcription.keepHistory
+      let days = ctx.settings().transcription.historyDays
+      const unsubscribe = ctx.onSettingsChanged((next) => {
+        const t = next.transcription
+        if (t.keepHistory === keep && t.historyDays === days) return
+        keep = t.keepHistory
+        days = t.historyDays
+        void applyRetention()
+      })
+      const sweepMs =
+        process.env.AUTOSERMON_E2E === '1'
+          ? Number(process.env.AUTOSERMON_E2E_RETENTION_SWEEP_MS) || RETENTION_SWEEP_MS
+          : RETENTION_SWEEP_MS
+      const sweeper = setInterval(() => void applyRetention(), sweepMs)
+      sweeper.unref?.()
+      stopWatching = () => {
+        unsubscribe()
+        clearInterval(sweeper)
+        stopWatching = null
       }
     },
 
@@ -364,6 +411,7 @@ export const createSessionStore = (
     },
 
     dispose(): void {
+      stopWatching?.()
       if (timer) {
         clearTimeout(timer)
         timer = null

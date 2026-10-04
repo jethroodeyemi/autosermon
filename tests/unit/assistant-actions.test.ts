@@ -401,6 +401,25 @@ describe('timer and schedules', () => {
     await expect(act('add_session', { session: { name: 'Bad', start: 'quarter past' } })).rejects.toThrow(/start must be a time/)
   })
 
+  it('a session given a song list loses its slide trigger, and cannot have both', async () => {
+    const sermon = await itemNamed('Sample Sermon')
+    const pl = ((await parts('playlists')) as Playlist[])[0]
+    const made = await act('create_schedule', {
+      name: 'Songs and slide',
+      startsAt: 'when started',
+      load: false,
+      sessions: [{ name: 'Praise', minutes: 15, trigger: { itemId: sermon.id, slide: 0 } }]
+    })
+    const find = async (): Promise<Schedule> => ((await parts('schedules')) as Schedule[]).find((s) => s.id === made.data?.scheduleId) as Schedule
+    const session = (await find()).sessions[0]
+    expect(session.triggerItemId).toBe(sermon.id)
+    await expect(
+      act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id, trigger: { itemId: sermon.id, slide: 0 } } })
+    ).rejects.toThrow(/one or the other/)
+    await act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id } })
+    expect((await find()).sessions[0]).toMatchObject({ playlistId: pl.id, triggerItemId: null, triggerSlideIndex: null })
+  })
+
   it('will not guess how a schedule starts or what its sessions put up: it asks, with the choices', async () => {
     const schedulesBefore = ((await parts('schedules')) as Schedule[]).length
     const err = (await act('create_schedule', {
@@ -533,6 +552,21 @@ describe('settings', () => {
     await expect(act('set_hotkey', { action: 'blackout', key: 'Shift+X' })).rejects.toThrow(/already the shortcut for clearOutput/)
     await act('set_hotkey', { action: 'blackout', key: 'Shift+K' })
     expect(app.settings.hotkeys.blackout.key).toBe('Shift+K')
+  })
+
+  it('refuses the keys the Hotkeys page refuses', async () => {
+    // A menu command, a title bar menu and a song section's key are taken before any hotkey is.
+    await expect(act('set_hotkey', { action: 'blackout', key: 'Ctrl+N' })).rejects.toThrow(/already the shortcut for New Item/)
+    await expect(act('set_hotkey', { action: 'blackout', key: 'C' })).rejects.toThrow(/already the shortcut for Chorus/)
+    // Find Slide works inside a text box, so a letter alone would open it while typing.
+    await expect(act('set_hotkey', { action: 'slideSearch', key: 'K' })).rejects.toThrow(/needs Ctrl, Alt or a function key/)
+    // Turning one on gives its key back.
+    await act('set_hotkey', { action: 'blackout', enabled: false })
+    await act('set_hotkey', { action: 'blackout', key: 'Ctrl+Shift+J' })
+    expect(app.settings.hotkeys.blackout).toEqual({ key: 'Mod+Shift+J', enabled: false })
+    await act('set_hotkey', { action: 'clearOutput', enabled: false })
+    await act('set_hotkey', { action: 'blackout', key: 'Shift+X', enabled: true })
+    await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for blackout/)
   })
 })
 

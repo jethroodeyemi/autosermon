@@ -359,7 +359,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
 | `open_folder` | read | renderer | Show a folder’s items in the Library tab. | store.setLibraryView |
 | `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, the tour, what’s new. | store.setOverlay |
-| `close_windows` | read | renderer | Close every open window and editor. | store.closeOverlays |
+| `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
 
@@ -438,18 +438,20 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `requests` | renderer | Requests from the room the app heard, and what it did. |
 | `updates` | renderer | Whether an update is available, downloading or ready. |
 
-## IPC keys (238)
+## IPC keys (239)
 
 | Key | Covered by | Or excluded because |
 | --- | --- | --- |
 | `app:info` | `open_app_folder`, read `app` |  |
 | `app:quit` | `quit_app` |  |
+| `app:setUnsaved` | — | An editor saying it holds unsaved edits, so closing the window asks first; not an operator act. |
 | `app:relaunch` | `restart_app` |  |
 | `app:openExternal` | `open_billing`, `upgrade_plan`, `open_url` |  |
 | `app:showItemInFolder` | `show_in_folder` |  |
 | `app:openPath` | `open_app_folder` |  |
 | `app:menu` | — | The title bar’s menu. Every entry in it is an action of its own here. |
 | `app:menuClick` | — | The title bar’s menu. Every entry in it is an action of its own here. |
+| `app:edit` | — | Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly. |
 | `app:checkUpdates` | `check_updates` |  |
 | `app:downloadUpdate` | `download_update` |  |
 | `app:installUpdate` | `install_update` |  |
@@ -770,6 +772,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setBibleSearchLocal` | `set_setting` | |
 | `setUpdateHistory` | `set_setting` | |
 | `clearHistory` | — | Clears the Chat tab’s past searches on screen; nothing is kept to lose or change. |
+| `addToHistory` | — | Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand. |
 | `refreshTimer` | — | The window following the Timer; it does so on every change. |
 | `setOverlay` | `open_window`, `open_layout_editor` | |
 | `closeOverlays` | `close_windows` | |

@@ -54,6 +54,7 @@ export const INTAKE_IPC: ApiKey[] = ['media:import', 'media:previews']
 export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'app:menu': 'The title bar’s menu. Every entry in it is an action of its own here.',
   'app:menuClick': 'The title bar’s menu. Every entry in it is an action of its own here.',
+  'app:edit': 'Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly.',
   'account:signIn': 'The browser sign-in shows the operator a code to enter; it is started from Settings › Account, which sign_in opens.',
   'account:cancelSignIn': 'Part of the sign-in the operator carries out in Settings › Account.',
   'account:formAvailable': 'Part of the sign-in form, which takes a password: the operator types it in Settings › Account.',
@@ -62,6 +63,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'account:formSubmitCode': 'A sign-in code is the operator’s to receive and type, in Settings › Account.',
   'account:formBeginReset': 'Password resets belong to the operator, in Settings › Account.',
   'account:formSubmitReset': 'Takes a new password. Secrets never pass through the assistant.',
+  'app:setUnsaved': 'An editor saying it holds unsaved edits, so closing the window asks first; not an operator act.',
   'window:close': 'Closing the window quits AutoSermon; quit_app asks first.',
   'window:isMaximized': 'Window chrome state, for the title bar’s button.',
   'window:isFullScreen': 'Window chrome state, for the room the Mac window buttons need.',
@@ -193,6 +195,7 @@ export const STORE_COVERAGE: Record<string, StoreCoverage> = {
   setBibleSearchLocal: by('set_setting'),
   setUpdateHistory: by('set_setting'),
   clearHistory: no('Clears the Chat tab’s past searches on screen; nothing is kept to lose or change.'),
+  addToHistory: no('Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand.'),
   refreshTimer: no('The window following the Timer; it does so on every change.'),
   setOverlay: by('open_window', 'open_layout_editor'),
   closeOverlays: by('close_windows'),

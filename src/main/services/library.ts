@@ -65,6 +65,9 @@ import type {
 import { PROPS_ADDED_IN, PROPS_RENAMED, sampleProps } from '@shared/props'
 import { MESSAGE_THEMES_ADDED_IN, sampleMessageThemes, sampleMessages } from '@shared/messages'
 import { BLUR_BLEED, backgroundSizeOf, blurRadius, cropTransform, layeredFit, objectFitOf } from '@shared/media-fit'
+import { boxFill } from '@shared/box-fill'
+import { htmlLayerShadowMarkup } from '@shared/html-layer'
+import { isPolygonShape, polygonPoints } from '@shared/shape-geometry'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import {
@@ -260,6 +263,16 @@ const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
 
 /** Deterministic output root used instead of an OS dialog under test. */
 const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
+
+/** What a spec answers an open-file dialog with: JSON paths in AUTOSERMON_E2E_OPEN_PATHS, and none is a cancel. */
+const e2eOpenPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 const dateStamp = (): string => new Date().toISOString().slice(0, 10)
 
@@ -612,7 +625,9 @@ const textCss = (style: TextStyle): string => {
   out += `letter-spacing:${num(style.letterSpacing, 0)}em;`
   out += `text-transform:${cssSafe(style.textTransform) || 'none'};`
   out += `padding:${Math.max(0, num(style.padding, 0))}px;`
-  if (style.boxBackground) out += `background:${cssSafe(style.boxBackground)};border-radius:14px;`
+  // The fill at its Box opacity, square cornered: what the slide renderer draws (box-fill.ts).
+  const fill = boxFill(style)
+  if (fill) out += `background:${cssSafe(fill)};`
   if (style.stroke && num(style.stroke.width, 0) > 0) {
     out += `-webkit-text-stroke:${num(style.stroke.width, 0)}px ${cssSafe(style.stroke.color) || '#000'};`
   }
@@ -702,18 +717,26 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'shape') {
+    if (isPolygonShape(layer.shape)) {
+      // A polygon with its stroke inside the box, as the slide renderer draws it (shape-geometry.ts).
+      const w = num(layer.rect.w, EXPORT_WIDTH)
+      const h = num(layer.rect.h, EXPORT_HEIGHT)
+      const sw = layer.stroke ? Math.max(0, num(layer.stroke.width, 0)) : 0
+      const stroke = sw
+        ? ` stroke="${esc(cssSafe(layer.stroke?.color) || '#000')}" stroke-width="${sw}" stroke-linejoin="round"`
+        : ''
+      return (
+        `<div class="ly" style="${box}"><svg width="100%" height="100%" viewBox="0 0 ${w} ${h}" ` +
+        `preserveAspectRatio="none" style="display:block"><polygon points="${polygonPoints(layer.shape, w, h, sw)}" ` +
+        `fill="${esc(cssSafe(layer.fill) || '#ffffff')}"${stroke}/></svg></div>`
+      )
+    }
     let style = `background:${cssSafe(layer.fill) || '#ffffff'};`
     if (layer.stroke && num(layer.stroke.width, 0) > 0) {
       style += `border:${num(layer.stroke.width, 0)}px solid ${cssSafe(layer.stroke.color) || '#000'};`
     }
     if (layer.shape === 'circle' || layer.shape === 'ellipse') style += 'border-radius:50%;'
-    else if (layer.shape === 'triangle') style += 'clip-path:polygon(50% 0,100% 100%,0 100%);'
-    else if (layer.shape === 'star') {
-      style +=
-        'clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%);'
-    } else if (layer.shape === 'arrow') {
-      style += 'clip-path:polygon(0 30%,62% 30%,62% 4%,100% 50%,62% 96%,62% 70%,0 70%);'
-    } else {
+    else {
       style += `border-radius:${Math.max(0, num(layer.radius, layer.shape === 'rounded' ? 28 : 0))}px;`
     }
     return `<div class="ly" style="${box}${style}"></div>`
@@ -728,9 +751,13 @@ const layerHtml = (layer: Layer, assets: AssetUrls): string => {
   }
 
   if (layer.kind === 'html') {
-    // The operator's own markup, rendered in a sandboxed offscreen page.
-    const scoped = layer.css ? `<style>${layer.css.split('</').join('')}</style>` : ''
-    return `<div class="ly" style="${box}">${scoped}${layer.html}</div>`
+    // The operator's markup in a shadow root of its own, at the canvas size it was written for (html-layer.ts).
+    const w = num(layer.rect.w, EXPORT_WIDTH)
+    const h = num(layer.rect.h, EXPORT_HEIGHT)
+    return (
+      `<div class="ly" style="${box}"><div style="width:${w}px;height:${h}px">` +
+      `<template shadowrootmode="open">${htmlLayerShadowMarkup(layer)}</template></div></div>`
+    )
   }
 
   const src = mediaUrl(layer.assetId, layer.url, assets)
@@ -795,15 +822,20 @@ const AUTOFIT_SCRIPT = [
   '})();'
 ].join('')
 
-const slideDocument = (slide: Slide, assets: AssetUrls): string => {
+/**
+ * The slide as one page. `scale` draws it larger (the Pro export): the stage keeps its 1920 by 1080 layout, so text
+ * fits the same way, and is scaled up as a whole, so every edge is drawn at the larger size rather than stretched.
+ */
+const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
   const dim = Math.min(1, Math.max(0, num(slide.background.dim, 0)))
   const layers = slide.layers.map((layer) => layerHtml(layer, assets)).join('')
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>slide</title><style>' +
     '*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}' +
-    `html,body{width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;color:#fff;` +
+    `html,body{width:${EXPORT_WIDTH * scale}px;height:${EXPORT_HEIGHT * scale}px;overflow:hidden;background:#000;color:#fff;` +
     `font:600 16px/1.2 ${RENDER_FALLBACK_FONTS};-webkit-font-smoothing:antialiased}` +
-    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000}` +
+    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;` +
+    `transform:scale(${scale});transform-origin:0 0}` +
     '.bg{position:absolute;inset:0}.dim{position:absolute;inset:0;background:#000}' +
     '.ly{position:absolute;overflow:hidden}' +
     '.tx{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;' +
@@ -1689,6 +1721,24 @@ export const openDialogRequest = (
 }
 
 /**
+ * The open dialog under E2E: a spec hands it its answer as JSON paths in
+ * AUTOSERMON_E2E_OPEN_PATHS (none is a cancel), and reads back in
+ * AUTOSERMON_E2E_OPEN_ASKED what the OS would have been asked for — so a
+ * "Browse" for a folder is proven to ask for a folder, not a file.
+ */
+export const e2eOpenDialog = (ask: ReturnType<typeof openDialogRequest>): OpenDialogResult => {
+  process.env.AUTOSERMON_E2E_OPEN_ASKED = JSON.stringify(ask)
+  let paths: string[] = []
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
+  } catch {
+    paths = []
+  }
+  return { canceled: paths.length === 0, paths }
+}
+
+/**
  * Ask where to save. Under E2E the OS dialog is replaced by a deterministic
  * temp path so the suite can drive exports end to end.
  */
@@ -1956,6 +2006,12 @@ const aiSlidesViaComplete = async (
 
 let store: LibraryStore | null = null
 
+/** Stops watching the retention period; set while a library is open. */
+let stopRetention: (() => void) | null = null
+
+/** How often expired Recovery items are dropped while the app stays open. */
+const RETENTION_SWEEP_MS = 60 * 60 * 1000
+
 const mod: ServiceModule = {
   name: 'library',
 
@@ -1967,6 +2023,7 @@ const mod: ServiceModule = {
      * saw it as a layout that came back wrong one run in five.
      */
     if (store) await store.close().catch((err) => log.error('library: closing the previous library failed', err))
+    stopRetention?.()
     const library = new LibraryStore(ctx)
     store = library
 
@@ -1975,6 +2032,38 @@ const mod: ServiceModule = {
     } catch (err) {
       log.error('library: failed to open the library', err)
       ctx.toast('error', `Your library could not be opened: ${errorText(err)}`)
+    }
+
+    /*
+     * Recovery keeps deleted items for the period in Settings → Recovery. It
+     * was applied only when the library opened, so a shorter period did
+     * nothing until the next launch and a computer left on for weeks kept
+     * items past their time. Now it is applied when the period changes and
+     * once an hour.
+     */
+    const dropExpired = (): void => {
+      const before = library.trash.length
+      library.purgeExpired()
+      if (library.trash.length === before) return
+      // Written before the pictures go, as a purge by hand is: a crash between must not leave Recovery holding an item with no pictures.
+      void library
+        .flush()
+        .then(() => ctx.services.media?.sweepInternal(library.takePurgedAssets()))
+        .catch((err) => log.error('library: clearing expired items from recovery failed', err))
+    }
+    let days = ctx.settings().recovery.retentionDays
+    const unsubscribe = ctx.onSettingsChanged((next) => {
+      if (next.recovery.retentionDays === days) return
+      days = next.recovery.retentionDays
+      dropExpired()
+    })
+    const sweepMs = isE2E() ? Number(process.env.AUTOSERMON_E2E_RETENTION_SWEEP_MS) || RETENTION_SWEEP_MS : RETENTION_SWEEP_MS
+    const sweeper = setInterval(dropExpired, sweepMs)
+    sweeper.unref?.()
+    stopRetention = () => {
+      unsubscribe()
+      clearInterval(sweeper)
+      stopRetention = null
     }
 
     /* ------------------------------------------------- cross-service API */
@@ -3028,12 +3117,13 @@ const mod: ServiceModule = {
     ctx.handle('doc:import', async (paths) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
-        if (isE2E()) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
-        chosen = await openDialogFor(ctx, {
-          title: 'Import into your library',
-          properties: ['openFile', 'multiSelections'],
-          filters: DOC_FILTERS
-        })
+        chosen = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Import into your library',
+              properties: ['openFile', 'multiSelections'],
+              filters: DOC_FILTERS
+            })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
       return importFiles(chosen)
@@ -3048,12 +3138,13 @@ const mod: ServiceModule = {
       // path testable, it serves an operator dropping a .asbak onto the window.
       let file = fromPath?.trim()
       if (!file) {
-        if (isE2E()) return { ok: false, created, error: 'Cancelled' }
-        const [picked] = await openDialogFor(ctx, {
-          title: 'Restore from a backup',
-          properties: ['openFile'],
-          filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
-        })
+        const [picked] = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Restore from a backup',
+              properties: ['openFile'],
+              filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
+            })
         file = picked
       }
       if (!file) return { ok: false, created, error: 'Cancelled' }
@@ -3268,12 +3359,12 @@ const mod: ServiceModule = {
           const assets = await resolveSlideAssets(slide)
           let png: Buffer
           try {
-            png = await renderer.capture(slideDocument(slide, assets), width, height)
+            png = await renderer.capture(slideDocument(slide, assets, scale), width, height)
           } catch (err) {
             // A huge embedded background can defeat the data: URL. Losing the
             // artwork beats losing the slide, so retry with the text only.
             log.warn(`library: slide ${index + 1} render retried without media`, err)
-            png = await renderer.capture(slideDocument(slide, new Map()), width, height)
+            png = await renderer.capture(slideDocument(slide, new Map(), scale), width, height)
           }
           const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
           const file = join(folder, `${pad2(index + 1)} ${label}.png`)
@@ -3288,7 +3379,8 @@ const mod: ServiceModule = {
         renderer.dispose()
       }
 
-      ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'}.`)
+      // The one toast for an export (the desk's callers add none), and it says where they went.
+      ctx.toast('success', `Exported ${written} slide image${written === 1 ? '' : 's'} to ${folder}`)
       log.info(`library: wrote ${written} slide images to ${folder}`)
       return { canceled: false, path: folder }
     })
@@ -3322,17 +3414,7 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {
-      if (isE2E()) {
-        // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
-        let paths: string[] = []
-        try {
-          const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
-          if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
-        } catch {
-          paths = []
-        }
-        return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
-      }
+      if (isE2E()) return e2eOpenDialog(openDialogRequest(multi))
       const safeFilters = Array.isArray(filters)
         ? filters
             .filter((entry): entry is { name: string; extensions: string[] } => isRecord(entry))
@@ -3384,6 +3466,7 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
+    stopRetention?.()
     const library = store
     store = null
     if (!library) return

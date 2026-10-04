@@ -1613,7 +1613,9 @@ export const benchmarkLocalModel = async (
       speed: { ms, seconds: WINDOW_SECONDS, ratio: (WINDOW_SECONDS * 1000) / ms, measuredAt: Date.now() }
     }
   } catch (err) {
-    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+    // A file that is not a program throws a system code ("spawn UNKNOWN"), which tells an operator nothing.
+    log.warn(`transcription: the speed check could not run the engine: ${err instanceof Error ? err.message : String(err)}`)
+    return { ok: false, error: 'The speed check failed.' }
   } finally {
     await fs.rm(file, { force: true }).catch(() => undefined)
   }

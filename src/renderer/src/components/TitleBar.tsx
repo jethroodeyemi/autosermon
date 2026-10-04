@@ -22,6 +22,7 @@ import { createPortal } from 'react-dom'
 import type { AppMenuItem } from '@shared/chrome'
 import { TITLE_BAR_HEIGHT } from '@shared/chrome'
 import { cx } from '@/components/ui'
+import { keyCaptureActive } from '@/lib/keyCapture'
 import u from '@/components/ui/ui.module.css'
 import s from './titlebar.module.css'
 
@@ -115,83 +116,96 @@ export const TitleBar: React.FC = () => {
     }
   }, [open, close])
 
-  // The keyboard: Alt and a menu's letter anywhere; arrows, Enter and Escape while one is open.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (!open) {
-        if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key.length !== 1) return
-        const i = menus.findIndex((m) => m.mnemonic === e.key.toUpperCase())
-        if (i < 0) return
-        e.preventDefault()
-        e.stopPropagation()
-        void show(i, firstChoosable(menus[i].submenu ?? []))
-        return
-      }
-      const list = menus[open.menu]?.submenu ?? []
-      const subList = open.sub !== null ? list[open.sub]?.submenu ?? [] : null
-      const step = (items: AppMenuItem[], from: number, by: number): number => {
-        for (let n = 1; n <= items.length; n++) {
-          const i = (from + by * n + items.length * n) % items.length
-          if (choosable(items[i])) return i
-        }
-        return from
-      }
-      const handled = (): void => {
-        e.preventDefault()
-        e.stopPropagation()
-      }
-      switch (e.key) {
-        case 'Escape':
-          handled()
-          if (open.sub !== null) setOpen({ ...open, sub: null, subActive: -1 })
-          else close()
-          break
-        case 'ArrowDown':
-          handled()
-          if (subList) setOpen({ ...open, subActive: step(subList, open.subActive, 1) })
-          else setOpen({ ...open, active: step(list, open.active, 1) })
-          break
-        case 'ArrowUp':
-          handled()
-          if (subList) setOpen({ ...open, subActive: step(subList, open.subActive < 0 ? 0 : open.subActive, -1) })
-          else setOpen({ ...open, active: step(list, open.active < 0 ? 0 : open.active, -1) })
-          break
-        case 'ArrowRight': {
-          handled()
-          const here = list[open.active]
-          if (!subList && here?.type === 'submenu' && here.enabled) {
-            setOpen({ ...open, sub: open.active, subActive: firstChoosable(here.submenu ?? []) })
-          } else {
-            void show((open.menu + 1) % menus.length, firstChoosable(menus[(open.menu + 1) % menus.length]?.submenu ?? []))
-          }
-          break
-        }
-        case 'ArrowLeft':
-          handled()
-          if (subList) setOpen({ ...open, sub: null, subActive: -1 })
-          else void show((open.menu - 1 + menus.length) % menus.length, firstChoosable(menus[(open.menu - 1 + menus.length) % menus.length]?.submenu ?? []))
-          break
-        case 'Enter':
-        case ' ': {
-          handled()
-          if (subList) {
-            const item = subList[open.subActive]
-            if (item) run(item)
-          } else {
-            const item = list[open.active]
-            if (item?.type === 'submenu') setOpen({ ...open, sub: open.active, subActive: firstChoosable(item.submenu ?? []) })
-            else if (item) run(item)
-          }
-          break
-        }
-        default:
-          // A shortcut pressed with a menu open is still that shortcut; the menu gets out of the way.
-          if (e.ctrlKey || e.metaKey) close()
-      }
+  /*
+   * The keyboard: Alt and a menu's letter anywhere; arrows, Enter and Escape while one is open.
+   *
+   * The listener is added once, when the bar is: a window listener runs in the
+   * order it was added, and one re-added each time a menu opened or closed fell
+   * behind the slide editor's and the stage and theme editors', which then took
+   * the arrows, Enter and Escape meant for the open menu (and Alt+H for the hand
+   * tool). The handler it calls is the latest one, so it still sees the state.
+   */
+  const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined)
+  keyHandler.current = (e: KeyboardEvent): void => {
+    if (!open) {
+      // A Set button waiting for a key takes Alt+F like any other (lib/keyCapture.ts).
+      if (keyCaptureActive()) return
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key.length !== 1) return
+      const i = menus.findIndex((m) => m.mnemonic === e.key.toUpperCase())
+      if (i < 0) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      void show(i, firstChoosable(menus[i].submenu ?? []))
+      return
     }
+    const list = menus[open.menu]?.submenu ?? []
+    const subList = open.sub !== null ? list[open.sub]?.submenu ?? [] : null
+    const step = (items: AppMenuItem[], from: number, by: number): number => {
+      for (let n = 1; n <= items.length; n++) {
+        const i = (from + by * n + items.length * n) % items.length
+        if (choosable(items[i])) return i
+      }
+      return from
+    }
+    const handled = (): void => {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+    }
+    switch (e.key) {
+      case 'Escape':
+        handled()
+        if (open.sub !== null) setOpen({ ...open, sub: null, subActive: -1 })
+        else close()
+        break
+      case 'ArrowDown':
+        handled()
+        if (subList) setOpen({ ...open, subActive: step(subList, open.subActive, 1) })
+        else setOpen({ ...open, active: step(list, open.active, 1) })
+        break
+      case 'ArrowUp':
+        handled()
+        if (subList) setOpen({ ...open, subActive: step(subList, open.subActive < 0 ? 0 : open.subActive, -1) })
+        else setOpen({ ...open, active: step(list, open.active < 0 ? 0 : open.active, -1) })
+        break
+      case 'ArrowRight': {
+        handled()
+        const here = list[open.active]
+        if (!subList && here?.type === 'submenu' && here.enabled) {
+          setOpen({ ...open, sub: open.active, subActive: firstChoosable(here.submenu ?? []) })
+        } else {
+          void show((open.menu + 1) % menus.length, firstChoosable(menus[(open.menu + 1) % menus.length]?.submenu ?? []))
+        }
+        break
+      }
+      case 'ArrowLeft':
+        handled()
+        if (subList) setOpen({ ...open, sub: null, subActive: -1 })
+        else void show((open.menu - 1 + menus.length) % menus.length, firstChoosable(menus[(open.menu - 1 + menus.length) % menus.length]?.submenu ?? []))
+        break
+      case 'Enter':
+      case ' ': {
+        handled()
+        if (subList) {
+          const item = subList[open.subActive]
+          if (item) run(item)
+        } else {
+          const item = list[open.active]
+          if (item?.type === 'submenu') setOpen({ ...open, sub: open.active, subActive: firstChoosable(item.submenu ?? []) })
+          else if (item) run(item)
+        }
+        break
+      }
+      default:
+        // A shortcut pressed with a menu open is still that shortcut; the menu gets out of the way.
+        if (e.ctrlKey || e.metaKey) close()
+    }
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => keyHandler.current(e)
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [open, menus, show, close, run])
+  }, [])
 
   const menu = open ? menus[open.menu] : null
 

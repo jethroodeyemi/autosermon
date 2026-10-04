@@ -252,22 +252,26 @@ export const RecorderScreen: React.FC = () => {
     }
   }
 
+  const openFolder = (): void => {
+    void api['recorder:openFolder']().catch((err: unknown) =>
+      push('error', `The recordings folder could not be opened. ${errText(err)}`)
+    )
+  }
+
   const screenMenu = (e: React.MouseEvent): void =>
     openAt(e, [
       {
         label: 'Open recordings folder',
-        onSelect: () => {
-          void api['recorder:openFolder']().catch((err: unknown) =>
-            push('error', `The recordings folder could not be opened. ${errText(err)}`)
-          )
-        }
+        onSelect: () => openFolder()
       },
       { label: 'Recorder settings…', onSelect: () => setSettingsPage('recorder') },
       { sep: true },
       {
         label: 'Refresh devices',
         onSelect: () => {
-          void refresh().then(() => push('success', 'Device list refreshed.'))
+          void refresh().then((ok) =>
+            ok ? push('success', 'Device list refreshed.') : push('error', 'Could not read the device list.')
+          )
           void refreshDisk()
         }
       }
@@ -338,6 +342,9 @@ export const RecorderScreen: React.FC = () => {
           />
         </div>
         <span className={css.diskText}>{diskText}</span>
+        <Button size="sm" onClick={openFolder} title="Open the recordings folder">
+          Open folder
+        </Button>
       </div>
 
       <PanelGroup

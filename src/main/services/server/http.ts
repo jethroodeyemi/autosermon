@@ -34,6 +34,7 @@ import type {
 } from '../../../shared/types'
 import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
 import { browsableMedia } from '../../../shared/media'
+import { quickSearchMode } from '../../../shared/bible-search'
 import { LAN_LICENSED_PER_REQUEST, VerseBudget } from '../bible/licensed'
 import type { SocketHub } from './sockets'
 import {
@@ -1285,7 +1286,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       let results = await bible.search({
         text: q,
         translation: query(req, 'translation') ?? s.bible.defaultTranslation,
-        mode: 'auto',
+        mode: quickSearchMode(s.bible.searchMode),
         threshold: s.bible.threshold,
         limit: Math.min(100, Number(query(req, 'limit') ?? 25) || 25)
       })

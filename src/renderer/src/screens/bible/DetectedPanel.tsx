@@ -187,7 +187,7 @@ export const DetectedPanel: React.FC = () => {
   const liveRef = liveContent?.type === 'scripture' ? liveContent.ref : null
   const liveNoteId = liveContent?.type === 'note' ? liveContent.note.id : null
 
-  /* --- new detections: follow them, and mirror into the search history --- */
+  /* --- new detections: follow them (the search history is kept by the store) --- */
 
   const seen = useRef<string | null>(null)
   useEffect(() => {
@@ -196,9 +196,8 @@ export const DetectedPanel: React.FC = () => {
     const first = seen.current === null
     seen.current = newest.id
     if (first) return
-    if (general?.addDetectedToHistory) actions.addToHistory(newest.ref, newest.verses)
     if (general?.followNewDetections) bodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
-  }, [detections, general?.addDetectedToHistory, general?.followNewDetections, actions])
+  }, [detections, general?.followNewDetections])
 
   /* ------------------------------------------------------- menu items */
 

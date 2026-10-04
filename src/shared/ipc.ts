@@ -7,7 +7,7 @@
  * nothing else changes shape.
  */
 
-import type { AppMenuItem } from './chrome'
+import type { AppMenuItem, EditCommand } from './chrome'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -347,6 +347,8 @@ export interface ApiSchema {
     paths: Record<string, string>
   }>
   'app:quit': () => Promise<void>
+  /** An editor says whether it holds edits not yet saved: closing the window, or Exit, asks the renderer first. */
+  'app:setUnsaved': (on: boolean) => Promise<void>
   'app:relaunch': () => Promise<void>
   'app:openExternal': (url: string) => Promise<void>
   'app:showItemInFolder': (path: string) => Promise<void>
@@ -355,6 +357,8 @@ export interface ApiSchema {
   'app:menu': () => Promise<AppMenuItem[]>
   /** Runs the menu entry at `path`, exactly as choosing it from the system menu would. */
   'app:menuClick': (path: number[]) => Promise<void>
+  /** An Edit command on the field that has the focus: the window's own undo, cut, paste and the rest. */
+  'app:edit': (command: EditCommand) => Promise<void>
   'app:checkUpdates': () => Promise<void>
   /** Downloads a found update without installing it, so the operator picks the restart. */
   'app:downloadUpdate': () => Promise<void>
@@ -483,7 +487,11 @@ export interface ApiSchema {
   'doc:import': (paths?: string[]) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   'doc:importText': (text: string, templateId: Id | null) => Promise<{ slides: Slide[] }>
-  'doc:openDialog': (filters: Array<{ name: string; extensions: string[] }>, multi?: boolean) => Promise<OpenDialogResult>
+  /** `true` for several files; `{ directory: true }` for a folder picker. */
+  'doc:openDialog': (
+    filters: Array<{ name: string; extensions: string[] }>,
+    multi?: boolean | { multi?: boolean; directory?: boolean }
+  ) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
   'doc:backup': () => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
@@ -862,7 +870,8 @@ export interface ApiSchema {
   'atem:command': (command: import('./types').AtemCommand) => Promise<void>
 
   /* ----- ai ----- */
-  'ai:providers': () => Promise<AiProviderInfo[]>
+  /** `fresh` asks every connected provider for its models again, past the five-minute cache. */
+  'ai:providers': (fresh?: boolean) => Promise<AiProviderInfo[]>
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
   'ai:complete': (req: AiCompletionRequest) => Promise<AiCompletionResponse>
   'ai:cancel': (signalId: string) => Promise<void>
@@ -935,7 +944,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick',
+  'app:info', 'app:quit', 'app:setUnsaved', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',

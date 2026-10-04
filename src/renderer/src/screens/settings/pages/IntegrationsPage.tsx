@@ -74,7 +74,7 @@ const ServicesTab: React.FC = () => {
   const chooseFolder = async (): Promise<void> => {
     setBusy(true)
     try {
-      const res = await window.autosermon['doc:openDialog']([], false)
+      const res = await window.autosermon['doc:openDialog']([], { directory: true })
       if (!res.canceled && res.paths[0]) {
         await patchSettings({ integrations: { proPresenterFolder: res.paths[0] } })
       }

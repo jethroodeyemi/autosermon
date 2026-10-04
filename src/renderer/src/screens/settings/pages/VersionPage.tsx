@@ -26,7 +26,6 @@ import {
   NoteRow,
   PageBusy,
   PageHead,
-  SelectRow,
   Stack,
   StatusRow,
   useSettings,
@@ -63,7 +62,6 @@ const updateAction = (status: UpdateStatus): 'download' | 'install' | 'retry' | 
 
 export const VersionPage: React.FC = () => {
   const settings = useSettings()
-  const patchSettings = useStore((s) => s.patchSettings)
   const setOverlay = useStore((s) => s.setOverlay)
   const status = useStore((s) => s.update)
   const { push } = useToast()
@@ -137,20 +135,6 @@ export const VersionPage: React.FC = () => {
                   ? 'Unavailable'
                   : 'Reading…'
             }
-          />
-          <SelectRow
-            label="Update channel"
-            desc="Beta and Nightly are less stable"
-            value={settings.version_channel}
-            options={[
-              { value: 'main', label: 'Main' },
-              { value: 'beta', label: 'Beta' },
-              { value: 'nightly', label: 'Nightly' }
-            ]}
-            onChange={(channel) => {
-              setChecked(true)
-              void patchSettings({ version_channel: channel as 'main' | 'beta' | 'nightly' })
-            }}
           />
           {infoError ? <NoteRow tone="warn">Could not read the app information. {infoError}</NoteRow> : null}
           {userData ? (

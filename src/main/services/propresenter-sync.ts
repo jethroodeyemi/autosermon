@@ -50,7 +50,7 @@ import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { decodeMessage, readPresentation, slidesFrom, type ParsedPresentation } from './docs/propresenter-read'
 import { slidesWithMedia } from './docs/propresenter-slides'
-import { openDialogRequest } from './library'
+import { e2eOpenDialog, openDialogRequest } from './library'
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS } from './media'
 import { itemAssets, PROPRESENTER_ORIGIN } from './media-use'
 
@@ -886,6 +886,10 @@ const mod: ServiceModule = {
 
     ctx.handle('propresenter:pickWorkspace', async () => {
       const ask = openDialogRequest({ directory: true })
+      if (process.env.AUTOSERMON_E2E === '1') {
+        const stub = e2eOpenDialog(ask)
+        return stub.paths[0] ? scanWorkspace(stub.paths[0]) : null
+      }
       const win = ctx.mainWindow()
       const chosen = win
         ? await dialog.showOpenDialog(win, { properties: ask.properties, title: ask.title })

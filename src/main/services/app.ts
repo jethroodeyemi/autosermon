@@ -10,25 +10,21 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
+import { initCloseGuard, setUnsavedWork } from '../closeGuard'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { explorerPath } from '../paths'
-import { appMenuModel, runAppMenuItem } from '../menu'
+import { appMenuModel, runAppMenuItem, runEditCommand } from '../menu'
 import { appVersion } from '../version'
 import { notesOf } from './update-notes'
 import { reopenAfterInstall, reopenAfterMacUpdate } from './reopen'
 
 const ALLOWED_EXTERNAL = new Set(['http:', 'https:', 'mailto:'])
 
-/** electron-updater channel names for our release tracks. */
-const CHANNELS: Record<string, string> = { main: 'latest', beta: 'beta', nightly: 'alpha' }
-
 /** The slice of electron-updater's AppUpdater this service actually uses. */
 interface UpdaterLike {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
-  channel: string | null
-  allowDowngrade: boolean
   logger: unknown
   on: (event: string, listener: (...args: unknown[]) => void) => unknown
   checkForUpdates: () => Promise<unknown>
@@ -78,58 +74,6 @@ const CHECK_FAILED = 'Could not check for updates. Check the internet connection
 const DOWNLOAD_FAILED = 'Could not download the update. Check the internet connection.'
 
 /* ---------------------------------------------------------------- updates */
-
-/** The channel setting the updater was last pointed at. */
-let appliedChannel: string | null = null
-let unsubscribeChannel: (() => void) | null = null
-
-/**
- * Points the updater at a release track, as a fresh start would.
- *
- * electron-updater cannot un-set a channel once set, and setting one turns on
- * allowDowngrade. So Main is spelled out as "latest" with downgrades off,
- * which is what an updater that was never given a channel does.
- */
-function applyChannel(instance: UpdaterLike, setting: string): string {
-  const channel = CHANNELS[setting] ?? 'latest'
-  if (channel === 'latest') {
-    if (instance.channel !== null) {
-      instance.channel = 'latest'
-      instance.allowDowngrade = false
-    }
-  } else {
-    instance.channel = channel
-  }
-  return setting
-}
-
-/**
- * A new channel takes effect at once, and is checked.
- *
- * It was read only when the updater loaded, so choosing Beta did nothing until
- * the next launch. A download already under way is left to finish.
- */
-async function switchChannel(ctx: ServiceContext, setting: string): Promise<void> {
-  if (!app.isPackaged || FROM_STORE) {
-    // Nothing to point anywhere; say why rather than leave the page blank.
-    setStatus({ state: 'idle', message: FROM_STORE ? STORE_UPDATES : 'Updates are disabled in development builds.' })
-    return
-  }
-  const instance = await loadUpdater(ctx)
-  if (!instance) return
-  applyChannel(instance, setting)
-  log.info(`update: channel is now ${setting}`)
-  if (status.state === 'downloading') return
-  release = {}
-  downloadedFile = null
-  setStatus({ state: 'checking' })
-  try {
-    await instance.checkForUpdates()
-  } catch (err) {
-    log.error('update: check on the new channel failed', err)
-    setStatus({ state: 'error', message: CHECK_FAILED })
-  }
-}
 
 function setStatus(next: UpdateStatus): void {
   status = next
@@ -215,8 +159,6 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
       error: (message: unknown) => log.error('update:', message),
       debug: (message: unknown) => log.debug('update:', message)
     }
-
-    appliedChannel = applyChannel(instance, ctx.settings().version_channel)
 
     instance.on('checking-for-update', () => setStatus({ state: 'checking' }))
     instance.on('update-available', (info: unknown) => {
@@ -307,13 +249,6 @@ const mod: ServiceModule = {
   register(ctx) {
     ctxRef = ctx
 
-    appliedChannel = ctx.settings().version_channel
-    unsubscribeChannel = ctx.onSettingsChanged((next) => {
-      if (next.version_channel === appliedChannel) return
-      appliedChannel = next.version_channel
-      void switchChannel(ctx, next.version_channel)
-    })
-
     /* ----- identity ----- */
 
     ctx.handle('app:info', async () => ({
@@ -349,6 +284,9 @@ const mod: ServiceModule = {
     ctx.handle('app:menuClick', async (path) => {
       runAppMenuItem(Array.isArray(path) ? path.map(Number) : [], ctx.mainWindow())
     })
+    ctx.handle('app:edit', async (command) => {
+      runEditCommand(command, ctx.mainWindow())
+    })
 
     /* ----- lifecycle ----- */
 
@@ -356,6 +294,15 @@ const mod: ServiceModule = {
       log.info('app: quit requested by the renderer')
       // Let the invoke reply reach the renderer before the window tears down.
       setImmediate(() => app.quit())
+    })
+
+    /*
+     * Whether an editor holds edits not yet saved. While one does, closing the
+     * window and Exit put the question to the renderer first (closeGuard.ts).
+     */
+    initCloseGuard((event) => ctx.emit(event))
+    ctx.handle('app:setUnsaved', async (on) => {
+      setUnsavedWork(on === true)
     })
 
     ctx.handle('app:relaunch', async () => {
@@ -568,8 +515,6 @@ const mod: ServiceModule = {
   },
 
   dispose() {
-    unsubscribeChannel?.()
-    unsubscribeChannel = null
     ctxRef = null
     updater = null
   }

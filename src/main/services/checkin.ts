@@ -37,7 +37,6 @@ export interface CheckInPayload {
   platform: NodeJS.Platform
   arch: string
   source: InstallSource
-  channel: Settings['version_channel']
   signedIn: boolean
 }
 
@@ -67,7 +66,6 @@ export const checkInPayload = (settings: Settings, signedIn: boolean): CheckInPa
   platform: process.platform,
   arch: process.arch,
   source: installSource(),
-  channel: settings.version_channel,
   signedIn
 })
 

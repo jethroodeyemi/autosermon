@@ -14,6 +14,7 @@
 import React, { useCallback, useState } from 'react'
 import { useStore } from '@/store'
 import { Badge, Button, Card, Row, Spinner, useToast } from '@/components/ui'
+import { checkInDescription } from '@shared/checkin-fields'
 import { CLOUD_AI_LIVE } from '@shared/cloud'
 import { PLANS, effectivePlan, type PlanId } from '@shared/entitlements'
 import { useAllowance, useDeviceSeats, type DeviceSeats } from '@/hooks/useEntitlement'
@@ -259,7 +260,7 @@ export const AccountPage: React.FC = () => {
           />
           <SwitchRow
             label="Anonymous check-in"
-            desc="Once a day: this ID, the version and the operating system"
+            desc={checkInDescription()}
             checked={device.checkIn !== false}
             onChange={(checkIn) => void patchSettings({ account: { checkIn } })}
           />

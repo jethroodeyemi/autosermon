@@ -14,6 +14,7 @@
  */
 import { WebSocket } from 'ws'
 import type { ProgramState, TimerState } from '../../../shared/types'
+import { peerWsUrl } from '../../../shared/sync-peers'
 import type { Controls } from './http'
 
 export type SyncMode = 'off' | 'master' | 'slave' | 'peer'
@@ -62,24 +63,6 @@ const isProgramState = (value: unknown): value is ProgramState =>
 
 const isTimerState = (value: unknown): value is TimerState =>
   isRecord(value) && 'running' in value && 'remaining' in value && 'duration' in value
-
-/** "10.0.0.4" / "http://10.0.0.4:9876" / "ws://host/ws" all end up as a /ws URL. */
-export const peerWsUrl = (peer: string, defaultPort: number): string | null => {
-  const raw = peer.trim()
-  if (!raw) return null
-  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `ws://${raw}`
-  try {
-    const url = new URL(withScheme.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:'))
-    if (url.protocol !== 'ws:' && url.protocol !== 'wss:') return null
-    if (!url.port) url.port = String(defaultPort)
-    url.pathname = '/ws'
-    url.search = ''
-    url.hash = ''
-    return url.toString()
-  } catch {
-    return null
-  }
-}
 
 export class SyncManager {
   private readonly peers = new Map<string, Peer>()

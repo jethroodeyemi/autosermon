@@ -35,6 +35,10 @@ export interface FakeModel {
   script: Array<ScriptedReply | ((req: ChatRequest) => ScriptedReply)>
   /** Every tool call it has made, with the id it gave each, in order. */
   issued: Array<ScriptedCall & { id: string }>
+  /** The models /models lists; change it to make a provider gain or lose one. */
+  models: string[]
+  /** How many times /models was asked. */
+  modelListCalls: number
   /**
    * Answers a request before the script is looked at, when it returns a
    * reply: the app's own AI features (proofreading, reading a run sheet)
@@ -64,8 +68,15 @@ export const toolResults = (req: ChatRequest): Array<Record<string, unknown>> =>
 
 /** `models` is what /models lists: name a vision model ("gpt-4o-mini") for the features that read a picture. */
 export async function startFakeModel(options: { models?: string[] } = {}): Promise<FakeModel> {
-  const model: FakeModel = { url: '', requests: [], script: [], issued: [], close: async () => undefined }
-  const listed = options.models ?? ['fake-assistant']
+  const model: FakeModel = {
+    url: '',
+    requests: [],
+    script: [],
+    issued: [],
+    models: options.models ?? ['fake-assistant'],
+    modelListCalls: 0,
+    close: async () => undefined
+  }
   let calls = 0
   const server: Server = createServer((req, res) => {
     const chunks: Buffer[] = []
@@ -76,7 +87,10 @@ export async function startFakeModel(options: { models?: string[] } = {}): Promi
         res.writeHead(code, { 'content-type': 'application/json' })
         res.end(JSON.stringify(value))
       }
-      if (path.endsWith('/models')) return json(200, { data: listed.map((id) => ({ id })) })
+      if (path.endsWith('/models')) {
+        model.modelListCalls += 1
+        return json(200, { data: model.models.map((id) => ({ id })) })
+      }
       if (!path.endsWith('/chat/completions')) return json(404, { error: `no route for ${path}` })
       let body: ChatRequest = { messages: [] }
       try {

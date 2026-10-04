@@ -34,6 +34,14 @@ const DETECT_H = 180
 /** A count this old no longer says who is there. */
 const PEOPLE_STALE_MS = 12_000
 
+/** The detector uploads every frame through WebGL, so without it nobody can be counted. */
+const canDrawWebGL = (): boolean => {
+  const canvas = document.createElement('canvas')
+  const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl')
+  gl?.getExtension('WEBGL_lose_context')?.loseContext()
+  return !!gl
+}
+
 const hasFrame = (v: HTMLVideoElement): boolean => v.readyState >= 2 && v.videoWidth > 0
 
 const sourceRect = (s: WatchedSource): [number, number, number, number] => {
@@ -60,6 +68,7 @@ export class Watcher {
   load(): Promise<void> {
     this.loading ??= (async () => {
       try {
+        if (!canDrawWebGL()) throw new Error('this computer has no 3D graphics support')
         const files = await window.autosermon['stream:visionFiles']()
         const loader = URL.createObjectURL(new Blob([files.loader], { type: 'text/javascript' }))
         const wasm = URL.createObjectURL(new Blob([files.wasm], { type: 'application/wasm' }))
@@ -106,6 +115,7 @@ export class Watcher {
     try {
       const result = this.detector.detect(this.big)
       this.people.set(s.key, { n: result.detections.length, at: performance.now() })
+      this.error = null
     } catch (err) {
       this.error = `People cannot be counted: ${err instanceof Error ? err.message : String(err)}`
     }

@@ -498,6 +498,8 @@ export interface AppState {
   overlayEditor: { kind: 'prop' | 'messageTheme'; id: Id } | null
   /** The stage layout editor, open on a layout (null: the first). */
   stageEditor: { layoutId: Id | null; outputId?: Id | null } | null
+  /** The editors holding edits not yet saved (hooks/useUnsavedWork.ts): Escape elsewhere leaves them open, and closing the window asks. */
+  unsavedWork: string[]
 
   /* -------------------------------------------------------- assistant */
   assistantMessages: AssistantMessage[]
@@ -656,6 +658,8 @@ export interface AppActions {
   setBibleSearchLocal: (local: boolean) => void
   setUpdateHistory: (on: boolean) => void
   clearHistory: () => void
+  /** Appends a result set to the Chat tab's search history, unless it repeats the last entry. */
+  addToHistory: (query: string, verses: Verse[]) => void
 
   /* timer */
   refreshTimer: () => Promise<void>
@@ -665,8 +669,9 @@ export interface AppActions {
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
-    | 'addSlideTo' | 'updateOpen'>>) => void
-  closeOverlays: () => void
+    | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
+  /** Closes every overlay; `keepUnsaved` leaves the slide editor open while it holds edits not yet saved. */
+  closeOverlays: (keepUnsaved?: boolean) => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
 
@@ -687,7 +692,7 @@ export interface AppActions {
 
   /* infra */
   refreshServer: () => Promise<void>
-  refreshProviders: () => Promise<void>
+  refreshProviders: (fresh?: boolean) => Promise<void>
 }
 
 export type Store = AppState & AppActions
@@ -866,6 +871,7 @@ export const useStore = create<Store>()(
     updateOpen: false,
     overlayEditor: null,
     stageEditor: null,
+    unsavedWork: [],
 
     assistantMessages: [],
     assistantBusy: false,
@@ -1006,6 +1012,15 @@ export const useStore = create<Store>()(
             return { detections: [merged, ...st.detections.filter((_, i) => i !== was)] }
           })
           /*
+           * A new card is mirrored into the Chat tab's search history, on every
+           * screen. This used to run in the Detected panel, so it only worked
+           * while the Bible screen was open; a church that works from Slides
+           * during the sermon found the history empty afterwards.
+           */
+          if (get().detections[0]?.id === e.detection.id && get().settings?.bible.general.addDetectedToHistory) {
+            get().addToHistory(e.detection.ref, e.detection.verses)
+          }
+          /*
            * Auto live sends a reference out; it does not send out a guess.
            *
            * A direct detection is a chapter and verse the preacher said, and
@@ -1104,7 +1119,12 @@ export const useStore = create<Store>()(
                 heardAt: e.detection.heardAt,
                 settled: e.detection.settled
               }
-            )
+            ).then(() => {
+              // "…when sent live" is true of Auto live too, not only of a click.
+              if (get().settings?.bible.general.addDetectedToChatOnGoLive) {
+                get().addToHistory(e.detection.ref, e.detection.verses)
+              }
+            })
           }
           break
         case 'transcription:version': {
@@ -1965,6 +1985,15 @@ export const useStore = create<Store>()(
       void get().patchSettings({ bible: { updateHistory } })
     },
     clearHistory: () => set({ chatEntries: [] }),
+    addToHistory: (query, verses) => {
+      if (verses.length === 0) return
+      set((st) => {
+        const last = st.chatEntries[st.chatEntries.length - 1]
+        if (last && last.query === query && !last.loading) return st
+        const results = verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
+        return { chatEntries: [...st.chatEntries, { id: newId(), query, results, at: Date.now() }] }
+      })
+    },
 
     /* -------------------------------------------------------- timer */
 
@@ -1976,10 +2005,9 @@ export const useStore = create<Store>()(
 
     setOverlay: (patch) => set(patch as Partial<AppState>),
 
-    closeOverlays: () =>
-      set({
+    closeOverlays: (keepUnsaved) =>
+      set((st) => ({
         searchOpen: false,
-        editorOpen: false,
         layoutOpen: false,
         mediaModal: null,
         translationsModal: false,
@@ -1989,8 +2017,15 @@ export const useStore = create<Store>()(
         quickEdit: null,
         shortcutsOpen: false,
         updateOpen: false,
-        editorThemeId: null
-      }),
+        /*
+         * With `keepUnsaved` the slide editor holding edits not yet saved stays:
+         * Escape on the palette above it, or the assistant closing windows, took
+         * its drafts with it. It leaves by its own question ("Discard unsaved changes?").
+         */
+        ...(keepUnsaved === true && st.editorOpen && st.unsavedWork.includes('slide-editor')
+          ? {}
+          : { editorOpen: false, editorThemeId: null })
+      })),
 
     openEditor: (itemId, slideIndex) =>
       set((st) => ({
@@ -2138,9 +2173,9 @@ export const useStore = create<Store>()(
       set({ server: await api()['server:status']() })
     },
 
-    async refreshProviders() {
+    async refreshProviders(fresh) {
       try {
-        const [providers, reach] = await Promise.all([api()['ai:providers'](), api()['ai:reach']()])
+        const [providers, reach] = await Promise.all([api()['ai:providers'](fresh === true), api()['ai:reach']()])
         set({ aiProviders: providers, aiReach: reach })
       } catch {
         set({ aiProviders: [] })

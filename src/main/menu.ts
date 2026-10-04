@@ -7,25 +7,45 @@
  * The menu is rebuilt whenever the display topology changes so the
  * Output ▸ Choose display submenu stays truthful.
  */
-import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
-import type { AppMenuItem } from '../shared/chrome'
+import { app, BrowserWindow, Menu, shell, type BaseWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { chordToAccelerator } from '../shared/accelerator'
+import type { AppMenuItem, EditCommand } from '../shared/chrome'
 import type { ServiceContext } from './context'
+import { requestQuit } from './closeGuard'
+import { onMainEvent } from './ipc'
 import { log } from './log'
-import { listDisplays, onDisplaysChanged } from './windows'
+import { getMainWindow, listDisplays, onDisplaysChanged, zoomWindow } from './windows'
+
+/** A menu item's window, which the type widens past BrowserWindow, as zoomWindow wants it. */
+function zoomWindowIfReal(win: BaseWindow | undefined, step: number | null): void {
+  if (win instanceof BrowserWindow) zoomWindow(win, step)
+}
 
 const DOCS_URL = 'https://autosermon.app/docs'
 const ISSUES_URL = 'https://autosermon.app/contact'
 
 let unsubscribeDisplays: (() => void) | null = null
 let unsubscribeSettings: (() => void) | null = null
+let unsubscribeEvents: (() => void) | null = null
 
 function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
 }
 
-/** The looks as the menu shows them: a change here is a menu to rebuild. */
+/** What the menu shows of the settings: a change here is a menu to rebuild. */
 const looksKey = (settings: ReturnType<ServiceContext['settings']>): string =>
-  JSON.stringify([settings.display.liveLookId, (settings.display.looks ?? []).map((l) => [l.id, l.name])])
+  JSON.stringify([
+    settings.display.liveLookId,
+    (settings.display.looks ?? []).map((l) => [l.id, l.name]),
+    // The two entries that are also hotkeys show, and answer to, the key set in Settings → Hotkeys.
+    [settings.hotkeys?.slideSearch, settings.hotkeys?.openSettings]
+  ])
+
+/** Blackout's tick, set to how the program is now: it is switched from the keys, the header and MIDI as well. */
+function tickBlackout(on: boolean): void {
+  const item = Menu.getApplicationMenu()?.getMenuItemById('blackout')
+  if (item && item.checked !== on) item.checked = on
+}
 
 export function buildMenu(ctx: ServiceContext): void {
   // Rebuild on monitor changes so "Choose display" never lists a dead monitor.
@@ -45,6 +65,13 @@ export function buildMenu(ctx: ServiceContext): void {
     })
   }
 
+  // And Blackout's, which is changed from many places and was only read when the menu was built.
+  if (!unsubscribeEvents) {
+    unsubscribeEvents = onMainEvent((event) => {
+      if (event.type === 'program:state') tickBlackout(event.state.blackout)
+    })
+  }
+
   const isMac = process.platform === 'darwin'
   const send =
     (action: string) =>
@@ -53,6 +80,19 @@ export function buildMenu(ctx: ServiceContext): void {
 
   const settings = ctx.settings()
   const activeDisplayId = settings.display.displayId
+
+  /*
+   * The shortcut of an entry that is also a hotkey: the key set for it, and none
+   * when it is off. The window answers to the key itself (useHotkeys), so on
+   * Windows and Linux the menu only shows it; registering it as well is what
+   * kept Ctrl+K opening the search after the hotkey was turned off or moved.
+   */
+  const hotkeyShortcut = (name: string): Pick<MenuItemConstructorOptions, 'accelerator' | 'registerAccelerator'> => {
+    const binding = settings.hotkeys?.[name]
+    const accelerator = binding?.enabled ? chordToAccelerator(binding.key) : null
+    if (!accelerator) return {}
+    return isMac ? { accelerator } : { accelerator, registerAccelerator: false }
+  }
   const blackout = ctx.services.program?.state().blackout ?? false
 
   /*
@@ -91,33 +131,46 @@ export function buildMenu(ctx: ServiceContext): void {
         ? []
         : ([
             { type: 'separator' },
-            { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings:open') },
+            { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
             { type: 'separator' },
-            { role: 'quit', label: 'Exit' }
+            // Not the quit role: with an editor's edits unsaved, leaving asks first (closeGuard.ts).
+            { label: 'Exit', accelerator: process.platform === 'win32' ? undefined : 'CmdOrCtrl+Q', click: () => requestQuit(getMainWindow()) }
           ] as MenuItemConstructorOptions[]))
     ]
   }
 
+  /*
+   * Roles do these to a text box and to nothing else, and a role cannot be told to
+   * do more. So each is an entry of its own: the key, pressed in a text box, is that
+   * box's own (the window's command, run here); chosen from the menu, the window
+   * sends it to whatever has the focus, an editor or the deck as well (lib/edit.ts).
+   */
+  const editItem = (label: string, command: EditCommand, accelerator?: string): MenuItemConstructorOptions => ({
+    label,
+    ...(accelerator ? { accelerator } : {}),
+    click: (_item, win, event) =>
+      event?.triggeredByAccelerator ? runEditCommand(command, win ?? null) : ctx.emit({ type: 'menu:action', action: `edit:${command}` })
+  })
   const editMenu: MenuItemConstructorOptions = {
     label: '&Edit',
     submenu: [
-      { role: 'undo' },
-      { role: 'redo' },
+      editItem('Undo', 'undo', 'CmdOrCtrl+Z'),
+      editItem('Redo', 'redo', isMac ? 'Cmd+Shift+Z' : process.platform === 'win32' ? 'Ctrl+Y' : 'Ctrl+Shift+Z'),
       { type: 'separator' },
-      { role: 'cut' },
-      { role: 'copy' },
-      { role: 'paste' },
+      editItem('Cut', 'cut', 'CmdOrCtrl+X'),
+      editItem('Copy', 'copy', 'CmdOrCtrl+C'),
+      editItem('Paste', 'paste', 'CmdOrCtrl+V'),
       ...(isMac
         ? ([
             { role: 'pasteAndMatchStyle' },
-            { role: 'delete' },
-            { role: 'selectAll' },
+            editItem('Delete', 'delete'),
+            editItem('Select All', 'selectAll', 'Cmd+A'),
             { type: 'separator' },
             { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }
           ] as MenuItemConstructorOptions[])
-        : ([{ role: 'delete' }, { type: 'separator' }, { role: 'selectAll' }] as MenuItemConstructorOptions[])),
+        : ([editItem('Delete', 'delete'), { type: 'separator' }, editItem('Select All', 'selectAll', 'Ctrl+A')] as MenuItemConstructorOptions[])),
       { type: 'separator' },
-      { label: 'Find Slide…', accelerator: 'CmdOrCtrl+K', click: send('slide:search') }
+      { label: 'Find Slide…', ...hotkeyShortcut('slideSearch'), click: send('slide:search') }
     ]
   }
 
@@ -132,9 +185,13 @@ export function buildMenu(ctx: ServiceContext): void {
       ...(app.isPackaged
         ? []
         : ([{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }] as MenuItemConstructorOptions[])),
-      { role: 'resetZoom' },
-      { role: 'zoomIn' },
-      { role: 'zoomOut' },
+      // windows.ts's own zoom, not the zoomIn/zoomOut/resetZoom roles: it keeps the level readable
+      // and the window buttons the title row's height, neither of which a role can be told to do.
+      { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: (_item, win) => zoomWindowIfReal(win, null) },
+      // Ctrl+Plus needs Shift on most keyboards; Ctrl+= is the same key, unshifted, and zooms in too.
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: (_item, win) => zoomWindowIfReal(win, -0.5) },
       { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
@@ -158,16 +215,27 @@ export function buildMenu(ctx: ServiceContext): void {
     label: '&Output',
     submenu: [
       // The header's Output on / off button: every screen on, or every screen off.
-      { label: 'Output On', accelerator: 'CmdOrCtrl+Return', click: send('output:on') },
+      {
+        label: 'Output On',
+        accelerator: 'CmdOrCtrl+Return',
+        // Ctrl+Enter also saves a dialog or a text box: the window decides whether this key is for it.
+        click: (_item, _win, event) =>
+          ctx.emit({ type: 'menu:action', action: event?.triggeredByAccelerator ? 'output:on:key' : 'output:on' })
+      },
       { label: 'Output Off', click: send('output:off') },
       { type: 'separator' },
       { label: 'Clear Output', accelerator: 'CmdOrCtrl+Shift+X', click: send('output:clear') },
       {
+        id: 'blackout',
         label: 'Blackout',
         accelerator: 'CmdOrCtrl+Shift+B',
         type: 'checkbox',
         checked: blackout,
-        click: send('output:blackout')
+        // From how the program is, not from the tick, so a tick that fell behind cannot turn it the wrong way.
+        click: () => {
+          const on = !(ctx.services.program?.state().blackout ?? false)
+          void ctx.invoke('program:blackout', on).catch((err) => log.warn(`menu: could not switch blackout: ${String(err)}`))
+        }
       },
       { type: 'separator' },
       { label: 'Choose Display', submenu: displayItems },
@@ -199,7 +267,7 @@ export function buildMenu(ctx: ServiceContext): void {
         { role: 'about', label: 'About AutoSermon' },
         { type: 'separator' },
         { label: 'Check for Updates…', click: send('app:checkUpdates') },
-        { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings:open') },
+        { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -208,7 +276,7 @@ export function buildMenu(ctx: ServiceContext): void {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit', label: 'Quit AutoSermon' }
+        { label: 'Quit AutoSermon', accelerator: 'Cmd+Q', click: () => requestQuit(getMainWindow()) }
       ]
     })
   }
@@ -314,10 +382,22 @@ export function runAppMenuItem(path: readonly number[], win: BrowserWindow | nul
   }
 }
 
+const EDIT_COMMANDS: readonly string[] = ['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll']
+
+/** An Edit command on the window's focused text box, as the system's own menu role would do it. */
+export function runEditCommand(command: unknown, win: unknown): void {
+  if (typeof command !== 'string' || !EDIT_COMMANDS.includes(command)) return
+  const contents = (win instanceof BrowserWindow ? win : BrowserWindow.getFocusedWindow())?.webContents
+  if (!contents || contents.isDestroyed()) return
+  contents[command as EditCommand]()
+}
+
 /** Stop rebuilding the menu on display changes (used during shutdown). */
 export function disposeMenu(): void {
   unsubscribeDisplays?.()
   unsubscribeDisplays = null
   unsubscribeSettings?.()
   unsubscribeSettings = null
+  unsubscribeEvents?.()
+  unsubscribeEvents = null
 }

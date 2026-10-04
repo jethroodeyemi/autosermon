@@ -280,6 +280,10 @@ export class OffscreenRenderer {
         backgroundThrottling: false
       }
     })
+    // A new window is cut to the screen's work area whatever it was asked for; resizing it afterwards is not.
+    // Without this a slide image on a 1080p screen came out 48 pixels short (the taskbar) and a 4K one smaller still.
+    const [w, h] = win.getContentSize()
+    if (w !== width || h !== height) win.setContentSize(width, height)
     win.webContents.setAudioMuted(true)
     win.webContents.on('paint', (_e, _dirty, image) => {
       this.lastPaint = image

@@ -33,9 +33,16 @@ export interface SwitcherActions {
   setTransition: (patch: Partial<StreamSettings['transition']>) => void
 }
 
-/** The fader bar: dragged, it runs the transition by hand; let go at the end, it is done. */
+/**
+ * The fader bar: dragged, it runs the transition by hand; let go at the end, it is done.
+ *
+ * It follows the switcher again as soon as the hand is off it, whether that
+ * was the mouse, a key or leaving the control: a bar left at the end of a
+ * key press would sit there while the switcher went back to the start.
+ */
 const TBar: React.FC<{ position: number; onMove: (p: number) => void }> = ({ position, onMove }) => {
   const [held, setHeld] = useState<number | null>(null)
+  const release = (): void => setHeld(null)
   return (
     <input
       type="range"
@@ -50,7 +57,49 @@ const TBar: React.FC<{ position: number; onMove: (p: number) => void }> = ({ pos
         setHeld(p)
         onMove(p)
       }}
-      onPointerUp={() => setHeld(null)}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onKeyUp={release}
+      onBlur={release}
+    />
+  )
+}
+
+/**
+ * The transition rate in frames. Typed, it is sent when the field is left or
+ * Enter is pressed, not at every digit: a switcher on air would take each
+ * half-typed number. The field's arrows send at once, as a step is whole.
+ */
+const RateField: React.FC<{ frames: number; title: string; onChange: (frames: number) => void }> = ({ frames, title, onChange }) => {
+  const [draft, setDraft] = useState<string | null>(null)
+  const send = (text: string): void => {
+    const n = Math.round(Number(text))
+    if (text.trim() !== '' && n >= 1 && n <= 250 && n !== frames) onChange(n)
+  }
+  const commit = (): void => {
+    if (draft === null) return
+    setDraft(null)
+    send(draft)
+  }
+  return (
+    <input
+      type="number"
+      min={1}
+      max={250}
+      value={draft ?? frames}
+      aria-label="Rate in frames"
+      title={title}
+      style={{ width: 56 }}
+      onChange={(e) => {
+        // Typing names an input type; the arrows of a number field do not.
+        if ((e.nativeEvent as InputEvent).inputType) setDraft(e.target.value)
+        else send(e.target.value)
+      }}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') commit()
+        if (e.key === 'Escape') setDraft(null)
+      }}
     />
   )
 }
@@ -147,19 +196,7 @@ export const SwitcherPanel: React.FC<{
             </div>
             <div className={css.groupRow}>
               <span className={css.rate}>Rate</span>
-              <input
-                type="number"
-                min={1}
-                max={250}
-                value={me.rate}
-                aria-label="Rate in frames"
-                title={seconds(me.rate, atem?.frameRate ?? 30)}
-                style={{ width: 56 }}
-                onChange={(e) => {
-                  const frames = Math.round(Number(e.target.value))
-                  if (frames >= 1 && frames <= 250) act.atem({ kind: 'rate', frames })
-                }}
-              />
+              <RateField frames={me.rate} title={seconds(me.rate, atem?.frameRate ?? 30)} onChange={(frames) => act.atem({ kind: 'rate', frames })} />
               <span className={css.rate}>{seconds(me.rate, atem?.frameRate ?? 30)}</span>
             </div>
           </>
