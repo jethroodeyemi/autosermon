@@ -10,6 +10,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
+import { initCloseGuard, setUnsavedWork } from '../closeGuard'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { explorerPath } from '../paths'
@@ -367,6 +368,15 @@ const mod: ServiceModule = {
       log.info('app: quit requested by the renderer')
       // Let the invoke reply reach the renderer before the window tears down.
       setImmediate(() => app.quit())
+    })
+
+    /*
+     * Whether an editor holds edits not yet saved. While one does, closing the
+     * window and Exit put the question to the renderer first (closeGuard.ts).
+     */
+    initCloseGuard((event) => ctx.emit(event))
+    ctx.handle('app:setUnsaved', async (on) => {
+      setUnsavedWork(on === true)
     })
 
     ctx.handle('app:relaunch', async () => {

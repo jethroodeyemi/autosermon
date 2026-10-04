@@ -10,6 +10,7 @@ import type { ScrollDirection, TextLayer, TextScroll } from '@shared/types'
 import { DEFAULT_SCROLL, FEATHER_MAX, SCROLL_GAP_MAX, SCROLL_SPEED, scrollAxis } from '@shared/props'
 import { cx, Select } from '@/components/ui'
 import s from './editor.module.css'
+import { NumberInput } from './NumberInput'
 
 const DIRECTIONS: Array<[ScrollDirection, string, string]> = [
   ['left', '←', 'Left'],
@@ -17,8 +18,6 @@ const DIRECTIONS: Array<[ScrollDirection, string, string]> = [
   ['up', '↑', 'Up'],
   ['down', '↓', 'Down']
 ]
-
-const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, Number.isFinite(n) ? n : lo))
 
 export const InspectorScroll: React.FC<{
   layer: TextLayer
@@ -94,28 +93,28 @@ export const InspectorScroll: React.FC<{
           <div className={s.two}>
             <label className={s.fieldLabel}>
               {sideways ? 'Feather left' : 'Feather top'}
-              <input
+              <NumberInput
                 className={s.numInput}
-                inputMode="numeric"
                 aria-label={sideways ? 'Feather left' : 'Feather top'}
                 title="Percent of the box"
                 value={sc.featherStart}
-                onChange={(e) =>
-                  set({ featherStart: clamp(Number(e.target.value) || 0, 0, FEATHER_MAX) }, `scroll-fs:${layer.id}`)
-                }
+                min={0}
+                max={FEATHER_MAX}
+                decimals={0}
+                onCommit={(n) => n !== null && set({ featherStart: n }, `scroll-fs:${layer.id}`)}
               />
             </label>
             <label className={s.fieldLabel}>
               {sideways ? 'Feather right' : 'Feather bottom'}
-              <input
+              <NumberInput
                 className={s.numInput}
-                inputMode="numeric"
                 aria-label={sideways ? 'Feather right' : 'Feather bottom'}
                 title="Percent of the box"
                 value={sc.featherEnd}
-                onChange={(e) =>
-                  set({ featherEnd: clamp(Number(e.target.value) || 0, 0, FEATHER_MAX) }, `scroll-fe:${layer.id}`)
-                }
+                min={0}
+                max={FEATHER_MAX}
+                decimals={0}
+                onCommit={(n) => n !== null && set({ featherEnd: n }, `scroll-fe:${layer.id}`)}
               />
             </label>
           </div>
@@ -127,13 +126,15 @@ export const InspectorScroll: React.FC<{
             </label>
             <label className={s.fieldLabel}>
               Gap
-              <input
+              <NumberInput
                 className={s.numInput}
-                inputMode="numeric"
                 aria-label="Gap"
                 disabled={!sc.repeat}
                 value={sc.gap}
-                onChange={(e) => set({ gap: clamp(Number(e.target.value) || 0, 0, SCROLL_GAP_MAX) }, `scroll-gap:${layer.id}`)}
+                min={0}
+                max={SCROLL_GAP_MAX}
+                decimals={0}
+                onCommit={(n) => n !== null && set({ gap: n }, `scroll-gap:${layer.id}`)}
               />
             </label>
           </div>

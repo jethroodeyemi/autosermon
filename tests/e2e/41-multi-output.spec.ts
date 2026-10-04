@@ -919,7 +919,7 @@ test('picking a display actually moves the output onto it', async () => {
    * so the window was destroyed, rebuilt on the same screen, and the operator
    * watched it flash and stay put.
    */
-  const displays = await invoke<Array<{ id: number; primary: boolean }>>(h.page, 'program:displays')
+  const displays = await invoke<Array<{ id: number; primary: boolean; bounds: { width: number } }>>(h.page, 'program:displays')
   test.skip(displays.length === 0, 'needs at least one display')
 
   await invoke(h.page, 'program:setDisplay', displays[0]!.id)
@@ -956,7 +956,9 @@ test('picking a display actually moves the output onto it', async () => {
   await invoke(h.page, 'program:setLive', true)
   const win = await awaitWindow(auto.outputs[0]!.id, 'the unpinned output')
   const full = await win.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight }))
-  expect(full.w, 'an unpinned output still takes a whole display').toBeGreaterThan(1280)
+  // The whole of that display, however small: not a 1280x720 floating window.
+  const screenW = displays.find((d) => d.id === auto.outputs[0]!.displayId)!.bounds.width
+  expect(Math.abs(full.w - screenW), 'an unpinned output still takes a whole display').toBeLessThanOrEqual(2)
 })
 
 test('going live with every output switched off refuses instead of lying', async () => {

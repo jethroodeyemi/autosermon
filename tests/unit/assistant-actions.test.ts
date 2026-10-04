@@ -403,6 +403,25 @@ describe('timer and schedules', () => {
     await expect(act('add_session', { session: { name: 'Bad', start: 'quarter past' } })).rejects.toThrow(/start must be a time/)
   })
 
+  it('a session given a song list loses its slide trigger, and cannot have both', async () => {
+    const sermon = await itemNamed('Sample Sermon')
+    const pl = ((await parts('playlists')) as Playlist[])[0]
+    const made = await act('create_schedule', {
+      name: 'Songs and slide',
+      startsAt: 'when started',
+      load: false,
+      sessions: [{ name: 'Praise', minutes: 15, trigger: { itemId: sermon.id, slide: 0 } }]
+    })
+    const find = async (): Promise<Schedule> => ((await parts('schedules')) as Schedule[]).find((s) => s.id === made.data?.scheduleId) as Schedule
+    const session = (await find()).sessions[0]
+    expect(session.triggerItemId).toBe(sermon.id)
+    await expect(
+      act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id, trigger: { itemId: sermon.id, slide: 0 } } })
+    ).rejects.toThrow(/one or the other/)
+    await act('update_session', { scheduleId: made.data?.scheduleId, sessionId: session.id, changes: { playlistId: pl.id } })
+    expect((await find()).sessions[0]).toMatchObject({ playlistId: pl.id, triggerItemId: null, triggerSlideIndex: null })
+  })
+
   it('will not guess how a schedule starts or what its sessions put up: it asks, with the choices', async () => {
     const schedulesBefore = ((await parts('schedules')) as Schedule[]).length
     const err = (await act('create_schedule', {

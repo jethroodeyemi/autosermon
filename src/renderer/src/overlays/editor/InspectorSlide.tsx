@@ -29,7 +29,8 @@ export interface InspectorSlideProps {
   slide: Slide | null
   media: MediaAsset[]
   highlightColor: string
-  hasTextLayer: boolean
+  /** Whether any text box on the slide has a phrase to colour (only AI-made slides do). */
+  hasHighlights: boolean
   onMeta: (patch: Partial<SlideMeta>, coalesce?: string) => void
   /** `coalesce` keys a run of edits into one undo step. */
   onBackground: (bg: Background, coalesce?: string) => void
@@ -48,6 +49,33 @@ const FIELDS: Array<{ key: keyof SlideMeta; label: string; ph: string }> = [
 
 const isHex = (v: string): boolean => /^#[0-9a-f]{3,8}$/i.test(v.trim())
 
+/** Whether the browser takes this as a background (a half-typed gradient is not one). */
+const isCssBackground = (v: string): boolean =>
+  v.trim() !== '' && typeof CSS !== 'undefined' && CSS.supports('background', v.trim())
+
+/**
+ * The gradient's CSS as typed: it is applied each time it is a gradient the
+ * browser takes, so a half-typed one never paints the slide with nothing, and
+ * the field is not rewritten under the cursor.
+ */
+const GradientField: React.FC<{ value: string; onChange: (css: string) => void }> = ({ value, onChange }) => {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <Input
+      mono
+      value={draft ?? value}
+      title="CSS gradient"
+      aria-label="CSS gradient"
+      placeholder="linear-gradient(…)"
+      onChange={(e) => {
+        setDraft(e.target.value)
+        if (isCssBackground(e.target.value)) onChange(e.target.value.trim())
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  )
+}
+
 export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   themeMode,
   nameField,
@@ -55,7 +83,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   slide,
   media,
   highlightColor,
-  hasTextLayer,
+  hasHighlights,
   onMeta,
   onBackground,
   onHighlight,
@@ -63,9 +91,8 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   onActions
 }) => {
   const bg = slide?.background
-  const [lastFilled, setLastFilled] = useState<Background>(
-    bg && bg.value !== 'transparent' ? bg : { type: 'gradient', value: PRESET_BACKGROUNDS[0] }
-  )
+  // What the Fill box turns back on: the fill it turned off, on this slide, else the first preset.
+  const [stash, setStash] = useState<{ slide: string; bg: Background } | null>(null)
 
   if (!slide) {
     return (
@@ -78,14 +105,19 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
   // Both spellings are "no fill": 'none' is what a theme writes, and
   // solid/transparent is what this checkbox wrote before 'none' existed.
   const filled = !(bg?.type === 'none' || (bg?.type === 'solid' && bg.value === 'transparent'))
+  // An unfilled slide shows no kind as chosen; the buttons are off until Fill is.
   const kind = bg?.type ?? 'solid'
+  const restore: Background =
+    stash && stash.slide === slide.id ? stash.bg : { type: 'gradient', value: PRESET_BACKGROUNDS[0] }
   // What a person browses, and the picture this slide already has even when it is a deck's own.
   const assets = media.filter(
     (m) => m.kind === (kind === 'video' ? 'video' : 'image') && (isBrowsable(m) || m.id === bg?.assetId)
   )
 
   const setKind = (next: Background['type']): void => {
-    if (next === 'solid') onBackground({ type: 'solid', value: isHex(bg?.value ?? '') ? (bg as Background).value : '#000000' })
+    // Pressing the kind already chosen changes nothing: it used to reset the gradient and the picture.
+    if (next === kind && filled) return
+    if (next === 'solid') onBackground({ type: 'solid', value: bg?.type === 'solid' && bg.value !== 'transparent' ? bg.value : '#000000' })
     else if (next === 'gradient') onBackground({ type: 'gradient', value: PRESET_BACKGROUNDS[0] })
     else {
       const first = media.find((m) => m.kind === (next === 'video' ? 'video' : 'image') && isBrowsable(m))
@@ -157,9 +189,9 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               type="checkbox"
               checked={filled}
               onChange={(e) => {
-                if (e.target.checked) onBackground(lastFilled)
+                if (e.target.checked) onBackground(restore)
                 else {
-                  if (bg) setLastFilled(bg)
+                  if (bg && filled) setStash({ slide: slide.id, bg })
                   onBackground({ type: 'solid', value: 'transparent' })
                 }
               }}
@@ -192,20 +224,17 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
         {filled && kind === 'solid' && (
           <ColorField
-            value={isHex(bg?.value ?? '') ? (bg as Background).value : '#000000'}
+            value={bg?.type === 'solid' ? bg.value : '#000000'}
             title="Background color"
             width={150}
-            onChange={(hex) => onBackground({ type: 'solid', value: hex })}
+            onChange={(hex) => onBackground({ type: 'solid', value: hex }, 'bg:color')}
           />
         )}
 
         {filled && kind === 'gradient' && (
-          <Input
-            mono
+          <GradientField
             value={bg?.value ?? ''}
-            title="CSS gradient"
-            placeholder="linear-gradient(…)"
-            onChange={(e) => onBackground({ type: 'gradient', value: e.target.value })}
+            onChange={(css) => onBackground({ type: 'gradient', value: css }, 'bg:gradient')}
           />
         )}
 
@@ -245,7 +274,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
                 max={100}
                 value={Math.round((bg?.dim ?? 0) * 100)}
                 aria-label="Background dim"
-                onChange={(e) => onBackground({ ...(bg as Background), dim: Number(e.target.value) / 100 })}
+                onChange={(e) => onBackground({ ...(bg as Background), dim: Number(e.target.value) / 100 }, 'bg:dim')}
                 style={{ width: '100%' }}
               />
             </div>
@@ -261,10 +290,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               style={{ background: preset }}
               title="Apply preset background"
               aria-label="Apply preset background"
-              onClick={() => {
-                setLastFilled({ type: 'gradient', value: preset })
-                onBackground({ type: 'gradient', value: preset })
-              }}
+              onClick={() => onBackground({ type: 'gradient', value: preset })}
             />
           ))}
         </div>
@@ -272,7 +298,7 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
 
       <div className={s.section}>
         <div className={s.secLabel}>Highlight</div>
-        {!hasTextLayer && <p className={s.note}>Add a text box to use highlights</p>}
+        {!hasHighlights && <p className={s.note}>No highlighted phrases on this slide</p>}
         <ColorField value={highlightColor} title="Highlight color" width={150} onChange={onHighlight} />
       </div>
 

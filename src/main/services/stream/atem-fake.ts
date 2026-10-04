@@ -450,7 +450,7 @@ export class FakeAtem extends EventEmitter implements AtemLike {
     const t = setTimeout(() => {
       player.isRunning = false
       this.changed('macro.macroPlayer')
-    }, 400)
+    }, Number(process.env.AUTOSERMON_FAKE_ATEM_MACRO_MS) || 400)
     this.timers.add(t as unknown as ReturnType<typeof setInterval>)
     return this.note(`macro ${index}`)
   }

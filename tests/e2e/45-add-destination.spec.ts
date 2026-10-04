@@ -194,3 +194,60 @@ test('removing an item from a playlist leaves it in the library', async () => {
 
   await goTo(h.page, 'bible')
 })
+
+test('adding a slide shows a success toast and makes the new item active', async () => {
+  await addFirstVerseAsSlide()
+  const before = await snapshot()
+  const scripture = before.folders.find((f) => f.name === 'Scripture') ?? before.folders[0]
+  await h.page.selectOption('select[aria-label="Library folder"]', scripture.id)
+  await h.page.fill('input[aria-label="New item name"]', '45 Toast item')
+  await h.page.selectOption('select[aria-label="Playlist"]', ' none')
+  await h.page.click('button:has-text("Add slide")')
+
+  await expect(h.page.locator('.pretty').filter({ hasText: 'Slide added to' }).last()).toBeVisible()
+  const made = (await snapshot()).items.find((i) => i.name === '45 Toast item')
+  expect(made, 'the toast appeared but the item was never made').toBeDefined()
+  await expect.poll(() => storeState<string | null>(h.page, 'activeItemId'), 'the new item was not made active').toBe(made!.id)
+})
+
+/**
+ * Rejects the very next `library:saveItem`, then goes back to behaving as
+ * normal: one failure is enough to prove the error path, and leaves the rest
+ * of the app, and the tests after this one, alone.
+ */
+async function failNextSave(): Promise<void> {
+  await h.app.evaluate(({ ipcMain }) => {
+    type Handler = (e: unknown, key: string, ...args: unknown[]) => unknown
+    const g = globalThis as unknown as { __refuse45?: boolean; __wrapped45?: boolean }
+    g.__refuse45 = true
+    if (g.__wrapped45) return
+    const map = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const real = map.get('autosermon:invoke')
+    if (!real) throw new Error('the invoke handler is not where the test looks for it')
+    map.set('autosermon:invoke', (e, key, ...args) => {
+      if (g.__refuse45 && key === 'library:saveItem') {
+        g.__refuse45 = false
+        return Promise.reject(new Error('The disk is full.'))
+      }
+      return real(e, key, ...args)
+    })
+    g.__wrapped45 = true
+  })
+}
+
+test('a save that fails while adding a slide shows an error toast, and makes nothing', async () => {
+  await addFirstVerseAsSlide()
+  const before = await snapshot()
+  const scripture = before.folders.find((f) => f.name === 'Scripture') ?? before.folders[0]
+  await h.page.selectOption('select[aria-label="Library folder"]', scripture.id)
+  await h.page.fill('input[aria-label="New item name"]', '45 Failed item')
+  await h.page.selectOption('select[aria-label="Playlist"]', ' none')
+  await failNextSave()
+  await h.page.click('button:has-text("Add slide")')
+
+  await expect(h.page.locator('.pretty').filter({ hasText: 'Could not add the slide' }).last()).toBeVisible()
+  expect(
+    (await snapshot()).items.some((i) => i.name === '45 Failed item'),
+    'a save that failed still left an item behind'
+  ).toBe(false)
+})

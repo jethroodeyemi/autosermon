@@ -76,7 +76,19 @@ test.beforeAll(async () => {
     ]
   })
   await invoke(h.page, 'program:setupScreens')
+  // What the hidden stream window says, for a failure to show.
+  await h.app.evaluate(({ app }) => {
+    const log: string[] = ((globalThis as { __streamConsole?: string[] }).__streamConsole = [])
+    app.on('web-contents-created', (_e, wc) =>
+      wc.on('console-message', (_ev, level, message) => {
+        if (wc.getURL().includes('stream.html')) log.push(`${level} ${message}`.slice(0, 400))
+      })
+    )
+  })
 })
+
+const streamConsole = (): Promise<string> =>
+  h.app.evaluate(() => ((globalThis as { __streamConsole?: string[] }).__streamConsole ?? []).slice(-30).join('\n'))
 
 test.afterAll(async () => {
   listener?.kill()
@@ -206,6 +218,9 @@ test('offline: nobody on the lead camera (the real detector says so), Assist off
       return st.engine.error ?? st.auto.signals[pulpit]?.people ?? null
     }, { timeout: 60_000 })
     .toBe(0)
+    .catch(async (err: Error) => {
+      throw new Error(`${err.message}\n--- stream window console ---\n${await streamConsole()}`)
+    })
   await expect.poll(async () => (await stream()).auto.suggestion, { timeout: 20_000 }).toEqual({ source: 'slides', reason: 'Nobody on Pulpit' })
   const card = h.page.locator('[data-suggestion="slides"]')
   await expect(card).toContainText('Nobody on Pulpit')

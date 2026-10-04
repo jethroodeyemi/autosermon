@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { leaveRequested } from '@/hooks/useUnsavedWork'
 import { syncMacLights } from '@/lib/macLights'
 import { useStore } from '@/store'
 import { useToast } from '@/components/ui'
@@ -47,6 +48,9 @@ export function useMainEvents(): void {
           case 'help:about': s.setSettingsPage('version'); break
           case 'looks:edit': s.setSettingsPage('display'); break
           case 'window:fullscreen-changed': void syncMacLights(); break
+          // Closing the window, or Exit, while an editor holds unsaved edits: it asks first.
+          case 'window:closeRequested': leaveRequested(false); break
+          case 'app:quitRequested': leaveRequested(true); break
           case 'app:checkUpdates':
             s.setSettingsPage('version')
             void window.autosermon['app:checkUpdates']()

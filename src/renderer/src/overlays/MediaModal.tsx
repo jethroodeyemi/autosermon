@@ -187,13 +187,14 @@ export const MediaModal: React.FC = () => {
       }
 
       /*
-       * Inside the slide editor the pick goes to the editor, which puts it in
+       * Inside the slide editor, or the props and message theme editors (which
+       * set overlayEditor, not editorOpen), the pick goes to the editor, which puts it in
        * its own copy — a layer, the selected layer's file or the background,
        * whichever it asked for. This used to write the layer into the saved
        * item as well as the editor adding one: two pictures from one upload.
        * See editor/media-pick.ts.
        */
-      if (st.editorOpen) {
+      if (st.editorOpen || st.overlayEditor) {
         // Every file chosen goes in, a layer each: an upload of three pictures was one picture.
         for (const choice of choices) {
           const layer = choice.embed

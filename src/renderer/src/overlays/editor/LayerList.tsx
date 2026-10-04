@@ -22,6 +22,8 @@ export const LAYER_GLYPH: Record<LayerKind, string> = {
 export interface LayerListProps {
   layers: Layer[]
   selection: string[]
+  /** Layers that are always shown: their eye is off. */
+  held?: string[]
   /** Command or Ctrl toggles a layer, Shift takes a run of them: see layer-select. */
   onSelect: (id: string, how: PickHow) => void
   onToggleVisible: (id: string) => void
@@ -32,6 +34,7 @@ export interface LayerListProps {
 export const LayerList: React.FC<LayerListProps> = ({
   layers,
   selection,
+  held = [],
   onSelect,
   onToggleVisible,
   onReorder,
@@ -99,9 +102,10 @@ export const LayerList: React.FC<LayerListProps> = ({
               <button
                 type="button"
                 className={s.eyeBtn}
-                title={l.visible ? 'Hide layer' : 'Show layer'}
+                title={held.includes(l.id) ? 'Always shown' : l.visible ? 'Hide layer' : 'Show layer'}
                 aria-label={l.visible ? `Hide ${l.name}` : `Show ${l.name}`}
                 aria-pressed={!l.visible}
+                disabled={held.includes(l.id)}
                 onClick={(e) => {
                   e.stopPropagation()
                   onToggleVisible(l.id)

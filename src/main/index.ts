@@ -222,6 +222,14 @@ function installCrashHandlers(): void {
 // Privileged schemes must be declared before the app is ready.
 registerAssetSchemePrivileges()
 
+/*
+ * The person detector (stream window) draws every camera frame through WebGL,
+ * even when it computes on the CPU. A computer with no usable graphics card (a
+ * virtual machine, an old box) gets software WebGL only when asked: Chromium
+ * stops doing it unasked. Only this app's own pages are ever loaded.
+ */
+app.commandLine.appendSwitch('enable-unsafe-swiftshader')
+
 if (!app.requestSingleInstanceLock()) {
   // Another copy is already running; hand the activation to it and exit.
   app.quit()
