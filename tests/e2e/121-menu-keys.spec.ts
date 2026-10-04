@@ -686,15 +686,37 @@ test.describe('the Edit menu', () => {
     await expect(field, 'Undo from the menu did nothing in a text box').toHaveValue('')
     await chooseMenu('Edit', 'Redo')
     await expect(field, 'Redo from the menu did nothing in a text box').toHaveValue('abc')
-    // The key, which the menu's accelerator does for the box.
-    await nativeKey(h, 'Z', [MOD])
-    await expect(field, 'Ctrl+Z did nothing in a text box').toHaveValue('')
-    // Redo is Ctrl+Y on Windows, and Shift with the undo key elsewhere.
-    if (process.platform === 'win32') await nativeKey(h, 'Y', [MOD])
-    else await nativeKey(h, 'Z', [MOD, 'shift'])
-    await expect(field, 'the redo key did nothing in a text box').toHaveValue('abc')
-
-    await nativeKey(h, 'A', [MOD])
+    /*
+     * The keys, which the menu's accelerators do for the box. On a Mac a key
+     * sent from a test does not reach the system menu once it has been
+     * rebuilt, and a Mac text box edits only through that menu, so there each
+     * entry's key is checked and the entry run as its accelerator runs it.
+     */
+    if (process.platform === 'darwin') {
+      const byKey = async (label: string, accelerator: string): Promise<void> => {
+        expect(await menuItem<string>(['Edit', label], 'accelerator')).toBe(accelerator)
+        await h.app.evaluate(({ Menu, BrowserWindow }, entry) => {
+          const item = Menu.getApplicationMenu()
+            ?.items.find((m) => m.label.replace(/&/g, '') === 'Edit')
+            ?.submenu?.items.find((m) => m.label === entry)
+          const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon') ?? BrowserWindow.getAllWindows()[0]
+          setImmediate(() => item?.click({ triggeredByAccelerator: true } as never, win, win.webContents))
+        }, label)
+      }
+      await byKey('Undo', 'CmdOrCtrl+Z')
+      await expect(field, 'Cmd+Z did nothing in a text box').toHaveValue('')
+      await byKey('Redo', 'Cmd+Shift+Z')
+      await expect(field, 'Cmd+Shift+Z did nothing in a text box').toHaveValue('abc')
+      await byKey('Select All', 'Cmd+A')
+    } else {
+      await nativeKey(h, 'Z', [MOD])
+      await expect(field, 'Ctrl+Z did nothing in a text box').toHaveValue('')
+      // Redo is Ctrl+Y on Windows, and Shift with the undo key elsewhere.
+      if (process.platform === 'win32') await nativeKey(h, 'Y', [MOD])
+      else await nativeKey(h, 'Z', [MOD, 'shift'])
+      await expect(field, 'the redo key did nothing in a text box').toHaveValue('abc')
+      await nativeKey(h, 'A', [MOD])
+    }
     await chooseMenu('Edit', 'Cut')
     await expect(field).toHaveValue('')
     await expect.poll(clipboard).toBe('abc')
