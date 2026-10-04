@@ -1206,8 +1206,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   /* ------------------------------------------------------------ save */
 
+  /** True when what was asked to be saved reached the library; false when it did not, after saying why. */
   const saveNow = useCallback(
-    async (thenClose: boolean) => {
+    async (thenClose: boolean): Promise<boolean> => {
       setSaving(true)
       try {
         if (kind) {
@@ -1234,7 +1235,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           }
           if (names.length === 0) {
             push('warn', 'Nothing to save')
-            return
+            return false
           }
           push(
             'success',
@@ -1265,11 +1266,13 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           history.markSaved({ [history.key]: doc })
         } else {
           push('warn', 'Nothing to save')
-          return
+          return false
         }
         if (thenClose) close()
+        return true
       } catch (err) {
         push('error', `Could not save. ${err instanceof Error ? err.message : String(err)}`)
+        return false
       } finally {
         setSaving(false)
       }
@@ -1315,8 +1318,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     setExporting(true)
     try {
       // The exporter reads the library, so unsaved edits are written first —
-      // otherwise the PNGs would not match what is on the canvas.
-      if (dirty) await saveNow(false)
+      // otherwise the PNGs would not match what is on the canvas. If that save
+      // fails the export stops: it would write the old copy, and say it was this one.
+      if (dirty && !(await saveNow(false))) return
       const res = await window.autosermon['doc:exportSlideImages'](item.id)
       if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
     } catch (err) {

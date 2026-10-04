@@ -688,6 +688,61 @@ test('Shift+Enter on a button the keyboard has reached presses it and does not s
   await expect.poll(wall, 'Shift+Enter from the canvas no longer goes live').toBe(`${ITEM}:0`)
 })
 
+/* -------------------------------------------------------------- export */
+
+/**
+ * Makes the library refuse (or take again) what the editor saves. The page's
+ * own bridge is frozen, so the refusal is put in front of the main process's
+ * one invoke handler; it stays installed and only the flag changes.
+ */
+async function refuseSaves(on: boolean): Promise<void> {
+  await h.app.evaluate(({ ipcMain }, refuse) => {
+    type Handler = (e: unknown, key: string, ...args: unknown[]) => unknown
+    const g = globalThis as unknown as { __refuse113?: boolean; __wrapped113?: boolean; __calls113?: string[] }
+    g.__refuse113 = refuse
+    g.__calls113 = []
+    if (g.__wrapped113) return
+    const map = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers
+    const real = map.get('autosermon:invoke')
+    if (!real) throw new Error('the invoke handler is not where the test looks for it')
+    map.set('autosermon:invoke', (e, key, ...args) => {
+      g.__calls113?.push(key)
+      return g.__refuse113 && key === 'library:saveItem' ? Promise.reject(new Error('The disk is full.')) : real(e, key, ...args)
+    })
+    g.__wrapped113 = true
+  }, on)
+}
+
+/** The IPC keys the page has called since refuseSaves last ran. */
+const calls = (): Promise<string[]> => h.app.evaluate(() => (globalThis as unknown as { __calls113?: string[] }).__calls113 ?? [])
+
+test('Export images stops when the save before it fails, and goes on when it works', async () => {
+  const scope = await openItemEditor()
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+  const exportButton = scope.getByRole('button', { name: 'Export slide images' })
+
+  await refuseSaves(true)
+  try {
+    await exportButton.click()
+    await expect(toast(/Could not save/)).toBeVisible()
+    await h.page.waitForTimeout(500)
+    const asked = await calls()
+    expect(asked, 'the save was not attempted').toContain('library:saveItem')
+    expect(asked, 'the old copy was exported after the save failed').not.toContain('doc:exportSlideImages')
+    await expect(unsaved(scope), 'a save that failed cleared the unsaved mark').toBeVisible()
+    await expect(exportButton, 'the export button is stuck busy').toBeEnabled()
+  } finally {
+    await refuseSaves(false)
+  }
+
+  // The same click once the library takes the save: saved, then exported.
+  await exportButton.click()
+  await expect(toast(/^Exported to /)).toBeVisible()
+  await expect(unsaved(scope)).toHaveCount(0)
+  expect((await savedItem()).slides[0].layers).toHaveLength(4)
+})
+
 /* ------------------------------------------------------ typing in a box */
 
 test('picking another layer ends typing in a box, on the canvas and in the list', async () => {
