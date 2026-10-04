@@ -1513,7 +1513,7 @@ test('the slide transition: Animations and the slide menu set the kind and the l
   await row.click({ button: 'right' })
   await rig.page.waitForSelector('[role="menu"]', { timeout: 4_000 })
   await rig.page.getByRole('menuitem', { name: /^Transition/ }).hover()
-  const entry = (label: string) => rig.page.getByRole('menu', { name: 'Transition' }).getByRole('menuitem', { name: new RegExp(`^${label}`) })
+  const entry = (label: string) => rig.page.getByRole('menu', { name: 'Transition' }).getByRole('menuitemcheckbox', { name: new RegExp(`^${label}`) })
   await expect(entry('Fade')).toContainText('✓')
   for (const other of ['None', 'Slide', 'Zoom']) await expect(entry(other)).not.toContainText('✓')
   await entry('Zoom').click()

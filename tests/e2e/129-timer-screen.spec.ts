@@ -184,13 +184,13 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
 
     await openLoadSubmenu()
     // The loaded one carries a tick; the other does not.
-    await expect(page.getByRole('menuitem', { name: a.name + ' ✓', exact: true })).toBeVisible()
-    await expect(page.getByRole('menuitem', { name: b.name, exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemcheckbox', { name: a.name + ' ✓', exact: true })).toBeVisible()
+    await expect(page.getByRole('menuitemcheckbox', { name: b.name, exact: true })).toBeVisible()
     // The three ways in beside them.
     for (const entry of ['Start new schedule…', 'From file…', 'From image (AI)', 'From network…', 'Manage schedules…']) {
       await expect(page.getByRole('menuitem', { name: entry })).toBeVisible()
     }
-    await page.getByRole('menuitem', { name: b.name, exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: b.name, exact: true }).click()
 
     await expect.poll(() => storeState<string>(page, 'schedule.id')).toBe(b.id)
     await expect.poll(async () => (await timerSchedule())?.id).toBe(b.id)
@@ -683,7 +683,7 @@ test.describe('the schedule table', () => {
 
     // + Add session in the empty state, on the schedule just built? It has sessions now: load the empty one again.
     await openLoadSubmenu()
-    await page.getByRole('menuitem', { name: 's129 Empty', exact: true }).click()
+    await page.getByRole('menuitemcheckbox', { name: 's129 Empty', exact: true }).click()
     await expect(page.getByText('No sessions yet')).toBeVisible()
     await page.getByRole('button', { name: '+ Add session' }).first().click()
     const dlg = dialogOf('Add session')

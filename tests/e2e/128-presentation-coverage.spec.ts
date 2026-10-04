@@ -209,7 +209,7 @@ test.describe('media dock', () => {
     await h.page.getByRole('menuitem', { name: 'Move to' }).hover()
     // A submenu row is rendered as a plain "menuitem", not "menuitemcheckbox"
     // (the top-level menu's own rows are the ones told apart that way).
-    await h.page.getByRole('menu', { name: 'Move to' }).getByRole('menuitem', { name: shelf.name }).click()
+    await h.page.getByRole('menu', { name: 'Move to' }).getByRole('menuitemcheckbox', { name: shelf.name }).click()
 
     await expect
       .poll(async () => (await storeState<MediaAsset[]>(h.page, 'media')).find((a) => a.id === asset.id)?.folderId)

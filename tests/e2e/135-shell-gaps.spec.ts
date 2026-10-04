@@ -15,7 +15,8 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { NO_AI_KEYS, goTo, invoke, launch, storeState, type Harness } from './helpers'
+import { startCloudGateway } from './cloud-gateway'
 import {
   dialogAsked,
   failIpc,
@@ -383,6 +384,32 @@ test.describe('the translations window', () => {
     await win().getByRole('button', { name: /Find Bible sources/ }).click()
     await expect.poll(async () => (await shellCalls(h)).external.length).toBe(before + 1)
     expect((await shellCalls(h)).external.at(-1)).toMatch(/^https:\/\//)
+  })
+})
+
+test.describe('the translations window, signed out', () => {
+  test('Buy asks to sign in first, and starts no checkout', async () => {
+    const gw = await startCloudGateway('standard')
+    const h = await launch({ env: { ...NO_AI_KEYS, AUTOSERMON_GATEWAY: gw.url } })
+    try {
+      await goTo(h.page, 'bible')
+      await h.page.getByTitle('Change Bible translation').click()
+      await h.page.getByRole('button', { name: 'Get more translations' }).click()
+      const dialog = h.page.getByRole('dialog', { name: 'Bible translations' })
+      await expect(dialog.getByText('Loading catalog…')).toHaveCount(0, { timeout: 20_000 })
+      const buy = dialog.locator('[data-translation="TST"]').getByRole('button', { name: /^Buy/ })
+      await expect(buy).toBeVisible()
+      await buy.click()
+
+      const signIn = h.page.getByRole('dialog', { name: 'Sign in to buy TST' })
+      await expect(signIn).toBeVisible()
+      expect(gw.bibles.checkouts, 'a signed-out device asked for a checkout').toEqual([])
+      await h.page.keyboard.press('Escape')
+      await expect(signIn).toHaveCount(0)
+    } finally {
+      await h.close()
+      await gw.close()
+    }
   })
 })
 

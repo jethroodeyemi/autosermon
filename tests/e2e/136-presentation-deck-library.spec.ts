@@ -172,7 +172,7 @@ test.describe('service item options', () => {
     await openItemMenu()
     await h.page.getByRole('menuitem').filter({ hasText: /^Type/ }).first().hover()
     await h.page.waitForTimeout(250)
-    await h.page.getByRole('menu', { name: 'Type' }).getByRole('menuitem').filter({ hasText: /^Presentation/ }).click()
+    await h.page.getByRole('menu', { name: 'Type' }).getByRole('menuitemcheckbox').filter({ hasText: /^Presentation/ }).click()
     await expect.poll(async () => (await currentItem(it.id)).kind).toBe('presentation')
   })
 
