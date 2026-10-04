@@ -233,7 +233,7 @@ test.describe('Network → Remote control', () => {
     await expect(rowOf(remote, 'Remote page')).toContainText(remoteUrl as string)
     await button(rowOf(remote, 'Remote page'), 'Copy').click()
     await expect.poll(() => clipboardText(h)).toBe(remoteUrl)
-    await expect(toast(h.page, 'URL copied.')).toBeVisible()
+    await expect(toast(h.page, 'URL copied.').last()).toBeVisible()
 
     await clearClipboard(h)
     const messages = (remoteUrl as string).replace(/\/remote$/, '/messages')
@@ -282,7 +282,7 @@ test.describe('Network → Remote media', () => {
     await button(shown, 'Copy').click()
 
     await expect.poll(() => clipboardText(h)).toBe(mediaUrl)
-    await expect(toast(h.page, 'URL copied.')).toBeVisible()
+    await expect(toast(h.page, 'URL copied.').last()).toBeVisible()
   })
 })
 
