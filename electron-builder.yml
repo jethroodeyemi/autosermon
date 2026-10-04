@@ -29,6 +29,44 @@ files:
 
 afterPack: scripts/after-pack.cjs
 
+# Double-clicking one of these opens it in AutoSermon (src/main/openFile.ts
+# does the actual import or restore); the extensions mirror DOC_EXTENSIONS in
+# src/main/services/formats.ts exactly. Not on the portable build, which
+# installs nothing for the OS to point at.
+fileAssociations:
+  - ext: assvc
+    name: AutoSermon service
+    description: An AutoSermon service, exported to share or move between computers
+    role: Editor
+  - ext: asitem
+    name: AutoSermon item
+    description: A single song, presentation or announcement
+    role: Editor
+  - ext: astheme
+    name: AutoSermon theme
+    description: A slide theme
+    role: Editor
+  - ext: astpl
+    name: AutoSermon template
+    description: A reusable presentation template
+    role: Editor
+  - ext: assched
+    name: AutoSermon schedule
+    description: A week's schedule of services
+    role: Editor
+  - ext: aslayout
+    name: AutoSermon display layout
+    description: A layout for the audience display
+    role: Editor
+  - ext: asbible
+    name: AutoSermon translation
+    description: A Bible translation
+    role: Editor
+  - ext: asbak
+    name: AutoSermon backup
+    description: A full backup of a church's library and settings
+    role: Viewer
+
 # The one native module is FreeType, which the ATEM library draws multiview
 # labels with. It comes built for every platform, in a form Electron loads as
 # it is, so nothing is rebuilt: a rebuild compiles it from source, which the
