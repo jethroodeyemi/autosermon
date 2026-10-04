@@ -9,11 +9,11 @@
  * the audit found more than once (a stroke that never reached a triangle, a
  * background that stayed black when Fill was turned back on).
  */
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, textLayer, type LayerProbe } from './editor-kit'
+import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, type LayerProbe } from './editor-kit'
 import { invoke } from './helpers'
 import type {
   IconLayer,
@@ -394,6 +394,250 @@ test('an icon layer takes its colour from the Layer inspector, and has no stroke
   )
 })
 
-// The helpers below are used by the groups after this one.
-export { assetUrl, textLayer }
-export type { MediaLayer, Page }
+/* ------------------------------------------------- picture and video layers */
+
+const mediaLayer = (id: string, kind: 'image' | 'video', asset: MediaAsset, over: Partial<MediaLayer> = {}): MediaLayer => ({
+  id,
+  kind,
+  name: id,
+  rect: { x: 480, y: 270, w: 960, h: 540 },
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  assetId: asset.id,
+  url: null,
+  fit: 'cover',
+  loop: false,
+  autoplay: false,
+  muted: true,
+  radius: 0,
+  ...over
+})
+
+/** The editor's Choose media… dialog: the library tile, the file, Add. The dialog closes with the pick. */
+const chooseMedia = async (asset: MediaAsset, title: 'Choose image' | 'Choose video'): Promise<void> => {
+  await rig.pane.getByRole('button', { name: 'Choose media…', exact: true }).click()
+  const dialog = rig.page.getByRole('dialog')
+  await expect(dialog.getByText(title, { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: /^Media library/ }).click()
+  await dialog.locator(`button[title^="${asset.name} ·"]`).click()
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+}
+
+const PIC_ITEM = `${P}-picture`
+const PIC = `${P}-pic1`
+
+test('a picture layer: library file, Choose media, fit, Custom Fit crop, corners and opacity', async () => {
+  test.setTimeout(480_000)
+  await rig.putItem(PIC_ITEM, `${P} Picture`, [slideOf(`${P}-ps0`, [mediaLayer(PIC, 'image', pictureA)])])
+  await rig.openEditor(PIC_ITEM)
+  await rig.select(PIC)
+  await rig.tab('Layer')
+  const files = rig.pane.locator('select[title="Media library asset"]')
+  const fit = rig.pane.locator('[data-fit-controls] select')
+  const layers = (): Promise<number> => rig.page.locator(`${CANVAS} [data-slide-layer]`).count()
+
+  // A picture has no video options.
+  await expect(rig.pane.getByLabel('Autoplay video')).toHaveCount(0)
+  await expect(rig.pane.getByLabel('Loop', { exact: true })).toHaveCount(0)
+
+  // The list offers pictures only, and shows the one the layer has.
+  const names = await files.locator('option').allTextContents()
+  expect(names).toContain(pictureA.name)
+  expect(names).toContain(pictureB.name)
+  expect(names).not.toContain(clipA.name)
+  await expect(files).toHaveValue(pictureA.id)
+  await rig.push()
+  expect((await rig.onOutput(PIC)).media).toMatchObject({ tag: 'IMG', src: assetUrl(pictureA), fit: 'cover' })
+
+  // Another file from the list: the same layer, another picture.
+  await drive<MediaLayer>(
+    PIC,
+    () => files.selectOption(pictureB.id).then(() => undefined),
+    (l) => expect(l).toMatchObject({ assetId: pictureB.id, url: null }),
+    (p) => expect(p.media!.src).toBe(assetUrl(pictureB))
+  )
+
+  // Choose media...: the library dialog asks for an image, and the pick replaces the file instead of adding a layer.
+  await chooseMedia(pictureA, 'Choose image')
+  await expect(files).toHaveValue(pictureA.id)
+  await drive<MediaLayer>(
+    PIC,
+    async () => undefined,
+    (l) => expect(l.assetId).toBe(pictureA.id),
+    (p) => expect(p.media!.src).toBe(assetUrl(pictureA))
+  )
+  expect((await rig.savedSlide()).layers).toHaveLength(1)
+  expect(await layers()).toBe(1)
+
+  // The five fits. Scale + Blur and Custom Fit are a frame around the picture; the others are the picture.
+  const picks: Array<[MediaLayer['fit'], string]> = [
+    ['contain', 'IMG'],
+    ['fill', 'IMG'],
+    ['blur', 'DIV'],
+    ['custom', 'DIV'],
+    ['cover', 'IMG']
+  ]
+  for (const [value, tag] of picks) {
+    await drive<MediaLayer>(
+      PIC,
+      () => fit.selectOption(value).then(() => undefined),
+      (l) => expect(l.fit).toBe(value),
+      (p, where) => {
+        expect(p.media!.fit, `${value} on the ${where}`).toBe(value)
+        expect(p.media!.tag).toBe(tag)
+        expect(p.media!.src).toBe(assetUrl(pictureA))
+      }
+    )
+    // Only Custom Fit has fields to place the picture.
+    await expect(rig.pane.locator('[data-crop-fields]')).toHaveCount(value === 'custom' ? 1 : 0)
+  }
+
+  // Custom Fit: scale, X and Y in percent. A new Custom Fit starts at the Scale to Fit size and place, and Reset is off.
+  await fit.selectOption('custom')
+  const reset = rig.pane.locator('[data-crop-fields]').getByRole('button', { name: 'Reset', exact: true })
+  await expect(reset).toBeDisabled()
+  const crop = (label: 'Scale (%)' | 'X (%)' | 'Y (%)') => rig.pane.getByLabel(label, { exact: true })
+  await drive<MediaLayer>(
+    PIC,
+    async () => undefined,
+    (l) => expect(l.crop).toEqual({ scale: 1, x: 0, y: 0 }),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(0%(, 0%)?\) scale\(1\)$/)
+  )
+  await drive<MediaLayer>(
+    PIC,
+    () => crop('Scale (%)').fill('150'),
+    (l) => expect(l.crop).toEqual({ scale: 1.5, x: 0, y: 0 }),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(0%(, 0%)?\) scale\(1\.5\)$/)
+  )
+  await drive<MediaLayer>(
+    PIC,
+    () => crop('X (%)').fill('12'),
+    (l) => expect(l.crop).toEqual({ scale: 1.5, x: 12, y: 0 }),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(12%(, 0%)?\) scale\(1\.5\)$/)
+  )
+  await drive<MediaLayer>(
+    PIC,
+    () => crop('Y (%)').fill('-20'),
+    (l) => expect(l.crop).toEqual({ scale: 1.5, x: 12, y: -20 }),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(12%, -20%\) scale\(1\.5\)$/)
+  )
+  await expect(reset).toBeEnabled()
+
+  // Past the limits the numbers are pulled in: the picture is never a speck or off the screen.
+  await drive<MediaLayer>(
+    PIC,
+    () => crop('Scale (%)').fill('5000'),
+    (l) => expect(l.crop!.scale).toBe(10),
+    (p) => expect(p.media!.transform).toMatch(/scale\(10\)$/)
+  )
+  await drive<MediaLayer>(
+    PIC,
+    () => crop('X (%)').fill('400'),
+    (l) => expect(l.crop!.x).toBe(100),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(100%/)
+  )
+
+  // Reset puts it back.
+  await drive<MediaLayer>(
+    PIC,
+    () => reset.click(),
+    (l) => expect(l.crop).toEqual({ scale: 1, x: 0, y: 0 }),
+    (p) => expect(p.media!.transform).toMatch(/^translate\(0%(, 0%)?\) scale\(1\)$/)
+  )
+  await expect(reset).toBeDisabled()
+
+  // Corner radius rounds the picture (the clipping frame in Custom Fit); opacity fades the layer.
+  const radius = rig.pane.getByLabel('Corner radius', { exact: true })
+  await drive<MediaLayer>(
+    PIC,
+    () => rig.type(radius, '80'),
+    (l) => expect(l.radius).toBe(80),
+    (p) => near(parseFloat(p.media!.radius), 80 * p.unit, 1)
+  )
+  await fit.selectOption('cover')
+  await drive<MediaLayer>(
+    PIC,
+    () => rig.type(radius, '24'),
+    (l) => expect(l.radius).toBe(24),
+    (p) => near(parseFloat(p.media!.radius), 24 * p.unit, 1)
+  )
+  await drive<MediaLayer>(
+    PIC,
+    () => rig.pane.getByLabel('Layer opacity').fill('35'),
+    (l) => expect(l.opacity).toBe(0.35),
+    (p) => expect(p.wrap.opacity).toBe('0.35')
+  )
+})
+
+const VID_ITEM = `${P}-video`
+const VID = `${P}-vid1`
+
+test('a video layer: library clip, Choose media, Autoplay video and Loop', async () => {
+  test.setTimeout(300_000)
+  await rig.putItem(VID_ITEM, `${P} Video`, [slideOf(`${P}-vs0`, [mediaLayer(VID, 'video', clipA)])])
+  await rig.openEditor(VID_ITEM)
+  await rig.select(VID)
+  await rig.tab('Layer')
+  const files = rig.pane.locator('select[title="Media library asset"]')
+
+  // The list offers clips only.
+  const names = await files.locator('option').allTextContents()
+  expect(names).toContain(clipA.name)
+  expect(names).toContain(clipB.name)
+  expect(names).not.toContain(pictureA.name)
+  await expect(files).toHaveValue(clipA.id)
+
+  await drive<MediaLayer>(
+    VID,
+    () => files.selectOption(clipB.id).then(() => undefined),
+    (l) => expect(l).toMatchObject({ assetId: clipB.id, kind: 'video' }),
+    (p) => {
+      expect(p.media!.tag).toBe('VIDEO')
+      expect(p.media!.src).toBe(assetUrl(clipB))
+    }
+  )
+
+  // Choose media... asks for a video and swaps the file on the same layer.
+  await chooseMedia(clipA, 'Choose video')
+  await drive<MediaLayer>(
+    VID,
+    async () => undefined,
+    (l) => expect(l.assetId).toBe(clipA.id),
+    (p) => expect(p.media!.src).toBe(assetUrl(clipA))
+  )
+  expect((await rig.savedSlide()).layers).toHaveLength(1)
+
+  // Autoplay video and Loop reach the video element on both surfaces.
+  const autoplay = rig.pane.getByLabel('Autoplay video')
+  const loop = rig.pane.getByLabel('Loop', { exact: true })
+  await expect(autoplay).not.toBeChecked()
+  await expect(loop).not.toBeChecked()
+  await drive<MediaLayer>(
+    VID,
+    () => autoplay.check(),
+    (l) => expect(l).toMatchObject({ autoplay: true, loop: false }),
+    (p) => expect(p.media!.video).toMatchObject({ autoplay: true, loop: false })
+  )
+  await drive<MediaLayer>(
+    VID,
+    () => loop.check(),
+    (l) => expect(l).toMatchObject({ autoplay: true, loop: true }),
+    (p) => expect(p.media!.video).toMatchObject({ autoplay: true, loop: true })
+  )
+  await drive<MediaLayer>(
+    VID,
+    () => autoplay.uncheck(),
+    (l) => expect(l).toMatchObject({ autoplay: false, loop: true }),
+    (p) => expect(p.media!.video).toMatchObject({ autoplay: false, loop: true })
+  )
+  await drive<MediaLayer>(
+    VID,
+    () => loop.uncheck(),
+    (l) => expect(l).toMatchObject({ autoplay: false, loop: false }),
+    (p) => expect(p.media!.video).toMatchObject({ autoplay: false, loop: false })
+  )
+
+})

@@ -154,6 +154,8 @@ export interface LayerProbe {
     fit: string | null
     src: string
     radius: string
+    /** The picture's own transform: where Custom Fit has moved and scaled it ('' for the other modes). */
+    transform: string
     video: { autoplay: boolean; loop: boolean; muted: boolean } | null
   } | null
   /** An HTML layer's shadow root text, and whether it has one. */
@@ -314,6 +316,7 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
               fit: mediaEl.getAttribute('data-media-fit'),
               src: mediaFront?.getAttribute('src') ?? '',
               radius: getComputedStyle(mediaEl).borderTopLeftRadius,
+              transform: mediaFront?.style.transform ?? '',
               video:
                 mediaFront instanceof HTMLVideoElement
                   ? { autoplay: mediaFront.autoplay, loop: mediaFront.loop, muted: mediaFront.muted }
@@ -352,7 +355,13 @@ export interface SlideProbe {
   /** The dim overlay's alpha, or null when the slide has none. */
   dim: number | null
   /** A background painted as an element of its own (a video, or a picture in Scale + Blur or Custom Fit). */
-  media: { tag: string; fit: string | null; src: string; video: { autoplay: boolean; loop: boolean; muted: boolean } | null } | null
+  media: {
+    tag: string
+    fit: string | null
+    src: string
+    transform: string
+    video: { autoplay: boolean; loop: boolean; muted: boolean } | null
+  } | null
 }
 
 /** What the page paints for the slide itself (its background and dim) under `scope`, or null when it paints no slide. */
@@ -395,6 +404,7 @@ export function probeSlide(page: Page, scope: string): Promise<SlideProbe | null
             tag: mediaEl.tagName,
             fit: mediaEl.getAttribute('data-media-fit'),
             src: front?.getAttribute('src') ?? '',
+            transform: front?.style.transform ?? '',
             video:
               front instanceof HTMLVideoElement ? { autoplay: front.autoplay, loop: front.loop, muted: front.muted } : null
           }
