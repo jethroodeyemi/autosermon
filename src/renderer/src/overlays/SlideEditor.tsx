@@ -336,7 +336,9 @@ const cloneLayer = (l: Layer): Layer => ({
   ...l,
   id: newId(),
   name: `${l.name} copy`,
-  rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 }
+  rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 },
+  // A copy on the same slide is a second box, not the linked one: two boxes sharing a key would overwrite each other across the deck.
+  ...(l.kind === 'text' ? { linkedKey: null } : {})
 })
 
 /* ============================================================== shell */

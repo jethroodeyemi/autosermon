@@ -1066,6 +1066,20 @@ test('linked text: words and style are shared across slides until it is unlinked
   expect(rgba((await rig.onOutput(L0)).box.color)).toEqual([34, 204, 136, 1])
   await rig.show(1)
   expect((await rig.onOutput(L1)).leaf!.text).toBe('Only here')
+
+  // A duplicate of a linked box is a second box on its slide, not a second holder of the key.
+  await rig.pickSlide(0)
+  await rig.select(L0)
+  await rig.pane.locator('button[title^="Duplicate layer ("]').click()
+  await color.fill('#ffaa00')
+  await rig.save()
+  const boxes = (await rig.savedSlide(0)).layers as TextLayer[]
+  expect(boxes).toHaveLength(2)
+  expect(boxes[0]).toMatchObject({ id: L0, linkedKey: 'main', text: 'Amazing grace' })
+  expect(boxes[0].style.color).toBe('#22cc88')
+  expect(boxes[1]).toMatchObject({ linkedKey: null, text: 'Amazing grace' })
+  expect(boxes[1].style.color).toBe('#ffaa00')
+  expect(await rig.savedLayer<TextLayer>(L1, 1)).toMatchObject({ text: 'Only here', linkedKey: null })
 })
 
 /* --------------------------------------- duplicate, delete and add a box */
