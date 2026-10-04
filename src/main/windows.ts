@@ -291,9 +291,6 @@ export function closeStreamWindow(): void {
 /* ------------------------------------------------------ projection window */
 
 let quitting = false
-app.on('before-quit', () => {
-  quitting = true
-})
 
 /**
  * Brings back a screen whose page died.
@@ -679,6 +676,11 @@ export function initWindows(deps: WindowsDeps): void {
   installAssetProtocol(deps.paths)
   if (displaysWired) return
   displaysWired = true
+
+  // So a screen whose page dies mid-shutdown is not "revived" into a quit app.
+  app.on('before-quit', () => {
+    quitting = true
+  })
 
   const notify = (): void => {
     const displays = listDisplays()
