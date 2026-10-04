@@ -461,8 +461,8 @@ export class Rig {
     return this.h.page
   }
 
-  async start(options: { output?: boolean } = {}): Promise<void> {
-    this.h = await launch()
+  async start(options: { output?: boolean; userData?: string; env?: Record<string, string> } = {}): Promise<void> {
+    this.h = await launch({ userData: options.userData, env: options.env })
     if (options.output !== false) this.out = await this.openOutput()
   }
 

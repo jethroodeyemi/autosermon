@@ -812,15 +812,20 @@ const AUTOFIT_SCRIPT = [
   '})();'
 ].join('')
 
-const slideDocument = (slide: Slide, assets: AssetUrls): string => {
+/**
+ * The slide as one page. `scale` draws it larger (the Pro export): the stage keeps its 1920 by 1080 layout, so text
+ * fits the same way, and is scaled up as a whole, so every edge is drawn at the larger size rather than stretched.
+ */
+const slideDocument = (slide: Slide, assets: AssetUrls, scale = 1): string => {
   const dim = Math.min(1, Math.max(0, num(slide.background.dim, 0)))
   const layers = slide.layers.map((layer) => layerHtml(layer, assets)).join('')
   return (
     '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>slide</title><style>' +
     '*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}' +
-    `html,body{width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;color:#fff;` +
+    `html,body{width:${EXPORT_WIDTH * scale}px;height:${EXPORT_HEIGHT * scale}px;overflow:hidden;background:#000;color:#fff;` +
     `font:600 16px/1.2 ${RENDER_FALLBACK_FONTS};-webkit-font-smoothing:antialiased}` +
-    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000}` +
+    `#stage{position:relative;width:${EXPORT_WIDTH}px;height:${EXPORT_HEIGHT}px;overflow:hidden;background:#000;` +
+    `transform:scale(${scale});transform-origin:0 0}` +
     '.bg{position:absolute;inset:0}.dim{position:absolute;inset:0;background:#000}' +
     '.ly{position:absolute;overflow:hidden}' +
     '.tx{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;' +
@@ -3285,12 +3290,12 @@ const mod: ServiceModule = {
           const assets = await resolveSlideAssets(slide)
           let png: Buffer
           try {
-            png = await renderer.capture(slideDocument(slide, assets), width, height)
+            png = await renderer.capture(slideDocument(slide, assets, scale), width, height)
           } catch (err) {
             // A huge embedded background can defeat the data: URL. Losing the
             // artwork beats losing the slide, so retry with the text only.
             log.warn(`library: slide ${index + 1} render retried without media`, err)
-            png = await renderer.capture(slideDocument(slide, new Map()), width, height)
+            png = await renderer.capture(slideDocument(slide, new Map(), scale), width, height)
           }
           const label = safeFileName(slide.title ?? firstLine(slideText(slide), 40), 'Slide')
           const file = join(folder, `${pad2(index + 1)} ${label}.png`)
