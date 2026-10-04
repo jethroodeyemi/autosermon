@@ -713,7 +713,7 @@ const publish = (): void => {
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
   // ProPresenter reads what the congregation sees from files on disk.
-  syncProPresenter(next, ctx.settings())
+  syncProPresenter(next, ctx.settings(), ctx.services.account?.gate('proPresenter').allowed ?? true)
 }
 
 /** Runs several changes and publishes them once, as one change. */
