@@ -385,6 +385,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     (id: string, e: React.PointerEvent) => {
       pressed.current = null
       if (hand) return
+      // Only the main button drags. A right press on one layer of a group is the layer menu's, and its release would otherwise narrow the group to that layer.
+      if (e.button !== 0) return
       const layer = layersRef.current.find((l) => l.id === id)
       if (!layer || layer.locked || editingLayerId === id) return
       // Only stop propagation: preventing the pointerdown default would also
@@ -660,6 +662,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
                 {safeArea && (
                   <div
+                    data-editor-safe-area
                     style={{
                       position: 'absolute',
                       left: offX + docW * 0.06,
