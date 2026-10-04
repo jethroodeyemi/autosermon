@@ -453,6 +453,7 @@ const OutputBox = React.memo(function OutputBox({
       )}
       {obj.caption !== false && (
         <span
+          data-stage-caption=""
           style={{
             position: 'absolute',
             left: 0,
