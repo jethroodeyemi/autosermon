@@ -357,6 +357,28 @@ test('a look renamed is renamed on its slides; one removed leaves its action to 
   expect(await liveName(), 'a look that has gone switched nothing').toBe('Default')
 })
 
+test('a duplicate or a rename onto a name already taken gets a name of its own', async () => {
+  await openSettings()
+  await picker().selectOption((await lookNamed('Default'))!.id)
+  await h.page.getByRole('button', { name: 'Duplicate', exact: true }).click()
+  await nameIt('Duplicate look', 'Preaching copy', 'Create')
+  await expect.poll(async () => (await looks()).looks.map((l) => l.name)).toEqual(['Default', 'Preaching copy', 'Preaching copy 2'])
+
+  await picker().selectOption((await lookNamed('Preaching copy 2'))!.id)
+  await h.page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await nameIt('Rename look', 'default', 'Rename')
+  await expect.poll(async () => (await looks()).looks.map((l) => l.name)).toEqual(['Default', 'Preaching copy', 'default 2'])
+
+  // Renaming a look to its own name keeps it.
+  await picker().selectOption((await lookNamed('Default'))!.id)
+  await h.page.getByRole('button', { name: 'Rename', exact: true }).click()
+  await nameIt('Rename look', 'Default', 'Rename')
+  await expect.poll(async () => (await looks()).looks.map((l) => l.name)).toEqual(['Default', 'Preaching copy', 'default 2'])
+
+  await invoke(h.page, 'program:removeLook', (await lookNamed('default 2'))!.id)
+  await closeSettings()
+})
+
 test('the last look cannot be removed', async () => {
   await openSettings()
   await picker().selectOption((await lookNamed('Preaching copy'))!.id)

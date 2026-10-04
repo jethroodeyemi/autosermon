@@ -288,9 +288,11 @@ const applyLookById = (id: Id): boolean => {
  * saved goes onto the screens at once, as editing it in the table should.
  */
 const saveLook = (raw: unknown): Look => {
-  const look = coerceLook(raw)
-  if (!look) throw new Error('That is not a look the screens can use.')
+  const coerced = coerceLook(raw)
+  if (!coerced) throw new Error('That is not a look the screens can use.')
   const { looks, liveLookId } = looksNow()
+  // Two looks of one name could not be told apart in Output › Looks.
+  const look = { ...coerced, name: freeLookName(looks.filter((l) => l.id !== coerced.id), coerced.name) }
   const at = looks.findIndex((l) => l.id === look.id)
   if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`You can save up to ${MAX_LOOKS} looks. Remove one first.`)
   const next = at < 0 ? [...looks, look] : looks.map((l, i) => (i === at ? look : l))
