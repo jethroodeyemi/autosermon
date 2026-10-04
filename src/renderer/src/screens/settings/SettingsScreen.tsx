@@ -253,9 +253,15 @@ export const TextRow: React.FC<{
   disabled?: boolean
   title?: string
   right?: React.ReactNode
-}> = ({ label, desc, value, onCommit, placeholder, mono = true, width = 260, type = 'text', disabled, title, right }) => {
+  /** Called as the text changes, for a button beside the field that acts on what is typed. */
+  onDraft?: (value: string) => void
+}> = ({ label, desc, value, onCommit, placeholder, mono = true, width = 260, type = 'text', disabled, title, right, onDraft }) => {
   const [draft, setDraft] = useState(value)
-  useEffect(() => setDraft(value), [value])
+  useEffect(() => {
+    setDraft(value)
+    onDraft?.(value)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value])
   const commit = (): void => {
     if (draft !== value) onCommit(draft)
   }
@@ -269,13 +275,17 @@ export const TextRow: React.FC<{
           disabled={disabled}
           placeholder={placeholder}
           title={title ?? (typeof label === 'string' ? label : undefined)}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => {
+            setDraft(e.target.value)
+            onDraft?.(e.target.value)
+          }}
           onBlur={commit}
           onKeyDown={(e) => {
             if (e.key === 'Enter') {
               e.currentTarget.blur()
             } else if (e.key === 'Escape') {
               setDraft(value)
+              onDraft?.(value)
             }
           }}
           style={{ width, height: 26 }}

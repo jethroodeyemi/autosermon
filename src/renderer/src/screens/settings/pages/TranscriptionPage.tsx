@@ -11,8 +11,9 @@ import type { AiProviderId, Settings, TranscriptionMode } from '@shared/types'
 import type { LocalEngineInfo } from '@shared/ipc'
 import { useStore } from '@/store'
 import { effectivePlan } from '@shared/entitlements'
-import { Badge, Button, Card, ConfirmDialog, Empty, Row, Spinner, useToast } from '@/components/ui'
+import { Badge, Button, Card, ConfirmDialog, Row, Spinner, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
+import { isMac } from '@/lib/chord'
 import { useModelSetup } from '@/hooks/useModelSetup'
 import { CLOUD_TRANSCRIPTION_LIVE, CLOUD_SOON } from '@shared/cloud'
 import {
@@ -142,6 +143,10 @@ const ModeTab: React.FC = () => {
           options={LANGUAGES}
           onChange={(language) => void patchSettings({ transcription: { language } })}
         />
+        {/* Cloud and the microphone take it at once; a running engine keeps the old language until it restarts. */}
+        {running === 'listening' || running === 'starting' ? (
+          <NoteRow tone="warn">Takes full effect the next time transcription starts</NoteRow>
+        ) : null}
         <ActionRow label="AI providers" button="Open" onClick={() => setSettingsPage('ai')} />
       </Card>
     </Stack>
@@ -200,9 +205,8 @@ const CloudSection: React.FC<{ provider: CloudProvider; settings: Settings }> = 
 /**
  * What a measured speed means for a live service.
  *
- * `ratio` is audio seconds handled per second of wall clock. The driver works
- * in three second windows, so anything under 1 falls behind and starts
- * dropping audio; near 1 keeps up until the machine is busy with anything
+ * `ratio` is audio seconds handled per second of wall clock. Anything under 1
+ * falls behind and starts dropping audio; near 1 keeps up until the machine is busy with anything
  * else, which during a service it will be.
  */
 const toneColour = (tone: 'ok' | 'warn' | 'bad'): string =>
@@ -251,7 +255,7 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
         if (!quiet && typeof res.ratio === 'number') {
           push(
             'info',
-            `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for ${res.seconds ?? 3} seconds of audio.`
+            `${speedVerdict(res.ratio).text}. ${Math.round(res.ms ?? 0)} ms for ${res.seconds ?? 10} seconds of audio.`
           )
         }
       } catch (err) {
@@ -272,7 +276,10 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
   /** What this computer's graphics hardware can do for the engine, if anything. */
   const [gpu, setGpu] = useState<{ accelerable: boolean; reason: string } | null>(null)
 
+  /** Counts reads, so that a slow one finishing late cannot replace a newer answer. */
+  const reads = useRef(0)
   const load = useCallback(async () => {
+    const mine = ++reads.current
     try {
       const [list, found, installable, graphics] = await Promise.all([
         window.autosermon['transcribe:localModels'](),
@@ -280,12 +287,14 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
         window.autosermon['transcribe:engineInstallable'](),
         window.autosermon['transcribe:gpu']().catch(() => null)
       ])
+      if (mine !== reads.current) return
       setModels(list)
       setEngine(found)
       setCanInstallEngine(installable)
       setGpu(graphics)
       setError(null)
     } catch (err) {
+      if (mine !== reads.current) return
       setError(err instanceof Error ? err.message : String(err))
       setModels([])
     }
@@ -319,9 +328,14 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
     }
   }, [push])
 
+  /*
+   * Read again when the model or the language changes. In use, Recommended,
+   * the stand-in note and Remove all come from main's list, which weighs both
+   * settings, so a list read on opening would keep showing the old answer.
+   */
   useEffect(() => {
     void load()
-  }, [load])
+  }, [load, current, language])
 
   /*
    * The model a new install fetches by itself (main's auto-model.ts), shown on
@@ -389,19 +403,6 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
       <NoteRow tone="warn" right={<Button size="sm" onClick={() => void load()}>Retry</Button>}>
         Could not read the local model list. {error}
       </NoteRow>
-    )
-  }
-
-  if (models.length === 0) {
-    return (
-      <div style={{ padding: '8px 20px 16px' }}>
-        <Empty dashed>
-          No local models available for this computer
-          <Button size="sm" onClick={() => void load()}>
-            Check again
-          </Button>
-        </Empty>
-      </div>
     )
   }
 
@@ -488,7 +489,13 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
           <Button
             variant="ghost"
             title="Forget the chosen engine"
-            onClick={() => void window.autosermon['transcribe:clearLocalEngine']().then(setEngine)}
+            onClick={() =>
+              void window.autosermon['transcribe:clearLocalEngine']()
+                .then(setEngine)
+                .catch((err: unknown) =>
+                  push('error', `Could not clear the engine. ${err instanceof Error ? err.message : String(err)}`)
+                )
+            }
           >
             Clear
           </Button>
@@ -630,15 +637,18 @@ const LocalSection: React.FC<{ current: string; language: string }> = ({ current
         null
       ) : (
         <NoteRow tone="warn">
+          {/*
+             * Cloud only takes over when it can start, which needs a saved
+             * key, so that is what is said. And the Homebrew advice is for a
+             * Mac: the whisper.cpp project publishes no command-line build for
+             * macOS, only a library, while any other computer without a build
+             * is simply pointed at Locate engine.
+             */}
           {canInstallEngine
-            ? 'Without an engine, Local falls back to Cloud'
-            : /*
-               * Said plainly because it is true: the whisper.cpp project
-               * publishes no command-line build for macOS, only a library.
-               * Claiming otherwise would send an operator looking for a
-               * download that does not exist.
-               */
-              'Without an engine, Local falls back to Cloud. On a Mac, run “brew install whisper.cpp”, then Locate engine.'}
+            ? 'Without an engine, Local uses Cloud if a key is saved'
+            : isMac
+              ? 'Without an engine, Local uses Cloud if a key is saved. Run “brew install whisper.cpp”, then Locate engine.'
+              : 'Without an engine, Local uses Cloud if a key is saved. Use Locate engine to choose one.'}
         </NoteRow>
       )}
       <ConfirmDialog
@@ -661,6 +671,13 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
   const { push } = useToast()
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null)
   const [busy, setBusy] = useState(false)
+  /*
+   * What is in the field, which is not yet what is saved: the text is saved
+   * when the field loses focus, and that is an asynchronous write. A click on
+   * Test also takes the focus, so it could run before the write landed and
+   * test the address that was there before.
+   */
+  const typed = useRef(url)
 
   /*
    * Asked of main, which connects exactly as Remote mode will. A fetch from
@@ -669,14 +686,15 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
    * tested Unreachable.
    */
   const test = async (): Promise<void> => {
-    if (!url.trim()) {
+    const address = typed.current
+    if (!address.trim()) {
       push('warn', 'Enter the other computer’s address first.')
       return
     }
     setBusy(true)
     setResult(null)
     try {
-      const res = await window.autosermon['transcribe:testRemote'](url)
+      const res = await window.autosermon['transcribe:testRemote'](address)
       setResult({
         ok: res.ok,
         text: res.ok ? `Responded in ${Math.round(res.ms ?? 0)} ms` : (res.error ?? 'No answer')
@@ -695,6 +713,9 @@ const RemoteSection: React.FC<{ url: string }> = ({ url }) => {
         desc="Another AutoSermon with its server on"
         value={url}
         placeholder="192.168.1.20:9876"
+        onDraft={(text) => {
+          typed.current = text
+        }}
         onCommit={(remoteUrl) => void patchSettings({ transcription: { remoteUrl } })}
         right={
           <Button onClick={() => void test()} disabled={busy}>
@@ -722,6 +743,7 @@ const MicrophoneTab: React.FC = () => {
   const patchSettings = useStore((s) => s.patchSettings)
   const { push } = useToast()
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([])
+  const [listed, setListed] = useState(false)
   const [needsPermission, setNeedsPermission] = useState(false)
   const [level, setLevel] = useState(0)
   const [testing, setTesting] = useState(false)
@@ -733,6 +755,7 @@ const MicrophoneTab: React.FC = () => {
       const inputs = list.filter((d) => d.kind === 'audioinput')
       setDevices(inputs)
       setNeedsPermission(inputs.length > 0 && inputs.every((d) => !d.label))
+      setListed(true)
     } catch {
       setDevices([])
     }
@@ -806,12 +829,24 @@ const MicrophoneTab: React.FC = () => {
   if (!settings) return <PageBusy />
   const t = settings.transcription
 
-  const options = [
+  const found = [
     { value: 'default', label: 'Default system microphone' },
     ...devices
       .filter((d) => d.deviceId && d.deviceId !== 'default')
       .map((d) => ({ value: d.deviceId, label: d.label || `Microphone ${d.deviceId.slice(0, 6)}` }))
   ]
+  /*
+   * The microphone that is saved but not plugged in.
+   *
+   * Capture asks for that exact device and fails when it is gone, but the
+   * picker showed "Default system microphone", as though the default were in
+   * use. It says so now. Device ids are blank until the browser has been given
+   * access, so nothing is claimed before they are visible.
+   */
+  const idsVisible = devices.length === 0 || devices.some((d) => d.deviceId)
+  const missing =
+    listed && idsVisible && t.microphoneId !== 'default' && !found.some((o) => o.value === t.microphoneId)
+  const options = missing ? [...found, { value: t.microphoneId, label: 'Not connected' }] : found
 
   return (
     <Stack>
@@ -831,6 +866,7 @@ const MicrophoneTab: React.FC = () => {
         />
         <SegRow
           label="Sample rate"
+          desc="Asked of the microphone; some use their own"
           value={String(t.sampleRate)}
           options={[
             { value: '16000', label: '16 kHz' },
@@ -860,11 +896,35 @@ const AdvancedTab: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
   const setOverlay = useStore((s) => s.setOverlay)
+  const [confirmOff, setConfirmOff] = useState<number | null>(null)
+  const { push } = useToast()
   if (!settings) return <PageBusy />
   const t = settings.transcription
 
   const r = settings.voice.requests
   const patchRequests = (next: Partial<typeof r>): void => void patchSettings({ voice: { requests: next } })
+
+  /*
+   * Turning history off deletes what was kept, so it asks first when there is
+   * something to lose. It used to delete everything at the next launch with
+   * nothing said, which is not what a switch reads as.
+   */
+  const setHistory = async (keepHistory: boolean): Promise<void> => {
+    if (!keepHistory) {
+      let saved = 0
+      try {
+        saved = (await window.autosermon['transcribe:sessions']()).length
+      } catch (err) {
+        push('error', `Could not read the saved transcripts. ${err instanceof Error ? err.message : String(err)}`)
+        return
+      }
+      if (saved > 0) {
+        setConfirmOff(saved)
+        return
+      }
+    }
+    await patchSettings({ transcription: { keepHistory } })
+  }
 
   return (
     <Stack>
@@ -879,7 +939,7 @@ const AdvancedTab: React.FC = () => {
           value={r.mode}
           options={[
             { value: 'off', label: 'Ignore', title: 'Never listen for requests' },
-            { value: 'suggest', label: 'Suggest', title: 'Show suggestions on the transcript rail' },
+            { value: 'suggest', label: 'Suggest', title: 'Offer changes on the transcript rail; a verse still stays up while it is read' },
             { value: 'act', label: 'Act', title: 'Carry out requests, with undo' }
           ]}
           onChange={(mode) => patchRequests({ mode: mode as typeof r.mode })}
@@ -939,7 +999,7 @@ const AdvancedTab: React.FC = () => {
         <SwitchRow
           label="Keep transcript history"
           checked={t.keepHistory}
-          onChange={(keepHistory) => void patchSettings({ transcription: { keepHistory } })}
+          onChange={(keepHistory) => void setHistory(keepHistory)}
         />
         <NumberRow
           label="Retention"
@@ -965,6 +1025,15 @@ const AdvancedTab: React.FC = () => {
           onClick={() => setOverlay({ transcriptHistoryOpen: true })}
         />
       </Card>
+      <ConfirmDialog
+        open={confirmOff !== null}
+        title="Turn off transcript history?"
+        danger
+        confirmLabel="Turn off"
+        message={confirmOff ? `${confirmOff} saved ${confirmOff === 1 ? 'transcript is' : 'transcripts are'} deleted` : ''}
+        onConfirm={() => void patchSettings({ transcription: { keepHistory: false } })}
+        onClose={() => setConfirmOff(null)}
+      />
     </Stack>
   )
 }

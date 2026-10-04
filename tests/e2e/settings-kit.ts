@@ -209,3 +209,77 @@ export const setOnline = (h: Harness, online: boolean): Promise<void> =>
 
 /** The dialog on screen (a confirm, a prompt). */
 export const dialog = (page: Page): Locator => page.getByRole('dialog')
+
+/* ------------------------------------------------------------ the network */
+
+/** How the main process answers a request to a URL that matches `match` (a regular expression's source). */
+export interface FetchRule {
+  match: string
+  /** Status of an empty answer; 503 when nothing else is given. */
+  status?: number
+  /** A JSON body. */
+  json?: unknown
+  /** A body of this many bytes, sent in 1 MiB pieces. */
+  bytes?: number
+  /** Wait between pieces, so a download can be seen while it runs. */
+  delayMs?: number
+}
+
+/**
+ * Takes the internet away from the main process, except for what `rules` serve.
+ *
+ * Every request to a host other than this computer is answered by a rule or with
+ * a 503, so a spec that presses Install can never start a real download. It is
+ * the global `fetch` that is replaced, which is what the model and engine
+ * installers call. Undone by `restoreFetch`.
+ */
+export async function stubFetch(h: Harness, rules: FetchRule[] = []): Promise<void> {
+  await h.app.evaluate((_, list) => {
+    const box = globalThis as unknown as {
+      fetch: (input: unknown, init?: unknown) => Promise<unknown>
+      __REAL_FETCH__?: (input: unknown, init?: unknown) => Promise<unknown>
+      __FETCHED__?: string[]
+    }
+    box.__REAL_FETCH__ = box.__REAL_FETCH__ ?? box.fetch
+    box.__FETCHED__ = []
+    box.fetch = async (input: unknown, init?: unknown) => {
+      const url = typeof input === 'string' ? input : ((input as { url?: string }).url ?? String(input))
+      if (/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(url)) return box.__REAL_FETCH__!(input, init)
+      box.__FETCHED__!.push(url)
+      const rule = (list as FetchRule[]).find((r) => new RegExp(r.match).test(url))
+      if (!rule) return new Response('', { status: 503 })
+      if (rule.json !== undefined) {
+        return new Response(JSON.stringify(rule.json), { status: rule.status ?? 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (rule.bytes) {
+        const total = rule.bytes
+        let sent = 0
+        const body = new ReadableStream({
+          async pull(controller) {
+            if (sent >= total) {
+              controller.close()
+              return
+            }
+            if (rule.delayMs) await new Promise((resolve) => setTimeout(resolve, rule.delayMs))
+            const size = Math.min(1024 * 1024, total - sent)
+            controller.enqueue(new Uint8Array(size))
+            sent += size
+          }
+        })
+        return new Response(body, { status: rule.status ?? 200, headers: { 'content-length': String(total) } })
+      }
+      return new Response('', { status: rule.status ?? 503 })
+    }
+  }, rules)
+}
+
+/** The URLs the main process asked for since `stubFetch`. */
+export const fetched = (h: Harness): Promise<string[]> =>
+  h.app.evaluate(() => (globalThis as unknown as { __FETCHED__?: string[] }).__FETCHED__ ?? [])
+
+/** Gives the main process its network back. */
+export const restoreFetch = (h: Harness): Promise<void> =>
+  h.app.evaluate(() => {
+    const box = globalThis as unknown as { fetch: unknown; __REAL_FETCH__?: unknown }
+    if (box.__REAL_FETCH__) box.fetch = box.__REAL_FETCH__
+  })
