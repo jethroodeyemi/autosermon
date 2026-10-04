@@ -326,8 +326,20 @@ export const TranslationsModal: React.FC = () => {
         // only a translation that is really gone is shown as removed.
         const still = (await window.autosermon['bible:translations']()).some((x) => x.id === t.id)
         if (still) return
-        setCatalog((list) => list.map((x) => (x.id === t.id ? { ...x, installed: false } : x)))
-        setThirdParty((list) => list?.map((x) => (x.id === t.id ? { ...x, installed: false } : x)) ?? null)
+        // An imported file is not in any catalogue, so once it is gone there
+        // is nothing to reinstall — the row goes rather than sitting there
+        // with an "Install" button that cannot work.
+        const drop = t.source === 'import'
+        setCatalog((list) =>
+          drop
+            ? list.filter((x) => x.id !== t.id)
+            : list.map((x) => (x.id === t.id ? { ...x, installed: false } : x))
+        )
+        setThirdParty((list) =>
+          drop
+            ? (list?.filter((x) => x.id !== t.id) ?? null)
+            : (list?.map((x) => (x.id === t.id ? { ...x, installed: false } : x)) ?? null)
+        )
         push('info', `${t.name} removed.`)
       } catch (err) {
         push('error', `Could not remove ${t.name}. ${err instanceof Error ? err.message : ''}`.trim())
@@ -393,6 +405,9 @@ export const TranslationsModal: React.FC = () => {
 
   const importFile = useCallback(async () => {
     try {
+      // The service already names each file as it lands — "Imported X — N
+      // verses." or why one did not — so this only updates the list, rather
+      // than adding its own "Imported N translations." on top.
       const added = await window.autosermon['bible:importFile']()
       if (added.length) {
         setCatalog((list) => {
@@ -404,7 +419,6 @@ export const TranslationsModal: React.FC = () => {
           }
           return next
         })
-        push('success', `Imported ${added.length} translation${added.length === 1 ? '' : 's'}.`)
         setTab('official')
       }
     } catch (err) {

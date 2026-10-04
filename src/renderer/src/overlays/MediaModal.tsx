@@ -195,15 +195,17 @@ export const MediaModal: React.FC = () => {
        * See editor/media-pick.ts.
        */
       if (st.editorOpen || st.overlayEditor) {
-        const first = choices[0]
-        const layer = first.embed
-          ? embedLayer(first.name, first.embed)
-          : mediaLayer(first.kind, first.name, first.assetId ?? null, first.url ?? null)
-        if (!sendEditorMedia({ ...first, layer })) {
-          push('error', 'Could not reach the slide editor; close it and try again.')
-          return
+        // Every file chosen goes in, a layer each: an upload of three pictures was one picture.
+        for (const choice of choices) {
+          const layer = choice.embed
+            ? embedLayer(choice.name, choice.embed)
+            : mediaLayer(choice.kind, choice.name, choice.assetId ?? null, choice.url ?? null)
+          if (!sendEditorMedia({ ...choice, layer })) {
+            push('error', 'Could not reach the slide editor; close it and try again.')
+            return
+          }
         }
-        push('success', `Added ${first.name}.`)
+        push('success', choices.length === 1 ? `Added ${choices[0].name}.` : `Added ${choices.length} files.`)
         return
       }
 
@@ -287,7 +289,8 @@ export const MediaModal: React.FC = () => {
           ]
     setBusy(true)
     try {
-      const picked = await window.autosermon['doc:openDialog'](filters, !wantsVideo && !wantsImage)
+      // A pick takes one file, like the image and video asks: the rest would be imported and left unused.
+      const picked = await window.autosermon['doc:openDialog'](filters, !wantsVideo && !wantsImage && !picking)
       if (picked.canceled || !picked.paths.length) return
       const assets = await window.autosermon['media:import'](picked.paths)
       if (!assets.length) return
@@ -302,7 +305,7 @@ export const MediaModal: React.FC = () => {
     } finally {
       setBusy(false)
     }
-  }, [wantsVideo, wantsImage, refreshLibrary, choose, push])
+  }, [wantsVideo, wantsImage, picking, refreshLibrary, choose, push])
 
   /* ---------------------------------------------------------- network */
 

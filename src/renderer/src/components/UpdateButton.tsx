@@ -8,7 +8,6 @@
  * notes in front of them, not with one stray click in the header mid-service.
  */
 import React from 'react'
-import type { UpdateStatus } from '@shared/types'
 import { useStore } from '@/store'
 import s from './update.module.css'
 
@@ -16,11 +15,16 @@ export const UpdateButton: React.FC = () => {
   const update = useStore((st) => st.update)
   const setOverlay = useStore((st) => st.setOverlay)
 
-  const shown: UpdateStatus['state'][] = ['available', 'downloading', 'ready', 'installing', 'error']
-  if (!shown.includes(update.state)) return null
+  // A failed check has no update to come back to; a failed download does, and its button is the way back.
+  const failed = update.state === 'error' && Boolean(update.version)
+  if (!failed && update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready' && update.state !== 'installing') {
+    return null
+  }
 
   const label =
-    update.state === 'installing'
+    failed
+      ? 'Update failed'
+      : update.state === 'installing'
       ? 'Restarting…'
       : update.state === 'ready'
         ? 'Restart to update'

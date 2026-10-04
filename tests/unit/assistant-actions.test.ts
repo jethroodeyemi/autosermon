@@ -85,9 +85,11 @@ const act = async (name: string, args: Record<string, unknown> = {}, said?: stri
   undo.begin(name)
   try {
     const out = await spec.run(checked.value, env(said))
+    await undo.seal(app.ctx)
     undo.end(out.summary)
     return out
   } catch (err) {
+    await undo.seal(app.ctx)
     undo.end(`${name} (partly)`)
     throw err
   }

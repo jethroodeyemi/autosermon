@@ -113,7 +113,9 @@ import {
   writeDocument,
   writeJsonAtomic
 } from './formats'
-import { importForeignFile, slidesFromTemplate, slidesFromText } from './importers'
+import { importForeignFile, slidesFromText } from './importers'
+import { runTemplateScript } from './template-sandbox'
+import { buildSlides, scriptureSourceFrom, slidesFromTemplate, toDrafts, type SlideDraft } from './text-templates'
 import { themedItem } from '@shared/theming'
 import { docxText } from './docs/docx-text'
 import { pdfText } from './docs/pdf-text'
@@ -260,6 +262,16 @@ interface TrashEntry {
 const nowStamp = (): number => Date.now()
 
 const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
+
+/** A spec's answer to a file picker: JSON paths in the environment, none meaning "cancelled". */
+const e2ePickedPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
 
 /** Deterministic output root used instead of an OS dialog under test. */
 const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
@@ -487,6 +499,8 @@ interface SearchHit {
   sub: string
   color: string
   slideIndex?: number
+  /** A session's schedule: its `id` is the session's own. */
+  scheduleId?: Id
 }
 
 interface SearchEntry extends SearchHit {
@@ -1602,11 +1616,28 @@ class LibraryStore {
       })
     }
 
+    // The palette opens these on Settings → Text import templates.
+    for (const template of this.templates) {
+      const sub = 'Text import template'
+      entries.push({
+        id: template.id,
+        kind: 'template',
+        title: template.name,
+        sub,
+        color: template.color || '#8b9cf5',
+        titleKey: template.name.toLowerCase(),
+        subKey: sub.toLowerCase(),
+        bodyKey: '',
+        boost: 10
+      })
+    }
+
     for (const schedule of this.schedules) {
       for (const session of schedule.sessions) {
         const sub = `${schedule.name}${session.start ? ` · ${session.start}` : ''}`
         entries.push({
-          id: schedule.id,
+          id: session.id,
+          scheduleId: schedule.id,
           kind: 'session',
           title: session.name,
           sub,
@@ -1643,6 +1674,7 @@ class LibraryStore {
         color: entry.color
       }
       if (entry.slideIndex !== undefined) hit.slideIndex = entry.slideIndex
+      if (entry.scheduleId !== undefined) hit.scheduleId = entry.scheduleId
       return hit
     })
   }
@@ -1735,6 +1767,10 @@ export const e2eOpenDialog = (ask: ReturnType<typeof openDialogRequest>): OpenDi
   } catch {
     paths = []
   }
+  // A dialog that was not asked for several gives one, as the OS dialog
+  // does: a spec staged for a multi-select case must not leak into a
+  // single-file picker it never meant to answer.
+  if (!ask.properties.includes('multiSelections')) paths = paths.slice(0, 1)
   return { canceled: paths.length === 0, paths }
 }
 
@@ -1910,7 +1946,7 @@ const retargetTheme = (theme: Theme, map: Map<Id, Id>): void => {
 /* -------------------------------------------------------- text to slides */
 
 /** Optional richer surface the AI service may publish; absent in offline builds. */
-type AiSlidesFn = (text: string, templateId: Id | null, hint?: string) => Promise<Slide[]>
+type AiSlidesFn = (text: string, templateId: Id | null, hint?: string, draft?: TextTemplate) => Promise<Slide[]>
 
 const aiSlideBridge = (ctx: ServiceContext): AiSlidesFn | null => {
   const ai: unknown = ctx.services.ai
@@ -1955,7 +1991,7 @@ const aiSlidesViaComplete = async (
   ctx: ServiceContext,
   text: string,
   template: TextTemplate
-): Promise<Slide[] | null> => {
+): Promise<SlideDraft[] | null> => {
   const ai = ctx.services.ai
   if (!ai?.configured()) return null
 
@@ -1984,18 +2020,8 @@ const aiSlidesViaComplete = async (
     const rows = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.slides : null
     if (!Array.isArray(rows)) return null
 
-    const slides: Slide[] = []
-    for (const row of rows) {
-      const body = typeof row === 'string' ? row : isRecord(row) ? String(row.text ?? '') : ''
-      if (!body.trim()) continue
-      const over: Partial<Slide> = {}
-      if (isRecord(row)) {
-        if (typeof row.group === 'string' && row.group.trim()) over.group = row.group.trim()
-        if (typeof row.title === 'string' && row.title.trim()) over.title = row.title.trim()
-      }
-      slides.push(textSlide(body.trim(), over))
-    }
-    return slides.length > 0 ? slides : null
+    const drafts = toDrafts(rows)
+    return drafts.length > 0 ? drafts : null
   } catch (err) {
     log.warn('library: AI slide split failed, using the deterministic splitter', err)
     return null
@@ -2994,6 +3020,8 @@ const mod: ServiceModule = {
         created.templates.length +
         created.schedules.length
 
+      // Nothing made and nothing said would leave the operator with no answer at all.
+      if (total === 0 && problems.length === 0) problems.push('Nothing could be imported from that file.')
       if (total > 0) {
         ctx.toast('success', `Imported ${total} item${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
       }
@@ -3019,12 +3047,14 @@ const mod: ServiceModule = {
     ctx.handle('service:import', async (paths, options) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
-        if (isE2E()) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
-        chosen = await openDialogFor(ctx, {
-          title: 'Import a service',
-          properties: ['openFile', 'multiSelections'],
-          filters: SERVICE_FILTERS
-        })
+        // Under a spec the picker answers from the environment, so + Add content → Import a service… can be driven.
+        chosen = isE2E()
+          ? e2ePickedPaths()
+          : await openDialogFor(ctx, {
+              title: 'Import a service',
+              properties: ['openFile', 'multiSelections'],
+              filters: SERVICE_FILTERS
+            })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
 
@@ -3387,30 +3417,37 @@ const mod: ServiceModule = {
 
     /* -------------------------------------------------------- text tools */
 
-    ctx.handle('doc:importText', async (text, templateId) => {
+    ctx.handle('doc:importText', async (text, templateId, draftTemplate) => {
       const body = typeof text === 'string' ? text : ''
       if (!body.trim()) return { slides: [] }
 
-      const template = typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined
+      // The editor's preview hands in the template as it stands, saved or not.
+      const draft = draftTemplate ? coerceTemplate(draftTemplate) : null
+      const template =
+        draft ?? (typeof templateId === 'string' && templateId ? library.getTemplate(templateId) : undefined)
       if (!template) return { slides: slidesFromText(body) }
 
+      const bible = scriptureSourceFrom(ctx)
       if (template.processing === 'ai') {
         const bridge = aiSlideBridge(ctx)
         if (bridge) {
           try {
-            const slides = await bridge(body, template.id)
+            const slides = await bridge(body, template.id, undefined, draft ?? undefined)
             if (slides.length > 0) return { slides }
           } catch (err) {
             log.warn('library: the AI service could not split that text', err)
           }
         }
         const viaModel = await aiSlidesViaComplete(ctx, body, template)
-        if (viaModel && viaModel.length > 0) return { slides: viaModel }
+        if (viaModel) return { slides: buildSlides(viaModel, template, bible) }
         // No provider, no internet, or a bad reply — the church still gets slides.
       }
 
-      const slides = slidesFromTemplate(body, template)
-      return { slides: slides.length > 0 ? slides : slidesFromText(body) }
+      const made = await slidesFromTemplate(body, template, { runScript: runTemplateScript, bible })
+      return {
+        slides: made.slides.length > 0 ? made.slides : slidesFromText(body),
+        ...(made.warning ? { warning: made.warning } : {})
+      }
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {

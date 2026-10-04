@@ -59,6 +59,18 @@ import type { BibleBook, BibleBuyResult, BibleDocument, BibleTranslation, Verse,
 
 /* ------------------------------------------------------------- constants */
 
+const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
+
+/** A spec's answer to a file picker: JSON paths in the environment, none meaning "cancelled". */
+const e2ePickedPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 /**
  * Documents resident in memory at once, about 6 MB each: every installed
  * version held ready for a switch mid-service (embed.ts MAX_RESIDENT), and one
@@ -1239,17 +1251,23 @@ export class BibleStore {
   async importWithDialog(paths?: string[]): Promise<BibleTranslation[]> {
     let chosen = paths ?? []
     if (chosen.length === 0) {
-      const win = this.ctx.mainWindow()
-      const options = {
-        title: 'Import a Bible translation',
-        properties: ['openFile', 'multiSelections'] as const,
-        filters: IMPORT_FILTERS
+      if (isE2E()) {
+        // A spec answers the picker through the environment, as doc:openDialog
+        // does; a native dialog cannot be driven from a test.
+        chosen = e2ePickedPaths()
+      } else {
+        const win = this.ctx.mainWindow()
+        const options = {
+          title: 'Import a Bible translation',
+          properties: ['openFile', 'multiSelections'] as const,
+          filters: IMPORT_FILTERS
+        }
+        const res = win
+          ? await dialog.showOpenDialog(win, { ...options, properties: [...options.properties] })
+          : await dialog.showOpenDialog({ ...options, properties: [...options.properties] })
+        if (res.canceled) return []
+        chosen = res.filePaths
       }
-      const res = win
-        ? await dialog.showOpenDialog(win, { ...options, properties: [...options.properties] })
-        : await dialog.showOpenDialog({ ...options, properties: [...options.properties] })
-      if (res.canceled) return []
-      chosen = res.filePaths
     }
     return this.importPaths(chosen)
   }

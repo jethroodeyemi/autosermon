@@ -509,7 +509,10 @@ export const outputActions: ActionSpec[] = [
     },
     async run(a, env) {
       const output = await R.output(env, a.outputId)
+      const looks = await env.ctx.invoke('program:looks')
       await env.ctx.invoke('program:removeOutput', output.id)
+      // The saved looks lose the screen with it. Undo puts the screen back first (the newest change is undone first), then the looks that held it.
+      remember(env, 'looks', 'looks', looks)
       remember(env, 'output', output.id, clone(output), true)
       return { summary: `Removed the screen ${q(output.name)}` }
     }

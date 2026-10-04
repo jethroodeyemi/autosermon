@@ -637,10 +637,10 @@ const mod: ServiceModule = {
       defaults,
       configured,
       reach: aiReach,
-      slidesFromText: async (text, templateId, hint) => {
+      slidesFromText: async (text, templateId, hint, draft) => {
         if (!tools) return []
         try {
-          return await tools.slidesFromText(text ?? '', templateId ?? null, hint)
+          return await tools.slidesFromText(text ?? '', templateId ?? null, hint, draft)
         } catch (err) {
           if (!isCancelled(err)) ctx.toast('error', `Slides: ${errorMessage(err)}`)
           return []

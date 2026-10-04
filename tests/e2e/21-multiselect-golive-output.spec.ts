@@ -257,6 +257,8 @@ test.describe('quick edit', () => {
     await h.page.waitForSelector('[class*="qeInput"]', { timeout: 5000 })
     await h.page.locator('[class*="qeInput"]').first().fill('discard me')
     await h.page.getByRole('button', { name: 'Cancel', exact: true }).click()
+    // Typed words are not dropped without asking (119-quick-edit.spec.ts drives the question).
+    await h.page.getByRole('dialog', { name: 'Discard changes?' }).getByRole('button', { name: 'Discard' }).click()
     await h.page.waitForTimeout(300)
 
     expect(JSON.stringify((await slidesNow())[0])).toBe(before)

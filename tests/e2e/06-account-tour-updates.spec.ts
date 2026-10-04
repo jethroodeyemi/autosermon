@@ -65,6 +65,14 @@ test.describe('account', () => {
     await setAccount({ signedIn: false, active: false, plan: 'free', email: null })
   })
 
+  test('clicking it opens Settings → Account', async () => {
+    const { page } = h
+    await page.locator('[data-tour="upgrade"]').click()
+    await expect.poll(() => storeState<string>(page, 'screen')).toBe('settings')
+    await expect.poll(() => storeState<string>(page, 'settingsPage')).toBe('account')
+    await page.evaluate(() => window.__STORE__.getState().setScreen('bible'))
+  })
+
   test('the account settings page reports the plan actually in force', async () => {
     const { page } = h
     await setAccount({ signedIn: true, active: true, plan: 'standard', email: 'media@church.org' })

@@ -467,7 +467,7 @@ export interface ApiSchema {
   'messages:saveTheme': (theme: MessageTheme) => Promise<MessageTheme>
   'messages:deleteTheme': (id: Id) => Promise<void>
   'library:search': (q: string) => Promise<
-    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number }>
+    Array<{ id: Id; kind: string; title: string; sub: string; color: string; slideIndex?: number; scheduleId?: Id }>
   >
 
   /* ----- documents / file formats ----- */
@@ -486,7 +486,15 @@ export interface ApiSchema {
   ) => Promise<{ ok: boolean; created: ImportResult['created']; warnings: string[] }>
   'doc:import': (paths?: string[]) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
-  'doc:importText': (text: string, templateId: Id | null) => Promise<{ slides: Slide[] }>
+  /**
+   * `draft` is a template as the editor has it, unsaved, used in place of the
+   * one `templateId` names; `warning` says why a template could not be followed.
+   */
+  'doc:importText': (
+    text: string,
+    templateId: Id | null,
+    draft?: TextTemplate
+  ) => Promise<{ slides: Slide[]; warning?: string }>
   /** `true` for several files; `{ directory: true }` for a folder picker. */
   'doc:openDialog': (
     filters: Array<{ name: string; extensions: string[] }>,
@@ -587,7 +595,8 @@ export interface ApiSchema {
   'transcribe:newSession': () => Promise<TranscriptSession>
   'transcribe:sessions': () => Promise<Array<{ id: Id; title: string; startedAt: number; lines: number }>>
   'transcribe:session': (id: Id) => Promise<TranscriptSession | null>
-  'transcribe:deleteSession': (id: Id) => Promise<void>
+  /** `live`: this was the session being transcribed into, which a fresh one now replaces. */
+  'transcribe:deleteSession': (id: Id) => Promise<{ live: boolean }>
   'transcribe:exportSession': (id: Id, format: TranscriptExportFormat) => Promise<SaveDialogResult>
   'transcribe:detect': (text: string) => Promise<Detection[]>
   'transcribe:devices': () => Promise<DeviceInfo[]>
@@ -735,7 +744,7 @@ export interface ApiSchema {
   'program:addOutput': (
     name: string,
     displayId: number | null,
-    options?: { windowed?: boolean }
+    options?: { windowed?: boolean; id?: string }
   ) => Promise<import('./types').Output>
   'program:removeOutput': (id: string) => Promise<void>
   'program:updateOutput': (

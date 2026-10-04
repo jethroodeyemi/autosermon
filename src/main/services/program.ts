@@ -1767,13 +1767,18 @@ const mod: ServiceModule = {
 
     context.handle(
       'program:addOutput',
-      async (name: string, displayId: number | null, options?: { windowed?: boolean }) => {
+      async (name: string, displayId: number | null, options?: { windowed?: boolean; id?: string }) => {
       const outputs = ensureOutputs()
       const output = newOutput(
         name?.trim() || `Screen ${outputs.length + 1}`,
         displayId ?? null,
         options?.windowed === true
       )
+      /*
+       * A screen put back keeps the id it had: the looks and the slide actions
+       * that name it find it again. A new id is for a screen that is new.
+       */
+      if (typeof options?.id === 'string' && options.id && !outputs.some((o) => o.id === options.id)) output.id = options.id
       state.outputs = [...outputs, output]
       // Adding a screen mid-service must not require going off air.
       if (state.live) syncOutputs()

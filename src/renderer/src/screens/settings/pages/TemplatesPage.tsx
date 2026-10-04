@@ -81,11 +81,14 @@ export const TemplatesPage: React.FC = () => {
   const importTemplates = async (): Promise<void> => {
     setBusy(true)
     try {
-      const res = await window.autosermon['doc:import']()
+      // Asks for template files only, and a picker that was closed is not an error.
+      const picked = await window.autosermon['doc:openDialog']([{ name: 'Text import templates', extensions: ['astpl'] }], true)
+      if (picked.canceled || picked.paths.length === 0) return
+      const res = await window.autosermon['doc:import'](picked.paths)
       if (res.ok) {
         await refreshLibrary()
         push('success', `Imported ${res.created.templates.length} template${res.created.templates.length === 1 ? '' : 's'}.`)
-      } else if (res.error) {
+      } else if (res.error && res.error !== 'Cancelled') {
         push('error', res.error)
       }
     } catch (err) {

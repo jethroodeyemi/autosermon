@@ -1080,13 +1080,32 @@ export const systemActions: ActionSpec[] = [
     summary: 'Undo the assistant’s last change (an item, prop, theme, look, schedule, setting or screen goes back to how it was).',
     risk: 'change',
     runs: 'main',
-    notes: 'Only what the assistant changed; read scope "undo" lists what can be undone, newest last.',
+    notes: 'Only what the assistant changed, and a record the operator has changed since stays as they have it (the reply says which). Read scope "undo" lists what can be undone, newest last.',
     args: object({}),
     async run(_a, env) {
       const group = env.undo.take()
       if (!group) throw new ActionError('There is nothing of the assistant’s left to undo.')
-      await restoreGroup(env.ctx, group)
-      return { summary: `Undid: ${group.label}`, data: { undone: group.label, remaining: env.undo.list().length } }
+      const report = await restoreGroup(env.ctx, group)
+      // What was changed since, kept or could not be put back is said; the rest is as it was.
+      const left: string[] = []
+      if (report.changed.length) left.push(`kept your changes to ${andList(report.changed)}`)
+      if (report.inUse.length) left.push(`kept ${andList(report.inUse)}, which ${report.inUse.length === 1 ? 'is' : 'are'} in use`)
+      if (report.failed.length) left.push(`could not put back ${andList(report.failed)}`)
+      const summary = !left.length
+        ? `Undid: ${group.label}`
+        : report.restored.length
+          ? `Undid: ${group.label}, but ${left.join(' and ')}`
+          : `Nothing undone: ${left.join(' and ')}`
+      return {
+        summary,
+        data: {
+          undone: group.label,
+          remaining: env.undo.list().length,
+          ...(report.changed.length ? { keptYourChangesTo: report.changed } : {}),
+          ...(report.inUse.length ? { keptBecauseInUse: report.inUse } : {}),
+          ...(report.failed.length ? { couldNotPutBack: report.failed } : {})
+        }
+      }
     }
   }
 ]

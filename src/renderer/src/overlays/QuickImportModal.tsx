@@ -12,6 +12,12 @@
  * and one the app could not make at all before — with section labels in the
  * pasted lyrics read as the slides' groups; as the AI slide builder it starts
  * on an AI template; as Quick import it is as it always was.
+ *
+ * Import always works from the text in the box. The preview on screen is only
+ * reused when it was made from exactly that text and template, so an import
+ * clicked a moment after a keystroke does not bring in the text as it was. And
+ * closing the dialog by any route — Cancel, Esc, the backdrop, ✕ — ends an
+ * import that is still waiting on the AI: nothing is made after it closed.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { ItemKind, Slide } from '@shared/types'
@@ -36,6 +42,9 @@ const SONG_COLOR = '#e0407a'
 /** A section label such as "[Chorus]", "Verse 2:" or "Bridge", which names no song. */
 const SECTION_LABEL =
   /^\[[^\]]+\]$|^[A-Za-z][A-Za-z -]{0,18}\s*\d{0,2}\s*:$|^(verse|chorus|bridge|pre-?chorus|tag|intro|ending|outro|interlude|vamp|refrain)\s*\d*$/i
+
+/** What a preview was made from: it is only current while neither the text nor the template changed. */
+const previewKey = (body: string, templateId: string): string => `${templateId}\n${body}`
 
 const firstLine = (text: string): string => {
   const line = text
@@ -78,7 +87,13 @@ export const QuickImportModal: React.FC = () => {
   const [importing, setImporting] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const [reload, setReload] = useState(0)
+  /** Why the splitter fell back, when it did. */
+  const [warning, setWarning] = useState<string | null>(null)
   const requestRef = useRef(0)
+  /** Counts opens, closes and imports: an import that finds it changed has been cancelled. */
+  const runRef = useRef(0)
+  /** The text and template the slides on screen came from. */
+  const previewOf = useRef('')
 
   const template = templates.find((t) => t.id === templateId) ?? null
   const isAi = template?.processing === 'ai'
@@ -86,12 +101,17 @@ export const QuickImportModal: React.FC = () => {
   const close = useCallback(() => setOverlay({ quickImportOpen: false }), [setOverlay])
 
   useEffect(() => {
+    // Opening or closing ends whatever import was waiting.
+    runRef.current += 1
+    setImporting(false)
     if (!open) return
     const opened: Mode = open === 'song' ? 'song' : open === 'ai' ? 'ai' : 'text'
     setMode(opened)
     setText('')
     setSlides([])
     setError(null)
+    setWarning(null)
+    previewOf.current = ''
     setDragOver(false)
     setName('')
     const st = useStore.getState()
@@ -103,8 +123,8 @@ export const QuickImportModal: React.FC = () => {
       (opened === 'song' ? songs?.id : st.items.find((i) => i.id === activeItemId)?.folderId) ?? st.folders[0]?.id ?? ''
     )
     setPlaylistId(st.activePlaylistId ?? '')
-    if (opened === 'song') setTemplateId('')
-    if (opened === 'ai') setTemplateId(st.templates.find((t) => t.processing === 'ai')?.id ?? '')
+    // Each way in starts on its own template: the AI one for the builder, none otherwise.
+    setTemplateId(opened === 'ai' ? (st.templates.find((t) => t.processing === 'ai')?.id ?? '') : '')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
 
@@ -114,6 +134,8 @@ export const QuickImportModal: React.FC = () => {
     const body = text.trim()
     if (!body || isAi) {
       setSlides([])
+      setWarning(null)
+      previewOf.current = ''
       setPreviewBusy(false)
       return
     }
@@ -125,10 +147,14 @@ export const QuickImportModal: React.FC = () => {
           const res = await window.autosermon['doc:importText'](body, templateId || null)
           if (requestRef.current !== id) return
           setSlides(res.slides)
+          setWarning(res.warning ?? null)
+          previewOf.current = previewKey(body, templateId)
           setError(null)
         } catch (err) {
           if (requestRef.current !== id) return
           setSlides([])
+          setWarning(null)
+          previewOf.current = ''
           setError(err instanceof Error ? err.message : String(err))
         } finally {
           if (requestRef.current === id) setPreviewBusy(false)
@@ -151,9 +177,13 @@ export const QuickImportModal: React.FC = () => {
     const id = ++requestRef.current
     setPreviewBusy(true)
     setError(null)
+    setWarning(null)
     try {
       const made = await window.autosermon['ai:slidesFromText'](body, templateId || null)
-      if (requestRef.current === id) setSlides(made)
+      if (requestRef.current === id) {
+        setSlides(made)
+        previewOf.current = previewKey(body, templateId)
+      }
     } catch (err) {
       if (requestRef.current === id) {
         setSlides([])
@@ -177,15 +207,24 @@ export const QuickImportModal: React.FC = () => {
   const doImport = useCallback(async () => {
     const body = text.trim()
     if (!body) return
+    // The same check as the preview's: the badge on the toolbar is only a hint.
+    if (isAi && !slideBuilder.allowed) {
+      setError(slideBuilder.message)
+      return
+    }
+    const run = ++runRef.current
     setImporting(true)
     setError(null)
     try {
       let made = slides
-      if (!made.length) {
+      // The preview is reused only when it came from this very text and template.
+      if (!made.length || previewOf.current !== previewKey(body, templateId)) {
         made = isAi
           ? await window.autosermon['ai:slidesFromText'](body, templateId || null)
           : (await window.autosermon['doc:importText'](body, templateId || null)).slides
       }
+      // Cancelled while it was working: make nothing.
+      if (runRef.current !== run) return
       if (!made.length) {
         setError('That text produced no slides; try a different template.')
         return
@@ -211,11 +250,11 @@ export const QuickImportModal: React.FC = () => {
       push('success', `Imported ${made.length} slide${made.length === 1 ? '' : 's'}.`)
       close()
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err))
+      if (runRef.current === run) setError(err instanceof Error ? err.message : String(err))
     } finally {
-      setImporting(false)
+      if (runRef.current === run) setImporting(false)
     }
-  }, [text, slides, isAi, templateId, name, dest, kind, folderId, playlistId, push, close])
+  }, [text, slides, isAi, slideBuilder, templateId, name, dest, kind, folderId, playlistId, push, close])
 
   return (
     <Modal
@@ -226,7 +265,11 @@ export const QuickImportModal: React.FC = () => {
       footer={
         <>
           <span style={{ flex: 1, fontSize: 12, color: 'var(--fg-subtle)' }}>
-            {previewBusy ? 'Building preview…' : slides.length ? `${slides.length} slides ready` : ''}
+            {previewBusy
+              ? 'Building preview…'
+              : slides.length
+                ? `${slides.length} slide${slides.length === 1 ? '' : 's'} ready`
+                : ''}
           </span>
           <Button onClick={close} title="Cancel (Esc)">
             Cancel
@@ -376,6 +419,8 @@ export const QuickImportModal: React.FC = () => {
             </Button>
           </div>
         )}
+
+        {warning && !error && <div className={s.noteBox}>{warning}</div>}
 
         {isAi && !slideBuilder.allowed && <LockNote gate={slideBuilder} />}
 
