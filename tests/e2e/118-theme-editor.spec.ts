@@ -4,12 +4,12 @@
  * Driven the way an operator does it: keys, menus, the rail, the dialogs and
  * the settings page, with the program state and the library read back after.
  */
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import type { DisplayLayout, ProgramState } from '../../src/shared/types'
+import type { DisplayLayout, Output, ProgramState, Verse } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -251,4 +251,73 @@ test('a theme that cannot be copied, attached or deleted says so, and nothing ch
   await failing([])
   expect((await scriptureThemes()).length).toBe(before)
   await leaveEditor()
+})
+
+/**
+ * No field here sets tracking yet for scripture or AI notes (an owner
+ * decision, not a bug), but the type carries it — an imported or
+ * hand-edited layout can have it — and the renderer must size it against
+ * the words, not against the untouched font size of the box around them.
+ */
+test('tracking on a scripture layout paints at the fitted size, not the box around it', async () => {
+  const base = (await scriptureThemes())[0]!
+  const theme: DisplayLayout = {
+    ...base,
+    id: '118t-tracking',
+    name: '118t tracking',
+    regions: base.regions.map((r) => (r.kind === 'scripture' ? { ...r, style: { ...r.style, letterSpacing: 0.3 } } : r))
+  }
+  await invoke(h.page, 'library:saveLayout', theme)
+  // The enabled one: a fresh profile also carries a disabled "Main screen" output.
+  const out = (await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.role !== 'stage' && o.enabled)!
+  await invoke(h.page, 'program:updateOutput', out.id, { scriptureLayoutId: theme.id })
+  await invoke(h.page, 'program:setDisplay', null)
+
+  // By its own output id: more than one projection window can exist, and a
+  // stale handle from an earlier test must never be mistaken for this one.
+  const needle = `output=${encodeURIComponent(out.id)}`
+  const win = await (async (): Promise<Page> => {
+    const deadline = Date.now() + 20_000
+    while (Date.now() < deadline) {
+      const found = h.app.windows().find((w) => w.url().includes('projection.html') && w.url().includes(needle))
+      if (found) {
+        await found.waitForLoadState('domcontentloaded')
+        return found
+      }
+      await h.page.waitForTimeout(200)
+    }
+    throw new Error('the audience window never opened')
+  })()
+
+  const verse: Verse = {
+    ref: '118t 1:1',
+    bookIndex: 0,
+    book: '118t',
+    chapter: 1,
+    verse: 1,
+    text: 'Tracktest words for the editor to size',
+    translation: 'KJV'
+  }
+  await invoke(h.page, 'program:show', { type: 'scripture', verses: [verse], ref: '118t 1:1', translation: 'KJV' })
+  await win.waitForFunction(
+    () =>
+      (document.querySelector('[data-program-content]')?.textContent ?? '').includes('Tracktest') &&
+      Array.from(document.querySelectorAll('[data-fit]')).every((el) => (el as HTMLElement).dataset.fit === 'settled')
+  )
+
+  const ratio = async (): Promise<number> =>
+    win.evaluate(() => {
+      const el = Array.from(document.querySelectorAll('[data-fit="settled"] > div')).find((e) =>
+        (e.textContent ?? '').includes('Tracktest')
+      ) as HTMLElement | undefined
+      const cs = el && getComputedStyle(el)
+      const fontSize = cs ? parseFloat(cs.fontSize) : 0
+      return fontSize ? (parseFloat(cs!.letterSpacing) || 0) / fontSize : NaN
+    })
+  await expect.poll(ratio, { timeout: 5_000 }).toBeGreaterThan(0.29)
+  expect(await ratio()).toBeLessThan(0.31)
+
+  await invoke(h.page, 'program:clear').catch(() => undefined)
+  await invoke(h.page, 'program:updateOutput', out.id, { scriptureLayoutId: null }).catch(() => undefined)
+  await invoke(h.page, 'library:deleteLayout', theme.id).catch(() => undefined)
 })

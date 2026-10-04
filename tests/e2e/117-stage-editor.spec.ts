@@ -368,4 +368,38 @@ test('the timer paints the session name in the editor and its thumbnails, until 
     S.getState().setSettingsPage('themes', 'Stage')
   })
   await expect(h.page.locator(`[data-stage-layout-card="${LAYOUT}"] [data-stage-timer-label]`)).toHaveText(`${P} Welcome`)
+  await goTo(h.page, 'service')
+})
+
+/** letter-spacing / font-size on the element the renderer actually fits text into. */
+async function trackingRatio(leaf: Locator): Promise<number> {
+  return leaf.evaluate((el) => {
+    const cs = getComputedStyle(el)
+    const fontSize = parseFloat(cs.fontSize)
+    return fontSize ? (parseFloat(cs.letterSpacing) || 0) / fontSize : NaN
+  })
+}
+
+test('tracking paints at the size the words are fitted to, not the size of the box around them', async () => {
+  await openEditor(LAYOUT)
+  await row('a').click()
+  await editor().getByRole('tab', { name: 'Text', exact: true }).click()
+  const tracking = inspector().getByLabel('Tracking', { exact: true })
+  await tracking.fill('0.3')
+  await tracking.press('Enter')
+
+  // The editor canvas paints through the same StageView the projector does, so a
+  // mismeasured tracking shows up here first.
+  const leaf = editor().locator('[data-stage-canvas] [data-stage-object-id="a"] > div > div')
+  await expect.poll(() => trackingRatio(leaf), { timeout: 5_000 }).toBeGreaterThan(0.29)
+  expect(await trackingRatio(leaf)).toBeLessThan(0.31)
+
+  await h.page.keyboard.press('Control+s')
+  await expect.poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'a')?.style.letterSpacing).toBe(0.3)
+  await leaveEditor()
+
+  // The real stage output, at its own size, agrees (after the save round-trips there).
+  const liveLeaf = (await awaitWindow(STAGE.id)).locator('[data-stage-object-id="a"] > div > div')
+  await expect.poll(() => trackingRatio(liveLeaf), { timeout: 5_000 }).toBeGreaterThan(0.29)
+  expect(await trackingRatio(liveLeaf)).toBeLessThan(0.31)
 })

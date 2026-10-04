@@ -53,11 +53,13 @@ const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * where a layout is designed, so a preview that lies here is worse than one
  * that is merely small.
  */
-const FitText: React.FC<{ base: number; align: string; children: React.ReactNode }> = ({
-  base,
-  align,
-  children
-}) => {
+const FitText: React.FC<{
+  base: number
+  align: string
+  /** In ems of the fitted size, so it is set here rather than on the box around it. */
+  letterSpacing?: React.CSSProperties['letterSpacing']
+  children: React.ReactNode
+}> = ({ base, align, letterSpacing, children }) => {
   const outer = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(base)
 
@@ -77,7 +79,7 @@ const FitText: React.FC<{ base: number; align: string; children: React.ReactNode
 
   return (
     <div ref={outer} className={s.regionFit} style={{ alignItems: align }}>
-      <div className={s.fitInner} style={{ fontSize: size }}>
+      <div className={s.fitInner} style={{ fontSize: size, letterSpacing }}>
         {children}
       </div>
     </div>
@@ -266,7 +268,8 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     fontWeight: st.fontWeight,
     fontStyle: st.italic ? 'italic' : undefined,
     lineHeight: st.lineHeight,
-    letterSpacing: st.letterSpacing ? `${st.letterSpacing}em` : undefined,
+    // Tracking is set on FitText's inner element instead (see below), where
+    // the fitted font size actually lands.
     textTransform: st.textTransform === 'none' ? undefined : st.textTransform,
     textDecoration: decoration || undefined,
     padding: st.padding * scale,
@@ -312,7 +315,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
     >
       {selected && <span className={s.regionTint} />}
       <div className={s.regionInner} style={content}>
-        <FitText base={base} align={vAlign}>
+        <FitText base={base} align={vAlign} letterSpacing={st.letterSpacing ? `${st.letterSpacing}em` : undefined}>
           {children}
         </FitText>
       </div>

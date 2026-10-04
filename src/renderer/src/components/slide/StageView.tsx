@@ -161,11 +161,16 @@ const StageText: React.FC<{
     box.h
   ])
 
+  // Tracking is in ems of the type, not of the box: the box's own font size
+  // is never set (the fitted size is written straight to `inner.style`), so
+  // letter-spacing set here would be ems of whatever the box inherits.
+  const { letterSpacing: tracking, ...boxCss } = textStyleToCss(style, scale)
+
   return (
     <div
       ref={outer}
       style={{
-        ...textStyleToCss(style, scale),
+        ...boxCss,
         ...(mono ? { fontVariantNumeric: 'tabular-nums' } : {}),
         ...(color ? { color } : {}),
         ...(dim ? { opacity: 0.4, fontStyle: 'italic' } : {}),
@@ -186,7 +191,13 @@ const StageText: React.FC<{
     >
       <div
         ref={inner}
-        style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', textWrap: 'balance', width: '100%' }}
+        style={{
+          letterSpacing: tracking,
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+          textWrap: 'balance',
+          width: '100%'
+        }}
       >
         {children}
       </div>
