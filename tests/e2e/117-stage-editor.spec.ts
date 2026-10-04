@@ -469,3 +469,36 @@ test('Settings › Themes › Stage: + New layout, Edit, Duplicate, Rename and D
   await invoke(h.page, 'program:stageLayout', STAGE.id, LAYOUT)
   await goTo(h.page, 'service')
 })
+
+test('every object kind the toolbar can add paints something, in the canvas and on the real stage', async () => {
+  await openEditor(LAYOUT)
+  const fromMenu = async (button: string, item: string): Promise<void> => {
+    await editor().getByRole('button', { name: button, exact: true }).click()
+    await h.page.getByRole('menuitem', { name: item, exact: true }).click()
+  }
+  await fromMenu('Current slide ▾', 'Text')
+  await fromMenu('Current slide ▾', 'Picture')
+  await fromMenu('Current slide ▾', 'Notes')
+  await fromMenu('Next slide ▾', 'Text')
+  await fromMenu('Next slide ▾', 'Picture')
+  await editor().locator('[data-stage-add="item"]').click()
+  await editor().locator('[data-stage-add="group"]').click()
+
+  const kinds = ['current-text', 'current-slide', 'notes', 'next-text', 'next-slide', 'item', 'group']
+  const canvas = editor().locator('[data-stage-canvas]')
+  // The editor paints with placeholders (nothing is live here), which the picture
+  // kinds show as a labelled empty frame rather than `data-stage-picture`.
+  for (const kind of kinds) await expect(canvas.locator(`[data-stage-object="${kind}"]`)).toHaveCount(1)
+
+  await h.page.keyboard.press('Control+s')
+  await expect.poll(async () => (await savedLayout(LAYOUT))?.objects.map((o) => o.kind)).toEqual(
+    expect.arrayContaining(kinds)
+  )
+  await leaveEditor()
+
+  const win = await awaitWindow(STAGE.id)
+  for (const kind of kinds) await expect(win.locator(`[data-stage-object="${kind}"]`)).toHaveCount(1)
+  // Current slide always frames (blank without one); next slide, with nothing
+  // waiting to go next in this fixture, paints the box but nothing inside it.
+  await expect(win.locator('[data-stage-picture="current"]')).toHaveCount(1)
+})
