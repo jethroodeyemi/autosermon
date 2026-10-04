@@ -64,7 +64,7 @@ export async function enter(field: Locator, value: string): Promise<void> {
 }
 
 /** A button on the page, by its text. */
-export const button = (page: Page, name: string | RegExp): Locator => page.getByRole('button', { name, exact: typeof name === 'string' })
+export const button = (page: Page | Locator, name: string | RegExp): Locator => page.getByRole('button', { name, exact: typeof name === 'string' })
 
 /** A card on a settings page, by its title. */
 export const card = (page: Page, title: string): Locator =>
@@ -219,6 +219,10 @@ export interface FetchRule {
   status?: number
   /** A JSON body. */
   json?: unknown
+  /** A body of these bytes, given as base64. */
+  base64?: string
+  /** Wait this long before answering at all, so a button can be seen busy. */
+  waitMs?: number
   /** A body of this many bytes, sent in 1 MiB pieces. */
   bytes?: number
   /** Wait between pieces, so a download can be seen while it runs. */
@@ -248,6 +252,10 @@ export async function stubFetch(h: Harness, rules: FetchRule[] = []): Promise<vo
       box.__FETCHED__!.push(url)
       const rule = (list as FetchRule[]).find((r) => new RegExp(r.match).test(url))
       if (!rule) return new Response('', { status: 503 })
+      if (rule.waitMs) await new Promise((resolve) => setTimeout(resolve, rule.waitMs))
+      if (rule.base64 !== undefined) {
+        return new Response(Buffer.from(rule.base64, 'base64'), { status: rule.status ?? 200 })
+      }
       if (rule.json !== undefined) {
         return new Response(JSON.stringify(rule.json), { status: rule.status ?? 200, headers: { 'content-type': 'application/json' } })
       }

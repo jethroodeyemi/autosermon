@@ -11,6 +11,7 @@ import { detectGpu } from './gpu'
 import { createDetector, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
+import { e2eOpenDialog, openDialogRequest } from '../library'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { createRequests, type Requests } from './requests'
 import { createVersionFollower, type VersionFollower } from './version-named'
@@ -861,7 +862,13 @@ const mod: ServiceModule = {
             ? [{ name: 'Programs', extensions: ['exe'] }]
             : [{ name: 'All files', extensions: ['*'] }]
       }
-      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      // Under E2E the answer is the one a spec hands in, and what was asked is kept (see e2eOpenDialog).
+      const stub = process.env.AUTOSERMON_E2E === '1' ? e2eOpenDialog({ ...openDialogRequest(false), title: options.title }) : null
+      const result = stub
+        ? { canceled: stub.canceled, filePaths: stub.paths }
+        : win
+          ? await dialog.showOpenDialog(win, options)
+          : await dialog.showOpenDialog(options)
       const file = result.filePaths[0]
       if (result.canceled || !file) return { ...(await localEngine(ctx)), error: 'Cancelled' }
 
