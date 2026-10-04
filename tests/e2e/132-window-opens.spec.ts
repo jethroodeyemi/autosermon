@@ -93,3 +93,53 @@ test('a window that is still loading shows the slide put up while it loaded, not
   expect(await painted(win), 'the late answer from the first request overwrote the newer slide').toContain('Put up while loading')
   expect(await painted(win)).not.toContain('Before the window')
 })
+
+/** Mean absolute difference between two pictures of the same size, 0 for identical ones. */
+async function pictureGap(audienceId: string, stageId: string, picture: string): Promise<{ audience: number; stage: number }> {
+  return h.app.evaluate(
+    async ({ BrowserWindow, nativeImage }, ids) => {
+      const of = (id: string) =>
+        BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(`output=${encodeURIComponent(id)}`))
+      const shot = async (id: string): Promise<Buffer> => {
+        const image = await of(id)!.webContents.capturePage()
+        return (image.getSize().width > 640 ? image.resize({ width: 640, quality: 'good' }) : image).toBitmap()
+      }
+      const gap = (a: Buffer, b: Buffer): number => {
+        if (a.length !== b.length) return Number.POSITIVE_INFINITY
+        let sum = 0
+        for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i])
+        return sum / a.length
+      }
+      const snap = nativeImage.createFromDataURL(ids.picture).toBitmap()
+      return { audience: gap(snap, await shot(ids.audienceId)), stage: gap(snap, await shot(ids.stageId)) }
+    },
+    { audienceId, stageId, picture }
+  )
+}
+
+test('the picture of the output is the audience screen, even when a stage screen opened first', async () => {
+  await normalLooks()
+  // Only the four sample screens on, so the first audience screen is known whatever monitors this machine has.
+  for (const o of await invoke<Output[]>(h.page, 'program:outputs')) {
+    if (o.windowed) await invoke(h.page, 'program:removeOutput', o.id)
+    else await invoke(h.page, 'program:updateOutput', o.id, { enabled: false })
+  }
+  await invoke(h.page, 'program:show', { type: 'message', text: 'What the room sees' })
+  // Stage is made before the audience screens, so its window is the first one open.
+  const made = await invoke<Output[]>(h.page, 'program:setupScreens')
+  const stage = made.find((o) => o.name === 'Stage')!
+  // The first of them, which is the one the picture is taken of.
+  const audience = made.find((o) => o.name === 'Livestream')!
+  await invoke(h.page, 'program:setLive', true)
+  await awaitWindow(stage.id)
+  const audienceWin = await awaitWindow(audience.id)
+  await expect.poll(() => painted(audienceWin), { timeout: 15_000 }).toContain('What the room sees')
+  await h.page.waitForTimeout(1500)
+
+  const picture = await invoke<string>(h.page, 'program:snapshot')
+  test.skip(picture === '', 'no compositor available to capture the audience window')
+  expect(picture.startsWith('data:image/')).toBe(true)
+  const gap = await pictureGap(audience.id, stage.id, picture)
+  expect(gap.audience, 'the picture is not of the audience screen').toBeLessThan(1)
+  expect(gap.stage, 'the picture is of the stage screen').toBeGreaterThan(gap.audience)
+})

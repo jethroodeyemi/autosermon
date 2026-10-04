@@ -739,8 +739,14 @@ const displays = (): DisplayInfo[] => {
 }
 
 const currentWindow = (): BrowserWindow | null => {
-  const win = getProjectionWindow() ?? ctx?.projectionWindow() ?? null
-  return win && !win.isDestroyed() ? win : null
+  // What the room is looking at: an audience screen, never a stage one, whichever opened first.
+  for (const output of state.outputs) {
+    if (output.role === 'stage') continue
+    const own = getProjectionWindow(output.id)
+    if (own) return own
+  }
+  // Only stage screens are open: there is no picture of the room to take.
+  return null
 }
 
 /** Wire a projection window so a reload or a manual close re-syncs state. */
