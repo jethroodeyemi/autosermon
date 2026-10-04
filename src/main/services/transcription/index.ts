@@ -770,9 +770,18 @@ const mod: ServiceModule = {
 
     ctx.handle('transcribe:deleteSession', async (id: Id): Promise<void> => {
       if (session?.id === id) {
-        await stop()
+        /*
+         * Not `stop()`: deleting the transcript open right now used to also
+         * end live transcription, silently, mid-service — the confirm
+         * dialog never said a word about it, and the only sign was a
+         * microphone that had gone quiet. A fresh session, the same one
+         * "+ New session" starts, keeps listening; there is nothing left to
+         * write the one just deleted anyway.
+         */
         session = null
-        resetLineState()
+        ensureSession()
+        publishStatus()
+        ctx.toast('info', 'That was the live transcript — started a new one.')
       }
       await store?.remove(id)
     })

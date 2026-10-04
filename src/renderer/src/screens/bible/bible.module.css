@@ -209,6 +209,13 @@
   flex: none;
 }
 
+/* Sent to the output already this session, even where it is not showing now. */
+.detSent {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--fg-faint);
+}
+
 .detTime {
   font-family: var(--font-mono);
   font-size: 10px;

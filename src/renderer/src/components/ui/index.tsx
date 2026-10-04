@@ -660,6 +660,15 @@ export const Popover: React.FC<
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
+    /*
+     * On 'click', not 'mousedown': the button that opens this popover is
+     * outside `ref`, so mousedown closed it a beat before its own click
+     * handler ran — and a toggle button's handler reads the state react just
+     * set (now closed) and flips it, reopening the popover the same click
+     * was meant to close. 'click' fires on the trigger's own listener first
+     * (document order puts a React root below `document`), so a toggle
+     * closes there and this only catches an actual outside click.
+     */
     const onDown = (e: MouseEvent): void => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
@@ -667,11 +676,11 @@ export const Popover: React.FC<
       if (e.key === 'Escape') onClose()
     }
     // Defer so the click that opened the popover does not immediately close it.
-    const t = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    const t = setTimeout(() => document.addEventListener('click', onDown), 0)
     document.addEventListener('keydown', onKey)
     return () => {
       clearTimeout(t)
-      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('click', onDown)
       document.removeEventListener('keydown', onKey)
     }
   }, [open, onClose])

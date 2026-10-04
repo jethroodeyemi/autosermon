@@ -33,6 +33,8 @@ import { StageLayoutsTab } from './StageLayoutsTab'
 
 type Filter = 'All' | 'System' | 'My themes'
 
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 /** A card's picture of its theme: the real slide, over the checkerboard where it has no fill. */
 const PREVIEW: React.CSSProperties = { position: 'relative', aspectRatio: '16 / 9', overflow: 'hidden', lineHeight: 0 }
 
@@ -115,22 +117,49 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
   ]
 
   const create = async (): Promise<void> => {
-    const theme = newTheme()
-    await saveTheme(theme)
-    openThemeEditor(theme.id)
+    try {
+      const theme = newTheme()
+      await saveTheme(theme)
+      openThemeEditor(theme.id)
+    } catch (err) {
+      push('error', `Could not make a theme. ${errorText(err)}`)
+    }
   }
 
   const duplicate = async (t: Theme): Promise<void> => {
-    const copy = newTheme({
-      ...t,
-      id: newId(),
-      name: `${t.name} copy`,
-      system: false,
-      createdAt: Date.now(),
-      updatedAt: Date.now()
-    })
-    await saveTheme(copy)
-    push('success', `Duplicated “${t.name}”.`)
+    try {
+      const copy = newTheme({
+        ...t,
+        id: newId(),
+        name: `${t.name} copy`,
+        system: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now()
+      })
+      await saveTheme(copy)
+      push('success', `Duplicated “${t.name}”.`)
+    } catch (err) {
+      push('error', `Could not duplicate “${t.name}”. ${errorText(err)}`)
+    }
+  }
+
+  /** Whatever changes one theme, with the reason shown when it cannot be kept. */
+  const change = async (t: Theme, what: string, patch: Partial<Theme>): Promise<void> => {
+    try {
+      // The record as it is now: the one the menu or dialog was opened on may have been changed since.
+      const latest = themes.find((x) => x.id === t.id) ?? t
+      await saveTheme({ ...latest, ...patch, updatedAt: Date.now() })
+    } catch (err) {
+      push('error', `Could not ${what} “${t.name}”. ${errorText(err)}`)
+    }
+  }
+
+  const remove = async (t: Theme): Promise<void> => {
+    try {
+      await deleteTheme(t.id)
+    } catch (err) {
+      push('error', `Could not delete “${t.name}”. ${errorText(err)}`)
+    }
   }
 
   const exportTheme = async (t: Theme): Promise<void> => {
@@ -138,7 +167,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       const res = await window.autosermon['doc:export']('theme', [t.id])
       if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
     } catch (err) {
-      push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', `Export failed. ${errorText(err)}`)
     }
   }
 
@@ -149,11 +178,12 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
       if (res.ok) {
         await refreshLibrary()
         push('success', `Imported ${res.created.themes.length} theme${res.created.themes.length === 1 ? '' : 's'}.`)
-      } else if (res.error) {
+      } else if (res.error && res.error !== 'Cancelled') {
+        // Closing the file picker is not a failure.
         push('error', res.error)
       }
     } catch (err) {
-      push('error', `Import failed. ${err instanceof Error ? err.message : String(err)}`)
+      push('error', `Import failed. ${errorText(err)}`)
     } finally {
       setBusy(false)
     }
@@ -200,7 +230,11 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
             label="Default theme for new items"
             value={defaultOptions.some((o) => o.value === defaultThemeId) ? (defaultThemeId as string) : ''}
             options={defaultOptions}
-            onChange={(id) => void patchSettings({ ui: { defaultThemeId: id || null } })}
+            onChange={(id) =>
+              void patchSettings({ ui: { defaultThemeId: id || null } }).catch((err: unknown) =>
+                push('error', `Could not change the default theme. ${errorText(err)}`)
+              )
+            }
           />
         </Card>
       </div>
@@ -237,6 +271,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                 <div
                   key={t.id}
                   className={c.themeCard}
+                  data-theme-card={t.id}
                   title="Right-click for options"
                   onContextMenu={(e) => openAt(e, themeMenu(t))}
                 >
@@ -283,7 +318,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
                         type="checkbox"
                         checked={t.active}
                         aria-label={`Show ${t.name} in theme menus`}
-                        onChange={(e) => void saveTheme({ ...t, active: e.target.checked, updatedAt: Date.now() })}
+                        onChange={(e) => void change(t, 'change', { active: e.target.checked })}
                       />
                     </label>
                   </div>
@@ -335,7 +370,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         label="Theme name"
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
-          if (renaming) void saveTheme({ ...renaming, name, updatedAt: Date.now() })
+          if (renaming) void change(renaming, 'rename', { name })
         }}
         onClose={() => setRenaming(null)}
       />
@@ -347,7 +382,7 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
         confirmLabel="Delete"
         message="This cannot be undone."
         onConfirm={() => {
-          if (deleting) void deleteTheme(deleting.id)
+          if (deleting) void remove(deleting)
         }}
         onClose={() => setDeleting(null)}
       />

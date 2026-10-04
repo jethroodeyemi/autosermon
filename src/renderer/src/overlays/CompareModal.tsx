@@ -42,7 +42,15 @@ export const CompareModal: React.FC = () => {
         const list = (await window.autosermon['bible:translations']()).filter((t) => t.installed)
         if (!alive) return
         setInstalled(list)
-        const preferred = [translation, ...starred].filter(
+        /*
+         * A caller that already named its translations — "Pro 4:20 NLT/MSG"
+         * — gets exactly those, not [translation, ...starred]. That default
+         * is what silently dropped the second version of a slash pair
+         * whenever it was not also starred, while the toast went on
+         * claiming both were being compared.
+         */
+        const wanted = compare?.translations?.length ? compare.translations : [translation, ...starred]
+        const preferred = wanted.filter(
           (id, i, all) => all.indexOf(id) === i && list.some((t) => t.id === id)
         )
         setChosen(preferred.length ? preferred.slice(0, 4) : list.slice(0, 2).map((t) => t.id))

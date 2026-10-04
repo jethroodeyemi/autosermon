@@ -553,6 +553,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `bible:compare` | read `compare` |  |
 | `bible:buildIndex` | `build_search_index` |  |
 | `bible:buy` | `buy_translation` |  |
+| `bible:exportDetections` | — | A text file of this session’s own detected verses; the assistant already reads every one of them whole through read scope "detections" and can give them back in its own reply, which does not need a file. |
 | `transcribe:start` | `start_service`, `start_transcription` |  |
 | `transcribe:stop` | `stop_transcription` |  |
 | `transcribe:pushAudio` | — | The window’s microphone stream to the recogniser, not something a person does. |

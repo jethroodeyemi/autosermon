@@ -32,6 +32,7 @@ import {
   coerceProgramMessage,
   expiredMessages,
   isMessageUp,
+  missingFields,
   programMessageOf,
   withMessageHidden,
   withMessageShown
@@ -1679,15 +1680,28 @@ const mod: ServiceModule = {
       return { message, theme }
     }
 
-    /** The values typed for the fill-ins, else the ones typed last time. */
+    /**
+     * The values typed for the fill-ins, else the ones typed last time.
+     *
+     * Refused, as the LAN API and the phone page refuse it, when a fill-in has
+     * nothing typed or the message has no words: otherwise a click puts
+     * "Parent of , please come to the nursery" on every screen. Remembered for
+     * next time only once it is going up.
+     */
     const valuesFor = (message: Message, raw: unknown): Record<string, string> => {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...message.values }
+      const typed = !!raw && typeof raw === 'object' && !Array.isArray(raw)
       const values: Record<string, string> = {}
-      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-        if (typeof value === 'string') values[key] = value.slice(0, 200)
+      if (typed) {
+        for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+          if (typeof value === 'string') values[key] = value.slice(0, 200)
+        }
       }
-      context.services.library?.rememberMessageValues(message.id, values)
-      return values
+      const given = typed ? values : { ...message.values }
+      if (!message.text.trim()) throw new Error('That message has no words.')
+      const missing = missingFields(message.text, given)
+      if (missing.length > 0) throw new Error(`Fill in ${missing.join(', ')}.`)
+      if (typed) context.services.library?.rememberMessageValues(message.id, values)
+      return given
     }
 
     context.handle('program:showMessage', async (id, values) => {

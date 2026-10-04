@@ -571,6 +571,8 @@ export interface ApiSchema {
   'bible:search': (q: SearchQuery) => Promise<SearchResult[]>
   'bible:compare': (ref: string, translations: string[]) => Promise<Record<string, Verse[]>>
   'bible:buildIndex': (translation: string) => Promise<{ ok: boolean; vectors: number }>
+  /** Writes the detected-verses text the Bible screen built to a file the operator chooses. */
+  'bible:exportDetections': (text: string) => Promise<SaveDialogResult>
 
   /* ----- transcription ----- */
   'transcribe:start': (mode?: TranscriptionMode) => Promise<void>
@@ -971,6 +973,7 @@ export const API_KEYS: ApiKey[] = [
   'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
+  'bible:exportDetections',
   'bible:buy',
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
   'transcribe:requestUndo', 'transcribe:requestAccept',

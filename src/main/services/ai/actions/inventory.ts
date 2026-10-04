@@ -98,7 +98,8 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'ai:assistantAttach': 'The assistant itself: files given to it in the drawer.',
   'ai:assistantStop': 'The assistant itself: Stop.',
   'ai:slidesFromText': 'The assistant writes slides itself; a text import template that uses AI is reached through import_text.',
-  'system:clipboardRead': 'Reading the clipboard would hand the model whatever was copied last, a password included.'
+  'system:clipboardRead': 'Reading the clipboard would hand the model whatever was copied last, a password included.',
+  'bible:exportDetections': 'A text file of this session’s own detected verses; the assistant already reads every one of them whole through read scope "detections" and can give them back in its own reply, which does not need a file.'
 }
 
 type StoreCoverage = { actions: string[] } | { excluded: string }

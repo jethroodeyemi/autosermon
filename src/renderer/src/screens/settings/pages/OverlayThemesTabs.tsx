@@ -66,6 +66,7 @@ const DesignCard: React.FC<{
 const TransitionCard: React.FC = () => {
   const fadeMs = useStore((st) => st.settings?.props?.fadeMs ?? 600)
   const patchSettings = useStore((st) => st.patchSettings)
+  const { push } = useToast()
   const [draft, setDraft] = useState<number | null>(null)
   const pending = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(pending.current), [])
@@ -84,7 +85,9 @@ const TransitionCard: React.FC = () => {
           setDraft(ms)
           window.clearTimeout(pending.current)
           pending.current = window.setTimeout(() => {
-            void patchSettings({ props: { fadeMs: ms } }).finally(() => setDraft(null))
+            void patchSettings({ props: { fadeMs: ms } })
+              .catch((err: unknown) => push('error', `Could not change the transition. ${errorText(err)}`))
+              .finally(() => setDraft(null))
           }, 250)
         }}
       />
@@ -116,6 +119,18 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
       () => push('success', `Duplicated “${p.name}”.`),
       (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
     )
+  }
+
+  /** The name as the prop is now: the one the dialog opened on may have been changed since. */
+  const rename = (p: Prop, name: string): void => {
+    const latest = props.find((x) => x.id === p.id) ?? p
+    void saveProp({ ...latest, name }).catch((err: unknown) =>
+      push('error', `Could not rename “${p.name}”. ${errorText(err)}`)
+    )
+  }
+
+  const remove = (p: Prop): void => {
+    void deleteProp(p.id).catch((err: unknown) => push('error', `Could not delete “${p.name}”. ${errorText(err)}`))
   }
 
   const menuFor = (p: Prop): MenuItemSpec[] => [
@@ -177,7 +192,7 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
         label="Name"
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
-          if (renaming && name.trim()) void saveProp({ ...renaming, name: name.trim() })
+          if (renaming && name.trim()) rename(renaming, name.trim())
         }}
         onClose={() => setRenaming(null)}
       />
@@ -188,7 +203,7 @@ export const PropsThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =>
         confirmLabel="Delete"
         danger
         onConfirm={() => {
-          if (deleting) void deleteProp(deleting.id)
+          if (deleting) remove(deleting)
         }}
         onClose={() => setDeleting(null)}
       />
@@ -221,6 +236,20 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
     void saveMessageTheme(copyMessageTheme(t)).then(
       () => push('success', `Duplicated “${t.name}”.`),
       (err: unknown) => push('error', `Could not duplicate. ${errorText(err)}`)
+    )
+  }
+
+  /** The theme as it is now: the one the dialog opened on may have been changed since. */
+  const rename = (t: MessageTheme, name: string): void => {
+    const latest = themes.find((x) => x.id === t.id) ?? t
+    void saveMessageTheme({ ...latest, name }).catch((err: unknown) =>
+      push('error', `Could not rename “${t.name}”. ${errorText(err)}`)
+    )
+  }
+
+  const remove = (t: MessageTheme): void => {
+    void deleteMessageTheme(t.id).catch((err: unknown) =>
+      push('error', `Could not delete “${t.name}”. ${errorText(err)}`)
     )
   }
 
@@ -285,7 +314,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
         label="Name"
         defaultValue={renaming?.name ?? ''}
         onSubmit={(name) => {
-          if (renaming && name.trim()) void saveMessageTheme({ ...renaming, name: name.trim() })
+          if (renaming && name.trim()) rename(renaming, name.trim())
         }}
         onClose={() => setRenaming(null)}
       />
@@ -300,7 +329,7 @@ export const MessageThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) 
         confirmLabel="Delete"
         danger
         onConfirm={() => {
-          if (deleting) void deleteMessageTheme(deleting.id)
+          if (deleting) remove(deleting)
         }}
         onClose={() => setDeleting(null)}
       />

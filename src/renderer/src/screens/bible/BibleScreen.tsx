@@ -210,7 +210,11 @@ export const BibleScreen: React.FC = () => {
             translations={translations}
             loading={loading}
             error={error}
-            onReload={reload}
+            // Not `onReload={reload}`: the button's click event would land
+            // in `reload`'s own `quiet` parameter — any event object is
+            // truthy, so Retry always skipped the loading state it is there
+            // to show.
+            onReload={() => reload()}
           />
         </div>
 

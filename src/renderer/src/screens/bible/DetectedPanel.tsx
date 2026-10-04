@@ -17,7 +17,7 @@ import {
 } from '@/components/ui'
 import { HELD_BACK, heldBack } from '@/lib/heldNotes'
 import { useStore, type DetFilter } from '@/store'
-import { preview, useVerseActions } from './VerseCard'
+import { PercentField, preview, useVerseActions } from './VerseCard'
 import s from './bible.module.css'
 import { keyLabel } from '@/lib/chord'
 
@@ -31,8 +31,6 @@ const FILTERS: Array<{ value: DetFilter; label: string; title: string }> = [
 type FeedRow =
   | { kind: 'detection'; at: number; id: string; detection: Detection }
   | { kind: 'note'; at: number; id: string; note: AiNote }
-
-const clampPct = (raw: string): number => Math.max(0, Math.min(100, Math.round(Number(raw) || 0)))
 
 const noteTypeLabel: Record<AiNote['type'], string> = {
   point: 'Point',
@@ -217,30 +215,26 @@ export const DetectedPanel: React.FC = () => {
       )
       .join('\n\n')
     const text = `AutoSermon detected verses\n${new Date().toLocaleString()}\n\n${body}\n`
-    try {
-      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }))
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'detected-verses.txt'
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 4000)
-      push('success', `Exported ${detections.length} detected verses.`)
-    } catch {
-      await actions.copyText(text)
-    }
-  }, [detections, push, actions])
+    // The main process reports whether the file was actually written, or
+    // cancelled, so this never claims success before anything is saved.
+    await window.autosermon['bible:exportDetections'](text).catch(() => undefined)
+  }, [detections, push])
+
+  // "Clear detected" always empties both lists (the confirm says so), so its
+  // enabled state follows the real totals, not the active filter's view of
+  // them — otherwise the Starred tab could enable it with one starred verse
+  // and the click would also take every unstarred detection and AI note with it.
+  const nothingToClear = detections.length === 0 && aiNotes.length === 0
 
   const panelMenu = useCallback(
     (): MenuItemSpec[] => [
-      { label: 'Clear detected', disabled: rows.length === 0, onSelect: () => setConfirmClear(true) },
+      { label: 'Clear detected', disabled: nothingToClear, onSelect: () => setConfirmClear(true) },
       { label: 'Export detected verses', disabled: detections.length === 0, onSelect: () => void exportDetected() },
       { label: 'Mark all as read', disabled: unread === 0, onSelect: markAllRead },
       { sep: true },
       { label: 'Bible & AI settings…', onSelect: () => setSettingsPage('bible') }
     ],
-    [rows.length, detections.length, unread, exportDetected, setSettingsPage]
+    [nothingToClear, detections.length, unread, exportDetected, setSettingsPage]
   )
 
   const detectionMenu = (d: Detection): MenuItemSpec[] => [
@@ -392,16 +386,11 @@ export const DetectedPanel: React.FC = () => {
             catching more matches — the rest wait in the panel.
           */}
           <label className={s.numField} title="Paraphrases below this stay in the panel">
-            <input
-              type="number"
-              min={0}
-              max={100}
+            <PercentField
               value={autoLivePct}
-              aria-label="Auto live confidence for paraphrases, percent"
               disabled={!autoLive}
-              onChange={(e) =>
-                void patchSettings({ bible: { general: { autoLiveThreshold: clampPct(e.target.value) } } })
-              }
+              aria-label="Auto live confidence for paraphrases, percent"
+              onCommit={(v) => void patchSettings({ bible: { general: { autoLiveThreshold: v } } })}
             />
             <span>%</span>
           </label>
@@ -426,13 +415,10 @@ export const DetectedPanel: React.FC = () => {
             on this computer, so there is nothing for it to fall back from.
           */}
           <label className={s.numField} title="Minimum match score">
-            <input
-              type="number"
-              min={0}
-              max={100}
+            <PercentField
               value={paraPct}
               aria-label="Paraphrase match threshold, percent"
-              onChange={(e) => void patchSettings({ bible: { paraphrase: { threshold: clampPct(e.target.value) } } })}
+              onCommit={(v) => void patchSettings({ bible: { paraphrase: { threshold: v } } })}
             />
             %
           </label>
@@ -496,7 +482,10 @@ export const DetectedPanel: React.FC = () => {
                 onOpen={() => void actions.openInBibleTab(row.detection.ref)}
                 onStar={() => unstarOrToggle(row.detection)}
                 onMenu={(e) => {
-                  markRead(row.detection.id)
+                  // Not markRead(): the menu's own "Mark as read" item reads
+                  // d.read from this same row, and marking it here first (before
+                  // the menu was built from a stale copy) left it permanently
+                  // enabled and clicking it a no-op.
                   openAt(e, detectionMenu(row.detection))
                 }}
                 quoteOpen={openQuotes.has(row.detection.id)}
@@ -600,6 +589,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
           {Math.round(d.confidence)}%
         </span>
       )}
+      {d.wentLive && <span className={s.detSent} title="Sent to the output in this session">sent</span>}
       <span style={{ flex: 1 }} />
       <span className={s.detTime}>{new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
       <button

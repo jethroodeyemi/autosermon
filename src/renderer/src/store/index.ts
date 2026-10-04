@@ -486,7 +486,8 @@ export interface AppState {
   /** A menu-bar command waiting for the screen that carries it out (New playlist, New item). */
   menuRequest: 'playlist:new' | 'item:new' | null
   transcriptHistoryOpen: boolean
-  compareOpen: { ref: string } | null
+  /** `translations`, when given, is what to show instead of [translation, ...starred] — see VerseActions.compare. */
+  compareOpen: { ref: string; translations?: string[] } | null
   /** Quick edit target: the slide whose text is being corrected in place. */
   quickEdit: { itemId: Id; slideIndex: number } | null
   shortcutsOpen: boolean
@@ -654,7 +655,12 @@ export interface AppActions {
 
   /* scripture */
   setTranslation: (t: string) => Promise<void>
-  runSearch: (query: string) => Promise<void>
+  /**
+   * `force` runs this one search online or offline regardless of the saved
+   * default, without changing it — "Try online" on a dry search is a retry,
+   * not a switch to flip for every search after.
+   */
+  runSearch: (query: string, force?: 'offline' | 'online') => Promise<void>
   loadChapter: (ref: string) => Promise<void>
   setBibleRef: (r: string) => void
   setCurrentVerse: (i: number) => void
@@ -1945,16 +1951,17 @@ export const useStore = create<Store>()(
       await get().loadChapter(get().bibleRef)
     },
 
-    async runSearch(query) {
+    async runSearch(query, force) {
       const q = query.trim()
       if (!q) return
       const id = newId()
       set((st) => ({ chatEntries: [...st.chatEntries, { id, query: q, results: [], at: Date.now(), loading: true }] }))
       try {
+        const local = force ? force === 'offline' : get().bibleSearchLocal
         const results = await api()['bible:search']({
           text: q,
           translation: get().translation,
-          mode: get().bibleSearchLocal ? 'text' : 'ai',
+          mode: local ? 'text' : 'ai',
           threshold: get().settings?.bible.threshold ?? 80,
           limit: 40
         })

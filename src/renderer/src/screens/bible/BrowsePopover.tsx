@@ -76,7 +76,23 @@ export const BrowsePopover: React.FC<BrowsePopoverProps> = ({
     return books.filter((b) => b.name.toLowerCase().includes(q) || b.abbr.toLowerCase().includes(q))
   }, [books, filter])
 
-  const current = books?.find((b) => b.name === selBook) ?? books?.[0]
+  /*
+   * The reference form hands over whatever it parsed out of free text, which
+   * is not always a book's exact, saved name: "Psalm 23" names the book
+   * "Psalm", not "Psalms"; "Ps" and "1 Cor" are abbreviations. An exact match
+   * alone fell through all three straight to `books[0]` — Genesis, every
+   * time — with nothing to say the reference had not actually been found.
+   */
+  const current = useMemo(() => {
+    if (!books) return undefined
+    const q = selBook.trim().toLowerCase()
+    return (
+      books.find((b) => b.name.toLowerCase() === q) ??
+      books.find((b) => b.abbr.toLowerCase() === q) ??
+      books.find((b) => b.name.toLowerCase().startsWith(q)) ??
+      books[0]
+    )
+  }, [books, selBook])
   const chapterCount = current?.chapters ?? 0
   const verseCount = current?.verseCounts[selChapter - 1] ?? 0
 

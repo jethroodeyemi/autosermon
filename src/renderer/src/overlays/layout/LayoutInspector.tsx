@@ -5,7 +5,7 @@
  * stage next door repaints as the operator drags. Text controls act on the
  * region chosen in "Editing"; the background controls act on the layout.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type {
   Background,
   DisplayLayout,
@@ -20,7 +20,6 @@ import { PRESET_BACKGROUNDS } from '@shared/defaults'
 import { isBrowsable } from '@shared/media'
 import {
   Button,
-  ColorField,
   Empty,
   Input,
   Popover,
@@ -32,6 +31,7 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { FitControls } from '@/components/media/FitControls'
+import { HexField } from './HexField'
 import s from './layout.module.css'
 
 /** The five swatches the design shows, in the design's order. */
@@ -93,6 +93,51 @@ const gradientColors = (value: string): { accent: string; depth: string } => {
     accent: toHex(found?.[0], '#059669'),
     depth: toHex(found?.[1], '#064e3b')
   }
+}
+
+/**
+ * The font size in pixels, typed: kept as typed while the field is in use and
+ * clamped when it is left, so the "5" on the way to "50" is not made an 8.
+ */
+const SizeInput: React.FC<{ value: number; onChange: (n: number) => void }> = ({ value, onChange }) => {
+  const [draft, setDraft] = useState(String(value))
+  const editing = useRef(false)
+  useEffect(() => {
+    if (!editing.current) setDraft(String(value))
+  }, [value])
+  const valid = (text: string): number | null => {
+    const n = Number(text)
+    return text.trim() !== '' && Number.isFinite(n) && n >= 8 && n <= 400 ? Math.round(n) : null
+  }
+  return (
+    <Input
+      mono
+      type="number"
+      min={8}
+      max={400}
+      aria-label="Font size in pixels"
+      value={draft}
+      onFocus={() => {
+        editing.current = true
+      }}
+      onChange={(e) => {
+        setDraft(e.target.value)
+        const n = valid(e.target.value)
+        if (n !== null && n !== value) onChange(n)
+      }}
+      onBlur={() => {
+        editing.current = false
+        const n = Number(draft)
+        const next = draft.trim() === '' || !Number.isFinite(n) ? value : clamp(Math.round(n), 8, 400)
+        setDraft(String(next))
+        if (next !== value) onChange(next)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+      }}
+      style={{ height: 28, width: '100%' }}
+    />
+  )
 }
 
 const Label: React.FC<{ children: React.ReactNode; value?: React.ReactNode }> = ({ children, value }) => (
@@ -332,16 +377,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           />
           {st.fontSize !== null && (
             <div className={s.sizeField}>
-              <Input
-                mono
-                type="number"
-                min={8}
-                max={400}
-                aria-label="Font size in pixels"
-                value={st.fontSize}
-                onChange={(e) => onStyle({ fontSize: clamp(Number(e.target.value) || 8, 8, 400) })}
-                style={{ height: 28, width: '100%' }}
-              />
+              <SizeInput value={st.fontSize} onChange={(fontSize) => onStyle({ fontSize })} />
               <span>px</span>
             </div>
           )}
@@ -392,7 +428,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
       <div className={s.section}>
         <Label>Appearance</Label>
         <div className={s.inline}>
-          <ColorField
+          <HexField
             value={toHex(st.color, '#ffffff')}
             width={92}
             title="Text color"
@@ -511,7 +547,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               />
               <div className={s.popRow}>
                 <span>Color</span>
-                <ColorField
+                <HexField
                   value={toHex(st.stroke.color, '#000000')}
                   width={92}
                   title="Stroke color"
@@ -590,7 +626,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
               />
               <div className={s.popRow}>
                 <span>Color</span>
-                <ColorField
+                <HexField
                   value={toHex(st.shadow.color, '#000000')}
                   width={92}
                   title="Shadow color"
@@ -613,7 +649,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           onChange={(on) => onStyle({ boxBackground: on ? withAlpha('#020617', st.boxOpacity / 100) : null })}
         />
         {boxOn && (
-          <ColorField
+          <HexField
             value={toHex(st.boxBackground, '#020617')}
             width={92}
             title="Box color"
@@ -683,7 +719,7 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
         {bg.type === 'solid' && (
           <label className={s.numField}>
             Color
-            <ColorField
+            <HexField
               value={toHex(bg.value, '#000000')}
               width={92}
               title="Background color"
@@ -696,22 +732,20 @@ export const LayoutInspector: React.FC<LayoutInspectorProps> = ({
           <div className={s.grid2}>
             <label className={s.numField}>
               Accent
-              <Input
-                mono
+              <HexField
                 value={grad.accent}
+                width={70}
                 title="Accent color"
-                onChange={(e) => setBackground({ value: GRADIENT(e.target.value, grad.depth) })}
-                style={{ height: 28 }}
+                onChange={(accent) => setBackground({ value: GRADIENT(accent, grad.depth) })}
               />
             </label>
             <label className={s.numField}>
               Depth
-              <Input
-                mono
+              <HexField
                 value={grad.depth}
+                width={70}
                 title="Depth color"
-                onChange={(e) => setBackground({ value: GRADIENT(grad.accent, e.target.value) })}
-                style={{ height: 28 }}
+                onChange={(depth) => setBackground({ value: GRADIENT(grad.accent, depth) })}
               />
             </label>
           </div>

@@ -49,7 +49,6 @@ import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
 import {
   Badge,
   Button,
-  ColorField,
   ConfirmDialog,
   Input,
   PromptDialog,
@@ -65,6 +64,7 @@ import { StageView } from '@/components/slide/StageView'
 import { useAssetResolver } from '@/lib/assets'
 import { keyLabel } from '@/lib/chord'
 import { RegionBox, type SnapState } from './layout/RegionBox'
+import { HexField } from './layout/HexField'
 import { toHex, withAlpha } from './layout/LayoutInspector'
 import { InspectorText } from './editor/InspectorText'
 import s from './layout/layout.module.css'
@@ -203,13 +203,6 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
 
   const itemName = useCallback((id: string) => items.find((i) => i.id === id)?.name, [items])
   const stageScreens = program.outputs.filter((o) => isStageOutput(o))
-  /*
-   * The screen the editor was opened for, when it was opened for one. Painted
-   * as that screen (so an Output object showing it is named, not nested), but
-   * never blacked out: this is where the layout is designed.
-   */
-  const host = program.outputs.find((o) => o.id === hostId) ?? null
-  const canvasOutput = host ? { ...host, blackout: false } : null
 
   const find = (id: Id | null): StageLayout | null =>
     (id ? stageLayouts.find((l) => l.id === id) : undefined) ?? stageLayouts[0] ?? null
@@ -221,6 +214,15 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     return { past: [], present: first ? clone(first) : null, future: [] }
   })
   const draft = hist.present
+  /*
+   * The screen the editor was opened for, while the layout it was opened on is
+   * the one being edited. Painted as that screen (so an Output object showing
+   * it is named, not nested), but never blacked out: this is where the layout
+   * is designed. Another layout in the list is not on that screen.
+   */
+  const onOpened = draft !== null && draft.id === find(initialId)?.id
+  const host = onOpened ? (program.outputs.find((o) => o.id === hostId) ?? null) : null
+  const canvasOutput = host ? { ...host, blackout: false } : null
   const baseline = useRef<string>(JSON.stringify(draft))
   const dirty = draft !== null && JSON.stringify(draft) !== baseline.current
   const coalesceRef = useRef<{ key: string; at: number } | null>(null)
@@ -530,21 +532,31 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
    * room. Only the command palette and Settings stay global, as they do in the
    * slide editor.
    */
+  const rootRef = useRef<HTMLDivElement>(null)
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keyRef.current = (e: KeyboardEvent): void => {
-    // A menu or a dialog owns the keyboard while it is open.
-    const blocked =
-      confirmFor !== null ||
-      renaming !== null ||
-      deleting !== null ||
-      document.querySelector('[role="menu"],[role="dialog"]') !== null
-    if (blocked) return
     const typing = isTypingTarget(e.target)
     const mod = e.metaKey || e.ctrlKey
     const key = e.key.toLowerCase()
     const stop = (): void => {
       e.preventDefault()
       e.stopImmediatePropagation()
+    }
+    // A menu or a dialog owns the keyboard while it is open.
+    const blocked =
+      confirmFor !== null ||
+      renaming !== null ||
+      deleting !== null ||
+      document.querySelector('[role="menu"],[role="dialog"]') !== null
+    if (blocked) {
+      /*
+       * The editor's own keys wait, and so do the app's: an arrow or Shift+B
+       * with a menu open is not the live deck's. What the menu or the dialog
+       * takes itself — Escape, a field's typing — and the palette and Settings
+       * pass. The key is not cancelled, so Tab and a focused button still work.
+       */
+      if (!typing && e.key !== 'Escape' && !(mod && (key === 'k' || e.key === ','))) e.stopImmediatePropagation()
+      return
     }
 
     if (e.key === 'Escape') {
@@ -556,6 +568,17 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
     if (mod && key === 's') {
       stop()
       void save(true)
+      return
+    }
+    // Bold, italic and underline, as the Text tab's buttons promise; also while typing in a field.
+    if (mod && !e.altKey && !e.shiftKey && (key === 'b' || key === 'i' || key === 'u')) {
+      stop()
+      const lead = primary && !PICTURES.has(primary.kind) ? primary : chosen.find((o) => !PICTURES.has(o.kind))
+      if (lead) {
+        if (key === 'b') setStyle({ fontWeight: lead.style.fontWeight >= 600 ? 400 : 700 })
+        else if (key === 'i') setStyle({ italic: !lead.style.italic })
+        else setStyle({ underline: !lead.style.underline })
+      }
       return
     }
     if (typing) return
@@ -618,6 +641,14 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
       return
     }
     if (mod && (key === 'k' || e.key === ',')) return
+    /*
+     * Anything else is not the app's either. Inside the editor it goes on to
+     * the control that has focus (a button's Space, a box's Enter) and the
+     * editor's own handler keeps it from the app's; from anywhere else, such as
+     * the page after a click on the canvas, it stops here.
+     */
+    const root = rootRef.current
+    if (root && e.target instanceof Node && root.contains(e.target)) return
     e.stopImmediatePropagation()
   }
   useEffect(() => {
@@ -700,7 +731,17 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   /* --------------------------------------------------------- render */
 
   return (
-    <div className={s.overlay} data-screen-label="Stage layout editor" data-stage-editor="">
+    <div
+      ref={rootRef}
+      className={s.overlay}
+      data-screen-label="Stage layout editor"
+      data-stage-editor=""
+      onKeyDown={(e) => {
+        // What a control in here did not take is not the app's: no Space stepping the deck. The palette and Settings stay.
+        const mod = e.metaKey || e.ctrlKey
+        if (!(mod && (e.key.toLowerCase() === 'k' || e.key === ','))) e.stopPropagation()
+      }}
+    >
       <header className={s.header}>
         <Button variant="subtle" title="Back (Esc)" onClick={requestClose}>
           ← Back
@@ -831,6 +872,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     layouts={layouts}
                     timerSeconds={timer.remaining}
                     timerActive={timer.running}
+                    timerLabel={timer.currentSessionName ?? undefined}
                     resolveAsset={resolveAsset}
                     itemName={itemName}
                     preview
@@ -853,6 +895,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     onSelect={(e) => pick(obj.id, Boolean(e && (e.shiftKey || e.ctrlKey || e.metaKey)), true)}
                     onChange={(rect) => moveFrom(obj.id, rect)}
                     onSnap={setSnap}
+                    step={0}
                     onContextMenu={(e) => menuOn(obj.id, e)}
                   >
                     {null}
@@ -900,7 +943,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                 />
                 <div className={s.rowLine}>
                   <span style={{ fontSize: 12, color: 'var(--fg-subtle)', flex: 1 }}>Background</span>
-                  <ColorField
+                  <HexField
                     value={toHex(draft.background, '#000000')}
                     width={92}
                     title="Background color"
@@ -940,7 +983,7 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                       key={`shape:${primary.id}`}
                       obj={primary}
                       count={selection.length}
-                      outputs={program.outputs.filter((o) => o.id !== hostId)}
+                      outputs={program.outputs.filter((o) => o.id !== host?.id)}
                       onOwn={setOwn}
                       onBox={setBox}
                       // The box's fill is every selected object's, pictures' too.
@@ -1304,7 +1347,7 @@ const ShapeTab: React.FC<{
               </label>
               <label className={ed.fieldLabel}>
                 Overrun
-                <ColorField
+                <HexField
                   value={toHex(obj.timer?.overrunColor ?? '#e5484d', '#e5484d')}
                   width={80}
                   title="Overrun color"
@@ -1327,7 +1370,7 @@ const ShapeTab: React.FC<{
               onChange={(on) => onOwn({ flash: { on, color: obj.flash?.color ?? '#e5484d' } })}
             />
             {obj.flash?.on && (
-              <ColorField
+              <HexField
                 value={toHex(obj.flash.color, '#e5484d')}
                 width={80}
                 title="Flash color"
@@ -1406,7 +1449,7 @@ const ShapeTab: React.FC<{
         />
         {box !== null && (
           <div className={ed.inline}>
-            <ColorField
+            <HexField
               value={toHex(box, '#020617')}
               width={80}
               title="Fill color"
@@ -1431,7 +1474,7 @@ const ShapeTab: React.FC<{
         {border && (
           <div className={ed.inline}>
             <NumField label="Border width" value={border.width} onCommit={(width) => onBox({ border: { ...border, width: clamp(width, 0, 200) } })} />
-            <ColorField
+            <HexField
               value={toHex(border.color, '#ffffff')}
               width={80}
               title="Border color"
@@ -1451,7 +1494,7 @@ const ShapeTab: React.FC<{
               <NumField label="Shadow Y" value={shadow.y} onCommit={(y) => onBox({ boxShadow: { ...shadow, y } })} />
               <NumField label="Blur" value={shadow.blur} onCommit={(blur) => onBox({ boxShadow: { ...shadow, blur: Math.max(0, blur) } })} />
             </div>
-            <ColorField
+            <HexField
               value={toHex(shadow.color, '#000000')}
               width={80}
               title="Shadow color"
@@ -1577,7 +1620,7 @@ const TextTab: React.FC<{
         {stroke && (
           <div className={ed.inline}>
             <NumField label="Outline width" value={stroke.width} onCommit={(width) => onStyle({ stroke: { ...stroke, width: clamp(width, 0, 40) } })} />
-            <ColorField
+            <HexField
               value={toHex(stroke.color, '#000000')}
               width={80}
               title="Outline color"
@@ -1597,7 +1640,7 @@ const TextTab: React.FC<{
               <NumField label="Text shadow Y" value={shadow.y} onCommit={(y) => onStyle({ shadow: { ...shadow, y } })} />
               <NumField label="Text shadow blur" value={shadow.blur} onCommit={(blur) => onStyle({ shadow: { ...shadow, blur: Math.max(0, blur) } })} />
             </div>
-            <ColorField
+            <HexField
               value={toHex(shadow.color, '#000000')}
               width={80}
               title="Text shadow color"
