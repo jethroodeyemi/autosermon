@@ -286,23 +286,32 @@ export const CardBody: React.FC<React.PropsWithChildren<{ className?: string; st
   </div>
 )
 
-/** A settings row: label + description on the left, control on the right. */
+/**
+ * A settings row: label + description on the left, control on the right.
+ *
+ * A row a click would normally act on (`onClick`) stays a real `<button>`
+ * when `disabled` takes the handler away, so it keeps the disabled semantics
+ * (and the native `:disabled` state Playwright's `toBeDisabled()` and a
+ * screen reader both look for) instead of silently becoming an inert `<div>`.
+ */
 export const Row: React.FC<{
   label?: React.ReactNode
   desc?: React.ReactNode
   children?: React.ReactNode
   onClick?: () => void
+  disabled?: boolean
   title?: string
   className?: string
   style?: React.CSSProperties
-}> = ({ label, desc, children, onClick, title, className, style }) => {
-  const Tag = (onClick ? 'button' : 'div') as 'div'
+}> = ({ label, desc, children, onClick, disabled, title, className, style }) => {
+  const isButton = Boolean(onClick) || disabled
+  const Tag = (isButton ? 'button' : 'div') as 'div'
   return (
     <Tag
-      className={cx(s.row, onClick && s.rowButton, className)}
+      className={cx(s.row, isButton && s.rowButton, className)}
       title={title}
       style={style}
-      {...(onClick ? { onClick, type: 'button' as const } : {})}
+      {...(isButton ? { onClick, disabled, type: 'button' as const } : {})}
     >
       {(label || desc) && (
         <span className={s.rowLabel}>
@@ -1030,7 +1039,8 @@ export const RangeField: React.FC<{
   onChange: (n: number) => void
   width?: number
   title?: string
-}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title }) => (
+  disabled?: boolean
+}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title, disabled }) => (
   <>
     <input
       type="range"
@@ -1039,6 +1049,7 @@ export const RangeField: React.FC<{
       step={step}
       value={value}
       title={title}
+      disabled={disabled}
       onChange={(e) => onChange(Number(e.target.value))}
       style={{ width }}
     />

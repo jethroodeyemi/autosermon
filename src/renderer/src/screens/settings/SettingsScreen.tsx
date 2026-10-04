@@ -192,6 +192,7 @@ export const SwitchRow: React.FC<{
       desc={desc}
       className={disabled ? c.disabledBlock : undefined}
       title={title ?? `${name} — currently ${checked ? 'on' : 'off'}`}
+      disabled={disabled}
       onClick={disabled ? undefined : () => onChange(!checked)}
     >
       <Switch on={checked} />
@@ -361,6 +362,7 @@ export const RangeRow: React.FC<{
       step={step}
       unit={unit}
       onChange={onChange}
+      disabled={disabled}
       title={typeof label === 'string' ? label : undefined}
     />
   </Row>
@@ -402,15 +404,35 @@ export const ActionRow: React.FC<{
   </Row>
 )
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i
+
+/**
+ * A colour row. The hex box keeps what is typed and saves only a whole colour
+ * (`#rrggbb`), so a half-typed `#12` is never stored and painted as invalid
+ * CSS; leaving the box with anything else puts the saved colour back.
+ */
 export const ColorRow: React.FC<{ label: React.ReactNode; value: string; onChange: (hex: string) => void }> = ({
   label,
   value,
   onChange
-}) => (
-  <Row label={label}>
-    <ColorField value={value} onChange={onChange} title={typeof label === 'string' ? label : 'Color'} />
-  </Row>
-)
+}) => {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  return (
+    <Row label={label}>
+      <span onBlur={() => setDraft(value)}>
+        <ColorField
+          value={draft}
+          onChange={(hex) => {
+            setDraft(hex)
+            if (HEX_COLOR.test(hex)) onChange(hex.toLowerCase())
+          }}
+          title={typeof label === 'string' ? label : 'Color'}
+        />
+      </span>
+    </Row>
+  )
+}
 
 export type StatusTone = 'ok' | 'bad' | 'warn' | 'idle'
 
