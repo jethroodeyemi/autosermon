@@ -346,6 +346,17 @@ const cloneLayer = (l: Layer): Layer =>
 const TITLE_MENU_KEYS = new Set(['Escape', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' '])
 
 /**
+ * A button, link or the like that Enter presses. Only when the keyboard
+ * brought focus there (a Tab since the last click): a click leaves focus on a
+ * button too, and Enter after a click is still the editor's, to start typing
+ * in the box that was just made.
+ */
+const pressesControl = (el: HTMLElement | null, byKeyboard: boolean): boolean =>
+  byKeyboard &&
+  !!el &&
+  el.matches('button, a[href], summary, [role="button"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="switch"], [role="option"]')
+
+/**
  * A key the title bar's menus read, when it has any: Alt and a letter opens a
  * menu, and an open one takes the arrows, Enter, Space and Escape. The bar
  * listens again each time a menu opens or closes, which puts it after the
@@ -1315,8 +1326,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   /* -------------------------------------------------------- keyboard */
 
+  /** True from a Tab until the next click: focus on a button got there by the keyboard. */
+  const tabbed = useRef(false)
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keyHandler.current = (e: KeyboardEvent): void => {
+    if (e.key === 'Tab') tabbed.current = true
     const st = useStore.getState()
     // Anything stacked above the editor owns the keyboard.
     if (
@@ -1485,6 +1499,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       insertLayer(makeText())
       return
     }
+    // Enter on a button the keyboard has reached presses it, as it does everywhere.
+    if (e.key === 'Enter' && pressesControl(el, tabbed.current)) return
     if (e.key === 'Enter' && e.shiftKey && item && slide) {
       stop()
       void goLive({ type: 'slide', itemId: item.id, slideIndex, slide }, `${item.id}:${slideIndex}`)
@@ -1503,8 +1519,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => keyHandler.current(e)
+    const onPointer = (): void => {
+      tabbed.current = false
+    }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+    window.addEventListener('pointerdown', onPointer, true)
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('pointerdown', onPointer, true)
+    }
   }, [])
 
   /*

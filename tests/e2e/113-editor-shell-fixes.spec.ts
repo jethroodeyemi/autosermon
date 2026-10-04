@@ -642,6 +642,52 @@ test('a copy of a linked text box is not linked, so the other slides are not ove
   await expect(linked).not.toBeChecked()
 })
 
+/* ----------------------------------------------------------- Enter */
+
+/** Focus on the button, reached the way a keyboard user reaches it. */
+async function tabTo(button: Locator): Promise<void> {
+  await button.focus()
+  await h.page.keyboard.press('Shift+Tab')
+  await h.page.keyboard.press('Tab')
+  await expect(button).toBeFocused()
+}
+
+test('Enter on a button the keyboard has reached presses it, and after a click it still starts typing', async () => {
+  const scope = await openItemEditor()
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+  const editing = h.page.locator('[data-editing-text]')
+
+  // The click left focus on the tool; Enter is the editor's, and opens the new box for typing.
+  await h.page.keyboard.press('Enter')
+  await expect(editing, 'Enter after a click no longer starts typing').toHaveCount(1)
+  await h.page.keyboard.press('Escape')
+  await expect(editing).toHaveCount(0)
+
+  // Tabbed to Save, Enter is Save's.
+  await tabTo(saveButton(scope))
+  await h.page.keyboard.press('Enter')
+  await expect(toast('Saved 2 slides'), 'Enter on Save did not save').toBeVisible()
+  await expect(unsaved(scope)).toHaveCount(0)
+  expect(await editing.count(), 'Enter on Save started text editing instead').toBe(0)
+})
+
+test('Shift+Enter on a button the keyboard has reached presses it and does not send the slide live', async () => {
+  const scope = await openItemEditor()
+  await tool(scope, 'Text box').click()
+  await expect(unsaved(scope)).toBeVisible()
+
+  await tabTo(saveButton(scope))
+  await h.page.keyboard.press('Shift+Enter')
+  await expect(toast('Saved 2 slides'), 'Shift+Enter on Save did not save').toBeVisible()
+  expect(await wall(), 'Shift+Enter on Save sent the slide live').toBe('')
+
+  // Away from any button it is still the editor's: the slide goes live.
+  await scope.locator('[class*="frameClip"]').click({ position: { x: 5, y: 5 } })
+  await h.page.keyboard.press('Shift+Enter')
+  await expect.poll(wall, 'Shift+Enter from the canvas no longer goes live').toBe(`${ITEM}:0`)
+})
+
 /* ----------------------------------------------------------- title bar */
 
 test.describe('the title bar’s menus', () => {
