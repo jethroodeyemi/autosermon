@@ -10,11 +10,20 @@ import React, { useCallback } from 'react'
 import type { Settings } from '@shared/types'
 import { useStore } from '@/store'
 import { Badge, Button, Kbd, Modal, cx } from '@/components/ui'
-import { keyLabel } from '@/lib/chord'
+import { isMac, keyLabel, keyPlatform } from '@/lib/chord'
 import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 import s from './overlays.module.css'
 
-type GroupId = 'Global' | 'Slides' | 'Bible' | 'Timer' | 'Recorder' | 'Slide editor' | 'Stage layout editor'
+type GroupId =
+  | 'Global'
+  | 'Slides'
+  | 'Slide deck'
+  | 'Menus'
+  | 'Bible'
+  | 'Timer'
+  | 'Recorder'
+  | 'Slide editor'
+  | 'Stage layout editor'
 
 interface BindingSpec {
   /** Key into `settings.hotkeys`; absent for keys that cannot be rebound. */
@@ -52,6 +61,10 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { name: 'nextSlide', label: 'Next slide', desc: 'Continues into the next item at the end' },
       { name: 'prevSlide', label: 'Previous slide' },
       { name: 'clearOutput', label: 'Clear output' },
+      { name: 'clearSlideLayer', label: 'Clear slide layer', desc: 'Leaves the background up' },
+      { name: 'clearMediaLayer', label: 'Clear media layer', desc: 'Leaves the slide up' },
+      { name: 'clearPropsLayer', label: 'Clear props' },
+      { name: 'clearMessagesLayer', label: 'Clear messages' },
       { name: 'blackout', label: 'Blackout', desc: 'Hides the output without clearing it' },
       { name: 'quickImport', label: 'Quick import' },
       {
@@ -59,6 +72,43 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
         desc: 'On the Presentation and Bible screens',
         fixed: [['←'], ['→'], ['PageUp'], ['PageDown']]
       }
+    ]
+  },
+  {
+    // With a slide selected in the deck (ServiceScreen.tsx).
+    id: 'Slide deck',
+    bindings: [
+      { label: 'Quick edit', desc: 'The selected slide', fixed: [chips('Enter')] },
+      { label: 'Go live', desc: 'The selected slide', fixed: [chips('Shift+Enter')] },
+      { label: 'Edit slide', desc: 'Opens the editor', fixed: [['F2'], ['E']] },
+      {
+        label: 'Delete',
+        desc: 'Asks first',
+        fixed: isMac ? [['Del'], [keyLabel('Mod+Backspace')]] : [['Del']]
+      },
+      { label: 'Select all', fixed: [chips('Mod+A')] },
+      { label: 'Cut, copy, paste', desc: 'Slides', fixed: [chips('Mod+X'), chips('Mod+C'), chips('Mod+V')] },
+      { label: 'Duplicate', fixed: [chips('Mod+D')] }
+    ]
+  },
+  {
+    // The application menu's keys (main/menu.ts); the menu is the other way to each.
+    id: 'Menus',
+    bindings: [
+      { label: 'New playlist', fixed: [chips('Mod+Shift+N')] },
+      { label: 'New item', fixed: [chips('Mod+N')] },
+      { label: 'Import…', fixed: [chips('Mod+O')] },
+      { label: 'Export…', fixed: [chips('Mod+Shift+E')] },
+      { label: 'Back up…', fixed: [chips('Mod+Alt+B')] },
+      {
+        label: 'Undo, redo',
+        fixed: [chips('Mod+Z'), chips(keyPlatform === 'win32' ? 'Mod+Y' : 'Mod+Shift+Z')]
+      },
+      { label: 'Output on', fixed: [chips('Mod+Enter')] },
+      { label: 'Clear output', fixed: [chips('Mod+Shift+X')] },
+      { label: 'Blackout', fixed: [chips('Mod+Shift+B')] },
+      { label: 'Zoom in, out, actual size', fixed: [chips('Mod+='), chips('Mod+-'), chips('Mod+0')] },
+      { label: 'Full screen', fixed: [isMac ? ['⌃⌘F'] : ['F11']] }
     ]
   },
   {
@@ -73,6 +123,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
         desc: 'In the chapter browser, when “Go live on Enter key” is on',
         fixed: [chips('Enter')]
       },
+      { label: 'Move through the verses', desc: 'In the chapter browser', fixed: [['↑'], ['↓'], ['Home'], ['End']] },
       {
         label: 'Compare translations',
         fixed: [['Right', 'click']]
@@ -84,7 +135,8 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     bindings: [
       { name: 'toggleStageTimer', label: 'Start / pause stage timer' },
       { name: 'stageGoNext', label: 'Stage go next', desc: 'Starts the next schedule item' },
-      { name: 'quickTimer', label: 'Quick timer' }
+      { name: 'quickTimer', label: 'Quick timer' },
+      { label: 'Exit compact', desc: 'In the compact stage view', fixed: [['Esc']] }
     ]
   },
   {
@@ -111,6 +163,8 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'Bring to front, send to back', fixed: [chips('Mod+Shift+]'), chips('Mod+Shift+[')] },
       { label: 'Add a text box', fixed: [['T']] },
       { label: 'Edit the selected text', fixed: [chips('Enter')] },
+      { label: 'Hand tool', desc: 'Drag to move around the canvas', fixed: [['H']] },
+      { label: 'Go live', desc: 'The slide being edited', fixed: [chips('Shift+Enter')] },
       { label: 'Save', fixed: [chips('Mod+S')] },
       { label: 'Clear selection, then close', fixed: [['Esc']] }
     ]
@@ -240,11 +294,11 @@ export const ShortcutsModal: React.FC = () => {
                   : 'Turned off in Settings → Songs & lyrics'}
               </span>
             </span>
-            <span className={s.hkKeys}>
+            <span className={cx(s.hkKeys, s.songKeys)}>
               {enabledSongKeys.length ? (
-                enabledSongKeys.slice(0, 10).map((g) => (
+                enabledSongKeys.map((g) => (
                   <span key={g.name} className={s.songKey} title={g.name}>
-                    <Kbd>{g.key}</Kbd>
+                    <Kbd>{g.key === ' ' ? 'Space' : g.key}</Kbd>
                     <span style={{ color: g.color }}>{g.name}</span>
                   </span>
                 ))

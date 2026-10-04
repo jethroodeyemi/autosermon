@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
 import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
 import { guardClose } from './closeGuard'
+import { displayHolding } from '../shared/monitors'
 import type { AppPaths } from './context'
 import { log } from './log'
 
@@ -118,18 +119,58 @@ function hardenNavigation(win: BrowserWindow): void {
 
 /* ------------------------------------------------------------ main window */
 
+/** The title bar's last colours, kept so a zoom change can reapply them without the theme on hand. */
+let titleBarTheme: 'dark' | 'light' = 'dark'
+
+/**
+ * View ▸ Zoom has no limit of its own (Chromium's is a 25%–500% page zoom
+ * factor, far past what a desk still reads at), so the keys and the menu
+ * would otherwise zoom the deck into something unusable with nothing to
+ * bring it back but Actual Size. Kept to a readable range instead.
+ */
+const MIN_ZOOM_LEVEL = -3
+const MAX_ZOOM_LEVEL = 5
+/** webContents.getZoomLevel()'s own units: each step is this much page scale. */
+const ZOOM_FACTOR_PER_LEVEL = 1.2
+
+/**
+ * The system's window buttons, drawn over the renderer's own title row, as
+ * tall as that row now is. Page zoom scales the row (it is ordinary DOM) but
+ * never the overlay, so without this a zoomed-in title row and unmoved
+ * buttons would drift apart.
+ */
+function syncTitleBarOverlay(win: BrowserWindow): void {
+  if (process.platform === 'darwin' || win.isDestroyed()) return
+  try {
+    const factor = ZOOM_FACTOR_PER_LEVEL ** win.webContents.getZoomLevel()
+    win.setTitleBarOverlay({ ...titleBarColors(titleBarTheme), height: Math.round(TITLE_BAR_HEIGHT * factor) })
+  } catch (err) {
+    log.warn('windows: could not resize the title bar', err)
+  }
+}
+
+/**
+ * View ▸ Zoom In / Zoom Out / Actual Size (menu.ts), and the keys that are
+ * their accelerators: `step` is +0.5, -0.5 or null to reset. Not Electron's
+ * `zoomIn`/`zoomOut`/`resetZoom` roles, which carry no limit and no way to
+ * hear that the level moved, so the window buttons could never be kept the
+ * title row's height (see `syncTitleBarOverlay`) or the zoom kept readable.
+ */
+export function zoomWindow(win: BrowserWindow, step: number | null): void {
+  const level = step === null ? 0 : Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, win.webContents.getZoomLevel() + step))
+  win.webContents.setZoomLevel(level)
+  syncTitleBarOverlay(win)
+}
+
 /**
  * The main window's title bar follows the app's theme: the system's window
  * buttons are drawn over the renderer's own title row (shared/chrome.ts), so
  * they take its colours. Nothing to do on a Mac, where they are the system's.
  */
 export function setTitleBarTheme(theme: 'dark' | 'light'): void {
-  if (process.platform === 'darwin' || !mainWindow || mainWindow.isDestroyed()) return
-  try {
-    mainWindow.setTitleBarOverlay({ ...titleBarColors(theme), height: TITLE_BAR_HEIGHT })
-  } catch (err) {
-    log.warn('windows: could not recolour the title bar', err)
-  }
+  titleBarTheme = theme
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  syncTitleBarOverlay(mainWindow)
 }
 
 export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindow {
@@ -139,6 +180,7 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
     return mainWindow
   }
 
+  titleBarTheme = theme
   const isMac = process.platform === 'darwin'
   const win = new BrowserWindow({
     ...windowIcon(),
@@ -181,6 +223,8 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
   })
   // Edits an editor holds are asked about before the window goes (closeGuard.ts).
   guardClose(win)
+  // Chromium keeps page zoom per origin across a reload; the window buttons meet it again here.
+  win.webContents.on('did-finish-load', () => zoomWindow(win, 0))
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     /*
@@ -292,10 +336,46 @@ export function closeStreamWindow(): void {
 
 /* ------------------------------------------------------ projection window */
 
+let quitting = false
+
+/**
+ * Brings back a screen whose page died.
+ *
+ * An output is the one window nobody at the desk is looking at: when its page
+ * ran out of memory or was killed it stayed a blank (or sad-face) rectangle on
+ * the projector until the operator turned the screen off and on. It is loaded
+ * again, and paints what is on air from the program as any new window does. One
+ * that dies again and again is left alone rather than flickering for the whole
+ * service.
+ */
+function reviveOnCrash(win: BrowserWindow, label: string): void {
+  const crashes: number[] = []
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log.error(`windows: ${label} gone (${details.reason})`)
+    if (details.reason === 'clean-exit' || quitting || win.isDestroyed()) return
+    const now = Date.now()
+    while (crashes.length > 0 && now - crashes[0] > 60_000) crashes.shift()
+    crashes.push(now)
+    if (crashes.length > 3) {
+      log.error(`windows: ${label} keeps dying; it is left as it is`)
+      return
+    }
+    setTimeout(() => {
+      if (win.isDestroyed() || quitting) return
+      try {
+        win.webContents.reload()
+      } catch (err) {
+        log.warn(`windows: ${label} could not be loaded again`, err)
+      }
+    }, 400)
+  })
+}
+
 export function createProjectionWindow(
   outputId: string,
   displayId: number | null,
-  windowed = false
+  windowed = false,
+  name?: string
 ): BrowserWindow {
   /*
    * `windowed` opens a framed window the operator can drag — a rehearsal on
@@ -339,7 +419,11 @@ export function createProjectionWindow(
     ...bounds,
     frame: windowed,
     show: false,
-    title: 'AutoSermon Output',
+    // A movable output shows in the taskbar and Alt-Tab (skipTaskbar below); its
+    // name is what tells two of them apart there. A display-bound one is hidden
+    // from both, so its title is never seen, but still names the screen for
+    // anything that reads window titles (automation, a screen reader).
+    title: name ? `AutoSermon — ${name}` : 'AutoSermon Output',
     ...windowIcon(),
     backgroundColor: '#000000',
     skipTaskbar: !windowed,
@@ -371,6 +455,11 @@ export function createProjectionWindow(
   }
   win.setMenuBarVisibility(false)
 
+  // projection.html's own <title> would otherwise overwrite the output's name
+  // the moment the page finishes loading, the way a browser tab's title follows
+  // the page it shows.
+  win.on('page-title-updated', (e) => e.preventDefault())
+
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
     if (!windowed) {
@@ -388,12 +477,15 @@ export function createProjectionWindow(
       outputDisplays.delete(outputId)
     }
   })
+  reviveOnCrash(win, `output ${outputId}`)
 
   hardenNavigation(win)
   loadPage(win, 'projection', outputId)
 
   projectionWindows.set(outputId, win)
-  outputDisplays.set(outputId, displayId)
+  // A movable window belongs to no monitor, whatever monitor it was opened on:
+  // unplugging that one must not close it, nor drag it back when it is moved.
+  outputDisplays.set(outputId, windowed ? null : displayId)
   return win
 }
 
@@ -631,6 +723,11 @@ export function initWindows(deps: WindowsDeps): void {
   if (displaysWired) return
   displaysWired = true
 
+  // So a screen whose page dies mid-shutdown is not "revived" into a quit app.
+  app.on('before-quit', () => {
+    quitting = true
+  })
+
   const notify = (): void => {
     const displays = listDisplays()
 
@@ -647,10 +744,7 @@ export function initWindows(deps: WindowsDeps): void {
         projectionWindows.delete(outputId)
         continue
       }
-      const bounds = win.getBounds()
-      const onDisplay = displays.find(
-        (d) => bounds.x >= d.bounds.x && bounds.x < d.bounds.x + d.bounds.width
-      )
+      const onDisplay = displayHolding(win.getBounds(), displays)
       const owned = outputDisplays.get(outputId)
       if (owned === undefined || owned === null) continue
       const target = displays.find((d) => d.id === owned)

@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { SearchResult } from '@shared/types'
+import { quickSearchMode } from '@shared/bible-search'
 import { useStore } from '@/store'
 import { Button, Kbd, SearchIcon, Spinner, cx } from '@/components/ui'
 import s from './overlays.module.css'
@@ -88,6 +89,7 @@ export const CommandPalette: React.FC = () => {
   const setOverlay = useStore((st) => st.setOverlay)
   const translation = useStore((st) => st.translation)
   const threshold = useStore((st) => st.settings?.bible.threshold ?? 80)
+  const searchMode = useStore((st) => st.settings?.bible.searchMode)
 
   const [q, setQ] = useState('')
   const [hits, setHits] = useState<Hit[]>([])
@@ -163,7 +165,7 @@ export const CommandPalette: React.FC = () => {
           const found = await api['bible:search']({
             text: trimmed,
             translation,
-            mode: 'auto',
+            mode: quickSearchMode(searchMode),
             threshold,
             limit: 6
           })
@@ -176,7 +178,7 @@ export const CommandPalette: React.FC = () => {
       })()
     }, 120)
     return () => clearTimeout(timer)
-  }, [open, trimmed, short, translation, threshold, reload])
+  }, [open, trimmed, short, translation, threshold, searchMode, reload])
 
   /* "Title and slide content" off = titles only, so drop slide-body matches. */
   const filtered = useMemo(() => {

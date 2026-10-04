@@ -29,8 +29,9 @@ describe('openDialogRequest', () => {
   })
 
   it('leaves every caller that passes a boolean exactly where it was', () => {
-    // MediaDock passes true for several files, TimerScreen and MediaModal pass
-    // false for one, and the settings pages pass nothing but the filters.
+    // MediaDock passes true for several files, and TimerScreen and MediaModal
+    // pass false for one. The two settings folder pickers pass { directory: true }
+    // (spec 123 proves what they ask for).
     expect(openDialogRequest(true).properties).toEqual(['openFile', 'multiSelections'])
     expect(openDialogRequest(false).properties).toEqual(['openFile'])
     expect(openDialogRequest(undefined).properties).toEqual(['openFile'])

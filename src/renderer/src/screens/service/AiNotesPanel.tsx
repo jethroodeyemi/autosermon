@@ -6,7 +6,7 @@
  * the follow-up. Off by default, so the panel doubles as the pitch for turning
  * it on.
  */
-import React, { useCallback, useState } from 'react'
+import React, { useCallback } from 'react'
 import type { AiNote, Id } from '@shared/types'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
@@ -35,7 +35,6 @@ export const AiNotesPanel: React.FC = () => {
 
   const { menu, openAt } = useMenu()
   const { push } = useToast()
-  const [starred, setStarred] = useState<Set<Id>>(new Set())
 
   // The provider the notes will actually use: the chosen one, else the first
   // connected one. Unknown until the list is read, and then not warned about.
@@ -46,38 +45,51 @@ export const AiNotesPanel: React.FC = () => {
   }, [enabled, patchSettings])
 
   const send = useCallback(
-    (note: AiNote) => {
-      void goLive({ type: 'note', note }, null)
-      push('success', 'Note sent to the output.')
+    async (note: AiNote) => {
+      try {
+        await goLive({ type: 'note', note }, null)
+        push('success', 'Note sent to the output.')
+      } catch (err) {
+        push('error', `Could not send the note to the output. ${err instanceof Error ? err.message : ''}`.trim())
+      }
     },
     [goLive, push]
   )
 
+  /*
+   * Starred on the note itself, in the store — the same field the Bible
+   * screen's Detected panel reads and writes — not in state local to this
+   * panel. Local state lost the star the moment the sidebar switched tabs,
+   * and the assistant, which reads `aiNotes` from the store, never saw it
+   * starred at all.
+   */
   const star = useCallback((id: Id) => {
-    setStarred((prev) => {
-      const next = new Set(prev)
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
+    useStore.setState((st) => ({
+      aiNotes: st.aiNotes.map((n) => (n.id === id ? { ...n, starred: !n.starred } : n))
+    }))
   }, [])
+
+  const copyText = useCallback(
+    async (text: string) => {
+      try {
+        await window.autosermon['system:clipboardWrite'](text)
+        push('success', 'Note copied.')
+      } catch {
+        push('error', 'Could not write to the clipboard.')
+      }
+    },
+    [push]
+  )
 
   const noteMenu = useCallback(
     (note: AiNote): MenuItemSpec[] => [
-      { label: 'Send to output', onSelect: () => send(note) },
-      {
-        label: 'Copy text',
-        right: keyLabel('Mod+C'),
-        onSelect: () => {
-          void window.autosermon['system:clipboardWrite'](note.text)
-          push('info', 'Note copied.')
-        }
-      },
-      { label: starred.has(note.id) ? 'Remove star' : 'Star note', onSelect: () => star(note.id) },
+      { label: 'Send to output', onSelect: () => void send(note) },
+      { label: 'Copy text', right: keyLabel('Mod+C'), onSelect: () => void copyText(note.text) },
+      { label: note.starred ? 'Remove star' : 'Star note', onSelect: () => star(note.id) },
       { sep: true },
       { label: 'Bible & AI settings', onSelect: () => setSettingsPage('bible') }
     ],
-    [push, send, setSettingsPage, star, starred]
+    [copyText, send, setSettingsPage, star]
   )
 
   return (
@@ -124,7 +136,7 @@ export const AiNotesPanel: React.FC = () => {
         <>
           <div className={s.notesList}>
             {notes.map((note) => {
-              const isStarred = starred.has(note.id) || note.starred
+              const isStarred = note.starred
               return (
                 <article
                   key={note.id}
@@ -148,13 +160,14 @@ export const AiNotesPanel: React.FC = () => {
                       type="button"
                       className={cx(s.starBtn, isStarred && s.starOn)}
                       title={isStarred ? 'Remove star' : 'Star note'}
+                      aria-label={isStarred ? 'Remove star' : 'Star note'}
                       aria-pressed={isStarred}
                       onClick={() => star(note.id)}
                     >
                       {isStarred ? '★' : '☆'}
                     </button>
                     <span className="spacer" />
-                    <Button variant="golive" onClick={() => send(note)}>
+                    <Button variant="golive" onClick={() => void send(note)}>
                       Send to output
                     </Button>
                   </div>

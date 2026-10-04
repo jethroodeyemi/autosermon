@@ -334,20 +334,6 @@ test.describe("update button and What's new", () => {
     await expect(h.page.getByRole('button', { name: 'Try again' })).toBeVisible()
   })
 
-  test('changing the update channel is acted on at once, not at the next launch', async () => {
-    await setUpdate({ state: 'idle' })
-    await h.page.evaluate(() => {
-      const store = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string) => void } } }).__STORE__
-      store.getState().setSettingsPage('version')
-    })
-    await h.page.waitForTimeout(300)
-    await h.page.getByTitle('Update channel', { exact: true }).selectOption('beta')
-    // A test build has no updater, so the answer is that it cannot check —
-    // given straight away, which is the point: nothing waits for a restart.
-    await expect(h.page.getByText('Updates are disabled in development builds.')).toBeVisible()
-    await invoke(h.page, 'settings:patch', { version_channel: 'main' })
-  })
-
   test('a release with no notes points to the website instead of showing nothing', async () => {
     await setUpdate({ state: 'available', version: '2.2.0' })
     await button().click()

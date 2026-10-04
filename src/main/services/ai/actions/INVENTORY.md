@@ -451,6 +451,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `app:openPath` | `open_app_folder` |  |
 | `app:menu` | — | The title bar’s menu. Every entry in it is an action of its own here. |
 | `app:menuClick` | — | The title bar’s menu. Every entry in it is an action of its own here. |
+| `app:edit` | — | Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly. |
 | `app:checkUpdates` | `check_updates` |  |
 | `app:downloadUpdate` | `download_update` |  |
 | `app:installUpdate` | `install_update` |  |
@@ -552,6 +553,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `bible:compare` | read `compare` |  |
 | `bible:buildIndex` | `build_search_index` |  |
 | `bible:buy` | `buy_translation` |  |
+| `bible:exportDetections` | — | A text file of this session’s own detected verses; the assistant already reads every one of them whole through read scope "detections" and can give them back in its own reply, which does not need a file. |
 | `transcribe:start` | `start_service`, `start_transcription` |  |
 | `transcribe:stop` | `stop_transcription` |  |
 | `transcribe:pushAudio` | — | The window’s microphone stream to the recogniser, not something a person does. |
@@ -771,6 +773,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setBibleSearchLocal` | `set_setting` | |
 | `setUpdateHistory` | `set_setting` | |
 | `clearHistory` | — | Clears the Chat tab’s past searches on screen; nothing is kept to lose or change. |
+| `addToHistory` | — | Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand. |
 | `refreshTimer` | — | The window following the Timer; it does so on every change. |
 | `setOverlay` | `open_window`, `open_layout_editor` | |
 | `closeOverlays` | `close_windows` | |

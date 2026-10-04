@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
+import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
@@ -460,8 +461,9 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
   { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
+  // As many as Settings → Transcription offers. Nothing bounded it, so a hold count of a million was kept.
+  { path: ['voice', 'requests', 'holdRenewals'], lo: 1, hi: 10 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  { path: ['display', 'web', 'port'], lo: 1024, hi: 65535 },
   // Was ['display','timerFontSize'], a path that has never existed: the bound
   // silently applied to nothing, and a hand-edited file could put 1,000,000pt
   // type on the congregation's screen.
@@ -479,6 +481,9 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
+  // An unknown request mode used to behave as 'act', the one that changes the screens.
+  { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'] },
+  { path: ['voice', 'requests', 'song'], values: ['off', 'suggest'] },
   {
     path: ['transcription', 'cloudProvider'],
     // Deepgram and AssemblyAI were listed but never usable, and Cloud only counts
@@ -498,8 +503,7 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
     values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
   },
   { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
-  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] },
-  { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+  { path: ['recorder', 'naming'], values: ['session-timestamp', 'timestamp'] }
 ]
 
 /**
@@ -548,11 +552,13 @@ const setAt = (obj: Record<string, unknown>, path: string[], value: unknown): vo
  * from an imported file, the LAN API and a restored backup, none of which this
  * app wrote.
  *
- * Arrays and null-valued defaults are left alone: their shapes vary by key and
- * their own readers already cope.
+ * A list is a list: a value that is not one is the default. What is inside a
+ * list varies by key (sanitize checks the lists of text); null-valued defaults
+ * are left alone.
  */
 function conform(value: unknown, base: unknown): unknown {
-  if (base === null || Array.isArray(base)) return value
+  if (Array.isArray(base)) return Array.isArray(value) ? value : base
+  if (base === null) return value
   if (typeof base === 'object') {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return base
     const out = value as Record<string, unknown>
@@ -564,9 +570,51 @@ function conform(value: unknown, base: unknown): unknown {
   return typeof value === typeof base ? value : base
 }
 
-function sanitize(next: Settings): Settings {
+/**
+ * Lists of text. A list of anything else is the empty list, and an entry that
+ * is not text is dropped, so a reader can walk one without checking each.
+ */
+const TEXT_LISTS: string[][] = [
+  ['network', 'syncPeers'],
+  ['bible', 'starred'],
+  ['voice', 'requests', 'deskWords']
+]
+
+/**
+ * The digits of a PIN, and nothing else, up to eight. A phone page's PIN
+ * field takes digits only, so a PIN with a letter in it could never be typed.
+ */
+const digitsOf = (value: unknown): string => (typeof value === 'string' ? value.replace(/\D/g, '').slice(0, 8) : '')
+
+function sanitize(next: Settings, previous?: Settings): Settings {
   const base = defaultSettings() as unknown as Record<string, unknown>
   const out = conform(next, base) as Record<string, unknown>
+
+  for (const path of TEXT_LISTS) {
+    const list = at(out, path)
+    if (list === undefined) continue
+    const kept = Array.isArray(list) ? list.filter((entry): entry is string => typeof entry === 'string') : []
+    setAt(out, path, kept)
+  }
+
+  /*
+   * A phone PIN is 4 to 8 digits.
+   *
+   * The Settings page holds the line, but the same value arrives from the
+   * assistant, an imported file and a restored backup. A remote PIN too short
+   * to hold keeps the one it had; the upload page's PIN has no minimum.
+   */
+  {
+    const remote = at(out, ['network', 'remote'])
+    if (remote && typeof remote === 'object') {
+      const pin = digitsOf((remote as Record<string, unknown>).pin)
+      ;(remote as Record<string, unknown>).pin = pin.length >= 4 ? pin : pin.length === 0 ? '' : (previous?.network.remote.pin ?? '')
+    }
+    const media = at(out, ['network', 'remoteMedia'])
+    if (media && typeof media === 'object') {
+      ;(media as Record<string, unknown>).pin = digitsOf((media as Record<string, unknown>).pin)
+    }
+  }
 
   for (const { path, lo, hi } of RANGES) {
     const current = at(out, path)
@@ -610,11 +658,17 @@ function sanitize(next: Settings): Settings {
   // Cameras and switching rules are lists the checks above do not look inside.
   out.stream = coerceStreamSettings(out.stream)
 
+  // Song groups are a list too: a colour that is not one, or a key switched on with nothing to press.
+  const songs = out.songs
+  if (typeof songs === 'object' && songs !== null) {
+    ;(songs as Record<string, unknown>).groups = coerceSongGroups((songs as Record<string, unknown>).groups)
+  }
+
   return out as unknown as Settings
 }
 
 async function applyPatch(patch: unknown): Promise<Settings> {
-  const next = sanitize(deepMerge(current, patch))
+  const next = sanitize(deepMerge(current, patch), current)
   next.version = SETTINGS_VERSION
   current = syncHasKey(next)
   scheduleSave()
@@ -676,7 +730,8 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
     // backup can hold values this build no longer accepts — a transcription
     // mode that has been removed, say — and those would otherwise start the
     // app in a state no control can produce.
-    current = syncHasKey(sanitize(deepMerge(defaultSettings(), migrateSettings(stored))))
+    const loaded = sanitize(deepMerge(defaultSettings(), migrateSettings(stored)))
+    current = syncHasKey(loaded)
   } else {
     current = syncHasKey(defaultSettings())
   }

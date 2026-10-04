@@ -35,11 +35,11 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'transcription.sampleRate': g('transcription', 'Microphone capture rate in Hz.', { values: ['16000', '44100', '48000'] }),
   'transcription.keepHistory': g('transcription', 'Keep past transcripts.'),
   'transcription.historyDays': g('transcription', 'Days transcripts are kept.', { min: 1, max: 3650 }),
-  'transcription.silenceTimeout': g('transcription', 'Seconds of silence before a line is closed.', { min: 1, max: 600 }),
+  'transcription.silenceTimeout': g('transcription', 'Seconds of silence before a line is closed.', { min: 1, max: 120 }),
   'transcription.beamSize': g('transcription', 'Local decoding beam (1 is fastest).', { min: 1, max: 8 }),
 
   /* Bible & AI */
-  'bible.searchMode': g('bible', 'Scripture search online (meaning, uses the AI provider) or offline (words).', { values: ['online', 'offline'] }),
+  'bible.searchMode': g('bible', 'Scripture search online (also by meaning, uses the AI provider) or offline (words and references only); the command palette, the LAN API and the assistant follow it.', { values: ['online', 'offline'] }),
   'bible.updateHistory': g('bible', 'Keep past searches in the Chat tab.'),
   'bible.threshold': g('bible', 'How close a search match must be, 0–100.', { min: 0, max: 100 }),
   'bible.paraphrase.enabled': g('bible', 'Detect verses that are paraphrased, not only read by reference.'),
@@ -47,15 +47,15 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.paraphrase.model': g('bible', 'AI ranking model: the fastest for the provider, or the provider’s default model.', { values: ['fast', 'default'] }),
   'bible.paraphrase.strict': g('bible', 'Strict paraphrase matching.'),
   'bible.paraphrase.threshold': g('bible', 'How sure a paraphrase must be to show, 0–100.', { min: 0, max: 100 }),
-  'bible.paraphrase.minChunkWords': g('bible', 'Shortest stretch of words checked.', { min: 1, max: 200 }),
-  'bible.paraphrase.maxChunkWords': g('bible', 'Longest stretch of words checked (0: no limit).', { min: 0, max: 400 }),
+  'bible.paraphrase.minChunkWords': g('bible', 'Shortest stretch of words checked.', { min: 0, max: 100 }),
+  'bible.paraphrase.maxChunkWords': g('bible', 'Longest stretch of words checked (0: no limit).', { min: 0, max: 200 }),
   'bible.paraphrase.priorChunks': g('bible', 'Context lines checked with each.', { min: 0, max: 20 }),
   'bible.aiNotes.enabled': g('bible', 'Write AI notes (points, quotes, applications) from the sermon.'),
   'bible.aiNotes.guidance': g('bible', 'Guidance for how AI notes are written.'),
   'bible.general.followNamedVersion': g('bible', 'Switch to a version the preacher names, if installed.'),
   'bible.general.followNewDetections': g('bible', 'Jump the Detected panel to each new verse.'),
-  'bible.general.addDetectedToHistory': g('bible', 'Add detected verses to the history.'),
-  'bible.general.addDetectedToChatOnGoLive': g('bible', 'Add a verse to Chat when it goes live.'),
+  'bible.general.addDetectedToHistory': g('bible', 'Add detected verses to the search history.'),
+  'bible.general.addDetectedToChatOnGoLive': g('bible', 'Add a detected verse to the search history when it is sent live.'),
   'bible.general.followLiveInBibleTab': g('bible', 'The Bible tab follows what is live.'),
   'bible.general.openBibleOnGoLive': g('bible', 'Open the Bible tab when a verse goes live.'),
   'bible.general.goLiveOnEnter': g('bible', 'Enter in search sends the verse live.'),
@@ -77,7 +77,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Outputs */
   'display.web.enabled': g('display', 'The web display: the program in any browser on the network.'),
-  'display.web.port': g('display', 'Web display port.', { min: 1024, max: 65535 }),
   'display.web.outputId': g('display', 'The screen whose look the web display copies (null: the first that is on).'),
   'display.timer.show': g('display', 'Show the timer on the audience screens.'),
   'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 20, max: 600 }),
@@ -162,7 +161,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Account, version, look */
   'account.checkIn': g('account', 'The daily anonymous check-in.'),
-  version_channel: g('version', 'Update channel.', { values: ['main', 'beta', 'nightly'] }),
   'ui.theme': g('account', 'The app’s colours: dark or light.', { values: ['dark', 'light'] }),
   'ui.thumbWidth': g('account', 'Slide thumbnail width in pixels.', { min: 80, max: 600 }),
   'ui.view': g('account', 'Slides as a grid or a list.', { values: ['grid', 'list'] })

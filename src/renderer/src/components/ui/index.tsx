@@ -286,23 +286,32 @@ export const CardBody: React.FC<React.PropsWithChildren<{ className?: string; st
   </div>
 )
 
-/** A settings row: label + description on the left, control on the right. */
+/**
+ * A settings row: label + description on the left, control on the right.
+ *
+ * A row a click would normally act on (`onClick`) stays a real `<button>`
+ * when `disabled` takes the handler away, so it keeps the disabled semantics
+ * (and the native `:disabled` state Playwright's `toBeDisabled()` and a
+ * screen reader both look for) instead of silently becoming an inert `<div>`.
+ */
 export const Row: React.FC<{
   label?: React.ReactNode
   desc?: React.ReactNode
   children?: React.ReactNode
   onClick?: () => void
+  disabled?: boolean
   title?: string
   className?: string
   style?: React.CSSProperties
-}> = ({ label, desc, children, onClick, title, className, style }) => {
-  const Tag = (onClick ? 'button' : 'div') as 'div'
+}> = ({ label, desc, children, onClick, disabled, title, className, style }) => {
+  const isButton = Boolean(onClick) || disabled
+  const Tag = (isButton ? 'button' : 'div') as 'div'
   return (
     <Tag
-      className={cx(s.row, onClick && s.rowButton, className)}
+      className={cx(s.row, isButton && s.rowButton, className)}
       title={title}
       style={style}
-      {...(onClick ? { onClick, type: 'button' as const } : {})}
+      {...(isButton ? { onClick, disabled, type: 'button' as const } : {})}
     >
       {(label || desc) && (
         <span className={s.rowLabel}>
@@ -651,6 +660,15 @@ export const Popover: React.FC<
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
+    /*
+     * On 'click', not 'mousedown': the button that opens this popover is
+     * outside `ref`, so mousedown closed it a beat before its own click
+     * handler ran — and a toggle button's handler reads the state react just
+     * set (now closed) and flips it, reopening the popover the same click
+     * was meant to close. 'click' fires on the trigger's own listener first
+     * (document order puts a React root below `document`), so a toggle
+     * closes there and this only catches an actual outside click.
+     */
     const onDown = (e: MouseEvent): void => {
       if (ref.current && !ref.current.contains(e.target as Node)) onClose()
     }
@@ -658,11 +676,11 @@ export const Popover: React.FC<
       if (e.key === 'Escape') onClose()
     }
     // Defer so the click that opened the popover does not immediately close it.
-    const t = setTimeout(() => document.addEventListener('mousedown', onDown), 0)
+    const t = setTimeout(() => document.addEventListener('click', onDown), 0)
     document.addEventListener('keydown', onKey)
     return () => {
       clearTimeout(t)
-      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('click', onDown)
       document.removeEventListener('keydown', onKey)
     }
   }, [open, onClose])
@@ -1030,7 +1048,8 @@ export const RangeField: React.FC<{
   onChange: (n: number) => void
   width?: number
   title?: string
-}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title }) => (
+  disabled?: boolean
+}> = ({ value, min = 0, max = 100, step = 1, unit = '', onChange, width = 220, title, disabled }) => (
   <>
     <input
       type="range"
@@ -1039,6 +1058,7 @@ export const RangeField: React.FC<{
       step={step}
       value={value}
       title={title}
+      disabled={disabled}
       onChange={(e) => onChange(Number(e.target.value))}
       style={{ width }}
     />

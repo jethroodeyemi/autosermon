@@ -12,7 +12,9 @@ import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, Kbd, useToast } from '@/components/ui'
 import { InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
-import { chordFromEvent, isMac } from '@/lib/chord'
+import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER } from '@shared/keyClash'
+import { chordFromEvent, isMac, keyPlatform } from '@/lib/chord'
+import { useKeyCapture } from '@/lib/keyCapture'
 import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 
 /** Stored in the hotkey map so it persists with everything else. */
@@ -56,6 +58,21 @@ export const formatChord = (chord: string): string =>
     .join(isMac ? ' ' : ' + ')
 
 
+export const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)
+
+/**
+ * Why `chord` cannot be `id`'s key, or null when it can: another shortcut, a
+ * menu command, a menu of the title bar or a song's section key has it already
+ * (shared/keyClash.ts), or the shortcut works inside text boxes and needs Ctrl.
+ */
+export function keyProblem(id: string, chord: string, settings: Pick<Settings, 'hotkeys' | 'songs'>): string | null {
+  if (NEEDS_MODIFIER.includes(id) && isTypingChord(chord)) {
+    return `${labelOf(id)} needs ${isMac ? '⌘ or ⌥' : 'Ctrl or Alt'}, or a function key.`
+  }
+  const clash = hotkeyClash(id, chord, settings, keyPlatform)
+  return clash ? `${formatChord(chord)} is already used by ${clashName(clash, labelOf)}.` : null
+}
+
 export const HotkeysPage: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
@@ -64,9 +81,10 @@ export const HotkeysPage: React.FC = () => {
   const [resetOpen, setResetOpen] = useState(false)
 
   const hotkeys = settings?.hotkeys ?? {}
+  useKeyCapture(arming !== null)
 
   useEffect(() => {
-    if (!arming) return
+    if (!arming || !settings) return
     const onKey = (e: KeyboardEvent): void => {
       e.preventDefault()
       e.stopPropagation()
@@ -76,12 +94,10 @@ export const HotkeysPage: React.FC = () => {
       }
       const chord = chordFromEvent(e)
       if (!chord) return
-      const clash = Object.entries(hotkeys).find(
-        ([id, binding]) => id !== arming && id !== VOICE_KEY && binding.enabled && binding.key === chord
-      )
       setArming(null)
-      if (clash) {
-        push('error', `${formatChord(chord)} is already used by ${LABELS[clash[0]]?.label ?? humanise(clash[0])}.`)
+      const problem = keyProblem(arming, chord, settings)
+      if (problem) {
+        push('error', problem)
         return
       }
       const next: Settings['hotkeys'] = { ...hotkeys, [arming]: { ...hotkeys[arming], key: chord } }
@@ -89,7 +105,7 @@ export const HotkeysPage: React.FC = () => {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [arming, hotkeys, patchSettings, push])
+  }, [arming, hotkeys, patchSettings, push, settings])
 
   if (!settings) return <PageBusy />
 
@@ -97,6 +113,12 @@ export const HotkeysPage: React.FC = () => {
   const voice = hotkeys[VOICE_KEY]?.enabled ?? false
 
   const setEnabled = (id: string, enabled: boolean): void => {
+    // Turning one on gives its key back, so it is checked as a new key is.
+    const problem = enabled && hotkeys[id].key ? keyProblem(id, hotkeys[id].key, settings) : null
+    if (problem) {
+      push('error', problem)
+      return
+    }
     void patchSettings({ hotkeys: { ...hotkeys, [id]: { ...hotkeys[id], enabled } } })
   }
 

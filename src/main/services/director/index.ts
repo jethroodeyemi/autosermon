@@ -1985,8 +1985,16 @@ const mod: ServiceModule = {
     context.handle('director:use', async (schedule: Id | null, playlist: Id | null) => {
       scheduleId = schedule
       playlistId = playlist
-      await reload()
+      /*
+       * Reset before reloading, not after: `reload` ends with its own
+       * `publish()`, which otherwise went out carrying the OLD tracker's
+       * segment and held flag — the reset that followed was never
+       * broadcast, only returned to this call's own caller. Every other
+       * window (and this one's background store subscription) kept the
+       * stale segment until something else happened to publish again.
+       */
       tracker.reset()
+      await reload()
       return state()
     })
 

@@ -486,7 +486,8 @@ export interface AppState {
   /** A menu-bar command waiting for the screen that carries it out (New playlist, New item). */
   menuRequest: 'playlist:new' | 'item:new' | null
   transcriptHistoryOpen: boolean
-  compareOpen: { ref: string } | null
+  /** `translations`, when given, is what to show instead of [translation, ...starred] — see VerseActions.compare. */
+  compareOpen: { ref: string; translations?: string[] } | null
   /** Quick edit target: the slide whose text is being corrected in place. */
   quickEdit: { itemId: Id; slideIndex: number } | null
   shortcutsOpen: boolean
@@ -651,13 +652,20 @@ export interface AppActions {
 
   /* scripture */
   setTranslation: (t: string) => Promise<void>
-  runSearch: (query: string) => Promise<void>
+  /**
+   * `force` runs this one search online or offline regardless of the saved
+   * default, without changing it — "Try online" on a dry search is a retry,
+   * not a switch to flip for every search after.
+   */
+  runSearch: (query: string, force?: 'offline' | 'online') => Promise<void>
   loadChapter: (ref: string) => Promise<void>
   setBibleRef: (r: string) => void
   setCurrentVerse: (i: number) => void
   setBibleSearchLocal: (local: boolean) => void
   setUpdateHistory: (on: boolean) => void
   clearHistory: () => void
+  /** Appends a result set to the Chat tab's search history, unless it repeats the last entry. */
+  addToHistory: (query: string, verses: Verse[]) => void
 
   /* timer */
   refreshTimer: () => Promise<void>
@@ -690,7 +698,7 @@ export interface AppActions {
 
   /* infra */
   refreshServer: () => Promise<void>
-  refreshProviders: () => Promise<void>
+  refreshProviders: (fresh?: boolean) => Promise<void>
 }
 
 export type Store = AppState & AppActions
@@ -1010,6 +1018,15 @@ export const useStore = create<Store>()(
             return { detections: [merged, ...st.detections.filter((_, i) => i !== was)] }
           })
           /*
+           * A new card is mirrored into the Chat tab's search history, on every
+           * screen. This used to run in the Detected panel, so it only worked
+           * while the Bible screen was open; a church that works from Slides
+           * during the sermon found the history empty afterwards.
+           */
+          if (get().detections[0]?.id === e.detection.id && get().settings?.bible.general.addDetectedToHistory) {
+            get().addToHistory(e.detection.ref, e.detection.verses)
+          }
+          /*
            * Auto live sends a reference out; it does not send out a guess.
            *
            * A direct detection is a chapter and verse the preacher said, and
@@ -1108,7 +1125,12 @@ export const useStore = create<Store>()(
                 heardAt: e.detection.heardAt,
                 settled: e.detection.settled
               }
-            )
+            ).then(() => {
+              // "…when sent live" is true of Auto live too, not only of a click.
+              if (get().settings?.bible.general.addDetectedToChatOnGoLive) {
+                get().addToHistory(e.detection.ref, e.detection.verses)
+              }
+            })
           }
           break
         case 'transcription:version': {
@@ -1901,16 +1923,17 @@ export const useStore = create<Store>()(
       await get().loadChapter(get().bibleRef)
     },
 
-    async runSearch(query) {
+    async runSearch(query, force) {
       const q = query.trim()
       if (!q) return
       const id = newId()
       set((st) => ({ chatEntries: [...st.chatEntries, { id, query: q, results: [], at: Date.now(), loading: true }] }))
       try {
+        const local = force ? force === 'offline' : get().bibleSearchLocal
         const results = await api()['bible:search']({
           text: q,
           translation: get().translation,
-          mode: get().bibleSearchLocal ? 'text' : 'ai',
+          mode: local ? 'text' : 'ai',
           threshold: get().settings?.bible.threshold ?? 80,
           limit: 40
         })
@@ -1969,6 +1992,15 @@ export const useStore = create<Store>()(
       void get().patchSettings({ bible: { updateHistory } })
     },
     clearHistory: () => set({ chatEntries: [] }),
+    addToHistory: (query, verses) => {
+      if (verses.length === 0) return
+      set((st) => {
+        const last = st.chatEntries[st.chatEntries.length - 1]
+        if (last && last.query === query && !last.loading) return st
+        const results = verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
+        return { chatEntries: [...st.chatEntries, { id: newId(), query, results, at: Date.now() }] }
+      })
+    },
 
     /* -------------------------------------------------------- timer */
 
@@ -2148,9 +2180,9 @@ export const useStore = create<Store>()(
       set({ server: await api()['server:status']() })
     },
 
-    async refreshProviders() {
+    async refreshProviders(fresh) {
       try {
-        const [providers, reach] = await Promise.all([api()['ai:providers'](), api()['ai:reach']()])
+        const [providers, reach] = await Promise.all([api()['ai:providers'](fresh === true), api()['ai:reach']()])
         set({ aiProviders: providers, aiReach: reach })
       } catch {
         set({ aiProviders: [] })

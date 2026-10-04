@@ -7,7 +7,7 @@
  * nothing else changes shape.
  */
 
-import type { AppMenuItem } from './chrome'
+import type { AppMenuItem, EditCommand } from './chrome'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -97,7 +97,7 @@ export interface ServerStatus {
   sync: {
     mode: 'off' | 'master' | 'slave' | 'peer'
     /** `entry` is the address as typed in settings; `url` is what it resolved to. */
-    peers: Array<{ url: string; entry: string; connected: boolean }>
+    peers: Array<{ url: string; entry: string; connected: boolean; refused?: boolean }>
   }
 }
 
@@ -357,6 +357,8 @@ export interface ApiSchema {
   'app:menu': () => Promise<AppMenuItem[]>
   /** Runs the menu entry at `path`, exactly as choosing it from the system menu would. */
   'app:menuClick': (path: number[]) => Promise<void>
+  /** An Edit command on the field that has the focus: the window's own undo, cut, paste and the rest. */
+  'app:edit': (command: EditCommand) => Promise<void>
   'app:checkUpdates': () => Promise<void>
   /** Downloads a found update without installing it, so the operator picks the restart. */
   'app:downloadUpdate': () => Promise<void>
@@ -493,7 +495,11 @@ export interface ApiSchema {
     templateId: Id | null,
     draft?: TextTemplate
   ) => Promise<{ slides: Slide[]; warning?: string }>
-  'doc:openDialog': (filters: Array<{ name: string; extensions: string[] }>, multi?: boolean) => Promise<OpenDialogResult>
+  /** `true` for several files; `{ directory: true }` for a folder picker. */
+  'doc:openDialog': (
+    filters: Array<{ name: string; extensions: string[] }>,
+    multi?: boolean | { multi?: boolean; directory?: boolean }
+  ) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
   'doc:backup': () => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
@@ -573,6 +579,8 @@ export interface ApiSchema {
   'bible:search': (q: SearchQuery) => Promise<SearchResult[]>
   'bible:compare': (ref: string, translations: string[]) => Promise<Record<string, Verse[]>>
   'bible:buildIndex': (translation: string) => Promise<{ ok: boolean; vectors: number }>
+  /** Writes the detected-verses text the Bible screen built to a file the operator chooses. */
+  'bible:exportDetections': (text: string) => Promise<SaveDialogResult>
 
   /* ----- transcription ----- */
   'transcribe:start': (mode?: TranscriptionMode) => Promise<void>
@@ -872,7 +880,8 @@ export interface ApiSchema {
   'atem:command': (command: import('./types').AtemCommand) => Promise<void>
 
   /* ----- ai ----- */
-  'ai:providers': () => Promise<AiProviderInfo[]>
+  /** `fresh` asks every connected provider for its models again, past the five-minute cache. */
+  'ai:providers': (fresh?: boolean) => Promise<AiProviderInfo[]>
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
   'ai:complete': (req: AiCompletionRequest) => Promise<AiCompletionResponse>
   'ai:cancel': (signalId: string) => Promise<void>
@@ -945,7 +954,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:setUnsaved', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick',
+  'app:info', 'app:quit', 'app:setUnsaved', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',
@@ -972,6 +981,7 @@ export const API_KEYS: ApiKey[] = [
   'stock:search', 'stock:save',
   'bible:translations', 'bible:catalog', 'bible:install', 'bible:uninstall', 'bible:importFile', 'bible:books',
   'bible:chapter', 'bible:verses', 'bible:parseRef', 'bible:search', 'bible:compare', 'bible:buildIndex',
+  'bible:exportDetections',
   'bible:buy',
   'transcribe:start', 'transcribe:stop', 'transcribe:pushAudio', 'transcribe:pushText', 'transcribe:newSession',
   'transcribe:requestUndo', 'transcribe:requestAccept',

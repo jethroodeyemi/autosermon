@@ -34,6 +34,7 @@ import type {
 } from '../../../shared/types'
 import { messageFields, messageValuesFrom, missingFields } from '../../../shared/messages'
 import { browsableMedia } from '../../../shared/media'
+import { quickSearchMode } from '../../../shared/bible-search'
 import { LAN_LICENSED_PER_REQUEST, VerseBudget } from '../bible/licensed'
 import type { SocketHub } from './sockets'
 import {
@@ -52,6 +53,8 @@ import {
 
 export const MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 const MAX_UPLOAD_FILES = 12
+/** The most a multipart part's header block may take, name and type included. */
+const MAX_PART_HEADER_BYTES = 16 * 1024
 const API_RATE_PER_SEC = 20
 const API_BURST = 40
 /** PIN tries: five, then one more every twelve seconds, so four digits cannot be walked. */
@@ -109,6 +112,8 @@ export interface Controls {
   timerStart: (seconds?: number) => Promise<void>
   timerPause: () => Promise<void>
   timerReset: (seconds?: number) => Promise<void>
+  /** Becomes the clock another desk is running: its mode, length, target and place (sync). */
+  timerAdopt: (state: TimerState) => Promise<void>
   timerSession: (sessionId: Id) => Promise<void>
 }
 
@@ -121,12 +126,13 @@ export interface HttpDeps {
   addresses: () => string[]
   port: () => number
   /**
-   * Live /remote sessions: token → the remote PIN it was issued for. A session
-   * whose PIN is no longer the one in settings is no session.
+   * Live /remote sessions: token → the remote PIN it was issued for, and when.
+   * A session whose PIN is no longer the one in settings is no session, nor
+   * is one older than its cookie.
    */
-  remoteSessions: Map<string, string>
-  /** Live PIN sessions for the media upload page. */
-  mediaSessions: Set<string>
+  remoteSessions: Sessions
+  /** Live PIN sessions for the media upload page, the same way. */
+  mediaSessions: Sessions
   /** Verse-number / translation-name flags the display page honours. */
   displayConfig: () => Record<string, unknown>
   /** Hand freshly uploaded files to the media library. */
@@ -163,25 +169,118 @@ const query = (req: Request, key: string): string | undefined => {
   return typeof value === 'string' ? value : undefined
 }
 
+/**
+ * How many a caller asked for: a whole number from 1 to `max`, else `fallback`.
+ * Zero, a negative number or text is the default, not a slice from the other end.
+ */
+export const countOf = (raw: string | undefined, fallback: number, max: number): number => {
+  const n = Math.trunc(Number(raw))
+  return Number.isFinite(n) && n >= 1 ? Math.min(max, n) : fallback
+}
+
 export const safeEqual = (a: string, b: string): boolean => {
   if (!a || !b || a.length !== b.length) return false
   return timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }
 
+/** How long a phone stays signed in: the life of the cookie it was given. */
+export const SESSION_MS = 12 * 60 * 60 * 1000
+
+/** A phone's sign-in: the PIN it was given for, and when. */
+export interface Session {
+  pin: string
+  at: number
+}
+
+/** Live sign-ins by token. */
+export type Sessions = Map<string, Session>
+
+/** Whether this session is still live, forgetting it once its time is up. */
+const sessionLive = (sessions: Sessions, token: string, now: number): Session | null => {
+  const session = sessions.get(token)
+  if (!session) return null
+  if (now - session.at >= SESSION_MS) {
+    sessions.delete(token)
+    return null
+  }
+  return session
+}
+
+/** Signs a phone in for `pin`, and forgets the sign-ins whose time is up. */
+const openSession = (sessions: Sessions, pin: string, now = Date.now()): string => {
+  for (const token of [...sessions.keys()]) sessionLive(sessions, token, now)
+  const token = randomUUID()
+  sessions.set(token, { pin, at: now })
+  return token
+}
+
 /**
  * Whether a /remote session token is live: issued for the remote PIN that is
- * set now. Shared with the /ws hub, which gives a signed-in phone the
- * transcript as well.
+ * set now, and not older than its cookie. Shared with the /ws hub, which gives
+ * a signed-in phone the transcript as well.
  */
 export const remoteSessionValid = (
-  sessions: ReadonlyMap<string, string>,
+  sessions: Sessions,
   token: string | undefined,
-  settings: Settings
+  settings: Settings,
+  now = Date.now()
 ): boolean => {
   const pin = settings.network.remote?.pin?.trim() ?? ''
   if (!pin || !token) return false
-  const issuedFor = sessions.get(token)
-  return issuedFor !== undefined && safeEqual(issuedFor, pin)
+  const session = sessionLive(sessions, token, now)
+  return session !== null && safeEqual(session.pin, pin)
+}
+
+/** Whether an upload-page token is live: issued for the upload PIN that is set now (none set: nothing to hold). */
+export const mediaSessionValid = (
+  sessions: Sessions,
+  token: string | undefined,
+  settings: Settings,
+  now = Date.now()
+): boolean => {
+  const pin = settings.network.remoteMedia?.pin?.trim() ?? ''
+  if (!pin) return true
+  if (!token) return false
+  const session = sessionLive(sessions, token, now)
+  return session !== null && safeEqual(session.pin, pin)
+}
+
+/**
+ * The host part of an address, without port or IPv6 mapping.
+ *
+ * Node reports a v4 caller over a dual-stack socket as ::ffff:127.0.0.1, and
+ * peers are configured as "host:port", so both sides need flattening before
+ * they can be compared at all.
+ */
+export const hostOf = (value: unknown): string => {
+  if (typeof value !== 'string') return ''
+  let host = value.trim().toLowerCase()
+  if (!host) return ''
+  // A v4 caller as a dual-stack socket reports it, before a URL parse turns it into hex.
+  const mapped = /^\[?::ffff:(\d{1,3}(?:\.\d{1,3}){3})\]?(?::\d+)?$/.exec(host)
+  if (mapped) return mapped[1]
+  // A bare IPv6 address has colons of its own and no port to take off; written so a URL can read it, it is one.
+  if (!host.startsWith('[') && !/^[a-z]+:\/\//.test(host) && host.split(':').length > 2) host = `[${host}]`
+  const withScheme = /^[a-z]+:\/\//.test(host) ? host : `x://${host}`
+  try {
+    host = new URL(withScheme).hostname
+  } catch {
+    host = host.replace(/:\d+$/, '')
+  }
+  host = host.replace(/^\[|\]$/g, '')
+  if (host.startsWith('::ffff:')) host = host.slice(7)
+  if (host === '::1') host = '127.0.0.1'
+  return host
+}
+
+/** Whether an address is a machine the operator listed as a peer (an entry that is not text lists nobody). */
+export const isListedPeer = (address: string, peers: unknown): boolean => {
+  const caller = hostOf(address)
+  if (!caller || !Array.isArray(peers)) return false
+  return peers.some((peer) => {
+    const host = hostOf(peer)
+    return host !== '' && host === caller
+  })
 }
 
 /** The cookies on a request, from its Cookie header. */
@@ -358,7 +457,16 @@ const parseMultipart = async (
           progress = true
         } else if (state === 'headers') {
           const end = buf.indexOf('\r\n\r\n')
-          if (end === -1) break
+          if (end === -1) {
+            // A part's headers are a line or two; never let a request make them an endless buffer.
+            if (buf.length > MAX_PART_HEADER_BYTES) {
+              throw Object.assign(new Error('part headers too large'), { status: 431 })
+            }
+            break
+          }
+          if (end > MAX_PART_HEADER_BYTES) {
+            throw Object.assign(new Error('part headers too large'), { status: 431 })
+          }
           const head = buf.subarray(0, end).toString('utf8')
           buf = buf.subarray(end + 4)
           const disp = /content-disposition:[^\r\n]*/i.exec(head)?.[0] ?? ''
@@ -606,9 +714,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
         res.status(401).type('html').send(remotePin(page, 'Incorrect PIN. Try again.'))
         return
       }
-      const token = randomUUID()
-      deps.remoteSessions.set(token, pin)
-      res.setHeader('Set-Cookie', `as_remote=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
+      const token = openSession(deps.remoteSessions, pin)
+      res.setHeader('Set-Cookie', `as_remote=${token}; Path=/; Max-Age=${SESSION_MS / 1000}; HttpOnly; SameSite=Strict`)
       res.redirect(303, page)
     }
 
@@ -658,12 +765,9 @@ export const createHttpApp = (deps: HttpDeps): Express => {
 
   /* ------------------------------------------------------------ media */
 
-  const mediaUnlocked = (req: Request): boolean => {
-    const pin = ctx.settings().network.remoteMedia.pin.trim()
-    if (!pin) return true
-    const token = cookies(req)['as_media']
-    return Boolean(token && deps.mediaSessions.has(token))
-  }
+  /** Whether this caller has the upload page open: no PIN set, or a sign-in for the PIN that is set now. */
+  const mediaUnlocked = (req: Request): boolean =>
+    mediaSessionValid(deps.mediaSessions, cookies(req)['as_media'], ctx.settings())
 
   app.get('/media', (req, res) => {
     const s = ctx.settings()
@@ -679,7 +783,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       mediaPage({
         version: deps.version,
         maxBytes: MAX_UPLOAD_BYTES,
-        accept: 'JPG, PNG, MP4, MOV',
+        accept: 'Photos, videos and audio',
         deviceName: ctx.settings().account.deviceName
       })
     )
@@ -701,9 +805,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     }
     const given = String(body(req).pin ?? '').trim()
     if (!pin || safeEqual(given, pin)) {
-      const token = randomUUID()
-      deps.mediaSessions.add(token)
-      res.setHeader('Set-Cookie', `as_media=${token}; Path=/; Max-Age=43200; HttpOnly; SameSite=Strict`)
+      const token = openSession(deps.mediaSessions, pin)
+      res.setHeader('Set-Cookie', `as_media=${token}; Path=/; Max-Age=${SESSION_MS / 1000}; HttpOnly; SameSite=Strict`)
       res.redirect(303, '/media')
       return
     }
@@ -744,10 +847,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
           await rm(file.tempPath, { force: true }).catch(() => undefined)
           continue
         }
-        const target = await uniquePath(ctx.paths.media, file.filename)
         try {
-          await rename(file.tempPath, target)
-          accepted.push(target)
+          accepted.push(await moveUnique(ctx.paths.media, file.tempPath, file.filename))
         } catch (err) {
           deps.log(`upload rename failed: ${String(err)}`)
           rejected.push(file.filename)
@@ -787,6 +888,13 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       }
       res.setHeader('Cache-Control', 'public, max-age=300')
       /*
+       * An uploaded picture is served from the same origin as the pages, and an
+       * SVG may carry script. Opened on its own it would run with the pages'
+       * reach; sandboxed it is a picture and nothing more. As an <img> or a
+       * background it was never able to run, so the screens are unaffected.
+       */
+      res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+      /*
        * Relative to the media root, so only the path inside it is checked for
        * dotfiles. Given the whole path, send refused every file on Linux, whose
        * profile lives under ~/.config.
@@ -800,49 +908,22 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   /* -------------------------------------------------------------- api */
 
   const api = express.Router()
-  /**
-   * The host part of an address, without port or IPv6 mapping.
-   *
-   * Node reports a v4 caller over a dual-stack socket as ::ffff:127.0.0.1, and
-   * peers are configured as "host:port", so both sides need flattening before
-   * they can be compared at all.
-   */
-  const hostOf = (value: string): string => {
-    let host = value.trim().toLowerCase()
-    if (!host) return ''
-    const withScheme = /^[a-z]+:\/\//.test(host) ? host : `x://${host}`
-    try {
-      host = new URL(withScheme).hostname
-    } catch {
-      host = host.replace(/:\d+$/, '')
-    }
-    host = host.replace(/^\[|\]$/g, '')
-    if (host.startsWith('::ffff:')) host = host.slice(7)
-    if (host === '::1') host = '127.0.0.1'
-    return host
-  }
-
-  /** Whether this request comes from a machine the operator listed as a peer. */
-  const isSyncPeer = (req: Request, s: Settings): boolean => {
-    const caller = hostOf(req.ip ?? req.socket.remoteAddress ?? '')
-    if (!caller) return false
-    return s.network.syncPeers.some((peer) => {
-      const host = hostOf(peer)
-      return host !== '' && host === caller
-    })
-  }
+  const isSyncPeer = (req: Request, s: Settings): boolean =>
+    isListedPeer(req.ip ?? req.socket.remoteAddress ?? '', s.network.syncPeers)
 
   /*
-   * What a remote session may reach. The message routes are here for the
-   * phone page, and a session only ever sees the messages marked for it
-   * (`phoneOnly` below); clearing every message stays with the token.
+   * What a remote session may reach: what the two phone pages do, and no more.
+   *
+   * The remote page starts, pauses and resets the clock, steps Next and
+   * Previous, clears and blacks out; the messages page lists, shows and hides
+   * the messages marked for it (`phoneOnly` below). Anything else a PIN could
+   * be turned into (a slide, a verse, any line of text, a background, a
+   * session of the order of service) stays with the token.
    */
-  const REMOTE_PATHS = /^\/(?:status|schedule|timer(?:\/(?:start|pause|reset|session))?|output\/(?:slide|scripture|message|clear|clear-media|clear-slide|media|blackout|next|previous)|messages(?:\/(?:show|hide))?)$/
+  const REMOTE_PATHS = /^\/(?:timer\/(?:start|pause|reset)|output\/(?:clear|blackout|next|previous)|messages(?:\/(?:show|hide))?)$/
 
   /** Whether this request came in on a remote session rather than the API token. */
   const phoneOnly = (res: Response): boolean => res.locals.remoteSession === true
-
-  api.use(express.json({ limit: '256kb' }))
 
   api.use((req, res, next) => {
     if (!limiter.take(req.ip ?? req.socket.remoteAddress ?? 'unknown')) {
@@ -886,6 +967,13 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     res.setHeader('WWW-Authenticate', 'Bearer realm="AutoSermon"')
     json(res, 401, { ok: false, error: 'unauthorized' })
   })
+
+  /*
+   * The body is read only for a caller the checks above let through, so a
+   * request with no credential costs a refusal, not a parse of up to 256 kB,
+   * and a malformed body is told nothing before the caller is known.
+   */
+  api.use(express.json({ limit: '256kb' }))
 
   const contentSummary = (state: ProgramState | null): Record<string, unknown> | null => {
     const content = state?.content
@@ -1256,6 +1344,8 @@ export const createHttpApp = (deps: HttpDeps): Express => {
     guard(async (req, res) => {
       const sessionId = str(body(req).sessionId)
       if (!sessionId) return fail(res, 400, 'sessionId is required')
+      // The running order loaded on the Timer screen; the service only warns on the desk about one it lacks.
+      if (ctx.services.timer && !ctx.services.timer.hasSession(sessionId)) return fail(res, 404, 'session not found')
       await controls.timerSession(sessionId)
       json(res, 200, { ok: true, timer: controls.timerState() })
     })
@@ -1285,9 +1375,9 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       let results = await bible.search({
         text: q,
         translation: query(req, 'translation') ?? s.bible.defaultTranslation,
-        mode: 'auto',
+        mode: quickSearchMode(s.bible.searchMode),
         threshold: s.bible.threshold,
-        limit: Math.min(100, Number(query(req, 'limit') ?? 25) || 25)
+        limit: countOf(query(req, 'limit'), 25, 100)
       })
       const licensed = results.filter((r) => bible.isLicensed?.(r.verse.translation) === true).length
       let limited = false
@@ -1330,7 +1420,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   api.get('/transcript', (req, res) => {
     const session = ctx.services.transcription?.currentSession() ?? null
     if (!session) return json(res, 200, { ok: true, session: null, lines: [] })
-    const limit = Math.min(500, Number(query(req, 'limit') ?? 100) || 100)
+    const limit = countOf(query(req, 'limit'), 100, 500)
     json(res, 200, {
       ok: true,
       session: { id: session.id, title: session.title, startedAt: session.startedAt },
@@ -1379,4 +1469,25 @@ const uniquePath = async (dir: string, filename: string): Promise<string> => {
     }
   }
   return path.join(dir, `${stem}-${randomUUID().slice(0, 8)}${ext}`)
+}
+
+/** Moves go one at a time: finding a free name and taking it must not be interleaved with another upload's. */
+let moving: Promise<unknown> = Promise.resolve()
+
+/**
+ * Moves an uploaded file into `dir` under `filename`, or the first free
+ * "name (n)" if that is taken, and says where it went.
+ *
+ * Two phones sending the same photo name at once each found the name free and
+ * the second rename replaced the first. Choosing the name and renaming into it
+ * are one step here, so the second finds the first already there.
+ */
+export const moveUnique = (dir: string, from: string, filename: string): Promise<string> => {
+  const run = moving.then(async () => {
+    const target = await uniquePath(dir, filename)
+    await rename(from, target)
+    return target
+  })
+  moving = run.catch(() => undefined)
+  return run
 }

@@ -7,6 +7,7 @@
 import type { StockResult } from '@shared/ipc'
 import type { MediaAsset, MediaCrop, MediaFit, TranscriptExportFormat } from '@shared/types'
 import { MEDIA_FITS } from '@shared/media-fit'
+import { MAX_STARRED, quickSearchMode } from '@shared/bible-search'
 import { makeId } from '@shared/defaults'
 import { effect, link, q, remember } from '../helpers'
 import * as R from '../resolve'
@@ -34,7 +35,7 @@ export const sourceActions: ActionSpec[] = [
   {
     name: 'search_scripture',
     domain: 'bible',
-    summary: 'Find verses by reference, phrase or topic; returns the verse text.',
+    summary: 'Find verses by reference or words, and by topic when Settings → Bible & AI → Search → Mode is Online; returns the verse text.',
     risk: 'read',
     runs: 'main',
     ipc: ['bible:search'],
@@ -45,7 +46,7 @@ export const sourceActions: ActionSpec[] = [
       const settings = env.ctx.settings()
       const translation = a.translation ? (await R.translation(env, a.translation)).id : settings.bible.defaultTranslation
       const limit = typeof a.limit === 'number' ? a.limit : 5
-      const results = await env.ctx.invoke('bible:search', { text: query, translation, mode: 'auto', threshold: settings.bible.threshold, limit })
+      const results = await env.ctx.invoke('bible:search', { text: query, translation, mode: quickSearchMode(settings.bible.searchMode), threshold: settings.bible.threshold, limit })
       return {
         summary: `Searched scripture for ${q(query)}`,
         data: { translation, results: results.slice(0, limit).map((r) => ({ ref: r.verse.ref, text: r.verse.text, score: Math.round(r.score), matchedBy: r.matchedBy })) }
@@ -79,6 +80,9 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const t = await R.translation(env, a.translation)
       const starred = env.ctx.settings().bible.starred
+      if (a.starred && !starred.includes(t.id) && starred.length >= MAX_STARRED) {
+        throw new ActionError(`You can star up to ${MAX_STARRED} translations. Unstar one first.`)
+      }
       const next = a.starred ? [...new Set([...starred, t.id])] : starred.filter((s) => s.toUpperCase() !== t.id.toUpperCase())
       await patchSettings(env, 'bible.starred', { bible: { starred } }, { bible: { starred: next } })
       return { summary: `${a.starred ? 'Starred' : 'Unstarred'} ${t.id}`, data: { starred: next } }

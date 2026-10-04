@@ -168,7 +168,7 @@ test.describe('every setting round-trips', () => {
     expect(after.bible.defaultTranslation).toBe(before.bible.defaultTranslation)
     expect(after.bible.paraphrase).toEqual(before.bible.paraphrase)
     expect(after.transcription).toEqual(before.transcription)
-    expect(after.display.web.port).toBe(before.display.web.port)
+    expect(after.network.port).toBe(before.network.port)
 
     await patch({ bible: { threshold: before.bible.threshold } })
   })
@@ -189,8 +189,7 @@ test.describe('every setting round-trips', () => {
         path: ['ai', 'defaultProvider'],
         values: ['', ...(CLOUD_AI_LIVE ? ['cloud'] : []), 'openai', 'anthropic', 'gemini', 'groq', 'ollama']
       },
-      { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] },
-      { path: ['version_channel'], values: ['main', 'beta', 'nightly'] }
+      { path: ['network', 'syncMode'], values: ['off', 'master', 'slave', 'peer'] }
     ]
 
     const failures: string[] = []

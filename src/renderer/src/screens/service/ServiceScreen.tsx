@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
-import { useAiEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement, useEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
 import { useAiProvider } from '@/hooks/useAiProvider'
@@ -48,6 +48,7 @@ import { useSlideActionMenu } from './slideActions'
 import { withActions } from '@shared/slide-actions'
 import s from './service.module.css'
 import { isMac, keyLabel } from '@/lib/chord'
+import { sectionTarget } from '@/lib/sections'
 
 const PANELS: PanelSpec[] = [
   { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
@@ -712,9 +713,25 @@ export const ServiceScreen: React.FC = () => {
     [importDocuments]
   )
 
+  /*
+   * The web display is a Standard feature: the Display page and the program panel
+   * both check, and the page itself is refused below the plan, so starting the
+   * server here only opened a browser tab onto a refusal. And the main handler
+   * answers a refused port with running: false rather than throwing, which this
+   * announced as success.
+   */
+  const webGate = useEntitlement('webOutput')
   const startWebDisplay = useCallback(async (): Promise<void> => {
+    if (!webGate.allowed) {
+      push('info', webGate.message)
+      return
+    }
     try {
       const status = await window.autosermon['server:start']()
+      if (!status.running) {
+        push('error', 'Live slides could not start. Check the port in Settings → Network.')
+        return
+      }
       push(
         'success',
         status.displayUrl ? `Live slides available at ${status.displayUrl}` : 'Live slides started.'
@@ -723,7 +740,7 @@ export const ServiceScreen: React.FC = () => {
     } catch (err) {
       push('error', `Could not start live slides. ${err instanceof Error ? err.message : ''}`.trim())
     }
-  }, [push])
+  }, [push, webGate])
 
   const [networkOpen, setNetworkOpen] = useState(false)
   const [networkBusy, setNetworkBusy] = useState(false)
@@ -819,11 +836,7 @@ export const ServiceScreen: React.FC = () => {
    * section owns is left to it.
    */
   const isSectionKey = useCallback(
-    (key: string): boolean => {
-      if (!item || !songs?.hotkeysEnabled || key.length !== 1) return false
-      if (songs.onlyWhenLyricDeck && !item.slides.some((sl) => sl.group)) return false
-      return songs.groups.some((g) => g.enabled && g.key.length === 1 && g.key.toUpperCase() === key.toUpperCase())
-    },
+    (key: string): boolean => sectionTarget(songs, item, { key, ctrlKey: false, metaKey: false, altKey: false }) !== null,
     [item, songs]
   )
 
@@ -998,6 +1011,12 @@ export const ServiceScreen: React.FC = () => {
         e.preventDefault()
         e.stopPropagation()
         void duplicateSlides(selection)
+      } else if (mod && key === 'x' && selection.length > 0) {
+        // Edit ▸ Cut: copied, then deleted as Delete does, which asks first.
+        e.preventDefault()
+        e.stopPropagation()
+        copySlides(selection)
+        setDeleteSlides(selection)
       } else if (mod && key === 'v') {
         e.stopPropagation()
         void pasteSlides()

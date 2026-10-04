@@ -100,21 +100,45 @@ export const playbackOrder = (item: Pick<ServiceItem, 'slides' | 'arrangement'>)
 export const nextSlideOf = (
   item: Pick<ServiceItem, 'id' | 'slides' | 'arrangement'> | null | undefined,
   content: ProgramContent | null | undefined
-): SlideContent | null => {
-  if (!item || !content || content.type !== 'slide' || content.itemId !== item.id) return null
+): SlideContent | null => slideBeside(item, content, 1)
+
+/**
+ * Where the slide that is up sits in the item's playback order, or -1 when what
+ * is up is not a slide of this item (or is a slide it no longer has).
+ *
+ * The desk numbers slides by the item's own list and the remote by the
+ * arrangement, so the slide is found by its id; the index only breaks the tie
+ * between two repeats of the same slide.
+ */
+export const slidePosition = (
+  item: Pick<ServiceItem, 'id' | 'slides' | 'arrangement'> | null | undefined,
+  content: ProgramContent | null | undefined
+): number => {
+  if (!item || !content || content.type !== 'slide' || content.itemId !== item.id) return -1
   const id = content.slide?.id
-  if (!id) return null
+  if (!id) return -1
   const order = playbackOrder(item)
-  const here = order[content.slideIndex]?.id === id ? content.slideIndex : order.findIndex((s) => s.id === id)
+  return order[content.slideIndex]?.id === id ? content.slideIndex : order.findIndex((s) => s.id === id)
+}
+
+/** The slide `delta` places from the one that is up, in playback order; null off either end. */
+export const slideBeside = (
+  item: Pick<ServiceItem, 'id' | 'slides' | 'arrangement'> | null | undefined,
+  content: ProgramContent | null | undefined,
+  delta: number
+): SlideContent | null => {
+  if (!item) return null
+  const here = slidePosition(item, content)
   if (here < 0) return null
-  const next = order[here + 1]
-  if (!next) return null
+  const order = playbackOrder(item)
+  const target = order[here + delta]
+  if (!target) return null
   const arranged = order !== item.slides
   return {
     type: 'slide',
     itemId: item.id,
-    slideIndex: arranged ? here + 1 : item.slides.indexOf(next),
-    slide: next
+    slideIndex: arranged ? here + delta : item.slides.indexOf(target),
+    slide: target
   }
 }
 

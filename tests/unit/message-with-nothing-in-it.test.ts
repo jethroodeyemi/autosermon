@@ -56,8 +56,8 @@ const deps: HttpDeps = {
   controls,
   addresses: () => ['127.0.0.1'],
   port: () => 0,
-  remoteSessions: new Map<string, string>(),
-  mediaSessions: new Set<string>(),
+  remoteSessions: new Map(),
+  mediaSessions: new Map(),
   displayConfig: () => ({}),
   registerMedia: async () => 0,
   log: vi.fn()

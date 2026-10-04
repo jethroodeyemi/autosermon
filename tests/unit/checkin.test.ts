@@ -9,6 +9,7 @@ vi.mock('electron', () => ({ app: { getVersion: () => '9.9.9', isPackaged: true 
 
 import { CHECK_IN_EVERY_MS, checkInDue, checkInPayload, installSource, mayCheckIn } from '../../src/main/services/checkin'
 import { defaultSettings } from '../../src/shared/defaults'
+import { CHECK_IN_FIELDS, checkInDescription } from '../../src/shared/checkin-fields'
 
 describe('when a check-in is due', () => {
   const now = 1_800_000_000_000
@@ -49,10 +50,22 @@ describe('what a check-in says', () => {
   it('is the id, the version, the system, where it came from and whether it is signed in: nothing else', () => {
     const settings = defaultSettings()
     const payload = checkInPayload(settings, false)
-    expect(Object.keys(payload).sort()).toEqual(['arch', 'channel', 'installId', 'platform', 'signedIn', 'source', 'version'])
+    expect(Object.keys(payload).sort()).toEqual(['arch', 'installId', 'platform', 'signedIn', 'source', 'version'])
     expect(payload.installId).toBe(settings.account.deviceId)
     expect(payload.version).toBe('9.9.9')
     expect(payload.platform).toBe(process.platform)
+  })
+
+  it('has no update channel: there is one release track', () => {
+    expect(Object.keys(checkInPayload(defaultSettings(), true))).not.toContain('channel')
+  })
+
+  it('is described on the Account page field for field, plus the country the server adds', () => {
+    expect(Object.keys(CHECK_IN_FIELDS).sort()).toEqual(Object.keys(checkInPayload(defaultSettings(), false)).sort())
+    const text = checkInDescription()
+    for (const label of Object.values(CHECK_IN_FIELDS)) expect(text).toContain(label)
+    expect(text).toContain('country')
+    expect(text).not.toMatch(/\.$/)
   })
 
   it('names the Store’s copy, the portable one, and the website’s installers', () => {

@@ -276,6 +276,16 @@ const e2ePickedPaths = (): string[] => {
 /** Deterministic output root used instead of an OS dialog under test. */
 const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
 
+/** What a spec answers an open-file dialog with: JSON paths in AUTOSERMON_E2E_OPEN_PATHS, and none is a cancel. */
+const e2eOpenPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 const dateStamp = (): string => new Date().toISOString().slice(0, 10)
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -1743,6 +1753,28 @@ export const openDialogRequest = (
 }
 
 /**
+ * The open dialog under E2E: a spec hands it its answer as JSON paths in
+ * AUTOSERMON_E2E_OPEN_PATHS (none is a cancel), and reads back in
+ * AUTOSERMON_E2E_OPEN_ASKED what the OS would have been asked for — so a
+ * "Browse" for a folder is proven to ask for a folder, not a file.
+ */
+export const e2eOpenDialog = (ask: ReturnType<typeof openDialogRequest>): OpenDialogResult => {
+  process.env.AUTOSERMON_E2E_OPEN_ASKED = JSON.stringify(ask)
+  let paths: string[] = []
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
+  } catch {
+    paths = []
+  }
+  // A dialog that was not asked for several gives one, as the OS dialog
+  // does: a spec staged for a multi-select case must not leak into a
+  // single-file picker it never meant to answer.
+  if (!ask.properties.includes('multiSelections')) paths = paths.slice(0, 1)
+  return { canceled: paths.length === 0, paths }
+}
+
+/**
  * Ask where to save. Under E2E the OS dialog is replaced by a deterministic
  * temp path so the suite can drive exports end to end.
  */
@@ -2000,6 +2032,12 @@ const aiSlidesViaComplete = async (
 
 let store: LibraryStore | null = null
 
+/** Stops watching the retention period; set while a library is open. */
+let stopRetention: (() => void) | null = null
+
+/** How often expired Recovery items are dropped while the app stays open. */
+const RETENTION_SWEEP_MS = 60 * 60 * 1000
+
 const mod: ServiceModule = {
   name: 'library',
 
@@ -2011,6 +2049,7 @@ const mod: ServiceModule = {
      * saw it as a layout that came back wrong one run in five.
      */
     if (store) await store.close().catch((err) => log.error('library: closing the previous library failed', err))
+    stopRetention?.()
     const library = new LibraryStore(ctx)
     store = library
 
@@ -2019,6 +2058,38 @@ const mod: ServiceModule = {
     } catch (err) {
       log.error('library: failed to open the library', err)
       ctx.toast('error', `Your library could not be opened: ${errorText(err)}`)
+    }
+
+    /*
+     * Recovery keeps deleted items for the period in Settings → Recovery. It
+     * was applied only when the library opened, so a shorter period did
+     * nothing until the next launch and a computer left on for weeks kept
+     * items past their time. Now it is applied when the period changes and
+     * once an hour.
+     */
+    const dropExpired = (): void => {
+      const before = library.trash.length
+      library.purgeExpired()
+      if (library.trash.length === before) return
+      // Written before the pictures go, as a purge by hand is: a crash between must not leave Recovery holding an item with no pictures.
+      void library
+        .flush()
+        .then(() => ctx.services.media?.sweepInternal(library.takePurgedAssets()))
+        .catch((err) => log.error('library: clearing expired items from recovery failed', err))
+    }
+    let days = ctx.settings().recovery.retentionDays
+    const unsubscribe = ctx.onSettingsChanged((next) => {
+      if (next.recovery.retentionDays === days) return
+      days = next.recovery.retentionDays
+      dropExpired()
+    })
+    const sweepMs = isE2E() ? Number(process.env.AUTOSERMON_E2E_RETENTION_SWEEP_MS) || RETENTION_SWEEP_MS : RETENTION_SWEEP_MS
+    const sweeper = setInterval(dropExpired, sweepMs)
+    sweeper.unref?.()
+    stopRetention = () => {
+      unsubscribe()
+      clearInterval(sweeper)
+      stopRetention = null
     }
 
     /* ------------------------------------------------- cross-service API */
@@ -3076,12 +3147,13 @@ const mod: ServiceModule = {
     ctx.handle('doc:import', async (paths) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
-        if (isE2E()) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
-        chosen = await openDialogFor(ctx, {
-          title: 'Import into your library',
-          properties: ['openFile', 'multiSelections'],
-          filters: DOC_FILTERS
-        })
+        chosen = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Import into your library',
+              properties: ['openFile', 'multiSelections'],
+              filters: DOC_FILTERS
+            })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
       return importFiles(chosen)
@@ -3096,12 +3168,13 @@ const mod: ServiceModule = {
       // path testable, it serves an operator dropping a .asbak onto the window.
       let file = fromPath?.trim()
       if (!file) {
-        if (isE2E()) return { ok: false, created, error: 'Cancelled' }
-        const [picked] = await openDialogFor(ctx, {
-          title: 'Restore from a backup',
-          properties: ['openFile'],
-          filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
-        })
+        const [picked] = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Restore from a backup',
+              properties: ['openFile'],
+              filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
+            })
         file = picked
       }
       if (!file) return { ok: false, created, error: 'Cancelled' }
@@ -3378,13 +3451,7 @@ const mod: ServiceModule = {
     })
 
     ctx.handle('doc:openDialog', async (filters, multi) => {
-      if (isE2E()) {
-        // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
-        // A dialog that was not asked for several gives one, as the OS dialog does.
-        const asked = e2ePickedPaths()
-        const paths = multi === true || (isRecord(multi) && multi.multi === true) ? asked : asked.slice(0, 1)
-        return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
-      }
+      if (isE2E()) return e2eOpenDialog(openDialogRequest(multi))
       const safeFilters = Array.isArray(filters)
         ? filters
             .filter((entry): entry is { name: string; extensions: string[] } => isRecord(entry))
@@ -3436,6 +3503,7 @@ const mod: ServiceModule = {
   },
 
   async dispose(): Promise<void> {
+    stopRetention?.()
     const library = store
     store = null
     if (!library) return

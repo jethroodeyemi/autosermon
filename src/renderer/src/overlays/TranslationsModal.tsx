@@ -16,6 +16,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
+import { MAX_STARRED } from '@shared/bible-search'
 import { useStore } from '@/store'
 import { SignInForm } from './SignInForm'
 import {
@@ -349,10 +350,15 @@ export const TranslationsModal: React.FC = () => {
 
   const toggleStar = useCallback(
     (id: string) => {
-      const next = starred.includes(id) ? starred.filter((x) => x !== id) : [...starred, id]
-      void patchSettings({ bible: { starred: next } })
+      const on = starred.includes(id)
+      // The same limit the version picker keeps; a sixth star was saved here and then dropped by the Bible screen.
+      if (!on && starred.length >= MAX_STARRED) {
+        push('warn', `You can star up to ${MAX_STARRED} translations. Unstar one first.`)
+        return
+      }
+      void patchSettings({ bible: { starred: on ? starred.filter((x) => x !== id) : [...starred, id] } })
     },
-    [starred, patchSettings]
+    [starred, patchSettings, push]
   )
 
   const rowMenu = useCallback(

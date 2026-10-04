@@ -9,7 +9,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import type { Message } from '@shared/types'
-import { DISMISS_MAX_SECONDS, messageFields, messageTextLayerId } from '@shared/messages'
+import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageTextLayerId, missingFields } from '@shared/messages'
 import { useStore } from '@/store'
 import {
   Button,
@@ -30,6 +30,12 @@ import { TransitionSlider } from './TransitionSlider'
 import r from './rail.module.css'
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** Longest message text the library keeps. */
+const TEXT_MAX = 2000
+
+/** What a click on a message is waiting for before it can go up: its words, or the first empty fill-in. */
+type Ask = { id: string; field: string | null; n: number }
 
 /** What the list says under a message's name. */
 const summary = (m: Message): string => {
@@ -52,6 +58,7 @@ export const MessagesTab: React.FC = () => {
   const [renaming, setRenaming] = useState<Message | null>(null)
   const [deleting, setDeleting] = useState<Message | null>(null)
   const [filter, setFilter] = useState('')
+  const [ask, setAsk] = useState<Ask | null>(null)
 
   const query = filter.trim().toLowerCase()
   const shown = query
@@ -64,6 +71,19 @@ export const MessagesTab: React.FC = () => {
 
   // With the values typed for it last time, which main keeps on the message.
   const toggle = async (message: Message): Promise<void> => {
+    /*
+     * One with no words, or a fill-in nothing was typed for, opens to be
+     * finished instead of going up with a gap in it; main refuses it too.
+     */
+    if (!up.has(message.id)) {
+      const empty = !message.text.trim()
+      const [field] = missingFields(message.text, message.values)
+      if (empty || field) {
+        setSelectedId(message.id)
+        setAsk((a) => ({ id: message.id, field: empty ? null : field, n: (a?.n ?? 0) + 1 }))
+        return
+      }
+    }
     try {
       await window.autosermon['program:toggleMessage'](message.id)
     } catch (err) {
@@ -113,7 +133,9 @@ export const MessagesTab: React.FC = () => {
           className={r.iconBtn}
           title="Clear messages"
           disabled={up.size === 0}
-          onClick={() => void clearMessages()}
+          onClick={() =>
+            void clearMessages().catch((err: unknown) => push('error', `Could not clear the messages. ${errorText(err)}`))
+          }
         >
           Clear
         </button>
@@ -141,8 +163,12 @@ export const MessagesTab: React.FC = () => {
                   title={held ? `${message.name} · hidden while ${heldWhy}` : message.name}
                   onClick={() => void toggle(message)}
                   onKeyDown={(e) => {
+                    // Not the Edit pencil's own Enter and Space, which bubble up from inside the row.
+                    if (e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
+                      // Its own: Space is also the key that advances the deck.
+                      e.stopPropagation()
                       void toggle(message)
                     }
                   }}
@@ -157,6 +183,10 @@ export const MessagesTab: React.FC = () => {
                     className={r.rowEdit}
                     title="Edit"
                     aria-label={`Edit ${message.name}`}
+                    onKeyDown={(e) => {
+                      // The pencil's own: not the row's (which would show the message) nor the deck's (Space).
+                      if (e.key === 'Enter' || e.key === ' ') e.stopPropagation()
+                    }}
                     onClick={(e) => {
                       e.stopPropagation()
                       setSelectedId(selectedId === message.id ? null : message.id)
@@ -170,7 +200,14 @@ export const MessagesTab: React.FC = () => {
           </div>
         )}
 
-        {selected && <MessageDetail key={selected.id} message={selected} up={up.has(selected.id)} />}
+        {selected && (
+          <MessageDetail
+            key={selected.id}
+            message={selected}
+            up={up.has(selected.id)}
+            ask={ask && ask.id === selected.id ? ask : null}
+          />
+        )}
       </div>
 
       <div className={r.footer}>
@@ -187,7 +224,12 @@ export const MessagesTab: React.FC = () => {
         confirmLabel="Rename"
         onSubmit={(name) => {
           const target = renaming
-          if (target && name.trim()) void saveMessage({ ...target, name: name.trim() })
+          if (!target || !name.trim()) return
+          // Over the latest copy, so words typed in the open message and not yet saved are not lost.
+          const latest = useStore.getState().messages.find((m) => m.id === target.id) ?? target
+          void saveMessage({ ...latest, name: name.trim() }).catch((err: unknown) =>
+            push('error', `Could not rename “${target.name}”. ${errorText(err)}`)
+          )
         }}
         onClose={() => setRenaming(null)}
       />
@@ -198,8 +240,11 @@ export const MessagesTab: React.FC = () => {
         danger
         onConfirm={() => {
           if (!deleting) return
-          if (selectedId === deleting.id) setSelectedId(null)
-          void deleteMessage(deleting.id)
+          const gone = deleting
+          if (selectedId === gone.id) setSelectedId(null)
+          void deleteMessage(gone.id).catch((err: unknown) =>
+            push('error', `Could not delete “${gone.name}”. ${errorText(err)}`)
+          )
         }}
         onClose={() => setDeleting(null)}
       />
@@ -208,7 +253,7 @@ export const MessagesTab: React.FC = () => {
 }
 
 /** One message, open for editing and for showing with its fill-ins. */
-const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, up }) => {
+const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }> = ({ message, up, ask }) => {
   const saveMessage = useStore((st) => st.saveMessage)
   const messageThemes = useStore((st) => st.messageThemes)
   const resolveAsset = useAssetResolver()
@@ -228,23 +273,61 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
   const [values, setValues] = useState<Record<string, string>>(() => ({ ...message.values }))
   const [askingField, setAskingField] = useState(false)
 
-  // A save from elsewhere (a rename from the menu) reaches the fields not being typed in.
+  /*
+   * A save from elsewhere — a rename from the menu, the phone page or the
+   * assistant remembering other values, another desk changing the time —
+   * reaches the fields, which were only read when the message was opened.
+   */
   useEffect(() => setName(message.name), [message.name])
   useEffect(() => setText(message.text), [message.text])
+  const storedValues = JSON.stringify(message.values)
+  /** What Show last sent: main keeps it on the message and the save comes back, which must not undo what was typed since. */
+  const sent = useRef<Record<string, string> | null>(null)
+  useEffect(() => {
+    const kept = Object.entries(message.values)
+    if (sent.current && kept.length > 0 && kept.every(([k, v]) => sent.current?.[k] === v)) return
+    setValues({ ...message.values })
+  }, [storedValues]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (message.dismiss !== 'manual') setSeconds(String(message.dismiss))
+  }, [message.dismiss])
 
   const fields = useMemo(() => messageFields(text), [text])
   const theme = messageThemes.find((t) => t.id === message.themeId) ?? messageThemes[0] ?? null
 
-  const save = (patch: Partial<Message>): void => {
-    void saveMessage({ ...message, ...patch }).catch((err: unknown) => push('error', `Could not save. ${errorText(err)}`))
+  /*
+   * A save changes one thing on the latest copy of the message, one after
+   * another: from the copy this render was given, a second change made before
+   * the first came back (the words, then a fill-in) saved the old words again.
+   */
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const persist = (patch: Partial<Message>): Promise<Message> => {
+    const run = queue.current.then(() => {
+      const latest = useStore.getState().messages.find((m) => m.id === message.id) ?? message
+      return saveMessage({ ...latest, ...patch })
+    })
+    queue.current = run.catch(() => undefined)
+    return run
   }
+  const save = (patch: Partial<Message>): void => {
+    void persist(patch).catch((err: unknown) => push('error', `Could not save. ${errorText(err)}`))
+  }
+
+  // Asked for by a click on a message that cannot go up yet: land on what it needs.
+  useEffect(() => {
+    if (!ask) return
+    const el = ask.field
+      ? boxRef.current?.querySelector<HTMLInputElement>(`input[data-fill-in="${CSS.escape(ask.field)}"]`)
+      : textRef.current
+    el?.focus()
+  }, [ask?.n]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Puts a fill-in where the caret is, and saves. */
   const insert = (token: string): void => {
     const el = textRef.current
     const at = el ? el.selectionStart : text.length
     const end = el ? el.selectionEnd : text.length
-    const next = `${text.slice(0, at)}${token}${text.slice(end)}`
+    const next = `${text.slice(0, at)}${token}${text.slice(end)}`.slice(0, TEXT_MAX)
     setText(next)
     save({ text: next })
     window.setTimeout(() => {
@@ -255,8 +338,16 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
 
   const show = async (): Promise<void> => {
     // The words as they stand, saved first, so what goes up is what is typed.
-    if (text !== message.text) await saveMessage({ ...message, text }).catch(() => undefined)
+    if (text !== message.text) {
+      try {
+        await persist({ text })
+      } catch (err) {
+        push('error', `Could not save. ${errorText(err)}`)
+        return
+      }
+    }
     try {
+      sent.current = { ...values }
       await window.autosermon['program:showMessage'](message.id, values)
     } catch (err) {
       push('error', `Could not show “${message.name}”. ${errorText(err)}`)
@@ -314,6 +405,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
           value={text}
           aria-label="Message text"
           placeholder="What the message says"
+          maxLength={TEXT_MAX}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => {
             if (text !== message.text) save({ text })
@@ -328,6 +420,8 @@ const MessageDetail: React.FC<{ message: Message; up: boolean }> = ({ message, u
             className={r.filter}
             value={values[field] ?? ''}
             aria-label={field}
+            data-fill-in={field}
+            maxLength={FIELD_VALUE_MAX}
             onChange={(e) => setValues((v) => ({ ...v, [field]: e.target.value }))}
           />
         </label>

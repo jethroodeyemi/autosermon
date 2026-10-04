@@ -17,6 +17,9 @@ export const TITLE_BAR_HEIGHT = 32
 export const titleBarColors = (theme: 'dark' | 'light'): { color: string; symbolColor: string } =>
   theme === 'light' ? { color: '#ffffff', symbolColor: '#525252' } : { color: '#000000', symbolColor: '#a1a1a1' }
 
+/** What the Edit menu's entries do to the thing in front of the operator. */
+export type EditCommand = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'delete' | 'selectAll'
+
 /** One entry of the application menu, as the title bar draws it. */
 export interface AppMenuItem {
   label: string

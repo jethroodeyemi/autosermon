@@ -746,6 +746,37 @@ test('a stage message flashes its box when it goes up, and then stops', async ()
   await invoke(h.page, 'program:stageMessage', null)
 })
 
+test('the flash keeps its real length under the operator’s own reduced-motion setting', async () => {
+  // global.css collapses every animation to near-zero under prefers-reduced-motion,
+  // which is the operator's OS accessibility setting, not the congregation's: the
+  // band still needs the box to actually flash, not blink once and stop.
+  // Independent of wherever an earlier test left the role and layout: the
+  // Countdown's message box is the one with a flash condition on it.
+  await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'stage', stageLayoutId: 'stage-countdown' })
+  const stage = await awaitWindow(STAGE.id)
+  await expect.poll(() => stageLayoutOn(stage), { timeout: 10_000 }).toBe('stage-countdown')
+  await stage.emulateMedia({ reducedMotion: 'reduce' })
+  /** The flash animation's own declared duration in ms, while it is still running. */
+  const runningDurationMs = (): Promise<number | null> =>
+    stage.evaluate(() => {
+      const el = document.querySelector('[data-stage-object="message"] > div') as HTMLElement | null
+      const anim = el?.getAnimations()[0]
+      const timing = anim?.effect?.getTiming().duration
+      return typeof timing === 'number' ? timing : null
+    })
+  try {
+    await invoke(h.page, 'program:stageMessage', `${P} Reduced motion`)
+    await expect.poll(() => objectText(stage, 'message'), { timeout: 10_000 }).toBe(`${P} Reduced motion`)
+    // Caught while it is still running: a near-zero reduced-motion override
+    // finishes all six flashes in well under a millisecond.
+    await expect.poll(runningDurationMs, { timeout: 2000 }).not.toBeNull()
+    expect((await runningDurationMs())!, 'the flash was collapsed to near-zero by reduced motion').toBeGreaterThan(100)
+  } finally {
+    await invoke(h.page, 'program:stageMessage', null)
+    await stage.emulateMedia({ reducedMotion: null })
+  }
+})
+
 test('a verse sent from the Bible screen shows the next verse on the stage screen', async () => {
   const stage = await awaitWindow(STAGE.id)
   await invoke(h.page, 'program:stageLayout', STAGE.id, 'stage-current-next')

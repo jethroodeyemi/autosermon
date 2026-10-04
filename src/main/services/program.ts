@@ -32,6 +32,7 @@ import {
   coerceProgramMessage,
   expiredMessages,
   isMessageUp,
+  missingFields,
   programMessageOf,
   withMessageHidden,
   withMessageShown
@@ -713,7 +714,7 @@ const publish = (): void => {
   ctx.emit({ type: 'program:state', state: next })
   ctx.services.server?.broadcast('program', next)
   // ProPresenter reads what the congregation sees from files on disk.
-  syncProPresenter(next, ctx.settings())
+  syncProPresenter(next, ctx.settings(), ctx.services.account?.gate('proPresenter').allowed ?? true)
 }
 
 /** Runs several changes and publishes them once, as one change. */
@@ -739,8 +740,14 @@ const displays = (): DisplayInfo[] => {
 }
 
 const currentWindow = (): BrowserWindow | null => {
-  const win = getProjectionWindow() ?? ctx?.projectionWindow() ?? null
-  return win && !win.isDestroyed() ? win : null
+  // What the room is looking at: an audience screen, never a stage one, whichever opened first.
+  for (const output of state.outputs) {
+    if (output.role === 'stage') continue
+    const own = getProjectionWindow(output.id)
+    if (own) return own
+  }
+  // Only stage screens are open: there is no picture of the room to take.
+  return null
 }
 
 /** Wire a projection window so a reload or a manual close re-syncs state. */
@@ -793,7 +800,7 @@ const syncOutputs = (): void => {
   for (const output of wanted) {
     if (getProjectionWindow(output.id)) continue
     try {
-      const win = createProjectionWindow(output.id, output.displayId, output.windowed)
+      const win = createProjectionWindow(output.id, output.displayId, output.windowed, output.name)
       attach(win, output.id)
     } catch (err) {
       ctx?.toast('error', `Could not open "${output.name}": ${errorText(err)}`)
@@ -909,7 +916,7 @@ const relocate = async (): Promise<void> => {
 const onDisplaysChanged = (): void => {
   if (!ctx) return
   const all = displays()
-  ctx.emit({ type: 'displays:changed', displays: all })
+  // The desk is told once, by windows.ts, when it has settled its own windows.
 
   const connected = new Set(all.map((d) => d.id))
   // The monitors as they were before this change; ensureOutputs() moves it on.
@@ -1673,15 +1680,28 @@ const mod: ServiceModule = {
       return { message, theme }
     }
 
-    /** The values typed for the fill-ins, else the ones typed last time. */
+    /**
+     * The values typed for the fill-ins, else the ones typed last time.
+     *
+     * Refused, as the LAN API and the phone page refuse it, when a fill-in has
+     * nothing typed or the message has no words: otherwise a click puts
+     * "Parent of , please come to the nursery" on every screen. Remembered for
+     * next time only once it is going up.
+     */
     const valuesFor = (message: Message, raw: unknown): Record<string, string> => {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ...message.values }
+      const typed = !!raw && typeof raw === 'object' && !Array.isArray(raw)
       const values: Record<string, string> = {}
-      for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-        if (typeof value === 'string') values[key] = value.slice(0, 200)
+      if (typed) {
+        for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+          if (typeof value === 'string') values[key] = value.slice(0, 200)
+        }
       }
-      context.services.library?.rememberMessageValues(message.id, values)
-      return values
+      const given = typed ? values : { ...message.values }
+      if (!message.text.trim()) throw new Error('That message has no words.')
+      const missing = missingFields(message.text, given)
+      if (missing.length > 0) throw new Error(`Fill in ${missing.join(', ')}.`)
+      if (typed) context.services.library?.rememberMessageValues(message.id, values)
+      return given
     }
 
     context.handle('program:showMessage', async (id, values) => {

@@ -7,7 +7,7 @@ import { AutoService } from '@/components/AutoService'
 import { UpdateButton } from '@/components/UpdateButton'
 import { LogoMark } from '@/components/LogoMark'
 import { useStore, type Screen } from '@/store'
-import { Button, Kbd, SearchIcon, useMenu } from '@/components/ui'
+import { Button, Kbd, SearchIcon, useMenu, useToast } from '@/components/ui'
 import { effectivePlan } from '@shared/entitlements'
 import { isMac, keyLabel } from '@/lib/chord'
 
@@ -33,11 +33,16 @@ export const AppHeader: React.FC = () => {
   const account = useStore((s) => s.account)
   const plan = effectivePlan(account)
   const { menu, openUnder } = useMenu()
+  const { push } = useToast()
 
   /** Signing out is a main-process concern: it revokes and clears the token. */
   const signOut = async (): Promise<void> => {
-    const next = await window.autosermon['account:signOut']()
-    useStore.setState({ account: next })
+    try {
+      const next = await window.autosermon['account:signOut']()
+      useStore.setState({ account: next })
+    } catch (err) {
+      push('error', err instanceof Error ? err.message : 'Could not sign out.')
+    }
   }
 
   const features = settings?.features
@@ -56,10 +61,21 @@ export const AppHeader: React.FC = () => {
     ? ['all']
     : program.outputs.filter((o) => o.enabled && o.blackout).map((o) => o.name)
   const endBlackout = async (): Promise<void> => {
-    if (program.blackout) await window.autosermon['program:blackout'](false)
-    for (const o of program.outputs) {
-      if (o.blackout) await window.autosermon['program:updateOutput'](o.id, { blackout: false })
+    try {
+      if (program.blackout) await window.autosermon['program:blackout'](false)
+    } catch (err) {
+      push('error', err instanceof Error ? err.message : 'Could not end the blackout.')
     }
+    // Every blacked-out screen is tried, even where one fails: a single
+    // missing output used to throw out of the loop and leave every output
+    // after it still blacked out.
+    const results = await Promise.allSettled(
+      program.outputs
+        .filter((o) => o.blackout)
+        .map((o) => window.autosermon['program:updateOutput'](o.id, { blackout: false }))
+    )
+    const failed = results.filter((r) => r.status === 'rejected').length
+    if (failed > 0) push('error', `Could not end the blackout on ${failed} screen${failed === 1 ? '' : 's'}.`)
   }
   const accountLabel = account.email?.[0]?.toUpperCase() ?? '?'
 
@@ -274,7 +290,10 @@ export const AppHeader: React.FC = () => {
             { sep: true },
             {
               label: settings?.ui.theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode',
-              onSelect: () => void patchSettings({ ui: { theme: settings?.ui.theme === 'dark' ? 'light' : 'dark' } })
+              onSelect: () =>
+                void patchSettings({ ui: { theme: settings?.ui.theme === 'dark' ? 'light' : 'dark' } }).catch(
+                  (err) => push('error', err instanceof Error ? err.message : 'Could not change the theme.')
+                )
             }
           ])
         }

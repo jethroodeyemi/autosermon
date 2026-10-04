@@ -56,7 +56,7 @@ const freePort = (): Promise<number> =>
 /** Points both the web output and the API at a port that is definitely free. */
 async function useFreePort(): Promise<number> {
   const port = await freePort()
-  await patch({ network: { port }, display: { web: { port } } })
+  await patch({ network: { port } })
   return port
 }
 const speak = (text: string): Promise<void> => invoke(h.page, 'transcribe:pushText', text, true)
@@ -275,7 +275,7 @@ test.describe('display: web output', () => {
       .toBe(port)
 
     await invoke(h.page, 'server:stop')
-    await patch({ network: { port: 9876 }, display: { web: { port: 9876 } } })
+    await patch({ network: { port: 9876 } })
   })
 })
 

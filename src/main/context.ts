@@ -305,6 +305,10 @@ export interface Services {
     pause: () => void
     reset: () => void
     next: (options?: { screens?: boolean }) => void
+    /** The clock's own settings, as `timer:set` takes them; the LAN API drives the clock through this. */
+    set: (patch: Partial<import('../shared/types').TimerState> & Record<string, unknown>) => import('../shared/types').TimerState
+    /** Becomes the clock another desk is running (sync): its mode, length, target and where it stands. */
+    adopt: (from: import('../shared/types').TimerState) => void
     /** Whether the loaded schedule has this session. */
     hasSession: (id: string) => boolean
     /** The running schedule item's name, or null when nothing is running. */

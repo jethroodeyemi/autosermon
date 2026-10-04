@@ -785,47 +785,91 @@ const scheduleFromPeer = async (
   return { schedule, error: null }
 }
 
+/**
+ * Change the clock's own settings: mode, length, target and the behaviour switches.
+ *
+ * What `timer:set` does, reachable from inside the app as well: the LAN API drives
+ * the clock through here rather than through the operator window, so the phone
+ * remote and a sync follower keep working with that window closed.
+ */
+const setTimer = (patch: Partial<TimerState> & Record<string, unknown>): TimerState => {
+  if (!patch || typeof patch !== 'object') return snapshotState()
+  if (patch.mode === 'countdown' || patch.mode === 'countto') config.mode = patch.mode
+  if (typeof patch.duration === 'number' && Number.isFinite(patch.duration)) {
+    config.duration = Math.max(0, Math.round(patch.duration))
+  }
+  if (typeof patch.targetTime === 'string') config.targetTime = normalizeTime(patch.targetTime)
+  applyBehaviourPatch(patch)
+
+  /*
+   * Only a change to the clock itself re-arms it.
+   *
+   * Flipping a switch on the Timer screen mid-session is not the operator
+   * asking for the session to start again: re-arming on any patch put a
+   * running countdown back to its full length the moment someone turned
+   * auto play on.
+   */
+  const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
+  if (!retimed) {
+    // A paused clock already past zero reads zero once overrun is off.
+    if (!config.allowOverrun && !running && frozen < 0) frozen = 0
+  } else if (config.mode === 'countto') {
+    targetAt = resolveTarget(config.targetTime)
+    if (!running) frozen = (targetAt - Date.now()) / 1000
+  } else if (running) {
+    // Re-arm an already-running countdown against the new duration.
+    baseRemaining = config.duration
+    startedAt = Date.now()
+  } else {
+    frozen = config.duration
+  }
+  publish()
+  persist()
+  return snapshotState()
+}
+
+/**
+ * Take the clock another desk is running: its mode, length and target, and
+ * where it stands now.
+ *
+ * What a sync follower does with each timer frame. It used to go through
+ * `timer:set` with the remaining seconds as the new length, which made every
+ * follower a countdown whatever the leader was, and — between two desks that
+ * each follow the other — left them with different lengths that reset each
+ * other once a second. Here the follower's clock becomes the leader's, the
+ * same on both, so a frame that matches what is already running changes
+ * nothing.
+ */
+const adoptClock = (from: TimerState): void => {
+  if (from.mode === 'countdown' || from.mode === 'countto') config.mode = from.mode
+  if (typeof from.duration === 'number' && Number.isFinite(from.duration)) {
+    config.duration = Math.max(0, Math.round(from.duration))
+  }
+  if (typeof from.targetTime === 'string') config.targetTime = normalizeTime(from.targetTime)
+  running = false
+  if (config.mode === 'countto') {
+    targetAt = resolveTarget(config.targetTime)
+    frozen = from.running ? (targetAt - Date.now()) / 1000 : from.remaining
+    running = from.running
+  } else {
+    frozen = from.remaining
+    if (from.running) {
+      baseRemaining = from.remaining
+      startedAt = Date.now()
+      running = true
+    }
+  }
+  publish()
+  persist()
+}
+
 const mod: ServiceModule = {
   name: 'timer',
 
   async register(context: ServiceContext): Promise<void> {
     ctx = context
 
-    context.handle('timer:set', async (patch) => {
-      if (!patch || typeof patch !== 'object') return snapshotState()
-      if (patch.mode === 'countdown' || patch.mode === 'countto') config.mode = patch.mode
-      if (typeof patch.duration === 'number' && Number.isFinite(patch.duration)) {
-        config.duration = Math.max(0, Math.round(patch.duration))
-      }
-      if (typeof patch.targetTime === 'string') config.targetTime = normalizeTime(patch.targetTime)
-      applyBehaviourPatch(patch)
-
-      /*
-       * Only a change to the clock itself re-arms it.
-       *
-       * Flipping a switch on the Timer screen mid-session is not the operator
-       * asking for the session to start again: re-arming on any patch put a
-       * running countdown back to its full length the moment someone turned
-       * auto play on.
-       */
-      const retimed = 'mode' in patch || 'duration' in patch || 'targetTime' in patch
-      if (!retimed) {
-        // A paused clock already past zero reads zero once overrun is off.
-        if (!config.allowOverrun && !running && frozen < 0) frozen = 0
-      } else if (config.mode === 'countto') {
-        targetAt = resolveTarget(config.targetTime)
-        if (!running) frozen = (targetAt - Date.now()) / 1000
-      } else if (running) {
-        // Re-arm an already-running countdown against the new duration.
-        baseRemaining = config.duration
-        startedAt = Date.now()
-      } else {
-        frozen = config.duration
-      }
-      publish()
-      persist()
-      return snapshotState()
-    })
+    context.handle('timer:set', async (patch) => setTimer(patch as Partial<TimerState> & Record<string, unknown>))
 
     context.handle('timer:start', async () => {
       startClock()
@@ -891,6 +935,8 @@ const mod: ServiceModule = {
       state: snapshotState,
       startSession,
       // The transport, for a slide's timer actions: the same as the Timer's buttons.
+      set: setTimer,
+      adopt: adoptClock,
       start: startClock,
       pause: pauseClock,
       reset: resetClock,

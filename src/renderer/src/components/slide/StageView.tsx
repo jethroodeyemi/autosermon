@@ -36,6 +36,7 @@ import {
 import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { applyThemeToSlide } from '@/lib/theme'
+import { SilentMedia } from './MediaFrame'
 import { ProgramView } from './ProgramView'
 import { SlideView } from './SlideView'
 import { textStyleToCss } from './textCss'
@@ -161,11 +162,16 @@ const StageText: React.FC<{
     box.h
   ])
 
+  // Tracking is in ems of the type, not of the box: the box's own font size
+  // is never set (the fitted size is written straight to `inner.style`), so
+  // letter-spacing set here would be ems of whatever the box inherits.
+  const { letterSpacing: tracking, ...boxCss } = textStyleToCss(style, scale)
+
   return (
     <div
       ref={outer}
       style={{
-        ...textStyleToCss(style, scale),
+        ...boxCss,
         ...(mono ? { fontVariantNumeric: 'tabular-nums' } : {}),
         ...(color ? { color } : {}),
         ...(dim ? { opacity: 0.4, fontStyle: 'italic' } : {}),
@@ -186,7 +192,13 @@ const StageText: React.FC<{
     >
       <div
         ref={inner}
-        style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', textWrap: 'balance', width: '100%' }}
+        style={{
+          letterSpacing: tracking,
+          whiteSpace: 'pre-wrap',
+          overflowWrap: 'anywhere',
+          textWrap: 'balance',
+          width: '100%'
+        }}
       >
         {children}
       </div>
@@ -464,7 +476,14 @@ const OutputBox = React.memo(function OutputBox({
   )
 })
 
-export const StageView: React.FC<StageViewProps> = ({
+/** A stage screen is for the band to read: the pictures in it never play a clip's sound, the audience's screens do. */
+export const StageView: React.FC<StageViewProps> = (props) => (
+  <SilentMedia.Provider value>
+    <StageScreen {...props} />
+  </SilentMedia.Provider>
+)
+
+const StageScreen: React.FC<StageViewProps> = ({
   layout,
   state,
   width,
@@ -578,6 +597,7 @@ export const StageView: React.FC<StageViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
+                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
               />
             ) : null}

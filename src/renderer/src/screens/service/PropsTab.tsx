@@ -60,6 +60,24 @@ export const PropsTab: React.FC = () => {
     }
   }
 
+  const clear = (): void => {
+    void clearProps().catch((err: unknown) => push('error', `Could not clear the props. ${errorText(err)}`))
+  }
+
+  /** Named as the prop is now: the one the dialog opened on may have been changed since. */
+  const rename = (prop: Prop, name: string): void => {
+    const latest = props.find((p) => p.id === prop.id) ?? prop
+    void saveProp({ ...latest, name }).catch((err: unknown) =>
+      push('error', `Could not rename “${prop.name}”. ${errorText(err)}`)
+    )
+  }
+
+  const remove = (prop: Prop): void => {
+    void deleteProp(prop.id).catch((err: unknown) =>
+      push('error', `Could not delete “${prop.name}”. ${errorText(err)}`)
+    )
+  }
+
   const menuFor = (prop: Prop): MenuItemSpec[] => [
     { label: up.has(prop.id) ? 'Hide' : 'Show', onSelect: () => void toggle(prop) },
     { label: 'Edit', onSelect: () => openOverlayEditor('prop', prop.id) },
@@ -126,7 +144,7 @@ export const PropsTab: React.FC = () => {
           className={r.iconBtn}
           title="Clear props"
           disabled={up.size === 0}
-          onClick={() => void clearProps()}
+          onClick={clear}
         >
           Clear
         </button>
@@ -213,7 +231,7 @@ export const PropsTab: React.FC = () => {
         confirmLabel="Rename"
         onSubmit={(name) => {
           const target = renaming
-          if (target && name.trim()) void saveProp({ ...target, name: name.trim() })
+          if (target && name.trim()) rename(target, name.trim())
         }}
         onClose={() => setRenaming(null)}
       />
@@ -223,7 +241,7 @@ export const PropsTab: React.FC = () => {
         confirmLabel="Delete"
         danger
         onConfirm={() => {
-          if (deleting) void deleteProp(deleting.id)
+          if (deleting) remove(deleting)
         }}
         onClose={() => setDeleting(null)}
       />

@@ -55,7 +55,8 @@ const forget = (): Promise<void> =>
     g.__OPENED__.length = 0
   })
 
-const headerButton = (): Locator => h.page.getByRole('banner').locator('button[title^="What\'s new"]')
+const headerButton = (): Locator =>
+  h.page.getByRole('banner').locator('button[title^="What\'s new"], button[title="Try again"]')
 const dialog = (): Locator => h.page.getByRole('dialog', { name: /^What's new in AutoSermon/ })
 
 test.beforeEach(async () => {

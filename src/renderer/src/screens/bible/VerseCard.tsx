@@ -47,6 +47,49 @@ export const Highlighted: React.FC<{ text: string; ranges?: Array<[number, numbe
 export const preview = (text: string, limit = 140): string =>
   text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text
 
+/**
+ * A 0–100 number box that commits a whole value on blur or Enter, not on
+ * every keystroke.
+ *
+ * These boxes are thresholds a service runs on — how sure a paraphrase has to
+ * be before it goes out on its own. Saving on every keystroke meant clearing
+ * the box to retype a value saved 0 for the moment it was empty, so anything
+ * at all could go live automatically until the new digits landed.
+ */
+export const PercentField: React.FC<{
+  value: number
+  onCommit: (value: number) => void
+  disabled?: boolean
+  'aria-label': string
+  title?: string
+}> = ({ value, onCommit, disabled, title, ...aria }) => {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  const commit = (): void => {
+    const n = Math.round(Number(draft))
+    const clamped = Number.isFinite(n) ? Math.max(0, Math.min(100, n)) : value
+    setDraft(String(clamped))
+    if (clamped !== value) onCommit(clamped)
+  }
+  return (
+    <input
+      type="number"
+      min={0}
+      max={100}
+      value={draft}
+      disabled={disabled}
+      title={title}
+      aria-label={aria['aria-label']}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') setDraft(String(value))
+      }}
+    />
+  )
+}
+
 /* ------------------------------------------------------------ actions */
 
 /**
@@ -68,16 +111,14 @@ export interface VerseActions {
   addNoteSlide: (note: AiNote) => Promise<void>
   copyText: (text: string) => Promise<void>
   openInBibleTab: (ref: string) => Promise<void>
-  compare: (ref: string) => void
+  /** `translations`, in order, when the caller already knows which to show ("Pro 4:20 NLT/MSG"). */
+  compare: (ref: string, translations?: string[]) => void
   /** Appends a result set to the Chat tab's search history. */
   addToHistory: (query: string, verses: Verse[]) => void
   /** Star / unstar a verse; starred verses join the star filter in Detected. */
   toggleStar: (ref: string, verses: Verse[]) => void
   isStarred: (ref: string) => boolean
 }
-
-const asResults = (verses: Verse[]): SearchResult[] =>
-  verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
 
 export function useVerseActions(): VerseActions {
   const { push } = useToast()
@@ -88,14 +129,7 @@ export function useVerseActions(): VerseActions {
       .join('\u0000')
   )
 
-  const addToHistory = useCallback((query: string, verses: Verse[]) => {
-    if (verses.length === 0) return
-    useStore.setState((st) => {
-      const last = st.chatEntries[st.chatEntries.length - 1]
-      if (last && last.query === query && !last.loading) return st
-      return { chatEntries: [...st.chatEntries, { id: makeId(), query, results: asResults(verses), at: Date.now() }] }
-    })
-  }, [])
+  const addToHistory = useStore((st) => st.addToHistory)
 
   /**
    * Both "on go live" settings are named for detections and only detections
@@ -213,8 +247,8 @@ ${ref} (${st.translation})` : text
     await st.loadChapter(ref)
   }, [])
 
-  const compare = useCallback((ref: string) => {
-    useStore.getState().setOverlay({ compareOpen: { ref } })
+  const compare = useCallback((ref: string, translations?: string[]) => {
+    useStore.getState().setOverlay({ compareOpen: { ref, translations } })
   }, [])
 
   const toggleStar = useCallback(

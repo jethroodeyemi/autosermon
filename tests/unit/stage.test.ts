@@ -17,6 +17,8 @@ import {
   newStageObject,
   nextSlideOf,
   outputObjectView,
+  slideBeside,
+  slidePosition,
   slideWords,
   stageLayoutFor
 } from '@shared/stage'
@@ -98,6 +100,19 @@ describe('the next slide', () => {
   it('ignores an arrangement that names none of the slides', () => {
     const stale = item([a, b, c], ['gone', 'also-gone'])
     expect(nextSlideOf(stale, up(a, 0))?.slide.id).toBe('b')
+  })
+
+  it('steps back as well as forward, by the slide’s id, for the phone remote’s Previous', () => {
+    // Order played: c, a, b. The desk numbers a as 0 (its place in the item); the remote as 1.
+    const arranged = item([a, b, c], ['c', 'a', 'b'])
+    expect(slidePosition(arranged, up(a, 0))).toBe(1)
+    expect(slidePosition(arranged, up(a, 1))).toBe(1)
+    expect(slideBeside(arranged, up(a, 0), 1)).toMatchObject({ slideIndex: 2, slide: { id: 'b' } })
+    expect(slideBeside(arranged, up(a, 0), -1)).toMatchObject({ slideIndex: 0, slide: { id: 'c' } })
+    expect(slideBeside(arranged, up(c, 2), -1), 'c is first in the order played').toBeNull()
+    expect(slideBeside(arranged, up(b, 1), 1), 'b is last in the order played').toBeNull()
+    expect(slidePosition(arranged, up(slide('gone'), 0))).toBe(-1)
+    expect(slidePosition(song, up(b, 1))).toBe(1)
   })
 
   it('is nothing for what is not a slide of this item', () => {

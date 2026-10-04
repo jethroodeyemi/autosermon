@@ -4,12 +4,13 @@
  * Detection tuning, the AI-notes workflow, the nine behaviour toggles the
  * operators live in, and the installed translation list.
  */
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { AutoLiveKind, BibleTranslation, Settings } from '@shared/types'
 import { AUTO_LIVE_KINDS } from '@shared/types'
 import { defaultSettings } from '@shared/defaults'
 import { useStore } from '@/store'
 import { effectiveAiProvider } from '@/hooks/useAiProvider'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { Badge, Button, Card, ConfirmDialog, Empty, Modal, Row, Spinner, Textarea, useToast } from '@/components/ui'
 import { bytes } from '@/lib/format'
 import {
@@ -86,7 +87,7 @@ const DetectionTab: React.FC = () => {
       <Card title="Paraphrase detection">
         <SwitchRow
           label="Enable"
-          desc="Detect verses that are quoted loosely"
+          desc="Detect verses quoted loosely, and match searches by meaning"
           checked={p.enabled}
           onChange={(enabled) => void patchSettings({ bible: { paraphrase: { enabled } } })}
         />
@@ -110,6 +111,7 @@ const DetectionTab: React.FC = () => {
           <span className={c.controls}>
             <ChunkField
               value={p.minChunkWords}
+              limit={p.maxChunkWords > 0 ? Math.min(100, p.maxChunkWords) : 100}
               disabled={!p.enabled}
               title="Minimum phrase length"
               onCommit={(minChunkWords) => void patchSettings({ bible: { paraphrase: { minChunkWords } } })}
@@ -117,6 +119,7 @@ const DetectionTab: React.FC = () => {
             <span style={{ color: 'var(--fg-subtle)' }}>/</span>
             <ChunkField
               value={p.maxChunkWords}
+              limit={200}
               disabled={!p.enabled}
               title="Maximum phrase length (0 = no limit)"
               onCommit={(maxChunkWords) => void patchSettings({ bible: { paraphrase: { maxChunkWords } } })}
@@ -166,6 +169,9 @@ const SearchTab: React.FC = () => {
   const settings = useSettings()
   const patchSettings = useStore((s) => s.patchSettings)
   const setBibleSearchLocal = useStore((s) => s.setBibleSearchLocal)
+  const { push } = useToast()
+  // The Bible screen's Chat tab asks the same question before it goes Online.
+  const smartSearch = useAiEntitlement()
   if (!settings) return <PageBusy />
   const b = settings.bible
   const ranked = b.paraphrase.mode !== 'offline'
@@ -178,13 +184,23 @@ const SearchTab: React.FC = () => {
           value={b.searchMode}
           options={[
             { value: 'offline' as const, label: 'Offline', title: 'Match words and references' },
-            { value: 'online' as const, label: 'Online', title: 'Also match by meaning' }
+            {
+              value: 'online' as const,
+              label: 'Online',
+              title: smartSearch.allowed ? 'Also match by meaning' : smartSearch.message
+            }
           ]}
-          onChange={(searchMode) => setBibleSearchLocal(searchMode === 'offline')}
+          onChange={(searchMode) => {
+            if (searchMode === 'online' && !smartSearch.allowed) {
+              push('info', smartSearch.message)
+              return
+            }
+            setBibleSearchLocal(searchMode === 'offline')
+          }}
         />
         <RangeRow
           label="Match threshold"
-          desc="Hide results below this score"
+          desc="Hide results below this score; word matches use 55 at most"
           value={b.threshold}
           unit="%"
           onChange={(threshold) => void patchSettings({ bible: { threshold } })}
@@ -215,12 +231,14 @@ const SearchTab: React.FC = () => {
   )
 }
 
-const ChunkField: React.FC<{ value: number; onCommit: (n: number) => void; title: string; disabled?: boolean }> = ({
-  value,
-  onCommit,
-  title,
-  disabled
-}) => {
+/** A word count from 0 to `limit`: the most the setting keeps, so what is typed is what is stored. */
+const ChunkField: React.FC<{
+  value: number
+  limit: number
+  onCommit: (n: number) => void
+  title: string
+  disabled?: boolean
+}> = ({ value, limit, onCommit, title, disabled }) => {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
   return (
@@ -237,7 +255,7 @@ const ChunkField: React.FC<{ value: number; onCommit: (n: number) => void; title
           setDraft(String(value))
           return
         }
-        const clamped = Math.max(0, Math.min(200, Math.round(n)))
+        const clamped = Math.max(0, Math.min(limit, Math.round(n)))
         setDraft(String(clamped))
         if (clamped !== value) onCommit(clamped)
       }}
@@ -443,6 +461,7 @@ const TranslationsTab: React.FC = () => {
   const settings = useSettings()
   const setTranslation = useStore((s) => s.setTranslation)
   const setOverlay = useStore((s) => s.setOverlay)
+  const windowOpen = useStore((s) => s.translationsModal)
   const { push } = useToast()
   const [list, setList] = useState<BibleTranslation[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -461,6 +480,13 @@ const TranslationsTab: React.FC = () => {
   useEffect(() => {
     void load()
   }, [load])
+
+  // Installs and removals happen in the translations window; read the list again when it closes.
+  const wasOpen = useRef(false)
+  useEffect(() => {
+    if (wasOpen.current && !windowOpen) void load()
+    wasOpen.current = windowOpen
+  }, [windowOpen, load])
 
   if (!settings) return <PageBusy />
   const installed = (list ?? []).filter((t) => t.installed)

@@ -289,13 +289,17 @@ function css(v){return String(v==null?'':v).replace(/[<>;{}"]/g,'')}
 /* The app brings its slide fonts with it; this page is opened in whatever
    browser the screen has, which may not have them. Each falls back to the
    nearest face most computers do have, so a slide keeps its character. */
-var NEAR={'anton':'Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif',
-  'playfair display':'Georgia,"Times New Roman",serif','georgia':'serif','times new roman':'serif',
+/* Font names here are single-quoted, never double: every style this builds sits
+   inside a double-quoted HTML attribute, and a literal " in it ends the
+   attribute right there, dropping every rule written after (css() strips "
+   from a dynamic value for the same reason; these are the fixed ones). */
+var NEAR={'anton':"Impact,Haettenschweiler,'Arial Narrow Bold',sans-serif",
+  'playfair display':"Georgia,'Times New Roman',serif",'georgia':'serif','times new roman':'serif',
   'geist mono':'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace','courier new':'monospace'};
 function ff(v){
   var n=String(v==null?'':v).replace(/[^0-9A-Za-z ._-]/g,'');
   var near=NEAR.hasOwnProperty(n.toLowerCase())?NEAR[n.toLowerCase()]:'';
-  return (n?'"'+n+'",':'')+(near||'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif');
+  return (n?"'"+n+"',":'')+(near||"ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif");
 }
 /* How media fits its frame: the five modes of src/shared/media-fit.ts, ported
    and pinned to it by the unit tests. Scale + Blur and Custom Fit are
@@ -408,6 +412,35 @@ function bgCss(b){
 var VA={top:'flex-start',middle:'center',bottom:'flex-end'};
 var AL={left:1,center:1,right:1,justify:1};
 var TT={none:1,uppercase:1,lowercase:1,capitalize:1};
+/* colour with its alpha multiplied by factor (0-1); mirrors shared/box-fill.ts
+   so a box's fill reads the same here as in the app's own output windows. */
+function fillAlpha(colour,factor){
+  var f=Math.min(1,Math.max(0,factor)),v=String(colour).trim(),m;
+  if((m=v.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i))){
+    var h=m[1];
+    if(h.length<=4)h=h.split('').map(function(c){return c+c}).join('');
+    var r=parseInt(h.slice(0,2),16),g=parseInt(h.slice(2,4),16),b=parseInt(h.slice(4,6),16);
+    var a=h.length===8?parseInt(h.slice(6,8),16)/255:1;
+    return 'rgba('+r+','+g+','+b+','+(a*f)+')';
+  }
+  if((m=v.match(/^rgba?\(([^)]*)\)$/i))){
+    var p=m[1].split(/[\s,/]+/).filter(Boolean);
+    if(p.length>=3)return 'rgba('+p[0]+','+p[1]+','+p[2]+','+(p.length>=4?Number(p[3])*f:f)+')';
+  }
+  if((m=v.match(/^hsla?\(([^)]*)\)$/i))){
+    var q=m[1].split(/[\s,/]+/).filter(Boolean);
+    if(q.length>=3)return 'hsla('+q[0]+','+q[1]+','+q[2]+','+(q.length>=4?Number(q[3])*f:f)+')';
+  }
+  if(/^transparent$/i.test(v))return 'transparent';
+  return 'color-mix(in srgb, '+v+' '+(f*100)+'%, transparent)';
+}
+/* A text box's fill at its Box opacity — the fill's alpha, not the whole
+   box's, so the words themselves are never faded by it. */
+function boxFillCss(st){
+  if(!st.boxBackground)return '';
+  var op=Math.min(1,Math.max(0,num(st.boxOpacity,100)/100));
+  return op>=1?css(st.boxBackground):fillAlpha(css(st.boxBackground),op);
+}
 function tCss(st){
   st=st||{};
   var o='justify-content:'+(VA[st.verticalAlign]||'center')+';';
@@ -423,7 +456,7 @@ function tCss(st){
   o+='letter-spacing:'+num(st.letterSpacing,0)+'em;';
   o+='text-transform:'+(TT[st.textTransform]?st.textTransform:'none')+';';
   o+='padding:'+Math.max(0,num(st.padding,0))+'px;';
-  if(st.boxBackground)o+='background:'+css(st.boxBackground)+';border-radius:14px;';
+  if(st.boxBackground)o+='background:'+boxFillCss(st)+';';
   if(st.stroke&&num(st.stroke.width,0)>0)
     o+='-webkit-text-stroke:'+num(st.stroke.width,0)+'px '+(css(st.stroke.color)||'#000')+';';
   if(st.shadow)
@@ -721,29 +754,42 @@ function messageHtml(t){
  * The key is the asset alone rather than the whole object, so adjusting the
  * fit or the dim restyles the element instead of reloading the clip.
  */
-var mediaKey=null;
+var mediaKey=null,mediaLook=null,mediaFit=null;
+function mediaDim(m){return m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':''}
 function applyMedia(st){
   var m=(st&&st.live&&!st.blackout&&layerOn('media'))?st.media:null;
   var el=document.getElementById('medial');
   if(!el)return;
-  var key=m?[m.type,m.assetId||m.value,m.fit,m.dim,JSON.stringify(m.crop||null)].join('|'):'';
-  if(key===mediaKey)return;
-  mediaKey=key;
+  var key=m?[m.type,m.assetId||m.value,m.loop,m.muted].join('|'):'';
+  var look=m?[m.fit,m.dim,JSON.stringify(m.crop||null)].join('|'):'';
+  if(key===mediaKey&&look===mediaLook)return;
+  var sameClip=key===mediaKey,wasFit=mediaFit;
+  mediaKey=key;mediaLook=look;mediaFit=m?m.fit:null;
   if(!m||m.type==='none'){el.innerHTML='';el.style.cssText='';return;}
   if(m.type==='video'){
+    /* The same clip with its dim or plain fit changed keeps playing: only the
+       dim and the fit are restyled, so a slider on the desk does not restart it. */
+    var playing=sameClip?el.querySelector(':scope > video'):null;
+    if(playing&&!layered(m.fit)&&!layered(wasFit)){
+      playing.style.objectFit=fitOf(m.fit);
+      var oldDim=el.querySelector(':scope > .dim');
+      if(oldDim)oldDim.parentNode.removeChild(oldDim);
+      el.insertAdjacentHTML('beforeend',mediaDim(m));
+      return;
+    }
     var src=m.assetId?asset(m.assetId):css(m.value);
     el.style.cssText='';
     el.innerHTML=(layered(m.fit)?
       framed('video',src,m.fit,m.crop,W,H,' autoplay'+(m.loop===false?'':' loop')+(m.muted===false?'':' muted')+' playsinline'):
       ('<video src="'+src+'" autoplay '+(m.loop===false?'':'loop ')+
       (m.muted===false?'':'muted ')+'playsinline style="object-fit:'+fitOf(m.fit)+'"></video>'))+
-      (m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+      mediaDim(m);
     startBlurs(el);
     return;
   }
   /* A picture in Scale + Blur or Custom Fit is drawn inside; any other is the layer's CSS background. */
   var pic=(m.type==='image'&&m.assetId&&layered(m.fit))?framed('image',asset(m.assetId),m.fit,m.crop,W,H,''):'';
-  el.innerHTML=pic+(m.dim>0?'<div class="dim" style="background:rgba(0,0,0,'+Number(m.dim)+')"></div>':'');
+  el.innerHTML=pic+mediaDim(m);
   el.style.cssText=bgCss(m);
 }
 function sceneHtml(st){
@@ -1308,7 +1354,6 @@ body{padding:0}
 <script>
 (function(){
 'use strict';
-var MAX=__MAX__;
 var MAX=__MAX__;
 var drop=document.getElementById('drop'),pick=document.getElementById('pick'),list=document.getElementById('list');
 var qsum=document.getElementById('qsum');
