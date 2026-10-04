@@ -86,7 +86,8 @@ function fakeEngine(where: string, name = `whisper-cli${EXE}`): string {
   return path
 }
 
-const toastText = (text: string | RegExp) => toast(h.page, text)
+/** The newest toast with this text: an earlier test's copy of the same message can still be on screen. */
+const toastText = (text: string | RegExp) => toast(h.page, text).last()
 const row = (name: RegExp) => h.page.locator('[class*="listRow"]').filter({ hasText: name })
 const engineRow = () => row(/^Speech engine/)
 const modelRow = (name: string) => row(new RegExp(`^${name}`))

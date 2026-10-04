@@ -420,9 +420,9 @@ test.describe('the account page reports each paid tier honestly', () => {
  * The gated surfaces, each probed for what it lets the operator DO.
  *
  * `locked` returns true when the feature cannot be started. Presence is not
- * the test: a disabled settings row renders as a plain div rather than a
- * button, a locked menu item names the plan in its own label, and a refused
- * segmented control leaves the store's value alone.
+ * the test: a locked settings row is a disabled button, a locked menu item
+ * names the plan in its own label, and a refused segmented control leaves the
+ * store's value alone.
  */
 interface Surface {
   feature: FeatureId
@@ -442,8 +442,8 @@ const SURFACES: Surface[] = [
     name: 'Settings → Display → Web display',
     async locked(page) {
       await openSettings('display', 'Web display')
-      // The row is only a button when it can be clicked; a locked one is a div.
-      return (await page.getByRole('button', { name: /Show the audience screen in a browser on your network/ }).count()) === 0
+      // A locked row is still a button, but a disabled one.
+      return (await page.getByRole('button', { name: /Show the audience screen in a browser on your network/, disabled: false }).count()) === 0
     }
   },
   {
@@ -451,7 +451,7 @@ const SURFACES: Surface[] = [
     name: 'Settings → Integrations → ProPresenter',
     async locked(page) {
       await openSettings('integrations')
-      return (await page.getByRole('button', { name: /Writes what is on screen to text files/ }).count()) === 0
+      return (await page.getByRole('button', { name: /Writes what is on screen to text files/, disabled: false }).count()) === 0
     }
   }
 ]
@@ -514,7 +514,8 @@ test.describe('what the paid tiers actually unlock in the app', () => {
     await invoke(h.page, 'settings:patch', { integrations: { proPresenter: false } })
     await asPlan('pro', { active: false })
     await openSettings('integrations')
-    await expect(h.page.getByRole('button', { name: /Writes what is on screen to text files/ })).toHaveCount(0)
+    await expect(h.page.getByRole('button', { name: /Writes what is on screen to text files/ })).toBeDisabled()
+    await h.page.getByRole('button', { name: /Writes what is on screen to text files/ }).click({ force: true })
     expect(await storeState<boolean>(h.page, 'settings.integrations.proPresenter')).toBe(false)
   })
 

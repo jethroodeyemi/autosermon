@@ -132,7 +132,10 @@ test('B4: a failed start leaves the switch off, not lit with a server that never
   // Hold the port with a plain socket so the real server start fails.
   const { createServer } = await import('node:net')
   const blocker = createServer()
-  await new Promise<void>((resolve) => blocker.listen(PORT, '0.0.0.0', resolve))
+  await new Promise<void>((resolve, reject) => {
+    blocker.once('error', reject)
+    blocker.listen(PORT, '0.0.0.0', resolve)
+  })
   try {
     await switchRow(h.page, 'Web display').click()
     const toastLocator = h.page.locator('[role="status"]').filter({ hasText: /could not start/i })

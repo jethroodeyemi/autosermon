@@ -158,9 +158,12 @@ export async function drive(h: Harness, model: FakeModel): Promise<Drive> {
     newConversation,
     exercise,
     opened: () => h.app.evaluate(() => (globalThis as unknown as { __OPENED__?: Opened[] }).__OPENED__ ?? []),
+    // Both ways a picker is answered under test: the system's dialog, and the
+    // AUTOSERMON_E2E_OPEN_PATHS answer the app's own pickers read instead of it.
     answerOpenDialog: (path: string) =>
       h.app.evaluate(({ dialog }, file) => {
         dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [file] })) as unknown as typeof dialog.showOpenDialog
+        process.env.AUTOSERMON_E2E_OPEN_PATHS = JSON.stringify([file])
       }, path)
   }
 }

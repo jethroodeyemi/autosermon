@@ -287,22 +287,22 @@ test.describe('Requests from the room', () => {
   test('with Ignore every switch is locked and nothing is changed by pressing it', async () => {
     await mode('Ignore').click()
     await expect.poll(() => setting(h, 'voice.requests.mode')).toBe('off')
-    for (const [label] of switches) await expect(switchRow(h.page, label), `${label} is a switch only while requests are on`).toHaveCount(0)
+    for (const [label] of switches) await expect(switchRow(h.page, label), `${label} is locked while requests are off`).toBeDisabled()
     await expect(numberRow(h.page, 'Holds per verse', 1, 10)).toBeDisabled()
     // A locked row does not take the press even when it is forced through.
     await h.page.getByText('Scripture', { exact: true }).click({ force: true })
     expect(await setting(h, 'voice.requests.scripture')).toBe(true)
 
     await mode('Suggest').click()
-    for (const [label] of switches) await expect(switchRow(h.page, label)).toHaveCount(1)
+    for (const [label] of switches) await expect(switchRow(h.page, label)).toBeEnabled()
     await expect(numberRow(h.page, 'Holds per verse', 1, 10)).toBeEnabled()
   })
 
   test('Follow spoken verse numbers needs Scripture', async () => {
     await flip(h.page, 'Scripture')
-    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toHaveCount(0)
+    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toBeDisabled()
     await flip(h.page, 'Scripture')
-    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toHaveCount(1)
+    await expect(switchRow(h.page, 'Follow spoken verse numbers')).toBeEnabled()
   })
 
   test('Holds per verse needs Keep a verse up when asked, and keeps within 1 to 10', async () => {

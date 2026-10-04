@@ -9,7 +9,7 @@
 import { expect, test } from '@playwright/test'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { launch, invoke, type Harness } from './helpers'
+import { launch, invoke, NO_AI_KEYS, type Harness } from './helpers'
 import { button, enter, failIpc, ipcCalls, numberRow, openPage, selectRow, setting, spyIpc, textRow, toast } from './settings-kit'
 import { SUGGESTED_KBPS } from '../../src/shared/stream'
 import type { StreamSettings, StreamState } from '../../src/shared/types'
@@ -19,7 +19,8 @@ let cam = ''
 let mic = ''
 
 test.beforeAll(async () => {
-  h = await launch({ fakeAudio: true, env: { AUTOSERMON_FAKE_ATEM: '1' } })
+  // The machine's own test keys would connect an AI provider; Vision → Online is checked without one.
+  h = await launch({ fakeAudio: true, env: { AUTOSERMON_FAKE_ATEM: '1', ...NO_AI_KEYS } })
   ;[cam, mic] = await h.page.evaluate(async () => {
     await navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => s.getTracks().forEach((t) => t.stop()))
     const all = await navigator.mediaDevices.enumerateDevices()

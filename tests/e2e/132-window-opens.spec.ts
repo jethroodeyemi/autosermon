@@ -163,14 +163,19 @@ const paintedBy = (id: string): Promise<string | null> =>
     }
   }, `output=${encodeURIComponent(id)}`)
 
-/** Kills the page, and returns once the app has been told it died. */
+/**
+ * Kills the page's process, as a crash would, and returns once the app has
+ * been told it died. The system's kill, not forcefullyCrashRenderer(): that
+ * one makes the page write out its memory first, which on Linux can outlast
+ * the test (a 23 GB core under WSL) before the app hears of it.
+ */
 const crash = (id: string): Promise<void> =>
   h.app.evaluate(
     ({ BrowserWindow }, needle) =>
       new Promise<void>((resolve) => {
         const contents = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(needle))!.webContents
         contents.once('render-process-gone', () => resolve())
-        contents.forcefullyCrashRenderer()
+        process.kill(contents.getOSProcessId(), 'SIGKILL')
       }),
     `output=${encodeURIComponent(id)}`
   )
@@ -240,7 +245,7 @@ test.describe('the main window and the stream window recover from a crash too', 
           new Promise<void>((resolve) => {
             const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('output='))!
             win.webContents.once('render-process-gone', () => resolve())
-            win.webContents.forcefullyCrashRenderer()
+            process.kill(win.webContents.getOSProcessId(), 'SIGKILL')
           })
       )
 
@@ -285,7 +290,7 @@ test.describe('the main window and the stream window recover from a crash too', 
           new Promise<void>((resolve) => {
             const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stream.html'))!
             win.webContents.once('render-process-gone', () => resolve())
-            win.webContents.forcefullyCrashRenderer()
+            process.kill(win.webContents.getOSProcessId(), 'SIGKILL')
           })
       )
 

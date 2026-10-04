@@ -67,8 +67,9 @@ async function canvasContextMenu(): Promise<void> {
   await h.page.waitForSelector('[role="menu"]', { timeout: 4000 })
 }
 
+/** A menu entry by its text; a submenu's entries that can be ticked are checkbox items. */
 const menuItem = (label: string) =>
-  h.page.getByRole('menuitem').filter({ hasText: label }).first()
+  h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: label }).first()
 
 test.beforeEach(async () => {
   await openEditor()

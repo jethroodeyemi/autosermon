@@ -74,7 +74,7 @@ const named = async (name: string): Promise<ServiceItem> => {
   return found
 }
 const sessions = (): Promise<Array<{ id: string; title: string; lines: number }>> => invoke(h.page, 'transcribe:sessions')
-const localModels = (): Promise<Array<{ id: string; installed: boolean }>> => invoke(h.page, 'transcribe:localModels')
+const localModels = (): Promise<Array<{ id: string; installed: boolean; active: boolean }>> => invoke(h.page, 'transcribe:localModels')
 const recorder = (): Promise<RecorderStatus> => invoke<RecorderStatus>(h.page, 'recorder:status')
 const sameFile = (a: string, b: string): boolean => normalize(a).toLowerCase() === normalize(b).toLowerCase()
 
@@ -261,6 +261,17 @@ test.describe('transcription, and what it raises', () => {
     expect((await localModels()).find((m) => m.id === 'whisper-base')?.installed).toBe(true)
     expect(statSync(join(h.userData, 'models', 'ggml-base.bin')).size).toBeGreaterThan(100_000_000)
 
+    /*
+     * Where the NVIDIA pair cannot run (a CPU it does not support, a language
+     * other than English), Local runs the Whisper model installed instead, and
+     * that model is not deleted from under it.
+     */
+    if ((await localModels()).find((m) => m.id === 'whisper-base')?.active) {
+      const refused = await d.exercise('remove_speech_model', { model: 'whisper-base' }, { refuses: true })
+      expect(refused.result).toMatchObject({ ok: false, error: expect.stringMatching(/Base is in use\. Choose another model first\./) })
+      expect(existsSync(join(h.userData, 'models', 'ggml-base.bin'))).toBe(true)
+      return
+    }
     const removed = await d.exercise('remove_speech_model', { model: 'whisper-base' })
     expect(removed.card).toMatch(/Delete the speech model whisper-base/)
     expect((await localModels()).find((m) => m.id === 'whisper-base')?.installed).toBe(false)

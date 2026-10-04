@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { invoke, launch, type Harness } from './helpers'
-import { openPage, rowOf, selectRow, setting, stubNextOpenDialog } from './settings-kit'
+import { answerOpenPicker, openPage, rowOf, selectRow, setting } from './settings-kit'
 
 let h: Harness
 
@@ -88,7 +88,7 @@ test('the Browse window rereads the list on its own close (BIB-5)', async () => 
   await expect(rows).toHaveCount(2)
 
   const file = writeTranslation('NASB1977IMPORT', 'Spec Import Bible')
-  await stubNextOpenDialog(h, [file])
+  await answerOpenPicker(h, [file])
   await rowOf(h.page, 'More translations').getByRole('button', { name: 'Browse' }).click()
   const modal = h.page.getByRole('dialog', { name: 'Bible translations' })
   await expect(modal).toBeVisible()
@@ -96,6 +96,7 @@ test('the Browse window rereads the list on its own close (BIB-5)', async () => 
   await modal.getByRole('button', { name: 'Import files' }).click()
   // A successful import moves the window itself to Official, where the new row shows installed.
   await expect(modal.getByText('Spec Import Bible')).toBeVisible()
+  await answerOpenPicker(h, [])
 
   // Closed without reopening Settings: the page behind it still has to notice.
   await h.page.keyboard.press('Escape')

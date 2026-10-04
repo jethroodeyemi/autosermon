@@ -81,11 +81,27 @@ test.describe('View', () => {
 
   test('Ctrl+= zooms in and Ctrl+0 is actual size', async () => {
     await setZoom(0)
-    await nativeKey(h, '=', [MOD])
+    /*
+     * A Mac's menu matches a key on the characters it types, which a key sent
+     * from a test does not carry for "=" (Cmd+Return, sent the same way, does
+     * reach it). There the entries' own keys are what a press is matched
+     * against, so those are checked, and the entries run as the menu runs them.
+     */
+    const press = async (key: '=' | '0'): Promise<void> => {
+      if (process.platform !== 'darwin') return nativeKey(h, key, [MOD])
+      const label = key === '=' ? 'Zoom In' : 'Actual Size'
+      const keys = await h.app.evaluate(({ Menu }, entry) =>
+        (Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'View')?.submenu?.items ?? [])
+          .filter((m) => m.label === entry && m.visible)
+          .map((m) => String(m.accelerator)), label)
+      expect(keys).toEqual([key === '=' ? 'CmdOrCtrl+=' : 'CmdOrCtrl+0'])
+      await choose('View', label)
+    }
+    await press('=')
     await expect.poll(zoomLevel).toBe(0.5)
-    await nativeKey(h, '=', [MOD])
+    await press('=')
     await expect.poll(zoomLevel).toBe(1)
-    await nativeKey(h, '0', [MOD])
+    await press('0')
     await expect.poll(zoomLevel).toBe(0)
   })
 

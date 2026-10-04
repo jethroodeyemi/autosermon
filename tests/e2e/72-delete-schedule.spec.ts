@@ -7,8 +7,10 @@
  * Delete beside each already existed — it was called "Templates", which is
  * why nobody looking for their schedules ever opened it.
  */
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { goTo, invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import type { Schedule, TimerState } from '../../src/shared/types'
 
 let h: Harness
@@ -42,7 +44,7 @@ test('the Load schedule menu says where schedules are managed', async () => {
   await h.page.waitForTimeout(500)
 
   const entries = await h.page.evaluate(() =>
-    [...document.querySelectorAll('[role="menuitem"]')].map((n) => (n.textContent ?? '').trim())
+    [...document.querySelectorAll('[role="menuitem"], [role="menuitemcheckbox"]')].map((n) => (n.textContent ?? '').trim())
   )
   expect(entries, 'the schedules are not offered to load').toContain('First Service')
   expect(
@@ -86,7 +88,12 @@ test('deleting the loaded schedule warns, removes it, and empties the Timer', as
   // The songs it used are not part of it and stay where they are.
   expect(snap.items.length, 'deleting a schedule took the library with it').toBeGreaterThan(0)
 
-  // And the Timer is not left showing an order of service that no longer exists.
+  // And the Timer is not left showing an order of service that no longer exists:
+  // not on its clock, not in the copy it keeps on disk, not on the Timer screen.
   const timer = await invoke<TimerState>(h.page, 'timer:state')
-  expect(timer.schedule?.sessions ?? [], 'the Timer still holds the deleted schedule').toHaveLength(0)
+  expect(['kill-me-a'], 'the Timer is still timing an item of the deleted schedule').not.toContain(timer.currentSessionId)
+  const kept = (): string | null =>
+    (JSON.parse(readFileSync(join(h.userData, 'timer.json'), 'utf8')) as { schedule: Schedule | null }).schedule?.id ?? null
+  await expect.poll(kept, { message: 'the Timer still keeps the deleted schedule' }).not.toBe('kill-me')
+  expect((await storeState<Schedule | null>(h.page, 'schedule'))?.id ?? null, 'the Timer screen still shows the deleted schedule').not.toBe('kill-me')
 })
