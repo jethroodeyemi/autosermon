@@ -1723,3 +1723,162 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
   await snap.check()
   await expect.poll(async () => (await guides()).grid).toBe(1)
 })
+
+/* ------------------------------------------------------------ undo coalescing */
+
+const UN_ITEM = `${P}-undo`
+const UNS = `${P}-uns`
+const UNT = `${P}-unt`
+
+test('a run of colour, gradient, dim, stroke, radius and opacity changes is one step to undo and redo', async () => {
+  test.setTimeout(600_000)
+  await rig.putItem(UN_ITEM, `${P} Undo`, [
+    slideOf(`${P}-un0`, [
+      shapeLayer(UNS, 'rounded', { x: 700, y: 300, w: 500, h: 300 }, { stroke: { width: 3, color: '#ffffff' }, radius: 20 }),
+      textLayer(UNT, 'Undo a run', { fontSize: 60 }, { rect: { x: 100, y: 800, w: 900, h: 150 } })
+    ])
+  ])
+  await rig.openEditor(UN_ITEM)
+  const undo = rig.page.getByRole('button', { name: 'Undo', exact: true })
+  const redo = rig.page.getByRole('button', { name: 'Redo', exact: true })
+  const sliderLabel = (text: string) => rig.pane.getByText(text, { exact: true })
+
+  /** Runs `burst`, then one Undo must take all of it back to `before` and one Redo bring it forward to `after`. */
+  const asOneStep = async (
+    what: string,
+    burst: () => Promise<void>,
+    read: () => Promise<string>,
+    before: string,
+    after: string
+  ): Promise<void> => {
+    await expect.poll(read, { message: `${what} starts at ${before}` }).toBe(before)
+    await burst()
+    await expect.poll(read, { message: `${what} ends at ${after}` }).toBe(after)
+    await undo.click()
+    await expect.poll(read, { message: `one Undo takes ${what} back` }).toBe(before)
+    await redo.click()
+    await expect.poll(read, { message: `one Redo puts ${what} back` }).toBe(after)
+  }
+
+  /* ------------------------------------------------------------ the slide */
+
+  await rig.tab('Slide')
+  const kindButton = (name: string) => rig.pane.getByRole('button', { name, exact: true })
+  await asOneStep(
+    'the background colour',
+    async () => {
+      for (const hex of ['#111111', '#222222', '#333333']) await swatch('Background color').fill(hex)
+    },
+    () => hexField('Background color').inputValue(),
+    '#101820',
+    '#333333'
+  )
+
+  await kindButton('Gradient').click()
+  const gradient = rig.pane.getByLabel('CSS gradient')
+  const runs = ['linear-gradient(#111111,#222222)', 'linear-gradient(#aa0000,#00aa00)', 'linear-gradient(#0000aa,#aaaa00)']
+  await asOneStep(
+    'the gradient',
+    async () => {
+      for (const css of runs) await gradient.fill(css)
+    },
+    () => rig.pane.getByLabel('CSS gradient').inputValue(),
+    PRESET_BACKGROUNDS[0],
+    runs[2]
+  )
+
+  await kindButton('Image').click()
+  const dim = (): Promise<string> => rig.pane.getByLabel('Background dim').inputValue()
+  await asOneStep(
+    'the background dim',
+    async () => {
+      for (const n of ['20', '40', '60']) await rig.pane.getByLabel('Background dim').fill(n)
+    },
+    dim,
+    '0',
+    '60'
+  )
+  await expect(sliderLabel('60%')).toBeVisible()
+
+  /* ----------------------------------------------------------- the layers */
+
+  await rig.select(UNS)
+  await rig.tab('Layer')
+  const shape = (): Promise<LayerProbe> => rig.onCanvas(UNS)
+  await asOneStep(
+    'the stroke colour',
+    async () => {
+      for (const hex of ['#ff0000', '#00ff00', '#0000ff']) await hexField('Stroke color').fill(hex)
+    },
+    () => hexField('Stroke color').inputValue(),
+    '#ffffff',
+    '#0000ff'
+  )
+  expect(rgba((await shape()).shape!.borderTopColor)).toEqual([0, 0, 255, 1])
+
+  await asOneStep(
+    'the stroke width',
+    // Typed digit by digit, the field applies 1, 12 and 125 on the way: one step.
+    () => rig.type(rig.pane.getByLabel('Stroke width'), '125'),
+    () => rig.pane.getByLabel('Stroke width').inputValue(),
+    '3',
+    '125'
+  )
+  near(parseFloat((await shape()).shape!.borderTopWidth), 125 * (await shape()).unit, 1)
+
+  await asOneStep(
+    'the corner radius',
+    () => rig.type(rig.pane.getByLabel('Corner radius', { exact: true }), '160'),
+    () => rig.pane.getByLabel('Corner radius', { exact: true }).inputValue(),
+    '20',
+    '160'
+  )
+  near(parseFloat((await shape()).shape!.borderRadius), 160 * (await shape()).unit, 1)
+
+  await asOneStep(
+    'the fill colour',
+    async () => {
+      for (const hex of ['#aa0000', '#bb0000', '#cc0000']) await swatch('Fill color').fill(hex)
+    },
+    () => hexField('Fill color').inputValue(),
+    '#3b82f6',
+    '#cc0000'
+  )
+  expect(rgba((await shape()).shape!.background)).toEqual([204, 0, 0, 1])
+
+  await asOneStep(
+    'the layer opacity',
+    async () => {
+      for (const n of ['80', '60', '40']) await rig.pane.getByLabel('Layer opacity').fill(n)
+    },
+    () => rig.pane.getByLabel('Layer opacity').inputValue(),
+    '100',
+    '40'
+  )
+  near(parseFloat((await shape()).wrap.opacity), 0.4, 0.001)
+
+  // Different controls are different steps: the last change alone is undone.
+  await undo.click()
+  await expect.poll(() => rig.pane.getByLabel('Layer opacity').inputValue()).toBe('100')
+  await expect(hexField('Fill color')).toHaveValue('#cc0000')
+  await redo.click()
+
+  await rig.select(UNT)
+  await rig.tab('Text')
+  await asOneStep(
+    'the text colour',
+    async () => {
+      for (const hex of ['#112233', '#223344', '#334455']) await swatch('Text color').fill(hex)
+    },
+    () => hexField('Text color').inputValue(),
+    '#ffffff',
+    '#334455'
+  )
+
+  // What is left after all of it is what Save writes.
+  await rig.save()
+  const sh = (await rig.savedLayer(UNS)) as ShapeLayer
+  expect(sh).toMatchObject({ fill: '#cc0000', opacity: 0.4, radius: 160, stroke: { width: 125, color: '#0000ff' } })
+  expect(((await rig.savedLayer(UNT)) as TextLayer).style.color).toBe('#334455')
+  expect((await rig.savedSlide()).background).toMatchObject({ type: 'image', dim: 0.6 })
+})
