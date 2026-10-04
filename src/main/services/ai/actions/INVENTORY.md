@@ -450,6 +450,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `app:openPath` | `open_app_folder` |  |
 | `app:menu` | — | The title bar’s menu. Every entry in it is an action of its own here. |
 | `app:menuClick` | — | The title bar’s menu. Every entry in it is an action of its own here. |
+| `app:edit` | — | Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly. |
 | `app:checkUpdates` | `check_updates` |  |
 | `app:downloadUpdate` | `download_update` |  |
 | `app:installUpdate` | `install_update` |  |

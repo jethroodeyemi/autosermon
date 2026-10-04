@@ -7,9 +7,9 @@
  * The menu is rebuilt whenever the display topology changes so the
  * Output ▸ Choose display submenu stays truthful.
  */
-import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, Menu, shell, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { chordToAccelerator } from '../shared/accelerator'
-import type { AppMenuItem } from '../shared/chrome'
+import type { AppMenuItem, EditCommand } from '../shared/chrome'
 import type { ServiceContext } from './context'
 import { onMainEvent } from './ipc'
 import { log } from './log'
@@ -132,24 +132,36 @@ export function buildMenu(ctx: ServiceContext): void {
     ]
   }
 
+  /*
+   * Roles do these to a text box and to nothing else, and a role cannot be told to
+   * do more. So each is an entry of its own: the key, pressed in a text box, is that
+   * box's own (the window's command, run here); chosen from the menu, the window
+   * sends it to whatever has the focus, an editor or the deck as well (lib/edit.ts).
+   */
+  const editItem = (label: string, command: EditCommand, accelerator?: string): MenuItemConstructorOptions => ({
+    label,
+    ...(accelerator ? { accelerator } : {}),
+    click: (_item, win, event) =>
+      event?.triggeredByAccelerator ? runEditCommand(command, win ?? null) : ctx.emit({ type: 'menu:action', action: `edit:${command}` })
+  })
   const editMenu: MenuItemConstructorOptions = {
     label: '&Edit',
     submenu: [
-      { role: 'undo' },
-      { role: 'redo' },
+      editItem('Undo', 'undo', 'CmdOrCtrl+Z'),
+      editItem('Redo', 'redo', isMac ? 'Cmd+Shift+Z' : process.platform === 'win32' ? 'Ctrl+Y' : 'Ctrl+Shift+Z'),
       { type: 'separator' },
-      { role: 'cut' },
-      { role: 'copy' },
-      { role: 'paste' },
+      editItem('Cut', 'cut', 'CmdOrCtrl+X'),
+      editItem('Copy', 'copy', 'CmdOrCtrl+C'),
+      editItem('Paste', 'paste', 'CmdOrCtrl+V'),
       ...(isMac
         ? ([
             { role: 'pasteAndMatchStyle' },
-            { role: 'delete' },
-            { role: 'selectAll' },
+            editItem('Delete', 'delete'),
+            editItem('Select All', 'selectAll', 'Cmd+A'),
             { type: 'separator' },
             { label: 'Speech', submenu: [{ role: 'startSpeaking' }, { role: 'stopSpeaking' }] }
           ] as MenuItemConstructorOptions[])
-        : ([{ role: 'delete' }, { type: 'separator' }, { role: 'selectAll' }] as MenuItemConstructorOptions[])),
+        : ([editItem('Delete', 'delete'), { type: 'separator' }, editItem('Select All', 'selectAll', 'Ctrl+A')] as MenuItemConstructorOptions[])),
       { type: 'separator' },
       { label: 'Find Slide…', ...hotkeyShortcut('slideSearch'), click: send('slide:search') }
     ]
@@ -357,6 +369,16 @@ export function runAppMenuItem(path: readonly number[], win: BrowserWindow | nul
     log.error(`menu: "${item.label}" failed`, err)
     return false
   }
+}
+
+const EDIT_COMMANDS: readonly string[] = ['undo', 'redo', 'cut', 'copy', 'paste', 'delete', 'selectAll']
+
+/** An Edit command on the window's focused text box, as the system's own menu role would do it. */
+export function runEditCommand(command: unknown, win: unknown): void {
+  if (typeof command !== 'string' || !EDIT_COMMANDS.includes(command)) return
+  const contents = (win instanceof BrowserWindow ? win : BrowserWindow.getFocusedWindow())?.webContents
+  if (!contents || contents.isDestroyed()) return
+  contents[command as EditCommand]()
 }
 
 /** Stop rebuilding the menu on display changes (used during shutdown). */

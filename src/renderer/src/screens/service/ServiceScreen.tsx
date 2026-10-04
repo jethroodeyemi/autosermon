@@ -968,6 +968,12 @@ export const ServiceScreen: React.FC = () => {
         e.preventDefault()
         e.stopPropagation()
         void duplicateSlides(selection)
+      } else if (mod && key === 'x' && selection.length > 0) {
+        // Edit ▸ Cut: copied, then deleted as Delete does, which asks first.
+        e.preventDefault()
+        e.stopPropagation()
+        copySlides(selection)
+        setDeleteSlides(selection)
       } else if (mod && key === 'v') {
         e.stopPropagation()
         void pasteSlides()

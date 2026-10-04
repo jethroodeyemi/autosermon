@@ -7,7 +7,7 @@
  * nothing else changes shape.
  */
 
-import type { AppMenuItem } from './chrome'
+import type { AppMenuItem, EditCommand } from './chrome'
 import type {
   AiCompletionRequest,
   AiCompletionResponse,
@@ -355,6 +355,8 @@ export interface ApiSchema {
   'app:menu': () => Promise<AppMenuItem[]>
   /** Runs the menu entry at `path`, exactly as choosing it from the system menu would. */
   'app:menuClick': (path: number[]) => Promise<void>
+  /** An Edit command on the field that has the focus: the window's own undo, cut, paste and the rest. */
+  'app:edit': (command: EditCommand) => Promise<void>
   'app:checkUpdates': () => Promise<void>
   /** Downloads a found update without installing it, so the operator picks the restart. */
   'app:downloadUpdate': () => Promise<void>
@@ -935,7 +937,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick',
+  'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',

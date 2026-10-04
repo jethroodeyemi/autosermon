@@ -1,6 +1,8 @@
 import { useEffect } from 'react'
 import { syncMacLights } from '@/lib/macLights'
 import { useStore } from '@/store'
+import type { EditCommand } from '@shared/chrome'
+import { runEdit } from '@/lib/edit'
 import { dialogOpen, isTypingTarget } from '@/lib/typing'
 import { useToast } from '@/components/ui'
 
@@ -26,6 +28,11 @@ export function useMainEvents(): void {
         const display = /^output:display:(none|-?\d+)$/.exec(event.action)
         if (display) {
           void window.autosermon['program:setDisplay'](display[1] === 'none' ? null : Number(display[1]))
+          return
+        }
+        const edit = /^edit:(undo|redo|cut|copy|paste|delete|selectAll)$/.exec(event.action)
+        if (edit) {
+          runEdit(edit[1] as EditCommand)
           return
         }
         switch (event.action) {

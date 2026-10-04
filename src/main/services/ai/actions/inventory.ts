@@ -54,6 +54,7 @@ export const INTAKE_IPC: ApiKey[] = ['media:import', 'media:previews']
 export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'app:menu': 'The title bar’s menu. Every entry in it is an action of its own here.',
   'app:menuClick': 'The title bar’s menu. Every entry in it is an action of its own here.',
+  'app:edit': 'Undo, cut, paste and the rest on the text field that has the focus; the assistant sets values directly.',
   'account:signIn': 'The browser sign-in shows the operator a code to enter; it is started from Settings › Account, which sign_in opens.',
   'account:cancelSignIn': 'Part of the sign-in the operator carries out in Settings › Account.',
   'account:formAvailable': 'Part of the sign-in form, which takes a password: the operator types it in Settings › Account.',

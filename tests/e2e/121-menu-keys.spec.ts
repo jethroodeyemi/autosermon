@@ -43,6 +43,8 @@ const presentation = (name: string, slides: Slide[]): ServiceItem => ({ ...song,
 /** A presentation whose slides carry section names, and one that has none. */
 const sectioned = presentation('Menu Keys Sectioned', [grouped('Opening words', 'Verse 1'), grouped('Closing words', 'Chorus')])
 const plain = presentation('Menu Keys Plain', [textSlide('First point'), textSlide('Second point')])
+/** The deck the Edit menu is tried on, put back before each try. */
+const editDeck = presentation('Menu Keys Edit', [textSlide('Edit one'), textSlide('Edit two'), textSlide('Edit three')])
 
 const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
 const liveIndex = async (): Promise<number | null> => {
@@ -79,6 +81,30 @@ const menuItem = <T>(path: string[], read: 'checked' | 'accelerator' | 'enabled'
     [path, read] as const
   ) as Promise<T>
 
+/**
+ * Chooses an entry of the application menu as the operator does: in the title
+ * bar's row on Windows and Linux, and in the system menu on a Mac (which a
+ * page cannot click, so the entry is run as a menu click runs it).
+ */
+const chooseMenu = async (menu: string, entry: string): Promise<void> => {
+  if (process.platform === 'darwin') {
+    await h.app.evaluate(
+      ({ Menu, BrowserWindow }, [top, label]) => {
+        const item = Menu.getApplicationMenu()
+          ?.items.find((m) => m.label.replace(/&/g, '') === top)
+          ?.submenu?.items.find((m) => m.label === label)
+        if (!item) throw new Error(`no menu item ${top} > ${label}`)
+        const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon') ?? BrowserWindow.getAllWindows()[0]
+        setImmediate(() => item.click(undefined, win, win.webContents))
+      },
+      [menu, entry] as const
+    )
+    return
+  }
+  await h.page.getByRole('menubar', { name: 'Application menu' }).getByRole('menuitem', { name: menu, exact: true }).click()
+  await h.page.getByRole('menu', { name: menu, exact: true }).getByRole('menuitem', { name: new RegExp(`^${entry}`) }).click()
+}
+
 const openDeck = async (item: ServiceItem = song): Promise<void> => {
   await goTo(h.page, 'service')
   await store('setActiveItem', item.id)
@@ -90,7 +116,7 @@ const openDeck = async (item: ServiceItem = song): Promise<void> => {
 test.beforeAll(async () => {
   h = await launch()
   await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true } })
-  for (const item of [song, sectioned, plain]) await invoke(h.page, 'library:saveItem', item)
+  for (const item of [song, sectioned, plain, editDeck]) await invoke(h.page, 'library:saveItem', item)
   await h.page.evaluate(() => {
     const w = window as unknown as { __ACTIONS__: string[]; autosermon: { on: (cb: (e: { type: string; action?: string }) => void) => void } }
     w.__ACTIONS__ = []
@@ -450,5 +476,170 @@ test.describe("Blackout's tick", () => {
     await expect(entry).toHaveAttribute('aria-checked', 'true')
     await h.page.keyboard.press('Escape')
     await expect(entry).toBeHidden()
+  })
+})
+
+/**
+ * Edit ▸ Undo, Cut, Copy, Paste, Delete and Select All. They were the system's
+ * roles, which work on a text box and on nothing else: chosen with an editor or
+ * the deck in front, every one did nothing. Now each reaches what has the focus.
+ */
+test.describe('the Edit menu', () => {
+  const deckCards = (): Promise<number> => h.page.locator('[data-tour="slides"] [data-slide-index]').count()
+  const clipboard = (): Promise<string> => h.app.evaluate(({ clipboard: c }) => c.readText())
+  const dialog = (name: string) => h.page.getByRole('dialog', { name })
+
+  test.afterEach(async () => {
+    await store('closeStageEditor')
+    await store('closeOverlays')
+    await h.page.evaluate(() => document.getElementById('spec121-edit')?.remove())
+  })
+
+  test('the slide deck selects all, copies, pastes, cuts and deletes', async () => {
+    await invoke(h.page, 'library:saveItem', editDeck)
+    await openDeck(editDeck)
+    await expect.poll(deckCards).toBe(3)
+    // A modified click only selects: a plain one sends the slide live.
+    await card(0).click({ modifiers: ['ControlOrMeta'] })
+
+    await chooseMenu('Edit', 'Select All')
+    await chooseMenu('Edit', 'Delete')
+    await expect(dialog('Delete slides')).toContainText('Delete 3 slides')
+    await dialog('Delete slides').getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog('Delete slides')).toBeHidden()
+
+    await chooseMenu('Edit', 'Copy')
+    await expect.poll(clipboard).toContain('Edit one')
+    await chooseMenu('Edit', 'Paste')
+    await expect.poll(deckCards, { message: 'Paste added no slides' }).toBe(6)
+
+    // Cut takes the selection to the clipboard and asks before it removes it.
+    // Select All is still on; each click takes one off, leaving the second.
+    await card(0).click({ modifiers: ['ControlOrMeta'] })
+    await card(2).click({ modifiers: ['ControlOrMeta'] })
+    await h.app.evaluate(({ clipboard: c }) => c.clear())
+    await chooseMenu('Edit', 'Cut')
+    await expect(dialog('Delete slides')).toContainText('Delete 1 slide')
+    await expect.poll(clipboard).not.toBe('')
+    await dialog('Delete slides').getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect.poll(deckCards, { message: 'Cut removed no slide' }).toBe(5)
+    expect(await liveIndex(), 'an Edit command sent a slide live').toBeNull()
+  })
+
+  test('the slide editor undoes, redoes, selects all and deletes layers', async () => {
+    await store('setOverlay', { editorOpen: true, editorItemId: plain.id })
+    await expect(h.page.getByText('Slide editor').first()).toBeVisible({ timeout: 10_000 })
+    const layers = async (): Promise<number> =>
+      Number(/\((\d+)\)/.exec((await h.page.locator('text=/^LAYERS \\(\\d+\\)$/i').first().textContent()) ?? '')?.[1] ?? NaN)
+    const add = (): Promise<void> => h.page.locator('[class*="toolGroup"] button[aria-label="Text box"]').click()
+    const start = await layers()
+
+    await add()
+    await expect.poll(layers).toBe(start + 1)
+    await chooseMenu('Edit', 'Undo')
+    await expect.poll(layers, { message: 'Undo did nothing in the editor' }).toBe(start)
+    await chooseMenu('Edit', 'Redo')
+    await expect.poll(layers, { message: 'Redo did nothing in the editor' }).toBe(start + 1)
+
+    await add()
+    await expect.poll(layers).toBe(start + 2)
+    await chooseMenu('Edit', 'Delete')
+    await expect.poll(layers, { message: 'Delete did nothing in the editor' }).toBe(start + 1)
+    await chooseMenu('Edit', 'Select All')
+    await chooseMenu('Edit', 'Delete')
+    await expect.poll(layers, { message: 'Select All, Delete left layers behind' }).toBeLessThan(start + 1)
+    await chooseMenu('Edit', 'Undo')
+    await expect.poll(layers).toBe(start + 1)
+  })
+
+  test('the stage layout editor copies, pastes, deletes and undoes', async () => {
+    const id = 'spec121-edit-stage'
+    const words = (n: string, x: number) => ({ id: n, kind: 'text', text: n, rect: { x, y: 100, w: 300, h: 150 }, style: {}, visible: true })
+    await invoke(h.page, 'library:saveStageLayout', {
+      id,
+      name: 'Spec 121 Edit',
+      background: '#000000',
+      objects: [words('e1', 100), words('e2', 600), words('e3', 1100)],
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    })
+    await expect
+      .poll(() => storeState<Array<{ id: string }>>(h.page, 'stageLayouts').then((l) => l.some((x) => x.id === id)))
+      .toBe(true)
+    await store('openStageEditor', id)
+    const editor = h.page.locator('[data-stage-editor]')
+    await expect(editor.locator(`[data-stage-layout="${id}"]`)).toHaveAttribute('aria-pressed', 'true')
+    const rows = (): Promise<number> => editor.locator('[data-stage-object-row-id]').count()
+    const picked = (): Promise<number> => editor.locator('[data-stage-object-row-id][aria-selected="true"]').count()
+    await expect.poll(rows).toBe(3)
+
+    await editor.locator('[data-stage-object-row-id="e1"] button[title]').last().click()
+    await chooseMenu('Edit', 'Copy')
+    await chooseMenu('Edit', 'Paste')
+    await expect.poll(rows, { message: 'Copy and Paste added no object' }).toBe(4)
+    await chooseMenu('Edit', 'Undo')
+    await expect.poll(rows, { message: 'Undo did nothing' }).toBe(3)
+    await chooseMenu('Edit', 'Redo')
+    await expect.poll(rows, { message: 'Redo did nothing' }).toBe(4)
+
+    await chooseMenu('Edit', 'Select All')
+    await expect.poll(picked, { message: 'Select All selected nothing' }).toBe(4)
+    await chooseMenu('Edit', 'Delete')
+    await expect.poll(rows).toBe(0)
+    await chooseMenu('Edit', 'Undo')
+    await expect.poll(rows).toBe(4)
+  })
+
+  test('the scripture theme editor undoes and redoes a nudge', async () => {
+    await store('setOverlay', { layoutOpen: true })
+    const editor = h.page.locator('[data-screen-label="Output theme editor"]')
+    await expect(editor).toBeVisible({ timeout: 10_000 })
+    const place = editor.getByText(/^x -?\d+% y -?\d+%/)
+    await expect(place).toBeVisible()
+    const start = await place.innerText()
+    await blurFocus(h.page)
+    for (let i = 0; i < 3; i += 1) await h.page.keyboard.press('ArrowRight')
+    await expect.poll(async () => await place.innerText()).not.toBe(start)
+    const moved = await place.innerText()
+
+    await chooseMenu('Edit', 'Undo')
+    await expect(place, 'Undo did nothing in the theme editor').toHaveText(start)
+    await chooseMenu('Edit', 'Redo')
+    await expect(place, 'Redo did nothing in the theme editor').toHaveText(moved)
+  })
+
+  test('in a text box the commands are the box’s own, from the menu and from the keys', async () => {
+    await goTo(h.page, 'service')
+    await h.page.evaluate(() => {
+      const el = document.createElement('input')
+      el.id = 'spec121-edit'
+      document.body.appendChild(el)
+      el.focus()
+    })
+    const field = h.page.locator('#spec121-edit')
+    await h.page.keyboard.type('abc')
+    await expect(field).toHaveValue('abc')
+
+    await chooseMenu('Edit', 'Undo')
+    await expect(field, 'Undo from the menu did nothing in a text box').toHaveValue('')
+    await chooseMenu('Edit', 'Redo')
+    await expect(field, 'Redo from the menu did nothing in a text box').toHaveValue('abc')
+    // The key, which the menu's accelerator does for the box.
+    await nativeKey(h, 'Z', [MOD])
+    await expect(field, 'Ctrl+Z did nothing in a text box').toHaveValue('')
+    // Redo is Ctrl+Y on Windows, and Shift with the undo key elsewhere.
+    if (process.platform === 'win32') await nativeKey(h, 'Y', [MOD])
+    else await nativeKey(h, 'Z', [MOD, 'shift'])
+    await expect(field, 'the redo key did nothing in a text box').toHaveValue('abc')
+
+    await nativeKey(h, 'A', [MOD])
+    await chooseMenu('Edit', 'Cut')
+    await expect(field).toHaveValue('')
+    await expect.poll(clipboard).toBe('abc')
+    await chooseMenu('Edit', 'Paste')
+    await expect(field).toHaveValue('abc')
+    await chooseMenu('Edit', 'Select All')
+    await chooseMenu('Edit', 'Delete')
+    await expect(field).toHaveValue('')
   })
 })
