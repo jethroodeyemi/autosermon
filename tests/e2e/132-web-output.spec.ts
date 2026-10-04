@@ -197,3 +197,320 @@ test('a media video keeps playing when its dim or fit is changed', async () => {
   await invoke(h.page, 'program:clearMedia')
   await expect.poll(() => display.evaluate(() => document.querySelectorAll('#medial video').length), { timeout: 10_000 }).toBe(0)
 })
+
+/* ---------------------------------------------- scripture and note flags */
+
+const twoVerses = {
+  type: 'scripture',
+  ref: 'John 3:16-17',
+  translation: 'KJV',
+  verses: [
+    { ref: 'John 3:16', bookIndex: 43, book: 'John', chapter: 3, verse: 16, text: 'For God so loved the world', translation: 'KJV' },
+    { ref: 'John 3:17', bookIndex: 43, book: 'John', chapter: 3, verse: 17, text: 'For God sent not his Son', translation: 'KJV' }
+  ]
+}
+
+interface Layout {
+  id: string
+  target: string
+  background: { type: string; value: string }
+  [key: string]: unknown
+}
+
+/** A copy of the shipped layout for `target`, saved under a new id and handed to the mirrored screen. */
+async function useLayout(target: 'scripture' | 'notes', id: string, change: Record<string, unknown>): Promise<void> {
+  const snap = await invoke<{ layouts: Layout[] }>(h.page, 'library:snapshot')
+  const base = snap.layouts.find((l) => l.target === target)!
+  await invoke(h.page, 'library:saveLayout', { ...base, id, name: id, ...change })
+  await invoke(h.page, 'program:updateOutput', mirrored.id, target === 'scripture' ? { scriptureLayoutId: id } : { notesLayoutId: id })
+}
+
+const verseMarks = (): Promise<{ sup: number; inline: number; translation: string; fill: number }> =>
+  display.evaluate(() => ({
+    sup: document.querySelectorAll('.script sup.vn').length,
+    inline: document.querySelectorAll('.script span.vni').length,
+    translation: (document.querySelector('.script .ref .tr') as HTMLElement | null)?.textContent ?? '',
+    fill: document.querySelectorAll('.scene .bg').length
+  }))
+
+test('the browser numbers the verses, names the translation and paints a fill as the screen’s scripture theme says', async () => {
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:show', twoVerses)
+  // The shipped theme has no fill, so the media layer shows through.
+  await expect.poll(verseMarks, { timeout: 10_000 }).toEqual({ sup: 2, inline: 0, translation: 'KJV', fill: 0 })
+
+  await useLayout('scripture', '132-verses-inline', { verseNumberStyle: 'inline', showVerseNumber: true })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 2 })
+
+  await useLayout('scripture', '132-verses-hidden', { verseNumberStyle: 'hidden', showVerseNumber: true })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 0 })
+
+  await useLayout('scripture', '132-verses-off', { verseNumberStyle: 'superscript', showVerseNumber: false })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 0, inline: 0 })
+
+  await useLayout('scripture', '132-no-name', { verseNumberStyle: 'superscript', showVerseNumber: true, showTranslationName: false })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ sup: 2, translation: '' })
+  expect(await display.evaluate(() => (document.querySelector('.script .ref') as HTMLElement).textContent)).toBe('John 3:16-17')
+
+  // A theme with a fill covers the media layer under it; one with none lets it show.
+  await useLayout('scripture', '132-fill', { showTranslationName: true, background: { type: 'solid', value: '#102030' } })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ translation: 'KJV', fill: 1 })
+  await useLayout('scripture', '132-no-fill', { showTranslationName: true, background: { type: 'none', value: '' } })
+  await expect.poll(verseMarks, { timeout: 10_000 }).toMatchObject({ translation: 'KJV', fill: 0 })
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { scriptureLayoutId: null })
+  await invoke(h.page, 'program:clear')
+  for (const id of ['132-verses-inline', '132-verses-hidden', '132-verses-off', '132-no-name', '132-fill', '132-no-fill']) {
+    await invoke(h.page, 'library:deleteLayout', id).catch(() => undefined)
+  }
+})
+
+test('the browser names the kind of a note only when the screen’s notes theme asks', async () => {
+  const note = { id: '132-note', text: 'Grace is not earned', type: 'point', at: Date.now(), starred: false, shared: false }
+  const noteText = (): Promise<{ text: string; kind: string }> =>
+    display.evaluate(() => ({
+      text: (document.querySelector('.note .notet') as HTMLElement | null)?.textContent ?? '',
+      kind: (document.querySelector('.note .notek') as HTMLElement | null)?.textContent ?? ''
+    }))
+
+  await invoke(h.page, 'program:show', { type: 'note', note })
+  await expect.poll(noteText, { timeout: 10_000 }).toEqual({ text: 'Grace is not earned', kind: '' })
+
+  await useLayout('notes', '132-note-kind', { showNoteType: true })
+  await expect.poll(noteText, { timeout: 10_000 }).toEqual({ text: 'Grace is not earned', kind: 'point' })
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { notesLayoutId: null })
+  await expect.poll(noteText, { timeout: 10_000 }).toMatchObject({ kind: '' })
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'library:deleteLayout', '132-note-kind').catch(() => undefined)
+})
+
+/* --------------------------------------------------------------- the timer */
+
+const tbar = (): Promise<{ shown: boolean; text: string; over: boolean; size: string }> =>
+  display.evaluate(() => {
+    const el = document.getElementById('tbar')!
+    return {
+      shown: getComputedStyle(el).opacity === '1',
+      text: el.textContent ?? '',
+      over: el.classList.contains('over'),
+      size: el.style.fontSize
+    }
+  })
+
+const timerLayer = (): Promise<{ text: string; hidden: boolean; color: string }> =>
+  display.evaluate(() => {
+    const el = document.querySelector('.scene .timerly') as HTMLElement | null
+    return { text: el?.textContent ?? '', hidden: !el || el.style.visibility === 'hidden', color: el?.style.color ?? '' }
+  })
+
+const timerSlide = {
+  id: '132-timer-slide',
+  kind: 'text',
+  title: 'Timer slide',
+  background: { type: 'solid', value: '#101820' },
+  layers: [
+    {
+      id: '132-timer-layer',
+      kind: 'timer',
+      name: 'Timer',
+      rect: { x: 200, y: 200, w: 1500, h: 600 },
+      rotation: 0,
+      opacity: 1,
+      visible: true,
+      locked: false,
+      format: 'ms',
+      showSessionName: false,
+      hideWhenInactive: false,
+      onEnd: 'zero',
+      onOverrun: 'color',
+      style: { fontFamily: 'Geist', fontSize: 160, color: '#ffffff', align: 'center' }
+    }
+  ],
+  transition: { kind: 'none', duration: 0 }
+}
+
+test('the timer bar follows the clock, the font size and the Show timer setting', async () => {
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'settings:patch', { display: { timer: { show: true, fontSize: 200 } } })
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90 })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'timer:hide', false)
+  await expect.poll(tbar, { timeout: 10_000 }).toEqual({ shown: true, text: '1:30', over: false, size: '200px' })
+
+  await invoke(h.page, 'timer:start')
+  await expect.poll(async () => (await tbar()).text, { timeout: 10_000 }).not.toBe('1:30')
+  await invoke(h.page, 'timer:pause')
+  const stopped = (await tbar()).text
+  await display.waitForTimeout(1500)
+  expect((await tbar()).text, 'the bar kept counting after Pause').toBe(stopped)
+
+  await invoke(h.page, 'timer:hide', true)
+  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(false)
+  await invoke(h.page, 'timer:hide', false)
+  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(true)
+
+  await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
+  await expect.poll(async () => (await tbar()).shown, { timeout: 10_000 }).toBe(false)
+  await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
+
+  // Past zero the bar turns red.
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 1, allowOverrun: true })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'timer:start')
+  await expect.poll(async () => (await tbar()).over, { timeout: 15_000 }).toBe(true)
+  expect((await tbar()).text).toMatch(/^-0:0\d$/)
+  await invoke(h.page, 'timer:pause')
+  await invoke(h.page, 'timer:reset')
+})
+
+test('a timer on a slide and the Timer in a message are kept by the browser', async () => {
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90, allowOverrun: false })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'program:show', { type: 'slide', slide: timerSlide })
+  await expect.poll(timerLayer, { timeout: 10_000 }).toMatchObject({ text: '1:30', hidden: false })
+
+  await invoke(h.page, 'program:showMessage', 'msg-starting')
+  const banner = (): Promise<string> => display.evaluate(() => (document.getElementById('msgl')?.textContent ?? '').trim())
+  await expect.poll(banner, { timeout: 10_000 }).toBe('The service begins in 1:30')
+
+  await invoke(h.page, 'timer:start')
+  await expect.poll(timerLayer, { timeout: 10_000 }).not.toMatchObject({ text: '1:30' })
+  await expect.poll(banner, { timeout: 10_000 }).not.toBe('The service begins in 1:30')
+  expect(await banner()).toMatch(/^The service begins in 1:\d\d$|^The service begins in 0:\d\d$/)
+  await invoke(h.page, 'timer:pause')
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'program:hideMessage', 'msg-starting')
+
+  // Past zero, with overrun allowed, the layer's colour goes red.
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 1, allowOverrun: true })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'timer:start')
+  await expect.poll(timerLayer, { timeout: 15_000 }).toMatchObject({ color: 'rgb(248, 113, 113)' })
+  await invoke(h.page, 'timer:pause')
+  await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90, allowOverrun: false })
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'program:clear')
+})
+
+/* ----------------------------------------------- screen colour, looks */
+
+test('the browser takes the colour of the screen it mirrors, wherever nothing covers it', async () => {
+  const colours = (): Promise<{ body: string; stage: string; black: string }> =>
+    display.evaluate(() => ({
+      body: getComputedStyle(document.body).backgroundColor,
+      stage: getComputedStyle(document.getElementById('stage')!).backgroundColor,
+      black: getComputedStyle(document.getElementById('black')!).backgroundColor
+    }))
+  const black = 'rgb(0, 0, 0)'
+  await expect.poll(colours, { timeout: 10_000 }).toEqual({ body: black, stage: black, black })
+
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { background: '#00b140' })
+  const green = 'rgb(0, 177, 64)'
+  await expect.poll(colours, { timeout: 10_000 }).toEqual({ body: green, stage: green, black: green })
+
+  // Off air the same colour, not black, is what shows.
+  await invoke(h.page, 'program:updateOutput', mirrored.id, { background: null })
+  await expect.poll(colours, { timeout: 10_000 }).toEqual({ body: black, stage: black, black })
+})
+
+test('switching a look repaints the browser and the screen’s own window', async () => {
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:show', { type: 'message', text: '132 LOOK SWITCH' })
+  const scenes = (): Promise<string> => display.evaluate(() => Array.from(document.querySelectorAll('.scene')).map((s) => (s as HTMLElement).innerText).join(' '))
+  await expect.poll(scenes, { timeout: 10_000 }).toContain('132 LOOK SWITCH')
+
+  const needle = `output=${encodeURIComponent(mirrored.id)}`
+  await expect.poll(() => h.app.windows().some((w) => w.url().includes('projection.html') && w.url().includes(needle)), { timeout: 20_000 }).toBe(true)
+  const win = h.app.windows().find((w) => w.url().includes('projection.html') && w.url().includes(needle))!
+  const windowText = (): Promise<string> => win.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').trim())
+  await expect.poll(windowText, { timeout: 15_000 }).toContain('132 LOOK SWITCH')
+
+  type LookState = { looks: Array<{ id: string; name: string; screens: Record<string, { layers: Record<string, boolean> }> }>; liveLookId: string }
+  const before = await invoke<LookState>(h.page, 'program:looks')
+  const created = await invoke<{ id: string; name: string; screens: Record<string, { layers: Record<string, boolean> }> }>(h.page, 'program:newLook', '132 no slides')
+  const screen = created.screens[mirrored.id]
+  expect(screen, 'the new look has no entry for the mirrored screen').toBeTruthy()
+  await invoke(h.page, 'program:saveLook', { ...created, screens: { ...created.screens, [mirrored.id]: { ...screen, layers: { ...screen.layers, slides: false } } } })
+
+  await invoke(h.page, 'program:applyLook', created.id)
+  await expect.poll(scenes, { timeout: 10_000 }).not.toContain('132 LOOK SWITCH')
+  await expect.poll(windowText, { timeout: 10_000 }).not.toContain('132 LOOK SWITCH')
+
+  await invoke(h.page, 'program:applyLook', before.liveLookId)
+  await expect.poll(scenes, { timeout: 10_000 }).toContain('132 LOOK SWITCH')
+  await expect.poll(windowText, { timeout: 10_000 }).toContain('132 LOOK SWITCH')
+  await invoke(h.page, 'program:removeLook', created.id)
+  await invoke(h.page, 'program:clear')
+})
+
+/* ---------------------------------------------------------- the connection */
+
+test('the page says it is reconnecting when the server goes, and picks the program back up when it returns', async () => {
+  const note = (): Promise<string> => display.evaluate(() => getComputedStyle(document.getElementById('net')!).opacity)
+  await expect.poll(note, { timeout: 10_000 }).toBe('0')
+
+  await invoke(h.page, 'server:stop')
+  await expect.poll(note, { timeout: 20_000 }).toBe('1')
+
+  // Changed while it was away: the page has not heard.
+  await invoke(h.page, 'program:show', { type: 'message', text: '132 WHILE AWAY' })
+  const scenes = (): Promise<string> => display.evaluate(() => Array.from(document.querySelectorAll('.scene')).map((s) => (s as HTMLElement).innerText).join(' '))
+  expect(await scenes()).not.toContain('132 WHILE AWAY')
+
+  const status = await invoke<ServerStatus>(h.page, 'server:start')
+  expect(status.running).toBe(true)
+  await expect.poll(note, { timeout: 40_000 }).toBe('0')
+  await expect.poll(scenes, { timeout: 10_000 }).toContain('132 WHILE AWAY')
+  await invoke(h.page, 'program:clear')
+})
+
+/* ------------------------------------------------------------- at start-up */
+
+test('the server is up after a restart when Auto-start is on, or the web display was left on, and not otherwise', async () => {
+  test.setTimeout(180_000)
+  await browser.close()
+  await invoke(h.page, 'server:stop')
+  await h.close()
+
+  let desk: Harness | null = null
+  const running = async (): Promise<boolean> => (await invoke<ServerStatus>(desk!.page, 'server:status')).running
+  const reopen = async (userData: string): Promise<void> => {
+    desk = await launch({ userData })
+    // The start-up hook runs after the window is up: give it its moment.
+    await desk.page.waitForTimeout(2000)
+  }
+  const restart = async (): Promise<string> => {
+    const dir = desk!.userData
+    await desk!.app.close()
+    return dir
+  }
+
+  try {
+    // Neither switch on: nothing listens.
+    desk = await launch({ userData: standardProfile() })
+    await invoke(desk.page, 'settings:patch', { network: { port: PORT + 1, autoStart: false }, display: { web: { enabled: false } } })
+    await desk.page.waitForTimeout(500)
+    await reopen(await restart())
+    expect(await running(), 'the server started with both switches off').toBe(false)
+
+    // Auto-start on.
+    await invoke(desk!.page, 'settings:patch', { network: { port: PORT + 1, autoStart: true } })
+    await reopen(await restart())
+    expect(await running(), 'Auto-start was on and nothing was serving after the restart').toBe(true)
+
+    // Only the web display left on.
+    await invoke(desk!.page, 'server:stop')
+    await invoke(desk!.page, 'settings:patch', { network: { autoStart: false }, display: { web: { enabled: true } } })
+    await reopen(await restart())
+    expect(await running(), 'the web display was left on and nothing was serving after the restart').toBe(true)
+  } finally {
+    if (desk) {
+      await invoke(desk.page, 'server:stop').catch(() => undefined)
+      await (desk as Harness).close()
+    }
+  }
+  // The shared desk is closed: afterAll has nothing left to do.
+  h = undefined as unknown as Harness
+})
