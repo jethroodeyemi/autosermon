@@ -26,12 +26,23 @@ import type { ApiKey, ServerStatus } from '../../../shared/ipc'
 import type { DisplayLayout, Id, Output, ProgramState, TimerState } from '../../../shared/types'
 import { defaultLayouts } from '../../../shared/defaults'
 import { coerceOutputLayers } from '../../../shared/props'
+import { slidePosition } from '../../../shared/stage'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
 import { mediaStore } from '../media'
-import { createHttpApp, orderedSlides, type Controls } from './http'
+import {
+  cookieJar,
+  createHttpApp,
+  hostOf,
+  isListedPeer,
+  orderedSlides,
+  remoteSessionValid,
+  safeEqual,
+  type Controls,
+  type Sessions
+} from './http'
 import { lanAddresses } from './lan'
-import { SocketHub, isChannel, type Channel } from './sockets'
+import { SocketHub, isChannel, type Caller, type Channel } from './sockets'
 import { SyncManager } from './sync'
 import { appVersion } from '../../version'
 
@@ -55,13 +66,16 @@ let unsubscribeSettings: (() => void) | null = null
 let syncShape = ''
 /** The API switch as the last status told the pages; the API address in the status depends on it. */
 let apiShown: boolean | null = null
+/** The last body put on each state channel, so a republish of the same state is not sent again. */
+const lastSent = new Map<string, string>()
 let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
 
-/** Phones signed in to /remote with the remote PIN: token → the PIN it was given for. Cleared on every start. */
-const remoteSessions = new Map<string, string>()
-const mediaSessions = new Set<string>()
+/** Phones signed in to /remote with the remote PIN: token → the PIN it was given for, and when. Cleared on every start. */
+const remoteSessions: Sessions = new Map()
+/** The same for the upload page and its PIN. */
+const mediaSessions: Sessions = new Map()
 
 const ctxOrThrow = (): ServiceContext => {
   if (!ctxRef) throw new Error('The server service is not registered yet.')
@@ -178,14 +192,28 @@ const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemI
   const item = ctx.services.library?.getItem(content.itemId)
   if (!item) return { ok: false, error: 'That presentation is no longer in the library.' }
 
+  /*
+   * The slide that is up is found by its own id in the playback order, not by
+   * its index: the desk numbers slides by the item's list and the phone by the
+   * arrangement, so with a song order set the index alone stepped to the wrong
+   * slide (or to the same one).
+   */
   const slides = orderedSlides(item)
-  const index = content.slideIndex + delta
+  const here = slidePosition(item, content)
+  if (here < 0) return { ok: false, error: 'That slide is no longer in the presentation.' }
+  const index = here + delta
   if (index < 0) return { ok: false, error: 'Already on the first slide.' }
   if (index >= slides.length) return { ok: false, error: 'Already on the last slide.' }
 
   // Next and Previous from the API and the phone remote send the slide live, actions and all.
   program.show({ type: 'slide', itemId: content.itemId, slideIndex: index, slide: slides[index] }, { actions: true })
   return { ok: true, itemId: content.itemId, slideIndex: index }
+}
+
+const timerOrThrow = (): NonNullable<ServiceContext['services']['timer']> => {
+  const timer = ctxOrThrow().services.timer
+  if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  return timer
 }
 
 const controls: Controls = {
@@ -312,23 +340,32 @@ const controls: Controls = {
 
   step,
 
+  /*
+   * The clock is driven directly, not through the operator window: the phone
+   * remote, the API and a sync follower all use it, and that window can be
+   * closed (a Mac keeps running with none).
+   */
   timerStart: async (seconds) => {
+    const timer = timerOrThrow()
     if (typeof seconds === 'number' && seconds >= 0) {
-      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
-      await viaRenderer('timer:reset')
+      timer.set({ mode: 'countdown', duration: Math.round(seconds) })
+      timer.reset()
     }
-    await viaRenderer('timer:start')
+    timer.start()
   },
 
   timerPause: async () => {
-    await viaRenderer('timer:pause')
+    timerOrThrow().pause()
   },
 
   timerReset: async (seconds) => {
-    if (typeof seconds === 'number' && seconds >= 0) {
-      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
-    }
-    await viaRenderer('timer:reset')
+    const timer = timerOrThrow()
+    if (typeof seconds === 'number' && seconds >= 0) timer.set({ mode: 'countdown', duration: Math.round(seconds) })
+    timer.reset()
+  },
+
+  timerAdopt: async (from) => {
+    timerOrThrow().adopt(from)
   },
 
   timerSession: async (sessionId) => {
@@ -438,15 +475,45 @@ const snapshotFor = (channel: Channel): unknown => {
     : { session: null, lines: [] }
 }
 
-const allowOrigin = (origin: string | undefined): boolean => {
+const allowOrigin = (origin: string | undefined, host: string | undefined): boolean => {
   // Native clients and same-origin page scripts send no Origin header.
   if (!origin) return true
   const allowed = new Set<string>()
-  for (const host of ['localhost', '127.0.0.1', ...addresses()]) {
-    allowed.add(`http://${host}:${port()}`)
-    allowed.add(`https://${host}:${port()}`)
+  for (const name of ['localhost', '127.0.0.1', ...addresses()]) {
+    allowed.add(`http://${name}:${port()}`)
+    allowed.add(`https://${name}:${port()}`)
   }
-  return allowed.has(origin)
+  /*
+   * The page's own address, as it was reached: a computer opened by name
+   * (booth.local) or by a link-local address is not in the list above, and the
+   * pages are served to it. The pages' HTTP side has always accepted this; the
+   * socket refusing it left those pages on "Reconnecting".
+   */
+  return allowed.has(origin) || (host !== undefined && origin === `http://${host}`)
+}
+
+/**
+ * Whether a connection may read the live transcript.
+ *
+ * A desk that has turned the control API on has asked for a token, and the
+ * transcript is as private as anything that token opens: a caller needs the
+ * token (as a bearer header, or `?token=` in the address, for a client that
+ * cannot send one), a /remote sign-in, to be this computer, or to be a listed
+ * peer. A desk with the API off has nothing set to ask for, which is how
+ * Settings → Transcription → Remote reads another desk with no setup.
+ */
+const allowTranscript = (caller: Caller): boolean => {
+  const settings = ctxRef?.settings()
+  if (!settings) return false
+  const api = settings.network.api
+  if (!api.enabled || !api.token) return true
+  if (hostOf(caller.ip) === '127.0.0.1') return true
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(caller.headers.authorization ?? ''))?.[1]?.trim() ?? ''
+  if (bearer && safeEqual(bearer, api.token)) return true
+  if (caller.token && safeEqual(caller.token, api.token)) return true
+  const session = String(caller.headers['x-autosermon-remote'] ?? '') || cookieJar(caller.headers.cookie)['as_remote']
+  if (remoteSessionValid(remoteSessions, session, settings)) return true
+  return isListedPeer(caller.ip, settings.network.syncPeers)
 }
 
 const broadcast = (channel: string, payload: unknown): void => {
@@ -454,9 +521,25 @@ const broadcast = (channel: string, payload: unknown): void => {
   // Program/timer/recorder publish on every state change; while the server is
   // off this has to be a silent no-op, never a throw.
   if (!active || !isChannel(channel)) return
-  const stamp = sync ? sync.stamp() : { origin: deviceId(), at: Date.now() }
   const data =
     channel === 'program' ? { state: payload, display: displayConfig() } : { state: payload }
+  /*
+   * A state that is the same as the one last sent is not news.
+   *
+   * The services publish on more than a change (a setting being saved is
+   * enough), and every frame is stamped as a write made now. To a desk
+   * following this one such a frame is the newest write there is, so a desk
+   * just switched to Peer, with nothing up, put its empty screens over the
+   * slide the other desk had been showing. The transcript is a stream of
+   * lines, not a state, and a repeated line is a repeated line.
+   */
+  if (channel === 'program' || channel === 'timer') {
+    // The display carries the moment it was read, which differs on every call.
+    const body = JSON.stringify(data, (key, value) => (key === 'serverNow' ? undefined : value))
+    if (lastSent.get(channel) === body) return
+    lastSent.set(channel, body)
+  }
+  const stamp = sync ? sync.stamp(channel) : { origin: deviceId(), at: Date.now() }
   try {
     active.broadcast(channel, data, stamp.origin, stamp.at)
   } catch (err) {
@@ -490,6 +573,7 @@ const startServer = async (): Promise<ServerStatus> => {
   starting = (async (): Promise<ServerStatus> => {
     remoteSessions.clear()
     mediaSessions.clear()
+    lastSent.clear()
 
     const nextHub = new SocketHub({
       origin: deviceId,
@@ -501,6 +585,7 @@ const startServer = async (): Promise<ServerStatus> => {
         display: displayConfig()
       }),
       allowOrigin,
+      allowTranscript,
       /*
        * Which sync modes feed other AutoSermons.
        *
@@ -700,7 +785,10 @@ const scanTargets = (): Array<{ host: string; port: number }> => {
     targets.set(key, { host, port: target })
   }
 
-  for (const entry of settings?.network.syncPeers ?? []) {
+  const listed: unknown = settings?.network.syncPeers
+  for (const entry of Array.isArray(listed) ? listed : []) {
+    // A settings file edited by hand can hold anything; an entry that is not text lists nobody.
+    if (typeof entry !== 'string') continue
     const raw = entry.trim()
     if (!raw) continue
     try {

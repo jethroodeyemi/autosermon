@@ -227,3 +227,58 @@ test('a PowerPoint slide paints in the browser from the picture kept for it, whi
   await invoke(h.page, 'settings:patch', { network: { api: { enabled: false, token: '' } } })
   await invoke(h.page, 'program:clear')
 })
+
+test('a text layer’s style reaches the browser whole, its box fill at its Box opacity and square-cornered', async () => {
+  // ff() used to quote a font name with ", and that style attribute is itself
+  // double-quoted, so the quote closed it early and everything written after
+  // the font family -- colour, alignment, the box fill -- never reached the
+  // page. Box opacity fades the fill's own alpha, never the words
+  // (shared/box-fill.ts); the LAN page ignored it and rounded every filled
+  // box by 14px regardless of the style.
+  const slide = {
+    id: '96-box',
+    kind: 'text',
+    background: { type: 'solid', value: '#020617' },
+    transition: { kind: 'cut', duration: 0 },
+    layers: [
+      {
+        id: '96-box-l',
+        kind: 'text',
+        name: 'Box',
+        rect: { x: 96, y: 108, w: 1728, h: 400 },
+        rotation: 0,
+        opacity: 1,
+        visible: true,
+        locked: false,
+        text: 'Boxed',
+        style: {
+          fontFamily: 'Geist', fontSize: 60, fontWeight: 600, italic: false, underline: false,
+          strikethrough: false, color: '#ffffff', align: 'center', verticalAlign: 'middle',
+          lineHeight: 1.2, letterSpacing: 0, textTransform: 'none', list: 'none', autofit: 'shrink',
+          padding: 4, boxBackground: '#101828', boxOpacity: 40, stroke: null, shadow: null,
+          highlightColor: '#8b9cf5'
+        },
+        highlights: [],
+        linkedKey: null
+      }
+    ]
+  }
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: '96-box-item', slideIndex: 0, slide })
+
+  const boxStyle = (): Promise<{ background: string; radius: string; color: string; weight: string } | null> =>
+    display.evaluate(() => {
+      const tx = Array.from(document.querySelectorAll('.scene .ly .tx')).find((el) => el.textContent?.includes('Boxed'))
+      if (!tx) return null
+      const cs = getComputedStyle(tx)
+      return { background: cs.backgroundColor, radius: cs.borderRadius, color: cs.color, weight: cs.fontWeight }
+    })
+
+  await expect.poll(boxStyle, { timeout: 10_000 }).not.toBeNull()
+  const style = (await boxStyle())!
+  expect(style.color, 'the font name’s quoting cut the style short before colour').toBe('rgb(255, 255, 255)')
+  expect(style.weight, 'the font name’s quoting cut the style short before font-weight').toBe('600')
+  expect(style.background, 'the fill is not scaled by Box opacity').toBe('rgba(16, 24, 40, 0.4)')
+  expect(style.radius, 'the browser rounds a filled box the app itself draws square').toBe('0px')
+
+  await invoke(h.page, 'program:clear')
+})

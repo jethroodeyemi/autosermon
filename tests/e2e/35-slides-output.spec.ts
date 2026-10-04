@@ -350,6 +350,82 @@ test.describe('the audience window paints every ProgramContent type', () => {
   })
 })
 
+/* ===================================================== a slide's timer layer */
+
+test.describe('a slide’s own timer layer', () => {
+  test.afterEach(async () => {
+    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 0 }).catch(() => undefined)
+  })
+
+  test('hh:mm:ss divides out the hours rather than wrapping at a day, and keeps the minus sign past zero', async () => {
+    // new Date(seconds*1000).toISOString().slice(11,19) used to read this off a
+    // Date, which wraps at 24h (90000s showed as 01:00:00) and has no sign.
+    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 90_000 })
+    const item = await saveItem(`${P}-timerhms`, `${P} timer hms`, [
+      slide(`${P}-th0`, [
+        {
+          id: `${P}-th-layer`,
+          kind: 'timer',
+          name: 'Timer',
+          rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          format: 'hms',
+          showSessionName: false,
+          hideWhenInactive: false,
+          onEnd: 'zero',
+          onOverrun: 'color',
+          style: style()
+        } as Layer
+      ])
+    ])
+    await show(asSlide(item, 0), '25:00:00')
+    expect(await painted()).toBe('25:00:00')
+
+    // Overrun: a duration already spent, with overrun allowed, reads negative.
+    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 2, allowOverrun: true })
+    await invoke(h.page, 'timer:reset')
+    await invoke(h.page, 'timer:start')
+    await out.waitForFunction(() => (document.querySelector('[data-program-content]')?.textContent ?? '').startsWith('-'), {
+      timeout: 15_000
+    })
+    expect(await painted()).toMatch(/^-00:00:\d{2}$/)
+  })
+
+  test('the Timer screen’s "Hide from display" takes a slide’s own timer layer off too', async () => {
+    await invoke(h.page, 'timer:set', { mode: 'countdown', duration: 300 })
+    const item = await saveItem(`${P}-timerhide`, `${P} timer hide`, [
+      slide(`${P}-thd0`, [
+        {
+          id: `${P}-thd-layer`,
+          kind: 'timer',
+          name: 'Timer',
+          rect: { x: 96, y: 108, w: CANVAS.width - 192, h: CANVAS.height - 216 },
+          rotation: 0,
+          opacity: 1,
+          visible: true,
+          locked: false,
+          format: 'ms',
+          showSessionName: false,
+          hideWhenInactive: false,
+          onEnd: 'zero',
+          onOverrun: 'color',
+          style: style()
+        } as Layer
+      ])
+    ])
+    await show(asSlide(item, 0), '5:00')
+    expect(await painted()).toBe('5:00')
+
+    await invoke(h.page, 'timer:hide', true)
+    await expect.poll(painted, { timeout: 10_000 }).toBe('')
+    await invoke(h.page, 'timer:hide', false)
+    await expect.poll(painted, { timeout: 10_000 }).toBe('5:00')
+  })
+})
+
 /* ============================================== nothing is ever clipped */
 
 test.describe('nothing painted on the projector is clipped', () => {

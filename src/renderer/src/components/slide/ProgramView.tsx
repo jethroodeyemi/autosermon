@@ -6,7 +6,7 @@
  * page served over the LAN. Scripture and notes are laid out through the user's
  * DisplayLayout so the layout editor genuinely drives the output.
  */
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useContext, useEffect, useRef, useState } from 'react'
 import type {
   Background,
   DisplayLayout,
@@ -22,7 +22,7 @@ import { CANVAS } from '@shared/defaults'
 import { coerceOutputLayers } from '@shared/props'
 import { backgroundSizeOf, layeredFit } from '@shared/media-fit'
 import { SlideView, backgroundMedia, bgStyle } from './SlideView'
-import { MediaFrame } from './MediaFrame'
+import { MediaFrame, SilentMedia } from './MediaFrame'
 import { OverlayStack } from './OverlayStack'
 import { fitFontSize, regionFontBase } from '@/lib/fit'
 import { applyThemeToSlide } from '@/lib/theme'
@@ -205,7 +205,17 @@ const transitionCss = (t: Transition): string | undefined => {
   return `${name} ${t.duration}ms ease`
 }
 
-export const ProgramView: React.FC<ProgramViewProps> = ({
+/** A preview, or a picture inside a stage screen, shows a clip and leaves its sound to the audience's screens. */
+export const ProgramView: React.FC<ProgramViewProps> = (props) => {
+  const silent = useContext(SilentMedia) || Boolean(props.preview)
+  return (
+    <SilentMedia.Provider value={silent}>
+      <ProgramPicture {...props} />
+    </SilentMedia.Provider>
+  )
+}
+
+const ProgramPicture: React.FC<ProgramViewProps> = ({
   state,
   width,
   layouts,
@@ -314,6 +324,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
           timerActive={timerActive}
+          timerHidden={timerHidden}
           resolveAsset={resolveAsset}
         />
       )
@@ -485,6 +496,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
             />
           )}
@@ -506,6 +518,7 @@ export const ProgramView: React.FC<ProgramViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
             />
           )}

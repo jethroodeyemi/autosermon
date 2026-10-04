@@ -17,6 +17,8 @@ const HOST = /^(?:[\w-]+(?:\.[\w-]+)*|\[[0-9a-f:.]+\])$/i
 
 /** "10.0.0.4" / "http://10.0.0.4:9876" / "ws://host/ws" all end up as a /ws URL. */
 export const peerWsUrl = (peer: string, defaultPort: number): string | null => {
+  // A settings file can hold anything; an entry that is not text is not an address.
+  if (typeof peer !== 'string') return null
   const raw = peer.trim()
   if (!raw) return null
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `ws://${raw}`

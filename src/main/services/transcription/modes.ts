@@ -956,6 +956,15 @@ class RemoteDriver extends SocketDriver {
     }
     // A hub frame: { ch, at, origin, data }.
     if (typeof msg.ch === 'string') {
+      if (msg.ch === 'hello') {
+        // The other desk is open to this one only with its API token (a second hello says which channel it kept back).
+        const denied = record(msg.data)?.denied
+        if (Array.isArray(denied) && denied.includes('transcript')) {
+          this.replayPending = false
+          this.host.setState('error', DENIED)
+        }
+        return
+      }
       if (msg.ch !== 'transcript') return
       if (this.replayPending) {
         this.replayPending = false
@@ -1026,6 +1035,9 @@ export const remoteWsUrl = (raw: string): string => {
   return url.toString()
 }
 
+/** What to say when the other computer answers but keeps its transcript back. */
+const DENIED = 'That computer needs its API token. Add ?token= and the token to the address.'
+
 /** The one thing to say when the other computer does not answer. */
 const unreachable = (url: string): string => {
   let where = url
@@ -1068,8 +1080,33 @@ export const testRemote = async (raw: string): Promise<{ ok: boolean; ms?: numbe
       }
       resolve(result)
     }
-    const timer = setTimeout(() => done({ ok: false, error: unreachable(url) }), 5000)
-    ws.once('open', () => done({ ok: true, ms: Date.now() - started }))
+    let timer = setTimeout(() => done({ ok: false, error: unreachable(url) }), 5000)
+    /*
+     * Answering is not enough: the other desk may keep its transcript back from
+     * a caller with no token. Ask for it, as Remote mode will, and wait for
+     * the first word on it. A server that never says anything is not
+     * AutoSermon's and is taken as it is.
+     */
+    ws.once('open', () => {
+      const answered = Date.now() - started
+      clearTimeout(timer)
+      timer = setTimeout(() => done({ ok: true, ms: answered }), 1500)
+      ws.on('message', (data: RawData) => {
+        const msg = parseJson(asText(data))
+        if (!msg || typeof msg.ch !== 'string') return
+        const denied = record(msg.data)?.denied
+        if (msg.ch === 'hello' && Array.isArray(denied) && denied.includes('transcript')) {
+          done({ ok: false, error: DENIED })
+        } else if (msg.ch === 'transcript') {
+          done({ ok: true, ms: answered })
+        }
+      })
+      try {
+        ws.send(JSON.stringify({ sub: ['transcript'] }))
+      } catch {
+        done({ ok: true, ms: answered })
+      }
+    })
     ws.once('error', () => done({ ok: false, error: unreachable(url) }))
   })
 }

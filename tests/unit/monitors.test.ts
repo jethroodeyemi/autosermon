@@ -3,7 +3,7 @@
  * (shared/monitors.ts): by the monitor's name and size, never a stranger's.
  */
 import { describe, expect, it } from 'vitest'
-import { missingFor } from '../../src/shared/monitors'
+import { displayHolding, missingFor } from '../../src/shared/monitors'
 import type { DisplayInfo, Output } from '../../src/shared/types'
 
 const screen = (id: string, monitor: Output['monitor']): Output =>
@@ -45,5 +45,31 @@ describe('a monitor plugged back in', () => {
 
   it('with nothing disconnected there is nothing to take back', () => {
     expect(missingFor([], display('EPSON PJ'))).toBeUndefined()
+  })
+})
+
+describe('the monitor a window is on', () => {
+  const rect = (x: number, y: number, width: number, height: number) => ({ bounds: { x, y, width, height } })
+  const main = { id: 1, ...rect(0, 0, 1920, 1080) }
+  const above = { id: 2, ...rect(0, -1080, 1920, 1080) }
+  const right = { id: 3, ...rect(1920, 200, 1280, 720) }
+
+  it('tells monitors stacked in a column apart, which the left edge alone cannot', () => {
+    expect(displayHolding({ x: 0, y: -1080, width: 1920, height: 1080 }, [main, above])?.id).toBe(2)
+    expect(displayHolding({ x: 0, y: 0, width: 1920, height: 1080 }, [main, above])?.id).toBe(1)
+  })
+
+  it('reads the centre, so a window half over a neighbour belongs to the one it mostly covers', () => {
+    expect(displayHolding({ x: 1500, y: 100, width: 1000, height: 500 }, [main, right])?.id).toBe(3)
+    expect(displayHolding({ x: 1000, y: 100, width: 1000, height: 500 }, [main, right])?.id).toBe(1)
+  })
+
+  it('a monitor beside another at a different height is told by the height too', () => {
+    // x puts this inside the right monitor's columns, but it sits below that monitor.
+    expect(displayHolding({ x: 2000, y: 960, width: 400, height: 120 }, [main, right])).toBeNull()
+  })
+
+  it('is null when the centre is on no monitor', () => {
+    expect(displayHolding({ x: 9000, y: 9000, width: 100, height: 100 }, [main, right])).toBeNull()
   })
 })

@@ -118,24 +118,44 @@ const Projection: React.FC = () => {
       if (looks.stageLayouts.length) setStageLayouts(looks.stageLayouts)
       setItemNames(new Map(Object.entries(looks.itemNames)))
     }
+    /*
+     * The first answers are a snapshot taken when they were asked for, and the
+     * library's is the slowest. Whatever the main process pushes while they are
+     * on the way is newer than they are, so the snapshot only fills in what
+     * nothing has been pushed for. Without this a window opened mid-service
+     * painted the slide that was up before it, until the next change.
+     */
+    let pushedProgram = false
+    let pushedTimer = false
+    // Only the newest request for the looks is adopted; an older answer arriving late is dropped.
+    let looksAsked = 0
+    const fetchLooks = (): Promise<void> => {
+      const mine = ++looksAsked
+      return window.autosermon['library:looks']().then((looks) => {
+        if (mine === looksAsked) adopt(looks)
+      })
+    }
     void (async () => {
-      const [p, t, looks] = await Promise.all([
+      const [p, t] = await Promise.all([
         window.autosermon['program:state'](),
         window.autosermon['timer:state'](),
-        window.autosermon['library:looks']()
+        fetchLooks()
       ])
-      setProgram(p)
-      setTimer(t)
-      adopt(looks)
+      if (!pushedProgram) setProgram(p)
+      if (!pushedTimer) setTimer(t)
     })()
 
     return window.autosermon.on((e) => {
-      if (e.type === 'program:state') setProgram(e.state)
-      else if (e.type === 'timer:state') setTimer(e.state)
-      else if (e.type === 'library:changed') {
+      if (e.type === 'program:state') {
+        pushedProgram = true
+        setProgram(e.state)
+      } else if (e.type === 'timer:state') {
+        pushedTimer = true
+        setTimer(e.state)
+      } else if (e.type === 'library:changed') {
         // A change that names only what this window does not paint with is not fetched for.
         if (e.collections && !e.collections.some((c) => LOOKS.has(c))) return
-        void window.autosermon['library:looks']().then(adopt)
+        void fetchLooks()
       }
     })
   }, [])

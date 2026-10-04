@@ -54,6 +54,22 @@ test('Keyboard Shortcuts opens the shortcuts', async () => {
   await closeOverlays()
 })
 
+test('Open Log Folder hands the OS shell.openPath, not just a toast, the logs directory', async () => {
+  const info = await invoke<{ paths: { logs: string } }>(h.page, 'app:info')
+  await h.app.evaluate(({ shell }) => {
+    const box = globalThis as unknown as { __OPENED_PATHS__?: string[] }
+    box.__OPENED_PATHS__ = []
+    shell.openPath = async (target: string): Promise<string> => {
+      box.__OPENED_PATHS__!.push(target)
+      return ''
+    }
+  })
+  await clickMenu('Help', 'Open Log Folder')
+  const opened = (): Promise<string[]> =>
+    h.app.evaluate(() => (globalThis as unknown as { __OPENED_PATHS__?: string[] }).__OPENED_PATHS__ ?? [])
+  await expect.poll(opened).toContain(info.paths.logs)
+})
+
 test('"?" opens the shortcuts, as the account menu says, but not while typing', async () => {
   await closeOverlays()
   await goTo(h.page, 'service')

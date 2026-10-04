@@ -119,6 +119,21 @@ test('the operator can choose which screen the browser mirrors', async () => {
   await invoke(h.page, 'program:setLive', true)
 })
 
+test('the mirrored screen’s own colour shows wherever nothing covers it', async () => {
+  // A livestream's chroma-key green, the same colour the desktop output paints.
+  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
+  const mirror = outputs.find((o) => o.enabled) ?? outputs[0]!
+
+  await invoke(h.page, 'program:updateOutput', mirror.id, { background: '#00b140' })
+  try {
+    await expect
+      .poll(() => display.evaluate(() => getComputedStyle(document.body).backgroundColor), { timeout: 10_000 })
+      .toBe('rgb(0, 177, 64)')
+  } finally {
+    await invoke(h.page, 'program:updateOutput', mirror.id, { background: null })
+  }
+})
+
 test('the media layer reaches the browser under the slide', async () => {
   await invoke(h.page, 'program:setLive', true)
   await invoke(h.page, 'program:showMedia', { type: 'solid', value: '#123456' })

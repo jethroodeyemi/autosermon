@@ -16,7 +16,7 @@
  * the video already playing into a 64-pixel canvas, a frame at a time, and
  * the browser enlarges and blurs that.
  */
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { MediaCrop, MediaFit } from '@shared/types'
 import {
   BLUR_BLEED,
@@ -113,6 +113,14 @@ function useJoinedVideo(
   }
 }
 
+/**
+ * True beneath a surface that only shows the picture: the operator's previews
+ * and a stage screen. A clip set to play with sound makes it on the audience's
+ * screens alone — drawn again on the desk and in each stage picture, it would
+ * come out of the speakers two or three times over, a beat apart.
+ */
+export const SilentMedia = createContext(false)
+
 /** What every element inside a layered frame shares: the frame's whole box. */
 const FILL: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%' }
 
@@ -134,12 +142,13 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   const video = kind === 'video'
   const videoRef = useRef<HTMLVideoElement>(null)
   const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
+  const silent = useContext(SilentMedia)
   // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
   const videoProps = {
     autoPlay: still ? false : autoPlay,
     preload: still ? 'metadata' : undefined,
     loop,
-    muted: still ? true : muted,
+    muted: still || silent ? true : muted,
     playsInline: true,
     poster: joined.poster,
     onLoadedMetadata: still ? showFirstFrame : joined.onLoadedMetadata
