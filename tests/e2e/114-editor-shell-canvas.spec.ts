@@ -748,6 +748,23 @@ test.describe('The keyboard', () => {
     await expect(layerRows(scope)).toHaveCount(1)
   })
 
+  test('Ctrl/Cmd+D with no selection duplicates the slide, and Ctrl/Cmd+C with a selection copies the layers', async () => {
+    const scope = await openItemEditor()
+    await expect(slideRows(scope)).toHaveCount(2)
+    const empty = await onScreen(EMPTY.x, EMPTY.y)
+    await h.page.mouse.click(empty.x, empty.y)
+    expect(await pickedRows(scope), 'nothing should be picked before Ctrl+D').toEqual([])
+
+    await h.page.keyboard.press('Control+d')
+    await expect(slideRows(scope)).toHaveCount(3)
+    await expect(slideRows(scope).nth(1), 'the copy is not the slide now selected').toHaveAttribute('data-selected', 'true')
+    await expect(layerRows(scope), 'the copy did not keep the slide’s layers').toHaveCount(3)
+
+    await clickLayer(A)
+    await h.page.keyboard.press('Control+c')
+    await expect(toast('Layer copied')).toBeVisible()
+  })
+
   test('the arrows nudge an unlocked layer by the grid step, ten times further with Shift', async () => {
     const scope = await openItemEditor()
     await clickLayer(A)
