@@ -18,7 +18,7 @@ import { join } from 'node:path'
 import { invoke, launch, storeState, type Harness } from './helpers'
 import { defaultTextStyle, textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { Layer, MediaAsset, Prop, ServiceItem, Slide } from '../../src/shared/types'
+import type { Layer, MediaAsset, Prop, ServiceItem, Slide, Theme } from '../../src/shared/types'
 
 let h: Harness
 let asset: MediaAsset
@@ -90,6 +90,25 @@ const seedItem = (): ServiceItem => {
   }
 }
 
+const THEME = `${P}-theme`
+
+/** A slide theme with a box and a second text layer above its sample words. */
+const seedTheme = (): Theme => {
+  const now = Date.now()
+  return {
+    id: THEME,
+    name: `${P} Theme`,
+    system: false,
+    active: true,
+    background: { type: 'solid', value: '#202020' },
+    textStyle: defaultTextStyle({ fontSize: 90 }),
+    layers: [boxLayer(`${P}-t-box`, `${P} Theme box`, 100, 100), textLayer(`${P}-t-text`, `${P} Lower third`, 'Lower', 200, 700)],
+    sampleText: `${P} sample`,
+    createdAt: now,
+    updatedAt: now
+  }
+}
+
 const seedProp = (): Prop => {
   const now = Date.now()
   return { id: PROP, name: `${P} Prop`, slide: slideOf(`${P}-prop-slide`, [textLayer(`${P}-prop-words`, `${P} prop words`, 'Prop')]), createdAt: now, updatedAt: now }
@@ -100,6 +119,7 @@ const seedProp = (): Prop => {
 interface StoreApi {
   openEditor: (itemId?: string, slideIndex?: number) => void
   openOverlayEditor: (kind: 'prop' | 'messageTheme', id: string) => void
+  openThemeEditor: (id: string) => void
   closeOverlayEditor: () => void
   closeOverlays: () => void
   refreshLibrary: () => Promise<void>
@@ -825,5 +845,104 @@ test.describe('the title bar’s menus', () => {
     // With no menu open, H alone is still the Hand tool.
     await h.page.keyboard.press('h')
     await expect(hand).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
+/* -------------------------------------------------------------- themes */
+
+test.describe('the theme editor keeps only what a theme can store', () => {
+  const SAMPLE = `theme:${THEME}:text`
+  const main = (scope: Locator, id: string): Locator => row(scope, id).locator('button[class*="layerMain"]')
+
+  async function openThemeDoc(): Promise<Locator> {
+    await invoke(h.page, 'library:saveTheme', seedTheme())
+    await h.page.evaluate(async (id) => {
+      const s = (window as unknown as Win).__STORE__.getState()
+      await s.refreshLibrary()
+      s.openThemeEditor(id)
+    }, THEME)
+    await expect(editor()).toBeVisible()
+    await expect(row(editor(), SAMPLE)).toBeVisible()
+    return editor()
+  }
+  const savedTheme = async (): Promise<Theme> => {
+    const t = (await snapshot()).themes.find((x) => x.id === THEME)
+    if (!t) throw new Error('the spec theme is not in the library')
+    return t
+  }
+
+  test('the sample words cannot be hidden, renamed, linked or deleted, and a theme has no transition', async () => {
+    const scope = await openThemeDoc()
+    expect(await layerIds(scope)).toEqual([SAMPLE, `${P}-t-box`, `${P}-t-text`])
+
+    // An item has a slide transition to set; a theme has nothing to keep one in.
+    await scope.getByRole('button', { name: 'Animations', exact: true }).click()
+    await expect(scope.getByText('Layer entrance', { exact: true })).toBeVisible()
+    await expect(scope.getByText('Slide transition', { exact: true }), 'a theme offered a transition it cannot save').toHaveCount(0)
+    await scope.getByRole('button', { name: 'Animations', exact: true }).click()
+    await expect(scope.getByText('Layer entrance', { exact: true })).toBeHidden()
+
+    // The words are always shown, and cannot be renamed, hidden or deleted from the menu.
+    const sample = row(scope, SAMPLE)
+    await expect(sample.getByRole('button', { name: 'Hide Sample text' })).toBeDisabled()
+    await expect(row(scope, `${P}-t-box`).getByRole('button', { name: `Hide ${P} Theme box` }), 'the control for an ordinary layer is off too').toBeEnabled()
+    await contextMenu(sample)
+    await expect(menuItem('Rename')).toBeDisabled()
+    await expect(menuItem('Hide')).toBeDisabled()
+    await expect(menuItem('Delete')).toBeDisabled()
+    await expect(menuItem('Duplicate')).toBeEnabled()
+    await h.page.keyboard.press('Escape')
+    await expect(h.page.locator('[role="menu"]')).toHaveCount(0)
+
+    // Delete on the words does nothing, and is not unsaved work.
+    await main(scope, SAMPLE).click()
+    await h.page.keyboard.press('Delete')
+    await h.page.waitForTimeout(400) // an absence has to be waited for
+    await expect(sample).toHaveCount(1)
+    await expect(unsaved(scope)).toHaveCount(0)
+
+    // The same key takes an ordinary layer, so the check above is not blind.
+    await main(scope, `${P}-t-box`).click()
+    await h.page.keyboard.press('Delete')
+    await expect(row(scope, `${P}-t-box`)).toHaveCount(0)
+    await expect(unsaved(scope)).toBeVisible()
+  })
+
+  test('linking the words across slides is not kept, and is not unsaved work', async () => {
+    const scope = await openThemeDoc()
+    await main(scope, SAMPLE).click()
+    const linked = scope.getByLabel('Linked text (shared across slides)')
+    await expect(linked).toBeVisible()
+    await expect(linked).not.toBeChecked()
+    await linked.click({ force: true })
+    await h.page.waitForTimeout(400)
+    await expect(linked, 'a theme took a link it cannot save').not.toBeChecked()
+    await expect(unsaved(scope), 'a change that did not take was counted as unsaved work').toHaveCount(0)
+
+    // The same click on an item's text layer takes, so the check above is not blind.
+    await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlayEditor())
+    await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
+    const item = await openItemEditor()
+    await main(item, `${P}-words`).click()
+    const itemLinked = item.getByLabel('Linked text (shared across slides)')
+    await itemLinked.click({ force: true })
+    await expect(itemLinked).toBeChecked()
+    await expect(unsaved(item)).toBeVisible()
+  })
+
+  test('the words brought to the front are still the words when it is saved', async () => {
+    const scope = await openThemeDoc()
+
+    await contextMenu(row(scope, SAMPLE))
+    await menuItem('Bring to front').click()
+    await expect.poll(() => layerIds(scope)).toEqual([`${P}-t-box`, `${P}-t-text`, SAMPLE])
+    await saveButton(scope).click()
+    await expect(unsaved(scope)).toHaveCount(0)
+
+    const saved = await savedTheme()
+    expect(saved.sampleText, 'another text box was taken for the sample words').toBe(`${P} sample`)
+    expect(saved.layers.map((l) => l.name), 'the sample, or another layer, was written into the layers').toEqual([`${P} Theme box`, `${P} Lower third`])
+    expect((saved.layers[1] as { text: string }).text).toBe('Lower')
+    expect(saved.textStyle.fontSize).toBe(90)
   })
 })

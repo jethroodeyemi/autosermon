@@ -207,9 +207,40 @@ const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorDoc =>
         ccli: item?.ccli ?? ''
       }
 
+/** A theme's own words: the one text box every theme has, found by the id themeToSlide gives it. */
+const isSampleLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.endsWith(':text')
+
+/**
+ * A theme keeps its sample's words, style and place, its background and its
+ * extra layers, and nothing else: no transition, and the sample cannot be
+ * hidden, renamed, faded, linked, highlighted or scrolled. An edit to those
+ * was shown, marked unsaved, "saved" and gone on reopening, so a theme
+ * document is held to what a theme can store after every edit.
+ */
+const settledTheme = (doc: EditorDoc): EditorDoc => {
+  let changed = false
+  const slides = doc.slides.map((sl) => {
+    const layers = sl.layers.map((l) => {
+      if (!isSampleLayer(l)) return l
+      const whole =
+        l.name === 'Sample text' && l.visible && !l.locked && l.opacity === 1 && l.rotation === 0 &&
+        l.linkedKey === null && l.highlights.length === 0 && !l.scroll
+      if (whole) return l
+      changed = true
+      const { scroll: _scroll, ...rest } = l
+      return { ...rest, name: 'Sample text', visible: true, locked: false, opacity: 1, rotation: 0, linkedKey: null, highlights: [] } as Layer
+    })
+    const fade = sl.transition.kind === 'fade' && sl.transition.duration === 220
+    if (!fade) changed = true
+    const same = layers.every((l, i) => l === sl.layers[i])
+    return same && fade ? sl : { ...sl, layers: same ? sl.layers : layers, transition: { kind: 'fade' as const, duration: 220 } }
+  })
+  return changed ? { ...doc, slides } : doc
+}
+
 const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
   const slide = doc.slides[0]
-  const primary = slide?.layers.find((l): l is TextLayer => l.kind === 'text')
+  const primary = slide?.layers.find(isSampleLayer)
   /*
    * Where the words go. A theme that places them keeps the place they were
    * moved to; one that leaves them where each slide has them goes on doing
@@ -223,7 +254,7 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
     textStyle: primary?.style ?? base.textStyle,
     sampleText: primary?.text ?? base.sampleText,
     ...(placed ? { textRect: { ...primary.rect } } : {}),
-    layers: (slide?.layers ?? []).filter((l) => l.id !== primary?.id),
+    layers: (slide?.layers ?? []).filter((l) => !isSampleLayer(l)),
     updatedAt: Date.now()
   }
 }
@@ -465,7 +496,22 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const openedId = overlay?.id ?? editorThemeId
   const [seed] = useState<EditorDoc>(() => (openedId ? seedOf(openedId) : null) ?? buildDoc(item, null))
   const history = useEditorHistory(seed, (kind && openedId) || 'item')
-  const { doc, commit, dirty, anyDirty } = history
+  const { doc, commit: commitDoc, dirty, anyDirty } = history
+  /** Every edit goes through here; a theme's is held to what a theme stores (settledTheme). */
+  const commit = useCallback<typeof commitDoc>(
+    (next, coalesce) =>
+      commitDoc(
+        (cur) => {
+          const made = typeof next === 'function' ? next(cur) : next
+          if (kind !== 'theme') return made
+          // An edit the theme cannot hold snaps back to the very document it was made on: no step, nothing unsaved.
+          const settled = settledTheme(made)
+          return settled !== made && JSON.stringify(settled) === JSON.stringify(cur) ? cur : settled
+        },
+        coalesce
+      ),
+    [commitDoc, kind]
+  )
   const slides = doc.slides
   /** The entry in view, while the editor is on props or themes. */
   const entryId = kind ? history.key : null
@@ -815,14 +861,18 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     [commitSlides]
   )
 
+  /** The layers a theme's document holds fixed: its sample words stay, and take no hide, rename or delete. */
+  const heldIds = themeMode ? layers.filter(isSampleLayer).map((l) => l.id) : []
+
   const deleteLayers = useCallback(
     (ids: string[]) => {
-      if (ids.length === 0) return
-      setLayers(layers.filter((l) => !ids.includes(l.id)))
+      const going = ids.filter((id) => !(themeMode && layers.some((l) => l.id === id && isSampleLayer(l))))
+      if (going.length === 0) return
+      setLayers(layers.filter((l) => !going.includes(l.id)))
       setSelection([])
       setEditingLayerId(null)
     },
-    [layers, setLayers]
+    [layers, setLayers, themeMode]
   )
 
   const deleteSelection = useCallback(() => deleteLayers(selection), [deleteLayers, selection])
@@ -1647,7 +1697,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     const picked = layers.filter((x) => ids.includes(x.id))
     const stack = (how: Restack): (() => void) => () => setLayers(restacked(layers, ids, how))
     return [
-      { label: 'Rename', disabled: picked.length > 1, onSelect: () => setRenaming({ id, name: l.name }) },
+      { label: 'Rename', disabled: picked.length > 1 || heldIds.includes(id), onSelect: () => setRenaming({ id, name: l.name }) },
       { label: 'Duplicate', right: keyLabel('Mod+D'), onSelect: () => duplicateLayers(ids) },
       {
         label: 'Bring forward',
@@ -1678,12 +1728,23 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         const hide = picked.every((x) => x.visible)
         return {
           label: hide ? 'Hide' : 'Show',
+          disabled: picked.every((x) => heldIds.includes(x.id)),
           onSelect: () =>
-            setLayers(layers.map((x) => (ids.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x)))
+            setLayers(
+              layers.map((x) =>
+                ids.includes(x.id) && !heldIds.includes(x.id) && x.visible === hide ? ({ ...x, visible: !hide } as Layer) : x
+              )
+            )
         }
       })(),
       { sep: true },
-      { label: 'Delete', danger: true, right: '⌫', onSelect: () => deleteLayers(ids) }
+      {
+        label: 'Delete',
+        danger: true,
+        right: '⌫',
+        disabled: picked.every((x) => heldIds.includes(x.id)),
+        onSelect: () => deleteLayers(ids)
+      }
     ]
   }
 
@@ -2078,6 +2139,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             className={s.pop}
             style={{ top: 36, right: 0, width: 300, zIndex: 80 }}
           >
+            {/* A theme has no transition to keep, so its editor offers none. */}
+            {!themeMode && (<>
             <div className={s.popTitle}>Slide transition</div>
             <div className={s.group}>
               {TRANSITIONS.map((t) => (
@@ -2117,8 +2180,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 style={{ width: '100%' }}
               />
             </div>
+            </>)}
 
-            <div className={s.popTitle} style={{ paddingTop: 12 }}>
+            <div className={s.popTitle} style={{ paddingTop: themeMode ? 0 : 12 }}>
               Layer entrance
             </div>
             {layers.length === 0 ? (
@@ -2250,6 +2314,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                 selectLayer(pickLayers(layers.map((l) => l.id), selection, pickAnchor.current, id, how))
                 if (how !== 'range') pickAnchor.current = id
               }}
+              held={heldIds}
               onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
               onReorder={reorderLayer}
               onContextMenu={(id, e) => {
