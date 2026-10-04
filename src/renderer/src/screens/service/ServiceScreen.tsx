@@ -504,8 +504,8 @@ export const ServiceScreen: React.FC = () => {
   const downloadImages = useCallback(
     async (target: ServiceItem): Promise<void> => {
       try {
-        const res = await window.autosermon['doc:exportSlideImages'](target.id)
-        if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+        // The export says where it went in its own toast.
+        await window.autosermon['doc:exportSlideImages'](target.id)
       } catch (err) {
         push('error', `Could not export images. ${err instanceof Error ? err.message : ''}`.trim())
       }

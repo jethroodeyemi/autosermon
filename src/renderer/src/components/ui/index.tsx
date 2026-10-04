@@ -16,6 +16,7 @@ import React, {
   useState
 } from 'react'
 import { createPortal } from 'react-dom'
+import { isColorText, swatchHex } from '@/lib/color'
 import s from './ui.module.css'
 
 export const cx = (...parts: Array<string | false | null | undefined>): string =>
@@ -968,38 +969,56 @@ export const ChevronIcon: React.FC<{ size?: number; color?: string; dir?: 'right
   </svg>
 )
 
-/** Colour swatch + hex field pair, used across settings and the editors. */
+/**
+ * Colour swatch + hex field pair, used across settings and the editors.
+ *
+ * What is typed stays as typed until it is a whole colour, and only then is
+ * it applied: a half-typed "#" is not one, and writing it made the field
+ * snap back to black under the cursor (and a slide lose its fill). The
+ * swatch shows the nearest #rrggbb, since a native picker shows nothing else.
+ */
 export const ColorField: React.FC<{
   value: string
   onChange: (hex: string) => void
   title?: string
   width?: number
-}> = ({ value, onChange, title, width = 110 }) => (
-  <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-    <input
-      type="color"
-      value={value}
-      title={title ?? 'Pick a color'}
-      onChange={(e) => onChange(e.target.value)}
-      style={{
-        width: 28,
-        height: 24,
-        padding: 0,
-        border: '1px solid var(--border-strong)',
-        borderRadius: 'var(--r)',
-        background: 'transparent',
-        cursor: 'pointer'
-      }}
-    />
-    <Input
-      mono
-      value={value}
-      title={title ?? 'Hex color'}
-      onChange={(e) => onChange(e.target.value)}
-      style={{ width, height: 24 }}
-    />
-  </span>
-)
+}> = ({ value, onChange, title, width = 110 }) => {
+  const [draft, setDraft] = useState<string | null>(null)
+  return (
+    <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+      <input
+        type="color"
+        value={swatchHex(value)}
+        title={title ?? 'Pick a color'}
+        onChange={(e) => {
+          setDraft(null)
+          onChange(e.target.value)
+        }}
+        style={{
+          width: 28,
+          height: 24,
+          padding: 0,
+          border: '1px solid var(--border-strong)',
+          borderRadius: 'var(--r)',
+          background: 'transparent',
+          cursor: 'pointer'
+        }}
+      />
+      <Input
+        mono
+        value={draft ?? value}
+        title={title ?? 'Hex color'}
+        onChange={(e) => {
+          const typed = e.target.value
+          setDraft(typed)
+          if (isColorText(typed)) onChange(typed.trim())
+        }}
+        onBlur={() => setDraft(null)}
+        style={{ width, height: 24 }}
+      />
+    </span>
+  )
+}
 
 /** Range input with a monospace read-out, as used throughout settings. */
 export const RangeField: React.FC<{

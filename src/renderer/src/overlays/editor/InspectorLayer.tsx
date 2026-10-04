@@ -10,6 +10,7 @@ import { FitControls } from '@/components/media/FitControls'
 import { LAYER_GLYPH } from './LayerList'
 import { isBrowsable } from '@shared/media'
 import s from './editor.module.css'
+import { NumberInput } from './NumberInput'
 import type { AlignEdge } from './layer-order'
 import { keyLabel } from '@/lib/chord'
 
@@ -19,8 +20,9 @@ export interface InspectorLayerProps {
   onRect: (rect: Rect, coalesce?: string) => void
   onOpacity: (opacity: number) => void
   onFill: (color: string) => void
-  onStroke: (stroke: { width: number; color: string } | null) => void
-  onRadius: (radius: number) => void
+  /** `coalesce` keys a run of edits into one undo step: a dragged colour or a typed width is one. */
+  onStroke: (stroke: { width: number; color: string } | null, coalesce?: string) => void
+  onRadius: (radius: number, coalesce?: string) => void
   /** `coalesce` keys a run of edits into one undo step, as onRect's does. */
   onMedia: (
     patch: { assetId?: string; fit?: MediaFit; crop?: MediaCrop; loop?: boolean; autoplay?: boolean },
@@ -29,11 +31,6 @@ export interface InspectorLayerProps {
   onPickMedia: (kind: 'image' | 'video') => void
   onDuplicate: () => void
   onDelete: () => void
-}
-
-const num = (v: string, fallback: number): number => {
-  const n = Number(v)
-  return Number.isFinite(n) ? n : fallback
 }
 
 export const InspectorLayer: React.FC<InspectorLayerProps> = ({
@@ -62,7 +59,13 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
     layer.kind === 'shape' ? layer.fill : layer.kind === 'icon' ? layer.color : layer.kind === 'text' || layer.kind === 'timer' ? layer.style.color : null
   const stroke = layer.kind === 'shape' ? layer.stroke : layer.kind === 'text' || layer.kind === 'timer' ? layer.style.stroke : null
   const strokeable = layer.kind === 'shape' || layer.kind === 'text' || layer.kind === 'timer'
-  const radius = layer.kind === 'shape' || layer.kind === 'image' || layer.kind === 'video' ? layer.radius : null
+  // Round shapes and outlines have no corners to round: a radius field there would do nothing.
+  const radius =
+    layer.kind === 'image' ||
+    layer.kind === 'video' ||
+    (layer.kind === 'shape' && (layer.shape === 'rectangle' || layer.shape === 'rounded'))
+      ? layer.radius
+      : null
   const isMedia = layer.kind === 'image' || layer.kind === 'video'
   // What a person browses, and the file this layer already shows even when it is a deck's own picture.
   const assets = media.filter(
@@ -73,6 +76,22 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
 
   const setRect = (patch: Partial<Rect>, key: string): void =>
     onRect({ ...layer.rect, ...patch }, `${key}:${layer.id}`)
+
+  const radiusField =
+    radius !== null ? (
+      <label className={s.fieldLabel}>
+        Corner radius
+        <NumberInput
+          className={s.numInput}
+          aria-label="Corner radius"
+          value={radius}
+          min={0}
+          max={2000}
+          decimals={1}
+          onCommit={(n) => n !== null && onRadius(n, `radius:${layer.id}`)}
+        />
+      </label>
+    ) : null
 
   return (
     <>
@@ -88,19 +107,24 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
       <div className={s.two}>
         {(
           [
-            ['X', layer.rect.x, (v: number) => setRect({ x: v }, 'x')],
-            ['Y', layer.rect.y, (v: number) => setRect({ y: v }, 'y')],
-            ['Width', layer.rect.w, (v: number) => setRect({ w: Math.max(8, v) }, 'w')],
-            ['Height', layer.rect.h, (v: number) => setRect({ h: Math.max(8, v) }, 'h')]
-          ] as Array<[string, number, (v: number) => void]>
-        ).map(([label, value, set]) => (
+            ['X', layer.rect.x, -20000, (v: number) => setRect({ x: v }, 'x')],
+            ['Y', layer.rect.y, -20000, (v: number) => setRect({ y: v }, 'y')],
+            ['Width', layer.rect.w, 8, (v: number) => setRect({ w: v }, 'w')],
+            ['Height', layer.rect.h, 8, (v: number) => setRect({ h: v }, 'h')]
+          ] as Array<[string, number, number, (v: number) => void]>
+        ).map(([label, value, min, set]) => (
           <label key={label} className={s.fieldLabel}>
             {label}
-            <input
+            <NumberInput
               className={s.numInput}
-              inputMode="numeric"
-              value={Math.round(value)}
-              onChange={(e) => set(num(e.target.value, value))}
+              aria-label={label}
+              title={layer.locked ? 'Unlock the layer to move or resize it' : undefined}
+              disabled={layer.locked}
+              value={value}
+              min={min}
+              max={20000}
+              decimals={1}
+              onCommit={(n) => n !== null && set(n)}
             />
           </label>
         ))}
@@ -129,20 +153,22 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               </label>
               {stroke && (
                 <div className={s.inline}>
-                  <input
+                  <NumberInput
                     className={s.numInput}
                     style={{ width: 64 }}
-                    inputMode="numeric"
                     title="Stroke width"
                     aria-label="Stroke width"
                     value={stroke.width}
-                    onChange={(e) => onStroke({ ...stroke, width: Math.max(0, num(e.target.value, stroke.width)) })}
+                    min={0}
+                    max={500}
+                    decimals={2}
+                    onCommit={(n) => n !== null && onStroke({ ...stroke, width: n }, `strokew:${layer.id}`)}
                   />
                   <ColorField
                     value={stroke.color}
                     title="Stroke color"
                     width={96}
-                    onChange={(hex) => onStroke({ ...stroke, color: hex })}
+                    onChange={(hex) => onStroke({ ...stroke, color: hex }, `strokec:${layer.id}`)}
                   />
                 </div>
               )}
@@ -161,17 +187,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             />
             <span className={s.mono}>{Math.round(layer.opacity * 100)}%</span>
           </div>
-          {radius !== null && (
-            <label className={s.fieldLabel}>
-              Corner radius
-              <input
-                className={s.numInput}
-                inputMode="numeric"
-                value={radius}
-                onChange={(e) => onRadius(Math.max(0, num(e.target.value, radius)))}
-              />
-            </label>
-          )}
+          {radiusField}
         </div>
       )}
 
@@ -190,17 +206,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             />
             <span className={s.mono}>{Math.round(layer.opacity * 100)}%</span>
           </div>
-          {radius !== null && (
-            <label className={s.fieldLabel}>
-              Corner radius
-              <input
-                className={s.numInput}
-                inputMode="numeric"
-                value={radius}
-                onChange={(e) => onRadius(Math.max(0, num(e.target.value, radius)))}
-              />
-            </label>
-          )}
+          {radiusField}
         </div>
       )}
 

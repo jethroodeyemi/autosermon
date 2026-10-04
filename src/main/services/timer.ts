@@ -875,7 +875,7 @@ const mod: ServiceModule = {
         for (const s of schedule.sessions) s.triggered = false
         schedule.updatedAt = Date.now()
       }
-      config.currentSessionId = null
+      // The session in progress stays: this re-arms slides, it does not stop the service.
       publish()
       persist()
       saveBack('triggers')

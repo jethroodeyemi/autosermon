@@ -21,6 +21,7 @@ import { ColorField, cx, Select } from '@/components/ui'
 import s from './editor.module.css'
 import { keyLabel } from '@/lib/chord'
 import { InspectorScroll } from './InspectorScroll'
+import { NumberInput } from './NumberInput'
 
 /* ---------------------------------------------------------------- looks */
 
@@ -315,8 +316,14 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
 
       {messageText && layer.kind === 'text' && (
         <div className={s.section}>
-          <label className={s.check}>
-            <input type="checkbox" checked={messageText.on} onChange={(e) => messageText.onChange(e.target.checked)} />
+          {/* The words go in one box: it is moved by checking another, not by clearing this one (that falls back to the first). */}
+          <label className={s.check} title={messageText.on ? 'The message goes in this box. Check another text box to move it.' : undefined}>
+            <input
+              type="checkbox"
+              checked={messageText.on}
+              disabled={messageText.on}
+              onChange={(e) => messageText.onChange(e.target.checked)}
+            />
             Message text goes here
           </label>
         </div>
@@ -493,30 +500,34 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
         <div className={s.two}>
           <label className={s.fieldLabel}>
             Size
-            <input
-              className={cx(s.numInput)}
-              placeholder="auto"
-              inputMode="numeric"
-              value={st.fontSize ?? ''}
-              onChange={(e) => {
-                const v = e.target.value.trim()
-                onStyle({ fontSize: v === '' ? null : Math.max(4, Number(v) || 0) }, `size:${layer.id}`)
-              }}
+            <NumberInput
+              className={s.numInput}
+              placeholder={timer ? '220' : 'auto'}
+              aria-label="Font size"
+              value={st.fontSize}
+              min={4}
+              max={1000}
+              decimals={1}
+              allowEmpty
+              onCommit={(n) => onStyle({ fontSize: n }, `size:${layer.id}`)}
             />
           </label>
-          <label className={s.fieldLabel}>
-            Autofit
-            <Select
-              value={st.autofit}
-              onChange={(e) => onStyle({ autofit: e.target.value as TextStyle['autofit'] })}
-              style={{ height: 28 }}
-              options={[
-                { value: 'off', label: 'Off (fixed size)' },
-                { value: 'both', label: 'Scale to fit (both)' },
-                { value: 'shrink', label: 'Shrink only' }
-              ]}
-            />
-          </label>
+          {/* A timer is one line at its size: it has nothing to fit and no list. */}
+          {!timer && (
+            <label className={s.fieldLabel}>
+              Autofit
+              <Select
+                value={st.autofit}
+                onChange={(e) => onStyle({ autofit: e.target.value as TextStyle['autofit'] })}
+                style={{ height: 28 }}
+                options={[
+                  { value: 'off', label: 'Off (fixed size)' },
+                  { value: 'both', label: 'Scale to fit (both)' },
+                  { value: 'shrink', label: 'Shrink only' }
+                ]}
+              />
+            </label>
+          )}
         </div>
 
         <div className={s.fieldLabel}>
@@ -539,21 +550,27 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
         <div className={s.two}>
           <label className={s.fieldLabel}>
             Padding
-            <input
+            <NumberInput
               className={s.numInput}
-              inputMode="numeric"
+              aria-label="Padding"
               value={st.padding}
-              onChange={(e) => onStyle({ padding: Math.max(0, Number(e.target.value) || 0) }, `pad:${layer.id}`)}
+              min={0}
+              max={500}
+              decimals={1}
+              onCommit={(n) => n !== null && onStyle({ padding: n }, `pad:${layer.id}`)}
             />
           </label>
           <label className={s.fieldLabel}>
             Tracking
-            <input
+            <NumberInput
               className={s.numInput}
-              inputMode="decimal"
               title="Letter spacing (em)"
+              aria-label="Tracking"
               value={st.letterSpacing}
-              onChange={(e) => onStyle({ letterSpacing: Number(e.target.value) || 0 }, `ls:${layer.id}`)}
+              min={-0.5}
+              max={2}
+              decimals={3}
+              onCommit={(n) => n !== null && onStyle({ letterSpacing: n }, `ls:${layer.id}`)}
             />
           </label>
         </div>
@@ -561,18 +578,20 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
 
       {!hide?.list && (
       <div className={s.section}>
-        <div className={s.secLabel}>List</div>
-        <div className={s.group}>
-          {([
-            ['none', 'Off'],
-            ['bullet', 'Bullets'],
-            ['number', 'Numbers']
-          ] as Array<[ListStyle, string]>).map(([value, label]) => (
-            <ToggleBtn key={value} on={st.list === value} onClick={() => onStyle({ list: value })}>
-              {label}
-            </ToggleBtn>
-          ))}
-        </div>
+        <div className={s.secLabel}>{timer ? 'Box' : 'List'}</div>
+        {!timer && (
+          <div className={s.group}>
+            {([
+              ['none', 'Off'],
+              ['bullet', 'Bullets'],
+              ['number', 'Numbers']
+            ] as Array<[ListStyle, string]>).map(([value, label]) => (
+              <ToggleBtn key={value} on={st.list === value} onClick={() => onStyle({ list: value })}>
+                {label}
+              </ToggleBtn>
+            ))}
+          </div>
+        )}
         <label className={s.check}>
           <input
             type="checkbox"

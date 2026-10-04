@@ -372,14 +372,12 @@ export const TimerScreen: React.FC = () => {
 
   const resetTriggers = async (): Promise<void> => {
     try {
+      // The timer clears the flags and saves them back to the library.
       await api['timer:resetTriggers']()
+      push('success', 'Slide triggers re-armed.')
     } catch (err) {
-      push('warn', `Could not re-arm triggers. ${errText(err)}`)
+      push('error', `Could not re-arm triggers. ${errText(err)}`)
     }
-    if (schedule && sessions.some((s) => s.triggered)) {
-      await persist(sessions.map((s) => ({ ...s, triggered: false })))
-    }
-    push('success', 'Slide triggers re-armed.')
   }
 
   const loadSchedule = async (sch: Schedule): Promise<void> => {
@@ -582,9 +580,13 @@ export const TimerScreen: React.FC = () => {
       updatedAt: Date.now()
     }
     try {
-      await saveSchedule(copy)
-      // Keep the running order the operator was working on active.
-      if (schedule) await saveSchedule(schedule)
+      /*
+       * Saved to the library only. Loading the copy would give the timer a
+       * schedule whose sessions are all new, so the session running would be
+       * dropped, and putting the original back would not bring it back.
+       */
+      await api['library:saveSchedule'](copy)
+      await refreshLibrary(['schedules'])
       push('success', `Saved “${name}” as a template.`)
     } catch (err) {
       push('error', `Could not save the template. ${errText(err)}`)
