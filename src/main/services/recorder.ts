@@ -217,7 +217,6 @@ const emitStatus = async (): Promise<void> => {
   const { free, total } = await readDisk()
   const status = buildStatus(free, total)
   ctx.emit({ type: 'recorder:status', status })
-  ctx.services.server?.broadcast('recorder', status)
   if (!lowDiskWarned && anyActive() && free > 0 && free < LOW_DISK_BYTES) {
     lowDiskWarned = true
     ctx.toast('warn', 'Less than 2 GB of disk space left. The recording may stop early.')
