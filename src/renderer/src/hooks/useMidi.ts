@@ -173,10 +173,17 @@ export function useMidi(): void {
       }
     }
 
-    for (const input of access.inputs.values()) {
-      // Empty means every input: a church with one controller should not have
-      // to pick it from a list before anything works.
-      input.onmidimessage = !inputId || input.id === inputId ? onMessage : null
+    /*
+     * Empty means every input: a church with one controller should not have
+     * to pick it from a list before anything works. So does a chosen input
+     * that is not plugged in — Settings › MIDI shows "All inputs" for it, and
+     * listening to nothing while saying that left a replacement pedal dead.
+     * Plugging the chosen one back in narrows it again.
+     */
+    const inputs = Array.from(access.inputs.values())
+    const only = inputs.some((i) => i.id === inputId) ? inputId : ''
+    for (const input of inputs) {
+      input.onmidimessage = !only || input.id === only ? onMessage : null
     }
 
     return () => {

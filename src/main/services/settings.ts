@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CLOUD_AI_LIVE, CLOUD_TRANSCRIPTION_LIVE } from '../../shared/cloud'
 import { defaultSettings } from '../../shared/defaults'
+import { coerceSongGroups } from '../../shared/songGroups'
 import { coerceStreamSettings } from '../../shared/stream'
 import type { SaveDialogResult } from '../../shared/ipc'
 import type { AiProviderId, Settings } from '../../shared/types'
@@ -612,6 +613,12 @@ function sanitize(next: Settings): Settings {
 
   // Cameras and switching rules are lists the checks above do not look inside.
   out.stream = coerceStreamSettings(out.stream)
+
+  // Song groups are a list too: a colour that is not one, or a key switched on with nothing to press.
+  const songs = out.songs
+  if (typeof songs === 'object' && songs !== null) {
+    ;(songs as Record<string, unknown>).groups = coerceSongGroups((songs as Record<string, unknown>).groups)
+  }
 
   return out as unknown as Settings
 }

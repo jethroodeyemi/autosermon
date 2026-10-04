@@ -158,6 +158,15 @@ test('advances through slides with the keyboard', async () => {
   await page.keyboard.press('ArrowLeft')
   await page.waitForTimeout(200)
   expect((await storeState<string>(page, 'liveKey')).endsWith(':0')).toBe(true)
+
+  // PageDown and PageUp are the same two keys under a different name (useHotkeys.ts).
+  await page.keyboard.press('PageDown')
+  await page.waitForTimeout(200)
+  expect((await storeState<string>(page, 'liveKey')).endsWith(':1')).toBe(true)
+
+  await page.keyboard.press('PageUp')
+  await page.waitForTimeout(200)
+  expect((await storeState<string>(page, 'liveKey')).endsWith(':0')).toBe(true)
 })
 
 test('thumbnail size control resizes the grid', async () => {

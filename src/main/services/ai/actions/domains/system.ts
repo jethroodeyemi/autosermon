@@ -4,6 +4,7 @@
  * updates and the app itself, navigation, and the assistant's own undo.
  */
 import { DEFAULT_HOTKEYS, makeId } from '@shared/defaults'
+import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER, normaliseChord, type KeyPlatform } from '@shared/keyClash'
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
 import { themeNewSlides } from '@shared/theming'
 import { checkPeer } from '@shared/sync-peers'
@@ -617,15 +618,25 @@ export const systemActions: ActionSpec[] = [
       const current = hotkeys[action] ?? DEFAULT_HOTKEYS[action]
       const next = { ...current }
       if (typeof a.key === 'string') {
-        const key = a.key.trim()
-        if (key && !/^((Mod|Ctrl|Shift|Alt|Meta|Cmd)\+)*([A-Za-z0-9]|F[1-9]|F1[0-2]|Space|Backspace|Enter|Escape|Tab|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Delete|[,./;'[\]\\=`-])$/.test(key)) {
+        const given = a.key.trim()
+        if (given && !/^((Mod|Ctrl|Shift|Alt|Meta|Cmd)\+)*([A-Za-z0-9]|F[1-9]|F1[0-2]|Space|Backspace|Enter|Escape|Tab|Arrow(Up|Down|Left|Right)|Home|End|PageUp|PageDown|Delete|[,./;'[\]\\=`-])$/.test(given)) {
           throw new ActionError('key must be a chord like "Shift+B", "Mod+K", "Space" or "F5".')
         }
-        const clash = Object.entries(hotkeys).find(([name, h]) => name !== action && h.enabled && key && h.key.toLowerCase() === key.toLowerCase())
-        if (clash) throw new ActionError(`${key} is already the shortcut for ${clash[0]}.`)
-        next.key = key
+        // Written as the Hotkeys page writes it, or the key press would never match it.
+        next.key = given ? normaliseChord(given) : ''
       }
       if (typeof a.enabled === 'boolean') next.enabled = a.enabled
+      // What the page refuses: a key that another shortcut, a menu or a song section has, and a typing key for Find Slide or Settings.
+      if (next.enabled && next.key) {
+        if (NEEDS_MODIFIER.includes(action) && isTypingChord(next.key)) {
+          throw new ActionError(`${action} needs Ctrl, Alt or a function key, as in "Mod+K".`)
+        }
+        const settings = env.ctx.settings()
+        const clash = hotkeyClash(action, next.key, { hotkeys, songs: settings.songs }, process.platform as KeyPlatform)
+        if (clash) {
+          throw new ActionError(`${next.key} is already the shortcut for ${clashName(clash, (id) => id)}.`)
+        }
+      }
       remember(env, 'settings', `hotkeys.${action}`, { hotkeys: { [action]: current } })
       await env.ctx.invoke('settings:patch', { hotkeys: { [action]: next } })
       return { summary: `${action} is ${next.enabled && next.key ? next.key : 'off'}`, link: link('Hotkeys', { kind: 'settings', page: 'hotkeys' }) }

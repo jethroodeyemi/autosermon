@@ -118,18 +118,58 @@ function hardenNavigation(win: BrowserWindow): void {
 
 /* ------------------------------------------------------------ main window */
 
+/** The title bar's last colours, kept so a zoom change can reapply them without the theme on hand. */
+let titleBarTheme: 'dark' | 'light' = 'dark'
+
+/**
+ * View ▸ Zoom has no limit of its own (Chromium's is a 25%–500% page zoom
+ * factor, far past what a desk still reads at), so the keys and the menu
+ * would otherwise zoom the deck into something unusable with nothing to
+ * bring it back but Actual Size. Kept to a readable range instead.
+ */
+const MIN_ZOOM_LEVEL = -3
+const MAX_ZOOM_LEVEL = 5
+/** webContents.getZoomLevel()'s own units: each step is this much page scale. */
+const ZOOM_FACTOR_PER_LEVEL = 1.2
+
+/**
+ * The system's window buttons, drawn over the renderer's own title row, as
+ * tall as that row now is. Page zoom scales the row (it is ordinary DOM) but
+ * never the overlay, so without this a zoomed-in title row and unmoved
+ * buttons would drift apart.
+ */
+function syncTitleBarOverlay(win: BrowserWindow): void {
+  if (process.platform === 'darwin' || win.isDestroyed()) return
+  try {
+    const factor = ZOOM_FACTOR_PER_LEVEL ** win.webContents.getZoomLevel()
+    win.setTitleBarOverlay({ ...titleBarColors(titleBarTheme), height: Math.round(TITLE_BAR_HEIGHT * factor) })
+  } catch (err) {
+    log.warn('windows: could not resize the title bar', err)
+  }
+}
+
+/**
+ * View ▸ Zoom In / Zoom Out / Actual Size (menu.ts), and the keys that are
+ * their accelerators: `step` is +0.5, -0.5 or null to reset. Not Electron's
+ * `zoomIn`/`zoomOut`/`resetZoom` roles, which carry no limit and no way to
+ * hear that the level moved, so the window buttons could never be kept the
+ * title row's height (see `syncTitleBarOverlay`) or the zoom kept readable.
+ */
+export function zoomWindow(win: BrowserWindow, step: number | null): void {
+  const level = step === null ? 0 : Math.min(MAX_ZOOM_LEVEL, Math.max(MIN_ZOOM_LEVEL, win.webContents.getZoomLevel() + step))
+  win.webContents.setZoomLevel(level)
+  syncTitleBarOverlay(win)
+}
+
 /**
  * The main window's title bar follows the app's theme: the system's window
  * buttons are drawn over the renderer's own title row (shared/chrome.ts), so
  * they take its colours. Nothing to do on a Mac, where they are the system's.
  */
 export function setTitleBarTheme(theme: 'dark' | 'light'): void {
-  if (process.platform === 'darwin' || !mainWindow || mainWindow.isDestroyed()) return
-  try {
-    mainWindow.setTitleBarOverlay({ ...titleBarColors(theme), height: TITLE_BAR_HEIGHT })
-  } catch (err) {
-    log.warn('windows: could not recolour the title bar', err)
-  }
+  titleBarTheme = theme
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  syncTitleBarOverlay(mainWindow)
 }
 
 export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindow {
@@ -139,6 +179,7 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
     return mainWindow
   }
 
+  titleBarTheme = theme
   const isMac = process.platform === 'darwin'
   const win = new BrowserWindow({
     ...windowIcon(),
@@ -181,6 +222,8 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
   })
   // Edits an editor holds are asked about before the window goes (closeGuard.ts).
   guardClose(win)
+  // Chromium keeps page zoom per origin across a reload; the window buttons meet it again here.
+  win.webContents.on('did-finish-load', () => zoomWindow(win, 0))
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     /*

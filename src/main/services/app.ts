@@ -14,7 +14,7 @@ import { initCloseGuard, setUnsavedWork } from '../closeGuard'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { explorerPath } from '../paths'
-import { appMenuModel, runAppMenuItem } from '../menu'
+import { appMenuModel, runAppMenuItem, runEditCommand } from '../menu'
 import { appVersion } from '../version'
 import { notesOf } from './update-notes'
 import { reopenAfterInstall, reopenAfterMacUpdate } from './reopen'
@@ -283,6 +283,9 @@ const mod: ServiceModule = {
     ctx.handle('app:menu', async () => appMenuModel())
     ctx.handle('app:menuClick', async (path) => {
       runAppMenuItem(Array.isArray(path) ? path.map(Number) : [], ctx.mainWindow())
+    })
+    ctx.handle('app:edit', async (command) => {
+      runEditCommand(command, ctx.mainWindow())
     })
 
     /* ----- lifecycle ----- */

@@ -32,8 +32,29 @@ export interface ContextDeps {
   owner?: string
 }
 
+const eventTaps = new Set<(event: MainEvent) => void>()
+
+/**
+ * Hears every event the main process broadcasts, as the windows do. The menu
+ * keeps its ticks true by this: Blackout is ticked as the program is, however
+ * it was switched. Returns an unsubscribe.
+ */
+export function onMainEvent(listener: (event: MainEvent) => void): () => void {
+  eventTaps.add(listener)
+  return () => {
+    eventTaps.delete(listener)
+  }
+}
+
 /** Push an event to the operator window, the projection window and any others. */
 export function broadcast(event: MainEvent): void {
+  for (const tap of eventTaps) {
+    try {
+      tap(event)
+    } catch (err) {
+      log.warn(`ipc: a listener for "${event.type}" threw: ${String(err)}`)
+    }
+  }
   for (const win of BrowserWindow.getAllWindows()) {
     if (win.isDestroyed()) continue
     const wc = win.webContents

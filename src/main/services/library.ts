@@ -264,6 +264,16 @@ const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
 /** Deterministic output root used instead of an OS dialog under test. */
 const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
 
+/** What a spec answers an open-file dialog with: JSON paths in AUTOSERMON_E2E_OPEN_PATHS, and none is a cancel. */
+const e2eOpenPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 const dateStamp = (): string => new Date().toISOString().slice(0, 10)
 
 const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -3107,12 +3117,13 @@ const mod: ServiceModule = {
     ctx.handle('doc:import', async (paths) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
-        if (isE2E()) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
-        chosen = await openDialogFor(ctx, {
-          title: 'Import into your library',
-          properties: ['openFile', 'multiSelections'],
-          filters: DOC_FILTERS
-        })
+        chosen = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Import into your library',
+              properties: ['openFile', 'multiSelections'],
+              filters: DOC_FILTERS
+            })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), error: 'Cancelled' }
       return importFiles(chosen)
@@ -3127,12 +3138,13 @@ const mod: ServiceModule = {
       // path testable, it serves an operator dropping a .asbak onto the window.
       let file = fromPath?.trim()
       if (!file) {
-        if (isE2E()) return { ok: false, created, error: 'Cancelled' }
-        const [picked] = await openDialogFor(ctx, {
-          title: 'Restore from a backup',
-          properties: ['openFile'],
-          filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
-        })
+        const [picked] = isE2E()
+          ? e2eOpenPaths()
+          : await openDialogFor(ctx, {
+              title: 'Restore from a backup',
+              properties: ['openFile'],
+              filters: [{ name: DOC_LABELS.backup, extensions: [DOC_EXTENSIONS.backup] }]
+            })
         file = picked
       }
       if (!file) return { ok: false, created, error: 'Cancelled' }
