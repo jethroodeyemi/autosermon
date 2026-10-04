@@ -8,8 +8,8 @@
  * opacity that faded the words, the timer that ignored its font).
  */
 import { expect, test } from '@playwright/test'
-import { Rig, rgba, near, slideOf, textLayer, timerLayer, type LayerProbe } from './editor-kit'
-import { invoke } from './helpers'
+import { CANVAS, OUTPUT, Rig, probeLayer, rgba, near, slideOf, textLayer, timerLayer, type LayerProbe } from './editor-kit'
+import { invoke, storeState } from './helpers'
 import type { Layer, Schedule, TextLayer, TimerLayer, TimerState } from '../../src/shared/types'
 
 const P = '115'
@@ -988,4 +988,228 @@ test('scrolling text: direction, speed, start, feather, repeat, gap and line ret
     (p) => expect(p.scroll!.direction).toBe('right'),
     SC
   )
+})
+
+/* ------------------------------------------------------------ linked text */
+
+const LINK_ITEM = `${P}-linked`
+const L0 = `${P}-l0`
+const L1 = `${P}-l1`
+
+test('linked text: words and style are shared across slides until it is unlinked', async () => {
+  test.setTimeout(240_000)
+  await rig.putItem(LINK_ITEM, `${P} Linked`, [
+    slideOf(`${P}-ls0`, [textLayer(L0, 'First words', { color: '#ff3333' })]),
+    slideOf(`${P}-ls1`, [textLayer(L1, 'Second words', { color: '#3366ff', fontSize: 120 })])
+  ])
+  await rig.openEditor(LINK_ITEM)
+  await rig.select(L0)
+  const linked = rig.pane.getByLabel('Linked text (shared across slides)')
+  const color = rig.pane.locator('input[type="color"][title="Text color"]')
+  await expect(linked).not.toBeChecked()
+
+  // Linking one box shares nothing yet: no other box carries its key.
+  await linked.check()
+  await rig.save()
+  expect((await rig.savedLayer<TextLayer>(L0, 0)).linkedKey).toBe('main')
+  expect(await rig.savedLayer<TextLayer>(L1, 1)).toMatchObject({ linkedKey: null, text: 'Second words' })
+
+  // Linking the box on the next slide joins the two: they end up with the same words and the same look.
+  await rig.pickSlide(1)
+  await rig.select(L1)
+  await expect(linked).not.toBeChecked()
+  await linked.check()
+  await rig.save()
+  const first = await rig.savedLayer<TextLayer>(L0, 0)
+  const second = await rig.savedLayer<TextLayer>(L1, 1)
+  expect([first.linkedKey, second.linkedKey]).toEqual(['main', 'main'])
+  expect(first.text).toBe(second.text)
+  expect(first.style).toEqual(second.style)
+  await rig.show(0)
+  expect((await rig.onOutput(L0)).leaf!.text).toBe(second.text)
+
+  // A style change on one slide arrives on the other, in the saved slide and on the output.
+  await color.fill('#22cc88')
+  await rig.save()
+  expect((await rig.savedLayer<TextLayer>(L0, 0)).style.color).toBe('#22cc88')
+  expect((await rig.savedLayer<TextLayer>(L1, 1)).style.color).toBe('#22cc88')
+  await rig.show(0)
+  expect(rgba((await rig.onOutput(L0)).box.color)).toEqual([34, 204, 136, 1])
+
+  // So do the words, typed on the canvas.
+  const typeOnCanvas = async (id: string, words: string): Promise<void> => {
+    await rig.page.locator(`${CANVAS} [data-slide-layer="${id}"]`).dblclick()
+    await rig.page.keyboard.press('Control+A')
+    await rig.page.keyboard.type(words)
+  }
+  await typeOnCanvas(L1, 'Amazing grace')
+  await rig.save()
+  expect((await rig.savedLayer<TextLayer>(L0, 0)).text).toBe('Amazing grace')
+  expect((await rig.savedLayer<TextLayer>(L1, 1)).text).toBe('Amazing grace')
+  await rig.show(0)
+  expect((await rig.onOutput(L0)).leaf!.text).toBe('Amazing grace')
+
+  // Unlinked, this slide goes its own way and the other keeps what it had.
+  await rig.select(L1)
+  await expect(linked).toBeChecked()
+  await linked.uncheck()
+  await color.fill('#ff00ff')
+  await typeOnCanvas(L1, 'Only here')
+  await rig.save()
+  const kept = await rig.savedLayer<TextLayer>(L0, 0)
+  const own = await rig.savedLayer<TextLayer>(L1, 1)
+  expect(own).toMatchObject({ linkedKey: null, text: 'Only here' })
+  expect(own.style.color).toBe('#ff00ff')
+  expect(kept).toMatchObject({ linkedKey: 'main', text: 'Amazing grace' })
+  expect(kept.style.color).toBe('#22cc88')
+  await rig.show(0)
+  expect(rgba((await rig.onOutput(L0)).box.color)).toEqual([34, 204, 136, 1])
+  await rig.show(1)
+  expect((await rig.onOutput(L1)).leaf!.text).toBe('Only here')
+})
+
+/* --------------------------------------- duplicate, delete and add a box */
+
+const BOX_ITEM = `${P}-boxes`
+const B1 = `${P}-b1`
+
+test('duplicate, delete and add text box', async () => {
+  test.setTimeout(180_000)
+  await rig.putItem(BOX_ITEM, `${P} Boxes`, [slideOf(`${P}-bs0`, [textLayer(B1, 'One box')])])
+  await rig.openEditor(BOX_ITEM)
+  await rig.select(B1)
+
+  const onCanvas = (): Promise<number> => rig.page.locator(`${CANVAS} [data-slide-layer]`).count()
+  const onOutput = (): Promise<number> => rig.out.locator(`${OUTPUT} [data-slide-layer]`).count()
+  const layers = async (): Promise<Layer[]> => (await rig.savedSlide()).layers
+
+  // Duplicate: a copy a little down and to the right, selected, with the same words.
+  await rig.pane.locator('button[title^="Duplicate layer ("]').click()
+  await rig.push()
+  const afterCopy = await layers()
+  expect(afterCopy).toHaveLength(2)
+  const copy = afterCopy[1] as TextLayer
+  expect(copy.id).not.toBe(B1)
+  expect(copy).toMatchObject({ kind: 'text', text: 'One box', name: `${B1} copy` })
+  expect(copy.rect).toEqual({ ...afterCopy[0].rect, x: afterCopy[0].rect.x + 24, y: afterCopy[0].rect.y + 24 })
+  await expect.poll(onCanvas).toBe(2)
+  expect(await onOutput()).toBe(2)
+  expect((await rig.onOutput(copy.id)).leaf!.text).toBe('One box')
+
+  // The copy is what is selected now, so Delete takes the copy and leaves the original.
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.push()
+  expect((await layers()).map((l) => l.id)).toEqual([B1])
+  await expect.poll(onCanvas).toBe(1)
+  expect(await onOutput()).toBe(1)
+
+  // With nothing selected the panel offers a new text box instead of an empty inspector.
+  await expect(rig.pane.getByText('No text box selected')).toBeVisible()
+  await rig.pane.getByRole('button', { name: 'Add text box', exact: true }).click()
+  await rig.push()
+  const afterAdd = await layers()
+  expect(afterAdd).toHaveLength(2)
+  const added = afterAdd[1] as TextLayer
+  expect(added).toMatchObject({ kind: 'text', text: 'New text', name: 'New text', linkedKey: null })
+  expect(added.style).toMatchObject({ fontSize: 96, autofit: 'shrink' })
+  // Centred on the 1920 x 1080 canvas.
+  expect(added.rect).toEqual({ x: 360, y: 390, w: 1200, h: 300 })
+  await expect.poll(onCanvas).toBe(2)
+  expect(await onOutput()).toBe(2)
+  expect((await rig.onOutput(added.id)).leaf!.text).toBe('New text')
+  // It is selected, with its own inspector.
+  await expect(rig.pane.getByText('No text box selected')).toHaveCount(0)
+  await expect(rig.pane.getByLabel('Font size', { exact: true })).toBeVisible()
+
+  // Delete both: an empty slide is a valid slide.
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.select(B1)
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.push()
+  expect(await layers()).toHaveLength(0)
+  await expect.poll(onCanvas).toBe(0)
+  expect(await onOutput()).toBe(0)
+  await expect(rig.pane.getByRole('button', { name: 'Add text box', exact: true })).toBeVisible()
+})
+
+/* ----------------------------------------------- message text goes here */
+
+const MT = `${P}-mt`
+const MSG = `${P}-msg`
+const MA = `${P}-ma`
+const MB = `${P}-mb`
+
+test('a message theme puts the message in one text box, which is moved by choosing another', async () => {
+  test.setTimeout(240_000)
+  const now = Date.now()
+  await invoke(rig.page, 'messages:saveTheme', {
+    id: MT,
+    name: `${P} Message`,
+    slide: slideOf(`${P}-mts`, [
+      textLayer(MA, 'Top box', {}, { rect: { x: 240, y: 100, w: 1440, h: 300 } }),
+      textLayer(MB, 'Bottom box', {}, { rect: { x: 240, y: 600, w: 1440, h: 300 } })
+    ]),
+    textLayerId: null,
+    createdAt: now,
+    updatedAt: now
+  })
+  await invoke(rig.page, 'messages:save', {
+    id: MSG,
+    name: `${P} Coffee`,
+    text: 'Coffee in the hall',
+    themeId: MT,
+    dismiss: 'manual',
+    values: {},
+    createdAt: now,
+    updatedAt: now
+  })
+  await expect
+    .poll(async () => (await storeState<Array<{ id: string }>>(rig.page, 'messageThemes')).some((t) => t.id === MT))
+    .toBe(true)
+
+  await rig.closeEditor()
+  await rig.store('openOverlayEditor', 'messageTheme', MT)
+  await expect(rig.page.locator('button[title^="Save ("]')).toBeVisible()
+  const mine = rig.pane.getByLabel('Message text goes here')
+  const savedTheme = async (): Promise<string | null | undefined> =>
+    (await rig.snapshot()).messageThemes.find((t) => t.id === MT)?.textLayerId
+  const wordsOf = async (id: string): Promise<string | undefined> =>
+    (await probeLayer(rig.out, '[data-program-message]', id))?.leaf?.text
+
+  // Nothing named yet: the first text box takes the message, and it cannot be cleared (that falls back to the first).
+  await rig.select(MA)
+  await expect(mine).toBeChecked()
+  await expect(mine).toBeDisabled()
+  await rig.select(MB)
+  await expect(mine).not.toBeChecked()
+  await expect(mine).toBeEnabled()
+
+  // Choosing the second moves it there, and leaves the first unchecked.
+  await mine.check()
+  await expect(mine).toBeChecked()
+  await expect(mine).toBeDisabled()
+  await rig.select(MA)
+  await expect(mine).not.toBeChecked()
+  await expect(mine).toBeEnabled()
+  await rig.page.locator('button[title^="Save ("]').click()
+  await expect.poll(savedTheme).toBe(MB)
+
+  // On the output the words land in the second box, and the first keeps its own.
+  await invoke(rig.page, 'program:showMessage', MSG)
+  await expect.poll(() => rig.out.locator(`[data-program-message="${MSG}"]`).count(), { timeout: 10_000 }).toBe(1)
+  await expect.poll(() => wordsOf(MB), { timeout: 10_000 }).toBe('Coffee in the hall')
+  expect(await wordsOf(MA)).toBe('Top box')
+
+  // And back: choose the first.
+  await mine.check()
+  await rig.page.locator('button[title^="Save ("]').click()
+  await expect.poll(savedTheme).toBe(MA)
+  await invoke(rig.page, 'program:hideMessage', MSG)
+  await expect.poll(() => rig.out.locator(`[data-program-message="${MSG}"]`).count(), { timeout: 10_000 }).toBe(0)
+  await invoke(rig.page, 'program:showMessage', MSG)
+  await expect.poll(() => wordsOf(MA), { timeout: 10_000 }).toBe('Coffee in the hall')
+  expect(await wordsOf(MB)).toBe('Bottom box')
+
+  await invoke(rig.page, 'program:clearMessages')
+  await rig.store('closeOverlayEditor')
 })
