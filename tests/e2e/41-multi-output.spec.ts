@@ -1110,3 +1110,17 @@ test('an output window carries a Content-Security-Policy, the same one the opera
 
   await invoke(h.page, 'program:removeOutput', foyer.id)
 })
+
+test('a movable output’s window is titled by its name, so Alt-Tab can tell two of them apart', async () => {
+  const studio = await placeholder(`${P} Studio`)
+  await invoke(h.page, 'program:setLive', true)
+  await awaitWindow(studio.id, 'the studio output')
+
+  const title = await h.app.evaluate(async ({ BrowserWindow }, label) => {
+    const win = BrowserWindow.getAllWindows().find((w) => !w.isDestroyed() && w.getTitle().includes(label))
+    return win?.getTitle() ?? null
+  }, `${P} Studio`)
+  expect(title, 'every output window is titled the same, so the taskbar cannot tell them apart').toContain(`${P} Studio`)
+
+  await invoke(h.page, 'program:removeOutput', studio.id)
+})

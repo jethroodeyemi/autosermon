@@ -799,7 +799,7 @@ const syncOutputs = (): void => {
   for (const output of wanted) {
     if (getProjectionWindow(output.id)) continue
     try {
-      const win = createProjectionWindow(output.id, output.displayId, output.windowed)
+      const win = createProjectionWindow(output.id, output.displayId, output.windowed, output.name)
       attach(win, output.id)
     } catch (err) {
       ctx?.toast('error', `Could not open "${output.name}": ${errorText(err)}`)

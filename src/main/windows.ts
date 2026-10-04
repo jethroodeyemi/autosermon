@@ -331,7 +331,8 @@ function reviveOnCrash(win: BrowserWindow, label: string): void {
 export function createProjectionWindow(
   outputId: string,
   displayId: number | null,
-  windowed = false
+  windowed = false,
+  name?: string
 ): BrowserWindow {
   /*
    * `windowed` opens a framed window the operator can drag — a rehearsal on
@@ -375,7 +376,11 @@ export function createProjectionWindow(
     ...bounds,
     frame: windowed,
     show: false,
-    title: 'AutoSermon Output',
+    // A movable output shows in the taskbar and Alt-Tab (skipTaskbar below); its
+    // name is what tells two of them apart there. A display-bound one is hidden
+    // from both, so its title is never seen, but still names the screen for
+    // anything that reads window titles (automation, a screen reader).
+    title: name ? `AutoSermon — ${name}` : 'AutoSermon Output',
     ...windowIcon(),
     backgroundColor: '#000000',
     skipTaskbar: !windowed,
@@ -406,6 +411,11 @@ export function createProjectionWindow(
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
   }
   win.setMenuBarVisibility(false)
+
+  // projection.html's own <title> would otherwise overwrite the output's name
+  // the moment the page finishes loading, the way a browser tab's title follows
+  // the page it shows.
+  win.on('page-title-updated', (e) => e.preventDefault())
 
   win.once('ready-to-show', () => {
     if (win.isDestroyed()) return
