@@ -688,6 +688,35 @@ test('Shift+Enter on a button the keyboard has reached presses it and does not s
   await expect.poll(wall, 'Shift+Enter from the canvas no longer goes live').toBe(`${ITEM}:0`)
 })
 
+/* ------------------------------------------------------ typing in a box */
+
+test('picking another layer ends typing in a box, on the canvas and in the list', async () => {
+  const scope = await openItemEditor()
+  const editing = h.page.locator('[data-editing-text]')
+  const handles = scope.locator('[data-editor-handle]')
+  const words = await onScreen(400, 300)
+
+  await h.page.mouse.dblclick(words.x, words.y)
+  await expect(editing, 'a double-click did not open the box for typing').toHaveCount(1)
+  expect(await pickedRows(scope)).toEqual([`${P}-words`])
+  expect(await handles.count(), 'a box being typed in has no handles').toBe(0)
+
+  // Another layer on the canvas: typing ends, and the new layer can be resized.
+  const b = await onScreen(...INSIDE_B)
+  await h.page.mouse.click(b.x, b.y)
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-b`])
+  await expect(editing, 'typing went on in the box after another layer was picked').toHaveCount(0)
+  await expect(handles, 'the layer picked while typing has no resize handles').toHaveCount(8)
+
+  // The same from the list.
+  await h.page.mouse.dblclick(words.x, words.y)
+  await expect(editing).toHaveCount(1)
+  await row(scope, `${P}-a`).locator('button[class*="layerMain"]').click()
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`])
+  await expect(editing, 'typing went on in the box after a layer was picked in the list').toHaveCount(0)
+  await expect(handles).toHaveCount(8)
+})
+
 /* ----------------------------------------------------------- title bar */
 
 test.describe('the title bar’s menus', () => {

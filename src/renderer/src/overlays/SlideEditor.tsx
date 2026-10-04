@@ -914,6 +914,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const selectLayer = useCallback(
     (ids: string[]) => {
       setSelection(ids)
+      // Typing in one box ends when another is picked, in the list or on the canvas.
+      setEditingLayerId((cur) => (cur && ids.length === 1 && ids[0] === cur ? cur : null))
       if (ids.length === 1) {
         const l = layers.find((x) => x.id === ids[0])
         if (l) setPanel(panelForKind(l.kind))

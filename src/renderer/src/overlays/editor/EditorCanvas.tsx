@@ -728,6 +728,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     {HANDLES.map((h) => (
                       <span
                         key={h.id}
+                        data-editor-handle={h.id}
                         className={s.handle}
                         style={{
                           left: `${h.x * 100}%`,
