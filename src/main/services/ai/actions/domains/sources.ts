@@ -561,6 +561,7 @@ export const sourceActions: ActionSpec[] = [
     async run(a, env) {
       const shelf = a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
       let assets: MediaAsset[] = []
+      let made: MediaAsset[] = []
       if (Array.isArray(a.attachmentIds) && a.attachmentIds.length) {
         for (const ref of a.attachmentIds) {
           const file = R.attachment(env, ref)
@@ -569,10 +570,17 @@ export const sourceActions: ActionSpec[] = [
           if (asset) assets.push(asset)
         }
       } else {
+        const had = new Set((await env.ctx.invoke('media:list')).map((x) => x.id))
         assets = await env.ctx.invoke('media:import')
         if (!assets.length) return { summary: 'No files were chosen' }
+        // A file already in the library comes back as it is; only the others are the assistant's to take back.
+        made = assets.filter((x) => !had.has(x.id))
       }
-      if (a.shelfId !== undefined) await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf)
+      for (const asset of made) remember(env, 'media', asset.id, null)
+      if (a.shelfId !== undefined) {
+        for (const asset of assets) remember(env, 'media', asset.id, { folderId: asset.folderId ?? null })
+        await env.ctx.invoke('media:move', assets.map((x) => x.id), shelf)
+      }
       return { summary: `Put ${assets.length} file${assets.length === 1 ? '' : 's'} in the media library`, data: { assets: assets.map((x) => ({ assetId: x.id, name: x.name, kind: x.kind })) }, link: link('Media', { kind: 'media' }) }
     }
   },
@@ -738,8 +746,12 @@ export const sourceActions: ActionSpec[] = [
       const result = env.scope.stock.get(String(a.resultId)) as StockResult | undefined
       if (!result) throw new ActionError('That stock result is not one search_stock returned in this conversation.')
       const shelf = a.shelfId ? (await R.mediaShelf(env, a.shelfId)).id : null
+      const had = new Map((await env.ctx.invoke('media:list')).map((x) => [x.id, x]))
       const res = await env.ctx.invoke('stock:save', result, shelf)
       if (!res.ok || !res.id) throw new ActionError(res.error ?? 'It could not be downloaded.')
+      // New to the library, it is taken back; a file it already held was renamed, credited and shelved, and goes back as it was.
+      const old = had.get(res.id)
+      remember(env, 'media', res.id, old ? { name: old.name, credit: old.credit ?? null, folderId: old.folderId ?? null } : null)
       return { summary: `Saved ${q(result.title)} to the media library`, data: { assetId: res.id }, link: link('Media', { kind: 'media' }) }
     }
   }

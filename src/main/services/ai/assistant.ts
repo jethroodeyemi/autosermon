@@ -496,14 +496,20 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
     if (tracked) undo.begin(spec.name, conv.turn.key)
     try {
       const outcome = await spec.run(args, envFor(conv))
-      if (tracked) undo.end(outcome.summary)
+      if (tracked) {
+        await undo.seal(ctx)
+        undo.end(outcome.summary)
+      }
       logEntry(conv, { action: spec.name, summary: outcome.summary, ok: true, risk: spec.risk, ...(outcome.link ? { link: outcome.link } : {}) })
       if (outcome.effects?.length) conv.turn.effects.push(...outcome.effects)
       emit(conv.id, '', false, outcome.summary)
       return { ok: true, done: outcome.summary, ...(outcome.data ?? {}) }
     } catch (err) {
       // Whatever it changed before it failed can still be undone.
-      if (tracked) undo.end(`${spec.name} (partly)`)
+      if (tracked) {
+        await undo.seal(ctx)
+        undo.end(`${spec.name} (partly)`)
+      }
       const message = errorMessage(err)
       // Not a failure: what the operator has to decide, with the choices to offer them.
       if (err instanceof NeedsAnswer) return askOperator(conv, err)
@@ -815,6 +821,7 @@ export const createAssistant = (deps: AssistantDeps): Assistant => {
       if (ok && undoInfo && asString(undoInfo.path)) {
         undo.begin(p.action, conv.turn.key)
         undo.remember({ kind: 'settings', id: asString(undoInfo.path), before: undoInfo.before ?? null })
+        await undo.seal(ctx)
         undo.end(summary || p.action)
       }
       if (p.risk !== 'read' && (summary || !ok)) {

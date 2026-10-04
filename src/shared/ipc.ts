@@ -733,7 +733,7 @@ export interface ApiSchema {
   'program:addOutput': (
     name: string,
     displayId: number | null,
-    options?: { windowed?: boolean }
+    options?: { windowed?: boolean; id?: string }
   ) => Promise<import('./types').Output>
   'program:removeOutput': (id: string) => Promise<void>
   'program:updateOutput': (

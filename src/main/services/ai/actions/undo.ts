@@ -10,10 +10,16 @@
  * the rest.
  *
  * Only the assistant's own changes are here. What the operator does by hand
- * has the app's own undo where it has one, and is never rolled back by this.
+ * has the app's own undo where it has one, and is never rolled back by this —
+ * and a record the operator has changed since the assistant did is left as
+ * they have it: each change keeps what its record read when the action ended,
+ * and a record that reads differently by the time of the undo is skipped, not
+ * written over.
  */
-import type { Folder, Id, Look, Message, MessageTheme, Output, Playlist, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
+import { createHash } from 'node:crypto'
+import type { Folder, Id, Look, LibraryCollection, MediaAsset, Message, MessageTheme, Output, Playlist, Prop, Schedule, ServiceItem, StageLayout, TextTemplate, Theme, DisplayLayout } from '@shared/types'
 import type { ServiceContext } from '../../../context'
+import { assetsInUse, assetsOnScreen } from '../../media-use'
 
 export type UndoKind =
   | 'item'
@@ -41,6 +47,14 @@ export interface UndoChange {
   before: unknown | null
   /** The action deleted it. */
   deleted?: boolean
+  /**
+   * What the record read when the action ended (a short fingerprint), so an undo
+   * can tell that someone changed it since. Left out for a change that was
+   * never sealed, which is restored without the check.
+   */
+  after?: string
+  /** What to call it when the undo leaves it alone. */
+  name?: string
 }
 
 export interface UndoGroup {
@@ -107,6 +121,29 @@ export class UndoLog {
     if (this.groups.length > MAX_GROUPS) this.groups.splice(0, this.groups.length - MAX_GROUPS)
   }
 
+  /**
+   * Notes what each record of the action in progress reads now, before the
+   * action is closed: the state its undo expects to find. A record an earlier
+   * action of the same request changed is read again, so the group always
+   * expects the request's last word.
+   */
+  async seal(ctx: ServiceContext): Promise<void> {
+    const group = this.open
+    if (!group) return
+    const read = reader(ctx)
+    for (const change of group.changes) {
+      try {
+        const current = await read(change.kind, change.id)
+        change.name = nameOf(change.kind, current, change.before)
+        // A made record is removed whatever it holds, and a deleted one has nothing to compare.
+        if (change.deleted || change.before === null) delete change.after
+        else change.after = fingerprint(shaped(change, current))
+      } catch {
+        delete change.after
+      }
+    }
+  }
+
   /** Drops the action in progress (it failed before it changed anything that should be undone). */
   discard(): void {
     this.open = null
@@ -138,79 +175,272 @@ function structuredCloneSafe<T>(value: T): T {
   }
 }
 
+/* ---------------------------------------------------- what a record reads now */
+
+const COLLECTIONS: Partial<Record<UndoKind, LibraryCollection>> = {
+  playlist: 'playlists',
+  schedule: 'schedules',
+  folder: 'folders',
+  prop: 'props',
+  theme: 'themes',
+  layout: 'layouts',
+  stageLayout: 'stageLayouts',
+  message: 'messages',
+  messageTheme: 'messageThemes',
+  template: 'templates'
+}
+
+/** Reads a record as it is now; undefined when it is not there. A collection is read once per reader. */
+const reader = (ctx: ServiceContext) => {
+  const loaded = new Map<LibraryCollection, Array<{ id: Id }>>()
+  return async (kind: UndoKind, id: Id): Promise<unknown> => {
+    switch (kind) {
+      case 'item':
+        return ctx.services.library?.getItem(id)
+      case 'settings':
+        return ctx.settings()
+      case 'output':
+        return (await ctx.invoke('program:outputs')).find((o) => o.id === id)
+      case 'media':
+        return ctx.services.media?.get(id)
+      case 'looks':
+        return ctx.invoke('program:looks')
+      default: {
+        const collection = COLLECTIONS[kind]
+        if (!collection) return undefined
+        if (!loaded.has(collection)) {
+          const parts = (await ctx.invoke('library:parts', [collection], null)) as Record<string, unknown>
+          loaded.set(collection, (parts[collection] as Array<{ id: Id }> | undefined) ?? [])
+        }
+        return loaded.get(collection)?.find((r) => r.id === id)
+      }
+    }
+  }
+}
+
+const NOUN: Record<UndoKind, string> = {
+  item: 'an item',
+  playlist: 'a playlist',
+  schedule: 'a schedule',
+  folder: 'a folder',
+  prop: 'a prop',
+  theme: 'a theme',
+  layout: 'a layout',
+  stageLayout: 'a stage layout',
+  message: 'a message',
+  messageTheme: 'a message theme',
+  template: 'a template',
+  settings: 'some settings',
+  output: 'a screen',
+  media: 'a media file',
+  looks: 'the saved looks'
+}
+
+/** What to call a record when the undo says what it left alone: its name in quotes, else what kind of thing it is. */
+const nameOf = (kind: UndoKind, current: unknown, before: unknown): string => {
+  if (kind === 'settings' || kind === 'looks') return NOUN[kind]
+  for (const record of [current, before]) {
+    const r = record as { name?: unknown; title?: unknown } | null | undefined
+    if (typeof r?.name === 'string' && r.name.trim()) return `“${r.name.trim()}”`
+    if (typeof r?.title === 'string' && r.title.trim()) return `“${r.title.trim()}”`
+  }
+  return NOUN[kind]
+}
+
+const isPlain = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+
+/** The part of a record that `template` names, nested the same way. */
+const pick = (current: unknown, template: unknown): unknown => {
+  if (!isPlain(template)) return current ?? null
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(template)) out[key] = pick(isPlain(current) ? current[key] : undefined, template[key])
+  return out
+}
+
+/**
+ * What an undo compares: all of a record, but for settings and media only the
+ * fields the action touched (the rest is free to change without the undo
+ * minding).
+ */
+const shaped = (change: UndoChange, current: unknown): unknown => {
+  if (change.kind === 'settings' || change.kind === 'media') {
+    if (!isPlain(change.before)) throw new Error('nothing to compare')
+    return pick(current, change.before)
+  }
+  return current
+}
+
+const stable = (value: unknown): string =>
+  JSON.stringify(value ?? null, (key, v: unknown) => {
+    // A save stamps the time on a record; a record is unchanged when only that moved.
+    if (key === 'updatedAt') return undefined
+    return isPlain(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b))) : v
+  })
+
+const fingerprint = (value: unknown): string => createHash('sha1').update(stable(value)).digest('hex').slice(0, 16)
+
 /* ------------------------------------------------------------- restoring */
 
-const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<void> => {
+/**
+ * Whether anything holds or shows a picture or video the assistant brought in.
+ * It was made this session, so everything that can hold it is in memory: no
+ * file left unread can be the only thing using it.
+ */
+const mediaInUse = (ctx: ServiceContext, id: Id): boolean => {
+  const library = ctx.services.library
+  if (!library) return true
+  if (assetsInUse(library.assetHolders()).has(id)) return true
+  return assetsOnScreen(ctx.services.program?.state()).has(id)
+}
+
+/** Puts one record back. 'kept' when it was left alone on purpose. */
+const restoreOne = async (ctx: ServiceContext, change: UndoChange): Promise<'done' | 'kept'> => {
   const { kind, id, before, deleted } = change
   switch (kind) {
     case 'item':
-      if (deleted) return void (await ctx.invoke('library:restoreItem', id))
-      if (before === null) return void (await ctx.invoke('library:deleteItem', id))
-      return void (await ctx.invoke('library:saveItem', before as ServiceItem))
+      if (deleted) await ctx.invoke('library:restoreItem', id)
+      else if (before === null) await ctx.invoke('library:deleteItem', id)
+      else await ctx.invoke('library:saveItem', before as ServiceItem)
+      return 'done'
     case 'playlist':
-      if (deleted) return void (await ctx.invoke('library:restoreItem', id))
-      if (before === null) return void (await ctx.invoke('library:deletePlaylist', id))
-      return void (await ctx.invoke('library:savePlaylist', before as Playlist))
+      if (deleted) await ctx.invoke('library:restoreItem', id)
+      else if (before === null) await ctx.invoke('library:deletePlaylist', id)
+      else await ctx.invoke('library:savePlaylist', before as Playlist)
+      return 'done'
     case 'schedule': {
-      if (deleted) return void (await ctx.invoke('library:restoreItem', id))
-      if (before === null) return void (await ctx.invoke('library:deleteSchedule', id))
+      if (deleted) {
+        await ctx.invoke('library:restoreItem', id)
+        return 'done'
+      }
+      if (before === null) {
+        await ctx.invoke('library:deleteSchedule', id)
+        return 'done'
+      }
       const saved = await ctx.invoke('library:saveSchedule', before as Schedule)
       // The Timer runs its own copy; the one it has loaded follows.
       if (ctx.services.timer?.scheduleId() === saved.id) await ctx.invoke('timer:setSchedule', saved)
-      return
+      return 'done'
     }
     case 'folder':
-      if (before === null) return void (await ctx.invoke('library:deleteFolder', id))
-      return void (await ctx.invoke('library:saveFolder', before as Folder))
+      if (before === null) await ctx.invoke('library:deleteFolder', id)
+      else await ctx.invoke('library:saveFolder', before as Folder)
+      return 'done'
     case 'prop':
-      if (before === null) return void (await ctx.invoke('props:delete', id))
-      return void (await ctx.invoke('props:save', before as Prop))
+      if (before === null) await ctx.invoke('props:delete', id)
+      else await ctx.invoke('props:save', before as Prop)
+      return 'done'
     case 'theme':
-      if (before === null) return void (await ctx.invoke('library:deleteTheme', id))
-      return void (await ctx.invoke('library:saveTheme', before as Theme))
+      if (before === null) await ctx.invoke('library:deleteTheme', id)
+      else await ctx.invoke('library:saveTheme', before as Theme)
+      return 'done'
     case 'layout':
-      if (before === null) return void (await ctx.invoke('library:deleteLayout', id))
-      return void (await ctx.invoke('library:saveLayout', before as DisplayLayout))
+      if (before === null) await ctx.invoke('library:deleteLayout', id)
+      else await ctx.invoke('library:saveLayout', before as DisplayLayout)
+      return 'done'
     case 'stageLayout':
-      if (before === null) return void (await ctx.invoke('library:deleteStageLayout', id))
-      return void (await ctx.invoke('library:saveStageLayout', before as StageLayout))
+      if (before === null) await ctx.invoke('library:deleteStageLayout', id)
+      else await ctx.invoke('library:saveStageLayout', before as StageLayout)
+      return 'done'
     case 'message':
-      if (before === null) return void (await ctx.invoke('messages:delete', id))
-      return void (await ctx.invoke('messages:save', before as Message))
+      if (before === null) await ctx.invoke('messages:delete', id)
+      else await ctx.invoke('messages:save', before as Message)
+      return 'done'
     case 'messageTheme':
-      if (before === null) return void (await ctx.invoke('messages:deleteTheme', id))
-      return void (await ctx.invoke('messages:saveTheme', before as MessageTheme))
+      if (before === null) await ctx.invoke('messages:deleteTheme', id)
+      else await ctx.invoke('messages:saveTheme', before as MessageTheme)
+      return 'done'
     case 'template':
-      if (before === null) return void (await ctx.invoke('library:deleteTemplate', id))
-      return void (await ctx.invoke('library:saveTemplate', before as TextTemplate))
+      if (before === null) await ctx.invoke('library:deleteTemplate', id)
+      else await ctx.invoke('library:saveTemplate', before as TextTemplate)
+      return 'done'
     case 'settings':
-      return void (await ctx.invoke('settings:patch', before as never))
+      await ctx.invoke('settings:patch', before as never)
+      return 'done'
     case 'output': {
-      if (before === null) return void (await ctx.invoke('program:removeOutput', id))
-      const was = before as Output
-      if (deleted) {
-        const made = await ctx.invoke('program:addOutput', was.name, was.displayId, { windowed: was.windowed })
-        const { id: _old, ...rest } = was
-        return void (await ctx.invoke('program:updateOutput', made.id, rest))
+      if (before === null) {
+        await ctx.invoke('program:removeOutput', id)
+        return 'done'
       }
+      const was = before as Output
       const { id: _same, ...rest } = was
-      return void (await ctx.invoke('program:updateOutput', id, rest))
+      if (deleted) {
+        // Under the id it had: the looks and slide actions that name it find it again.
+        const made = await ctx.invoke('program:addOutput', was.name, was.displayId, { windowed: was.windowed, id })
+        await ctx.invoke('program:updateOutput', made.id, rest)
+      } else {
+        await ctx.invoke('program:updateOutput', id, rest)
+      }
+      return 'done'
     }
-    case 'media':
-      if (before === null) return
-      return void (await ctx.invoke('media:update', id, before as never))
+    case 'media': {
+      if (before === null) {
+        // Made by the assistant: it goes, unless a slide, a theme or a screen has come to use it.
+        if (!ctx.services.media?.get(id)) return 'done'
+        if (mediaInUse(ctx, id)) return 'kept'
+        await ctx.invoke('media:delete', id)
+        return 'done'
+      }
+      const saved = await ctx.invoke('media:update', id, before as Partial<MediaAsset>)
+      if (!saved) throw new Error('That media file is no longer in the library.')
+      return 'done'
+    }
     case 'looks': {
       // The looks as they were, the ones made since gone, and the screens back in the look that was live.
       const was = before as { looks: Look[]; liveLookId: Id }
       for (const look of was.looks) await ctx.invoke('program:saveLook', look)
       const now = await ctx.invoke('program:looks')
       for (const look of now.looks) if (!was.looks.some((l) => l.id === look.id)) await ctx.invoke('program:removeLook', look.id)
-      return void (await ctx.invoke('program:applyLook', was.liveLookId))
+      await ctx.invoke('program:applyLook', was.liveLookId)
+      return 'done'
     }
   }
 }
 
-/** Puts back everything one action changed, newest change first. */
-export const restoreGroup = async (ctx: ServiceContext, group: UndoGroup): Promise<void> => {
-  for (const change of [...group.changes].reverse()) await restoreOne(ctx, change)
+/** What an undo did, record by record. */
+export interface UndoReport {
+  /** Put back. */
+  restored: string[]
+  /** Left as someone has changed it since the action. */
+  changed: string[]
+  /** Kept because a slide, a theme or a screen uses it. */
+  inUse: string[]
+  /** Could not be put back. */
+  failed: string[]
+}
+
+/**
+ * Puts back everything one action changed, newest change first. A record that
+ * reads differently from how the action left it has been changed since by
+ * someone else, and stays as it is; one that cannot be put back does not stop
+ * the rest.
+ *
+ * Every record is read before the first is written: putting one back can move
+ * another (a screen restored goes into the look that is live), and that is
+ * not a change by someone else.
+ */
+export const restoreGroup = async (ctx: ServiceContext, group: UndoGroup): Promise<UndoReport> => {
+  const report: UndoReport = { restored: [], changed: [], inUse: [], failed: [] }
+  const read = reader(ctx)
+  const changedSince = new Set<UndoChange>()
+  for (const change of group.changes) {
+    if (change.after === undefined) continue
+    try {
+      if (fingerprint(shaped(change, await read(change.kind, change.id))) !== change.after) changedSince.add(change)
+    } catch {
+      // Unreadable now: the restore below says if it cannot be done.
+    }
+  }
+  for (const change of [...group.changes].reverse()) {
+    const name = change.name ?? NOUN[change.kind]
+    if (changedSince.has(change)) {
+      report.changed.push(name)
+      continue
+    }
+    try {
+      ;((await restoreOne(ctx, change)) === 'done' ? report.restored : report.inUse).push(name)
+    } catch {
+      report.failed.push(name)
+    }
+  }
+  return report
 }
