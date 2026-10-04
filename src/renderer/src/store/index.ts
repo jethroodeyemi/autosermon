@@ -176,6 +176,14 @@ export const autoLiveIsNew = (ref: string, at: number, decided = autoLivedAt): b
 let liveSlideItemId: Id | null = null
 
 /**
+ * Library changes heard so far. Boot reads the whole library while the window
+ * already listens for changes, and its answer can be older than one that
+ * arrived meanwhile (a file opened from outside at launch is imported just
+ * then): boot compares this before and after, and reads again if it moved.
+ */
+let libraryChangesHeard = 0
+
+/**
  * The open item follows a song the app puts up, when the operator was on the one before.
  *
  * Auto moved the screens from one song to the next while the list and the
@@ -896,6 +904,7 @@ export const useStore = create<Store>()(
     /* ------------------------------------------------------ actions */
 
     async boot() {
+      const heardBefore = libraryChangesHeard
       try {
         const [settings, snapshot, displays, program, timer, server, account] = await Promise.all([
           api()['settings:get'](),
@@ -941,6 +950,8 @@ export const useStore = create<Store>()(
           transcription: { state: 'idle', mode: settings.transcription.mode, elapsed: 0, level: 0 },
           ready: true
         })
+        // A change heard while the snapshot was on its way may be newer than it.
+        if (libraryChangesHeard !== heardBefore) void get().refreshLibrary()
         await get().loadChapter(get().bibleRef)
         void api()['stream:state']()
           .then((stream) => set({ stream }))
@@ -1281,6 +1292,7 @@ export const useStore = create<Store>()(
           }
           break
         case 'library:changed':
+          libraryChangesHeard += 1
           void get().refreshLibrary(e.collections, e.itemIds)
           break
         case 'server:status':
