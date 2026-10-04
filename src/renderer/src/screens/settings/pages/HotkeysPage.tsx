@@ -13,7 +13,7 @@ import { Button, Card, ConfirmDialog, Kbd, useToast } from '@/components/ui'
 import { InfoRow, NoteRow, PageBusy, PageHead, Stack, SwitchRow, useSettings } from '../SettingsScreen'
 import c from '../settings.module.css'
 import { clashName, hotkeyClash, isTypingChord, NEEDS_MODIFIER } from '@shared/keyClash'
-import { chordFromEvent, isMac, keyPlatform } from '@/lib/chord'
+import { chordFromEvent, isMac, keyLabel, keyPlatform } from '@/lib/chord'
 import { useKeyCapture } from '@/lib/keyCapture'
 import { SPOKEN_REFERENCES, VOICE_COMMANDS } from '@/lib/voiceCommands'
 
@@ -50,12 +50,14 @@ const LABELS: Record<string, { label: string; desc?: string }> = {
 const humanise = (id: string): string =>
   id.replace(/([A-Z])/g, ' $1').replace(/^./, (m) => m.toUpperCase())
 
-/** "Mod+K" reads as "⌘ K" on macOS and "Ctrl + K" everywhere else. */
+/** "Mod+Shift+K" reads as ⇧⌘K on a Mac, as every other hint there does, and "Ctrl + Shift + K" everywhere else. */
 export const formatChord = (chord: string): string =>
-  chord
-    .split('+')
-    .map((part) => (part === 'Mod' ? (isMac ? '⌘' : 'Ctrl') : part))
-    .join(isMac ? ' ' : ' + ')
+  isMac
+    ? keyLabel(chord, true)
+    : chord
+        .split('+')
+        .map((part) => (part === 'Mod' ? 'Ctrl' : part))
+        .join(' + ')
 
 
 export const labelOf = (id: string): string => LABELS[id]?.label ?? humanise(id)

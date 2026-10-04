@@ -769,7 +769,7 @@ test.describe('Settings → Hotkeys records a key', () => {
     await h.page.keyboard.up('Alt')
     await h.page.keyboard.up('Shift')
     await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+Alt+L')
-    await expect(row('Blackout').locator('kbd')).toHaveText(process.platform === 'darwin' ? 'Shift Alt L' : 'Shift + Alt + L')
+    await expect(row('Blackout').locator('kbd')).toHaveText(process.platform === 'darwin' ? '⌥⇧L' : 'Shift + Alt + L')
     await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
     // Nothing else happened to the program while the key was being recorded.
     expect((await program()).blackout).toBe(false)
@@ -862,7 +862,9 @@ test.describe('Settings → Hotkeys records a key', () => {
     await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+X')
     // Clicked, not checked: Playwright's check() fails when the box rightly stays as it was.
     await h.page.getByLabel('Enable Clear output').click()
-    await expect(toast(/Shift \+ X is already used by Blackout/)).toBeVisible()
+    // A Mac writes the key as its keyboard does.
+    const shiftX = process.platform === 'darwin' ? '⇧X' : 'Shift \\+ X'
+    await expect(toast(new RegExp(`${shiftX} is already used by Blackout`))).toBeVisible()
     expect((await saved()).clearOutput.enabled).toBe(false)
     await expect(h.page.getByLabel('Enable Clear output')).not.toBeChecked()
 
@@ -871,7 +873,7 @@ test.describe('Settings → Hotkeys records a key', () => {
     await h.page.getByLabel('Enable Clear output').click()
     await expect.poll(async () => (await saved()).clearOutput.enabled).toBe(true)
     await h.page.getByLabel('Enable Blackout').click()
-    await expect(toast(/Shift \+ X is already used by Clear output/)).toBeVisible()
+    await expect(toast(new RegExp(`${shiftX} is already used by Clear output`))).toBeVisible()
     expect((await saved()).blackout.enabled).toBe(false)
   })
 
