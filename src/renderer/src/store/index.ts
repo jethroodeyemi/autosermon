@@ -687,7 +687,7 @@ export interface AppActions {
 
   /* infra */
   refreshServer: () => Promise<void>
-  refreshProviders: () => Promise<void>
+  refreshProviders: (fresh?: boolean) => Promise<void>
 }
 
 export type Store = AppState & AppActions
@@ -2138,9 +2138,9 @@ export const useStore = create<Store>()(
       set({ server: await api()['server:status']() })
     },
 
-    async refreshProviders() {
+    async refreshProviders(fresh) {
       try {
-        const [providers, reach] = await Promise.all([api()['ai:providers'](), api()['ai:reach']()])
+        const [providers, reach] = await Promise.all([api()['ai:providers'](fresh === true), api()['ai:reach']()])
         set({ aiProviders: providers, aiReach: reach })
       } catch {
         set({ aiProviders: [] })

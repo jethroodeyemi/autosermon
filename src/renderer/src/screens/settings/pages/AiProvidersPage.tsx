@@ -12,7 +12,7 @@
  * `pickAiProvider`). While Cloud AI is not live (`CLOUD_AI_LIVE`) its card is
  * a "Coming soon" badge and nothing else.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { AiModelInfo, AiProviderId, Settings } from '@shared/types'
 import type { DeepPartial } from '@shared/ipc'
 import { CLOUD_AI_LIVE, CLOUD_SOON } from '@shared/cloud'
@@ -102,6 +102,31 @@ export const AiProvidersPage: React.FC = () => {
     void refreshProviders()
   }, [refreshProviders])
 
+  /*
+   * A test result describes the key (or server) it was run with. Saving or
+   * clearing a key, or pointing Ollama somewhere else, makes it stale, and a
+   * card that went on saying "Connected" for a key that had just been cleared
+   * was telling the operator something untrue.
+   */
+  const lastSetup = useRef<Partial<Record<AiProviderId, string>>>({})
+  useEffect(() => {
+    if (!settings) return
+    const stale: AiProviderId[] = []
+    for (const p of PROVIDERS) {
+      const cfg = settings.ai.providers[p.id]
+      const now = `${cfg?.hasKey ? 1 : 0}|${p.id === 'ollama' ? cfg?.baseUrl ?? '' : ''}`
+      const was = lastSetup.current[p.id]
+      lastSetup.current[p.id] = now
+      if (was !== undefined && was !== now) stale.push(p.id)
+    }
+    if (stale.length === 0) return
+    setResults((r) => {
+      const next = { ...r }
+      for (const id of stale) delete next[id]
+      return next
+    })
+  }, [settings])
+
   if (!settings) return <PageBusy />
 
   const info = (id: AiProviderId): { configured: boolean; models: AiModelInfo[]; error?: string } => {
@@ -113,10 +138,10 @@ export const AiProvidersPage: React.FC = () => {
     }
   }
 
-  const patchProvider = (id: AiProviderId, cfg: { baseUrl?: string; defaultModel?: string }): void => {
+  const patchProvider = (id: AiProviderId, cfg: { baseUrl?: string; defaultModel?: string }): Promise<void> => {
     const next: ProvidersPatch = {}
     next[id] = cfg
-    void patchSettings({ ai: { providers: next } })
+    return patchSettings({ ai: { providers: next } })
   }
 
   const test = async (id: AiProviderId): Promise<void> => {
@@ -134,7 +159,6 @@ export const AiProvidersPage: React.FC = () => {
             : res.error ?? 'The provider did not accept the request.'
         }
       }))
-      if (res.ok) push('success', `${PROVIDERS.find((p) => p.id === id)?.name ?? id} is reachable.`)
     } catch (err) {
       setResults((r) => ({ ...r, [id]: { ok: false, text: err instanceof Error ? err.message : String(err) } }))
     } finally {
@@ -156,16 +180,39 @@ export const AiProvidersPage: React.FC = () => {
     }
   }
 
+  // The provider's own Model choice then applies, as it does when the provider is picked in the list above.
   const makeDefault = (id: AiProviderId): void => {
-    const model = settings.ai.providers[id]?.defaultModel ?? info(id).models[0]?.id ?? ''
-    void patchSettings({ ai: { defaultProvider: id, defaultModel: model } })
+    void patchSettings({ ai: { defaultProvider: id, defaultModel: '' } })
     push('success', `${PROVIDERS.find((p) => p.id === id)?.name ?? id} is now the default provider.`)
   }
 
-  // '' follows the first connected provider, so the model list is that one's.
+  // '' follows the first connected provider.
   const inUse = effectiveAiProvider(providers, settings.ai.defaultProvider)
-  const defaultModels = inUse ? info(inUse.id).models : []
   const noneConnected = providers.length > 0 && !inUse
+  /*
+   * The Default model belongs to the provider chosen above and goes with it,
+   * so it can be set only for a provider that is chosen and connected. With
+   * "First connected" or a provider that cannot answer, a model picked here
+   * would be kept and never used, and its list would be another provider's.
+   */
+  const chosenId = settings.ai.defaultProvider
+  const modelChoosable = chosenId !== '' && inUse?.id === chosenId
+  const defaultModels = modelChoosable ? info(chosenId).models : []
+  const defaultModel = modelChoosable ? settings.ai.defaultModel : ''
+  const chosenName = PROVIDERS.find((p) => p.id === chosenId)?.name ?? chosenId
+  const modelDesc =
+    chosenId === ''
+      ? 'Choose a default provider first'
+      : !modelChoosable
+        ? `${chosenName} is not connected`
+        : defaultModels.length === 0
+          ? 'Test the provider to load its models'
+          : undefined
+  /** The list with a saved model that the provider no longer lists kept visible, so the select never shows a different one. */
+  const withCurrent = (list: AiModelInfo[], current: string): Array<{ value: string; label: string }> => [
+    ...list.map((m) => ({ value: m.id, label: m.name })),
+    ...(current && !list.some((m) => m.id === current) ? [{ value: current, label: current }] : [])
+  ]
 
   return (
     <>
@@ -176,7 +223,7 @@ export const AiProvidersPage: React.FC = () => {
             disabled={refreshing}
             onClick={() => {
               setRefreshing(true)
-              void refreshProviders().finally(() => setRefreshing(false))
+              void refreshProviders(true).finally(() => setRefreshing(false))
             }}
           >
             {refreshing ? <Spinner /> : null}
@@ -203,12 +250,12 @@ export const AiProvidersPage: React.FC = () => {
           />
           <SelectRow
             label="Default model"
-            desc={inUse && defaultModels.length === 0 ? 'Test the provider to load its models' : undefined}
-            value={settings.ai.defaultModel}
-            disabled={!inUse}
+            desc={modelDesc}
+            value={defaultModel}
+            disabled={!modelChoosable}
             options={[
               { value: '', label: defaultModels.length === 0 ? 'Provider default' : 'Provider default (recommended)' },
-              ...defaultModels.map((m) => ({ value: m.id, label: m.name }))
+              ...withCurrent(defaultModels, defaultModel)
             ]}
             onChange={(defaultModel) => void patchSettings({ ai: { defaultModel } })}
           />
@@ -240,6 +287,8 @@ export const AiProvidersPage: React.FC = () => {
           const result = results[p.id]
           const isDefault = settings.ai.defaultProvider === p.id
           const cfg = settings.ai.providers[p.id]
+          // For the default provider the Default model is the one in force, so this select shows it.
+          const modelOf = isDefault && settings.ai.defaultModel ? settings.ai.defaultModel : cfg?.defaultModel ?? ''
           const tone: StatusTone = result ? (result.ok ? 'ok' : 'bad') : state.configured ? 'warn' : 'idle'
           const status = result ? (result.ok ? 'Connected' : 'Failed') : state.configured ? 'Configured' : 'Not configured'
 
@@ -313,7 +362,7 @@ export const AiProvidersPage: React.FC = () => {
                   value={cfg?.baseUrl ?? 'http://127.0.0.1:11434'}
                   type="url"
                   placeholder={p.placeholder}
-                  onCommit={(baseUrl) => patchProvider('ollama', { baseUrl })}
+                  onCommit={(baseUrl) => void patchProvider('ollama', { baseUrl }).then(() => refreshProviders())}
                 />
               ) : (
                 <SecretRow
@@ -337,12 +386,16 @@ export const AiProvidersPage: React.FC = () => {
               {state.models.length > 0 ? (
                 <SelectRow
                   label="Model"
-                  value={cfg?.defaultModel ?? ''}
-                  options={[
-                    { value: '', label: 'Provider default' },
-                    ...state.models.map((m) => ({ value: m.id, label: m.name }))
-                  ]}
-                  onChange={(defaultModel) => patchProvider(p.id, { defaultModel })}
+                  value={modelOf}
+                  options={[{ value: '', label: 'Provider default' }, ...withCurrent(state.models, modelOf)]}
+                  onChange={(defaultModel) => {
+                    // The Default model, when set, wins over this choice for the default provider; the latest choice should be the one in force.
+                    if (isDefault && settings.ai.defaultModel) {
+                      void patchSettings({ ai: { defaultModel: '', providers: { [p.id]: { defaultModel } } } })
+                    } else {
+                      void patchProvider(p.id, { defaultModel })
+                    }
+                  }}
                 />
               ) : state.configured ? (
                 <NoteRow

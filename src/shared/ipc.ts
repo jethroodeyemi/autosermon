@@ -866,7 +866,8 @@ export interface ApiSchema {
   'atem:command': (command: import('./types').AtemCommand) => Promise<void>
 
   /* ----- ai ----- */
-  'ai:providers': () => Promise<AiProviderInfo[]>
+  /** `fresh` asks every connected provider for its models again, past the five-minute cache. */
+  'ai:providers': (fresh?: boolean) => Promise<AiProviderInfo[]>
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
   'ai:complete': (req: AiCompletionRequest) => Promise<AiCompletionResponse>
   'ai:cancel': (signalId: string) => Promise<void>
