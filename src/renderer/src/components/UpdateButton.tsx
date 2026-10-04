@@ -8,6 +8,7 @@
  * notes in front of them, not with one stray click in the header mid-service.
  */
 import React from 'react'
+import type { UpdateStatus } from '@shared/types'
 import { useStore } from '@/store'
 import s from './update.module.css'
 
@@ -15,9 +16,8 @@ export const UpdateButton: React.FC = () => {
   const update = useStore((st) => st.update)
   const setOverlay = useStore((st) => st.setOverlay)
 
-  if (update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready' && update.state !== 'installing') {
-    return null
-  }
+  const shown: UpdateStatus['state'][] = ['available', 'downloading', 'ready', 'installing', 'error']
+  if (!shown.includes(update.state)) return null
 
   const label =
     update.state === 'installing'
@@ -26,13 +26,17 @@ export const UpdateButton: React.FC = () => {
         ? 'Restart to update'
         : update.state === 'downloading'
           ? `Downloading${typeof update.percent === 'number' ? ` ${Math.round(update.percent)}%` : '…'}`
-          : 'Update available'
+          : update.state === 'error'
+            // The dialog's own "Try again" is one click further; this is
+            // the only way back to it once the button itself has gone.
+            ? 'Update failed'
+            : 'Update available'
 
   return (
     <button
       type="button"
       className={`no-drag ${s.button}`}
-      title={update.version ? `What's new in ${update.version}` : "What's new"}
+      title={update.state === 'error' ? 'Try again' : update.version ? `What's new in ${update.version}` : "What's new"}
       onClick={() => setOverlay({ updateOpen: true })}
     >
       <span className={s.dot} aria-hidden />
