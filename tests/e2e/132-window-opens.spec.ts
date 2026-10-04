@@ -214,3 +214,94 @@ test('a screen whose page keeps dying is not loaded again for ever', async () =>
   await h.page.waitForTimeout(3000)
   expect(await isDead(out.id), 'a page that died four times in a minute was loaded again').toBe(true)
 })
+
+/* ------------------------------------------- the desk and the stream window */
+
+/**
+ * The main window and the stream window used to only log a crashed renderer
+ * (windows.ts), leaving the desk a dead rectangle the operator could not
+ * recover from short of restarting the app mid-service. They now reload the
+ * same way an output does.
+ *
+ * Playwright's own `Page` object is permanently unusable once its renderer
+ * reports `crash` — even after Electron reloads the same window — so these
+ * read the recovered window back through the main process (`BrowserWindow` +
+ * `executeJavaScript`), exactly as `paintedBy` does for an output above,
+ * rather than through `h.page`.
+ */
+test.describe('the main window and the stream window recover from a crash too', () => {
+  test('a crashed main window reloads and boots again with the service state', async () => {
+    const h2 = await launch()
+    try {
+      await invoke(h2.page, 'program:show', { type: 'message', text: 'Before the main window crashed' })
+
+      await h2.app.evaluate(
+        ({ BrowserWindow }) =>
+          new Promise<void>((resolve) => {
+            const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('output='))!
+            win.webContents.once('render-process-gone', () => resolve())
+            win.webContents.forcefullyCrashRenderer()
+          })
+      )
+
+      // A fresh renderer process starts with empty JS state; seeing the
+      // message again proves `boot()` re-read it from the main process,
+      // not that anything survived in memory.
+      await expect
+        .poll(
+          () =>
+            h2.app.evaluate(({ BrowserWindow }) => {
+              const win = BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().includes('output='))!
+              if (win.webContents.isCrashed()) return null
+              return win.webContents
+                .executeJavaScript('JSON.stringify(window.__STORE__ && window.__STORE__.getState().program.content)')
+                .catch(() => null)
+            }),
+          { timeout: 20_000, message: 'the main window never came back after crashing' }
+        )
+        .toContain('Before the main window crashed')
+    } finally {
+      await h2.close()
+    }
+  })
+
+  test('a crashed stream window reloads and re-engages', async () => {
+    const h2 = await launch()
+    try {
+      await invoke(h2.page, 'settings:patch', { features: { stream: true } })
+      await invoke(h2.page, 'stream:watch', true)
+
+      const streamText = (): Promise<string | null> =>
+        h2.app.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stream.html'))
+          if (!win || win.webContents.isCrashed()) return null
+          return win.webContents.executeJavaScript('typeof window.__streamRecord').catch(() => null)
+        })
+
+      await expect.poll(streamText, { timeout: 15_000, message: 'the stream window never opened' }).toBe('function')
+
+      await h2.app.evaluate(
+        ({ BrowserWindow }) =>
+          new Promise<void>((resolve) => {
+            const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stream.html'))!
+            win.webContents.once('render-process-gone', () => resolve())
+            win.webContents.forcefullyCrashRenderer()
+          })
+      )
+
+      await expect
+        .poll(streamText, { timeout: 20_000, message: 'the stream window never came back after crashing' })
+        .toBe('function')
+      // The reloaded page reports in again, so a run on air can pick it up.
+      await expect
+        .poll(async () => (await invoke<{ engine: { ready: boolean } }>(h2.page, 'stream:state')).engine.ready, {
+          timeout: 20_000,
+          message: 'the reloaded stream page never said it was ready'
+        })
+        .toBe(true)
+    } finally {
+      await invoke(h2.page, 'stream:watch', false).catch(() => undefined)
+      await h2.close()
+    }
+  })
+})

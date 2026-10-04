@@ -375,12 +375,30 @@ const kickRecording = (): void => {
     .catch((err) => log.warn(`stream: could not start recording: ${String(err)}`))
 }
 
+/**
+ * The stream page crashed (windows.ts loads it again). Its recording went with
+ * it, and a new one cannot carry on the old file mid-stream, so a run on air
+ * reconnects from a clean start once the reloaded page is ready.
+ */
+const engineGone = (): void => {
+  state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
+  encoder?.kill()
+  publish()
+}
+const watched = new WeakSet<object>()
+
 const syncEngine = (): void => {
   const s = settings()
   const { width, height } = RESOLUTIONS[s.resolution]
   if (needEngine()) {
     if (!getStreamWindow()) state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
-    openStreamWindow(width, height)
+    const win = openStreamWindow(width, height)
+    if (!watched.has(win)) {
+      watched.add(win)
+      win.webContents.on('render-process-gone', (_e, details) => {
+        if (details.reason !== 'clean-exit') engineGone()
+      })
+    }
   } else if (getStreamWindow()) {
     closeStreamWindow()
     state.engine = { ready: false, devices: {}, error: null, h264: true, recording: null }
