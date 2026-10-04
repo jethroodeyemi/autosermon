@@ -13,6 +13,7 @@ import { ProgramView } from '@/components/slide/ProgramView'
 import { MultiviewView } from '@/components/slide/MultiviewView'
 import { StageView } from '@/components/slide/StageView'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
+import { serverNeededBesidesDisplay } from '@shared/web-display'
 import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
@@ -171,7 +172,8 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
     }
     await patchSettings({ display: { web: { enabled: !on } } })
     if (on) {
-      await window.autosermon['server:stop']()
+      // The remote, uploads, the API and sync run on the same server: only the display goes.
+      if (!settings || !serverNeededBesidesDisplay(settings.network)) await window.autosermon['server:stop']()
       await refreshServer()
       push('info', 'Web display off.')
       return
@@ -187,13 +189,16 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
        */
       if (!status.running) {
         push('error', 'The web display could not start. Check the port in Settings → Network.')
+        // Left on, the switch would say the display is up with nothing behind it.
+        await patchSettings({ display: { web: { enabled: false } } })
         return
       }
       push('success', status.displayUrl ? `Web display live at ${status.displayUrl}` : 'Web display on.')
     } catch (err) {
       push('error', `Could not start the web display. ${err instanceof Error ? err.message : ''}`.trim())
+      await patchSettings({ display: { web: { enabled: false } } })
     }
-  }, [patchSettings, push, refreshServer, settings?.display.web.enabled, webGate])
+  }, [patchSettings, push, refreshServer, settings, webGate])
 
 
   /**
