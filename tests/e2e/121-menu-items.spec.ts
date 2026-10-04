@@ -417,20 +417,24 @@ test.describe('the macOS app menu, Edit extras and Window menu', () => {
 
   test('About, Services, Hide Others and Show All are wired with their roles', async () => {
     const items = await h.app.evaluate(({ Menu }) =>
-      (Menu.getApplicationMenu()?.items[0]?.submenu?.items ?? []).map((m) => ({ label: m.label, role: String(m.role ?? '') }))
+      // Electron hands a role back in lower case, however it was written.
+      (Menu.getApplicationMenu()?.items[0]?.submenu?.items ?? []).map((m) => ({ label: m.label, role: String(m.role ?? '').toLowerCase() }))
     )
     expect(items.find((i) => i.role === 'about')?.label).toBe('About AutoSermon')
     expect(items.some((i) => i.role === 'services')).toBe(true)
-    expect(items.some((i) => i.role === 'hideOthers')).toBe(true)
+    expect(items.some((i) => i.role === 'hideothers')).toBe(true)
     expect(items.some((i) => i.role === 'unhide')).toBe(true)
   })
 
   test('Hide AutoSermon hides the window, and Show All brings it back', async () => {
     const visible = (): Promise<boolean> => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible() ?? false)
     try {
-      await chooseMac('Hide AutoSermon')
+      // The system's own entries: macOS runs them, so the action each one sends is sent.
+      const send = (action: string): Promise<void> =>
+        h.app.evaluate(({ Menu }, a) => Menu.sendActionToFirstResponder(a), action)
+      await send('hide:')
       await expect.poll(visible).toBe(false)
-      await chooseMac('Show All')
+      await send('unhideAllApplications:')
       await expect.poll(visible).toBe(true)
     } finally {
       // However the test went, the window is back for whatever runs next.
@@ -443,7 +447,12 @@ test.describe('the macOS app menu, Edit extras and Window menu', () => {
 
   test('Minimize puts the window in the Dock, and it comes back restored', async () => {
     try {
-      await choose('Window', 'Minimize')
+      // A system entry: macOS runs it, so the action it sends is sent (item.click() does nothing for it).
+      const role = await h.app.evaluate(({ Menu }) =>
+        String(Menu.getApplicationMenu()?.items.find((m) => m.label === 'Window')?.submenu?.items.find((m) => m.label === 'Minimize')?.role ?? '')
+      )
+      expect(role.toLowerCase()).toBe('minimize')
+      await h.app.evaluate(({ Menu }) => Menu.sendActionToFirstResponder('performMiniaturize:'))
       await expect
         .poll(() => h.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized() ?? false))
         .toBe(true)
@@ -456,18 +465,19 @@ test.describe('the macOS app menu, Edit extras and Window menu', () => {
     const items = await h.app.evaluate(({ Menu }) =>
       (Menu.getApplicationMenu()?.items.find((m) => m.label.replace(/&/g, '') === 'Edit')?.submenu?.items ?? []).map((m) => ({
         label: m.label,
-        role: String(m.role ?? ''),
-        submenu: m.submenu?.items.map((s) => String(s.role ?? ''))
+        // Electron hands a role back in lower case, however it was written.
+        role: String(m.role ?? '').toLowerCase(),
+        submenu: m.submenu?.items.map((s) => String(s.role ?? '').toLowerCase())
       }))
     )
-    expect(items.some((i) => i.role === 'pasteAndMatchStyle')).toBe(true)
+    expect(items.some((i) => i.role === 'pasteandmatchstyle')).toBe(true)
     const speech = items.find((i) => i.label === 'Speech')
-    expect(speech?.submenu).toEqual(['startSpeaking', 'stopSpeaking'])
+    expect(speech?.submenu).toEqual(['startspeaking', 'stopspeaking'])
   })
 
   test('the Window menu carries Minimize, Zoom and Bring All to Front', async () => {
     const roles = await h.app.evaluate(({ Menu }) =>
-      (Menu.getApplicationMenu()?.items.find((m) => m.role === 'window')?.submenu?.items ?? []).map((m) => String(m.role ?? ''))
+      (Menu.getApplicationMenu()?.items.find((m) => String(m.role ?? '').toLowerCase() === 'window')?.submenu?.items ?? []).map((m) => String(m.role ?? '').toLowerCase())
     )
     expect(roles).toContain('minimize')
     expect(roles).toContain('zoom')

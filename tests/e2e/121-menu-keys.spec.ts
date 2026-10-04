@@ -380,6 +380,15 @@ test.describe('the deck keys are not for a dialog', () => {
 test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
   const accelerator = (menu: string, label: string): Promise<string | undefined> =>
     menuItem<string | undefined>([menu, label], 'accelerator')
+  /** Settings… is in File on Windows and Linux, and in the app's own menu on a Mac. */
+  const settingsAccelerator = (): Promise<string | undefined> =>
+    h.app.evaluate(({ Menu }) => {
+      const items = Menu.getApplicationMenu()?.items ?? []
+      const menu = process.platform === 'darwin' ? items[0] : items.find((m) => m.label.replace(/&/g, '') === 'File')
+      const item = menu?.submenu?.items.find((m) => m.label === 'Settings…')
+      if (!item) throw new Error('no Settings… entry')
+      return item.accelerator ?? undefined
+    })
   const bind = (name: 'slideSearch' | 'openSettings', binding: { key?: string; enabled?: boolean }): Promise<unknown> =>
     invoke(h.page, 'settings:patch', { hotkeys: { [name]: binding } })
   const reset = (): Promise<unknown> =>
@@ -421,7 +430,7 @@ test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
     expect(await screen(), 'Ctrl+, opened Settings with Settings off').toBe('service')
     expect(await actions(), 'the menu ran an entry whose hotkey is off').toEqual([])
     await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBeFalsy()
-    await expect.poll(() => accelerator('File', 'Settings…')).toBeFalsy()
+    await expect.poll(settingsAccelerator).toBeFalsy()
   })
 
   test('rebound, the new key works, the old one does not, and the menu shows the new one', async () => {
@@ -441,7 +450,7 @@ test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
     await nativeKey(h, 'J', [MOD, 'shift'])
     await expect.poll(screen).toBe('settings')
     await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBe('CmdOrCtrl+Shift+F')
-    await expect.poll(() => accelerator('File', 'Settings…')).toBe('CmdOrCtrl+Shift+J')
+    await expect.poll(settingsAccelerator).toBe('CmdOrCtrl+Shift+J')
   })
 
   test('a key it cannot spell leaves the entry without one, and the menu still builds', async () => {
