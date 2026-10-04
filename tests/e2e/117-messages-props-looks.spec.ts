@@ -12,7 +12,8 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
-import type { Message, Output, ProgramState } from '../../src/shared/types'
+import { textSlide } from '../../src/shared/defaults'
+import type { Message, Output, ProgramState, Prop } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -20,6 +21,7 @@ let A: Output
 const switchedOff: string[] = []
 
 const P = '117m'
+const PP = '117p'
 
 const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
 const upIds = async (): Promise<string[]> => ((await program()).messages ?? []).map((m) => m.id)
@@ -113,6 +115,8 @@ test.afterAll(async () => {
       if (o.name.startsWith(P)) await invoke(h.page, 'program:removeOutput', o.id).catch(() => undefined)
     }
     for (const id of switchedOff) await invoke(h.page, 'program:updateOutput', id, { enabled: true }).catch(() => undefined)
+    const props = await invoke<{ props: Prop[] }>(h.page, 'library:snapshot').then((s) => s.props).catch(() => [] as Prop[])
+    for (const p of props) if (p.id.startsWith(PP)) await invoke(h.page, 'props:delete', p.id).catch(() => undefined)
   }
   await h?.close()
 })
@@ -298,5 +302,86 @@ test.describe('messages', () => {
     await failing([])
     expect((await saved(`${P}-msg`))?.name).toBe(`${P} Message`)
     await invoke(h.page, 'program:clear')
+  })
+})
+
+test.describe('props', () => {
+  const propOf = (id: string, name: string): Prop => ({
+    id,
+    name,
+    slide: textSlide(`${name} words`),
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  })
+  const pane = (): Locator => h.page.locator('[data-rail-pane]')
+  const tile = (id: string): Locator => pane().locator(`[data-prop-tile="${id}"]`)
+  const propsLib = (): Promise<Prop[]> => invoke<{ props: Prop[] }>(h.page, 'library:snapshot').then((s) => s.props)
+  const propOn = async (id: string): Promise<boolean> => ((await program()).props ?? []).some((p) => p.id === id)
+  const closeOverlayEditor = (): Promise<void> =>
+    h.page.evaluate(() =>
+      (window as unknown as { __STORE__: { getState: () => { closeOverlayEditor: () => void } } }).__STORE__
+        .getState()
+        .closeOverlayEditor()
+    )
+
+  test.beforeAll(async () => {
+    await pane().locator('[role="tab"]', { hasText: 'Props' }).click()
+    await invoke(h.page, 'props:save', propOf(`${PP}-alpha`, `${PP} Alpha`))
+    await invoke(h.page, 'props:save', propOf(`${PP}-beta`, `${PP} Beta`))
+  })
+
+  test('Filter narrows the grid to matching names', async () => {
+    await pane().getByPlaceholder('Filter').fill('Alpha')
+    await expect(tile(`${PP}-alpha`)).toBeVisible()
+    await expect(tile(`${PP}-beta`)).toHaveCount(0)
+    await pane().getByPlaceholder('Filter').fill('')
+    await expect(tile(`${PP}-beta`)).toBeVisible()
+  })
+
+  test('Grid and List switch which is pressed, and Thumbnail size resizes the grid', async () => {
+    await expect(pane().getByRole('button', { name: 'Grid', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    const columnsAt = (): Promise<string> =>
+      tile(`${PP}-alpha`).locator('..').evaluate((el) => getComputedStyle(el).gridTemplateColumns)
+    const before = await columnsAt()
+    await pane().locator('input[aria-label="Thumbnail size"]').fill('260')
+    await expect.poll(columnsAt).not.toBe(before)
+
+    await pane().getByRole('button', { name: 'List', exact: true }).click()
+    await expect(pane().getByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true')
+    await expect(pane().getByRole('button', { name: 'Grid', exact: true })).toHaveAttribute('aria-pressed', 'false')
+    await expect(tile(`${PP}-alpha`)).toBeVisible()
+    await pane().getByRole('button', { name: 'Grid', exact: true }).click()
+  })
+
+  test('The menu Shows, Hides, Edits, Duplicates, Renames and Deletes a prop', async () => {
+    const contextMenu = (): Locator => h.page.getByRole('menu').last()
+    await tile(`${PP}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Show', exact: true }).click()
+    await expect.poll(() => propOn(`${PP}-alpha`)).toBe(true)
+    await tile(`${PP}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Hide', exact: true }).click()
+    await expect.poll(() => propOn(`${PP}-alpha`)).toBe(false)
+
+    await tile(`${PP}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    await expect(h.page.locator('[data-screen-label="Props editor"]')).toBeVisible()
+    await closeOverlayEditor()
+
+    const before = (await propsLib()).length
+    await tile(`${PP}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
+    await expect.poll(async () => (await propsLib()).length).toBe(before + 1)
+    const copy = (await propsLib()).find((p) => p.id !== `${PP}-alpha` && p.id !== `${PP}-beta`)!
+
+    await tile(copy.id).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Rename', exact: true }).click()
+    await h.page.getByRole('dialog').getByRole('textbox').fill(`${PP} renamed`)
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
+    await expect(tile(copy.id)).toContainText(`${PP} renamed`)
+
+    await tile(copy.id).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Delete', exact: true }).click()
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect.poll(async () => (await propsLib()).some((p) => p.id === copy.id)).toBe(false)
   })
 })
