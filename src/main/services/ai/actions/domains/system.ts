@@ -6,6 +6,7 @@
 import { DEFAULT_HOTKEYS, makeId } from '@shared/defaults'
 import type { AutoSermonDocKind, MidiAction, MidiBinding, Slide } from '@shared/types'
 import { themeNewSlides } from '@shared/theming'
+import { checkPeer } from '@shared/sync-peers'
 import { INTERNAL_SETTINGS, SECRET_SETTINGS, SETTINGS_BY_ACTION, SETTINGS_GUIDE } from '../settings-guide'
 import { kindForFile } from '../../../formats'
 import { saidWhere, saidWhich } from '../said'
@@ -542,8 +543,19 @@ export const systemActions: ActionSpec[] = [
     args: object({ mode: oneOf(['off', 'master', 'slave', 'peer'], 'off, master (others follow this one), slave (this one follows), peer.'), peers: opt(list(str('Address.'), 'The other computers.')) }),
     async run(a, env) {
       const n = env.ctx.settings().network
+      // Each address is read the way the Network page reads one: a host, a good port; a repeat is dropped.
+      let peers: string[] | undefined
+      if (Array.isArray(a.peers)) {
+        peers = []
+        for (const typed of a.peers.map(String)) {
+          const check = checkPeer(typed, peers, n.port)
+          if (!check.ok && check.why === 'duplicate') continue
+          if (!check.ok) throw new ActionError(`"${typed.trim()}": ${check.reason.toLowerCase()}.`)
+          peers.push(check.entry)
+        }
+      }
       remember(env, 'settings', 'network.sync', { network: { syncMode: n.syncMode, syncPeers: n.syncPeers } })
-      await env.ctx.invoke('settings:patch', { network: { syncMode: a.mode as never, ...(Array.isArray(a.peers) ? { syncPeers: a.peers.map(String) } : {}) } })
+      await env.ctx.invoke('settings:patch', { network: { syncMode: a.mode as never, ...(peers ? { syncPeers: peers } : {}) } })
       return { summary: `Sync is ${String(a.mode)}`, link: link('Network', { kind: 'settings', page: 'network' }) }
     }
   },

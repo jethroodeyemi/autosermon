@@ -9,6 +9,7 @@ import React, { useEffect, useState } from 'react'
 import { useStore } from '@/store'
 import { Button, Card, ConfirmDialog, PromptDialog, useToast } from '@/components/ui'
 import { newId } from '@/lib/id'
+import { checkPeer } from '@shared/sync-peers'
 import {
   ActionRow,
   InfoRow,
@@ -339,8 +340,8 @@ export const NetworkPage: React.FC = () => {
               {net.syncPeers.length === 0 ? (
                 <NoteRow>No peers yet</NoteRow>
               ) : (
-                net.syncPeers.map((peer) => (
-                  <div key={peer} className={c.listRow}>
+                net.syncPeers.map((peer, index) => (
+                  <div key={`${index}:${peer}`} className={c.listRow}>
                     <span className={c.listMain}>{peer}</span>
                     {/*
                       Whether the link is actually up. An address that was
@@ -353,7 +354,7 @@ export const NetworkPage: React.FC = () => {
                       variant="danger"
                       title={`Remove ${peer}`}
                       onClick={() =>
-                        void patchSettings({ network: { syncPeers: net.syncPeers.filter((p) => p !== peer) } })
+                        void patchSettings({ network: { syncPeers: net.syncPeers.filter((_, at) => at !== index) } })
                       }
                     >
                       Remove
@@ -422,7 +423,14 @@ export const NetworkPage: React.FC = () => {
         label="Address"
         placeholder="http://10.0.0.42:9876"
         confirmLabel="Add"
-        onSubmit={(value) => void patchSettings({ network: { syncPeers: [...net.syncPeers, value] } })}
+        onSubmit={(value) => {
+          const check = checkPeer(value, net.syncPeers, net.port)
+          if (!check.ok) {
+            push('error', check.reason)
+            return
+          }
+          void patchSettings({ network: { syncPeers: [...net.syncPeers, check.entry] } })
+        }}
         onClose={() => setAddPeer(false)}
       />
 

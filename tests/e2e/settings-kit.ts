@@ -66,6 +66,14 @@ export async function enter(field: Locator, value: string): Promise<void> {
 /** A button on the page, by its text. */
 export const button = (page: Page, name: string | RegExp): Locator => page.getByRole('button', { name, exact: typeof name === 'string' })
 
+/** A card on a settings page, by its title. */
+export const card = (page: Page, title: string): Locator =>
+  page.locator('section:not(:has(section))').filter({ has: page.getByText(title, { exact: true }) })
+
+/** The row inside a card (or a page) that carries `label`, to reach the buttons and values beside it. */
+export const rowOf = (scope: Locator | Page, label: string): Locator =>
+  scope.locator(`xpath=.//span[normalize-space(text())="${label}"]/ancestor::div[1]`)
+
 /** A toast that is on screen. */
 export const toast = (page: Page, text: string | RegExp): Locator => page.locator('[role="status"]').filter({ hasText: text })
 
