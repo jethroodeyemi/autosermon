@@ -36,25 +36,16 @@ export function useMainEvents(): void {
           return
         }
         switch (event.action) {
-          case 'search':
           case 'slide:search': setOverlay({ searchOpen: true }); break
-          case 'assistant': setOverlay({ assistantOpen: !s.assistantOpen }); break
-          case 'shortcuts':
           case 'help:shortcuts': setOverlay({ shortcutsOpen: true }); break
-          case 'quickImport': setOverlay({ quickImportOpen: true }); break
-          case 'clearOutput':
           case 'output:clear': void s.clearLive(); break
-          case 'goLive':
           case 'output:on': void s.setAudience(true); break
           // The key, not the menu: Ctrl+Enter in a text box or a dialog is that box's or dialog's.
           case 'output:on:key':
             if (!isTypingTarget(document.activeElement) && !dialogOpen()) void s.setAudience(true)
             break
           case 'output:off': void s.setAudience(false); break
-          case 'blackout':
-          case 'output:blackout': void window.autosermon['program:blackout'](!s.program.blackout); break
           case 'output:layouts': setOverlay({ layoutOpen: true }); break
-          case 'settings':
           case 'settings:open': s.setSettingsPage('account'); break
           case 'help:about': s.setSettingsPage('version'); break
           case 'looks:edit': s.setSettingsPage('display'); break
@@ -63,7 +54,6 @@ export function useMainEvents(): void {
             s.setSettingsPage('version')
             void window.autosermon['app:checkUpdates']()
             break
-          case 'onboarding': setOverlay({ onboardingOpen: true }); break
           case 'playlist:new':
           case 'item:new':
             s.setScreen('service')
