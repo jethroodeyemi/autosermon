@@ -129,6 +129,8 @@ export async function launch(
   const app = await electron.launch({
     ...(packaged ? { executablePath: packaged } : {}),
     args: [
+      // Where the machine has a keyring, the app uses it, as it would outside the harness (keyring-preload.cjs).
+      ...(!packaged && process.env.AUTOSERMON_E2E_KEYRING === '1' ? ['-r', join(ROOT, 'tests/e2e/keyring-preload.cjs')] : []),
       ...(packaged ? [] : [join(ROOT, 'out/main/index.js'), '--no-sandbox']),
       // Keep CI runners honest: no GPU, deterministic window size.
       '--disable-gpu',

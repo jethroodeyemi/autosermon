@@ -35,9 +35,11 @@ jobs:
       - run: npm ci
       - run: npm run bible
       - run: npm run build
-      - name: A display for Linux
+      # What a church's Linux computer has and a bare runner does not: a
+      # display with a window manager, speakers and a microphone, a keyring.
+      - name: A desktop for Linux
         if: inputs.os == 'linux'
-        run: sudo apt-get install -y -qq xvfb > /dev/null
+        run: sudo apt-get install -y -qq xvfb openbox pulseaudio gnome-keyring dbus-x11 > /dev/null
       # The web display and phone pages are checked in a plain browser too.
       - run: npx playwright install ${{ inputs.os == 'linux' && '--with-deps' || '' }} chromium
       - name: The suite
@@ -47,7 +49,7 @@ jobs:
         run: |
           if [ -z "$SPECS" ]; then SPECS=$(ls tests/e2e/*.spec.ts | grep -v '/zz-' | tr '\n' ' '); fi
           if [ "$MACHINE" = linux ]; then
-            xvfb-run -a npx playwright test $SPECS --reporter=line
+            bash scripts/ci-linux-desktop.sh npx playwright test $SPECS --reporter=line
           else
             npx playwright test $SPECS --reporter=line
           fi
