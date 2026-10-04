@@ -34,7 +34,7 @@ import {
 
 const TABS = ['Stream', 'Switcher', 'Automatic switching']
 
-const errText = (err: unknown): string => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 /** The cameras and sound inputs plugged in, by name; asks once for access when the names are hidden. */
 function useDevices(): { cameras: DeviceChoice[]; sound: DeviceChoice[]; refresh: () => void } {

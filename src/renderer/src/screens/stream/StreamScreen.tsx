@@ -17,7 +17,7 @@ import { SwitcherPanel, type SwitcherActions } from './SwitcherPanel'
 import { AtemSections, AutoSection } from './Inspector'
 import css from './stream.module.css'
 
-const errText = (err: unknown): string => (err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err))
+const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
 
 const useTicking = (on: boolean): number => {
   const [now, setNow] = useState(Date.now())
