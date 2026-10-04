@@ -41,6 +41,29 @@ async function leaveEditor(): Promise<void> {
   await expect(editor()).toHaveCount(0)
 }
 
+/**
+ * Makes the main process refuse the given IPC keys, the way a full disk or a
+ * locked file would, until called again with none.
+ */
+async function failing(keys: string[]): Promise<void> {
+  await h.app.evaluate(({ ipcMain }, refused) => {
+    const g = globalThis as unknown as { __faults?: { keys: Set<string> } }
+    const handlers = (ipcMain as unknown as { _invokeHandlers: Map<string, (...a: unknown[]) => unknown> })._invokeHandlers
+    if (!g.__faults) {
+      const original = handlers.get('autosermon:invoke')
+      if (!original) throw new Error('the IPC router is not installed')
+      const faults = { keys: new Set<string>() }
+      g.__faults = faults
+      ipcMain.removeHandler('autosermon:invoke')
+      ipcMain.handle('autosermon:invoke', (event, key, ...args) => {
+        if (faults.keys.has(key as string)) throw new Error('Disk full')
+        return original(event, key, ...args)
+      })
+    }
+    g.__faults.keys = new Set(refused)
+  }, keys)
+}
+
 test.describe.configure({ mode: 'serial' })
 
 test.beforeAll(async () => {
@@ -50,6 +73,7 @@ test.beforeAll(async () => {
 })
 
 test.afterAll(async () => {
+  await failing([]).catch(() => undefined)
   if (h) {
     await invoke(h.page, 'program:blackout', false).catch(() => undefined)
     await invoke(h.page, 'program:setLive', false).catch(() => undefined)
@@ -137,5 +161,94 @@ test('the gradient colours take a whole hex colour and nothing else', async () =
     .poll(async () => (await layouts()).some((l) => l.background.value.includes('#ff0000') && l.background.value.includes('#0000ff')))
     .toBe(true)
   expect((await layouts()).some((l) => /zz/.test(l.background.value))).toBe(false)
+  await leaveEditor()
+})
+
+/** Every theme button in the rail, in order. */
+const themes = (): Locator => rail().locator('button[aria-pressed]')
+const scriptureThemes = async (): Promise<DisplayLayout[]> => (await layouts()).filter((l) => l.target === 'scripture')
+
+test('a theme picked in the rail asks first when the one open has unsaved changes', async () => {
+  await openEditor()
+  // A new theme to go to: the + beside the list copies the open one, and opens the copy.
+  const count = await themes().count()
+  await rail().locator('button[title="Duplicate theme"]').click()
+  await expect(themes()).toHaveCount(count + 1)
+  const openName = await themes().and(h.page.locator('[aria-pressed="true"]')).getAttribute('title')
+  const other = themes().and(h.page.locator('[aria-pressed="false"]')).first()
+  const otherName = await other.getAttribute('title')
+
+  await h.page.keyboard.press('ArrowRight')
+  await expect(editor().getByText('Unsaved', { exact: true })).toBeVisible()
+  await other.click()
+  await expect(h.page.getByRole('dialog')).toBeVisible()
+  await expect(h.page.getByRole('dialog')).toContainText('Discard changes?')
+  // Cancel keeps the theme and the change.
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(h.page.getByRole('dialog')).toHaveCount(0)
+  await expect(editor().getByText('Unsaved', { exact: true })).toBeVisible()
+  await expect(themes().and(h.page.locator('[aria-pressed="true"]'))).toHaveAttribute('title', openName ?? '')
+
+  // Discard goes to the other theme, clean.
+  await other.click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Discard' }).click()
+  await expect(themes().and(h.page.locator('[aria-pressed="true"]'))).toHaveAttribute('title', otherName ?? '')
+  await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
+
+  // With nothing changed the switch is immediate.
+  await rail().locator(`button[aria-pressed][title="${openName}"]`).click()
+  await expect(h.page.getByRole('dialog')).toHaveCount(0)
+  await expect(themes().and(h.page.locator('[aria-pressed="true"]'))).toHaveAttribute('title', openName ?? '')
+  await leaveEditor()
+})
+
+test('deleting a theme from the rail asks first, and Cancel keeps it', async () => {
+  await openEditor()
+  const before = (await scriptureThemes()).length
+  expect(before).toBeGreaterThan(1)
+  const target = themes().last()
+  const name = (await target.getAttribute('title')) ?? ''
+
+  await target.click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await expect(h.page.getByRole('dialog')).toContainText(`Delete “${name}”?`)
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  await expect(h.page.getByRole('dialog')).toHaveCount(0)
+  await h.page.waitForTimeout(300)
+  expect((await scriptureThemes()).length).toBe(before)
+
+  await target.click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await scriptureThemes()).length).toBe(before - 1)
+  await expect(themes()).toHaveCount(before - 1)
+  await leaveEditor()
+})
+
+test('a theme that cannot be copied, attached or deleted says so, and nothing changes', async () => {
+  await openEditor()
+  const out = (await invoke<Array<{ name: string; role?: string }>>(h.page, 'program:outputs')).find((o) => o.role !== 'stage')
+  expect(out).toBeTruthy()
+  const before = (await scriptureThemes()).length
+  await expect(themes()).toHaveCount(before)
+
+  await failing(['library:saveLayout'])
+  await rail().locator('button[title="Duplicate theme"]').click()
+  await expect(h.page.getByText(/Could not duplicate/).first()).toBeVisible()
+  await failing([])
+  expect((await scriptureThemes()).length).toBe(before)
+
+  await failing(['program:updateOutput'])
+  await themes().first().click({ button: 'right' })
+  await h.page.getByRole('menuitemcheckbox', { name: out!.name, exact: true }).click()
+  await expect(h.page.getByText(/Could not attach/).first()).toBeVisible()
+
+  await failing(['library:deleteLayout'])
+  await themes().last().click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(h.page.getByText(/Could not delete/).first()).toBeVisible()
+  await failing([])
+  expect((await scriptureThemes()).length).toBe(before)
   await leaveEditor()
 })
