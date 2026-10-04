@@ -105,7 +105,8 @@ test.beforeEach(async () => {
   await invoke(h.page, 'settings:patch', {
     transcription: { mode: 'local', localModel: 'whisper-small', localBinary: '', language: 'en', modelSpeed: {} }
   })
-  rmSync(models(), { recursive: true, force: true })
+  // Retried: on Windows a virus scan of a model just written can hold it for a moment.
+  rmSync(models(), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   await stubFetch(h, [])
   await stubOpenDialog(h, [])
   await spyIpc(h, SPIED)
@@ -279,7 +280,8 @@ test.describe('Update engine', () => {
     if (await installable()) {
       await expect(toastText('Could not download the speech engine. Check the internet connection.')).toBeVisible()
     } else {
-      await expect(toastText(/No speech engine to download for this computer/)).toBeVisible()
+      // A Mac's says where its engine comes from instead (Homebrew).
+      await expect(toastText(/No speech engine to download for (this computer|macOS)/)).toBeVisible()
     }
     expect(await ipcCalls(h, 'transcribe:installLocalEngine')).toEqual([[{ replace: true }]])
     expect((await engineOn()).path).toBe(old)

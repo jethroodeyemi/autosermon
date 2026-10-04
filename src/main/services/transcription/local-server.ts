@@ -345,17 +345,30 @@ export class LocalServer {
     return parseHypothesis(body)
   }
 
+  /**
+   * Stops the engine and waits until it has gone (a few seconds at most): an
+   * engine still on its way out holds the model open, and on Windows a model
+   * held open cannot be removed or replaced, so "Check speed" then "Remove"
+   * failed with a permissions error.
+   */
   async stop(): Promise<void> {
     this.stopped = true
     const child = this.child
     this.child = null
     this.url = ''
     if (!child) return
+    const gone =
+      child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => child.once('exit', () => resolve()))
     try {
       child.kill()
     } catch {
       /* already gone */
     }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    await Promise.race([gone, new Promise<void>((resolve) => (timer = setTimeout(resolve, 3000)))])
+    clearTimeout(timer)
   }
 }
 
