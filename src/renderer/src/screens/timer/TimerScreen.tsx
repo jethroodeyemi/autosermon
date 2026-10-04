@@ -27,6 +27,7 @@ import {
 } from '@/components/ui'
 import { minutes, pad, relativeDate, timerDisplay } from '@/lib/format'
 import { ScheduleTable } from './ScheduleTable'
+import { ScheduleReview } from './ScheduleReview'
 import { SessionDialog } from './SessionDialog'
 import { SCHEDULE_FILE_EXTENSIONS } from '@/lib/scheduleFiles'
 import css from './timer.module.css'
@@ -55,6 +56,13 @@ const splitDuration = (seconds: number): { h: string; m: string; s: string } => 
 }
 
 const errText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
+/** A picture's file name without its folder or extension, as words: "run-sheet.png" is "run sheet". */
+const imageName = (path: string): string => {
+  const file = path.split(/[\\/]/).pop() ?? ''
+  const words = file.replace(/\.[^.]*$/, '').replace(/[-_]+/g, ' ').replace(/\s+/g, ' ').trim()
+  return words || 'Imported schedule'
+}
 
 /** Interpolates the main-process countdown so the stage clock ticks smoothly. */
 function useLiveRemaining(remaining: number, running: boolean, allowOverrun: boolean): number {
@@ -240,6 +248,8 @@ export const TimerScreen: React.FC = () => {
   >(null)
   /** Set while an import is in flight, so the menu can show it is working. */
   const [importing, setImporting] = useState(false)
+  /** What was read from a picture, awaiting a name and the operator's yes. */
+  const [imageRead, setImageRead] = useState<{ sessions: Session[]; name: string } | null>(null)
   /** Peers found by a network scan, awaiting the operator's choice. */
   const [networkPeers, setNetworkPeers] = useState<Array<{ name: string; url: string }> | null>(null)
   // A church on its own AI key is not spending the plan's credits, as for
@@ -501,15 +511,37 @@ export const TimerScreen: React.FC = () => {
         push('warn', 'No sessions were added.')
         return
       }
-      // A schedule of its own, as From file… and From network… make: the one loaded is kept.
-      const now = Date.now()
-      await saveSchedule({ id: makeId(), name: 'Imported schedule', sessions: built, createdAt: now, updatedAt: now })
-      push('success', `Read ${built.length} sessions from the image.`)
+      // Shown for a yes before anything is saved: a photograph is easy to misread.
+      setImageRead({ sessions: built, name: freeName(imageName(picked.paths[0])) })
     } catch (err) {
       push('error', `Could not read that image. ${errText(err)}`)
     } finally {
       setImporting(false)
     }
+  }
+
+  /** The name a schedule read from a picture is offered under: the picture's own, unless a schedule has it. */
+  const freeName = (base: string): string => {
+    const taken = new Set(schedules.map((sch) => sch.name.toLowerCase()))
+    if (!taken.has(base.toLowerCase())) return base
+    let n = 2
+    while (taken.has(`${base} ${n}`.toLowerCase())) n++
+    return `${base} ${n}`
+  }
+
+  /** Saves what was read from the picture as a schedule of its own and loads it. */
+  const adoptFromImage = async (name: string): Promise<void> => {
+    if (!imageRead) return
+    const now = Date.now()
+    const sch: Schedule = {
+      id: makeId(),
+      name,
+      sessions: imageRead.sessions.map((s) => ({ ...s, id: makeId(), triggered: false })),
+      createdAt: now,
+      updatedAt: now
+    }
+    setImageRead(null)
+    await loadSchedule(sch)
   }
 
   /** Pulls the running schedule from another AutoSermon machine on the LAN. */
@@ -798,6 +830,13 @@ export const TimerScreen: React.FC = () => {
         </div>
       </Modal>
 
+      <ScheduleReview
+        open={imageRead !== null}
+        sessions={imageRead?.sessions ?? []}
+        defaultName={imageRead?.name ?? ''}
+        onSubmit={(name) => void adoptFromImage(name)}
+        onClose={() => setImageRead(null)}
+      />
       <SessionDialog
         open={dialogOpen}
         session={editing}
