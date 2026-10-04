@@ -53,6 +53,8 @@ interface FakeBackend {
   url: string
   /** How `/api/v1/device/token` answers the next poll. */
   deviceToken: { mode: 'refused' | 'granted' }
+  /** The status `/api/v1/me` answers with next; 200 unless a test asks otherwise. */
+  meStatus: { code: number }
   /** Replies the chat endpoint hands out, in order, before falling back. */
   chatQueue: Array<Record<string, unknown>>
   /** Every chat request the app sent, as it sent it. */
@@ -69,6 +71,7 @@ interface FakeBackend {
  */
 async function startBackend(): Promise<FakeBackend> {
   const deviceToken: FakeBackend['deviceToken'] = { mode: 'refused' }
+  const meStatus: FakeBackend['meStatus'] = { code: 200 }
   const chatQueue: Array<Record<string, unknown>> = []
   const chatBodies: FakeBackend['chatBodies'] = []
 
@@ -111,6 +114,10 @@ async function startBackend(): Promise<FakeBackend> {
         return
       }
       if (path.endsWith('/api/v1/me')) {
+        if (meStatus.code !== 200) {
+          json(meStatus.code, { error: 'this device was signed out from the workspace' })
+          return
+        }
         json(200, {
           email: 'spec39@example.com',
           plan: 'standard',
@@ -145,6 +152,7 @@ async function startBackend(): Promise<FakeBackend> {
   return {
     url: `http://127.0.0.1:${port}`,
     deviceToken,
+    meStatus,
     chatQueue,
     chatBodies,
     close: () => new Promise<void>((done) => server.close(() => done()))
@@ -873,6 +881,38 @@ test.describe('account events against a real device flow', () => {
     await expect
       .poll(async () => (await storeState<AccountState>(h.page, 'account')).email)
       .toBe('spec39@example.com')
+  })
+
+  test('a workspace that revokes this device is signed out of it, told why, the moment the gateway says so', async () => {
+    // Still signed in from the previous test. The gateway holding a cached
+    // access token for up to 15 minutes is why a revoke is read at /me, not
+    // only at refresh: a device kept "working" on a token that should be dead.
+    backend.meStatus.code = 401
+    try {
+      await clearEvents(h.page)
+      await invoke(h.page, 'account:refresh')
+
+      const changed = await waitFor(h.page, 'account:changed', (e) => !e.account.signedIn)
+      expect(changed.account.email).toBeNull()
+
+      const notice = await waitFor(h.page, 'toast', (e) => /signed out from your workspace/i.test(e.message))
+      expect(notice.level).toBe('info')
+
+      await expect
+        .poll(async () => (await storeState<AccountState>(h.page, 'account')).signedIn)
+        .toBe(false)
+    } finally {
+      backend.meStatus.code = 200
+    }
+  })
+
+  test('signing in again after a revoke works the same as the first time', async () => {
+    backend.deviceToken.mode = 'granted'
+    await clearEvents(h.page)
+    await invoke(h.page, 'account:signIn')
+    const result = await waitFor(h.page, 'account:signInResult', () => true, 30_000)
+    expect(result.ok).toBe(true)
+    await waitFor(h.page, 'account:changed', (e) => e.account.signedIn)
   })
 
   test('signing out pushes the empty account through the same channel', async () => {
