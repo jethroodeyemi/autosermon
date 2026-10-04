@@ -856,4 +856,255 @@ test.describe('The entry rail’s menu', () => {
   })
 })
 
+/* --------------------------------------------------------- Layer list */
+
+const pick = (scope: Locator, id: string, modifiers: Array<'Shift' | 'ControlOrMeta'> = []): Promise<void> =>
+  row(scope, id).locator('button[class*="layerMain"]').click({ modifiers })
+const eye = (scope: Locator, id: string): Locator => row(scope, id).locator('button[class*="eyeBtn"]')
+
+/** How many elements the canvas stacks at a point of the slide: a layer drawn there adds to the count. */
+async function stackAt(x: number, y: number): Promise<number> {
+  const at = await onScreen(x, y)
+  return h.page.evaluate(({ px, py }) => {
+    const clip = document.querySelector('[class*="frameClip"]')
+    return document.elementsFromPoint(px, py).filter((el) => clip?.contains(el) && el !== clip).length
+  }, { px: at.x, py: at.y })
+}
+
+test.describe('The layer list', () => {
+  test('Ctrl-click adds a layer to the pick and takes it out again', async () => {
+    const scope = await openItemEditor()
+    await pick(scope, `${P}-words`)
+    expect(await pickedRows(scope)).toEqual([`${P}-words`])
+
+    await pick(scope, `${P}-b`, ['ControlOrMeta'])
+    expect(await pickedRows(scope), 'Ctrl-click replaced the pick').toEqual([`${P}-words`, `${P}-b`])
+    await pick(scope, `${P}-a`, ['ControlOrMeta'])
+    expect(await pickedRows(scope)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+
+    await pick(scope, `${P}-words`, ['ControlOrMeta'])
+    expect(await pickedRows(scope), 'Ctrl-click on a picked layer did not drop it').toEqual([`${P}-a`, `${P}-b`])
+    await pick(scope, `${P}-b`, ['ControlOrMeta'])
+    await pick(scope, `${P}-a`, ['ControlOrMeta'])
+    expect(await pickedRows(scope), 'nothing may stay picked after the last is dropped').toEqual([])
+  })
+
+  test('Shift-click takes the run from the layer last clicked plainly', async () => {
+    const scope = await openItemEditor()
+    await pick(scope, `${P}-words`)
+    await pick(scope, `${P}-b`, ['Shift'])
+    expect(await pickedRows(scope)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+
+    // A plain click starts over, and is where the next run begins; it runs upward as well as down.
+    await pick(scope, `${P}-b`)
+    expect(await pickedRows(scope)).toEqual([`${P}-b`])
+    await pick(scope, `${P}-a`, ['Shift'])
+    expect(await pickedRows(scope), 'the run did not start at the layer clicked').toEqual([`${P}-a`, `${P}-b`])
+
+    // A run is added to what was picked; it does not replace it.
+    await pick(scope, `${P}-words`)
+    await pick(scope, `${P}-b`, ['ControlOrMeta'])
+    await pick(scope, `${P}-a`, ['Shift'])
+    expect(await pickedRows(scope), 'the run dropped a layer that was picked already').toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+  })
+
+  test('the eye takes the layer off the canvas and the file keeps it hidden, and the eye on a hidden one brings it back', async () => {
+    const scope = await openItemEditor()
+    const withLayer = await stackAt(250, 600)
+    await eye(scope, `${P}-a`).click()
+    await expect(eye(scope, `${P}-a`)).toHaveAttribute('aria-pressed', 'true')
+    await expect(eye(scope, `${P}-a`)).toHaveAccessibleName(`Show ${P} A`)
+    expect(await stackAt(250, 600), 'the hidden layer was still drawn').toBeLessThan(withLayer)
+    expect(await hiddenIds(scope)).toEqual([`${P}-a`])
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides[0].layers.find((l) => l.id === `${P}-a`)?.visible).toBe(false)
+
+    await eye(scope, `${P}-a`).click()
+    expect(await stackAt(250, 600), 'showing it again did not draw it').toBe(withLayer)
+    expect(await hiddenIds(scope)).toEqual([])
+  })
+})
+
+test.describe('The layer menu', () => {
+  test('Rename asks for a name, puts it on the row, and the file keeps it', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(row(scope, `${P}-a`))
+    await menuItem('Rename').click()
+    const dialog = h.page.getByRole('dialog', { name: 'Rename layer' })
+    await expect(dialog.getByLabel('Layer name')).toHaveValue(`${P} A`)
+    await dialog.getByLabel('Layer name').fill('Backdrop')
+    await dialog.getByLabel('Layer name').press('Enter')
+    await expect(dialog).toHaveCount(0)
+    expect(await layerNames(scope)).toEqual([`${P} words`, 'Backdrop', `${P} B`])
+    await expect(unsaved(scope)).toBeVisible()
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides[0].layers.map((l) => l.name)).toEqual([`${P} words`, 'Backdrop', `${P} B`])
+
+    // With two picked there is no one name to ask for.
+    await pick(scope, `${P}-words`)
+    await pick(scope, `${P}-b`, ['ControlOrMeta'])
+    await contextMenu(row(scope, `${P}-b`))
+    await expect(menuItem('Rename')).toBeDisabled()
+    await h.page.keyboard.press('Escape')
+  })
+
+  test('the four restacking entries move the layer in the saved order and are off where there is nowhere to go', async () => {
+    const scope = await openItemEditor()
+    const order = async (): Promise<string[]> => layerIds(scope)
+    const savedOrder = async (): Promise<string[]> => (await savedItem()).slides[0].layers.map((l) => l.id)
+    const [words, a, b] = [`${P}-words`, `${P}-a`, `${P}-b`]
+
+    // The bottom layer cannot go further down, and the top one cannot go further up.
+    await contextMenu(row(scope, words))
+    await expect(menuItem('Send backward')).toBeDisabled()
+    await expect(menuItem('Send to back')).toBeDisabled()
+    await expect(menuItem('Bring forward')).toBeEnabled()
+    await h.page.keyboard.press('Escape')
+    await contextMenu(row(scope, b))
+    await expect(menuItem('Bring forward')).toBeDisabled()
+    await expect(menuItem('Bring to front')).toBeDisabled()
+    await h.page.keyboard.press('Escape')
+
+    await contextMenu(row(scope, a))
+    await menuItem('Bring to front').click()
+    expect(await order()).toEqual([words, b, a])
+    await contextMenu(row(scope, a))
+    await menuItem('Send backward').click()
+    expect(await order()).toEqual([words, a, b])
+    await contextMenu(row(scope, b))
+    await menuItem('Send to back').click()
+    expect(await order()).toEqual([b, words, a])
+    await contextMenu(row(scope, b))
+    await menuItem('Bring forward').click()
+    expect(await order()).toEqual([words, b, a])
+
+    await saveButton(scope).click()
+    await expect.poll(savedOrder).toEqual([words, b, a])
+  })
+
+  test('Hide and Show follow the pick: a mix is shown first, and a pick that is all showing is hidden', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(row(scope, `${P}-a`))
+    await menuItem(/^Hide/).click()
+    expect(await hiddenIds(scope)).toEqual([`${P}-a`])
+
+    // Both picked, one hidden: the entry says Show, and shows the hidden one without hiding the other.
+    await pick(scope, `${P}-a`)
+    await pick(scope, `${P}-b`, ['ControlOrMeta'])
+    await contextMenu(row(scope, `${P}-a`))
+    await expect(menuItem(/^Show/)).toBeVisible()
+    await menuItem(/^Show/).click()
+    expect(await hiddenIds(scope)).toEqual([])
+
+    // Now both are showing, so the same entry hides both.
+    await contextMenu(row(scope, `${P}-a`))
+    await menuItem(/^Hide/).click()
+    expect(await hiddenIds(scope)).toEqual([`${P}-a`, `${P}-b`])
+    await saveButton(scope).click()
+    await expect
+      .poll(async () => (await savedItem()).slides[0].layers.filter((l) => !l.visible).map((l) => l.id))
+      .toEqual([`${P}-a`, `${P}-b`])
+  })
+})
+
+/* -------------------------------------------------------------- Notes */
+
+const notesPane = (scope: Locator): Locator => scope.getByTestId('slide-notes')
+const notesGrip = (scope: Locator): Locator => scope.getByRole('separator', { name: 'Resize the notes' })
+const notesBox = (scope: Locator): Locator => scope.getByRole('textbox', { name: 'Slide notes' })
+/** The height the pane was given, which is what the editor remembers, not what the window had room to draw. */
+const notesHeight = (scope: Locator): Promise<number> => notesPane(scope).evaluate((el) => parseFloat((el as HTMLElement).style.height))
+const rememberedNotesHeight = (): Promise<number | null> =>
+  h.page.evaluate(() => {
+    try {
+      return (JSON.parse(window.localStorage.getItem('autosermon.editor.prefs') ?? '{}') as { notesHeight?: number }).notesHeight ?? null
+    } catch {
+      return null
+    }
+  })
+
+async function dragGrip(scope: Locator, dy: number): Promise<void> {
+  const box = await notesGrip(scope).boundingBox()
+  if (!box) throw new Error('the notes grip is not on screen')
+  const x = box.x + box.width / 2
+  const y = box.y + box.height / 2
+  await h.page.mouse.move(x, y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(x, y + dy / 2, { steps: 4 })
+  await h.page.mouse.move(x, y + dy, { steps: 4 })
+  await h.page.mouse.up()
+}
+
+test.describe('The notes', () => {
+  test('dragging the grip up gives the notes room, down gives it back, and the limits hold', async () => {
+    const scope = await openItemEditor()
+    expect(await notesHeight(scope)).toBe(120)
+
+    await dragGrip(scope, -60)
+    await expect.poll(() => notesHeight(scope), 'dragging up did not grow the notes').toBe(180)
+    expect(await rememberedNotesHeight(), 'the height is not remembered').toBe(180)
+    await dragGrip(scope, 40)
+    await expect.poll(() => notesHeight(scope)).toBe(140)
+
+    // The grip's own position moves with the pane, so far is enough to reach each stop.
+    await dragGrip(scope, -400)
+    await expect.poll(() => notesHeight(scope), 'the notes grew past their largest').toBe(420)
+    await dragGrip(scope, 400)
+    await expect.poll(() => notesHeight(scope), 'the notes shrank past their smallest').toBe(72)
+    expect(await rememberedNotesHeight()).toBe(72)
+  })
+
+  test('a double-click on the grip folds the notes to the smallest and opens them to a comfortable size', async () => {
+    const scope = await openItemEditor()
+    await notesGrip(scope).dblclick()
+    await expect.poll(() => notesHeight(scope), 'a double-click did not fold the notes').toBe(72)
+    await notesGrip(scope).dblclick()
+    await expect.poll(() => notesHeight(scope), 'a double-click on the folded notes did not open them').toBe(160)
+    await notesGrip(scope).dblclick()
+    await expect.poll(() => notesHeight(scope)).toBe(72)
+  })
+
+  test('the notes of one slide are not another’s, and a Props editor has none', async () => {
+    const scope = await openItemEditor()
+    await notesBox(scope).fill('first slide notes')
+    await slideRows(scope).nth(1).click()
+    await expect(notesBox(scope), 'the notes followed the slide change').toHaveValue('')
+    await notesBox(scope).fill('second slide notes')
+    await slideRows(scope).nth(0).click()
+    await expect(notesBox(scope)).toHaveValue('first slide notes')
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.notes)).toEqual(['first slide notes', 'second slide notes'])
+
+    await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().closeOverlays())
+    await expect(editor()).toHaveCount(0)
+    const props = await openPropEditor()
+    await expect(props.getByRole('button', { name: 'Undo' })).toBeVisible()
+    await expect(notesPane(props), 'a prop has no notes to keep').toHaveCount(0)
+  })
+
+  test('a burst of typing is one step to undo, and a pause starts the next', async () => {
+    const scope = await openItemEditor()
+    const undo = scope.getByRole('button', { name: 'Undo' })
+    const redo = scope.getByRole('button', { name: 'Redo' })
+    await notesBox(scope).click()
+    await notesBox(scope).pressSequentially('hello there', { delay: 15 })
+    await expect(notesBox(scope)).toHaveValue('hello there')
+    await undo.click()
+    await expect(notesBox(scope), 'a burst of typing took more than one Undo').toHaveValue('')
+    await expect(undo, 'there was more to undo').toBeDisabled()
+    await redo.click()
+    await expect(notesBox(scope)).toHaveValue('hello there')
+
+    // A pause longer than the burst window makes the next words a step of their own.
+    await notesBox(scope).click()
+    await h.page.waitForTimeout(700)
+    await notesBox(scope).pressSequentially('!!!', { delay: 15 })
+    await expect(notesBox(scope)).toHaveValue('hello there!!!')
+    await undo.click()
+    await expect(notesBox(scope), 'the pause did not split the steps').toHaveValue('hello there')
+    await undo.click()
+    await expect(notesBox(scope)).toHaveValue('')
+  })
+})
+
 /* @@next@@ */
