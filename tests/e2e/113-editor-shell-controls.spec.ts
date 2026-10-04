@@ -537,7 +537,7 @@ test.describe('the Save options menu', () => {
 const subItem = (menu: string, label: string): Locator =>
   h.page
     .getByRole('menu', { name: menu })
-    .locator('[role="menuitem"]')
+    .locator('[role="menuitem"], [role="menuitemcheckbox"]')
     .filter({ hasText: new RegExp(`^\\s*${label}\\s*✓?\\s*$`) })
 const slideRail = (scope: Locator): Locator => scope.locator('[class*="slidesScroll"]')
 const rightClickEmptyCanvas = async (): Promise<void> => {
