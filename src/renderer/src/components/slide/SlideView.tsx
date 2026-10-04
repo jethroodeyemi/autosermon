@@ -8,7 +8,7 @@
  * at every size — the reason a 240px thumbnail and a 4K projector agree.
  */
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { Autofit, Background, Layer, Slide, TextLayer } from '@shared/types'
+import type { Autofit, Background, Layer, Slide, TextLayer, TimerLayer } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
 import { activeScroll, scrollingText } from '@shared/props'
 import {
@@ -528,6 +528,78 @@ const StillText: React.FC<{
 }
 
 /**
+ * A countdown or stopwatch, drawn at its authored size unless the layer's own
+ * Autofit says otherwise — the same `useAutofit` a text box fits with, so a
+ * timer dropped into a small box shrinks instead of spilling out of it.
+ */
+const TimerLayerView: React.FC<{
+  layer: TimerLayer
+  scale: number
+  timerSeconds: number
+  timerLabel?: string
+}> = ({ layer, scale, timerSeconds, timerLabel }) => {
+  const overrun = timerSeconds < 0
+  // hms() divides out the hours rather than reading them off a Date, which
+  // wraps at 24h and never shows a sign — wrong for a long countdown's overrun.
+  const value = layer.format === 'hms' ? `${overrun ? '-' : ''}${hms(timerSeconds)}` : timerDisplay(timerSeconds)
+  const displayed = timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun ? '' : value
+  // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
+  const css = slideTextCss(layer.style, scale)
+  const tracking = css.letterSpacing
+  const align = layer.style.align
+  const shown = layer.showSessionName && !!timerLabel
+
+  const boxRef = useRef<HTMLDivElement>(null)
+  const innerRef = useRef<HTMLDivElement>(null)
+  const baseSize = (layer.style.fontSize ?? 220) * scale
+  const fitted = useAutofit(
+    boxRef,
+    innerRef,
+    baseSize,
+    layer.style.autofit,
+    [displayed, layer.rect.w, layer.rect.h, baseSize, layer.style.autofit, layer.style.fontFamily, shown],
+    layer.style.fontFamily
+  )
+
+  const crossAlign = align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center'
+
+  return (
+    <div
+      data-timer-blink={overrun && layer.onOverrun === 'blink' ? '' : undefined}
+      style={{
+        ...css,
+        letterSpacing: undefined,
+        width: '100%',
+        height: '100%',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+        alignItems: crossAlign,
+        fontVariantNumeric: 'tabular-nums',
+        color: overrun && layer.onOverrun === 'color' ? '#e5484d' : layer.style.color,
+        animation: overrun && layer.onOverrun === 'blink' ? 'pulse 1s infinite' : undefined
+      }}
+    >
+      {shown && (
+        <span style={{ flex: 'none', fontSize: fitted * 0.18, opacity: 0.7, letterSpacing: tracking }}>
+          {timerLabel}
+        </span>
+      )}
+      {/* The box the digits are fitted against — the session name's own line,
+          when it is shown, is not part of what autofit is allowed to shrink. */}
+      <div
+        ref={boxRef}
+        style={{ flex: 1, minHeight: 0, width: '100%', display: 'flex', flexDirection: 'column', alignItems: crossAlign }}
+      >
+        <span ref={innerRef} style={{ fontSize: fitted, letterSpacing: tracking }}>
+          {displayed}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/**
  * The words of a text box, editable where they stand.
  *
  * Uncontrolled on purpose: React never rewrites the text while it is being
@@ -677,40 +749,8 @@ const LayerView: React.FC<{
       // the way it already removes the corner timer — not a blank box.
       if (timerHidden) return null
       if (layer.hideWhenInactive && !timerActive) return null
-      const overrun = timerSeconds < 0
-      // hms() divides out the hours rather than reading them off a Date, which
-      // wraps at 24h and never shows a sign — wrong for a long countdown's overrun.
-      const value =
-        layer.format === 'hms' ? `${overrun ? '-' : ''}${hms(timerSeconds)}` : timerDisplay(timerSeconds)
-      // The timer is a text box: its font family and alignment are the Text inspector's, like any other.
-      const css = slideTextCss(layer.style, scale)
-      const tracking = css.letterSpacing
-      const align = layer.style.align
       return (
-        <div
-          data-timer-blink={overrun && layer.onOverrun === 'blink' ? '' : undefined}
-          style={{
-            ...css,
-            letterSpacing: undefined,
-            width: '100%',
-            height: '100%',
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: align === 'left' ? 'flex-start' : align === 'right' ? 'flex-end' : 'center',
-            fontVariantNumeric: 'tabular-nums',
-            color: overrun && layer.onOverrun === 'color' ? '#e5484d' : layer.style.color,
-            animation: overrun && layer.onOverrun === 'blink' ? 'pulse 1s infinite' : undefined
-          }}
-        >
-          {layer.showSessionName && timerLabel && (
-            <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale * 0.18, opacity: 0.7, letterSpacing: tracking }}>
-              {timerLabel}
-            </span>
-          )}
-          <span style={{ fontSize: (layer.style.fontSize ?? 220) * scale, letterSpacing: tracking }}>
-            {timerSeconds <= 0 && layer.onEnd === 'hide' && !overrun ? '' : value}
-          </span>
-        </div>
+        <TimerLayerView layer={layer} scale={scale} timerSeconds={timerSeconds} timerLabel={timerLabel} />
       )
     }
 
