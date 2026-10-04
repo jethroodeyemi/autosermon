@@ -288,9 +288,9 @@ test.describe('slide themes', () => {
     const importButton = h.page.getByRole('button', { name: 'Import', exact: true })
     await card(id).click({ button: 'right' })
     await menu().getByRole('menuitem', { name: 'Export', exact: true }).click()
-    const said = toast(/Exported to /)
-    await expect(said).toBeVisible()
-    const file = ((await said.textContent()) ?? '').replace(/^.*Exported to /, '').trim()
+    await expect(toast(/Exported theme\.astheme/)).toBeVisible()
+    // Under test an export is written to a fixed folder instead of a picker's answer.
+    const file = join(tmpdir(), 'autosermon-e2e-out', 'theme.astheme')
     expect(existsSync(file), `the exported file ${file}`).toBe(true)
 
     // Closing the picker is not an error.

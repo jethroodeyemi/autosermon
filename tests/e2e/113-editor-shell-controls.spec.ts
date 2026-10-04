@@ -852,7 +852,7 @@ test.describe('The entry rail’s menu', () => {
 
     await contextMenu(entry(scope, THEME_A))
     await menuItem('Export…').click()
-    await expect(toast(/^Exported to /)).toBeVisible()
+    await expect(toast(/^Exported .+\.astheme/)).toBeVisible()
     await expect(unsaved(scope), 'the export left the changes unsaved').toHaveCount(0)
     expect((await snapshot()).themes.find((t) => t.id === THEME_A)?.layers, 'the export read the old theme').toHaveLength(0)
   })
