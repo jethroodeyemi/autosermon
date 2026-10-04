@@ -463,7 +463,9 @@ test('Transform function runs in the preview and is saved', async () => {
   await transform.fill('(text) => { throw new Error("nope") }')
   await page.getByLabel('Sample text').fill('one\n\ntwo')
   await page.getByRole('button', { name: 'Run preview' }).click()
-  await expect(page.getByText(/nope/)).toBeVisible()
+  // The textarea's own text also contains "nope", so the error is matched by
+  // its class rather than a loose text search that would hit both.
+  await expect(page.locator('[class*="fieldError"]', { hasText: 'nope' })).toBeVisible()
   await expect(page.getByText('2 slides', { exact: true })).toBeVisible()
 
   await transform.fill('(text) => [text]')
