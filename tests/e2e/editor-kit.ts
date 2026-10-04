@@ -11,7 +11,19 @@
 import { expect, type Locator, type Page } from '@playwright/test'
 import { defaultTextStyle } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { Background, Layer, Output, Rect, ServiceItem, ShapeLayer, ShapeName, Slide, TextLayer, TextStyle } from '../../src/shared/types'
+import type {
+  Background,
+  Layer,
+  Output,
+  Rect,
+  ServiceItem,
+  ShapeLayer,
+  ShapeName,
+  Slide,
+  TextLayer,
+  TextStyle,
+  TimerLayer
+} from '../../src/shared/types'
 import { invoke, launch, type Harness } from './helpers'
 
 /** The editor's canvas, and the audience window's slide. */
@@ -40,6 +52,24 @@ export const textLayer = (
   style: defaultTextStyle({ fontSize: 100, autofit: 'off', ...style }),
   highlights: [],
   linkedKey: null,
+  ...over
+})
+
+export const timerLayer = (id: string, over: Partial<TimerLayer> = {}): TimerLayer => ({
+  id,
+  kind: 'timer',
+  name: id,
+  rect: { ...FULL },
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  format: 'ms',
+  showSessionName: false,
+  hideWhenInactive: false,
+  onEnd: 'zero',
+  onOverrun: 'color',
+  style: defaultTextStyle({ fontFamily: 'Geist Mono', fontSize: 200, autofit: 'off' }),
   ...over
 })
 
@@ -98,7 +128,19 @@ export interface LayerProbe {
   shape: { borderTopWidth: string; borderTopColor: string; borderRadius: string; background: string } | null
   /** An HTML layer's shadow root text, and whether it has one. */
   html: { shadowText: string; hostWidth: number; hostTransform: string } | null
-  timer: { text: string; fontFamily: string; alignItems: string; color: string; blink: boolean } | null
+  /**
+   * A timer layer that is painted: its digits, the session name above them (null when there is none),
+   * and whether it blinks. Null for any other layer, and for a timer that hides itself.
+   */
+  timer: {
+    text: string
+    label: string | null
+    digitSize: number
+    labelSize: number
+    letterSpacing: number
+    alignItems: string
+    blink: boolean
+  } | null
 }
 
 const BOX_PROPS = [
@@ -114,6 +156,7 @@ const BOX_PROPS = [
   'paddingTop',
   'paddingLeft',
   'justifyContent',
+  'alignItems',
   'backgroundColor',
   'webkitTextStrokeWidth',
   'webkitTextStrokeColor',
@@ -147,7 +190,10 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       const poly = wrap.querySelector('polygon')
       const html = wrap.querySelector<HTMLElement>('[data-html-layer]')
       const shapeEl = !poly && !leafEl && !sc && !html && first ? first : null
-      const timerEl = wrap.querySelector<HTMLElement>('[data-timer-blink]') ?? null
+      const timerEl =
+        first && getComputedStyle(first).fontVariantNumeric.includes('tabular-nums') && first.querySelector('span') ? first : null
+      const timerSpans = timerEl ? Array.from(timerEl.querySelectorAll<HTMLElement>(':scope > span')) : []
+      const timerDigits = timerSpans[timerSpans.length - 1]
       return {
         unit,
         wrap: {
@@ -205,7 +251,15 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
             }
           : null,
         timer: timerEl
-          ? { text: timerEl.textContent ?? '', fontFamily: '', alignItems: '', color: '', blink: true }
+          ? {
+              text: timerDigits?.textContent ?? '',
+              label: timerSpans.length > 1 ? (timerSpans[0].textContent ?? '') : null,
+              digitSize: parseFloat(getComputedStyle(timerDigits).fontSize),
+              labelSize: timerSpans.length > 1 ? parseFloat(getComputedStyle(timerSpans[0]).fontSize) : 0,
+              letterSpacing: parseFloat(getComputedStyle(timerDigits).letterSpacing) || 0,
+              alignItems: getComputedStyle(timerEl).alignItems,
+              blink: timerEl.hasAttribute('data-timer-blink')
+            }
           : null
       }
     },

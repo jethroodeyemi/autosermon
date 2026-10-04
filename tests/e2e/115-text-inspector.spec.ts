@@ -8,16 +8,9 @@
  * opacity that faded the words, the timer that ignored its font).
  */
 import { expect, test } from '@playwright/test'
-import {
-  Rig,
-  rgba,
-  near,
-  shapeLayer,
-  slideOf,
-  textLayer,
-  type LayerProbe
-} from './editor-kit'
-import type { Layer, TextLayer } from '../../src/shared/types'
+import { Rig, rgba, near, slideOf, textLayer, timerLayer, type LayerProbe } from './editor-kit'
+import { invoke } from './helpers'
+import type { Layer, Schedule, TextLayer, TimerLayer, TimerState } from '../../src/shared/types'
 
 const P = '115'
 const ITEM = `${P}-text`
@@ -44,16 +37,16 @@ test.afterAll(async () => {
  * Drives one control, then reads the result off the canvas, the saved slide
  * and the output. `painted` runs on the canvas and on the output.
  */
-async function drive(
+async function drive<L extends Layer = TextLayer>(
   act: () => Promise<void>,
-  saved: (layer: TextLayer) => void,
+  saved: (layer: L) => void,
   painted: (p: LayerProbe, where: 'canvas' | 'output') => void,
   id = T
 ): Promise<void> {
   await act()
   await expect(async () => painted(await rig.onCanvas(id), 'canvas')).toPass({ timeout: 5_000 })
   await rig.push()
-  saved(await rig.savedLayer<TextLayer>(id))
+  saved(await rig.savedLayer<L>(id))
   painted(await rig.onOutput(id), 'output')
 }
 
@@ -545,4 +538,213 @@ test('the looks set the type they show', async () => {
   )
   await rig.pane.getByLabel('Line height', { exact: true }).fill('1.2')
   await rig.push()
+})
+
+/* ------------------------------------------------------------------ timer */
+
+const TIMER_ITEM = `${P}-timer`
+const TM = `${P}-tm1`
+
+const timerState = (): Promise<TimerState> => invoke<TimerState>(rig.page, 'timer:state')
+
+test('timer: format, name, visibility, end and overrun', async () => {
+  test.setTimeout(420_000)
+  await rig.putItem(TIMER_ITEM, `${P} Timer`, [slideOf(`${P}-ts0`, [timerLayer(TM)])])
+  await rig.openEditor(TIMER_ITEM)
+  await rig.select(TM)
+
+  // A stopped clock at 2:05, so the digits do not move under the assertions.
+  await invoke(rig.page, 'timer:pause')
+  await invoke(rig.page, 'timer:set', { mode: 'countdown', duration: 125, autoPlay: false, allowOverrun: true, useDurations: true })
+  expect((await timerState()).remaining).toBe(125)
+  await expect.poll(async () => (await rig.onCanvas(TM)).timer?.text).toBe('2:05')
+
+  // A timer is one line at its size: it has nothing to fit and no list.
+  await expect(rig.select_(/^Autofit/)).toHaveCount(0)
+  await expect(rig.pane.getByRole('button', { name: 'Bullets', exact: true })).toHaveCount(0)
+
+  // Time format.
+  const format = rig.pane.locator('select[title="Time format"]')
+  await drive<TimerLayer>(
+    () => format.selectOption('hms').then(() => undefined),
+    (l) => expect(l.format).toBe('hms'),
+    (p) => expect(p.timer!.text).toBe('00:02:05'),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => format.selectOption('ms').then(() => undefined),
+    (l) => expect(l.format).toBe('ms'),
+    (p) => expect(p.timer!.text).toBe('2:05'),
+    TM
+  )
+
+  // Hide when the timer is inactive: a stopped clock paints nothing at all.
+  const hideIdle = rig.pane.getByLabel('Hide when timer is inactive')
+  await drive<TimerLayer>(
+    () => hideIdle.check(),
+    (l) => expect(l.hideWhenInactive).toBe(true),
+    (p) => expect(p.timer).toBeNull(),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => hideIdle.uncheck(),
+    (l) => expect(l.hideWhenInactive).toBe(false),
+    (p) => expect(p.timer!.text).toBe('2:05'),
+    TM
+  )
+
+  // The Text inspector's own controls act on the digits: the family, the alignment, the size, the tracking and the colour.
+  await drive<TimerLayer>(
+    () => rig.pane.locator('select[title="Font family"]').selectOption('Georgia').then(() => undefined),
+    (l) => expect(l.style.fontFamily).toBe('Georgia'),
+    (p) => expect(p.box.fontFamily).toContain('Georgia'),
+    TM
+  )
+  for (const [title, value, items] of [
+    ['Align left', 'left', 'flex-start'],
+    ['Align right', 'right', 'flex-end'],
+    ['Align center', 'center', 'center']
+  ] as const) {
+    await drive<TimerLayer>(
+      () => rig.pane.locator(`button[title="${title}"]`).click(),
+      (l) => expect(l.style.align).toBe(value),
+      (p) => expect(p.timer!.alignItems).toBe(items),
+      TM
+    )
+  }
+  const size = rig.pane.getByLabel('Font size', { exact: true })
+  await drive<TimerLayer>(
+    () => rig.type(size, '150'),
+    (l) => expect(l.style.fontSize).toBe(150),
+    (p) => near(p.timer!.digitSize, 150 * p.unit, 0.6),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => rig.type(rig.pane.getByLabel('Tracking', { exact: true }), '0.1'),
+    (l) => expect(l.style.letterSpacing).toBe(0.1),
+    // The gap is in ems of the digits, not of the box around them.
+    (p) => near(p.timer!.letterSpacing, 0.1 * p.timer!.digitSize, 0.6),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => rig.pane.locator('input[type="color"][title="Text color"]').fill('#22cc88'),
+    (l) => expect(l.style.color).toBe('#22cc88'),
+    (p) => expect(rgba(p.box.color)).toEqual([34, 204, 136, 1]),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => rig.pane.locator('input[type="color"][title="Text color"]').fill('#ffffff'),
+    (l) => expect(l.style.color).toBe('#ffffff'),
+    (p) => expect(rgba(p.box.color)).toEqual([255, 255, 255, 1]),
+    TM
+  )
+  await rig.type(rig.pane.getByLabel('Tracking', { exact: true }), '0')
+
+  // When the timer ends: a clock at zero shows 0:00, or nothing.
+  await invoke(rig.page, 'timer:set', { duration: 0 })
+  await expect.poll(async () => (await rig.onCanvas(TM)).timer?.text).toBe('0:00')
+  const onEnd = rig.select_(/^When timer ends/)
+  await drive<TimerLayer>(
+    () => onEnd.selectOption('hide').then(() => undefined),
+    (l) => expect(l.onEnd).toBe('hide'),
+    (p) => expect(p.timer!.text).toBe(''),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => onEnd.selectOption('zero').then(() => undefined),
+    (l) => expect(l.onEnd).toBe('zero'),
+    (p) => expect(p.timer!.text).toBe('0:00'),
+    TM
+  )
+
+  // A running session: its name above the digits, at a fraction of their size, and a timer that shows while it runs.
+  const at = Date.now()
+  const schedule: Schedule = {
+    id: `${P}-schedule`,
+    name: `${P} schedule`,
+    sessions: [
+      { id: `${P}-welcome`, name: 'Welcome', duration: 600, triggered: false },
+      { id: `${P}-short`, name: 'Short', duration: 2, triggered: false }
+    ],
+    createdAt: at,
+    updatedAt: at
+  }
+  // The desk's own path: saved to the library, held by the store (the editor names the session from it) and given to the clock.
+  await rig.store('saveSchedule', schedule)
+  await invoke(rig.page, 'timer:set', { autoPlay: false, allowOverrun: true, useDurations: true })
+  await invoke(rig.page, 'timer:startSession', `${P}-welcome`)
+  await expect.poll(async () => (await timerState()).running).toBe(true)
+  const clock = /^\d+:\d\d$/
+
+  const name = rig.pane.getByLabel('Show session name')
+  await drive<TimerLayer>(
+    () => name.check(),
+    (l) => expect(l.showSessionName).toBe(true),
+    (p) => {
+      expect(p.timer!.label).toBe('Welcome')
+      expect(p.timer!.text).toMatch(clock)
+      near(p.timer!.labelSize, p.timer!.digitSize * 0.18, 0.6)
+    },
+    TM
+  )
+  await drive<TimerLayer>(
+    () => name.uncheck(),
+    (l) => expect(l.showSessionName).toBe(false),
+    (p) => expect(p.timer!.label).toBeNull(),
+    TM
+  )
+
+  // Hide when inactive follows the clock live: it shows while the clock runs and goes when it stops.
+  await drive<TimerLayer>(
+    () => hideIdle.check(),
+    (l) => expect(l.hideWhenInactive).toBe(true),
+    (p) => expect(p.timer!.text).toMatch(clock),
+    TM
+  )
+  await invoke(rig.page, 'timer:pause')
+  await expect.poll(async () => (await rig.onCanvas(TM)).timer).toBeNull()
+  await expect.poll(async () => (await rig.onOutput(TM)).timer).toBeNull()
+  await invoke(rig.page, 'timer:start')
+  await expect.poll(async () => (await rig.onCanvas(TM)).timer?.text).toMatch(clock)
+  await expect.poll(async () => (await rig.onOutput(TM)).timer?.text).toMatch(clock)
+  await drive<TimerLayer>(
+    () => hideIdle.uncheck(),
+    (l) => expect(l.hideWhenInactive).toBe(false),
+    (p) => expect(p.timer!.text).toMatch(clock),
+    TM
+  )
+
+  // Past zero the clock reads negative and the overrun choice takes over.
+  await invoke(rig.page, 'timer:startSession', `${P}-short`)
+  await expect.poll(async () => (await timerState()).remaining, { timeout: 15_000 }).toBeLessThan(0)
+  const overrun = rig.select_(/^On overrun/)
+  await drive<TimerLayer>(
+    () => overrun.selectOption('color').then(() => undefined),
+    (l) => expect(l.onOverrun).toBe('color'),
+    (p) => {
+      expect(p.timer!.text).toMatch(/^-\d+:\d\d$/)
+      expect(rgba(p.box.color)).toEqual([229, 72, 77, 1])
+      expect(p.timer!.blink).toBe(false)
+    },
+    TM
+  )
+  await drive<TimerLayer>(
+    () => format.selectOption('hms').then(() => undefined),
+    (l) => expect(l.format).toBe('hms'),
+    (p) => expect(p.timer!.text).toMatch(/^-\d\d:\d\d:\d\d$/),
+    TM
+  )
+  await drive<TimerLayer>(
+    () => overrun.selectOption('blink').then(() => undefined),
+    (l) => expect(l.onOverrun).toBe('blink'),
+    (p) => {
+      expect(p.timer!.blink).toBe(true)
+      // Blinking keeps the layer's own colour.
+      expect(rgba(p.box.color)).toEqual([255, 255, 255, 1])
+    },
+    TM
+  )
+
+  await invoke(rig.page, 'timer:pause')
+  await invoke(rig.page, 'timer:reset')
 })
