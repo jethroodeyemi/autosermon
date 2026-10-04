@@ -3357,7 +3357,9 @@ const mod: ServiceModule = {
     ctx.handle('doc:openDialog', async (filters, multi) => {
       if (isE2E()) {
         // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
-        const paths = e2ePickedPaths()
+        // A dialog that was not asked for several gives one, as the OS dialog does.
+        const asked = e2ePickedPaths()
+        const paths = multi === true || (isRecord(multi) && multi.multi === true) ? asked : asked.slice(0, 1)
         return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
       }
       const safeFilters = Array.isArray(filters)
