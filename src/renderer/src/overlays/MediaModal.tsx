@@ -152,8 +152,9 @@ export const MediaModal: React.FC = () => {
 
   useEffect(() => {
     if (!open) return
-    // A pick is nearly always from what is already in the library.
-    setMode(target === 'pick' ? 'library' : 'sources')
+    // A pick is nearly always from what is already in the library, and
+    // "Open media library…" means exactly that — not the four-tile chooser.
+    setMode(target === 'pick' || target === 'library' ? 'library' : 'sources')
     setQuery('')
     setSelected(null)
     setWebUrl('')
@@ -216,10 +217,16 @@ export const MediaModal: React.FC = () => {
       const slides = choices.map((c) =>
         c.embed ? embedSlide(c.name, c.embed) : mediaSlide(c.kind, c.name, c.assetId, c.url, fitOf(c.assetId))
       )
-      let itemId = st.activeItemId
+      /*
+       * Nothing open means nothing to add to — the same guard the media
+       * dock's own drop and double-click already keep. This used to make a
+       * throwaway "Media" item instead, which also silently filed itself
+       * into whatever running order was open and switched the deck to it.
+       */
+      const itemId = st.activeItemId
       if (!itemId) {
-        const created = await st.createItem({ name: 'Media', kind: 'media', color: '#8b9cf5' })
-        itemId = created.id
+        push('warn', 'Open a service item first.')
+        return
       }
       await st.addSlides(itemId, slides)
       const after = useStore.getState().items.find((i) => i.id === itemId)

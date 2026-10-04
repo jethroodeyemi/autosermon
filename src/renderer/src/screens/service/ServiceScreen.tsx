@@ -312,7 +312,12 @@ export const ServiceScreen: React.FC = () => {
       const picked = indices.map((i) => item.slides[i]).filter(Boolean)
       if (picked.length === 0) return
       slideClipboard = picked
-      void window.autosermon['system:clipboardWrite'](picked.map(slideText).filter(Boolean).join('\n\n'))
+      // The in-app copy above is what Paste inside AutoSermon uses; the OS
+      // clipboard is for pasting elsewhere, and failing it should not look
+      // like the copy itself failed, only be swallowed silently if it does.
+      void window.autosermon['system:clipboardWrite'](picked.map(slideText).filter(Boolean).join('\n\n')).catch(
+        () => undefined
+      )
       push('info', picked.length === 1 ? 'Slide copied.' : `${picked.length} slides copied.`)
     },
     [item, push]
@@ -378,6 +383,15 @@ export const ServiceScreen: React.FC = () => {
         for (const index of ordered) {
           const slide = slides[index]
           if (!slide) continue
+          /*
+           * Only a slide with one text layer has a single story to split.
+           * With two or more — a title over a body, say — the paragraphs
+           * came from every layer joined together, and there is no sound way
+           * to hand each part back to just one of them: the old code always
+           * replaced the first layer and left the rest as they were, so the
+           * body repeated on every slide the split produced.
+           */
+          if (slide.layers.filter((l) => l.kind === 'text').length > 1) continue
           const text = slideText(slide)
           const raw = text.includes('\n\n') ? text.split(/\n\s*\n/) : text.split(/\n/)
           const parts = raw.map((p) => p.trim()).filter(Boolean)
@@ -408,7 +422,18 @@ export const ServiceScreen: React.FC = () => {
       const slide = item?.slides[index]
       if (!slide) return
       const existing = items.find((i) => i.name === QUICK_OUTPUTS)
-      const target = existing ?? (await createItem({ name: QUICK_OUTPUTS, kind: 'assets', color: '#f0a24b' }))
+      /*
+       * A library-only container: not filed into whatever running order is
+       * open, and not switched to on the deck. The first use of this used to
+       * do both, so sending a slide to quick outputs mid-service silently
+       * added the container to that Sunday's order and moved the deck to it.
+       */
+      const target =
+        existing ??
+        (await createItem(
+          { name: QUICK_OUTPUTS, kind: 'assets', color: '#f0a24b', playlistId: null },
+          { activate: false }
+        ))
       await addSlides(target.id, [cloneSlide(slide)])
       push('success', `Added to “${QUICK_OUTPUTS}”.`)
     },
@@ -924,10 +949,11 @@ export const ServiceScreen: React.FC = () => {
       {
         label: 'Select all',
         right: keyLabel('Mod+A'),
-        onSelect: () => setSelection(item ? item.slides.map((_, i) => i) : [])
+        // Only what the filter shows: the rest is not on screen to select.
+        onSelect: () => setSelection(entries.map((en) => en.index))
       }
     ],
-    [item, newSlide, pasteSlides, setOverlay]
+    [entries, item, newSlide, pasteSlides, setOverlay]
   )
 
   /* -------------------------------------------------------- keyboard */
@@ -963,9 +989,21 @@ export const ServiceScreen: React.FC = () => {
        * slide it put the slide before it on the screens instead.
        */
       if ((e.key === 'Delete' || (isMac && e.metaKey && e.key === 'Backspace')) && selection.length > 0) {
-        e.preventDefault()
-        e.stopPropagation()
-        setDeleteSlides(selection)
+        /*
+         * Only slides that still exist. A fresh, empty item starts with [0]
+         * selected — there being nothing else to select — and Delete on it
+         * used to show "Deleted 1 slide." without removing anything.
+         */
+        const valid = selection.filter((i) => i < item.slides.length)
+        if (valid.length > 0) {
+          e.preventDefault()
+          e.stopPropagation()
+          // One slide is removed at once, as the right-click menu's Delete
+          // does; several ask first. The key used to always ask, which a
+          // single Delete from the menu never did.
+          if (valid.length === 1) void removeSlide(item.id, valid[0])
+          else setDeleteSlides(valid)
+        }
       } else if (e.key === 'Enter' && !mod && target !== null && !onButton) {
         e.preventDefault()
         e.stopPropagation()
@@ -976,7 +1014,8 @@ export const ServiceScreen: React.FC = () => {
       } else if (mod && key === 'a') {
         e.preventDefault()
         e.stopPropagation()
-        setSelection(item.slides.map((_, i) => i))
+        // Only what the filter shows: the rest is not on screen to select.
+        setSelection(entries.map((en) => en.index))
       } else if (mod && key === 'c' && selection.length > 0) {
         e.stopPropagation()
         copySlides(selection)
@@ -1005,7 +1044,7 @@ export const ServiceScreen: React.FC = () => {
         openEditor(item.id, target)
       }
     },
-    [copySlides, duplicateSlides, goLiveSlide, isSectionKey, item, openEditor, pasteSlides, selection, setOverlay]
+    [copySlides, duplicateSlides, entries, goLiveSlide, isSectionKey, item, openEditor, pasteSlides, removeSlide, selection, setOverlay]
   )
 
   /* ---------------------------------------------------------- render */
@@ -1015,7 +1054,9 @@ export const ServiceScreen: React.FC = () => {
       push('info', 'Add a slide before presenting.')
       return
     }
-    void goLiveSlide(item.id, 0).then(() => setAudience(true))
+    void goLiveSlide(item.id, 0)
+      .then(() => setAudience(true))
+      .catch((err: unknown) => push('error', `Could not present. ${err instanceof Error ? err.message : ''}`.trim()))
   }, [goLiveSlide, item, push, setAudience])
 
   /*

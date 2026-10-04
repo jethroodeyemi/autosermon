@@ -264,7 +264,10 @@ const SlideGridView: React.FC<SlideGridProps> = ({
                   // the modifiers are reserved for multi-selection.
                   if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
                 }}
-                onDoubleClick={() => onGoLive(index)}
+                // Not sent live again here: the click above already fires
+                // for both clicks of a double-click, so this used to go live
+                // a third time — see the same fix on the grid card.
+                onDoubleClick={(e) => e.stopPropagation()}
                 onContextMenu={(e) => onSlideContext(index, e)}
                 // Enter, E and F2 are the screen's, as on a grid card.
               >
@@ -286,6 +289,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
                       e.stopPropagation()
                       onGoLive(index)
                     }}
+                    onDoubleClick={(e) => e.stopPropagation()}
                   >
                     Go live
                   </Button>
@@ -297,6 +301,7 @@ const SlideGridView: React.FC<SlideGridProps> = ({
                       e.stopPropagation()
                       onEdit(index)
                     }}
+                    onDoubleClick={(e) => e.stopPropagation()}
                   >
                     Edit
                   </Button>

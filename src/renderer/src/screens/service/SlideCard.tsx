@@ -164,10 +164,13 @@ const SlideCardView: React.FC<SlideCardProps> = ({
         // trying to select a range would be the worst possible surprise.
         if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(index)
       }}
-      onDoubleClick={(e) => {
-        e.stopPropagation()
-        onGoLive(index)
-      }}
+      /*
+       * Stopped here, not sent live again: the click above already fires for
+       * both clicks of a double-click, so going live a third time on the
+       * dblclick as well sent a slide with a "next session" or "clear"
+       * action three times for one double-click — skipping two.
+       */
+      onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => onContext(index, e)}
     >
       <div
@@ -194,6 +197,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
             e.stopPropagation()
             onGoLive(index)
           }}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
           Go live
         </Button>
@@ -205,6 +209,7 @@ const SlideCardView: React.FC<SlideCardProps> = ({
             e.stopPropagation()
             onEdit(index)
           }}
+          onDoubleClick={(e) => e.stopPropagation()}
         >
           Edit
         </Button>

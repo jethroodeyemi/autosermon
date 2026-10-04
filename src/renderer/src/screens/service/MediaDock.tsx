@@ -154,11 +154,18 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   const panels = useStore((st) => st.settings?.panels)
   const savePanelSizes = useStore((st) => st.savePanelSizes)
   const showMedia = useStore((st) => st.showMedia)
-  const clearMediaLayer = useStore((st) => st.clearMedia)
+  const clearMediaLayerRaw = useStore((st) => st.clearMedia)
   const refreshLibrary = useStore((st) => st.refreshLibrary)
   const setOverlay = useStore((st) => st.setOverlay)
   const { menu, openAt } = useMenu()
   const { push } = useToast()
+  const clearMediaLayer = useCallback(
+    () =>
+      void clearMediaLayerRaw().catch((err: unknown) =>
+        push('error', `Could not clear the media layer. ${err instanceof Error ? err.message : ''}`.trim())
+      ),
+    [clearMediaLayerRaw, push]
+  )
 
   /* ---------------------------------------------------- remembered */
 
@@ -426,6 +433,21 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     setFileOver(true)
   }
 
+  /** Imports files and files them straight onto `folderId` (null: Unfiled / All media). */
+  const importFilesTo = useCallback(
+    async (paths: string[], folderId: Id | null) => {
+      try {
+        const added = await window.autosermon['media:import'](paths)
+        if (folderId && added.length) await window.autosermon['media:move'](added.map((a) => a.id), folderId)
+        await refreshLibrary(['media'])
+        push('success', `Added ${plural(added.length, 'file')}.`)
+      } catch (err) {
+        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
+      }
+    },
+    [push, refreshLibrary]
+  )
+
   const onFileDrop = (e: React.DragEvent): boolean => {
     if (!carriesFiles(e)) return false
     e.preventDefault()
@@ -438,16 +460,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       push('warn', 'Could not read that file. Use Add media instead.')
       return true
     }
-    void (async () => {
-      try {
-        const added = await window.autosermon['media:import'](paths)
-        if (shelf && added.length) await window.autosermon['media:move'](added.map((a) => a.id), shelf)
-        await refreshLibrary(['media'])
-        push('success', `Added ${plural(added.length, 'file')}.`)
-      } catch (err) {
-        push('error', `Could not add that media. ${err instanceof Error ? err.message : ''}`.trim())
-      }
-    })()
+    void importFilesTo(paths, shelf)
     return true
   }
 
@@ -491,9 +504,11 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
        * explicit action instead: the tile's menu, the dock's own menu, or
        * Clear ▾ in the Program panel.
        */
-      void showMedia(backgroundForAsset(a))
+      void showMedia(backgroundForAsset(a)).catch((err: unknown) =>
+        push('error', `Could not send that to the media layer. ${err instanceof Error ? err.message : ''}`.trim())
+      )
     },
-    [showMedia]
+    [push, showMedia]
   )
 
   /**
@@ -763,14 +778,23 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
 
   /** Hovering a shelf mid-drag opens it, so a cross-shelf move is one gesture. */
   const onShelfDragOver = (id: Id | null) => (e: React.DragEvent) => {
-    if (!dragIds) return
+    if (carriesFiles(e)) {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'copy'
+      return
+    }
+    /*
+     * All media is every file already, not a place a tile can be filed onto
+     * — accepting a tile drag here just to un-file it onto "Unfiled" is not
+     * what dragging a tile onto this row looks like it does.
+     */
+    if (id === null || !dragIds) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
-    const open = id === null ? place.kind === 'all' : shelf === id
-    if (open || hoverShelf.current !== null) return
+    if (shelf === id || hoverShelf.current !== null) return
     hoverShelf.current = window.setTimeout(() => {
       hoverShelf.current = null
-      go(id === null ? ALL_MEDIA : shelfPlace(id))
+      go(shelfPlace(id))
     }, 350)
   }
 
@@ -796,6 +820,21 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
   )
 
   const onShelfDrop = (id: Id | null) => (e: React.DragEvent) => {
+    if (carriesFiles(e)) {
+      e.preventDefault()
+      e.stopPropagation()
+      const paths = Array.from(e.dataTransfer.files)
+        .map((f) => window.autosermon.pathForFile(f))
+        .filter(Boolean)
+      if (paths.length === 0) {
+        push('warn', 'Could not read that file. Use Add media instead.')
+        return
+      }
+      void importFilesTo(paths, id)
+      return
+    }
+    // All media holds everything already; a tile dropped here has nowhere to go.
+    if (id === null) return
     e.preventDefault()
     e.stopPropagation()
     clearHover()
@@ -806,13 +845,16 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     void moveTo(from, id)
   }
 
+  /** Whether the shelf was actually saved — a caller that navigates to it needs to know. */
   const saveFolder = useCallback(
-    async (folder: Folder) => {
+    async (folder: Folder): Promise<boolean> => {
       try {
         await window.autosermon['media:saveFolder'](folder)
         await refreshLibrary(['media'])
+        return true
       } catch (err) {
         push('error', `Could not save that shelf. ${err instanceof Error ? err.message : ''}`.trim())
+        return false
       }
     },
     [push, refreshLibrary]
@@ -833,7 +875,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
       disabled: !layerUp,
       onSelect: () => void clearMediaLayer()
     },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'media' }) }
+    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) }
   ]
 
   const shelfMenu = (f: Folder): MenuItemSpec[] => [
@@ -907,9 +949,15 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     { label: 'Add as slide', onSelect: () => onAddSlides([a]) },
     { label: 'Fit', items: fitItems([a]) },
     { label: 'Move to', items: shelfItems([a]) },
-    { label: 'Show in folder', onSelect: () => void window.autosermon['media:reveal'](a.id) },
+    {
+      label: 'Show in folder',
+      onSelect: () =>
+        void window.autosermon['media:reveal'](a.id).catch((err: unknown) =>
+          push('error', `Could not show that file. ${err instanceof Error ? err.message : ''}`.trim())
+        )
+    },
     { sep: true },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'media' }) },
+    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) },
     { sep: true },
     {
       label: 'Delete',
@@ -931,7 +979,7 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
     { label: `Move ${list.length} files to`, items: shelfItems(list) },
     { sep: true },
     { label: 'Select all', right: keyLabel('Mod+A'), onSelect: selectAll },
-    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'media' }) },
+    { label: 'Open media library…', onSelect: () => setOverlay({ mediaModal: 'library' }) },
     { sep: true },
     { label: `Delete ${list.length} files`, right: deleteKey, danger: true, onSelect: () => setDoomed(list) }
   ]
@@ -1278,8 +1326,9 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         onSubmit={(value) => {
           if (!prompt) return
           const id = prompt.kind === 'renameFolder' ? prompt.id! : newId()
-          void saveFolder({ id, name: value, parentId: null }).then(() => {
-            if (prompt.kind === 'newFolder') go(shelfPlace(id))
+          void saveFolder({ id, name: value, parentId: null }).then((ok) => {
+            // A failed save has nothing to open; the error toast already said so.
+            if (ok && prompt.kind === 'newFolder') go(shelfPlace(id))
           })
         }}
         onClose={() => setPrompt(null)}
@@ -1293,10 +1342,16 @@ const MediaDockView: React.FC<MediaDockProps> = ({ onAddSlides }) => {
         message={`Delete “${confirm?.name ?? ''}”? Its media stays in All media.`}
         onConfirm={() => {
           if (!confirm) return
+          const name = confirm.name
           void (async () => {
-            await window.autosermon['media:deleteFolder'](confirm.id)
-            // The history lets go of it when the shelves come back without it.
-            await refreshLibrary(['media'])
+            try {
+              await window.autosermon['media:deleteFolder'](confirm.id)
+              // The history lets go of it when the shelves come back without it.
+              await refreshLibrary(['media'])
+              push('success', `“${name}” deleted.`)
+            } catch (err) {
+              push('error', `Could not delete “${name}”. ${err instanceof Error ? err.message : ''}`.trim())
+            }
           })()
         }}
         onClose={() => setConfirm(null)}
