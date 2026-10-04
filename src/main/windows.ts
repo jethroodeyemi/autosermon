@@ -13,6 +13,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
 import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
+import { displayHolding } from '../shared/monitors'
 import type { AppPaths } from './context'
 import { log } from './log'
 
@@ -646,10 +647,7 @@ export function initWindows(deps: WindowsDeps): void {
         projectionWindows.delete(outputId)
         continue
       }
-      const bounds = win.getBounds()
-      const onDisplay = displays.find(
-        (d) => bounds.x >= d.bounds.x && bounds.x < d.bounds.x + d.bounds.width
-      )
+      const onDisplay = displayHolding(win.getBounds(), displays)
       const owned = outputDisplays.get(outputId)
       if (owned === undefined || owned === null) continue
       const target = displays.find((d) => d.id === owned)

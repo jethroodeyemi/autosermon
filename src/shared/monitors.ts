@@ -19,3 +19,22 @@ export const missingFor = (missing: readonly Output[], display: DisplayInfo): Ou
   ) ??
   missing.find((o) => o.monitor?.label === display.label) ??
   missing.find((o) => !o.monitor)
+
+/**
+ * The monitor a window is on: the one holding its centre, on both axes.
+ *
+ * Reading the left edge alone put a window on the wrong screen whenever
+ * monitors were stacked, or side by side but at different heights. Null when
+ * the centre is on none of them.
+ */
+export const displayHolding = <T extends { bounds: { x: number; y: number; width: number; height: number } }>(
+  window: { x: number; y: number; width: number; height: number },
+  displays: readonly T[]
+): T | null => {
+  const cx = window.x + window.width / 2
+  const cy = window.y + window.height / 2
+  return (
+    displays.find((d) => cx >= d.bounds.x && cx < d.bounds.x + d.bounds.width && cy >= d.bounds.y && cy < d.bounds.y + d.bounds.height) ??
+    null
+  )
+}
