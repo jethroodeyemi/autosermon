@@ -12,14 +12,15 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync 
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'node:path'
 import { invoke, launch, type Harness } from './helpers'
-import { button, card, flip, openPage, recordShell, rowOf, setAccount, setting, shellCalls } from './settings-kit'
+import { button, card, flip, openPage, recordShell, rowOf, setAccount, setting, shellCalls, standardProfile } from './settings-kit'
 import { writeWorkspace } from './propresenter-fixture'
 
 let h: Harness
 let scratch = ''
 
 test.beforeAll(async () => {
-  h = await launch()
+  // Main holds the plan for ProPresenter output; the window's account is set per test.
+  h = await launch({ userData: standardProfile() })
   scratch = mkdtempSync(join(tmpdir(), 'autosermon-integrations-'))
 })
 

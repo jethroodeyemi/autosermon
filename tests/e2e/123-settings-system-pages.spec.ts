@@ -31,6 +31,7 @@ import {
   setting,
   shellCalls,
   spyIpc,
+  standardProfile,
   stubOpenDialog,
   switchRow,
   toast
@@ -81,41 +82,51 @@ test.describe('Browse buttons ask for a folder', () => {
     expect(await setting<string>(h, 'recorder.outputFolder')).toBe(before)
   })
 
-  test('Integrations → Services: ProPresenter output folder → Browse asks for a folder, and what is shown is then written there', async () => {
-    const folder = join(scratch, 'propresenter-out')
-    mkdirSync(folder)
-    await setAccount(h, { signedIn: true, active: true, plan: 'standard', email: 'media@church.org' })
-    await openPage(h, 'integrations', 'Services')
-    await switchRow(h.page, 'ProPresenter').click()
-    await expect.poll(() => setting<boolean>(h, 'integrations.proPresenter')).toBe(true)
+  test.describe('ProPresenter output folder, on a Standard account (main holds the plan)', () => {
+    let s: Harness
+    test.beforeAll(async () => {
+      s = await launch({ userData: standardProfile() })
+    })
+    test.afterAll(async () => {
+      await invoke(s?.page, 'program:setLive', false).catch(() => undefined)
+      await s?.close()
+    })
 
-    await stubOpenDialog(h, [folder])
-    await button(h.page, 'Browse').click()
+    test('Integrations → Services: ProPresenter output folder → Browse asks for a folder, and what is shown is then written there', async () => {
+      const folder = join(scratch, 'propresenter-out')
+      mkdirSync(folder)
+      await openPage(s, 'integrations', 'Services')
+      await switchRow(s.page, 'ProPresenter').click()
+      await expect.poll(() => setting<boolean>(s, 'integrations.proPresenter')).toBe(true)
 
-    await expect.poll(() => setting<string>(h, 'integrations.proPresenterFolder')).toBe(folder)
-    const asked = await dialogAsked(h)
-    expect(asked?.properties).toEqual(['openDirectory'])
-    expect(asked?.title).toBe('Choose a folder')
+      await stubOpenDialog(s, [folder])
+      await button(s.page, 'Browse').click()
 
-    // The folder it was given is one the integration can write into.
-    await invoke(h.page, 'program:setDisplay', null)
-    await invoke(h.page, 'program:setLive', true)
-    await invoke(h.page, 'program:show', { type: 'message', text: 'Welcome in' })
-    await expect
-      .poll(() => (existsSync(join(folder, 'autosermon-text.txt')) ? readFileSync(join(folder, 'autosermon-text.txt'), 'utf8') : ''), { timeout: 10_000 })
-      .toContain('Welcome in')
-    await invoke(h.page, 'program:setLive', false)
-  })
+      await expect.poll(() => setting<string>(s, 'integrations.proPresenterFolder')).toBe(folder)
+      const asked = await dialogAsked(s)
+      expect(asked?.properties).toEqual(['openDirectory'])
+      expect(asked?.title).toBe('Choose a folder')
 
-  test('Integrations → Services: Open reveals the chosen output folder', async () => {
-    const folder = await setting<string>(h, 'integrations.proPresenterFolder')
-    expect(folder).not.toBe('')
-    await recordShell(h)
-    await openPage(h, 'integrations', 'Services')
+      // The folder it was given is one the integration can write into.
+      await invoke(s.page, 'program:setDisplay', null)
+      await invoke(s.page, 'program:setLive', true)
+      await invoke(s.page, 'program:show', { type: 'message', text: 'Welcome in' })
+      await expect
+        .poll(() => (existsSync(join(folder, 'autosermon-text.txt')) ? readFileSync(join(folder, 'autosermon-text.txt'), 'utf8') : ''), { timeout: 10_000 })
+        .toContain('Welcome in')
+      await invoke(s.page, 'program:setLive', false)
+    })
 
-    await button(h.page, 'Open').click()
+    test('Integrations → Services: Open reveals the chosen output folder', async () => {
+      const folder = await setting<string>(s, 'integrations.proPresenterFolder')
+      expect(folder).not.toBe('')
+      await recordShell(s)
+      await openPage(s, 'integrations', 'Services')
 
-    await expect.poll(async () => (await shellCalls(h)).paths.map(normalize)).toEqual([normalize(folder)])
+      await button(s.page, 'Open').click()
+
+      await expect.poll(async () => (await shellCalls(s)).paths.map(normalize)).toEqual([normalize(folder)])
+    })
   })
 
   test('Integrations → ProPresenter import: Browse asks for a folder and scans the workspace chosen', async () => {

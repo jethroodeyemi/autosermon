@@ -7,8 +7,37 @@
  * process for — the open dialog, the shell, the clipboard.
  */
 import { expect, type Locator, type Page } from '@playwright/test'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { invoke, type Harness } from './helpers'
 import type { Settings } from '../../src/shared/types'
+
+/**
+ * A profile signed in on Standard, as the main process reads it at start.
+ *
+ * `setAccount` changes only what the window shows; what main enforces itself
+ * (ProPresenter output, the web display's route) needs the account in main.
+ */
+export function standardProfile(): string {
+  const dir = mkdtempSync(join(tmpdir(), 'autosermon-e2e-standard-'))
+  writeFileSync(
+    join(dir, 'account.json'),
+    JSON.stringify({
+      version: 1,
+      account: {
+        signedIn: true,
+        email: 'media@church.org',
+        plan: 'standard',
+        active: true,
+        usage: { credits: 0, minutes: 0, since: new Date().toISOString(), devices: 1 }
+      },
+      unreported: { credits: 0, minutes: 0 }
+    }),
+    'utf8'
+  )
+  return dir
+}
 
 /** Opens a Settings page (and a tab) the way the store does when a button asks for it. */
 export async function openPage(h: Harness, id: string, tab?: string): Promise<void> {
