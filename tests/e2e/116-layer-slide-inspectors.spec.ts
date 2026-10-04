@@ -1882,3 +1882,182 @@ test('a run of colour, gradient, dim, stroke, radius and opacity changes is one 
   expect(((await rig.savedLayer(UNT)) as TextLayer).style.color).toBe('#334455')
   expect((await rig.savedSlide()).background).toMatchObject({ type: 'image', dim: 0.6 })
 })
+
+/* ----------------------------------------------------- layer entrances */
+
+const EN_ITEM = `${P}-entrance`
+const EN = { none: `${P}-en0`, fade: `${P}-en1`, rise: `${P}-en2`, zoom: `${P}-en3` } as const
+
+/** One frame of a layer's wrapper: when, how opaque, and where it was painted. */
+interface Frame {
+  t: number
+  opacity: number
+  left: number
+  top: number
+  width: number
+}
+
+/** Starts sampling every layer under `scope` on `page`; `stopWatching` returns the frames per layer. */
+const startWatching = (page: Page, scope: string, ids: readonly string[]): Promise<void> =>
+  page.evaluate(
+    ([sel, list]) => {
+      const rows: Record<string, Frame[]> = Object.fromEntries((list as string[]).map((id) => [id, []]))
+      const sample = (): void => {
+        const root = document.querySelector(sel as string)
+        for (const id of list as string[]) {
+          const wrap = root?.querySelector<HTMLElement>(`[data-slide-layer="${id}"]`)
+          if (!wrap) continue
+          const c = getComputedStyle(wrap)
+          rows[id].push({
+            t: performance.now(),
+            opacity: parseFloat(c.opacity),
+            left: parseFloat(c.left),
+            top: parseFloat(c.top),
+            width: parseFloat(c.width)
+          })
+        }
+      }
+      const timer = window.setInterval(sample, 16)
+      ;(window as unknown as { __watch: unknown }).__watch = { rows, timer }
+      sample()
+    },
+    [scope, ids] as const
+  )
+
+const stopWatching = (page: Page): Promise<Record<string, Frame[]>> =>
+  page.evaluate(() => {
+    const w = (window as unknown as { __watch: { rows: Record<string, Frame[]>; timer: number } }).__watch
+    window.clearInterval(w.timer)
+    return w.rows
+  })
+
+test('the Animations popover: a layer entrance is chosen per layer, and Play preview plays it in the editor only', async () => {
+  test.setTimeout(600_000)
+  const at = (x: number) => ({ x, y: 400, w: 300, h: 200 })
+  await rig.putItem(EN_ITEM, `${P} Entrance`, [
+    slideOf(`${P}-en`, [
+      shapeLayer(EN.none, 'rectangle', at(100)),
+      shapeLayer(EN.fade, 'rectangle', at(500)),
+      shapeLayer(EN.rise, 'rectangle', at(900)),
+      shapeLayer(EN.zoom, 'rectangle', at(1300))
+    ])
+  ])
+  await rig.openEditor(EN_ITEM)
+  await rig.push()
+  const ids = Object.values(EN)
+  const rest: Record<string, LayerProbe['wrap']> = {}
+  const restOut: Record<string, LayerProbe['wrap']> = {}
+  for (const id of ids) {
+    rest[id] = (await rig.onCanvas(id)).wrap
+    restOut[id] = (await rig.onOutput(id)).wrap
+  }
+
+  const animations = rig.page.getByRole('button', { name: 'Animations', exact: true })
+  await animations.click()
+  const heading = rig.page.getByText('Layer entrance', { exact: true })
+  await expect(heading).toBeVisible()
+  const entrance = (id: string) => rig.page.getByTitle(`Entrance for ${id}`, { exact: true })
+  const playButton = rig.page.getByRole('button', { name: 'Play preview' })
+  await expect(rig.page.getByText('Entrances preview in the editor only', { exact: true })).toBeVisible()
+
+  // One choice per layer, every layer starting on None, and the four choices offered.
+  for (const id of ids) {
+    await expect(entrance(id)).toHaveValue('none')
+    expect(await entrance(id).locator('option').allTextContents()).toEqual(['None', 'Fade in', 'Rise', 'Zoom'])
+  }
+  await entrance(EN.fade).selectOption({ label: 'Fade in' })
+  await entrance(EN.rise).selectOption({ label: 'Rise' })
+  await entrance(EN.zoom).selectOption({ label: 'Zoom' })
+  await expect(entrance(EN.fade)).toHaveValue('fade')
+  await expect(entrance(EN.rise)).toHaveValue('rise')
+  await expect(entrance(EN.zoom)).toHaveValue('zoom')
+
+  // A choice is a preview setting: the slide is not changed by it, and there is nothing to undo.
+  await expect(rig.page.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
+  await expect(rig.page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  const before = JSON.stringify(await rig.savedSlide())
+
+  /** Plays the preview once and returns what the canvas and the output painted while it ran. */
+  const play = async (): Promise<{ canvas: Record<string, Frame[]>; output: Record<string, Frame[]> }> => {
+    await startWatching(rig.page, CANVAS, ids)
+    await startWatching(rig.out, OUTPUT, ids)
+    await playButton.click()
+    await rig.page.waitForTimeout(1_300)
+    return { canvas: await stopWatching(rig.page), output: await stopWatching(rig.out) }
+  }
+  const range = (frames: Frame[], pick: (f: Frame) => number): [number, number] => {
+    const all = frames.map(pick)
+    return [Math.min(...all), Math.max(...all)]
+  }
+  /** The first moment a layer is fully painted for good, counted from the first frame of the run. */
+  const settledAt = (frames: Frame[], t0: number): number => {
+    let i = frames.length - 1
+    while (i > 0 && frames[i - 1].opacity > 0.995) i -= 1
+    return frames[i].t - t0
+  }
+
+  const run = await play()
+  for (const id of ids) expect(run.canvas[id].length, `${id} sampled on the canvas`).toBeGreaterThan(20)
+  const unit = rest[EN.none].width / 300
+  const t0 = run.canvas[EN.none][0].t
+  const [fadeMin] = range(run.canvas[EN.fade], (f) => f.opacity)
+  const [riseMin] = range(run.canvas[EN.rise], (f) => f.opacity)
+  const [zoomMin] = range(run.canvas[EN.zoom], (f) => f.opacity)
+
+  // None does nothing: the same opacity and place in every frame.
+  for (const f of run.canvas[EN.none]) {
+    near(f.opacity, 1, 0.001)
+    near(f.top, rest[EN.none].top, 0.5)
+    near(f.width, rest[EN.none].width, 0.5)
+  }
+  // Fade in starts clear and ends opaque, without moving.
+  expect(fadeMin, 'Fade in starts nearly clear').toBeLessThan(0.5)
+  for (const f of run.canvas[EN.fade]) {
+    near(f.top, rest[EN.fade].top, 0.5)
+    near(f.width, rest[EN.fade].width, 0.5)
+  }
+  // Rise also starts clear, and starts lower than it ends.
+  expect(riseMin, 'Rise starts nearly clear').toBeLessThan(0.5)
+  const [, riseLowest] = range(run.canvas[EN.rise], (f) => f.top)
+  expect(riseLowest - rest[EN.rise].top, 'Rise starts lower').toBeGreaterThan(20 * unit)
+  for (const f of run.canvas[EN.rise]) near(f.width, rest[EN.rise].width, 0.5)
+  // Zoom starts nearly clear and small, around the same centre.
+  expect(zoomMin, 'Zoom starts nearly clear').toBeLessThan(0.5)
+  const [zoomNarrowest] = range(run.canvas[EN.zoom], (f) => f.width)
+  expect(zoomNarrowest, 'Zoom starts smaller').toBeLessThan(rest[EN.zoom].width * 0.92)
+  for (const f of run.canvas[EN.zoom]) near(f.left + f.width / 2, rest[EN.zoom].left + rest[EN.zoom].width / 2, 1)
+  // Every layer ends where it rests, and the later layers wait for the earlier: the fourth finishes last.
+  for (const id of ids) {
+    const end = run.canvas[id][run.canvas[id].length - 1]
+    near(end.opacity, 1, 0.001)
+    near(end.top, rest[id].top, 0.5)
+    near(end.width, rest[id].width, 0.5)
+  }
+  expect(settledAt(run.canvas[EN.zoom], t0)).toBeGreaterThan(settledAt(run.canvas[EN.fade], t0) + 100)
+
+  // The audience window is never told: it paints the same in every frame of the run.
+  for (const id of ids) {
+    expect(run.output[id].length, `${id} sampled on the output`).toBeGreaterThan(5)
+    for (const f of run.output[id]) {
+      near(f.opacity, 1, 0.001)
+      near(f.top, restOut[id].top, 0.5)
+      near(f.width, restOut[id].width, 0.5)
+    }
+  }
+  expect(JSON.stringify(await rig.savedSlide()), 'the saved slide has no entrance in it').toBe(before)
+
+  // Back to None, the layer stops animating; another choice replaces the first.
+  await entrance(EN.fade).selectOption({ label: 'None' })
+  await entrance(EN.rise).selectOption({ label: 'Fade in' })
+  const again = await play()
+  for (const f of again.canvas[EN.fade]) near(f.opacity, 1, 0.001)
+  const [riseAgain] = range(again.canvas[EN.rise], (f) => f.opacity)
+  expect(riseAgain).toBeLessThan(0.5)
+  const [, riseAgainLowest] = range(again.canvas[EN.rise], (f) => f.top)
+  near(riseAgainLowest, rest[EN.rise].top, 0.5)
+
+  // The choices belong to this editor only: another open of the item starts every layer on None.
+  await rig.openEditor(EN_ITEM)
+  await rig.page.getByRole('button', { name: 'Animations', exact: true }).click()
+  for (const id of ids) await expect(entrance(id)).toHaveValue('none')
+})
