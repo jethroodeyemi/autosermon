@@ -131,6 +131,17 @@ async function switchChannel(ctx: ServiceContext, setting: string): Promise<void
   }
 }
 
+/**
+ * A download that failed, still naming the release it was for.
+ *
+ * Without the version and notes the header had nothing to show and the dialog
+ * no way to say what Try again would fetch: a failed download left no way back
+ * to the update until the next check found it again.
+ */
+function downloadFailed(): UpdateStatus {
+  return { state: 'error', ...release, message: DOWNLOAD_FAILED }
+}
+
 function setStatus(next: UpdateStatus): void {
   status = next
   ctxRef?.emit({ type: 'update:status', status: next })
@@ -239,7 +250,7 @@ async function loadUpdater(ctx: ServiceContext): Promise<UpdaterLike | null> {
     })
     instance.on('error', (err: unknown) => {
       log.error('update: updater error', err)
-      setStatus({ state: 'error', message: status.state === 'downloading' ? DOWNLOAD_FAILED : CHECK_FAILED })
+      setStatus(status.state === 'downloading' ? downloadFailed() : { state: 'error', message: CHECK_FAILED })
     })
 
     updater = instance
@@ -448,7 +459,7 @@ const mod: ServiceModule = {
         await instance.downloadUpdate()
       } catch (err) {
         log.error('update: download failed', err)
-        setStatus({ state: 'error', message: DOWNLOAD_FAILED })
+        setStatus(downloadFailed())
         ctx.toast('error', DOWNLOAD_FAILED)
       }
     })
@@ -465,7 +476,7 @@ const mod: ServiceModule = {
           await instance.downloadUpdate()
         } catch (err) {
           log.error('update: download failed', err)
-          setStatus({ state: 'error', message: DOWNLOAD_FAILED })
+          setStatus(downloadFailed())
           ctx.toast('error', DOWNLOAD_FAILED)
           return
         }

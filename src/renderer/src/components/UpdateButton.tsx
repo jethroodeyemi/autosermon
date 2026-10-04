@@ -15,12 +15,16 @@ export const UpdateButton: React.FC = () => {
   const update = useStore((st) => st.update)
   const setOverlay = useStore((st) => st.setOverlay)
 
-  if (update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready' && update.state !== 'installing') {
+  // A failed check has no update to come back to; a failed download does, and its button is the way back.
+  const failed = update.state === 'error' && Boolean(update.version)
+  if (!failed && update.state !== 'available' && update.state !== 'downloading' && update.state !== 'ready' && update.state !== 'installing') {
     return null
   }
 
   const label =
-    update.state === 'installing'
+    failed
+      ? 'Update failed'
+      : update.state === 'installing'
       ? 'Restarting…'
       : update.state === 'ready'
         ? 'Restart to update'
