@@ -235,6 +235,70 @@ test.describe('Ctrl+Enter is Output On', () => {
   })
 })
 
+test.describe('the deck keys are not for a dialog', () => {
+  test.beforeEach(async () => {
+    await openDeck()
+    await store('goLiveSlide', song.id, 0)
+    await expect.poll(liveIndex).toBe(0)
+  })
+  test.afterEach(async () => {
+    await store('closeOverlays')
+    await store('setOverlay', { tourOpen: false })
+  })
+
+  test('the tour takes →, ← and Enter, and the live slide stays', async () => {
+    await store('setOverlay', { tourOpen: true })
+    const dialog = h.page.getByRole('dialog', { name: /^Tour:/ })
+    await expect(dialog).toBeVisible({ timeout: 10_000 })
+    const title = async (): Promise<string> => (await dialog.getAttribute('aria-label')) ?? ''
+    const first = await title()
+
+    await h.page.keyboard.press('ArrowRight')
+    await expect.poll(title).not.toBe(first)
+    expect(await liveIndex(), '→ in the tour moved the live slide').toBe(0)
+    const second = await title()
+    await h.page.keyboard.press('Enter')
+    await expect.poll(title).not.toBe(second)
+    expect(await liveIndex(), 'Enter in the tour moved the live slide').toBe(0)
+    await h.page.keyboard.press('ArrowLeft')
+    await expect.poll(title).toBe(second)
+    expect(await liveIndex(), '← in the tour moved the live slide').toBe(0)
+
+    await h.page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    expect(await liveIndex(), 'closing the tour moved the live slide').toBe(0)
+  })
+
+  test('Space on a dialog button presses it, and the live slide stays', async () => {
+    await store('setOverlay', { shortcutsOpen: true })
+    const dialog = h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Close', exact: true }).last().focus()
+    await h.page.keyboard.press('Space')
+    await expect(dialog).toBeHidden()
+    expect(await liveIndex(), 'Space moved the live slide instead of pressing Close').toBe(0)
+  })
+
+  test('the arrows and the section letters leave the live slide alone while a dialog has the focus', async () => {
+    await store('setOverlay', { shortcutsOpen: true })
+    const dialog = h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Edit shortcuts…' }).focus()
+    for (const key of ['ArrowRight', 'PageDown', 'c']) await h.page.keyboard.press(key)
+    await h.page.waitForTimeout(400)
+    expect(await liveIndex(), 'a key for the dialog moved the live slide').toBe(0)
+  })
+
+  test('with the dialog gone the same keys move it again', async () => {
+    await store('closeOverlays')
+    await blurFocus(h.page)
+    await h.page.keyboard.press('ArrowRight')
+    await expect.poll(liveIndex).toBe(1)
+    await h.page.keyboard.press('Space')
+    await expect.poll(liveIndex).toBe(2)
+  })
+})
+
 test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
   const accelerator = (menu: string, label: string): Promise<string | undefined> =>
     menuItem<string | undefined>([menu, label], 'accelerator')

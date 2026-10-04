@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { useStore } from '@/store'
 import { chordFromEvent, sameChord } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
-import { isTypingTarget } from '@/lib/typing'
+import { inModalDialog, isTypingTarget } from '@/lib/typing'
 import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 
 /**
@@ -12,6 +12,13 @@ import { pickMimeType, stopTakes } from '@/screens/recorder/useMediaCapture'
 export function useHotkeys(): void {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
+      /*
+       * A key something has already answered is not ours: the product tour takes
+       * →, ← and Enter to move between its steps, and a key it used must not
+       * move the live deck as well. (The editors and dialogs that keep a key to
+       * themselves stop it before it gets here.)
+       */
+      if (e.defaultPrevented) return
       const s = useStore.getState()
       const hk = s.settings?.hotkeys
       const combo = chordFromEvent(e)
@@ -51,6 +58,13 @@ export function useHotkeys(): void {
       }
 
       if (typing) return
+
+      /*
+       * The keys that move the deck are not for a control inside a dialog: Space
+       * on its focused button presses the button, and the arrows are the
+       * dialog's, not the live slide's.
+       */
+      const inDialog = inModalDialog(e.target)
 
       /*
        * "?" opens the shortcut sheet, as the account menu has always said it
@@ -125,16 +139,16 @@ export function useHotkeys(): void {
         s.setAutoLive(!s.autoLive)
       } else if (matches('nextSlide') || e.key === 'ArrowRight' || e.key === 'PageDown') {
         // Advancing the deck is the single most-used key during a service.
-        if (s.screen === 'service' || s.screen === 'verses') {
+        if (!inDialog && (s.screen === 'service' || s.screen === 'verses')) {
           e.preventDefault()
           void s.nextSlide()
         }
       } else if (matches('prevSlide') || e.key === 'ArrowLeft' || e.key === 'PageUp') {
-        if (s.screen === 'service' || s.screen === 'verses') {
+        if (!inDialog && (s.screen === 'service' || s.screen === 'verses')) {
           e.preventDefault()
           void s.prevSlide()
         }
-      } else if (s.screen === 'service') {
+      } else if (s.screen === 'service' && !inDialog) {
         // Song-section hotkeys jump to the first slide of a named group.
         const item = s.items.find((i) => i.id === s.activeItemId)
         const idx = sectionTarget(s.settings?.songs, item, e)
