@@ -290,6 +290,44 @@ export function closeStreamWindow(): void {
 
 /* ------------------------------------------------------ projection window */
 
+let quitting = false
+app.on('before-quit', () => {
+  quitting = true
+})
+
+/**
+ * Brings back a screen whose page died.
+ *
+ * An output is the one window nobody at the desk is looking at: when its page
+ * ran out of memory or was killed it stayed a blank (or sad-face) rectangle on
+ * the projector until the operator turned the screen off and on. It is loaded
+ * again, and paints what is on air from the program as any new window does. One
+ * that dies again and again is left alone rather than flickering for the whole
+ * service.
+ */
+function reviveOnCrash(win: BrowserWindow, label: string): void {
+  const crashes: number[] = []
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log.error(`windows: ${label} gone (${details.reason})`)
+    if (details.reason === 'clean-exit' || quitting || win.isDestroyed()) return
+    const now = Date.now()
+    while (crashes.length > 0 && now - crashes[0] > 60_000) crashes.shift()
+    crashes.push(now)
+    if (crashes.length > 3) {
+      log.error(`windows: ${label} keeps dying; it is left as it is`)
+      return
+    }
+    setTimeout(() => {
+      if (win.isDestroyed() || quitting) return
+      try {
+        win.webContents.reload()
+      } catch (err) {
+        log.warn(`windows: ${label} could not be loaded again`, err)
+      }
+    }, 400)
+  })
+}
+
 export function createProjectionWindow(
   outputId: string,
   displayId: number | null,
@@ -386,6 +424,7 @@ export function createProjectionWindow(
       outputDisplays.delete(outputId)
     }
   })
+  reviveOnCrash(win, `output ${outputId}`)
 
   hardenNavigation(win)
   loadPage(win, 'projection', outputId)

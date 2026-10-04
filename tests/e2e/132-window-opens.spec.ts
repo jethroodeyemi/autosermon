@@ -143,3 +143,74 @@ test('the picture of the output is the audience screen, even when a stage screen
   expect(gap.audience, 'the picture is not of the audience screen').toBeLessThan(1)
   expect(gap.stage, 'the picture is of the stage screen').toBeGreaterThan(gap.audience)
 })
+
+/* ------------------------------------------------------------ page crashes */
+
+/** Whether the output's page is alive, and what it paints; null while it is dead or gone. */
+const paintedBy = (id: string): Promise<string | null> =>
+  h.app.evaluate(async ({ BrowserWindow }, needle) => {
+    const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(needle))
+    if (!win || win.isDestroyed() || win.webContents.isCrashed()) return null
+    try {
+      // A page that is dying never answers; it is not painting anything.
+      const text = await Promise.race([
+        win.webContents.executeJavaScript('document.body.innerText'),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+      ])
+      return text === null ? null : String(text).replace(/\s+/g, ' ').trim()
+    } catch {
+      return null
+    }
+  }, `output=${encodeURIComponent(id)}`)
+
+/** Kills the page, and returns once the app has been told it died. */
+const crash = (id: string): Promise<void> =>
+  h.app.evaluate(
+    ({ BrowserWindow }, needle) =>
+      new Promise<void>((resolve) => {
+        const contents = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes(needle))!.webContents
+        contents.once('render-process-gone', () => resolve())
+        contents.forcefullyCrashRenderer()
+      }),
+    `output=${encodeURIComponent(id)}`
+  )
+
+const isDead = (id: string): Promise<boolean> =>
+  h.app.evaluate(
+    ({ BrowserWindow }, needle) =>
+      BrowserWindow.getAllWindows()
+        .find((w) => w.webContents.getURL().includes(needle))!
+        .webContents.isCrashed(),
+    `output=${encodeURIComponent(id)}`
+  )
+
+test('a screen whose page dies is loaded again and paints what is on air', async () => {
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'program:show', { type: 'message', text: 'Before the crash' })
+  const out = await invoke<Output>(h.page, 'program:addOutput', 'Crashing window', null, { windowed: true })
+  await awaitWindow(out.id)
+  await expect.poll(() => paintedBy(out.id), { timeout: 15_000 }).toContain('Before the crash')
+
+  await crash(out.id)
+  // What is put up while the page is down is what it shows when it is back.
+  await invoke(h.page, 'program:show', { type: 'message', text: 'Put up during the crash' })
+  await expect
+    .poll(() => paintedBy(out.id), { message: 'the screen stayed dead after its page crashed', timeout: 20_000 })
+    .toContain('Put up during the crash')
+})
+
+test('a screen whose page keeps dying is not loaded again for ever', async () => {
+  const out = await invoke<Output>(h.page, 'program:addOutput', 'Dying window', null, { windowed: true })
+  await awaitWindow(out.id)
+  await expect.poll(() => paintedBy(out.id), { timeout: 15_000 }).toContain('Put up during the crash')
+
+  for (let n = 1; n <= 3; n++) {
+    await crash(out.id)
+    await expect
+      .poll(() => paintedBy(out.id), { message: `crash ${n} was not recovered`, timeout: 20_000 })
+      .toContain('Put up during the crash')
+  }
+  await crash(out.id)
+  await h.page.waitForTimeout(3000)
+  expect(await isDead(out.id), 'a page that died four times in a minute was loaded again').toBe(true)
+})
