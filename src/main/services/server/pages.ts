@@ -1309,7 +1309,6 @@ body{padding:0}
 (function(){
 'use strict';
 var MAX=__MAX__;
-var MAX=__MAX__;
 var drop=document.getElementById('drop'),pick=document.getElementById('pick'),list=document.getElementById('list');
 var qsum=document.getElementById('qsum');
 drop.addEventListener('click',function(){pick.click()});

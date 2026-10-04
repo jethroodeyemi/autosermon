@@ -566,7 +566,12 @@ test('the upload page: a PIN to open it, a sign-in that ends when the PIN change
   const signedIn = await raw('POST', '/media/pin', form({ pin: '3377' }))
   expect(signedIn.status).toBe(303)
   const cookie = cookieOf(signedIn, 'as_media')
-  expect((await raw('GET', '/media', { headers: { cookie: `as_media=${cookie}` } })).text).toContain('id="drop"')
+  const page = (await raw('GET', '/media', { headers: { cookie: `as_media=${cookie}` } })).text
+  expect(page).toContain('id="drop"')
+  // What it says it takes is what it takes: pictures, videos and sound, not four file types.
+  expect(page).toContain('Photos, videos and audio')
+  expect(page).toContain('accept="image/*,video/*,audio/*"')
+  expect(page.match(/var MAX=/g), 'the size limit is set once').toHaveLength(1)
 
   // Four phones send a picture with the same name at the same moment: every one is kept.
   const before = (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).media.length

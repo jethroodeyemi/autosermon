@@ -782,7 +782,7 @@ export const createHttpApp = (deps: HttpDeps): Express => {
       mediaPage({
         version: deps.version,
         maxBytes: MAX_UPLOAD_BYTES,
-        accept: 'JPG, PNG, MP4, MOV',
+        accept: 'Photos, videos and audio',
         deviceName: ctx.settings().account.deviceName
       })
     )
