@@ -403,3 +403,69 @@ test('tracking paints at the size the words are fitted to, not the size of the b
   await expect.poll(() => trackingRatio(liveLeaf), { timeout: 5_000 }).toBeGreaterThan(0.29)
   expect(await trackingRatio(liveLeaf)).toBeLessThan(0.31)
 })
+
+/** Settings › Themes › Stage. */
+const stageThemesTab = async (): Promise<void> => {
+  await h.page.evaluate(() => {
+    const S = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, tab?: string) => void } } }).__STORE__
+    S.getState().setSettingsPage('themes', 'Stage')
+  })
+}
+const layoutsNow = (): Promise<StageLayout[]> =>
+  invoke<{ stageLayouts: StageLayout[] }>(h.page, 'library:snapshot').then((s) => s.stageLayouts)
+const card = (id: string): Locator => h.page.locator(`[data-stage-layout-card="${id}"]`)
+
+test('Settings › Themes › Stage: + New layout, Edit, Duplicate, Rename and Delete, and "used by"', async () => {
+  await goTo(h.page, 'service')
+  await stageThemesTab()
+  await expect(card(LAYOUT)).toBeVisible()
+  await expect(card(LAYOUT)).toContainText(STAGE.name)
+  await expect(card(LAYOUT2)).not.toContainText(STAGE.name)
+
+  // + New layout (the header action, before the grid's own tile): a blank layout, opened in the editor at once.
+  const before = (await layoutsNow()).map((l) => l.id)
+  await h.page.getByRole('button', { name: '+ New layout', exact: true }).first().click()
+  await expect(editor()).toBeVisible()
+  const madeId = (await layoutsNow()).map((l) => l.id).find((id) => !before.includes(id))!
+  await leaveEditor()
+  await expect(card(madeId)).toBeVisible()
+
+  // Card ✎ opens the editor on it.
+  await card(madeId).locator('button[title="Edit"]').click()
+  await expect(editor().locator(`[data-stage-layout="${madeId}"]`)).toHaveAttribute('aria-pressed', 'true')
+  await leaveEditor()
+
+  // Card ⧉ duplicates it.
+  const countBefore = (await layoutsNow()).length
+  await card(madeId).locator('button[title="Duplicate"]').click()
+  await expect.poll(async () => (await layoutsNow()).length).toBe(countBefore + 1)
+  const copyId = (await layoutsNow()).map((l) => l.id).find((id) => id !== madeId && !before.includes(id))!
+
+  // Menu Rename.
+  await card(copyId).click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Rename', exact: true }).click()
+  await expect(h.page.getByRole('dialog')).toBeVisible()
+  await h.page.getByRole('dialog').locator('input').fill(`${P} renamed layout`)
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
+  await expect(card(copyId)).toContainText(`${P} renamed layout`)
+
+  // Menu Delete, with a confirm; nothing is using it so there is nothing to reset.
+  await card(copyId).click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await expect(h.page.getByRole('dialog')).toContainText('renamed layout')
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await layoutsNow()).some((l) => l.id === copyId)).toBe(false)
+
+  // Delete on a layout a stage screen uses resets that screen first.
+  await invoke(h.page, 'program:stageLayout', STAGE.id, madeId)
+  await stageThemesTab()
+  await expect(card(madeId)).toContainText(STAGE.name)
+  await card(madeId).click({ button: 'right' })
+  await h.page.getByRole('menuitem', { name: 'Delete', exact: true }).click()
+  await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect.poll(async () => (await layoutsNow()).some((l) => l.id === madeId)).toBe(false)
+  expect((await invoke<Output[]>(h.page, 'program:outputs')).find((o) => o.id === STAGE.id)?.stageLayoutId).toBeNull()
+  // Put the fixture layout back, for whichever test runs after this one.
+  await invoke(h.page, 'program:stageLayout', STAGE.id, LAYOUT)
+  await goTo(h.page, 'service')
+})
