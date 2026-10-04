@@ -10,7 +10,8 @@
  */
 import { expect, test } from '@playwright/test'
 import { chordToAccelerator } from '../../src/shared/accelerator'
-import { DEFAULT_HOTKEYS, makeId, textSlide } from '../../src/shared/defaults'
+import { DEFAULT_HOTKEYS, SONG_GROUPS, makeId, textSlide } from '../../src/shared/defaults'
+import { FIXED_CHORDS, type KeyPlatform } from '../../src/shared/keyClash'
 import type { ProgramState, ServiceItem, Slide } from '../../src/shared/types'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import { MOD, blurFocus, nativeKey } from './keys'
@@ -641,5 +642,230 @@ test.describe('the Edit menu', () => {
     await chooseMenu('Edit', 'Select All')
     await chooseMenu('Edit', 'Delete')
     await expect(field).toHaveValue('')
+  })
+})
+
+/* ---------------------------------------------------------------- Settings → Hotkeys */
+
+test.describe('Settings → Hotkeys records a key', () => {
+  type Hotkeys = Record<string, { key: string; enabled: boolean }>
+  const saved = (): Promise<Hotkeys> => storeState<Hotkeys>(h.page, 'settings.hotkeys')
+  const resetKeys = (): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', {
+      hotkeys: DEFAULT_HOTKEYS,
+      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
+    })
+  /** A shortcut's row: the checkbox that turns it on is the one control that names it. */
+  const row = (label: string) => h.page.getByLabel(`Enable ${label}`).locator('xpath=..')
+  const toast = (text: string | RegExp) => h.page.getByRole('status').filter({ hasText: text })
+
+  test.beforeEach(async () => {
+    await resetKeys()
+    await store('closeOverlays')
+    await store('setSettingsPage', 'hotkeys')
+    await expect(h.page.getByLabel('Enable Blackout')).toBeVisible({ timeout: 8000 })
+    await expect.poll(async () => (await saved()).blackout?.key).toBe('Shift+B')
+    await blurFocus(h.page)
+    // A toast stays 4 s, so the last test's would answer for this one's.
+    while ((await h.page.getByTitle('Dismiss').count()) > 0) await h.page.getByTitle('Dismiss').first().click({ timeout: 2000 }).catch(() => undefined)
+    await expect(h.page.getByRole('status')).toHaveCount(0)
+    await actions()
+  })
+  test.afterAll(async () => {
+    await resetKeys()
+    await goTo(h.page, 'service')
+  })
+
+  test('Set takes the next chord, and a modifier on its own does not end it', async () => {
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await expect(row('Blackout').getByText('Press keys…')).toBeVisible()
+    await h.page.keyboard.down('Shift')
+    await h.page.keyboard.down('Alt')
+    await expect(row('Blackout').getByText('Press keys…'), 'a modifier alone ended the recording').toBeVisible()
+    await h.page.keyboard.press('L')
+    await h.page.keyboard.up('Alt')
+    await h.page.keyboard.up('Shift')
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+Alt+L')
+    await expect(row('Blackout').locator('kbd')).toHaveText(process.platform === 'darwin' ? 'Shift Alt L' : 'Shift + Alt + L')
+    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+    // Nothing else happened to the program while the key was being recorded.
+    expect((await program()).blackout).toBe(false)
+  })
+
+  test('Escape and Cancel stop recording and change nothing', async () => {
+    const set = row('Blackout').getByRole('button', { name: 'Set' })
+    await set.click()
+    await h.page.keyboard.press('Escape')
+    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+    await set.click()
+    await row('Blackout').getByRole('button', { name: 'Cancel' }).click()
+    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+    expect((await saved()).blackout.key).toBe('Shift+B')
+  })
+
+  test('a key another shortcut has is refused, and the shortcut keeps its own', async () => {
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('Shift+X')
+    await expect(toast(/is already used by Clear output/)).toBeVisible()
+    expect((await saved()).blackout.key).toBe('Shift+B')
+    await expect(row('Blackout').getByText('Press keys…')).toHaveCount(0)
+  })
+
+  test('a shortcut that is off does not hold its key', async () => {
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'Shift+X', enabled: false } } })
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('Shift+X')
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+X')
+  })
+
+  test('a menu command’s key is refused, and the menu does not run it', async () => {
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await nativeKey(h, 'N', [MOD])
+    await expect(toast(/is already used by New Item/)).toBeVisible()
+    expect((await saved()).blackout.key).toBe('Shift+B')
+    expect(await actions(), 'the menu ran New Item while its key was being recorded').toEqual([])
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await nativeKey(h, 'Return', [MOD])
+    await expect(toast(/is already used by Output On/)).toBeVisible()
+    expect(await actions()).toEqual([])
+  })
+
+  test('Alt and a menu’s letter is the title bar’s, and is refused too', async () => {
+    test.skip(process.platform === 'darwin', 'a Mac has no title bar menus')
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('Alt+F')
+    await expect(toast(/Alt \+ F is already used by the File menu/)).toBeVisible()
+    await expect(h.page.getByRole('menu', { name: 'File' }), 'the File menu opened under the recorder').toHaveCount(0)
+    expect((await saved()).blackout.key).toBe('Shift+B')
+  })
+
+  test('a song section’s key is refused while the section has it', async () => {
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('C')
+    await expect(toast(/C is already used by Chorus/)).toBeVisible()
+    expect((await saved()).blackout.key).toBe('Shift+B')
+    // The section keys also answer to Shift, but a shortcut with Shift comes first, as Clear slide does.
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('Shift+J')
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+J')
+  })
+
+  test('the slide arrows are for Next and Previous slide', async () => {
+    await row('Next slide').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('ArrowRight')
+    await expect.poll(async () => (await saved()).nextSlide.key).toBe('ArrowRight')
+    await row('Blackout').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('ArrowLeft')
+    await expect(toast(/is already used by Previous slide/)).toBeVisible()
+    expect((await saved()).blackout.key).toBe('Shift+B')
+  })
+
+  test('Slide search and Settings need Ctrl or Alt, or a function key: they work inside a text box', async () => {
+    await row('Slide search').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('K')
+    await expect(toast(/Slide search needs/)).toBeVisible()
+    expect((await saved()).slideSearch.key).toBe('Mod+K')
+    await row('Settings').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('Shift+J')
+    await expect(toast(/Settings needs/)).toBeVisible()
+    expect((await saved()).openSettings.key).toBe('Mod+,')
+    await row('Settings').getByRole('button', { name: 'Set' }).click()
+    await h.page.keyboard.press('F9')
+    await expect.poll(async () => (await saved()).openSettings.key).toBe('F9')
+  })
+
+  test('turning a shortcut on gives its key back, and is refused when someone has it now', async () => {
+    await invoke(h.page, 'settings:patch', { hotkeys: { clearOutput: { key: 'Shift+X', enabled: false }, blackout: { key: 'Shift+X', enabled: true } } })
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+X')
+    // Clicked, not checked: Playwright's check() fails when the box rightly stays as it was.
+    await h.page.getByLabel('Enable Clear output').click()
+    await expect(toast(/Shift \+ X is already used by Blackout/)).toBeVisible()
+    expect((await saved()).clearOutput.enabled).toBe(false)
+    await expect(h.page.getByLabel('Enable Clear output')).not.toBeChecked()
+
+    await h.page.getByLabel('Enable Blackout').click()
+    await expect.poll(async () => (await saved()).blackout.enabled).toBe(false)
+    await h.page.getByLabel('Enable Clear output').click()
+    await expect.poll(async () => (await saved()).clearOutput.enabled).toBe(true)
+    await h.page.getByLabel('Enable Blackout').click()
+    await expect(toast(/Shift \+ X is already used by Clear output/)).toBeVisible()
+    expect((await saved()).blackout.enabled).toBe(false)
+  })
+
+  test('Reset to defaults asks first, and keeps the voice switch as it is', async () => {
+    await invoke(h.page, 'settings:patch', { hotkeys: { blackout: { key: 'Shift+J', enabled: true }, voiceSlideControl: { key: '', enabled: true } } })
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+J')
+    await h.page.getByRole('button', { name: 'Reset to defaults' }).click()
+    const dialog = h.page.getByRole('dialog').filter({ hasText: 'Reset shortcuts' })
+    await expect(dialog).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect((await saved()).blackout.key, 'Cancel reset the shortcuts').toBe('Shift+J')
+
+    await h.page.getByRole('button', { name: 'Reset to defaults' }).click()
+    await dialog.getByRole('button', { name: 'Reset', exact: true }).click()
+    await expect.poll(async () => (await saved()).blackout.key).toBe('Shift+B')
+    expect((await saved()).voiceSlideControl.enabled, 'Reset turned the voice commands off').toBe(true)
+    await expect(toast('Shortcuts reset.')).toBeVisible()
+  })
+
+  test('the Screen commands switch turns the voice commands on and off', async () => {
+    const voice = async (): Promise<boolean> => (await saved()).voiceSlideControl?.enabled ?? false
+    expect(await voice()).toBe(false)
+    await h.page.getByTitle(/^Screen commands/).click()
+    await expect.poll(voice).toBe(true)
+    await h.page.getByTitle(/^Screen commands/).click()
+    await expect.poll(voice).toBe(false)
+  })
+})
+
+/* ---------------------------------------------------------------- the list of taken keys */
+
+test.describe('the keys Settings refuses', () => {
+  const chordOf = (accelerator: string): string | null => {
+    const mods: string[] = []
+    let key = ''
+    let ctrl = false
+    let cmd = false
+    for (const part of accelerator.split('+')) {
+      if (/^(Ctrl|Control)$/i.test(part)) ctrl = true
+      else if (/^(Cmd|Command)$/i.test(part)) cmd = true
+      else if (/^(CmdOrCtrl|CommandOrControl)$/i.test(part)) mods.push('Mod')
+      else if (/^shift$/i.test(part)) mods.push('Shift')
+      else if (/^(alt|option)$/i.test(part)) mods.push('Alt')
+      else key = part
+    }
+    // Control and Command together (Toggle Full Screen on a Mac) is a chord the recorder cannot write.
+    if (ctrl && cmd) return null
+    if (ctrl || cmd) mods.push('Mod')
+    const named: Record<string, string> = { Return: 'Enter', Plus: '+', Esc: 'Escape', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }
+    const spelled = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+    return [...['Mod', 'Shift', 'Alt'].filter((m) => mods.includes(m)), spelled].join('+')
+  }
+
+  test('every shortcut the menu carries is one the Hotkeys page knows is taken', async () => {
+    const found = await h.app.evaluate(({ Menu }) => {
+      const out: Array<{ label: string; accelerator: string }> = []
+      const walk = (items: Electron.MenuItem[]): void => {
+        for (const item of items) {
+          const own = typeof item.accelerator === 'string' ? item.accelerator : undefined
+          const role = (item as unknown as { getDefaultRoleAccelerator?: () => string | undefined }).getDefaultRoleAccelerator?.()
+          const accelerator = own ?? role
+          // Reload and the developer tools are not in a released copy; Find Slide and Settings are the hotkeys.
+          const skip = ['reload', 'forcereload', 'toggledevtools'].includes(String(item.role).toLowerCase())
+          if (accelerator && !skip && !['Find Slide…', 'Settings…'].includes(item.label)) out.push({ label: item.label, accelerator })
+          if (item.submenu) walk(item.submenu.items)
+        }
+      }
+      walk(Menu.getApplicationMenu()?.items ?? [])
+      return out
+    })
+    expect(found.length, 'the menu carries shortcuts').toBeGreaterThan(10)
+    const here = FIXED_CHORDS.filter((f) => !f.platforms || f.platforms.includes(process.platform as KeyPlatform)).map((f) => f.chord.toLowerCase())
+    const missing = found.filter((f) => {
+      const chord = chordOf(f.accelerator)
+      return chord !== null && !here.includes(chord.toLowerCase())
+    })
+    expect(missing, 'menu shortcuts missing from FIXED_CHORDS (shared/keyClash.ts)').toEqual([])
   })
 })

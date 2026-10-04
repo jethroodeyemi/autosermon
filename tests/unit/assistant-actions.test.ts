@@ -534,6 +534,21 @@ describe('settings', () => {
     await act('set_hotkey', { action: 'blackout', key: 'Shift+K' })
     expect(app.settings.hotkeys.blackout.key).toBe('Shift+K')
   })
+
+  it('refuses the keys the Hotkeys page refuses', async () => {
+    // A menu command, a title bar menu and a song section's key are taken before any hotkey is.
+    await expect(act('set_hotkey', { action: 'blackout', key: 'Ctrl+N' })).rejects.toThrow(/already the shortcut for New Item/)
+    await expect(act('set_hotkey', { action: 'blackout', key: 'C' })).rejects.toThrow(/already the shortcut for Chorus/)
+    // Find Slide works inside a text box, so a letter alone would open it while typing.
+    await expect(act('set_hotkey', { action: 'slideSearch', key: 'K' })).rejects.toThrow(/needs Ctrl, Alt or a function key/)
+    // Turning one on gives its key back.
+    await act('set_hotkey', { action: 'blackout', enabled: false })
+    await act('set_hotkey', { action: 'blackout', key: 'Ctrl+Shift+J' })
+    expect(app.settings.hotkeys.blackout).toEqual({ key: 'Mod+Shift+J', enabled: false })
+    await act('set_hotkey', { action: 'clearOutput', enabled: false })
+    await act('set_hotkey', { action: 'blackout', key: 'Shift+X', enabled: true })
+    await expect(act('set_hotkey', { action: 'clearOutput', enabled: true })).rejects.toThrow(/already the shortcut for blackout/)
+  })
 })
 
 /* ---------------------------------------------------------------- reads */

@@ -22,6 +22,7 @@ import { createPortal } from 'react-dom'
 import type { AppMenuItem } from '@shared/chrome'
 import { TITLE_BAR_HEIGHT } from '@shared/chrome'
 import { cx } from '@/components/ui'
+import { keyCaptureActive } from '@/lib/keyCapture'
 import u from '@/components/ui/ui.module.css'
 import s from './titlebar.module.css'
 
@@ -127,6 +128,8 @@ export const TitleBar: React.FC = () => {
   const keyHandler = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keyHandler.current = (e: KeyboardEvent): void => {
     if (!open) {
+      // A Set button waiting for a key takes Alt+F like any other (lib/keyCapture.ts).
+      if (keyCaptureActive()) return
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.key.length !== 1) return
       const i = menus.findIndex((m) => m.mnemonic === e.key.toUpperCase())
       if (i < 0) return

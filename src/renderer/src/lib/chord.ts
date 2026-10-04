@@ -29,6 +29,13 @@ export const sameChord = (a: string | null, b: string | null): boolean =>
 /** A Mac, where ⌘ does what Ctrl does everywhere else. */
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.userAgent)
 
+/** Which computer's menu and title bar the keys are checked against (shared/keyClash.ts). */
+export const keyPlatform: 'win32' | 'darwin' | 'linux' = isMac
+  ? 'darwin'
+  : typeof navigator !== 'undefined' && /Windows/.test(navigator.userAgent)
+    ? 'win32'
+    : 'linux'
+
 /** How each key is labelled: [on a Mac, everywhere else]. */
 const LABELS: Record<string, [string, string]> = {
   Mod: ['⌘', 'Ctrl'],
