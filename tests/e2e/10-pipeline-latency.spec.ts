@@ -156,6 +156,13 @@ test.describe('online detection budget', () => {
       ai: { defaultProvider: 'gemini', defaultModel: 'gemini-flash-latest' },
       bible: { paraphrase: { mode: 'online' } }
     })
+    /*
+     * Verse matching ready, as on a church's computer, where the app prepared
+     * it long before the first paraphrase. This profile is new, so it is built
+     * now; a query in those first seconds falls back to the words alone (and,
+     * on a busy machine, here found "strength to strength", Psalm 84:7).
+     */
+    expect((await invoke<{ ok: boolean }>(h.page, 'bible:buildIndex', 'KJV')).ok).toBe(true)
 
     // Assert the ANSWER as well as the clock. Timing alone would pass while
     // the call silently fell back to the lexical index, which is exactly the

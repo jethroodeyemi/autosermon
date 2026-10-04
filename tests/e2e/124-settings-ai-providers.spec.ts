@@ -249,6 +249,8 @@ test.describe('Provider cards', () => {
 
   test('Test: a working provider says Connected with its time and models, and the screen toasts once', async () => {
     await saveKey('OpenAI', 'sk-spec-not-a-real-key')
+    // The test before pressed Test too: its toast goes first, so the one counted is this press's.
+    await expect(toast(h.page, 'OpenAI connected. 2 models available.')).toHaveCount(0)
     await button(card('OpenAI'), 'Test').click()
 
     await expect(card('OpenAI').getByText('Connected', { exact: true })).toBeVisible()

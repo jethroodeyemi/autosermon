@@ -255,8 +255,11 @@ test.describe('an upgrade note points the operator onward', () => {
   /** Puts AutoSermon Cloud in use as the AI provider, as a signed-in desk would have it. */
   const onCloud = async (): Promise<void> => {
     await invoke(h.page, 'settings:patch', { ai: { defaultProvider: 'cloud' } })
-    await h.page.evaluate(() => {
-      const s = window.__STORE__ as unknown as { setState: (x: unknown) => void }
+    // The window takes the change in and reads its providers again; the list set below must come after that read.
+    await expect.poll(() => storeState<string>(h.page, 'settings.ai.defaultProvider')).toBe('cloud')
+    await h.page.evaluate(async () => {
+      const s = window.__STORE__ as unknown as { getState: () => { refreshProviders: () => Promise<void> }; setState: (x: unknown) => void }
+      await s.getState().refreshProviders()
       s.setState({ aiProviders: [{ id: 'cloud', name: 'AutoSermon Cloud', configured: true, models: [] }] })
     })
   }
