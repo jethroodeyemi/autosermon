@@ -688,11 +688,19 @@ test.describe('the inline translation syntax', () => {
     await h.page.getByLabel('Bible search').fill('Psalm 23:1 KJV/T40A')
     await h.page.getByLabel('Bible search').press('Enter')
 
-    await expect.poll(async () => storeState<{ ref: string } | null>(h.page, 'compareOpen')).toEqual({
-      ref: 'Psalm 23:1'
+    // Carries the pair through explicitly now (bug 13): the compare view used
+    // to seed itself from [translation, ...starred] regardless, which both
+    // silently made the first listed version ("KJV" here) the new default —
+    // harmless in this particular case since KJV already was the default —
+    // and dropped the second ("T40A") whenever it was not also starred.
+    await expect.poll(async () => storeState<{ ref: string; translations?: string[] } | null>(h.page, 'compareOpen')).toEqual({
+      ref: 'Psalm 23:1',
+      translations: ['KJV', 'T40A']
     })
+    expect(await storeState<string>(h.page, 'translation'), 'comparing changed the default translation').toBe('KJV')
     expect(await storeState<unknown[]>(h.page, 'chatEntries'), 'a comparison is not a search').toHaveLength(0)
     await expect(h.page.getByRole('status').filter({ hasText: /Comparing KJV and T40A/i })).toBeVisible()
+    await expect(h.page.getByRole('dialog').locator('[class*="cmpCard"]').filter({ hasText: 'T40A' })).toBeVisible()
 
     await h.page.keyboard.press('Escape')
     await expect.poll(async () => storeState<unknown>(h.page, 'compareOpen')).toBeNull()
