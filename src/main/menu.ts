@@ -7,13 +7,18 @@
  * The menu is rebuilt whenever the display topology changes so the
  * Output ▸ Choose display submenu stays truthful.
  */
-import { app, BrowserWindow, Menu, shell, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, Menu, shell, type BaseWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import { chordToAccelerator } from '../shared/accelerator'
 import type { AppMenuItem, EditCommand } from '../shared/chrome'
 import type { ServiceContext } from './context'
 import { onMainEvent } from './ipc'
 import { log } from './log'
-import { listDisplays, onDisplaysChanged } from './windows'
+import { listDisplays, onDisplaysChanged, zoomWindow } from './windows'
+
+/** A menu item's window, which the type widens past BrowserWindow, as zoomWindow wants it. */
+function zoomWindowIfReal(win: BaseWindow | undefined, step: number | null): void {
+  if (win instanceof BrowserWindow) zoomWindow(win, step)
+}
 
 const DOCS_URL = 'https://autosermon.app/docs'
 const ISSUES_URL = 'https://autosermon.app/contact'
@@ -178,9 +183,13 @@ export function buildMenu(ctx: ServiceContext): void {
       ...(app.isPackaged
         ? []
         : ([{ role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' }, { type: 'separator' }] as MenuItemConstructorOptions[])),
-      { role: 'resetZoom' },
-      { role: 'zoomIn' },
-      { role: 'zoomOut' },
+      // windows.ts's own zoom, not the zoomIn/zoomOut/resetZoom roles: it keeps the level readable
+      // and the window buttons the title row's height, neither of which a role can be told to do.
+      { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: (_item, win) => zoomWindowIfReal(win, null) },
+      // Ctrl+Plus needs Shift on most keyboards; Ctrl+= is the same key, unshifted, and zooms in too.
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', visible: false, click: (_item, win) => zoomWindowIfReal(win, 0.5) },
+      { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: (_item, win) => zoomWindowIfReal(win, -0.5) },
       { type: 'separator' },
       { role: 'togglefullscreen' }
     ]
