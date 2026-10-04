@@ -46,6 +46,8 @@ export interface SlideViewProps {
   timerSeconds?: number
   timerLabel?: string
   timerActive?: boolean
+  /** The Timer screen's own "Hide from display": a timer layer and a {Timer} token both honour it, the way the corner timer does. */
+  timerHidden?: boolean
   /** Resolves a media asset id to a loadable URL. */
   resolveAsset?: (id: string) => string | undefined
   /**
@@ -172,8 +174,9 @@ const MessageBody: React.FC<{
   text: string
   values: Record<string, string>
   timerSeconds: number
+  timerHidden?: boolean
   reserve: boolean
-}> = ({ text, values, timerSeconds, reserve }) => (
+}> = ({ text, values, timerSeconds, timerHidden, reserve }) => (
   <>
     {messageParts(text).map((part, i) =>
       part.kind === 'text' ? (
@@ -181,7 +184,7 @@ const MessageBody: React.FC<{
       ) : part.kind === 'field' ? (
         <React.Fragment key={i}>{fieldValue(values, part.name)}</React.Fragment>
       ) : part.token === 'timer' ? (
-        <LiveValue key={i} token="timer" value={formatTimer(timerSeconds)} reserve={reserve} />
+        timerHidden ? null : <LiveValue key={i} token="timer" value={formatTimer(timerSeconds)} reserve={reserve} />
       ) : (
         <ClockValue key={i} reserve={reserve} />
       )
@@ -388,13 +391,14 @@ const TextLayerView: React.FC<{
   clock?: number
   message?: { text: string; values: Record<string, string> }
   timerSeconds: number
+  timerHidden?: boolean
   deferFit?: boolean
-}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, deferFit }) => {
+}> = ({ layer, scale, editing, onEditText, clock, message, timerSeconds, timerHidden, deferFit }) => {
   const scroll = editing ? null : activeScroll(layer)
   if (scroll) {
     const words = scrollingText(message ? message.text : layer.text, scroll)
     const body = message ? (
-      <MessageBody text={words} values={message.values} timerSeconds={timerSeconds} reserve />
+      <MessageBody text={words} values={message.values} timerSeconds={timerSeconds} timerHidden={timerHidden} reserve />
     ) : (
       renderHighlighted(words, layer.highlights, layer.style.highlightColor)
     )
@@ -408,6 +412,7 @@ const TextLayerView: React.FC<{
       onEditText={onEditText}
       message={message}
       timerSeconds={timerSeconds}
+      timerHidden={timerHidden}
       deferFit={deferFit}
     />
   )
@@ -420,8 +425,9 @@ const StillText: React.FC<{
   onEditText?: (id: string, text: string) => void
   message?: { text: string; values: Record<string, string> }
   timerSeconds: number
+  timerHidden?: boolean
   deferFit?: boolean
-}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, deferFit }) => {
+}> = ({ layer: authored, scale, editing, onEditText, message, timerSeconds, timerHidden, deferFit }) => {
   /*
    * A message's words stand in for the box's own. For fitting, the live
    * values count as placeholders of their usual width: the fit follows what
@@ -498,7 +504,7 @@ const StillText: React.FC<{
         }}
       >
         {message ? (
-          <MessageBody text={message.text} values={message.values} timerSeconds={timerSeconds} reserve={false} />
+          <MessageBody text={message.text} values={message.values} timerSeconds={timerSeconds} timerHidden={timerHidden} reserve={false} />
         ) : layer.style.list === 'none'
           ? renderHighlighted(layer.text, layer.highlights, layer.style.highlightColor)
           : (
@@ -641,6 +647,7 @@ const LayerView: React.FC<{
   timerSeconds: number
   timerLabel?: string
   timerActive: boolean
+  timerHidden?: boolean
   resolveAsset?: (id: string) => string | undefined
   editing: boolean
   onEditText?: (id: string, text: string) => void
@@ -648,7 +655,7 @@ const LayerView: React.FC<{
   message?: { text: string; values: Record<string, string> }
   still?: boolean
   deferFit?: boolean
-}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, resolveAsset, editing, onEditText, clock, message, still, deferFit }) => {
+}> = ({ layer, scale, timerSeconds, timerLabel, timerActive, timerHidden, resolveAsset, editing, onEditText, clock, message, still, deferFit }) => {
   switch (layer.kind) {
     case 'text':
       return (
@@ -660,11 +667,15 @@ const LayerView: React.FC<{
           clock={clock}
           message={message}
           timerSeconds={timerSeconds}
+          timerHidden={timerHidden}
           deferFit={deferFit}
         />
       )
 
     case 'timer': {
+      // The Timer screen's "Hide from display" removes the layer entirely,
+      // the way it already removes the corner timer — not a blank box.
+      if (timerHidden) return null
       if (layer.hideWhenInactive && !timerActive) return null
       const overrun = timerSeconds < 0
       // hms() divides out the hours rather than reading them off a Date, which
@@ -810,6 +821,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
   timerSeconds = 0,
   timerLabel,
   timerActive = false,
+  timerHidden = false,
   resolveAsset,
   transparency,
   still,
@@ -906,6 +918,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
               editing={editingLayerId === layer.id}
               onEditText={onEditText}

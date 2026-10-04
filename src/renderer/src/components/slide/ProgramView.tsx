@@ -324,6 +324,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
           timerActive={timerActive}
+          timerHidden={timerHidden}
           resolveAsset={resolveAsset}
         />
       )
@@ -495,6 +496,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
             />
           )}
@@ -516,6 +518,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
               timerActive={timerActive}
+              timerHidden={timerHidden}
               resolveAsset={resolveAsset}
             />
           )}

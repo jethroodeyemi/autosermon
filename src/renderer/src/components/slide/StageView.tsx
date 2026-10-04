@@ -586,6 +586,7 @@ const StageScreen: React.FC<StageViewProps> = ({
                 timerSeconds={timerSeconds}
                 timerLabel={timerLabel}
                 timerActive={timerActive}
+                timerHidden={timerHidden}
                 resolveAsset={resolveAsset}
               />
             ) : null}
