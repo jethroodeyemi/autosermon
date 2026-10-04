@@ -10,8 +10,9 @@
 import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
 import type { AppMenuItem } from '../shared/chrome'
 import type { ServiceContext } from './context'
+import { requestQuit } from './closeGuard'
 import { log } from './log'
-import { listDisplays, onDisplaysChanged } from './windows'
+import { getMainWindow, listDisplays, onDisplaysChanged } from './windows'
 
 const DOCS_URL = 'https://autosermon.app/docs'
 const ISSUES_URL = 'https://autosermon.app/contact'
@@ -93,7 +94,8 @@ export function buildMenu(ctx: ServiceContext): void {
             { type: 'separator' },
             { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings:open') },
             { type: 'separator' },
-            { role: 'quit', label: 'Exit' }
+            // Not the quit role: with an editor's edits unsaved, leaving asks first (closeGuard.ts).
+            { label: 'Exit', accelerator: process.platform === 'win32' ? undefined : 'CmdOrCtrl+Q', click: () => requestQuit(getMainWindow()) }
           ] as MenuItemConstructorOptions[]))
     ]
   }
@@ -208,7 +210,7 @@ export function buildMenu(ctx: ServiceContext): void {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit', label: 'Quit AutoSermon' }
+        { label: 'Quit AutoSermon', accelerator: 'Cmd+Q', click: () => requestQuit(getMainWindow()) }
       ]
     })
   }

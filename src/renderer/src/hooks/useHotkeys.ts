@@ -34,7 +34,7 @@ export function useHotkeys(): void {
         if (s.searchOpen || s.editorOpen || s.layoutOpen || s.mediaModal || s.translationsModal ||
             s.quickImportOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
           e.preventDefault()
-          s.closeOverlays()
+          s.closeOverlays(true)
           return
         }
         if (s.assistantOpen) {

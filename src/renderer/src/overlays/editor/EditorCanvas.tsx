@@ -63,6 +63,8 @@ const mappingFor = (surface: Surface): Mapping => {
 export const GRID = 10
 const CENTER_SNAP = 8
 const MIN_SIZE = 24
+/** Screen pixels a press has to travel before it is a drag: a click with a hand that is not quite still moves nothing. */
+const DRAG_SLOP = 3
 const ENTRANCE_MS = 520
 const ENTRANCE_STAGGER = 120
 
@@ -103,12 +105,24 @@ type Drag =
       kind: 'move'
       ids: string[]
       start: { x: number; y: number }
+      /** Where the pointer went down on the screen, for the slop. */
+      origin: { x: number; y: number }
       rects: Record<string, Rect>
       moved: boolean
       /** A Shift, Command or Ctrl click on a picked layer: taken out of the selection if it is not dragged. */
       takeOut?: boolean
+      /** A Shift, Command or Ctrl click: the picked layers stay picked when it is not dragged. */
+      adding?: boolean
     }
-  | { kind: 'resize'; id: string; handle: HandleId; start: { x: number; y: number }; rect: Rect; moved: boolean }
+  | {
+      kind: 'resize'
+      id: string
+      handle: HandleId
+      start: { x: number; y: number }
+      origin: { x: number; y: number }
+      rect: Rect
+      moved: boolean
+    }
   | { kind: 'marquee'; start: { x: number; y: number }; additive: boolean }
   | { kind: 'pan'; startX: number; startY: number; left: number; top: number }
 
@@ -270,6 +284,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       }
 
       if (d.kind === 'move') {
+        if (!d.moved && Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) < DRAG_SLOP) return
+        d.moved = true
         let dx = pt.x - d.start.x
         let dy = pt.y - d.start.y
         const anchor = d.rects[d.ids[0]]
@@ -287,17 +303,24 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           if (onH) dy += CANVAS.height / 2 - cy
           setGuides((g) => (g.v === onV && g.h === onH ? g : { v: onV, h: onH }))
         }
-        if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) d.moved = true
+        // Only a layer that is somewhere new is a change: the same place is not an undo step, or unsaved work.
+        let changed = false
         const next = layersRef.current.map((l) => {
           const from = d.rects[l.id]
           if (!from) return l
-          return withRect(l, { ...from, x: round(from.x + dx), y: round(from.y + dy) })
+          const x = round(from.x + dx)
+          const y = round(from.y + dy)
+          if (x === l.rect.x && y === l.rect.y) return l
+          changed = true
+          return withRect(l, { ...from, x, y })
         })
-        onLayersChange(next, `move:${d.ids.join(',')}`)
+        if (changed) onLayersChange(next, `move:${d.ids.join(',')}`)
         return
       }
 
       // resize
+      if (!d.moved && Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) < DRAG_SLOP) return
+      d.moved = true
       const r = d.rect
       let { x, y, w, h } = r
       const right = r.x + r.w
@@ -316,8 +339,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
       if (d.handle.includes('s')) {
         h = Math.max(MIN_SIZE, snapTo(pt.y, snap) - r.y)
       }
-      d.moved = true
       const rect: Rect = { x: round(x), y: round(y), w: round(w), h: round(h) }
+      const now = layersRef.current.find((l) => l.id === d.id)?.rect
+      if (now && now.x === rect.x && now.y === rect.y && now.w === rect.w && now.h === rect.h) return
       onLayersChange(
         layersRef.current.map((l) => (l.id === d.id ? withRect(l, rect) : l)),
         `resize:${d.id}`
@@ -340,7 +364,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         }
       }
       if (d.kind === 'move' && !d.moved && d.takeOut) onSelect(selectionRef.current.filter((x) => x !== d.ids[0]))
-      else if (d.kind === 'move' && !d.moved && d.ids.length > 1) onSelect([d.ids[0]])
+      else if (d.kind === 'move' && !d.moved && !d.adding && d.ids.length > 1) onSelect([d.ids[0]])
       endDrag()
     }
 
@@ -354,14 +378,21 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     }
   }, [toDoc, snap, onLayersChange, onSelect, endDrag])
 
+  // The layer a press has just been handled for: the click that follows it must not select again (see onSelectLayer below).
+  const pressed = useRef<string | null>(null)
+
   const startLayerDrag = useCallback(
     (id: string, e: React.PointerEvent) => {
+      pressed.current = null
       if (hand) return
+      // Only the main button drags. A right press on one layer of a group is the layer menu's, and its release would otherwise narrow the group to that layer.
+      if (e.button !== 0) return
       const layer = layersRef.current.find((l) => l.id === id)
       if (!layer || layer.locked || editingLayerId === id) return
       // Only stop propagation: preventing the pointerdown default would also
       // suppress the click/dblclick that select and open inline text editing.
       e.stopPropagation()
+      pressed.current = id
       const already = selectionRef.current.includes(id)
       // Shift, Command or Ctrl adds a layer; on one already picked, a click that does not drag takes it out (see layer-select).
       const adding = e.shiftKey || e.metaKey || e.ctrlKey
@@ -381,7 +412,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         start: toDoc(e.clientX, e.clientY),
         rects,
         moved: false,
-        takeOut: adding && already
+        takeOut: adding && already,
+        adding,
+        origin: { x: e.clientX, y: e.clientY }
       }
     },
     [hand, editingLayerId, onSelect, toDoc]
@@ -390,10 +423,19 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const startResize = (handle: HandleId, rect: Rect, id: string) => (e: React.PointerEvent) => {
     e.stopPropagation()
     e.preventDefault()
-    dragRef.current = { kind: 'resize', id, handle, start: toDoc(e.clientX, e.clientY), rect: { ...rect }, moved: false }
+    dragRef.current = {
+      kind: 'resize',
+      id,
+      handle,
+      start: toDoc(e.clientX, e.clientY),
+      rect: { ...rect },
+      moved: false,
+      origin: { x: e.clientX, y: e.clientY }
+    }
   }
 
   const onFramePointerDown = (e: React.PointerEvent): void => {
+    pressed.current = null
     if (e.button !== 0) return
     if (hand) {
       const el = scrollRef.current
@@ -518,7 +560,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         <div className={s.canvasHolder} style={{ width: frameW, marginTop: rulers ? 20 : 0, marginLeft: rulers ? 20 : 0 }}>
           {rulers && (
             <>
-              <div className={`${s.ruler} ${s.rulerX}`} aria-hidden>
+              <div className={`${s.ruler} ${s.rulerX}`} data-editor-ruler="x" aria-hidden>
                 {Array.from({ length: Math.floor(surface.width / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
                     <span className={s.tick} style={{ left: v * viewScale, bottom: 0, width: 1, height: 5 }} />
@@ -528,7 +570,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   </React.Fragment>
                 ))}
               </div>
-              <div className={`${s.ruler} ${s.rulerY}`} aria-hidden>
+              <div className={`${s.ruler} ${s.rulerY}`} data-editor-ruler="y" aria-hidden>
                 {Array.from({ length: Math.floor(surface.height / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
                     <span className={s.tick} style={{ top: v * viewScale, right: 0, height: 1, width: 5 }} />
@@ -581,6 +623,11 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       hand
                         ? undefined
                         : (id) => {
+                            // The press already chose what is picked (a Ctrl-click may just have taken this layer out).
+                            if (pressed.current === id) {
+                              pressed.current = null
+                              return
+                            }
                             if (!selectionRef.current.includes(id)) onSelect([id])
                           }
                     }
@@ -596,6 +643,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {snap && (
                   <div
                     className={s.gridOverlay}
+                    data-editor-grid
                     style={{
                       position: 'absolute',
                       left: offX,
@@ -614,6 +662,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
 
                 {safeArea && (
                   <div
+                    data-editor-safe-area
                     style={{
                       position: 'absolute',
                       left: offX + docW * 0.06,
@@ -639,8 +688,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   />
                 )}
 
-                {guides.v && <span className={s.guideV} style={{ left: offX + docW / 2 }} />}
-                {guides.h && <span className={s.guideH} style={{ top: offY + docH / 2 }} />}
+                {guides.v && <span data-editor-guide="v" className={s.guideV} style={{ left: offX + docW / 2 }} />}
+                {guides.h && <span data-editor-guide="h" className={s.guideH} style={{ top: offY + docH / 2 }} />}
 
                 {selBounds && (
                   <div
@@ -683,6 +732,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     {HANDLES.map((h) => (
                       <span
                         key={h.id}
+                        data-editor-handle={h.id}
                         className={s.handle}
                         style={{
                           left: `${h.x * 100}%`,
@@ -698,6 +748,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {marquee && (marquee.w > 2 || marquee.h > 2) && (
                   <div
                     className={s.marquee}
+                    data-editor-marquee
                     style={{
                       left: offX + marquee.x * scale,
                       top: offY + marquee.y * scale,

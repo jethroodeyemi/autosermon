@@ -498,6 +498,8 @@ export interface AppState {
   overlayEditor: { kind: 'prop' | 'messageTheme'; id: Id } | null
   /** The stage layout editor, open on a layout (null: the first). */
   stageEditor: { layoutId: Id | null; outputId?: Id | null } | null
+  /** The editors holding edits not yet saved (hooks/useUnsavedWork.ts): Escape elsewhere leaves them open, and closing the window asks. */
+  unsavedWork: string[]
 
   /* -------------------------------------------------------- assistant */
   assistantMessages: AssistantMessage[]
@@ -665,8 +667,9 @@ export interface AppActions {
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
     | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
-    | 'addSlideTo' | 'updateOpen'>>) => void
-  closeOverlays: () => void
+    | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
+  /** Closes every overlay; `keepUnsaved` leaves the slide editor open while it holds edits not yet saved. */
+  closeOverlays: (keepUnsaved?: boolean) => void
   openEditor: (itemId?: Id, slideIndex?: number) => void
   openThemeEditor: (themeId: Id) => void
 
@@ -866,6 +869,7 @@ export const useStore = create<Store>()(
     updateOpen: false,
     overlayEditor: null,
     stageEditor: null,
+    unsavedWork: [],
 
     assistantMessages: [],
     assistantBusy: false,
@@ -1976,10 +1980,9 @@ export const useStore = create<Store>()(
 
     setOverlay: (patch) => set(patch as Partial<AppState>),
 
-    closeOverlays: () =>
-      set({
+    closeOverlays: (keepUnsaved) =>
+      set((st) => ({
         searchOpen: false,
-        editorOpen: false,
         layoutOpen: false,
         mediaModal: null,
         translationsModal: false,
@@ -1989,8 +1992,15 @@ export const useStore = create<Store>()(
         quickEdit: null,
         shortcutsOpen: false,
         updateOpen: false,
-        editorThemeId: null
-      }),
+        /*
+         * With `keepUnsaved` the slide editor holding edits not yet saved stays:
+         * Escape on the palette above it, or the assistant closing windows, took
+         * its drafts with it. It leaves by its own question ("Discard unsaved changes?").
+         */
+        ...(keepUnsaved === true && st.editorOpen && st.unsavedWork.includes('slide-editor')
+          ? {}
+          : { editorOpen: false, editorThemeId: null })
+      })),
 
     openEditor: (itemId, slideIndex) =>
       set((st) => ({

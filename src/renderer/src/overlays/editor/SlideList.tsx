@@ -106,6 +106,10 @@ export const SlideList: React.FC<SlideListProps> = ({
           slides.map((slide, i) => (
             <div
               key={slide.id}
+              data-editor-slide={slide.id}
+              data-index={i}
+              data-selected={i === index || undefined}
+              data-live={liveIndex === i || undefined}
               className={cx(
                 s.slideRow,
                 i === index && s.slideRowOn,

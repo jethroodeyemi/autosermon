@@ -564,6 +564,7 @@ test.describe('the rail’s right-click menu', () => {
     expect((await props.saved(`${P}-fill-2`))?.name, 'Duplicate saved the original').toBe(`${P} Filler 2`)
 
     // Rename one that is not open: the library has it at once, and the rail shows it.
+    const beforeRename = (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === `${P}-fill-3`)?.updatedAt ?? 0
     await row(editor, `${P}-fill-3`).click({ button: 'right' })
     await menuItem('Rename').click()
     const rename = h.page.getByRole('dialog', { name: 'Rename prop' })
@@ -572,6 +573,8 @@ test.describe('the rail’s right-click menu', () => {
     await expect.poll(async () => (await props.saved(`${P}-fill-3`))?.name).toBe(`${P} Renamed`)
     await expect(row(editor, `${P}-fill-3`)).toHaveAttribute('aria-label', `${P} Renamed`)
     await expect(row(editor, `${P}-fill-3`)).not.toHaveAttribute('data-dirty', 'true')
+    const afterRename = (await invoke<Prop[]>(h.page, 'props:list')).find((p) => p.id === `${P}-fill-3`)?.updatedAt ?? 0
+    expect(afterRename, 'a rename did not touch updatedAt').toBeGreaterThan(beforeRename)
 
     // Delete the open one, the copy: asked first, then the editor moves to its neighbour.
     const ids = await props.ids()
