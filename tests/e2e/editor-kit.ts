@@ -159,7 +159,20 @@ export interface LayerProbe {
     video: { autoplay: boolean; loop: boolean; muted: boolean } | null
   } | null
   /** An HTML layer's shadow root text, and whether it has one. */
-  html: { shadowText: string; hostWidth: number; hostTransform: string } | null
+  html: {
+    /** The layer's words (the wrapper's text, without its style rules), and its markup as it was let in. */
+    text: string
+    markup: string
+    /** The wrapper that stands for html and body: its background and text colour. */
+    rootBackground: string
+    rootColor: string
+    /** The first element inside the wrapper, or null when there is none. */
+    first: { tag: string; color: string; fontSize: number; background: string } | null
+    /** The host the markup is laid out in: the layer's own size, scaled to the surface. */
+    hostWidth: number
+    hostHeight: number
+    hostTransform: string
+  } | null
   /**
    * A timer layer that is painted: its digits, the session name above them (null when there is none),
    * and whether it blinks. Null for any other layer, and for a timer that hides itself.
@@ -324,11 +337,27 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
             }
           : null,
         html: html
-          ? {
-              shadowText: html.shadowRoot?.textContent ?? '',
-              hostWidth: parseFloat(getComputedStyle(html).width),
-              hostTransform: getComputedStyle(html).transform
-            }
+          ? (() => {
+              const root = html.shadowRoot?.querySelector<HTMLElement>('.as-html-root') ?? null
+              const first = root?.firstElementChild as HTMLElement | null | undefined
+              return {
+                text: root?.textContent ?? '',
+                markup: root?.innerHTML ?? '',
+                rootBackground: root ? getComputedStyle(root).backgroundColor : '',
+                rootColor: root ? getComputedStyle(root).color : '',
+                first: first
+                  ? {
+                      tag: first.tagName,
+                      color: getComputedStyle(first).color,
+                      fontSize: parseFloat(getComputedStyle(first).fontSize),
+                      background: getComputedStyle(first).backgroundColor
+                    }
+                  : null,
+                hostWidth: parseFloat(getComputedStyle(html).width),
+                hostHeight: parseFloat(getComputedStyle(html).height),
+                hostTransform: getComputedStyle(html).transform
+              }
+            })()
           : null,
         timer: timerEl
           ? {

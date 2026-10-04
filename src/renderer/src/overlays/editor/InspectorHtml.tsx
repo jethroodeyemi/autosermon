@@ -83,7 +83,7 @@ export const InspectorHtml: React.FC<InspectorHtmlProps> = ({
           aria-pressed={mode === 'preview'}
           onClick={() => setMode('preview')}
         >
-          Preview / edit
+          Preview
         </button>
         <button
           type="button"

@@ -9,13 +9,14 @@
  * the audit found more than once (a stroke that never reached a triangle, a
  * background that stayed black when Fill was turned back on).
  */
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, type LayerProbe } from './editor-kit'
 import { invoke } from './helpers'
 import type {
+  HtmlLayer,
   IconLayer,
   Layer,
   MediaAsset,
@@ -799,4 +800,177 @@ test('several layers selected: align, opacity, duplicate and delete', async () =
   await expect.poll(count.canvas).toBe(4)
   expect(await count.output()).toBe(4)
   await expect(rig.pane.getByText('layers selected')).toHaveCount(0)
+})
+
+/* ---------------------------------------------------------------- HTML layer */
+
+const HTML_ITEM = `${P}-html`
+const H1 = `${P}-h1`
+const H2 = `${P}-h2`
+
+const htmlLayer = (id: string, html: string, css: string, rect: Rect): HtmlLayer => ({
+  id,
+  kind: 'html',
+  name: id,
+  rect,
+  rotation: 0,
+  opacity: 1,
+  visible: true,
+  locked: false,
+  html,
+  css
+})
+
+test('an HTML layer: source, CSS, scoping, scaling, preview, duplicate, delete and add', async () => {
+  test.setTimeout(480_000)
+  await rig.putItem(HTML_ITEM, `${P} HTML`, [
+    slideOf(`${P}-hs0`, [
+      htmlLayer(H1, '<h1>Welcome</h1>', 'h1{color:#ff0000;font-size:80px}', { x: 120, y: 100, w: 800, h: 400 }),
+      htmlLayer(H2, '<h1>Other</h1>', '', { x: 1000, y: 100, w: 800, h: 400 })
+    ])
+  ])
+  await rig.openEditor(HTML_ITEM)
+  await rig.select(H1)
+  await rig.tab('HTML')
+  const source = rig.pane.locator('textarea[title="HTML source"]')
+  const css = rig.pane.locator('textarea[title="Layer CSS"]')
+  await expect(source).toHaveValue('<h1>Welcome</h1>')
+  await expect(css).toHaveValue('h1{color:#ff0000;font-size:80px}')
+
+  // The starting look: red, 80 canvas pixels (the host is scaled, so its own pixels are canvas pixels), in a host that is the layer's own size scaled to the surface.
+  await rig.push()
+  for (const where of ['canvas', 'output'] as const) {
+    const p = where === 'canvas' ? await rig.onCanvas(H1) : await rig.onOutput(H1)
+    expect(p.html!.text).toBe('Welcome')
+    expect(rgba(p.html!.first!.color)).toEqual([255, 0, 0, 1])
+    near(p.html!.first!.fontSize, 80, 0.05)
+    near(p.html!.hostWidth, 800, 0.001)
+    near(p.html!.hostHeight, 400, 0.001)
+    near(Number(/^matrix\(([-\d.e]+)/.exec(p.html!.hostTransform)?.[1]), p.unit, 0.01)
+  }
+
+  // The source, typed: the canvas follows, then the saved slide, then the output.
+  await drive<HtmlLayer>(
+    H1,
+    () => source.fill('<h1>Hello <em>there</em></h1>'),
+    (l) => expect(l.html).toBe('<h1>Hello <em>there</em></h1>'),
+    (p) => {
+      expect(p.html!.text).toBe('Hello there')
+      expect(p.html!.markup).toContain('<em>there</em>')
+    }
+  )
+
+  // The CSS: the layer's own rules, and html and body mean the layer itself.
+  await drive<HtmlLayer>(
+    H1,
+    () => css.fill('h1{color:#00ff00;font-size:100px} body{background:#003300}'),
+    (l) => expect(l.css).toBe('h1{color:#00ff00;font-size:100px} body{background:#003300}'),
+    (p) => {
+      expect(rgba(p.html!.first!.color)).toEqual([0, 255, 0, 1])
+      near(p.html!.first!.fontSize, 100, 0.05)
+      expect(rgba(p.html!.rootBackground)).toEqual([0, 51, 0, 1])
+    }
+  )
+
+  // Scoping: CSS that names everything, buttons and the page body reaches nothing outside the layer.
+  const pageLook = (page: Page): Promise<string> =>
+    page.evaluate(() => {
+      const buttons = Array.from(document.querySelectorAll('button')).slice(0, 8)
+      return JSON.stringify({
+        body: getComputedStyle(document.body).backgroundColor,
+        bodySize: getComputedStyle(document.body).fontSize,
+        buttons: buttons.map((b) => [getComputedStyle(b).backgroundColor, getComputedStyle(b).fontSize])
+      })
+    })
+  const editorBefore = await pageLook(rig.page)
+  const outputBefore = await pageLook(rig.out)
+  await drive<HtmlLayer>(
+    H1,
+    () => css.fill('*{font-size:3px !important;color:#ff00ff !important} button{background:#ff0000} body,html{background:#220000}'),
+    (l) => expect(l.css).toContain('background:#ff0000'),
+    (p) => {
+      // Inside the layer, `*` is the layer's.
+      expect(rgba(p.html!.first!.color)).toEqual([255, 0, 255, 1])
+      expect(rgba(p.html!.rootBackground)).toEqual([34, 0, 0, 1])
+    }
+  )
+  expect(await pageLook(rig.page)).toBe(editorBefore)
+  expect(await pageLook(rig.out)).toBe(outputBefore)
+  // The other layer on the same slide keeps the plain look, on the canvas and on the output.
+  for (const probe of [await rig.onCanvas(H2), await rig.onOutput(H2)]) {
+    expect(probe.html!.text).toBe('Other')
+    expect(rgba(probe.html!.first!.color)).toEqual([255, 255, 255, 1])
+    expect(probe.html!.first!.fontSize).toBeGreaterThan(3)
+    expect(rgba(probe.html!.rootBackground)).toEqual([0, 0, 0, 0])
+  }
+
+  // Script and event handlers are taken out of the markup, and do not run.
+  await drive<HtmlLayer>(
+    H1,
+    () => source.fill('<script>window.__pwned = 1</script><h1 onclick="window.__pwned = 2">Safe</h1><iframe src="https://example.com"></iframe>'),
+    (l) => expect(l.html).toContain('<script>'),
+    (p) => {
+      expect(p.html!.text).toBe('Safe')
+      expect(p.html!.markup).not.toMatch(/script|onclick|iframe/i)
+    }
+  )
+  expect(await rig.page.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
+  expect(await rig.out.evaluate(() => (window as unknown as { __pwned?: number }).__pwned)).toBeUndefined()
+  await css.fill('h1{color:#ffd166}')
+  await source.fill('<h1>Preview me</h1>')
+
+  // Preview shows the layer by itself in the panel, drawn the same way; Source brings the boxes back.
+  const preview = rig.pane.getByRole('button', { name: 'Preview', exact: true })
+  const sourceButton = rig.pane.getByRole('button', { name: 'Source', exact: true })
+  await expect(sourceButton).toHaveAttribute('aria-pressed', 'true')
+  await preview.click()
+  await expect(preview).toHaveAttribute('aria-pressed', 'true')
+  await expect(source).toHaveCount(0)
+  await expect(css).toHaveCount(0)
+  const inPanel = await rig.page.evaluate(() => {
+    const root = document.querySelector('[data-html-preview] [data-html-layer]')?.shadowRoot?.querySelector<HTMLElement>('.as-html-root')
+    const first = root?.firstElementChild as HTMLElement | undefined
+    return { text: root?.textContent ?? '', color: first ? getComputedStyle(first).color : '' }
+  })
+  expect(inPanel.text).toBe('Preview me')
+  expect(rgba(inPanel.color)).toEqual([255, 209, 102, 1])
+  await sourceButton.click()
+  await expect(source).toHaveValue('<h1>Preview me</h1>')
+  await expect(css).toHaveValue('h1{color:#ffd166}')
+
+  // Duplicate: a copy a little down and right, with the same markup and CSS, selected.
+  const onCanvas = (): Promise<number> => rig.page.locator(`${CANVAS} [data-slide-layer]`).count()
+  const onOutput = (): Promise<number> => rig.out.locator(`${OUTPUT} [data-slide-layer]`).count()
+  await rig.pane.locator('button[title^="Duplicate layer ("]').click()
+  await rig.push()
+  const doubled = (await rig.savedSlide()).layers
+  expect(doubled).toHaveLength(3)
+  const copy = doubled[2] as HtmlLayer
+  expect(copy).toMatchObject({ kind: 'html', html: '<h1>Preview me</h1>', css: 'h1{color:#ffd166}', name: `${H1} copy` })
+  expect(copy.rect).toEqual({ x: 144, y: 124, w: 800, h: 400 })
+  await expect.poll(onCanvas).toBe(3)
+  expect(await onOutput()).toBe(3)
+  expect((await rig.onOutput(copy.id)).html!.text).toBe('Preview me')
+
+  // Delete takes the copy, then both originals; the panel then offers a new HTML layer.
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.select(H2)
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.select(H1)
+  await rig.pane.locator('button[title="Delete layer (Del)"]').click()
+  await rig.push()
+  expect((await rig.savedSlide()).layers).toHaveLength(0)
+  await expect.poll(onCanvas).toBe(0)
+  expect(await onOutput()).toBe(0)
+  await expect(rig.pane.getByText('No HTML layer selected', { exact: true })).toBeVisible()
+
+  await rig.pane.getByRole('button', { name: 'Add HTML layer', exact: true }).click()
+  await rig.push()
+  const added = (await rig.savedSlide()).layers
+  expect(added).toHaveLength(1)
+  expect(added[0]).toMatchObject({ kind: 'html', name: 'HTML', css: '' })
+  expect((added[0] as HtmlLayer).html).toContain('Edit HTML in the inspector')
+  expect(added[0].rect).toEqual({ x: 360, y: 340, w: 1200, h: 400 })
+  expect((await rig.onOutput(added[0].id)).html!.text).toBe('Edit HTML in the inspector')
+  await expect(rig.pane.locator('textarea[title="HTML source"]')).toHaveValue(/Edit HTML in the inspector/)
 })
