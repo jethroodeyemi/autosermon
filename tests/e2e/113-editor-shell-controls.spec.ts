@@ -743,6 +743,7 @@ const messageThemeNamed = async (name: string): Promise<MessageTheme | undefined
 
 test.describe('The entry rail’s menu', () => {
   test('Rename on a message theme asks for the name, renames the record at once, and a later Save keeps the new name', async () => {
+    const before = (await messageThemes()).find((t) => t.id === MTHEME_B)?.updatedAt ?? 0
     const scope = await openMessageEditor(MTHEME_A)
     await contextMenu(entry(scope, MTHEME_B))
     await menuItem('Rename').click()
@@ -754,6 +755,7 @@ test.describe('The entry rail’s menu', () => {
     await expect.poll(async () => (await messageThemes()).find((t) => t.id === MTHEME_B)?.name).toBe(`${P} Other B`)
     await expect(entry(scope, MTHEME_B)).toHaveAttribute('aria-label', `${P} Other B`)
     expect(await unsaved(scope).count(), 'a rename counted as unsaved work').toBe(0)
+    expect((await messageThemes()).find((t) => t.id === MTHEME_B)?.updatedAt, 'a rename did not touch updatedAt').toBeGreaterThan(before)
 
     // The entry in view: its draft takes the name, so Save does not put the old one back.
     await contextMenu(entry(scope, MTHEME_A))

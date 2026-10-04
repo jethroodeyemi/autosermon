@@ -1161,11 +1161,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       if (kind === 'prop') {
         const rec = st.props.find((p) => p.id === id)
         if (!rec) return
-        await saveProp({ ...rec, name })
+        await saveProp({ ...rec, name, updatedAt: Date.now() })
       } else if (kind === 'messageTheme') {
         const rec = st.messageThemes.find((t) => t.id === id)
         if (!rec) return
-        await saveMessageTheme({ ...rec, name })
+        await saveMessageTheme({ ...rec, name, updatedAt: Date.now() })
       } else if (kind === 'theme') {
         const rec = st.themes.find((t) => t.id === id)
         if (!rec) return
