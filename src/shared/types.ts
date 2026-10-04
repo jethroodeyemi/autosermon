@@ -2403,6 +2403,8 @@ export interface RecorderStatus {
   audio: { state: 'idle' | 'recording' | 'paused'; elapsed: number; file: string | null }
   diskFree: number
   diskTotal: number
+  /** Why a take ended that the operator did not stop, given once to the page that starts next. */
+  notice?: string
 }
 
 export interface UpdateStatus {

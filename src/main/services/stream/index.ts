@@ -639,7 +639,8 @@ const mod: ServiceModule = {
     state = initialState()
     if (!leaveCheckAdded) {
       leaveCheckAdded = true
-      addLeaveCheck(() => (wantLive ? 'the stream' : null))
+      // The stream has its own window: closing the operator's (on a Mac) leaves it on air.
+      addLeaveCheck(() => (wantLive ? 'the stream' : null), { stopsWithWindow: false })
     }
     memory = emptyMemory()
     const createAtem = async (): Promise<AtemLike> => {

@@ -59,7 +59,12 @@ test('while a recording runs, closing the window and Exit ask first, and Cancel 
 
     await closeMainWindow(h)
     await expect.poll(async () => (await asked(h)).length).toBe(1)
-    expect((await asked(h))[0]).toMatchObject({ message: 'Quit AutoSermon?', detail: 'The recording will stop.', buttons: ['Quit', 'Cancel'] })
+    // A Mac keeps the app when its window closes, so it asks about the window; elsewhere closing it is quitting.
+    expect((await asked(h))[0]).toMatchObject(
+      process.platform === 'darwin'
+        ? { message: 'Close the window?', detail: 'The recording will stop.', buttons: ['Close', 'Cancel'] }
+        : { message: 'Quit AutoSermon?', detail: 'The recording will stop.', buttons: ['Quit', 'Cancel'] }
+    )
     await h.page.waitForTimeout(500)
     expect(await windowsOpen(h), 'Cancel closed the window anyway').toBeGreaterThan(0)
     expect((await invoke<{ audio: { state: string } }>(h.page, 'recorder:status')).audio.state).not.toBe('idle')
@@ -99,5 +104,57 @@ test('Quit in the prompt leaves, and with nothing running Exit leaves without as
     await exited
   } finally {
     await quiet.close().catch(() => undefined)
+  }
+})
+
+test('a take ends cleanly when the window recording it crashes, keeps what arrived, and the window that comes back says why', async () => {
+  const h = await launch()
+  try {
+    type Status = { audio: { state: string; file: string | null }; notice?: string }
+    await invoke(h.page, 'recorder:start', 'audio', { audio: 'audio/webm' })
+    await expect.poll(async () => (await invoke<Status>(h.page, 'recorder:status')).audio.state).toBe('recording')
+    // A WebM's own first bytes, then some of the take.
+    const bytes = [0x1a, 0x45, 0xdf, 0xa3, 1, 2, 3, 4]
+    await h.page.evaluate(
+      (values) => (window as unknown as { autosermon: Record<string, (...a: unknown[]) => Promise<unknown>> }).autosermon['recorder:writeChunk']('audio', new Uint8Array(values).buffer),
+      bytes
+    )
+    const file = (await invoke<Status>(h.page, 'recorder:status')).audio.file
+    expect(file).toBeTruthy()
+
+    /*
+     * Run in the operator's window from main: Playwright keeps a crashed page
+     * dead even after the window loads it again, so h.page is no use from here.
+     */
+    const inWindow = <T,>(js: string): Promise<T | null> =>
+      h.app.evaluate(async ({ BrowserWindow }, code) => {
+        const win = BrowserWindow.getAllWindows().find((w) => w.isVisible() && !/output=|stream\.html/.test(w.webContents.getURL()))
+        if (!win || win.webContents.isCrashed() || win.webContents.isLoading()) return null
+        return Promise.race([
+          win.webContents.executeJavaScript(code).catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500))
+        ])
+      }, js) as Promise<T | null>
+
+    await h.app.evaluate(
+      ({ BrowserWindow }) =>
+        new Promise<void>((resolve) => {
+          const win = BrowserWindow.getAllWindows().find((w) => w.isVisible() && !/output=|stream\.html/.test(w.webContents.getURL()))!
+          win.webContents.once('render-process-gone', () => resolve())
+          process.kill(win.webContents.getOSProcessId(), 'SIGKILL')
+        })
+    )
+
+    // The window comes back on its own (windows.ts), and says why the take ended.
+    await expect
+      .poll(() => inWindow<string>('document.body.innerText'), { timeout: 20_000, message: 'the reloaded window did not say why the take ended' })
+      .toContain('Recording stopped: the window reloaded. What was recorded is saved.')
+    const after = await inWindow<Status>("window.autosermon['recorder:status']()")
+    expect(after?.audio.state, 'the reloaded window carried on the old take').toBe('idle')
+    expect(after?.notice, 'the notice is said once, not on every read').toBeUndefined()
+    const { readFileSync } = await import('node:fs')
+    expect([...readFileSync(file as string)], 'what arrived before the crash is kept, and nothing after it').toEqual(bytes)
+  } finally {
+    await h.close()
   }
 })

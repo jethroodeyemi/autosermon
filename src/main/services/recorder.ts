@@ -342,6 +342,37 @@ const stopTrack = async (kind: TrackKind): Promise<void> => {
   }
 }
 
+/** Operator windows already watched, by their page, so each is watched once. */
+const watchedPages = new WeakSet<object>()
+
+/**
+ * The encoder lives in the operator's window. When that window closes (a Mac
+ * keeps the app running) or its page crashes and is loaded again, nothing
+ * writes to the take any more, and a reloaded page cannot carry on the same
+ * file mid-stream. What arrived is kept as a finished recording.
+ */
+const watchCaptureWindow = (): void => {
+  const win = ctx?.mainWindow()
+  if (!win || win.isDestroyed() || watchedPages.has(win.webContents)) return
+  watchedPages.add(win.webContents)
+  win.webContents.on('render-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') void captureGone(true)
+  })
+  win.webContents.once('destroyed', () => void captureGone(false))
+}
+
+/** Said to the page that loads after a crash ended a take: a toast sent while it was gone reached nobody. */
+let pendingNotice: string | null = null
+
+const captureGone = async (crashed: boolean): Promise<void> => {
+  const active = (['video', 'audio'] as TrackKind[]).filter((kind) => tracks[kind].state !== 'idle')
+  if (active.length === 0) return
+  if (crashed) pendingNotice = 'Recording stopped: the window reloaded. What was recorded is saved.'
+  for (const kind of active) await stopTrack(kind)
+  syncTicker()
+  await emitStatus()
+}
+
 /** Copy the incoming chunk; `Buffer.from(ArrayBuffer)` would alias renderer memory. */
 const toBuffer = (chunk: ArrayBuffer): Buffer => {
   const value: unknown = chunk
@@ -359,13 +390,15 @@ const mod: ServiceModule = {
     ctx = context
     if (!leaveCheckAdded) {
       leaveCheckAdded = true
-      addLeaveCheck(() => (anyActive() ? 'the recording' : null))
+      // The encoder is the operator's window's, so closing that window stops a take even where the app stays.
+      addLeaveCheck(() => (anyActive() ? 'the recording' : null), { stopsWithWindow: true })
     }
 
     context.handle('recorder:start', async (what, mimeTypes) => {
       lowDiskWarned = false
       for (const kind of targets(what)) {
         try {
+          watchCaptureWindow()
           await startTrack(kind, mimeTypes?.[kind])
         } catch (err) {
           context.toast('error', `Could not start the ${kind} recording: ${errorText(err)}`)
@@ -440,7 +473,12 @@ const mod: ServiceModule = {
 
     context.handle('recorder:status', async () => {
       const { free, total } = await readDisk()
-      return buildStatus(free, total)
+      const status = buildStatus(free, total)
+      if (pendingNotice) {
+        status.notice = pendingNotice
+        pendingNotice = null
+      }
+      return status
     })
 
     context.handle('recorder:openFolder', async () => {

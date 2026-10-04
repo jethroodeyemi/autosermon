@@ -93,4 +93,15 @@ export function useMainEvents(): void {
       handleEvent(event)
     })
   }, [handleEvent, push, setOverlay])
+
+  // The recorder as this page finds it, a take still running after a reload included, and why one ended if the reload ended it.
+  useEffect(() => {
+    void window.autosermon['recorder:status']()
+      .then((status) => {
+        handleEvent({ type: 'recorder:status', status })
+        if (status.notice) push('warn', status.notice)
+      })
+      .catch(() => undefined)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 }
