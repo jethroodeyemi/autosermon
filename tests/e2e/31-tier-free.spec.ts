@@ -547,10 +547,8 @@ test.describe('the UI blocks what Free cannot start', () => {
       .filter({ hasText: 'Show the audience screen in a browser on your network' })
       .last()
     await expect(row).toHaveAttribute('title', 'Web output needs an AutoSermon account on Standard.')
-    // A locked SwitchRow drops its onClick, so it renders as a div rather than
-    // a button: there is nothing left to press. That is stronger than a
-    // `disabled` attribute, which a stray click handler could still bypass.
-    expect(await row.evaluate((el) => el.tagName)).toBe('DIV')
+    // A locked switch is a disabled button: it says it is locked, and a press does nothing.
+    await expect(row).toBeDisabled()
 
     await row.click({ force: true })
     await page.waitForTimeout(500)
@@ -572,7 +570,7 @@ test.describe('the UI blocks what Free cannot start', () => {
       .filter({ hasText: 'Writes what is on screen to text files' })
       .last()
     await expect(row).toHaveAttribute('title', 'ProPresenter output needs an AutoSermon account on Standard.')
-    expect(await row.evaluate((el) => el.tagName)).toBe('DIV')
+    await expect(row).toBeDisabled()
 
     await row.click({ force: true })
     await page.waitForTimeout(500)
