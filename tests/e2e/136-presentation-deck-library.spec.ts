@@ -790,7 +790,7 @@ test.describe('library drag and drop', () => {
     await row.click({ button: 'right' })
     await h.page.getByRole('menuitem', { name: 'Add to playlist' }).hover()
     await h.page.waitForTimeout(250)
-    await h.page.getByRole('menu', { name: 'Add to playlist' }).getByRole('menuitem', { name: pl.name }).click()
+    await h.page.getByRole('menu', { name: 'Add to playlist' }).getByRole('menuitemcheckbox', { name: pl.name }).click()
     await expect.poll(async () => (await snapshot()).playlists.find((p) => p.id === pl.id)?.itemIds).toContain(song.id)
   })
 
