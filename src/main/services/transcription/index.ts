@@ -504,7 +504,9 @@ const onDetection = (detection: Detection): void => {
   const ctx = ctxRef
   trace('detector-said', { ref: detection.ref, kind: detection.kind })
   if (!ctx) return
-  if (session && ctx.settings().bible.general.addDetectedToHistory) {
+  // The session keeps every detection, whatever the search-history switch says:
+  // that switch is about the Chat tab, and the recap and the export read these.
+  if (session) {
     session.detections.push(detection)
     store?.save(session)
   }

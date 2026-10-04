@@ -76,9 +76,6 @@ export interface VerseActions {
   isStarred: (ref: string) => boolean
 }
 
-const asResults = (verses: Verse[]): SearchResult[] =>
-  verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
-
 export function useVerseActions(): VerseActions {
   const { push } = useToast()
   const starredRefs = useStore((st) =>
@@ -88,14 +85,7 @@ export function useVerseActions(): VerseActions {
       .join('\u0000')
   )
 
-  const addToHistory = useCallback((query: string, verses: Verse[]) => {
-    if (verses.length === 0) return
-    useStore.setState((st) => {
-      const last = st.chatEntries[st.chatEntries.length - 1]
-      if (last && last.query === query && !last.loading) return st
-      return { chatEntries: [...st.chatEntries, { id: makeId(), query, results: asResults(verses), at: Date.now() }] }
-    })
-  }, [])
+  const addToHistory = useStore((st) => st.addToHistory)
 
   /**
    * Both "on go live" settings are named for detections and only detections

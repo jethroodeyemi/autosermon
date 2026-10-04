@@ -656,6 +656,8 @@ export interface AppActions {
   setBibleSearchLocal: (local: boolean) => void
   setUpdateHistory: (on: boolean) => void
   clearHistory: () => void
+  /** Appends a result set to the Chat tab's search history, unless it repeats the last entry. */
+  addToHistory: (query: string, verses: Verse[]) => void
 
   /* timer */
   refreshTimer: () => Promise<void>
@@ -1006,6 +1008,15 @@ export const useStore = create<Store>()(
             return { detections: [merged, ...st.detections.filter((_, i) => i !== was)] }
           })
           /*
+           * A new card is mirrored into the Chat tab's search history, on every
+           * screen. This used to run in the Detected panel, so it only worked
+           * while the Bible screen was open; a church that works from Slides
+           * during the sermon found the history empty afterwards.
+           */
+          if (get().detections[0]?.id === e.detection.id && get().settings?.bible.general.addDetectedToHistory) {
+            get().addToHistory(e.detection.ref, e.detection.verses)
+          }
+          /*
            * Auto live sends a reference out; it does not send out a guess.
            *
            * A direct detection is a chapter and verse the preacher said, and
@@ -1104,7 +1115,12 @@ export const useStore = create<Store>()(
                 heardAt: e.detection.heardAt,
                 settled: e.detection.settled
               }
-            )
+            ).then(() => {
+              // "…when sent live" is true of Auto live too, not only of a click.
+              if (get().settings?.bible.general.addDetectedToChatOnGoLive) {
+                get().addToHistory(e.detection.ref, e.detection.verses)
+              }
+            })
           }
           break
         case 'transcription:version': {
@@ -1965,6 +1981,15 @@ export const useStore = create<Store>()(
       void get().patchSettings({ bible: { updateHistory } })
     },
     clearHistory: () => set({ chatEntries: [] }),
+    addToHistory: (query, verses) => {
+      if (verses.length === 0) return
+      set((st) => {
+        const last = st.chatEntries[st.chatEntries.length - 1]
+        if (last && last.query === query && !last.loading) return st
+        const results = verses.map((verse) => ({ verse, score: 100, highlights: [], matchedBy: 'reference' as const }))
+        return { chatEntries: [...st.chatEntries, { id: newId(), query, results, at: Date.now() }] }
+      })
+    },
 
     /* -------------------------------------------------------- timer */
 
