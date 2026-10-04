@@ -104,6 +104,7 @@ export const StageTab: React.FC = () => {
                       layouts={layouts}
                       timerSeconds={timer.remaining}
                       timerActive={timer.running}
+                      timerLabel={timer.currentSessionName ?? undefined}
                       resolveAsset={resolveAsset}
                       itemName={itemName}
                       preview

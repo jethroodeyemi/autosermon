@@ -73,6 +73,8 @@ const SAMPLE_NOTE = 'Prayer changes the atmosphere.'
 
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 
+const errorText = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
 /**
@@ -202,9 +204,16 @@ const Editor: React.FC = () => {
   const [snap, setSnap] = useState<SnapState>({ v: false, h: false })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  /** What waits on "Discard changes?": leaving the editor, or switching to the other kind. */
-  const [confirmFor, setConfirmFor] = useState<'close' | Target | null>(null)
-  const confirmOpen = confirmFor !== null
+  /** What waits on "Discard changes?": leaving the editor, opening another theme, switching to the other kind. */
+  const [discardThen, setDiscardThen] = useState<(() => void) | null>(null)
+  /** The theme waiting on "Delete?". */
+  const [deleting, setDeleting] = useState<DisplayLayout | null>(null)
+  const confirmOpen = discardThen !== null || deleting !== null
+  /** Does what discards the open theme's changes, after asking when there are some. */
+  const guard = (go: () => void): void => {
+    if (anyDirty) setDiscardThen(() => go)
+    else go()
+  }
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [importing, setImporting] = useState(false)
   const [assetUrl, setAssetUrl] = useState<string | null>(null)
@@ -221,8 +230,7 @@ const Editor: React.FC = () => {
    */
   const switchKind = (t: Target): void => {
     if (t === draft.target) return
-    if (anyDirty) setConfirmFor(t)
-    else openTheme(themeIdFor(t), t)
+    guard(() => openTheme(themeIdFor(t), t))
   }
 
   /** Which of an output's fields holds a theme of this kind. */
@@ -234,7 +242,11 @@ const Editor: React.FC = () => {
 
   /** Put a theme on an output, or take it off and fall back to the default. */
   const attach = async (l: DisplayLayout, outputId: string, on: boolean): Promise<void> => {
-    await window.autosermon['program:updateOutput'](outputId, { [fieldFor(l.target)]: on ? l.id : null })
+    try {
+      await window.autosermon['program:updateOutput'](outputId, { [fieldFor(l.target)]: on ? l.id : null })
+    } catch (err) {
+      toast.push('error', `Could not ${on ? 'attach' : 'detach'} “${l.name}”. ${errorText(err)}`)
+    }
   }
 
   /**
@@ -248,9 +260,13 @@ const Editor: React.FC = () => {
       id: `layout-${Date.now().toString(36)}`,
       name: `${from.name} copy`
     }
-    await saveLayout(copy)
-    await refreshLibrary()
-    openTheme(copy.id)
+    try {
+      await saveLayout(copy)
+      await refreshLibrary()
+      openTheme(copy.id)
+    } catch (err) {
+      toast.push('error', `Could not duplicate “${from.name}”. ${errorText(err)}`)
+    }
   }
 
   const themeMenu = (l: DisplayLayout): MenuItemSpec[] => [
@@ -261,7 +277,8 @@ const Editor: React.FC = () => {
       onSelect: () => void attach(l, o.id, o[fieldFor(l.target)] !== l.id)
     })),
     { sep: true },
-    { label: 'Duplicate', onSelect: () => void addTheme(l) },
+    // The copy opens, so the changes in the theme that is open now would go: ask first, unless it is the one copied.
+    { label: 'Duplicate', onSelect: () => (l.id === draft.id ? void addTheme(l) : guard(() => void addTheme(l))) },
     // As a .aslayout file, which File → Import… reads back.
     {
       label: 'Export…',
@@ -275,7 +292,7 @@ const Editor: React.FC = () => {
       danger: true,
       // The last theme of a family cannot go: something has to paint scripture.
       disabled: family.length <= 1,
-      onSelect: () => void removeTheme(l)
+      onSelect: () => setDeleting(l)
     }
   ]
 
@@ -288,11 +305,16 @@ const Editor: React.FC = () => {
    */
   const removeTheme = async (l: DisplayLayout): Promise<void> => {
     if (family.length <= 1) return
-    for (const o of attachedTo(l)) {
-      await window.autosermon['program:updateOutput'](o.id, { [fieldFor(l.target)]: null })
+    try {
+      for (const o of attachedTo(l)) {
+        await window.autosermon['program:updateOutput'](o.id, { [fieldFor(l.target)]: null })
+      }
+      await window.autosermon['library:deleteLayout'](l.id)
+      await refreshLibrary()
+    } catch (err) {
+      toast.push('error', `Could not delete “${l.name}”. ${errorText(err)}`)
+      return
     }
-    await window.autosermon['library:deleteLayout'](l.id)
-    await refreshLibrary()
     if (themeId === l.id) openTheme(family.find((x) => x.id !== l.id)?.id ?? null, l.target)
     toast.push('info', `“${l.name}” deleted`)
   }
@@ -420,10 +442,7 @@ const Editor: React.FC = () => {
 
   const close = useCallback((): void => setOverlay({ layoutOpen: false }), [setOverlay])
 
-  const requestClose = (): void => {
-    if (anyDirty) setConfirmFor('close')
-    else close()
-  }
+  const requestClose = (): void => guard(close)
 
   /** Saves and closes; with `stay` (Ctrl+S), saves and keeps editing. */
   const save = async (stay = false): Promise<void> => {
@@ -456,6 +475,9 @@ const Editor: React.FC = () => {
     const blocked =
       popoverOpen || confirmOpen || document.querySelector('[role="menu"],[role="dialog"]') !== null
 
+    const mod = e.metaKey || e.ctrlKey
+    const key = e.key.toLowerCase()
+
     if (e.key === 'Escape') {
       if (blocked) return
       e.preventDefault()
@@ -463,9 +485,16 @@ const Editor: React.FC = () => {
       requestClose()
       return
     }
-    if (blocked) return
-    const mod = e.metaKey || e.ctrlKey
-    const key = e.key.toLowerCase()
+    if (blocked) {
+      /*
+       * The editor's keys wait, and so do the app's: an arrow or Shift+B with
+       * a menu or a dialog open is not the live deck's. A field's typing and
+       * the palette and Settings pass, and the key is not cancelled, so Tab
+       * and a focused button still work.
+       */
+      if (!typing && !(mod && (key === 'k' || e.key === ','))) e.stopImmediatePropagation()
+      return
+    }
     // The slide editor's keys, where they apply: save, undo and redo.
     if (mod && key === 's') {
       e.preventDefault()
@@ -742,7 +771,10 @@ const Editor: React.FC = () => {
                 className={l.id === themeId ? s.screenOn : s.screen}
                 aria-pressed={l.id === themeId}
                 title={l.name}
-                onClick={() => openTheme(l.id)}
+                onClick={() => {
+                  // The open one is already in front; opening it again would drop its changes.
+                  if (l.id !== themeId) guard(() => openTheme(l.id))
+                }}
                 onContextMenu={(e) => openAt(e, themeMenu(l))}
               >
                 <span className={s.screenName}>{l.name}</span>
@@ -842,17 +874,29 @@ const Editor: React.FC = () => {
       </PanelGroup>
 
       <ConfirmDialog
-        open={confirmOpen}
+        open={discardThen !== null}
         title="Discard changes?"
         confirmLabel="Discard"
         danger
         onConfirm={() => {
-          const next = confirmFor
-          setConfirmFor(null)
-          if (next === 'close') close()
-          else if (next) openTheme(themeIdFor(next), next)
+          const go = discardThen
+          setDiscardThen(null)
+          go?.()
         }}
-        onClose={() => setConfirmFor(null)}
+        onClose={() => setDiscardThen(null)}
+      />
+      <ConfirmDialog
+        open={deleting !== null}
+        title={`Delete “${deleting?.name ?? ''}”?`}
+        message="Screens using it go back to the default"
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => {
+          const l = deleting
+          setDeleting(null)
+          if (l) void removeTheme(l)
+        }}
+        onClose={() => setDeleting(null)}
       />
 
       {menu}

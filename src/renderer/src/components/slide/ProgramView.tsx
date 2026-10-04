@@ -59,6 +59,9 @@ export interface ProgramViewProps {
   style?: React.CSSProperties
 }
 
+const trackingOf = (r: LayoutRegion): React.CSSProperties['letterSpacing'] =>
+  r.style.letterSpacing ? `${r.style.letterSpacing}em` : undefined
+
 const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   position: 'absolute',
   left: `${r.rect.x}%`,
@@ -75,7 +78,9 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
   fontWeight: r.style.fontWeight,
   fontStyle: r.style.italic ? 'italic' : undefined,
   lineHeight: r.style.lineHeight,
-  letterSpacing: r.style.letterSpacing ? `${r.style.letterSpacing}em` : undefined,
+  // Tracking is set on FitText's inner element instead, where the fitted
+  // font size actually lands — not here, where ems would be of whatever
+  // font size this box inherits.
   padding: `${r.style.padding * scale}px`,
   background: r.style.boxBackground ?? undefined,
   WebkitTextStroke: r.style.stroke ? `${r.style.stroke.width * scale}px ${r.style.stroke.color}` : undefined,
@@ -108,8 +113,10 @@ const regionStyle = (r: LayoutRegion, scale: number): React.CSSProperties => ({
 const FitText: React.FC<{
   children: React.ReactNode
   base: number
+  /** In ems of the fitted size, so it is set on this inner element, not the box around it. */
+  letterSpacing?: React.CSSProperties['letterSpacing']
   deps: unknown[]
-}> = ({ children, base, deps }) => {
+}> = ({ children, base, letterSpacing, deps }) => {
   const outer = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState(base)
 
@@ -159,7 +166,7 @@ const FitText: React.FC<{
       data-fit="pending"
       style={{ width: '100%', height: '100%', display: 'grid', placeItems: 'center', overflow: 'hidden' }}
     >
-      <div style={{ fontSize: size, width: '100%' }}>{children}</div>
+      <div style={{ fontSize: size, letterSpacing, width: '100%' }}>{children}</div>
     </div>
   )
 }
@@ -345,14 +352,22 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         <>
           {scripture && (
             <div style={regionStyle(scripture, scale)}>
-              <FitText base={regionFontBase(scripture, height, scale)} deps={[contentKey, width, layout]}>
+              <FitText
+                base={regionFontBase(scripture, height, scale)}
+                letterSpacing={trackingOf(scripture)}
+                deps={[contentKey, width, layout]}
+              >
                 <ScriptureBody verses={content.verses} layout={layout} attribution={attribution} />
               </FitText>
             </div>
           )}
           {reference && (
             <div style={regionStyle(reference, scale)}>
-              <FitText base={regionFontBase(reference, height, scale)} deps={[contentKey, width, layout]}>
+              <FitText
+                base={regionFontBase(reference, height, scale)}
+                letterSpacing={trackingOf(reference)}
+                deps={[contentKey, width, layout]}
+              >
                 <span>
                   {content.ref}
                   {layout.showTranslationName || licensed ? ` (${content.translation})` : ''}
@@ -371,7 +386,11 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       return (
         <>
           <div style={regionStyle(region, scale)}>
-            <FitText base={regionFontBase(region, height, scale)} deps={[contentKey, width, layout]}>
+            <FitText
+              base={regionFontBase(region, height, scale)}
+              letterSpacing={trackingOf(region)}
+              deps={[contentKey, width, layout]}
+            >
               <span>
                 {layout.showNoteType && (
                   <span style={{ opacity: 0.6, marginRight: '.5em', textTransform: 'uppercase', fontSize: '.6em' }}>

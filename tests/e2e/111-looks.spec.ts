@@ -20,7 +20,7 @@ import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import { textSlide } from '../../src/shared/defaults'
 import type { LibrarySnapshot } from '../../src/shared/ipc'
-import type { Look, Output, ProgramState, ServiceItem, Settings, Theme } from '../../src/shared/types'
+import type { DisplayLayout, Look, Output, ProgramState, ServiceItem, Settings, Theme } from '../../src/shared/types'
 
 let h: Harness
 let userData = ''
@@ -210,6 +210,51 @@ test('Use this look puts it on every screen; editing the live look changes them 
   await expect(layerBox('messages', livestream.id)).not.toBeChecked()
   await layerBox('messages', livestream.id).check()
   await expect.poll(async () => (await screen(livestream.id))?.layers.messages).toBe(true)
+})
+
+test('two checkboxes ticked before either save returns both stick', async () => {
+  // Real React change events, both dispatched before either IPC round trip
+  // lands: each used to build its Look from the same stale screens object, so
+  // the second save sent the first's own change back out as it was before.
+  await expect(layerBox('props', livestream.id)).toBeChecked()
+  await expect(layerBox('media', livestream.id)).not.toBeChecked()
+  await h.page.evaluate(
+    ([propsSel, mediaSel]) => {
+      document.querySelector<HTMLInputElement>(propsSel)!.click()
+      document.querySelector<HTMLInputElement>(mediaSel)!.click()
+    },
+    [`input[data-layer="props"][data-screen="${livestream.id}"]`, `input[data-layer="media"][data-screen="${livestream.id}"]`]
+  )
+  await expect.poll(async () => (await screen(livestream.id))?.layers.media).toBe(true)
+  expect((await screen(livestream.id))?.layers.props, 'the earlier, still-unsaved change to Props').toBe(false)
+  await expect(layerBox('props', livestream.id)).not.toBeChecked()
+
+  // Leave it as the next tests found it.
+  await layerBox('props', livestream.id).check()
+  await layerBox('media', livestream.id).uncheck()
+  await expect.poll(async () => (await screen(livestream.id))?.layers).toMatchObject({ props: true, media: false })
+})
+
+test('the Scripture and AI notes theme selects set which layout the live screen uses', async () => {
+  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
+  const scripture = snap.layouts.filter((l) => l.target === 'scripture')
+  const notes = snap.layouts.filter((l) => l.target === 'notes')
+  const current = await screen(livestream.id)
+  const scriptureChoice = scripture.find((l) => l.id !== current?.scriptureLayoutId)!
+  const notesChoice = notes.find((l) => l.id !== current?.notesLayoutId)!
+  expect(scriptureChoice, 'no second scripture layout to choose').toBeTruthy()
+  expect(notesChoice, 'no second notes layout to choose').toBeTruthy()
+
+  const scriptureSelect = matrix().locator(`select[data-look-theme="scriptureLayoutId"][data-screen="${livestream.id}"]`)
+  const notesSelect = matrix().locator(`select[data-look-theme="notesLayoutId"][data-screen="${livestream.id}"]`)
+  await scriptureSelect.selectOption(scriptureChoice.id)
+  await expect.poll(async () => (await screen(livestream.id))?.scriptureLayoutId).toBe(scriptureChoice.id)
+  await notesSelect.selectOption(notesChoice.id)
+  await expect.poll(async () => (await screen(livestream.id))?.notesLayoutId).toBe(notesChoice.id)
+  // The live look keeps the change, as the slide theme select does.
+  await expect
+    .poll(async () => (await lookNamed((await liveName())!))?.screens[livestream.id])
+    .toMatchObject({ scriptureLayoutId: scriptureChoice.id, notesLayoutId: notesChoice.id })
 })
 
 test('the program panel switches looks and ticks the live one', async () => {
