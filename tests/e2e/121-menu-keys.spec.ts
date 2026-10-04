@@ -106,6 +106,28 @@ const chooseMenu = async (menu: string, entry: string): Promise<void> => {
   await h.page.getByRole('menu', { name: menu, exact: true }).getByRole('menuitem', { name: new RegExp(`^${entry}`) }).click()
 }
 
+/** A menu accelerator as the Hotkeys page spells a chord ("CmdOrCtrl+Return" is "Mod+Enter"), or null when it cannot be written. */
+const chordOf = (accelerator: string): string | null => {
+  const mods: string[] = []
+  let key = ''
+  let ctrl = false
+  let cmd = false
+  for (const part of accelerator.split('+')) {
+    if (/^(Ctrl|Control)$/i.test(part)) ctrl = true
+    else if (/^(Cmd|Command)$/i.test(part)) cmd = true
+    else if (/^(CmdOrCtrl|CommandOrControl)$/i.test(part)) mods.push('Mod')
+    else if (/^shift$/i.test(part)) mods.push('Shift')
+    else if (/^(alt|option)$/i.test(part)) mods.push('Alt')
+    else key = part
+  }
+  // Control and Command together (Toggle Full Screen on a Mac) is a chord the recorder cannot write.
+  if (ctrl && cmd) return null
+  if (ctrl || cmd) mods.push('Mod')
+  const named: Record<string, string> = { Return: 'Enter', Plus: '+', Esc: 'Escape', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }
+  const spelled = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
+  return [...['Mod', 'Shift', 'Alt'].filter((m) => mods.includes(m)), spelled].join('+')
+}
+
 const openDeck = async (item: ServiceItem = song): Promise<void> => {
   await goTo(h.page, 'service')
   await store('setActiveItem', item.id)
@@ -1039,27 +1061,6 @@ test.describe('Settings → Songs & lyrics', () => {
 /* ---------------------------------------------------------------- the list of taken keys */
 
 test.describe('the keys Settings refuses', () => {
-  const chordOf = (accelerator: string): string | null => {
-    const mods: string[] = []
-    let key = ''
-    let ctrl = false
-    let cmd = false
-    for (const part of accelerator.split('+')) {
-      if (/^(Ctrl|Control)$/i.test(part)) ctrl = true
-      else if (/^(Cmd|Command)$/i.test(part)) cmd = true
-      else if (/^(CmdOrCtrl|CommandOrControl)$/i.test(part)) mods.push('Mod')
-      else if (/^shift$/i.test(part)) mods.push('Shift')
-      else if (/^(alt|option)$/i.test(part)) mods.push('Alt')
-      else key = part
-    }
-    // Control and Command together (Toggle Full Screen on a Mac) is a chord the recorder cannot write.
-    if (ctrl && cmd) return null
-    if (ctrl || cmd) mods.push('Mod')
-    const named: Record<string, string> = { Return: 'Enter', Plus: '+', Esc: 'Escape', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight' }
-    const spelled = named[key] ?? (key.length === 1 ? key.toUpperCase() : key)
-    return [...['Mod', 'Shift', 'Alt'].filter((m) => mods.includes(m)), spelled].join('+')
-  }
-
   test('every shortcut the menu carries is one the Hotkeys page knows is taken', async () => {
     const found = await h.app.evaluate(({ Menu }) => {
       const out: Array<{ label: string; accelerator: string }> = []
@@ -1084,5 +1085,235 @@ test.describe('the keys Settings refuses', () => {
       return chord !== null && !here.includes(chord.toLowerCase())
     })
     expect(missing, 'menu shortcuts missing from FIXED_CHORDS (shared/keyClash.ts)').toEqual([])
+  })
+})
+
+/* ---------------------------------------------------------------- the shortcut sheet */
+
+test.describe('the shortcut sheet', () => {
+  interface SheetRow {
+    group: string
+    label: string
+    desc: string
+    off: boolean
+    fixed: boolean
+    combos: string[][]
+    songs: Array<{ name: string; key: string }>
+  }
+  type Hotkeys = Record<string, { key: string; enabled: boolean }>
+  const mac = process.platform === 'darwin'
+  const CAP: Record<string, string> = {
+    Mod: mac ? '⌘' : 'Ctrl',
+    Shift: mac ? '⇧' : 'Shift',
+    Alt: mac ? '⌥' : 'Alt',
+    Enter: mac ? '↵' : 'Enter',
+    Backspace: mac ? '⌫' : 'Backspace'
+  }
+  /** A chord as the sheet's keycaps spell it on this computer. */
+  const caps = (chord: string): string[] => chord.split('+').map((part) => CAP[part] ?? part)
+
+  /** Every shortcut the Hotkeys page lists: its row in the sheet. A new one needs a row in both. */
+  const NAMED: Record<string, [group: string, label: string]> = {
+    slideSearch: ['Global', 'Slide search'],
+    openAssistant: ['Global', 'Open AI assistant'],
+    toggleAutoTrigger: ['Global', 'Auto live on / off'],
+    toggleTranscription: ['Global', 'Start / stop transcription'],
+    openSettings: ['Global', 'Open settings'],
+    nextSlide: ['Slides', 'Next slide'],
+    prevSlide: ['Slides', 'Previous slide'],
+    clearOutput: ['Slides', 'Clear output'],
+    clearSlideLayer: ['Slides', 'Clear slide layer'],
+    clearMediaLayer: ['Slides', 'Clear media layer'],
+    clearPropsLayer: ['Slides', 'Clear props'],
+    clearMessagesLayer: ['Slides', 'Clear messages'],
+    blackout: ['Slides', 'Blackout'],
+    quickImport: ['Slides', 'Quick import'],
+    toggleStageTimer: ['Timer', 'Start / pause stage timer'],
+    stageGoNext: ['Timer', 'Stage go next'],
+    quickTimer: ['Timer', 'Quick timer'],
+    toggleRecording: ['Recorder', 'Start / stop recording']
+  }
+
+  const dialog = () => h.page.getByRole('dialog', { name: 'Keyboard shortcuts' })
+  /** What the sheet shows, row by row, as it is read: group, label, keycaps, and its Off and Fixed badges. */
+  const readSheet = (): Promise<SheetRow[]> =>
+    dialog().evaluate((root) => {
+      const rows: SheetRow[] = []
+      let group = ''
+      for (const el of Array.from(root.querySelectorAll<HTMLElement>('[class*="sectionLabel"], [class*="hkRow"]'))) {
+        if (el.className.includes('sectionLabel')) {
+          group = el.textContent ?? ''
+          continue
+        }
+        const [label, desc] = Array.from(el.querySelectorAll<HTMLElement>('[class*="hkLabel"] > span')).map((x) => x.textContent ?? '')
+        const badges = Array.from(el.querySelectorAll<HTMLElement>('[class*="badge"]')).map((b) => b.textContent ?? '')
+        const combos: string[][] = []
+        let cur: string[] = []
+        for (const child of Array.from(el.querySelector('[class*="hkKeys"]')?.children ?? [])) {
+          if (child.tagName === 'KBD') cur.push(child.textContent ?? '')
+          else if (child.textContent === '·') {
+            combos.push(cur)
+            cur = []
+          }
+        }
+        if (cur.length > 0) combos.push(cur)
+        const songs = Array.from(el.querySelectorAll<HTMLElement>('[class*="songKey"][title]')).map((x) => ({
+          name: x.title,
+          key: x.querySelector('kbd')?.textContent ?? ''
+        }))
+        rows.push({ group, label, desc: desc ?? '', off: badges.includes('Off'), fixed: badges.includes('Fixed'), combos, songs })
+      }
+      return rows
+    })
+  const rowOf = async (group: string, label: string): Promise<SheetRow | undefined> =>
+    (await readSheet()).find((r) => r.group === group && r.label === label)
+  const resetKeys = (): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', {
+      hotkeys: DEFAULT_HOTKEYS,
+      songs: { hotkeysEnabled: true, onlyWhenLyricDeck: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: key !== 'Off' })) }
+    })
+
+  test.beforeEach(async () => {
+    await resetKeys()
+    await store('closeOverlays')
+    await goTo(h.page, 'service')
+    await blurFocus(h.page)
+    await store('setOverlay', { shortcutsOpen: true })
+    await expect(dialog()).toBeVisible()
+  })
+  test.afterAll(async () => {
+    await resetKeys()
+    await store('closeOverlays')
+  })
+
+  test('every shortcut on the Hotkeys page has a row, with the key it has now', async () => {
+    expect(Object.keys(NAMED).sort(), 'a shortcut was added: it needs a row in the sheet and in this list').toEqual(
+      Object.keys(DEFAULT_HOTKEYS)
+        .filter((id) => id !== 'voiceSlideControl')
+        .sort()
+    )
+    const rows = await readSheet()
+    const keys = await storeState<Hotkeys>(h.page, 'settings.hotkeys')
+    for (const [id, [group, label]] of Object.entries(NAMED)) {
+      const row = rows.find((r) => r.group === group && r.label === label)
+      expect(row, `${id}: no row "${label}" under ${group}`).toBeTruthy()
+      expect(row?.combos, id).toEqual([caps(keys[id].key)])
+      expect(row?.off, id).toBe(false)
+      expect(row?.fixed, id).toBe(false)
+    }
+  })
+
+  test('a key that was rebound shows its new key, and one switched off shows Off', async () => {
+    await invoke(h.page, 'settings:patch', {
+      hotkeys: { blackout: { key: 'Shift+Alt+J', enabled: true }, clearMessagesLayer: { key: 'Shift+E', enabled: false } }
+    })
+    await expect.poll(async () => (await rowOf('Slides', 'Blackout'))?.combos).toEqual([caps('Shift+Alt+J')])
+    expect((await rowOf('Slides', 'Blackout'))?.off).toBe(false)
+    const messages = await rowOf('Slides', 'Clear messages')
+    expect(messages?.off, 'a shortcut that is off is not marked').toBe(true)
+    expect(messages?.combos, 'its key is still shown').toEqual([caps('Shift+E')])
+    expect((await rowOf('Slides', 'Clear props'))?.off, 'Off went on a row it does not belong to').toBe(false)
+  })
+
+  test('the keys that cannot be changed are listed as Fixed, and the menu’s match the menu', async () => {
+    const rows = await readSheet()
+    const fixed = rows.filter((r) => r.fixed)
+    expect(fixed.length).toBeGreaterThan(20)
+    for (const row of rows.filter((r) => ['Slide deck', 'Menus'].includes(r.group))) expect(row.fixed, `${row.group}: ${row.label}`).toBe(true)
+
+    const accel = async (...path: string[]): Promise<string[]> => caps(chordOf(await menuItem<string>(path, 'accelerator')) ?? '')
+    const menus: Array<[label: string, path: string[]]> = [
+      ['New playlist', ['File', 'New Playlist']],
+      ['New item', ['File', 'New Item']],
+      ['Import…', ['File', 'Import…']],
+      ['Export…', ['File', 'Export…']],
+      ['Back up…', ['File', 'Back Up…']],
+      ['Output on', ['Output', 'Output On']],
+      ['Clear output', ['Output', 'Clear Output']],
+      ['Blackout', ['Output', 'Blackout']]
+    ]
+    for (const [label, path] of menus) {
+      const row = rows.find((r) => r.group === 'Menus' && r.label === label)
+      expect(row?.combos, `Menus: ${label}`).toEqual([await accel(...path)])
+    }
+    const undoRedo = rows.find((r) => r.group === 'Menus' && r.label === 'Undo, redo')
+    expect(undoRedo?.combos).toEqual([await accel('Edit', 'Undo'), await accel('Edit', 'Redo')])
+    // The View menu's are the window's own: the sheet names what they are.
+    const zoom = rows.find((r) => r.group === 'Menus' && r.label === 'Zoom in, out, actual size')
+    expect(zoom?.combos).toEqual([caps('Mod+='), caps('Mod+-'), caps('Mod+0')])
+    expect(rows.find((r) => r.group === 'Menus' && r.label === 'Full screen')?.combos).toEqual([mac ? ['⌃⌘F'] : ['F11']])
+    // The Help menu's, and the ? key, are in Global.
+    expect(rows.find((r) => r.group === 'Global' && r.label === 'Keyboard shortcuts')?.combos).toEqual([['?'], caps('Mod+/')])
+  })
+
+  test('the deck’s keys are listed', async () => {
+    const rows = (await readSheet()).filter((r) => r.group === 'Slide deck')
+    expect(rows.map((r) => [r.label, r.combos])).toEqual([
+      ['Quick edit', [caps('Enter')]],
+      ['Go live', [caps('Shift+Enter')]],
+      ['Edit slide', [['F2'], ['E']]],
+      ['Delete', mac ? [['Del'], ['⌘⌫']] : [['Del']]],
+      ['Select all', [caps('Mod+A')]],
+      ['Cut, copy, paste', [caps('Mod+X'), caps('Mod+C'), caps('Mod+V')]],
+      ['Duplicate', [caps('Mod+D')]]
+    ])
+  })
+
+  test('the song sections list every section that has a key, and say when the keys are off', async () => {
+    const enabled = SONG_GROUPS.filter(([, , key]) => key !== 'Off')
+    expect(enabled.length, 'the default sections: more than the sheet used to show').toBeGreaterThan(10)
+    const row = await rowOf('Song sections', 'Jump to a song section')
+    expect(row?.songs).toEqual(enabled.map(([name, , key]) => ({ name, key })))
+    expect(row?.desc).toBe('While a song is open')
+    expect(row?.off).toBe(false)
+
+    await invoke(h.page, 'settings:patch', { songs: { hotkeysEnabled: false } })
+    await expect.poll(async () => (await rowOf('Song sections', 'Jump to a song section'))?.desc).toBe('Turned off in Settings → Songs & lyrics')
+    // A section whose switch is off is not in the list, and none left says so.
+    await invoke(h.page, 'settings:patch', {
+      songs: { hotkeysEnabled: true, groups: SONG_GROUPS.map(([name, color, key]) => ({ name, color, key, enabled: false })) }
+    })
+    await expect(dialog().getByText('None assigned')).toBeVisible()
+  })
+
+  test('the voice commands are marked Off until Screen commands is on', async () => {
+    const voice = async (): Promise<SheetRow[]> => (await readSheet()).filter((r) => r.group === 'Voice commands')
+    const before = await voice()
+    expect(before.length).toBeGreaterThan(3)
+    // A spoken reference works without the switch; every command waits for it.
+    expect(before[0].off, before[0].label).toBe(false)
+    for (const row of before.slice(1)) expect(row.off, row.label).toBe(true)
+    expect(before[1].desc).toBe('Turned off in Settings → Hotkeys')
+
+    await invoke(h.page, 'settings:patch', { hotkeys: { voiceSlideControl: { key: '', enabled: true } } })
+    await expect.poll(async () => (await voice()).some((r) => r.off)).toBe(false)
+  })
+
+  test('Edit shortcuts… opens Settings → Hotkeys and closes the sheet', async () => {
+    await dialog().getByRole('button', { name: 'Edit shortcuts…' }).click()
+    await expect(dialog()).toBeHidden()
+    expect(await storeState<string>(h.page, 'screen')).toBe('settings')
+    expect(await storeState<string>(h.page, 'settingsPage')).toBe('hotkeys')
+    await expect(h.page.getByLabel('Enable Blackout')).toBeVisible()
+    await goTo(h.page, 'service')
+  })
+
+  test('Close and Esc close the sheet; ? opens and closes it, and Ctrl+/ opens it', async () => {
+    await dialog().getByRole('button', { name: 'Close', exact: true }).last().click()
+    await expect(dialog()).toBeHidden()
+    await blurFocus(h.page)
+    await h.page.keyboard.press('Shift+?')
+    await expect(dialog()).toBeVisible()
+    await h.page.keyboard.press('Shift+?')
+    await expect(dialog()).toBeHidden()
+    await h.page.keyboard.press('Shift+?')
+    await expect(dialog()).toBeVisible()
+    await h.page.keyboard.press('Escape')
+    await expect(dialog()).toBeHidden()
+    await nativeKey(h, '/', [MOD])
+    await expect(dialog()).toBeVisible()
+    // The menu's key only opens it.
+    await nativeKey(h, '/', [MOD])
+    await expect(dialog()).toBeVisible()
   })
 })

@@ -670,6 +670,13 @@
   border-radius: var(--r-lg);
   overflow: hidden;
 }
+/* Every section with a key, wrapped: a church with all of them on has a dozen or more. */
+.songKeys {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 14px;
+  max-width: 460px;
+}
 .songKey {
   display: inline-flex;
   align-items: center;
