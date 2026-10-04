@@ -21,7 +21,7 @@ import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, 
 import { createModelSetup, type ModelSetupController } from './auto-model'
 import { QUIT_TIMEOUT_MS, endEngines } from './nvidia/engines'
 import { log } from '../../log'
-import { endsParagraph } from './paragraphs'
+import { endsParagraph, longestParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   AiNote,
@@ -77,8 +77,6 @@ let audioBaseSeconds = 0
 let lastAudioSeconds: number | null = null
 /** Audio time the open paragraph began, so a long one can be ended. */
 let activeLineAt: number | null = null
-/** As long as a paragraph may run without a pause to break it. */
-const MAX_PARAGRAPH_SECONDS = 25
 let lastAudioAt = 0
 let lastResultAt = 0
 let meter = 0
@@ -360,7 +358,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * operator scrolls to find something.
    */
   const overlong =
-    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > MAX_PARAGRAPH_SECONDS
+    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > longestParagraph(silence)
   /*
    * Unless the provisional text runs ahead of the finals (see DriverHost).
    *
@@ -808,13 +806,8 @@ const mod: ServiceModule = {
     // has no access, so an empty list is the honest answer.
     ctx.handle('transcribe:devices', async () => [])
 
-    ctx.handle('transcribe:localModels', async () => {
-      try {
-        return await listLocalModels(ctx, driver?.modelId ?? null)
-      } catch {
-        return []
-      }
-    })
+    // A failure is left to reach the page, which says so with a Retry; an empty list reads as "no models for this computer".
+    ctx.handle('transcribe:localModels', async () => listLocalModels(ctx, driver?.modelId ?? null))
 
     ctx.handle('transcribe:removeLocalModel', async (id: string) => {
       const result = await removeLocalModel(ctx, id, driver?.modelId ?? null)
@@ -844,7 +837,7 @@ const mod: ServiceModule = {
       await ctx.patchSettings({
         transcription: { modelSpeed: { ...current, [id]: result.speed } }
       })
-      return { ok: true, ms: result.speed.ms, ratio: result.speed.ratio }
+      return { ok: true, ms: result.speed.ms, seconds: result.speed.seconds, ratio: result.speed.ratio }
     })
 
     /*

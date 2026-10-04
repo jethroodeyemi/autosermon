@@ -33,3 +33,16 @@ export const endsParagraph = (f: BreakFacts): boolean => {
   if (f.ahead) return f.final && f.committed !== '' && (f.overlong || f.gap > f.silence)
   return f.overlong || (f.gap > f.silence && f.measured)
 }
+
+/** As long as a paragraph runs without a pause to break it, when the silence setting is shorter. */
+export const MAX_PARAGRAPH_SECONDS = 25
+
+/**
+ * The longest a paragraph may run in the audio.
+ *
+ * Twenty-five seconds, or the Silence timeout when that is longer. The cap
+ * used to be fixed, so the setting offered up to 120 seconds and anything
+ * above 25 was ignored on every engine that reports where its words fall in
+ * the audio: a paragraph was ended at 25 seconds whatever pause was chosen.
+ */
+export const longestParagraph = (silence: number): number => Math.max(MAX_PARAGRAPH_SECONDS, silence)

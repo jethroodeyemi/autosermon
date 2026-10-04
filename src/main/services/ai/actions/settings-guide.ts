@@ -35,7 +35,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'transcription.sampleRate': g('transcription', 'Microphone capture rate in Hz.', { values: ['16000', '44100', '48000'] }),
   'transcription.keepHistory': g('transcription', 'Keep past transcripts.'),
   'transcription.historyDays': g('transcription', 'Days transcripts are kept.', { min: 1, max: 3650 }),
-  'transcription.silenceTimeout': g('transcription', 'Seconds of silence before a line is closed.', { min: 1, max: 600 }),
+  'transcription.silenceTimeout': g('transcription', 'Seconds of silence before a line is closed.', { min: 1, max: 120 }),
   'transcription.beamSize': g('transcription', 'Local decoding beam (1 is fastest).', { min: 1, max: 8 }),
 
   /* Bible & AI */
@@ -49,7 +49,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'bible.paraphrase.threshold': g('bible', 'How sure a paraphrase must be to show, 0–100.', { min: 0, max: 100 }),
   'bible.paraphrase.minChunkWords': g('bible', 'Shortest stretch of words checked.', { min: 1, max: 200 }),
   'bible.paraphrase.maxChunkWords': g('bible', 'Longest stretch of words checked (0: no limit).', { min: 0, max: 400 }),
-  'bible.paraphrase.priorChunks': g('bible', 'Context lines checked with each.', { min: 0, max: 20 }),
+  'bible.paraphrase.priorChunks': g('bible', 'Context lines checked with each.', { min: 1, max: 10 }),
   'bible.aiNotes.enabled': g('bible', 'Write AI notes (points, quotes, applications) from the sermon.'),
   'bible.aiNotes.guidance': g('bible', 'Guidance for how AI notes are written.'),
   'bible.general.followNamedVersion': g('bible', 'Switch to a version the preacher names, if installed.'),

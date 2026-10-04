@@ -460,6 +460,8 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
   { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
+  // As many as Settings → Transcription offers. Nothing bounded it, so a hold count of a million was kept.
+  { path: ['voice', 'requests', 'holdRenewals'], lo: 1, hi: 10 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
   // Was ['display','timerFontSize'], a path that has never existed: the bound
   // silently applied to nothing, and a hand-edited file could put 1,000,000pt
@@ -478,6 +480,9 @@ const ENUMS: Array<{ path: string[]; values: readonly string[] }> = [
   { path: ['ui', 'theme'], values: ['dark', 'light'] },
   { path: ['ui', 'view'], values: ['grid', 'list'] },
   { path: ['transcription', 'mode'], values: ['cloud', 'local', 'remote'] },
+  // An unknown request mode used to behave as 'act', the one that changes the screens.
+  { path: ['voice', 'requests', 'mode'], values: ['off', 'suggest', 'act'] },
+  { path: ['voice', 'requests', 'song'], values: ['off', 'suggest'] },
   {
     path: ['transcription', 'cloudProvider'],
     // Deepgram and AssemblyAI were listed but never usable, and Cloud only counts
