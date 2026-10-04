@@ -36,6 +36,7 @@ import {
 import { fitFontSize } from '@/lib/fit'
 import { timerDisplay } from '@/lib/format'
 import { applyThemeToSlide } from '@/lib/theme'
+import { SilentMedia } from './MediaFrame'
 import { ProgramView } from './ProgramView'
 import { SlideView } from './SlideView'
 import { textStyleToCss } from './textCss'
@@ -464,7 +465,14 @@ const OutputBox = React.memo(function OutputBox({
   )
 })
 
-export const StageView: React.FC<StageViewProps> = ({
+/** A stage screen is for the band to read: the pictures in it never play a clip's sound, the audience's screens do. */
+export const StageView: React.FC<StageViewProps> = (props) => (
+  <SilentMedia.Provider value>
+    <StageScreen {...props} />
+  </SilentMedia.Provider>
+)
+
+const StageScreen: React.FC<StageViewProps> = ({
   layout,
   state,
   width,
