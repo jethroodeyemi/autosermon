@@ -531,4 +531,207 @@ test.describe('the Save options menu', () => {
   })
 })
 
+/* ---------------------------------------------------------- Slide rail */
+
+/** An entry of an open submenu: a submenu is a menu named for the entry that opened it, and ticks its current choice. */
+const subItem = (menu: string, label: string): Locator =>
+  h.page
+    .getByRole('menu', { name: menu })
+    .locator('[role="menuitem"]')
+    .filter({ hasText: new RegExp(`^\\s*${label}\\s*✓?\\s*$`) })
+const slideRail = (scope: Locator): Locator => scope.locator('[class*="slidesScroll"]')
+const rightClickEmptyCanvas = async (): Promise<void> => {
+  // Below the three seeded layers, so nothing is under the pointer.
+  const at = await onScreen(1700, 1000)
+  await h.page.mouse.click(at.x, at.y, { button: 'right' })
+  await expect(h.page.locator('[role="menu"]').first()).toBeVisible()
+}
+
+test.describe('The slide rail and its menu', () => {
+  test('a row opens that slide: its layers show, the row is marked, and no layer stays picked', async () => {
+    const scope = await openItemEditor()
+    await row(scope, `${P}-a`).locator('button[class*="layerMain"]').click()
+    expect(await pickedRows(scope)).toEqual([`${P}-a`])
+
+    await slideRows(scope).nth(1).click()
+    expect(await layerIds(scope), 'the layer list did not switch to the second slide').toEqual([`${P}-words2`])
+    await expect(slideRows(scope).nth(1)).toHaveAttribute('data-selected', 'true')
+    await expect(slideRows(scope).nth(0)).not.toHaveAttribute('data-selected', /.*/)
+    expect(await pickedRows(scope), 'the first slide’s pick followed the click').toEqual([])
+    expect(await storeState<number>(h.page, 'selectedSlideIndex'), 'the service did not follow the editor').toBe(1)
+
+    await slideRows(scope).nth(0).click()
+    expect(await layerIds(scope)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+    await expect(slideRows(scope).nth(0)).toHaveAttribute('data-selected', 'true')
+    expect(await storeState<number>(h.page, 'selectedSlideIndex')).toBe(0)
+  })
+
+  test('Go live sends the slide as the editor holds it, and its row shows it is up', async () => {
+    const scope = await openItemEditor(1)
+    // The green outline is for what the audience can see, so the output has to be on.
+    const wasLive = (await storeState<{ live: boolean }>(h.page, 'program')).live
+    await invoke(h.page, 'program:setLive', true)
+    try {
+      await tool(scope, 'Text box').click()
+      await expect(layerRows(scope)).toHaveCount(2)
+      await contextMenu(slideRows(scope).nth(1))
+      await menuItem('Go live').click()
+
+      await expect.poll(wall, 'the slide did not go up').toBe(`${ITEM}:1`)
+      await expect(slideRows(scope).nth(1)).toHaveAttribute('data-live', 'true')
+      await expect(slideRows(scope).nth(0)).not.toHaveAttribute('data-live', /.*/)
+      const live = (await storeState<ProgramState & { content: { slide: { layers: unknown[] } } }>(h.page, 'program')).content
+      expect(live.slide.layers, 'the wall got the saved slide, not the one being edited').toHaveLength(2)
+    } finally {
+      await invoke(h.page, 'program:setLive', wasLive)
+    }
+  })
+
+  test('Copy slide then the canvas menu’s Paste slide adds a copy after the current slide, with layers of its own', async () => {
+    const scope = await openItemEditor()
+    await rightClickEmptyCanvas()
+    await expect(menuItem('Paste slide'), 'Paste is offered with nothing copied').toBeDisabled()
+    await h.page.keyboard.press('Escape')
+
+    await contextMenu(slideRows(scope).nth(0))
+    await menuItem('Copy slide').click()
+    await expect(slideRows(scope)).toHaveCount(2)
+    expect(await unsaved(scope).count(), 'copying changed the slide').toBe(0)
+
+    await rightClickEmptyCanvas()
+    await menuItem('Paste slide').click()
+    await expect(slideRows(scope)).toHaveCount(3)
+    await expect(slideRows(scope).nth(1)).toHaveAttribute('data-selected', 'true')
+    await expect(unsaved(scope)).toBeVisible()
+    const pasted = await layerIds(scope)
+    expect(pasted).toHaveLength(3)
+    for (const id of [`${P}-words`, `${P}-a`, `${P}-b`]) expect(pasted, 'the copy shares a layer id with the original').not.toContain(id)
+
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides.length).toBe(3)
+    const saved = await savedItem()
+    expect(saved.slides.map((s) => s.id).slice(0, 1).concat(saved.slides.slice(2).map((s) => s.id))).toEqual([`${P}-s0`, `${P}-s1`])
+    const words = saved.slides[1].layers.find((l) => l.kind === 'text')
+    expect(words && words.kind === 'text' ? words.text : '').toBe(`${P} first`)
+  })
+
+  test('Group files a slide under a section, shows its dot and name, and Ungroup takes it back', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(slideRows(scope).nth(0))
+    await openSub('Group')
+    await expect(subItem('Group', 'Ungroup')).toBeVisible()
+    await subItem('Group', 'Chorus').click()
+
+    await expect(slideRows(scope).nth(0)).toHaveAttribute('title', 'Chorus')
+    await expect(slideRows(scope).nth(0).locator('[class*="groupDot"]')).toHaveCount(1)
+    await expect(slideRows(scope).nth(1).locator('[class*="groupDot"]'), 'the other slide was grouped too').toHaveCount(0)
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides[0].group).toBe('Chorus')
+    expect((await savedItem()).slides[1].group).toBeUndefined()
+
+    // The menu knows where the slide is filed.
+    await contextMenu(slideRows(scope).nth(0))
+    await openSub('Group')
+    await expect(subItem('Group', 'Chorus')).toContainText('✓')
+    await expect(subItem('Group', 'Verse 1')).not.toContainText('✓')
+    await subItem('Group', 'Ungroup').click()
+    await expect(slideRows(scope).nth(0)).toHaveAttribute('title', 'Slide 1')
+    await expect(slideRows(scope).nth(0).locator('[class*="groupDot"]')).toHaveCount(0)
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides[0].group).toBeUndefined()
+  })
+
+  test('Transition sets the kind for that slide alone and ticks the current one', async () => {
+    const scope = await openItemEditor()
+    const kinds: Array<[string, string]> = [
+      ['Zoom', 'zoom'],
+      ['None', 'none'],
+      ['Slide', 'slide'],
+      ['Fade', 'fade']
+    ]
+    for (const [label, kind] of kinds) {
+      await contextMenu(slideRows(scope).nth(1))
+      await openSub('Transition')
+      await subItem('Transition', label).click()
+      await saveButton(scope).click()
+      await expect.poll(async () => (await savedItem()).slides[1].transition.kind, `${label} was not saved`).toBe(kind)
+      const saved = await savedItem()
+      expect(saved.slides[1].transition.duration, 'the length was lost').toBe(220)
+      if (kind !== 'fade') expect(saved.slides[0].transition.kind, 'the first slide changed too').toBe('fade')
+    }
+    await contextMenu(slideRows(scope).nth(1))
+    await openSub('Transition')
+    await expect(subItem('Transition', 'Fade')).toContainText('✓')
+    await expect(subItem('Transition', 'Zoom')).not.toContainText('✓')
+    await h.page.keyboard.press('Escape')
+  })
+
+  test('Move up and Move down reorder the deck, keep the moved slide selected, and stop at the ends', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(slideRows(scope).nth(0))
+    await expect(menuItem('Move up')).toBeDisabled()
+    await menuItem('Move down').click()
+    expect(await slideIds(scope)).toEqual([`${P}-s1`, `${P}-s0`])
+    await expect(slideRows(scope).nth(1)).toHaveAttribute('data-selected', 'true')
+    expect(await layerIds(scope), 'the editor stayed on the wrong slide').toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+
+    await contextMenu(slideRows(scope).nth(1))
+    await expect(menuItem('Move down')).toBeDisabled()
+    await menuItem('Move up').click()
+    expect(await slideIds(scope)).toEqual([`${P}-s0`, `${P}-s1`])
+
+    await contextMenu(slideRows(scope).nth(0))
+    await menuItem('Move down').click()
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s1`, `${P}-s0`])
+  })
+
+  test('Delete slide removes it with no question, Undo brings it back, and the last one leaves an empty deck', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(slideRows(scope).nth(1))
+    await menuItem('Delete slide').click()
+    expect(await slideIds(scope)).toEqual([`${P}-s0`])
+    expect(await h.page.getByRole('dialog').count(), 'a question was asked').toBe(0)
+    await expect(scope.getByText('Slides (1)', { exact: true })).toBeVisible()
+    await expect(unsaved(scope)).toBeVisible()
+
+    await h.page.keyboard.press('ControlOrMeta+z')
+    await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`, `${P}-s1`])
+
+    await contextMenu(slideRows(scope).nth(0))
+    await menuItem('Delete slide').click()
+    await contextMenu(slideRows(scope).nth(0))
+    await menuItem('Delete slide').click()
+    await expect(slideRail(scope).getByText('No slides', { exact: true })).toBeVisible()
+    await expect(scope.getByText('Slides (0)', { exact: true })).toBeVisible()
+    await expect(scope.getByText('No slides yet', { exact: true })).toBeVisible()
+    await expect(scope.getByRole('button', { name: 'Export slide images' }), 'nothing to export').toBeDisabled()
+  })
+
+  test('an item with no slides offers Add slide in the rail and on the canvas, and each makes the first one', async () => {
+    await invoke(h.page, 'library:saveItem', { ...seedItem(), slides: [] })
+    await refresh()
+    const scope = await openItemEditor()
+    await expect(scope.getByText('Slides (0)', { exact: true })).toBeVisible()
+    await expect(slideRail(scope).getByText('No slides', { exact: true })).toBeVisible()
+    await expect(scope.getByText('No slides yet', { exact: true })).toBeVisible()
+
+    await slideRail(scope).getByRole('button', { name: 'Add slide', exact: true }).click()
+    await expect(slideRows(scope)).toHaveCount(1)
+    await expect(scope.getByText('Slides (1)', { exact: true })).toBeVisible()
+    await expect(scope.getByText('No slides yet')).toHaveCount(0)
+    await expect(slideRows(scope).first()).toHaveAttribute('data-selected', 'true')
+    expect(await layerIds(scope), 'the new slide came with nothing on it').toHaveLength(1)
+
+    // Empty it again and use the button on the canvas.
+    await contextMenu(slideRows(scope).nth(0))
+    await menuItem('Delete slide').click()
+    await expect(scope.getByText('No slides yet', { exact: true })).toBeVisible()
+    await scope.locator('[class*="emptyStage"]').getByRole('button', { name: 'Add slide', exact: true }).click()
+    await expect(slideRows(scope)).toHaveCount(1)
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides.length).toBe(1)
+  })
+})
+
 /* @@next@@ */
