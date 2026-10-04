@@ -1,8 +1,8 @@
 /**
  * Outputs.
  *
- * Monitors are the real Electron display list, the web display really starts and
- * stops the local server, and NDI is honest about not existing yet.
+ * Monitors are the real Electron display list, and the web display really starts
+ * and stops the local server.
  */
 import React, { useState } from 'react'
 import type { DisplayInfo } from '@shared/types'
@@ -131,7 +131,15 @@ const DefaultThemeCard: React.FC = () => {
           onChange={(notesLayoutId) => void patchSettings({ display: { notesLayoutId } })}
         />
       )}
-      <ActionRow label="Theme editor" button="Open" onClick={() => setOverlay({ layoutOpen: true })} />
+      {/*
+        Always the default theme, never whatever screen's theme a right-click
+        left behind: layoutOutputId is cleared here, not only set elsewhere.
+      */}
+      <ActionRow
+        label="Theme editor"
+        button="Open"
+        onClick={() => setOverlay({ layoutOpen: true, layoutOutputId: null })}
+      />
     </Card>
   )
 }
@@ -146,12 +154,23 @@ const WebTab: React.FC = () => {
   const setSettingsPage = useStore((s) => s.setSettingsPage)
   const { push } = useToast()
   const [busy, setBusy] = useState(false)
+  const [portDirty, setPortDirty] = useState(false)
 
   const outputs = useStore((s) => s.program.outputs)
   const webGate = useEntitlement('webOutput')
   if (!settings) return <PageBusy />
   const web = settings.display.web
-  const url = server.displayUrl ?? (server.addresses[0] ? `http://${server.addresses[0]}:${server.port}/display` : null)
+  const net = settings.network
+  /*
+   * Remote, Messages, the upload page, the API and sync all run on the same
+   * server. Turning the Web display off must not take them down with it —
+   * the switch says only "Show the audience screen in a browser".
+   */
+  const serverStillNeeded = net.remoteMedia.enabled || net.remote.pin.trim().length > 0 || net.api.enabled || net.syncMode !== 'off'
+  // A URL built while stopped would be copied and opened, and never answer.
+  const url = server.running
+    ? server.displayUrl ?? (server.addresses[0] ? `http://${server.addresses[0]}:${server.port}/display` : null)
+    : null
 
   const toggle = async (enabled: boolean): Promise<void> => {
     if (enabled && !webGate.allowed) {
@@ -161,16 +180,24 @@ const WebTab: React.FC = () => {
     setBusy(true)
     try {
       await patchSettings({ display: { web: { enabled } } })
-      const now = enabled
-        ? await window.autosermon['server:start']()
-        : await window.autosermon['server:stop']()
-      await refreshServer()
-      // A refused port comes back as running:false rather than as a throw.
-      if (enabled && !now.running) {
-        push('error', 'The local server could not start; check the port in Settings → Network.')
-        return
+      if (enabled) {
+        const now = await window.autosermon['server:start']()
+        await refreshServer()
+        // A refused port comes back as running:false rather than as a throw.
+        if (!now.running) {
+          push('error', 'The local server could not start; check the port in Settings → Network.')
+          await patchSettings({ display: { web: { enabled: false } } })
+          return
+        }
+        push('success', 'Web display started.')
+      } else if (serverStillNeeded) {
+        await refreshServer()
+        push('info', 'Web display stopped.')
+      } else {
+        await window.autosermon['server:stop']()
+        await refreshServer()
+        push('info', 'Local server stopped.')
       }
-      push(enabled ? 'success' : 'info', enabled ? 'Web display started.' : 'Local server stopped.')
     } catch (err) {
       push('error', `Could not ${enabled ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
       await patchSettings({ display: { web: { enabled: !enabled } } })
@@ -199,6 +226,21 @@ const WebTab: React.FC = () => {
       push(run ? 'success' : 'info', run ? 'Local server started.' : 'Local server stopped.')
     } catch (err) {
       push('error', `Could not ${run ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const restart = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await window.autosermon['server:stop']()
+      await window.autosermon['server:start']()
+      await refreshServer()
+      setPortDirty(false)
+      push('success', 'Local server restarted.')
+    } catch (err) {
+      push('error', `Restart failed. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusy(false)
     }
@@ -271,13 +313,28 @@ const WebTab: React.FC = () => {
           value={settings.network.port}
           min={1024}
           max={65535}
-          onCommit={(port) => void patchSettings({ network: { port } })}
+          onCommit={(port) => {
+            void patchSettings({ network: { port } })
+            if (server.running) setPortDirty(true)
+          }}
           right={
             <Button size="sm" onClick={() => setSettingsPage('network')}>
               Network settings
             </Button>
           }
         />
+        {portDirty ? (
+          <NoteRow
+            tone="warn"
+            right={
+              <Button size="sm" disabled={busy} onClick={() => void restart()}>
+                Restart server
+              </Button>
+            }
+          >
+            Still on port {server.port} until the server restarts
+          </NoteRow>
+        ) : null}
       </Card>
     </Stack>
   )
@@ -296,6 +353,7 @@ const TimerTab: React.FC = () => {
       <Card title="Timer">
         <SwitchRow
           label="Show timer"
+          desc="Sets every screen at once; a screen's own switch can then differ"
           checked={timer.show}
           onChange={(show) => void patchSettings({ display: { timer: { show } } })}
         />

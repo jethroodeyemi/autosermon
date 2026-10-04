@@ -11,8 +11,8 @@
  * put a service on, and the button that would do it is the one an operator
  * reaches for by accident.
  */
-import React, { useEffect, useState } from 'react'
-import type { DisplayInfo, DisplayLayout, Output, OutputRole } from '@shared/types'
+import React, { useEffect, useRef, useState } from 'react'
+import type { DisplayLayout, Output, OutputRole } from '@shared/types'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { Badge, Button, Card, Row, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useStore } from '@/store'
@@ -63,6 +63,54 @@ const OutputName: React.FC<{ id: string; name: string; onCommit: (name: string) 
   )
 }
 
+/**
+ * The screen's own background colour, committed once per pick, not per pixel.
+ *
+ * A native colour swatch fires its `input`/onChange on every drag tick while
+ * the picker is open — dozens of `program:updateOutput` calls, each one
+ * publishing a new ProgramState to every window and writing settings, for
+ * one choice. The swatch still tracks the pointer live (the browser paints
+ * that on its own); only the commit is held for the picker's own `change`
+ * event, which fires once, when it closes.
+ */
+const OutputBackground: React.FC<{ id: string; name: string; value: string | null; onCommit: (hex: string) => void }> = ({
+  id,
+  name,
+  value,
+  onCommit
+}) => {
+  const [draft, setDraft] = useState(value ?? '#000000')
+  useEffect(() => setDraft(value ?? '#000000'), [value])
+  const ref = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const commit = (): void => onCommit(el.value)
+    el.addEventListener('change', commit)
+    return () => el.removeEventListener('change', commit)
+  }, [onCommit])
+
+  return (
+    <input
+      ref={ref}
+      type="color"
+      aria-label={`${name} background`}
+      data-output-background={id}
+      value={draft}
+      onChange={(e) => setDraft(e.target.value)}
+      style={{
+        width: 28,
+        height: 24,
+        padding: 0,
+        border: '1px solid var(--border-strong)',
+        borderRadius: 'var(--r)',
+        background: 'transparent',
+        cursor: 'pointer'
+      }}
+    />
+  )
+}
+
 export const OutputsCard: React.FC = () => {
   const program = useStore((st) => st.program)
   const displays = useStore((st) => st.displays)
@@ -99,13 +147,9 @@ export const OutputsCard: React.FC = () => {
   const patch = (id: string, next: Partial<Output>): Promise<void> =>
     run('Could not change that output.', () => window.autosermon['program:updateOutput'](id, next))
 
-  /** Displays not already driven by another output, plus this one's own. */
-  const free = (self: Output): DisplayInfo[] =>
-    displays.filter(
-      (d) =>
-        d.id === self.displayId ||
-        !program.outputs.some((o) => !o.windowed && o.displayId === d.id)
-    )
+  /** The output currently driving a display, if any. */
+  const driverOf = (displayId: number): Output | undefined =>
+    program.outputs.find((o) => !o.windowed && o.displayId === displayId)
 
   /** A screen whose monitor is unplugged: it keeps its settings and waits for it. */
   const disconnected = (o: Output): boolean => !o.windowed && o.displayId !== null && !displays.some((d) => d.id === o.displayId)
@@ -229,7 +273,7 @@ export const OutputsCard: React.FC = () => {
                 {d.primary ? <Badge>Primary</Badge> : <span />}
                 {driver ? <Badge title={`Driven by “${driver.name}”`}>{driver.name}</Badge> : null}
               </span>
-              <span className={c.monitorScreen}>{driver && program.live ? 'LIVE' : ''}</span>
+              <span className={c.monitorScreen}>{driver?.enabled && program.live ? 'LIVE' : ''}</span>
               {/* The OS often names a monitor "Display 1" too; do not say it twice. */}
               <span className={c.monitorName}>
                 {d.label === `Display ${i + 1}` ? d.label : `Display ${i + 1} · ${d.label}`}
@@ -352,10 +396,16 @@ export const OutputsCard: React.FC = () => {
               // "No output display" turned the projector into a small window.
               { value: 'auto', label: 'Pick automatically' },
               { value: 'window', label: 'Movable window' },
-              ...free(o).map((d) => ({
-                value: String(d.id),
-                label: `${d.label}${d.primary ? ' (this screen)' : ''}`
-              })),
+              // Every connected monitor, including ones another output is
+              // already on: picking it takes it over, the way dragging a
+              // screen's settings onto another monitor would.
+              ...displays.map((d) => {
+                const other = d.id !== o.displayId ? driverOf(d.id) : undefined
+                return {
+                  value: String(d.id),
+                  label: `${d.label}${d.primary ? ' (this screen)' : ''}${other ? ` — on ${other.name}` : ''}`
+                }
+              }),
               // An unplugged monitor keeps its output, which waits for it.
               ...(!o.windowed && o.displayId !== null && !displays.some((d) => d.id === o.displayId)
                 ? [{ value: String(o.displayId), label: 'Disconnected' }]
@@ -401,21 +451,11 @@ export const OutputsCard: React.FC = () => {
               */}
               <Row label="Background">
                 <span style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-                  <input
-                    type="color"
-                    aria-label={`${o.name} background`}
-                    data-output-background={o.id}
-                    value={o.background ?? '#000000'}
-                    onChange={(e) => void patch(o.id, { background: e.target.value })}
-                    style={{
-                      width: 28,
-                      height: 24,
-                      padding: 0,
-                      border: '1px solid var(--border-strong)',
-                      borderRadius: 'var(--r)',
-                      background: 'transparent',
-                      cursor: 'pointer'
-                    }}
+                  <OutputBackground
+                    id={o.id}
+                    name={o.name}
+                    value={o.background ?? null}
+                    onCommit={(background) => void patch(o.id, { background })}
                   />
                   {o.background ? (
                     <Button size="xs" variant="subtle" onClick={() => void patch(o.id, { background: null })}>

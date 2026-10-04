@@ -288,9 +288,11 @@ const applyLookById = (id: Id): boolean => {
  * saved goes onto the screens at once, as editing it in the table should.
  */
 const saveLook = (raw: unknown): Look => {
-  const look = coerceLook(raw)
-  if (!look) throw new Error('That is not a look the screens can use.')
+  const coerced = coerceLook(raw)
+  if (!coerced) throw new Error('That is not a look the screens can use.')
   const { looks, liveLookId } = looksNow()
+  // Two looks of one name could not be told apart in Output › Looks.
+  const look = { ...coerced, name: freeLookName(looks.filter((l) => l.id !== coerced.id), coerced.name) }
   const at = looks.findIndex((l) => l.id === look.id)
   if (at < 0 && looks.length >= MAX_LOOKS) throw new Error(`You can save up to ${MAX_LOOKS} looks. Remove one first.`)
   const next = at < 0 ? [...looks, look] : looks.map((l, i) => (i === at ? look : l))
@@ -548,12 +550,23 @@ const ensureOutputs = (): Output[] => {
   for (const display of free()) {
     const first = state.outputs.length === 0
     const onOperatorScreen = all.length > 1 && display.id === operator
-    const enabled = !(state.live && !firstLook) && !onOperatorScreen
+    /*
+     * A connected monitor can go from claimed to free only one way: the
+     * output driving it just became a placeholder ("Movable window", or
+     * onboarding's "Not now"). That is a deliberate choice to take the
+     * screen off auto-duty, not a fresh connection, so its replacement here
+     * waits switched off — otherwise the operator's own "Not now" left a
+     * full-screen, always-on-top window over the very screen they just
+     * said not to use, and a freed monitor mid-service got a duplicate that
+     * went full-screen at the next go-live.
+     */
+    const freedByChoice = !firstLook && !arrived.has(display.id)
+    const enabled = !(state.live && !firstLook) && !onOperatorScreen && !freedByChoice
     const output = newOutput(first ? 'Main screen' : display.label, display.id, false, enabled)
     state.outputs = [...state.outputs, output]
     claimed.add(display.id)
     changed = true
-    if (!enabled && state.live && !firstLook) {
+    if (!enabled && state.live && !firstLook && !freedByChoice) {
       ctx?.toast('info', `${output.name} connected. Switch it on in Settings → Outputs.`)
     }
   }
@@ -1922,8 +1935,26 @@ const mod: ServiceModule = {
       next.role = next.role === 'stage' ? 'stage' : 'audience'
       next.stageLayoutId = typeof next.stageLayoutId === 'string' && next.stageLayoutId ? next.stageLayoutId : null
       next.background = screenColour(next.background)
+      // A placeholder is "no display backs it" (Output.windowed, shared/types.ts);
+      // keeping the monitor id it just left would read as still pinned to it.
+      if (next.windowed) next.displayId = null
       const before = new Map(outputs.map((o) => [o.id, placement(o)]))
-      state.outputs = outputs.map((o) => (o.id === id ? next : o))
+      /*
+       * Only one output may claim a monitor. Picking one that already
+       * belongs to another output steals it — the same give-up ensureOutputs()
+       * already does for a monitor an output abandons; this makes the give-up
+       * explicit and immediate, instead of leaving two outputs pointed at the
+       * same screen until the next reconcile happens to pick a winner by
+       * array order. The dispossessed output is never deleted: ensureOutputs,
+       * called below, gives it another free monitor or leaves it unplaced.
+       */
+      const stolenFrom =
+        next.displayId !== null && !next.windowed
+          ? outputs.find((o) => o.id !== id && !o.windowed && o.displayId === next.displayId)
+          : undefined
+      state.outputs = outputs.map((o) =>
+        o.id === id ? next : stolenFrom && o.id === stolenFrom.id ? { ...o, displayId: null } : o
+      )
 
       /*
        * A new placement is settled at once: "Pick automatically" takes a free
@@ -1949,6 +1980,19 @@ const mod: ServiceModule = {
       if (rest.layers !== undefined || 'themeId' in rest || 'scriptureLayoutId' in rest || 'notesLayoutId' in rest || 'role' in rest) {
         const changed = state.outputs.find((o) => o.id === id)
         if (changed) keepLiveLook(changed)
+      }
+      /*
+       * The web display cannot show a stage layout, so a screen it was
+       * mirroring that just became one is let go, back to "first active
+       * screen" — rather than Settings → Outputs going on showing the old
+       * choice selected while the browser silently mirrors something else.
+       */
+      if ('role' in rest && next.role === 'stage' && context.settings().display.web.outputId === id) {
+        try {
+          await context.patchSettings({ display: { web: { outputId: null } } })
+        } catch (err) {
+          context.toast('warn', `Could not update the web display's screen: ${errorText(err)}`)
+        }
       }
       publish()
       return { ...(state.outputs.find((o) => o.id === id) ?? next) }

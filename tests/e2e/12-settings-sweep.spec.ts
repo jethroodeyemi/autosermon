@@ -82,7 +82,6 @@ function leaves(obj: unknown, prefix: string[] = []): Array<{ path: string[]; va
  */
 const CHOICES: Record<string, readonly number[]> = {
   'transcription.sampleRate': [16000, 44100, 48000],
-  'display.ndi.fps': [24, 30, 60],
   'stream.fps': [30, 60]
 }
 

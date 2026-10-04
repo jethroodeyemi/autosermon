@@ -461,13 +461,16 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['bible', 'paraphrase', 'priorChunks'], lo: 0, hi: 20 },
   { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
+  // Matches Settings → Outputs › Automatic slides; unbounded let the LAN API
+  // or an import store a negative value, which behaved as "never clears".
+  { path: ['display', 'autoClearSeconds'], lo: 0, hi: 3600 },
   // As many as Settings → Transcription offers. Nothing bounded it, so a hold count of a million was kept.
   { path: ['voice', 'requests', 'holdRenewals'], lo: 1, hi: 10 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
   // Was ['display','timerFontSize'], a path that has never existed: the bound
   // silently applied to nothing, and a hand-edited file could put 1,000,000pt
-  // type on the congregation's screen.
-  { path: ['display', 'timer', 'fontSize'], lo: 8, hi: 800 },
+  // type on the congregation's screen. Matches the Timer tab's own 24-600.
+  { path: ['display', 'timer', 'fontSize'], lo: 24, hi: 600 },
   { path: ['props', 'fadeMs'], lo: 0, hi: 5000 },
   { path: ['midi', 'channel'], lo: 1, hi: 16 },
   { path: ['midi', 'note'], lo: 0, hi: 127 },

@@ -46,7 +46,7 @@ function standardProfile(): string {
 test.beforeAll(async () => {
   h = await launch({ userData: standardProfile() })
   // A port of this spec's own: another spec on the default would lose the race.
-  await invoke(h.page, 'settings:patch', { network: { port: PORT } })
+  await invoke(h.page, 'settings:patch', { network: { port: PORT }, display: { web: { enabled: true } } })
   const status = await invoke<ServerStatus>(h.page, 'server:start')
   expect(status.running, 'the local server did not start').toBe(true)
 
