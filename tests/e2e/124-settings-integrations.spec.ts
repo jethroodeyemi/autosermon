@@ -40,7 +40,7 @@ test.describe('Services', () => {
     await recordShell(h)
     await openPage(h, 'integrations', 'Services')
 
-    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' }), 'a locked row is not a button').toHaveCount(0)
+    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' }), 'a locked row is a disabled button').toBeDisabled()
     await rowOf(h.page, 'ProPresenter').click({ force: true })
     expect(await setting<boolean>(h, 'integrations.proPresenter'), 'a locked switch changes nothing').toBe(false)
 
@@ -53,7 +53,7 @@ test.describe('Services', () => {
     await openPage(h, 'version')
     await openPage(h, 'integrations', 'Services')
 
-    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' })).toHaveCount(0)
+    await expect(h.page.locator('button', { hasText: 'Writes what is on screen to text files' })).toBeDisabled()
     await rowOf(h.page, 'ProPresenter').click({ force: true })
     await expect(h.page.getByRole('note')).toContainText('ProPresenter output')
     expect(await setting<boolean>(h, 'integrations.proPresenter')).toBe(false)

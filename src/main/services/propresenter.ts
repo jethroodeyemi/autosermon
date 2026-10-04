@@ -84,20 +84,60 @@ const FILES: Array<[keyof Frame, string]> = [
 let lastWritten = ''
 let lastFolder = ''
 
+/** The newest frame still waiting for the disk, and whether a write is under way. */
+let waiting: { folder: string; frame: Frame; stamp: string } | null = null
+let writing = false
+/** The last failure that was logged, so a wrong path is said once and not at every frame. */
+let lastFailure = ''
+
+/**
+ * Writes the waiting frame, then the one that came after it, and so on.
+ *
+ * One write at a time: two overlapping writes of four files each finished in
+ * any order, and the folder was left holding the text of one frame beside the
+ * reference of another. A frame that is overtaken while a write is under way
+ * is never written at all — only the newest is.
+ */
+function flush(): void {
+  if (writing || !waiting) return
+  const job = waiting
+  waiting = null
+  writing = true
+  void (async () => {
+    try {
+      await mkdir(job.folder, { recursive: true })
+      await Promise.all(FILES.map(([field, name]) => writeFile(join(job.folder, name), job.frame[field], 'utf8')))
+      lastFailure = ''
+    } catch (err) {
+      // The folder was not written, so the next change must try again rather than
+      // be taken for "already written".
+      if (lastWritten === job.stamp) lastWritten = ''
+      const failure = `${job.folder}: ${String(err)}`
+      if (failure !== lastFailure) log.warn(`propresenter: could not write to ${failure}`)
+      lastFailure = failure
+    } finally {
+      writing = false
+      flush()
+    }
+  })()
+}
+
 /**
  * Writes the current frame, if the integration is on and anything changed.
  *
  * Fire-and-forget: a watched folder on a disconnected network drive must slow
  * nothing down and stop nothing, so a failure is logged once and the service
- * carries on.
+ * carries on. `allowed` is the plan: the switch can be turned on by a settings
+ * import or the assistant as well as by the page that hides it below Standard.
  */
-export function syncProPresenter(state: ProgramState, settings: Settings): void {
+export function syncProPresenter(state: ProgramState, settings: Settings, allowed = true): void {
   const { proPresenter, proPresenterFolder } = settings.integrations
   const folder = proPresenterFolder.trim()
 
-  if (!proPresenter || !folder) {
+  if (!allowed || !proPresenter || !folder) {
     lastWritten = ''
     lastFolder = ''
+    waiting = null
     return
   }
 
@@ -107,21 +147,6 @@ export function syncProPresenter(state: ProgramState, settings: Settings): void 
   lastWritten = stamp
   lastFolder = folder
 
-  void (async () => {
-    try {
-      await mkdir(folder, { recursive: true })
-      await Promise.all(
-        FILES.map(([field, name]) => writeFile(join(folder, name), frame[field], 'utf8'))
-      )
-    } catch (err) {
-      // Once per change, not once per frame: a wrong path should not fill the log.
-      log.warn(`propresenter: could not write to ${folder}: ${String(err)}`)
-    }
-  })()
-}
-
-/** Forgets what was written, so the next sync writes whatever the state is. */
-export function resetProPresenter(): void {
-  lastWritten = ''
-  lastFolder = ''
+  waiting = { folder, frame, stamp }
+  flush()
 }

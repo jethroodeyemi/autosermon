@@ -9,10 +9,12 @@
 import { app, dialog } from 'electron'
 import { optimizer } from '@electron-toolkit/utils'
 import type { ServiceContext, ServiceModule } from './context'
-import { createContext, installRouter, missingKeys, scopeContext } from './ipc'
+import { createContext, installRouter, invokeHandler, missingKeys, scopeContext } from './ipc'
 import { flushLog, flushLogSync, initLog, log } from './log'
 import { buildMenu, disposeMenu } from './menu'
+import { fileToOpen } from './openFile'
 import { resolvePaths } from './paths'
+import { kindForFile } from './services/formats'
 import {
   closeProjectionWindow,
   createMainWindow,
@@ -96,6 +98,26 @@ function withTimeout(work: Promise<void>, ms: number, label: string): Promise<vo
   })
 }
 
+/* -------------------------------------------------------------- open file */
+
+/**
+ * A path named before `ctx` exists: a Mac can send `open-file` while the app
+ * is still launching, and there is nothing to import into yet.
+ */
+let pendingOpenPath: string | null = null
+
+/** Imports or restores a path by what its extension says it is. Both toast their own result. */
+async function openDocument(path: string): Promise<void> {
+  const kind = kindForFile(path)
+  if (!kind) return
+  try {
+    if (kind === 'backup') await invokeHandler('doc:restore', path)
+    else await invokeHandler('doc:import', [path])
+  } catch (err) {
+    log.error(`open-file: could not open "${path}": ${describe(err)}`)
+  }
+}
+
 /* ------------------------------------------------------------------ boot */
 
 async function start(): Promise<void> {
@@ -164,6 +186,12 @@ async function start(): Promise<void> {
   }
 
   log.info(`startup complete — ${MODULES.length} services, ${missing.length} unimplemented key(s)`)
+
+  // Windows and Linux hand a double-clicked file to a fresh launch as a plain
+  // argument; a Mac queued it in `open-file` instead, ahead of this line.
+  const opened = pendingOpenPath ?? fileToOpen(process.argv)
+  pendingOpenPath = null
+  if (opened) void openDocument(opened)
 }
 
 /* -------------------------------------------------------------- shutdown */
@@ -236,7 +264,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   installCrashHandlers()
 
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     const win = getMainWindow()
     if (win) {
       if (win.isMinimized()) win.restore()
@@ -245,6 +273,18 @@ if (!app.requestSingleInstanceLock()) {
     } else if (app.isReady()) {
       createMainWindow(ctx?.settings().ui.theme)
     }
+    // The file a second launch named — a double-click while AutoSermon was
+    // already open hands it here instead of starting a copy of its own.
+    const opened = fileToOpen(argv)
+    if (opened) void openDocument(opened)
+  })
+
+  // A Mac's single-file-open protocol: fired for a double-click, a Dock drop,
+  // or `open -a AutoSermon file.asitem`, before or after the app is ready.
+  app.on('open-file', (event, path) => {
+    event.preventDefault()
+    if (ctx) void openDocument(path)
+    else pendingOpenPath = path
   })
 
   app.on('window-all-closed', () => {

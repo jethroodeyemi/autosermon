@@ -270,3 +270,31 @@ test.describe('settings import and export', () => {
     expect((await invoke<Settings>(h.page, 'settings:get')).bible.threshold).toBe(63)
   })
 })
+
+test.describe('opening AutoSermon’s own files from outside the app', () => {
+  test('a .asitem named on the command line at launch is imported on its own, no dialog needed', async () => {
+    // A real file an earlier AutoSermon produced, the way a double-click hands one over.
+    const created = await h.page.evaluate(async () => {
+      const s = (window as unknown as { __STORE__: { getState: () => Record<string, never> } }).__STORE__.getState() as unknown as {
+        createItem: (p: Record<string, unknown>) => Promise<{ id: string }>
+      }
+      return s.createItem({ name: '18 File-open fixture', kind: 'presentation' })
+    })
+    const saved = await invoke<{ canceled: boolean; path?: string | null }>(h.page, 'doc:export', 'item', [created.id])
+    expect(saved.canceled, 'the E2E save dialog should answer with a path').toBe(false)
+    expect(existsSync(saved.path!)).toBe(true)
+
+    let h2: Harness | undefined
+    try {
+      h2 = await launch({ args: [saved.path!] })
+      await expect
+        .poll(async () => {
+          const snap = await invoke<{ items: Array<{ name: string }> }>(h2!.page, 'library:snapshot')
+          return snap.items.some((i) => i.name === '18 File-open fixture')
+        }, { timeout: 15_000, message: 'the file named at launch was never imported' })
+        .toBe(true)
+    } finally {
+      await h2?.close()
+    }
+  })
+})

@@ -15,7 +15,7 @@
  * another agent's fixtures.
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { deflateSync } from 'node:zlib'
@@ -1359,10 +1359,39 @@ test.describe('ProPresenter output', () => {
    */
   const watched = join(tmpdir(), `autosermon-pro-${Date.now()}`)
 
+  /*
+   * The output is a Standard plan feature, and the main process now holds the
+   * line (a settings import or the assistant could switch it on for a Free
+   * profile). This block therefore runs on its own profile signed in on
+   * Standard — the same account.json the app keeps after a gateway sync.
+   * Spec 132-propresenter-output.spec.ts covers the plan and every kind of content.
+   */
+  let pro: Harness
+  test.beforeAll(async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'autosermon-e2e-36-pro-'))
+    writeFileSync(
+      join(dir, 'account.json'),
+      JSON.stringify({
+        version: 1,
+        account: {
+          signedIn: true,
+          email: 'spec36@church.test',
+          plan: 'standard',
+          active: true,
+          usage: { credits: 0, minutes: 0, since: new Date().toISOString(), devices: 1 }
+        },
+        unreported: { credits: 0, minutes: 0 }
+      }),
+      'utf8'
+    )
+    pro = await launch({ userData: dir })
+  })
+
   test.afterAll(async () => {
-    await invoke(h.page, 'settings:patch', {
+    await invoke(pro.page, 'settings:patch', {
       integrations: { proPresenter: false, proPresenterFolder: '' }
     }).catch(() => undefined)
+    await pro?.close()
     rmSync(watched, { recursive: true, force: true })
   })
 
@@ -1372,13 +1401,13 @@ test.describe('ProPresenter output', () => {
   }
 
   test('writes what the congregation sees into the watched folder', async () => {
-    await invoke(h.page, 'settings:patch', {
+    await invoke(pro.page, 'settings:patch', {
       integrations: { proPresenter: true, proPresenterFolder: watched }
     })
-    await invoke(h.page, 'program:setDisplay', null)
-    await invoke(h.page, 'program:setLive', true)
+    await invoke(pro.page, 'program:setDisplay', null)
+    await invoke(pro.page, 'program:setLive', true)
 
-    await invoke(h.page, 'program:show', {
+    await invoke(pro.page, 'program:show', {
       type: 'scripture',
       verses: [{ book: 'John', chapter: 3, verse: 16, ref: 'John 3:16', bookIndex: 43, translation: 'KJV', text: 'For God so loved the world' }],
       ref: 'John 3:16',
@@ -1392,19 +1421,19 @@ test.describe('ProPresenter output', () => {
   })
 
   test('empties the files when the output is cleared, rather than deleting them', async () => {
-    await invoke(h.page, 'program:clear')
+    await invoke(pro.page, 'program:clear')
     // Emptied, not removed: a watcher pointed at a file that has vanished
     // usually keeps showing the last thing it read, so the verse would stay up.
     await expect.poll(() => read('autosermon-status.txt'), { timeout: 10_000 }).toBe('clear')
     expect(read('autosermon-text.txt')).toBe('')
     expect(existsSync(join(watched, 'autosermon-text.txt'))).toBe(true)
-    await invoke(h.page, 'program:setLive', false)
+    await invoke(pro.page, 'program:setLive', false)
   })
 
   test('writes nothing once the integration is switched off', async () => {
-    await invoke(h.page, 'settings:patch', { integrations: { proPresenter: false } })
+    await invoke(pro.page, 'settings:patch', { integrations: { proPresenter: false } })
     rmSync(watched, { recursive: true, force: true })
-    await invoke(h.page, 'program:show', {
+    await invoke(pro.page, 'program:show', {
       type: 'message',
       text: 'this must not be written'
     })

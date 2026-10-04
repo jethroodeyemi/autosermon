@@ -179,6 +179,31 @@ const WebTab: React.FC = () => {
     }
   }
 
+  /*
+   * The server row starts and stops the server, which is not a paid feature: the
+   * remote, the messages page, uploads, the API and sync run on it. It went
+   * through the Web display switch, so Free was told to upgrade to start a
+   * server, and Standard had the display switched on as a side effect. Stopping
+   * it does leave the display off, since there is then nothing to show.
+   */
+  const setServer = async (run: boolean): Promise<void> => {
+    setBusy(true)
+    try {
+      if (!run && web.enabled) await patchSettings({ display: { web: { enabled: false } } })
+      const now = run ? await window.autosermon['server:start']() : await window.autosermon['server:stop']()
+      await refreshServer()
+      if (run && !now.running) {
+        push('error', 'The local server could not start; check the port in Settings → Network.')
+        return
+      }
+      push(run ? 'success' : 'info', run ? 'Local server started.' : 'Local server stopped.')
+    } catch (err) {
+      push('error', `Could not ${run ? 'start' : 'stop'} the server. ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const copy = async (): Promise<void> => {
     if (!url) return
     await window.autosermon['system:clipboardWrite'](url)
@@ -204,7 +229,7 @@ const WebTab: React.FC = () => {
           tone={server.running ? 'ok' : 'idle'}
           busy={busy}
           button={server.running ? 'Stop' : 'Start'}
-          onClick={() => void toggle(!server.running)}
+          onClick={() => void setServer(!server.running)}
           title={server.running ? 'Stop the local server' : 'Start the local server'}
         />
         {url ? (

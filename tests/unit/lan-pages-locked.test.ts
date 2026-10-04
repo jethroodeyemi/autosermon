@@ -56,7 +56,7 @@ const ctx = {
   services: { account: { gate: () => webOutput } }
 } as unknown as ServiceContext
 
-const remoteSessions = new Map<string, string>()
+const remoteSessions = new Map()
 
 const deps: HttpDeps = {
   ctx,
@@ -66,7 +66,7 @@ const deps: HttpDeps = {
   addresses: () => ['127.0.0.1'],
   port: () => 0,
   remoteSessions,
-  mediaSessions: new Set<string>(),
+  mediaSessions: new Map(),
   displayConfig: () => ({}),
   registerMedia: async () => 0,
   log: vi.fn()

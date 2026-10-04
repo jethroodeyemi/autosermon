@@ -314,7 +314,7 @@ test.describe('schedule menu, templates and the Schedules dialog', () => {
   })
 
   test('Remote link starts the server and puts the /remote address on the clipboard', async () => {
-    await invoke(page, 'settings:patch', { network: { port: 20181 }, display: { web: { port: 20181 } } })
+    await invoke(page, 'settings:patch', { network: { port: 20181 } })
     await invoke(page, 'server:stop').catch(() => undefined)
     await invoke(page, 'system:clipboardWrite', 'nothing yet')
 
