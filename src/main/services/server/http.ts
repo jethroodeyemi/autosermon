@@ -614,17 +614,21 @@ export const createHttpApp = (deps: HttpDeps): Express => {
   })
 
   /**
-   * Whether this computer's plan includes the web display.
+   * Whether this computer's plan includes the web display, and the switch is on.
    *
-   * The Web display switch was the only thing that checked, and the server it
-   * starts is also started by Network, the Timer screen's remote link and the
-   * media window — so /display answered on every plan whenever the server ran.
-   * The page is refused at load; one already open keeps its connection, since
-   * a gate may refuse to start something but never cuts off what is on screen.
+   * The server that answers /display is the same one Network, the Timer
+   * screen's remote link and the media window start, so a plan or a switch
+   * check made only in the renderer (the old Web display switch) answered
+   * /display on every plan, whenever the server happened to be running for
+   * something else entirely. Both checks now live at the route: the page is
+   * refused at load; one already open keeps its connection, since a gate may
+   * refuse to start something but never cuts off what is on screen.
    */
   const displayGate = (): { allowed: boolean; message: string } => {
     const verdict = ctx.services.account?.gate('webOutput')
-    return verdict ? { allowed: verdict.allowed, message: verdict.message } : { allowed: true, message: '' }
+    if (verdict && !verdict.allowed) return { allowed: false, message: verdict.message }
+    if (!ctx.settings().display.web.enabled) return { allowed: false, message: 'The web display is off.' }
+    return { allowed: true, message: '' }
   }
 
   const remotePinSet = (): boolean => ctx.settings().network.remote.pin.trim().length > 0

@@ -52,7 +52,7 @@ test.beforeAll(async () => {
 
   // The browser mirrors a placeholder of its own, so a test can change its look.
   mirrored = await invoke<Output>(h.page, 'program:addOutput', '132 Browser', null, { windowed: true })
-  await invoke(h.page, 'settings:patch', { display: { web: { outputId: mirrored.id } } })
+  await invoke(h.page, 'settings:patch', { display: { web: { enabled: true, outputId: mirrored.id } } })
   await invoke(h.page, 'program:setLive', true)
 
   browser = await chromium.launch()

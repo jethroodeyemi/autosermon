@@ -100,7 +100,9 @@ function windowFor(id: string): Page | null {
 }
 
 /** The output block in Settings → Outputs, scoped by its `data-output` hook. */
-const block = (id: string) => h.page.locator(`[data-output="${id}"]`)
+// `data-output` marks both the monitor-grid tile and the control block below
+// it; `.last()` is the block, matching 41-multi-output's own convention.
+const block = (id: string) => h.page.locator(`[data-output="${id}"]`).last()
 
 /* --------------------------------------------------------------- tests */
 

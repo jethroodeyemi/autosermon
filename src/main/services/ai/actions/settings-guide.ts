@@ -79,7 +79,7 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
   'display.web.enabled': g('display', 'The web display: the program in any browser on the network.'),
   'display.web.outputId': g('display', 'The screen whose look the web display copies (null: the first that is on).'),
   'display.timer.show': g('display', 'Show the timer on the audience screens.'),
-  'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 20, max: 600 }),
+  'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 24, max: 600 }),
   'display.autoClearSeconds': g('display', 'Seconds before something the app put up by itself clears (0: never).', { min: 0, max: 3600 }),
 
   /* Songs */

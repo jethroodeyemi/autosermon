@@ -87,6 +87,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   settings.network.remote = { pin: '' }
+  settings.display.web.enabled = true
   webOutput = ALLOWED
 })
 
@@ -190,5 +191,23 @@ describe('/display', () => {
     const index = await (await fetch(`${base}/`)).text()
     expect(index, 'the start page must not link to a page that is refused').not.toContain('href="/display"')
     expect(index).toContain('Web output is included with Standard.')
+  })
+
+  it('says it is off, instead of serving it, while the Web display switch is off — even on a plan that includes it', async () => {
+    settings.display.web.enabled = false
+    const res = await fetch(`${base}/display`)
+    expect(res.status).toBe(403)
+    const page = await res.text()
+    expect(page).toContain('The web display is off.')
+    expect(page).not.toContain('id="stage"')
+
+    const index = await (await fetch(`${base}/`)).text()
+    expect(index, 'the start page must not link to a page the switch has turned off').not.toContain('href="/display"')
+    expect(index).toContain('The web display is off.')
+
+    // The same server still answers everything the switch does not name.
+    settings.network.remote = { pin: '2468' }
+    const remote = await (await fetch(`${base}/remote`)).text()
+    expect(remote, 'Remote must keep answering its own PIN gate while only the display is off').toContain('action="/remote/pin"')
   })
 })

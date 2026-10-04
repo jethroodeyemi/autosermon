@@ -78,7 +78,8 @@ test.beforeAll(async () => {
   h = await launch({ userData: standardProfile() })
   await invoke(h.page, 'settings:patch', {
     network: { port: PORT, remoteMedia: { enabled: true, pin: '' }, remote: { pin: REMOTE_PIN } },
-    account: { deviceName: 'Booth Mac' }
+    account: { deviceName: 'Booth Mac' },
+    display: { web: { enabled: true } }
   })
   const status = await invoke<ServerStatus>(h.page, 'server:start')
   expect(status.running, 'the local server did not start').toBe(true)
