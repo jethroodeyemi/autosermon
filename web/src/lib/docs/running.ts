@@ -274,7 +274,7 @@ export const RUNNING: DocGroup = {
             'Start / stop recording: Shift+R.',
             'Start / pause stage timer: Shift+S.',
             'Stage go next: Shift+N. Starts the next schedule item.',
-            'Quick timer: Shift+Space. Opens the Timer screen.',
+            'Quick timer: Shift+Space. Asks how many minutes, then starts a countdown without leaving the screen you are on.',
             'Quick import: Shift+I.',
             'Slide search: Ctrl+K (⌘K on Mac).',
             'Open AI assistant: Shift+A.',
@@ -316,7 +316,7 @@ export const RUNNING: DocGroup = {
         {
           h: 'The menu bar',
           list: [
-            'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (Ctrl+Alt+B), Restore from Backup…, Settings… (Ctrl+,), Exit.',
+            'File: New Playlist (Ctrl+Shift+N), New Item (Ctrl+N), Import… (Ctrl+O), Export… (Ctrl+Shift+E), Back Up… (⌥⌘B on a Mac), Restore from Backup…, Settings… (Ctrl+,), Exit.',
             'Edit: Undo, Redo, Cut, Copy, Paste, Delete, Select All, Find Slide… (Ctrl+K).',
             'View: Actual Size, Zoom In, Zoom Out, Toggle Full Screen.',
             'Output: Output On (Ctrl+Enter), Output Off, Clear Output (Ctrl+Shift+X), Blackout (Ctrl+Shift+B), Choose Display (Pick Automatically or a monitor), Looks (each saved look, then Edit Looks…), Scripture Theme….',
@@ -357,7 +357,7 @@ export const RUNNING: DocGroup = {
         {
           h: 'Backing up',
           steps: [
-            'Choose File → Back Up… (Ctrl+Alt+B, or ⌘⌥B on Mac).',
+            'Choose File → Back Up… (⌥⌘B on a Mac).',
             'Choose where to save it. The file is named with the date, such as AutoSermon-backup-2026-09-27.asbak.'
           ],
           list: [

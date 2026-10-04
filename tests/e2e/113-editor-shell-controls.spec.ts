@@ -344,23 +344,28 @@ test.describe('Animations', () => {
     await expect.poll(async () => (await savedItem()).slides[0].transition.duration).toBe(0)
   })
 
-  test('a layer’s entrance is a preview only: the slide stays clean and the file never holds it', async () => {
+  test('a layer’s entrance is an edit of the slide: one undo step, saved with that layer alone, and None takes it off', async () => {
     const scope = await openItemEditor()
     await animations(scope).click()
     const entrance = scope.locator(`select[title="Entrance for ${P} A"]`)
     await expect(entrance).toHaveValue('none')
     await entrance.selectOption('fade')
     await expect(entrance).toHaveValue('fade')
-    await h.page.waitForTimeout(400) // an absence has to be waited for
-    expect(await unsaved(scope).count(), 'an entrance preview was counted as unsaved work').toBe(0)
-    expect(await scope.getByRole('button', { name: 'Undo' }).isDisabled(), 'an entrance preview made an undo step').toBe(true)
+    await expect(unsaved(scope)).toBeVisible()
+    await expect(scope.getByRole('button', { name: 'Undo' })).toBeEnabled()
 
-    // Save writes the item as it was, and what it wrote has no entrance in it.
+    // Saved on that layer, and on no other.
     await saveButton(scope).click()
     await expect(toast('Saved 2 slides')).toBeVisible()
     const layers = (await savedItem()).slides[0].layers
-    expect(JSON.stringify(layers)).not.toMatch(/entrance|fade-in/i)
     expect(layers.map((l) => l.id)).toEqual([`${P}-words`, `${P}-a`, `${P}-b`])
+    expect(layers.map((l) => l.entrance ?? 'none')).toEqual(['none', 'fade', 'none'])
+
+    // None takes the field off again, rather than saving "none".
+    await animations(scope).click()
+    await scope.locator(`select[title="Entrance for ${P} A"]`).selectOption('none')
+    await saveButton(scope).click()
+    await expect.poll(async () => JSON.stringify((await savedItem()).slides[0].layers)).not.toMatch(/entrance/)
   })
 
   test('Play preview fades the chosen layer in on the canvas and puts the slide back', async () => {
@@ -370,6 +375,10 @@ test.describe('Animations', () => {
 
     await animations(scope).click()
     await scope.locator(`select[title="Entrance for ${P} A"]`).selectOption('fade')
+    // Saved first, so what the preview leaves behind can be told from the edit itself.
+    await saveButton(scope).click()
+    await expect(unsaved(scope)).toHaveCount(0)
+    if (!(await scope.getByText('Layer entrance', { exact: true }).isVisible())) await animations(scope).click()
 
     /*
      * The preview lasts well under a second, so it is watched from inside the

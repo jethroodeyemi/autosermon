@@ -19,9 +19,9 @@ export const STYLE_GUIDE =
   'stroke ({width, color} or null), shadow ({x, y, blur, color} or null), highlightColor.'
 
 export const LAYER_GUIDE =
-  'A layer: {kind, name?, rect | position+size+margin, rotation?, opacity? (0–1), visible?, locked?} plus, by kind — ' +
+  'A layer: {kind, name?, rect | position+size+margin, rotation? (degrees clockwise), opacity? (0–1), visible?, locked? (stays where it is in the editor), entrance? (fade|rise|zoom|none: how it comes on as its slide appears, after the layers under it)} plus, by kind — ' +
   'text: {text, style?, scroll? (true for a left-running ticker, or {direction: left|right|up|down, speed (px/s, 10–800), repeat, gap, joinLines, separator, featherStart, featherEnd, start: auto|visible}), highlights? (phrases in highlightColor), linkedKey?}; ' +
-  'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, and for video loop?, autoplay?, muted?}; ' +
+  'image / video: {assetId (from an attachment or read "media"), fit? (contain = scale to fit, cover = fill, fill = stretch, blur, custom), crop?, radius?, and for video loop?, autoplay?, muted? (false plays its sound on the audience screens)}; ' +
   'shape: {shape (rectangle|rounded|circle|ellipse|triangle|star|arrow), fill (CSS), stroke? ({width, color} or null), radius?}; ' +
   'timer: {format (ms|hms), showSessionName?, hideWhenInactive?, onEnd (zero|hide), onOverrun (color|blink), style?} — shows the app’s timer; ' +
   'icon: {glyph (one character or emoji), color}; html: {html, css}. ' +

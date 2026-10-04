@@ -67,7 +67,7 @@
 .palRow {
   width: 100%;
   display: grid;
-  grid-template-columns: 20px 1fr auto;
+  grid-template-columns: 1fr auto;
   gap: 10px;
   align-items: center;
   height: 32px;
@@ -84,6 +84,7 @@
 .palRowOn {
   background: var(--hover);
 }
+/* Transcript history: green for a verse quoted, amber for one paraphrased. */
 .palDot {
   width: 8px;
   height: 8px;
@@ -728,4 +729,82 @@
 .qeNone {
   padding: 18px 0;
   text-align: center;
+}
+
+/* ------------------------------------------------------------ quick timer */
+
+.quickTimerPresets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.quickTimerPreset {
+  height: 34px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  cursor: pointer;
+}
+.quickTimerPreset:hover {
+  background: var(--hover);
+}
+.quickTimerPresetOn {
+  border-color: var(--border-focus);
+  background: var(--selected);
+}
+.quickTimerField {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+/* Recovered changes: one row per kept draft. */
+.recoverList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.recoverRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+}
+.recoverWhat {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.recoverName {
+  font-size: 13px;
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.recoverMeta {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.recoverEmpty {
+  margin: 0;
+  font-size: 13px;
+  color: var(--fg-muted);
+}
+
+.quickTimerNote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--fg-subtle);
 }

@@ -502,6 +502,39 @@
 .eyeBtn:hover {
   color: var(--fg);
 }
+/* The padlock: shown on a locked row always, on the others only under the pointer or when picked. */
+.lockBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg-ghost);
+  cursor: pointer;
+  opacity: 0;
+}
+.layerRow:hover .lockBtn,
+.layerRowOn .lockBtn,
+.lockBtn:focus-visible,
+.lockBtnOn {
+  opacity: 1;
+}
+.lockBtn:hover {
+  color: var(--fg);
+}
+.lockBtnOn {
+  color: var(--fg-muted);
+}
+.lockBtn:disabled {
+  visibility: hidden;
+}
+.layerLocked .layerName {
+  color: var(--fg-muted);
+}
 .layerMain {
   flex: 1;
   display: flex;
@@ -629,6 +662,32 @@
   border: 1px solid var(--info);
   border-radius: 2px;
   pointer-events: auto;
+}
+/* The rotate handle: a round knob on a stem above the box's top edge, turned with it. */
+.rotStem {
+  position: absolute;
+  left: 50%;
+  top: -22px;
+  width: 1px;
+  height: 22px;
+  background: var(--info);
+  pointer-events: none;
+}
+.rotHandle {
+  position: absolute;
+  left: 50%;
+  top: -28px;
+  width: 11px;
+  height: 11px;
+  margin-left: -6px;
+  border-radius: 50%;
+  background: var(--bg);
+  border: 1px solid var(--info);
+  cursor: grab;
+  pointer-events: auto;
+}
+.rotHandle:active {
+  cursor: grabbing;
 }
 .guideV,
 .guideH {
@@ -962,6 +1021,22 @@
   border: 1px dashed var(--border-strong);
   border-radius: var(--r-lg);
   padding: 20px 16px;
+}
+
+/* A draft kept from before, offered back under the header. */
+.recoverBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  background: var(--sunken);
+  font-size: 12px;
+}
+.recoverText {
+  flex: 1;
+  min-width: 0;
+  color: var(--fg-muted);
 }
 
 .errorPane {

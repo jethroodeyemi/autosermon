@@ -965,6 +965,18 @@ export const DownloadIcon: React.FC<{ size?: number; color?: string }> = ({
   </svg>
 )
 
+/** A padlock, shut or open. */
+export const LockIcon: React.FC<{ size?: number; color?: string; open?: boolean }> = ({
+  size = 12,
+  color = 'currentColor',
+  open = false
+}) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <rect x="5" y="11" width="14" height="10" rx="2" />
+    <path d={open ? 'M8 11V7a4 4 0 0 1 7.5-2' : 'M8 11V7a4 4 0 0 1 8 0v4'} />
+  </svg>
+)
+
 /** Already here. */
 export const CheckIcon: React.FC<{ size?: number; color?: string }> = ({
   size = 14,

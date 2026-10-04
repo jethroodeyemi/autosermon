@@ -32,7 +32,7 @@ export function useHotkeys(): void {
       // Escape always closes the topmost overlay, even while typing.
       if (e.key === 'Escape') {
         if (s.searchOpen || s.editorOpen || s.layoutOpen || s.mediaModal || s.translationsModal ||
-            s.quickImportOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
+            s.quickImportOpen || s.quickTimerOpen || s.transcriptHistoryOpen || s.compareOpen || s.shortcutsOpen) {
           e.preventDefault()
           s.closeOverlays(true)
           return
@@ -132,8 +132,9 @@ export function useHotkeys(): void {
         e.preventDefault()
         s.setOverlay({ quickImportOpen: true })
       } else if (matches('quickTimer')) {
+        // A countdown from any screen, without leaving the slide that is up (QuickTimerModal).
         e.preventDefault()
-        s.setScreen('timer')
+        s.setOverlay({ quickTimerOpen: true })
       } else if (matches('toggleAutoTrigger')) {
         e.preventDefault()
         s.setAutoLive(!s.autoLive)

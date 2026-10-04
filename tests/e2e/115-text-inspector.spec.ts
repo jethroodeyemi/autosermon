@@ -450,10 +450,6 @@ interface LookWant {
   ls: number
   stroke: { width: number; color: [number, number, number, number] } | null
   shadow: { x: number; y: number; blur: number; color: [number, number, number, number] } | null
-  font?: string
-  align?: string
-  valign?: string
-  lh?: number
 }
 
 test('the looks set the type they show', async () => {
@@ -461,16 +457,25 @@ test('the looks set the type they show', async () => {
   const looks: LookWant[] = [
     { name: 'Neon street', color: '#ffffff', weight: 700, tf: 'uppercase', ls: 0.02, stroke: null, shadow: { x: 0, y: 0, blur: 42, color: [168, 85, 247, 1] } },
     { name: 'Outline pop', color: 'transparent', weight: 800, tf: 'uppercase', ls: 0.01, stroke: { width: 3, color: [255, 255, 255, 1] }, shadow: null },
-    { name: 'Hollow + serif', color: 'transparent', weight: 700, tf: 'none', ls: 0, stroke: { width: 2, color: [240, 162, 75, 1] }, shadow: null, font: 'Georgia' },
+    { name: 'Hollow amber', color: 'transparent', weight: 700, tf: 'none', ls: 0, stroke: { width: 2, color: [240, 162, 75, 1] }, shadow: null },
     { name: 'Retro RGB', color: '#f5f5f5', weight: 700, tf: 'uppercase', ls: 0.04, stroke: { width: 1.5, color: [229, 72, 77, 1] }, shadow: { x: 6, y: 6, blur: 0, color: [34, 211, 238, 1] } },
     { name: 'Celebrate', color: '#f0a24b', weight: 800, tf: 'uppercase', ls: 0.02, stroke: null, shadow: { x: 0, y: 8, blur: 24, color: [0, 0, 0, 0.65] } },
-    { name: 'Hero split', color: '#ffffff', weight: 800, tf: 'uppercase', ls: -0.01, stroke: null, shadow: { x: 0, y: 4, blur: 18, color: [0, 0, 0, 0.5] }, align: 'left', valign: 'flex-end', lh: 1.05 },
+    { name: 'Hero', color: '#ffffff', weight: 800, tf: 'uppercase', ls: -0.01, stroke: null, shadow: { x: 0, y: 4, blur: 18, color: [0, 0, 0, 0.5] } },
     { name: 'Warm gold', color: '#f5c451', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 2, blur: 14, color: [0, 0, 0, 0.55] } },
     { name: 'Cool cyan', color: '#67e8f9', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 0, blur: 30, color: [103, 232, 249, 0.55] } },
     { name: 'Wide caps', color: '#ffffff', weight: 500, tf: 'uppercase', ls: 0.18, stroke: null, shadow: null },
     { name: 'Soft glow', color: '#ffffff', weight: 500, tf: 'none', ls: 0, stroke: null, shadow: { x: 0, y: 0, blur: 34, color: [255, 255, 255, 0.45] } },
     { name: 'Manual', color: '#ffffff', weight: 600, tf: 'none', ls: 0, stroke: null, shadow: null }
   ]
+
+  // The box's own font, alignment and line height, which no look touches.
+  await rig.pane.locator('button[title="Align right"]').click()
+  await rig.pane.locator('button[title="Align top"]').click()
+  await rig.pane.locator('select[title="Font family"]').selectOption('Georgia')
+  await rig.pane.getByLabel('Line height', { exact: true }).fill('1.5')
+  await rig.push()
+  const own = (await rig.savedLayer<TextLayer>(T)).style
+  expect(own).toMatchObject({ align: 'right', verticalAlign: 'top', fontFamily: 'Georgia', lineHeight: 1.5 })
 
   for (const look of looks) {
     const button = rig.pane.locator(`button[title^="${look.name} — "]`)
@@ -483,9 +488,11 @@ test('the looks set the type they show', async () => {
         expect(l.style.letterSpacing).toBe(look.ls)
         expect(l.style.stroke?.width ?? null).toBe(look.stroke?.width ?? null)
         expect(l.style.shadow === null).toBe(look.shadow === null)
-        if (look.font) expect(l.style.fontFamily).toBe(look.font)
-        if (look.align) expect(l.style.align).toBe(look.align)
-        if (look.lh) expect(l.style.lineHeight).toBe(look.lh)
+        // A look leaves the box's own font, alignment and line height as they were.
+        expect(l.style.fontFamily, `${look.name} changed the font`).toBe(own.fontFamily)
+        expect(l.style.align, `${look.name} changed the alignment`).toBe(own.align)
+        expect(l.style.verticalAlign, `${look.name} changed the vertical alignment`).toBe(own.verticalAlign)
+        expect(l.style.lineHeight, `${look.name} changed the line height`).toBe(own.lineHeight)
       },
       (p) => {
         const c = rgba(p.box.color)
@@ -510,10 +517,9 @@ test('the looks set the type they show', async () => {
           expect(sh!.color.slice(0, 3)).toEqual(look.shadow.color.slice(0, 3))
           near(sh!.color[3], look.shadow.color[3], 0.01)
         }
-        if (look.font) expect(p.box.fontFamily).toContain(look.font)
-        if (look.align) expect(p.box.textAlign).toBe(look.align)
-        if (look.valign) expect(p.box.justifyContent).toBe(look.valign)
-        if (look.lh) near(p.leaf!.lineHeight, p.leaf!.fontSize * look.lh, 0.6)
+        expect(p.box.fontFamily).toContain(own.fontFamily)
+        expect(p.box.textAlign).toBe(own.align)
+        expect(p.box.justifyContent).toBe('flex-start')
       }
     )
     // The look that matches the saved style is the one lit.

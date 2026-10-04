@@ -8,6 +8,7 @@
  * right", "small") rather than pixels, and an image placed by asset gets the
  * picture's own proportions.
  */
+import { LAYER_ENTRANCES, isLayerEntrance } from '@shared/entrance'
 import { CANVAS, defaultTextStyle, makeId, textSlide } from '@shared/defaults'
 import { DEFAULT_SCROLL, coerceScroll } from '@shared/props'
 import { MEDIA_FITS } from '@shared/media-fit'
@@ -278,7 +279,7 @@ export const assetFor = (env: ActionEnv, ref: unknown, path: string): MediaAsset
 
 const LAYER_KINDS = ['text', 'image', 'video', 'shape', 'timer', 'icon', 'html'] as const
 
-const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'id']
+const BASE_KEYS = ['kind', 'name', 'rect', 'position', 'size', 'margin', 'rotation', 'opacity', 'visible', 'locked', 'entrance', 'id']
 const KIND_KEYS: Record<(typeof LAYER_KINDS)[number], string[]> = {
   text: ['text', 'style', 'scroll', 'highlights', 'linkedKey'],
   image: ['assetId', 'url', 'fit', 'crop', 'radius'],
@@ -372,6 +373,12 @@ export const buildLayer = (spec: unknown, env: ActionEnv, existing?: Layer, path
   if (spec.fit !== undefined) {
     if (!(MEDIA_FITS as readonly unknown[]).includes(spec.fit)) throw new ActionError(`${path}.fit must be one of ${MEDIA_FITS.join(', ')}.`)
     next.fit = spec.fit
+  }
+  // How it comes on as its slide appears; none (or null) takes it away.
+  if (spec.entrance !== undefined) {
+    if (spec.entrance === null || spec.entrance === 'none') delete next.entrance
+    else if (isLayerEntrance(spec.entrance)) next.entrance = spec.entrance
+    else throw new ActionError(`${path}.entrance must be one of none, ${LAYER_ENTRANCES.join(', ')}.`)
   }
 
   let natural: { width?: number; height?: number } | undefined

@@ -240,7 +240,7 @@ const inView = (editor: Locator, id: string): Promise<boolean> =>
 const layerNames = (editor: Locator): Promise<string[]> =>
   editor
     .locator('[data-editor-layer]')
-    .evaluateAll((els) => els.map((el) => el.querySelector('button:last-of-type')?.getAttribute('title') ?? ''))
+    .evaluateAll((els) => els.map((el) => el.querySelector('button[class*="layerMain"]')?.getAttribute('title') ?? ''))
 
 const selectLayer = (editor: Locator, name: string): Promise<void> =>
   editor.locator(`[data-editor-layers] button[title="${name}"]`).click()

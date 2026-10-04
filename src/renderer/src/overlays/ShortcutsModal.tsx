@@ -99,7 +99,8 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
       { label: 'New item', fixed: [chips('Mod+N')] },
       { label: 'Import…', fixed: [chips('Mod+O')] },
       { label: 'Export…', fixed: [chips('Mod+Shift+E')] },
-      { label: 'Back up…', fixed: [chips('Mod+Alt+B')] },
+      // A Mac's only: Ctrl+Alt is AltGr elsewhere (main/menu.ts).
+      ...(isMac ? [{ label: 'Back up…', fixed: [chips('Mod+Alt+B')] }] : []),
       {
         label: 'Undo, redo',
         fixed: [chips('Mod+Z'), chips(keyPlatform === 'win32' ? 'Mod+Y' : 'Mod+Shift+Z')]
@@ -135,7 +136,7 @@ const GROUPS: Array<{ id: GroupId; bindings: BindingSpec[] }> = [
     bindings: [
       { name: 'toggleStageTimer', label: 'Start / pause stage timer' },
       { name: 'stageGoNext', label: 'Stage go next', desc: 'Starts the next schedule item' },
-      { name: 'quickTimer', label: 'Quick timer' },
+      { name: 'quickTimer', label: 'Quick timer', desc: 'A countdown from any screen' },
       { label: 'Exit compact', desc: 'In the compact stage view', fixed: [['Esc']] }
     ]
   },

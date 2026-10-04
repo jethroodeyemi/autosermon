@@ -580,7 +580,7 @@ test('a picture layer: library file, Choose media, fit, Custom Fit crop, corners
 const VID_ITEM = `${P}-video`
 const VID = `${P}-vid1`
 
-test('a video layer: library clip, Choose media, Autoplay video and Loop', async () => {
+test('a video layer: library clip, Choose media, Autoplay video, Loop and Play sound', async () => {
   test.setTimeout(300_000)
   await rig.putItem(VID_ITEM, `${P} Video`, [slideOf(`${P}-vs0`, [mediaLayer(VID, 'video', clipA)])])
   await rig.openEditor(VID_ITEM)
@@ -643,6 +643,22 @@ test('a video layer: library clip, Choose media, Autoplay video and Loop', async
     () => loop.uncheck(),
     (l) => expect(l).toMatchObject({ autoplay: false, loop: false }),
     (p) => expect(p.media!.video).toMatchObject({ autoplay: false, loop: false })
+  )
+
+  // Play sound: heard from the audience screens alone; the editor's canvas, a preview, stays silent.
+  const sound = rig.pane.getByLabel('Play sound')
+  await expect(sound).not.toBeChecked()
+  await drive<MediaLayer>(
+    VID,
+    () => sound.check(),
+    (l) => expect(l.muted).toBe(false),
+    (p, where) => expect(p.media!.video!.muted, `the ${where} video`).toBe(where === 'canvas')
+  )
+  await drive<MediaLayer>(
+    VID,
+    () => sound.uncheck(),
+    (l) => expect(l.muted).toBe(true),
+    (p) => expect(p.media!.video!.muted).toBe(true)
   )
 
 })
@@ -1235,6 +1251,38 @@ test('the slide background: colour, gradient, picture, video, dim, presets and F
     (s) => expect(s.dim).toBeNull()
   )
 
+  // How the background clip plays: Autoplay and Loop on as it was chosen, Play sound off, each its own switch.
+  const bgAutoplay = rig.pane.getByLabel('Autoplay video')
+  const bgLoop = rig.pane.getByLabel('Loop', { exact: true })
+  const bgSound = rig.pane.getByLabel('Play sound')
+  await expect(bgAutoplay).toBeChecked()
+  await expect(bgLoop).toBeChecked()
+  await expect(bgSound).not.toBeChecked()
+  await bg(
+    () => bgLoop.uncheck(),
+    (b) => expect(b).toMatchObject({ type: 'video', loop: false, autoplay: true }),
+    (s) => expect(s.media!.video).toMatchObject({ loop: false, autoplay: true })
+  )
+  await bg(
+    () => bgAutoplay.uncheck(),
+    (b) => expect(b).toMatchObject({ loop: false, autoplay: false }),
+    (s) => expect(s.media!.video).toMatchObject({ loop: false, autoplay: false })
+  )
+  await bg(
+    () => bgSound.check(),
+    (b) => expect(b).toMatchObject({ muted: false, loop: false, autoplay: false }),
+    (s, where) => expect(s.media!.video!.muted, `the ${where} video`).toBe(where === 'canvas')
+  )
+  await bg(
+    async () => {
+      await bgSound.uncheck()
+      await bgAutoplay.check()
+      await bgLoop.check()
+    },
+    (b) => expect(b).toMatchObject({ muted: true, loop: true, autoplay: true }),
+    (s) => expect(s.media!.video).toEqual({ autoplay: true, loop: true, muted: true })
+  )
+
   // The five presets, each a gradient of its own.
   const presets = rig.pane.locator('button[title="Apply preset background"]')
   await expect(presets).toHaveCount(5)
@@ -1562,7 +1610,7 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
     Layer: () => expect(rig.pane.getByLabel('Layer opacity', { exact: true })).toBeVisible(),
     Slide: () => expect(rig.pane.getByLabel('Fill', { exact: true })).toBeVisible(),
     HTML: () => expect(rig.pane.getByText('No HTML layer selected', { exact: true })).toBeVisible(),
-    Canvas: () => expect(rig.pane.getByText('Canvas size')).toBeVisible()
+    Canvas: () => expect(rig.pane.getByLabel('Snap to grid')).toBeVisible()
   }
   await rig.select(CVT)
   for (const name of tabs) {
@@ -1587,7 +1635,6 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
   /* ----------------------------------------------------------------- Canvas tab */
 
   await rig.tab('Canvas')
-  const size = rig.pane.locator('label', { hasText: 'Canvas size' }).locator('select')
   const safe = rig.pane.getByLabel('Show safe-area guides')
   const snap = rig.pane.getByLabel('Snap to grid')
   const dims = rig.page.locator('span[title="Canvas size"]')
@@ -1606,36 +1653,14 @@ test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to 
       }
     })
 
-  // Canvas size: the editor's frame takes the shape of the surface; the slide and the output do not change.
-  await expect(size).toHaveValue('hd')
+  // The canvas is the slide every screen shows: 16:9 at 1920×1080, with no other size to choose.
+  await expect(rig.pane.getByText('Canvas size')).toHaveCount(0)
   await expect(dims).toHaveText('1920×1080')
-  const ratio = async (): Promise<number> => {
-    const b = (await frame.boundingBox())!
-    return b.width / b.height
-  }
-  near(await ratio(), 16 / 9, 0.01)
-  for (const [value, text, aspect, letterboxed] of [
-    ['uhd', '3840×2160', 16 / 9, 0],
-    ['portrait', '1080×1920', 9 / 16, 1],
-    ['hd', '1920×1080', 16 / 9, 0]
-  ] as const) {
-    await size.selectOption(value)
-    await expect(dims).toHaveText(text)
-    await expect.poll(async () => Math.abs((await ratio()) - aspect) < 0.01).toBe(true)
-    // A surface that is not 16:9 shows where the 16:9 output lands inside it.
-    expect((await guides()).outputArea, value).toBe(letterboxed)
-    await rig.push()
-    expect((await rig.savedLayer(CVS)).rect, `${value} leaves the slide as it is`).toEqual(start)
-    boxIs(await rig.onOutput(CVS), start)
-    await rig.tab('Canvas')
-  }
-  // The choice is kept for the next time the editor opens.
-  await size.selectOption('portrait')
-  await rig.openEditor(CV_ITEM)
-  await rig.tab('Canvas')
-  await expect(size).toHaveValue('portrait')
-  await expect(dims).toHaveText('1080×1920')
-  await size.selectOption('hd')
+  const b = (await frame.boundingBox())!
+  near(b.width / b.height, 16 / 9, 0.01)
+  expect((await guides()).outputArea, 'the 16:9 slide fills the frame').toBe(0)
+  await rig.show()
+  boxIs(await rig.onOutput(CVS), start)
 
   // Safe-area guides: a dashed frame inset 6% on every side, on or off.
   await expect(safe).toBeChecked()
@@ -1898,6 +1923,36 @@ interface Frame {
 }
 
 /** Starts sampling every layer under `scope` on `page`; `stopWatching` returns the frames per layer. */
+/** As startWatching, but measuring the layer as painted, entrance and all (the screens animate an inner element). */
+const startEntranceWatch = (page: Page, scope: string, ids: readonly string[]): Promise<void> =>
+  page.evaluate(
+    ([sel, list]) => {
+      const rows: Record<string, Frame[]> = Object.fromEntries((list as string[]).map((id) => [id, []]))
+      const sample = (): void => {
+        const root = document.querySelector(sel as string)
+        for (const id of list as string[]) {
+          const wrap = root?.querySelector<HTMLElement>(`[data-slide-layer="${id}"]`)
+          if (!wrap) continue
+          const inner = wrap.querySelector<HTMLElement>('[data-layer-entrance]')
+          const painted = (inner ?? wrap).getBoundingClientRect()
+          const base = wrap.getBoundingClientRect()
+          const c = getComputedStyle(wrap)
+          rows[id].push({
+            t: performance.now(),
+            opacity: parseFloat(c.opacity) * (inner ? parseFloat(getComputedStyle(inner).opacity) : 1),
+            left: parseFloat(c.left) + (painted.left - base.left),
+            top: parseFloat(c.top) + (painted.top - base.top),
+            width: painted.width
+          })
+        }
+      }
+      const timer = window.setInterval(sample, 16)
+      ;(window as unknown as { __watch: unknown }).__watch = { rows, timer }
+      sample()
+    },
+    [scope, ids] as const
+  )
+
 const startWatching = (page: Page, scope: string, ids: readonly string[]): Promise<void> =>
   page.evaluate(
     ([sel, list]) => {
@@ -1931,7 +1986,7 @@ const stopWatching = (page: Page): Promise<Record<string, Frame[]>> =>
     return w.rows
   })
 
-test('the Animations popover: a layer entrance is chosen per layer, and Play preview plays it in the editor only', async () => {
+test('the Animations popover: a layer entrance is chosen per layer, kept with it, and played on the screens; Play preview shows it in the editor', async () => {
   test.setTimeout(600_000)
   const at = (x: number) => ({ x, y: 400, w: 300, h: 200 })
   await rig.putItem(EN_ITEM, `${P} Entrance`, [
@@ -1958,7 +2013,7 @@ test('the Animations popover: a layer entrance is chosen per layer, and Play pre
   await expect(heading).toBeVisible()
   const entrance = (id: string) => rig.page.getByTitle(`Entrance for ${id}`, { exact: true })
   const playButton = rig.page.getByRole('button', { name: 'Play preview' })
-  await expect(rig.page.getByText('Entrances preview in the editor only', { exact: true })).toBeVisible()
+  await expect(rig.page.getByText('Played on the screens as the slide appears', { exact: true })).toBeVisible()
 
   // One choice per layer, every layer starting on None, and the four choices offered.
   for (const id of ids) {
@@ -1972,9 +2027,9 @@ test('the Animations popover: a layer entrance is chosen per layer, and Play pre
   await expect(entrance(EN.rise)).toHaveValue('rise')
   await expect(entrance(EN.zoom)).toHaveValue('zoom')
 
-  // A choice is a preview setting: the slide is not changed by it, and there is nothing to undo.
-  await expect(rig.page.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
-  await expect(rig.page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled()
+  // A choice is the layer's own: an unsaved change, and Undo takes it back.
+  await expect(rig.page.getByText('Unsaved changes', { exact: true })).toBeVisible()
+  await expect(rig.page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled()
   const before = JSON.stringify(await rig.savedSlide())
 
   /** Plays the preview once and returns what the canvas and the output painted while it ran. */
@@ -2035,7 +2090,7 @@ test('the Animations popover: a layer entrance is chosen per layer, and Play pre
   }
   expect(settledAt(run.canvas[EN.zoom], t0)).toBeGreaterThan(settledAt(run.canvas[EN.fade], t0) + 100)
 
-  // The audience window is never told: it paints the same in every frame of the run.
+  // The preview is the editor's: the audience window paints the same in every frame of it.
   for (const id of ids) {
     expect(run.output[id].length, `${id} sampled on the output`).toBeGreaterThan(5)
     for (const f of run.output[id]) {
@@ -2044,20 +2099,39 @@ test('the Animations popover: a layer entrance is chosen per layer, and Play pre
       near(f.width, restOut[id].width, 0.5)
     }
   }
-  expect(JSON.stringify(await rig.savedSlide()), 'the saved slide has no entrance in it').toBe(before)
+  expect(JSON.stringify(await rig.savedSlide()), 'nothing is written before Save').toBe(before)
 
-  // Back to None, the layer stops animating; another choice replaces the first.
-  await entrance(EN.fade).selectOption({ label: 'None' })
-  await entrance(EN.rise).selectOption({ label: 'Fade in' })
-  const again = await play()
-  for (const f of again.canvas[EN.fade]) near(f.opacity, 1, 0.001)
-  const [riseAgain] = range(again.canvas[EN.rise], (f) => f.opacity)
-  expect(riseAgain).toBeLessThan(0.5)
-  const [, riseAgainLowest] = range(again.canvas[EN.rise], (f) => f.top)
-  near(riseAgainLowest, rest[EN.rise].top, 0.5)
+  // Saved, each layer keeps its entrance, and the audience window plays them as the slide appears.
+  await invoke(rig.page, 'program:clear')
+  await startEntranceWatch(rig.out, OUTPUT, ids)
+  await rig.push()
+  await rig.page.waitForTimeout(1_300)
+  const room = await stopWatching(rig.out)
+  expect((await rig.savedSlide()).layers.map((l) => l.entrance ?? 'none')).toEqual(['none', 'fade', 'rise', 'zoom'])
+  for (const id of ids) expect(room[id].length, `${id} sampled on the output`).toBeGreaterThan(20)
+  for (const f of room[EN.none]) near(f.opacity, 1, 0.001)
+  for (const id of [EN.fade, EN.rise, EN.zoom]) {
+    expect(Math.min(...room[id].map((f) => f.opacity)), `${id} starts clear on the output`).toBeLessThan(0.5)
+    near(room[id][room[id].length - 1].opacity, 1, 0.001)
+  }
+  const outUnit = restOut[EN.none].width / 300
+  expect(Math.max(...room[EN.rise].map((f) => f.top)) - restOut[EN.rise].top, 'Rise starts lower on the output').toBeGreaterThan(20 * outUnit)
+  expect(Math.min(...room[EN.zoom].map((f) => f.width)), 'Zoom starts smaller on the output').toBeLessThan(restOut[EN.zoom].width * 0.92)
+  // Back first, as the preview plays them: the zoom, last in the stack, comes in last.
+  const firstClear = (frames: Frame[]): number => frames.findIndex((fr) => fr.opacity > 0.995)
+  expect(room[EN.zoom][firstClear(room[EN.zoom])].t).toBeGreaterThan(room[EN.fade][firstClear(room[EN.fade])].t + 100)
 
-  // The choices belong to this editor only: another open of the item starts every layer on None.
+  // Kept for the next time the item is edited; None takes one away, and Undo puts it back.
   await rig.openEditor(EN_ITEM)
   await rig.page.getByRole('button', { name: 'Animations', exact: true }).click()
-  for (const id of ids) await expect(entrance(id)).toHaveValue('none')
+  await expect(entrance(EN.none)).toHaveValue('none')
+  await expect(entrance(EN.fade)).toHaveValue('fade')
+  await expect(entrance(EN.rise)).toHaveValue('rise')
+  await expect(entrance(EN.zoom)).toHaveValue('zoom')
+  await entrance(EN.fade).selectOption({ label: 'None' })
+  await expect(entrance(EN.fade)).toHaveValue('none')
+  await rig.page.getByRole('button', { name: 'Undo', exact: true }).click()
+  // The click on Undo closes the popover, as any click outside it does.
+  if (!(await entrance(EN.fade).isVisible())) await animations.click()
+  await expect(entrance(EN.fade)).toHaveValue('fade')
 })

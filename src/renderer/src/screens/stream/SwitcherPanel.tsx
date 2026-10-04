@@ -68,13 +68,16 @@ const TBar: React.FC<{ position: number; onMove: (p: number) => void }> = ({ pos
 /**
  * The transition rate in frames. Typed, it is sent when the field is left or
  * Enter is pressed, not at every digit: a switcher on air would take each
- * half-typed number. The field's arrows send at once, as a step is whole.
+ * half-typed number. The field's arrows send at once, as a step is whole. A
+ * number past the switcher's 1 to 250 is brought to the nearest end, as the
+ * app's other number fields do, rather than dropped without a word.
  */
 const RateField: React.FC<{ frames: number; title: string; onChange: (frames: number) => void }> = ({ frames, title, onChange }) => {
   const [draft, setDraft] = useState<string | null>(null)
   const send = (text: string): void => {
-    const n = Math.round(Number(text))
-    if (text.trim() !== '' && n >= 1 && n <= 250 && n !== frames) onChange(n)
+    if (text.trim() === '' || !Number.isFinite(Number(text))) return
+    const n = Math.min(250, Math.max(1, Math.round(Number(text))))
+    if (n !== frames) onChange(n)
   }
   const commit = (): void => {
     if (draft === null) return

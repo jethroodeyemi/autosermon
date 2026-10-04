@@ -404,6 +404,24 @@ export const streamActions: ActionSpec[] = [
     }
   },
   {
+    name: 'atem_fader',
+    domain: 'stream',
+    summary: 'Move the ATEM’s fader bar to a point of the transition, as a hand on the T-bar does: 100 takes it to air.',
+    risk: 'live',
+    runs: 'main',
+    ipc: ['atem:command'],
+    notes: 'percent 0 is where the bar rests; part-way holds the transition there (a slow mix by hand); 100 completes it, and the bar goes home with the switcher.',
+    args: object({ percent: num('How far through the transition, 0 to 100.') }),
+    async run(a, env) {
+      const atem = await needAtem(env)
+      if (!atem.me) throw new ActionError('The switcher has not reported its transition yet.')
+      const p = Number(a.percent)
+      if (!Number.isFinite(p) || p < 0 || p > 100) throw new ActionError('The fader goes from 0 to 100.')
+      await atemCommand(env, { kind: 'position', position: p / 100 })
+      return { summary: p >= 100 ? 'Took the transition to air with the fader' : `Fader at ${Math.round(p)}%`, link: streamLink }
+    }
+  },
+  {
     name: 'run_atem_macro',
     domain: 'stream',
     summary: 'Run one of the ATEM’s macros by name or number, or stop the one running.',

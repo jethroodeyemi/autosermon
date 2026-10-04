@@ -419,7 +419,7 @@ async function pickRows(scope: Locator, ids: string[]): Promise<void> {
 
 const saveButton = (scope: Locator): Locator => scope.getByRole('button', { name: 'Save', exact: true })
 
-test('Align puts a layer against the slide, whatever canvas size is chosen', async () => {
+test('Align puts a layer against the slide', async () => {
   // B is locked, so the pair aligns A alone: against the slide, not against B.
   const item = seedItem()
   item.slides[0].layers = item.slides[0].layers.map((l) => (l.id === `${P}-b` ? ({ ...l, locked: true } as Layer) : l))
@@ -427,10 +427,6 @@ test('Align puts a layer against the slide, whatever canvas size is chosen', asy
   await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
 
   const scope = await openItemEditor()
-  await scope.getByRole('button', { name: 'Canvas', exact: true }).click()
-  await scope.getByLabel('Canvas size').selectOption('uhd')
-  await expect(scope.getByText('3840×2160', { exact: true })).toBeVisible()
-
   await pickRows(scope, [`${P}-a`, `${P}-b`])
   await expect(scope.getByText('2 layers selected')).toBeVisible()
   await scope.getByRole('button', { name: 'Align right' }).click()

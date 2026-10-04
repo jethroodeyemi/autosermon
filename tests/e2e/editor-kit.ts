@@ -557,7 +557,7 @@ export class Rig {
     this.slideIndex = slideIndex
     // The editor opens on the slide the Service screen has selected, which an earlier test may have left anywhere.
     await this.store('selectSlide', 0)
-    await this.store('setOverlay', { editorOpen: true, editorItemId: itemId })
+    await this.store('setOverlay', { editorOpen: true, editorItemId: itemId, editorThemeId: null })
     await this.page.waitForSelector('text=Slide editor', { timeout: 10_000 })
     if (slideIndex > 0) await this.pickSlide(slideIndex)
   }

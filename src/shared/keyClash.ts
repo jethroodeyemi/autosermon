@@ -39,7 +39,7 @@ export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'Mod+N', use: 'New Item' },
   { chord: 'Mod+O', use: 'Import' },
   { chord: 'Mod+Shift+E', use: 'Export' },
-  { chord: 'Mod+Alt+B', use: 'Back Up' },
+  { chord: 'Mod+Alt+B', use: 'Back Up', platforms: ['darwin'] },
   { chord: 'Mod+Z', use: 'Undo' },
   { chord: 'Mod+Y', use: 'Redo', platforms: ['win32'] },
   { chord: 'Mod+Shift+Z', use: 'Redo', platforms: ['darwin', 'linux'] },

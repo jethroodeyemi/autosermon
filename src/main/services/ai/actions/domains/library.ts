@@ -75,8 +75,7 @@ export const libraryActions: ActionSpec[] = [
       themeId: opt(nullable(id('Slide theme'))),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI song number.')),
-      copyright: opt(str('Copyright line.')),
-      color: opt(str('Sidebar dot colour, CSS.'))
+      copyright: opt(str('Copyright line.'))
     }),
     async run(a, env) {
       const kind = (a.kind as ItemKind | undefined) ?? 'presentation'
@@ -90,7 +89,7 @@ export const libraryActions: ActionSpec[] = [
         id: makeId(),
         kind,
         name: String(a.name).trim() || 'Untitled item',
-        color: typeof a.color === 'string' && a.color ? a.color : colorFor(kind),
+        color: colorFor(kind),
         slides: themeNewSlides(slides, theme),
         tags: [],
         arrangement: null,
@@ -124,7 +123,6 @@ export const libraryActions: ActionSpec[] = [
       name: opt(str('New name.')),
       folderId: opt(nullable(id('Folder to move it to'))),
       kind: opt(oneOf(ITEM_KINDS, 'What it is.')),
-      color: opt(str('Sidebar dot colour, CSS.')),
       artist: opt(str('Song author.')),
       ccli: opt(str('CCLI number.')),
       copyright: opt(str('Copyright line.')),
@@ -155,7 +153,6 @@ export const libraryActions: ActionSpec[] = [
         changed.push('moved')
       }
       if (a.kind) next.kind = a.kind as ItemKind
-      if (typeof a.color === 'string') next.color = a.color
       if (typeof a.artist === 'string') next.artist = a.artist
       if (typeof a.ccli === 'string') next.ccli = a.ccli
       if (typeof a.copyright === 'string') next.copyright = a.copyright

@@ -235,7 +235,6 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
             >
               <span
                 style={{
-                  fontFamily: look.patch.fontFamily ? `${look.patch.fontFamily}, Geist, sans-serif` : undefined,
                   fontWeight: look.patch.fontWeight,
                   letterSpacing: `${(look.patch.letterSpacing ?? 0) * 0.6}em`,
                   textTransform: look.patch.textTransform === 'none' ? undefined : look.patch.textTransform,

@@ -12,7 +12,7 @@ import { coerceLayout, coerceStageLayout, coerceTheme } from '../../../formats'
 import { buildBackground, buildLayer, mergeStyle, placeRect } from '../build'
 import { clone, fieldChanges, gist, link, openItem, q, remember, saveItem, stableJson } from '../helpers'
 import * as R from '../resolve'
-import { anyObject, bool, id, list, nullable, object, oneOf, opt, str, objectOrText } from '../schema'
+import { anyObject, bool, id, list, nullable, num, object, oneOf, opt, str, objectOrText } from '../schema'
 import { ActionError, type ActionEnv, type ActionSpec } from '../types'
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -41,7 +41,25 @@ const THEME_FIELDS = {
   textPosition: opt(str('Instead of textRect: top, center, bottom, top-left… with textSize.')),
   textSize: opt(str('With textPosition: small, medium, large.')),
   sampleText: opt(str('Words shown on the theme’s preview.')),
+  textOpacity: opt(nullable(num('The words’ opacity, 0 to 1; null leaves each slide’s own.'))),
+  textRotation: opt(nullable(num('The words’ turn in degrees, clockwise; null leaves each slide’s own.'))),
+  textEntrance: opt(nullable(oneOf(['fade', 'rise', 'zoom', 'none'], 'How the words come on as a slide appears; none or null leaves each slide’s own.'))),
   active: opt(bool('Shown in the theme menus.'))
+}
+
+/** The words' opacity, turn and entrance with these arguments: null (or none) takes one away, so each slide keeps its own. */
+const withWords = (a: Record<string, unknown>, theme: Theme): Theme => {
+  const next = { ...theme }
+  if (a.textOpacity === null) delete next.textOpacity
+  else if (typeof a.textOpacity === 'number') {
+    if (a.textOpacity < 0 || a.textOpacity > 1) throw new ActionError('textOpacity goes from 0 to 1.')
+    next.textOpacity = a.textOpacity
+  }
+  if (a.textRotation === null) delete next.textRotation
+  else if (typeof a.textRotation === 'number') next.textRotation = a.textRotation
+  if (a.textEntrance === null || a.textEntrance === 'none') delete next.textEntrance
+  else if (a.textEntrance === 'fade' || a.textEntrance === 'rise' || a.textEntrance === 'zoom') next.textEntrance = a.textEntrance
+  return next
 }
 
 /** A theme with update_theme's changes. */
@@ -53,7 +71,7 @@ const themeAfter = (a: Record<string, unknown>, env: ActionEnv, before: Theme): 
   next.textRect = textRectFrom(a, before.textRect ?? null)
   if (typeof a.sampleText === 'string') next.sampleText = a.sampleText
   if (typeof a.active === 'boolean') next.active = a.active
-  return next
+  return withWords(a, next)
 }
 
 /* -------------------------------------------------------------- layouts */
@@ -178,7 +196,7 @@ export const lookActions: ActionSpec[] = [
         updatedAt: now
       }
       base.textRect = textRectFrom(a, null)
-      const clean = coerceTheme(base)
+      const clean = coerceTheme(withWords(a, base))
       if (!clean) throw new ActionError('That theme could not be made.')
       const saved = await saveTheme(env, clean, null)
       return { summary: `Made the theme ${q(saved.name)}`, data: { themeId: saved.id }, link: link('Open in editor', { kind: 'theme', id: saved.id }) }

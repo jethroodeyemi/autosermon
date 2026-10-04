@@ -13,11 +13,14 @@ import s from './editor.module.css'
 import { NumberInput } from './NumberInput'
 import type { AlignEdge } from './layer-order'
 import { keyLabel } from '@/lib/chord'
+import { normaliseAngle } from './rotate'
 
 export interface InspectorLayerProps {
   layer: Layer | null
   media: MediaAsset[]
   onRect: (rect: Rect, coalesce?: string) => void
+  /** Degrees clockwise, in (-180, 180]. */
+  onRotation: (deg: number, coalesce?: string) => void
   onOpacity: (opacity: number) => void
   onFill: (color: string) => void
   /** `coalesce` keys a run of edits into one undo step: a dragged colour or a typed width is one. */
@@ -25,7 +28,7 @@ export interface InspectorLayerProps {
   onRadius: (radius: number, coalesce?: string) => void
   /** `coalesce` keys a run of edits into one undo step, as onRect's does. */
   onMedia: (
-    patch: { assetId?: string; fit?: MediaFit; crop?: MediaCrop; loop?: boolean; autoplay?: boolean },
+    patch: { assetId?: string; fit?: MediaFit; crop?: MediaCrop; loop?: boolean; autoplay?: boolean; muted?: boolean },
     coalesce?: string
   ) => void
   onPickMedia: (kind: 'image' | 'video') => void
@@ -37,6 +40,7 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
   layer,
   media,
   onRect,
+  onRotation,
   onOpacity,
   onFill,
   onStroke,
@@ -128,6 +132,20 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
             />
           </label>
         ))}
+        <label className={s.fieldLabel}>
+          Rotation
+          <NumberInput
+            className={s.numInput}
+            aria-label="Rotation"
+            title={layer.locked ? 'Unlock the layer to rotate it' : 'Degrees, clockwise'}
+            disabled={layer.locked}
+            value={layer.rotation ?? 0}
+            min={-360}
+            max={360}
+            decimals={1}
+            onCommit={(n) => n !== null && onRotation(normaliseAngle(n), `rot:${layer.id}`)}
+          />
+        </label>
       </div>
 
       {(fill !== null || strokeable) && (
@@ -249,6 +267,10 @@ export const InspectorLayer: React.FC<InspectorLayerProps> = ({
               <label className={s.check}>
                 <input type="checkbox" checked={layer.loop} onChange={(e) => onMedia({ loop: e.target.checked })} />
                 Loop
+              </label>
+              <label className={s.check} title="Heard from the audience screens; previews and stage screens stay silent">
+                <input type="checkbox" checked={!layer.muted} onChange={(e) => onMedia({ muted: !e.target.checked })} />
+                Play sound
               </label>
             </>
           )}

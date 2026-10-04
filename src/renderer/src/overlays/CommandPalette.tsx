@@ -66,25 +66,6 @@ const readScope = (): boolean => {
   }
 }
 
-/** Fallback dot colour when the index did not supply one. */
-const dotFor = (kind: string, color?: string): string => {
-  if (color) return color
-  switch (kind) {
-    case 'playlist':
-      return 'var(--info)'
-    case 'theme':
-    case 'template':
-      return 'var(--accent)'
-    case 'session':
-    case 'schedule':
-      return 'var(--fg-muted)'
-    case 'song':
-      return 'var(--danger)'
-    default:
-      return 'var(--info)'
-  }
-}
-
 export const CommandPalette: React.FC = () => {
   const open = useStore((st) => st.searchOpen)
   const setOverlay = useStore((st) => st.setOverlay)
@@ -401,7 +382,6 @@ export const CommandPalette: React.FC = () => {
                 const kind = isVerseRow(row)
                   ? row.verse.verse.translation.toLowerCase()
                   : row.hit.kind + (row.hit.slideIndex !== undefined ? ` ${row.hit.slideIndex + 1}` : '')
-                const color = isVerseRow(row) ? 'var(--success)' : dotFor(row.hit.kind, row.hit.color)
                 return (
                   <button
                     key={row.key}
@@ -416,7 +396,6 @@ export const CommandPalette: React.FC = () => {
                     onMouseMove={(e) => pointerMoved(e) && active !== idx && setActive(idx)}
                     onClick={(e) => run(row, e.shiftKey)}
                   >
-                    <span className={s.palDot} style={{ background: color }} />
                     <span className={s.palLabel}>
                       <span className={s.palTitle}>{title}</span>
                       {sub && <span className={s.palSub}> · {sub}</span>}

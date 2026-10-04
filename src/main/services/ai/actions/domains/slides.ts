@@ -120,7 +120,8 @@ export const slideActions: ActionSpec[] = [
     runs: 'main',
     ipc: ['library:saveItem', 'props:save', 'messages:saveTheme'],
     notes:
-      'text replaces the words of the slide’s first text box (one is added if it has none). background: a colour, a CSS gradient, "none", or {assetId, fit, dim}. ' +
+      'text replaces the words of the slide’s first text box (one is added if it has none). background: a colour, a CSS gradient, "none", or {assetId, fit, dim, and for a video loop, autoplay, muted}; ' +
+      'an object with only fit, dim, loop, autoplay or muted changes the background already there (muted false plays a video’s sound on the audience screens). ' +
       'transition: {kind: none|fade|slide|zoom, duration ms}.',
     args: object({
       ...SLIDE_FIELDS,
@@ -128,7 +129,7 @@ export const slideActions: ActionSpec[] = [
       title: opt(str('Label under the thumbnail.')),
       group: opt(str('Song section: Verse 1, Chorus…; empty to clear.')),
       notes: opt(str('Speaker notes.')),
-      background: opt(objectOrText('Colour string, gradient, "none", or {assetId, fit, dim}.')),
+      background: opt(objectOrText('Colour string, gradient, "none", or {assetId, fit, dim, loop, autoplay, muted}.')),
       transition: opt(objectOrText('{kind, duration}, or just the kind.'))
     }),
     // Its words are what the slide is; the rest is how it looks.
@@ -148,7 +149,14 @@ export const slideActions: ActionSpec[] = [
         else delete next.group
       }
       if (typeof a.notes === 'string') next.notes = a.notes
-      if (a.background !== undefined) next.background = buildBackground(a.background, env)
+      if (a.background !== undefined) {
+        const spec = a.background as unknown
+        // Only how it plays or sits: those change the background that is there, its picture or video kept.
+        const partial =
+          !!spec && typeof spec === 'object' && !Array.isArray(spec) &&
+          !['type', 'assetId', 'color', 'gradient', 'value'].some((k) => k in (spec as Record<string, unknown>))
+        next.background = buildBackground(partial ? { ...next.background, ...(spec as Record<string, unknown>) } : spec, env)
+      }
       if (a.transition !== undefined) next.transition = buildTransition(a.transition, 'transition')
       await target.save(next)
       return { summary: `Updated ${target.label}`, data: { words: slideWords(next) }, link: target.link }

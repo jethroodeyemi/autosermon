@@ -108,6 +108,8 @@ export interface LayerBase {
   opacity: number
   visible: boolean
   locked: boolean
+  /** How it comes onto the screens as its slide appears (shared/entrance.ts); none when absent. */
+  entrance?: 'fade' | 'rise' | 'zoom'
 }
 
 export interface TextLayer extends LayerBase {
@@ -447,6 +449,12 @@ export interface Theme {
    * alongside everything else about how it looks.
    */
   textRect?: Rect | null
+  /** The words' opacity, 0–1, or absent to leave each slide's own. */
+  textOpacity?: number
+  /** The words' turn, degrees clockwise, or absent to leave each slide's own. */
+  textRotation?: number
+  /** How the words come on as a slide appears (shared/entrance.ts), or absent to leave each slide's own. */
+  textEntrance?: 'fade' | 'rise' | 'zoom'
   /** Optional extra layers stamped onto each slide (logos, lower thirds). */
   layers: Layer[]
   sampleText: string
@@ -2405,6 +2413,26 @@ export interface RecorderStatus {
   diskTotal: number
   /** Why a take ended that the operator did not stop, given once to the page that starts next. */
   notice?: string
+}
+
+/**
+ * An editor's unsaved draft, kept on disk while it is edited (main/services/app.ts).
+ *
+ * A window that crashes, or an app that ends without its "Discard unsaved
+ * changes?" answered (a power cut, a crash), leaves it there; the next start
+ * offers it back (DraftRecovery). Save and Discard take it away.
+ */
+export interface EditorDraftRecord {
+  /** `<kind>:<id>`: what it is a draft of. */
+  key: string
+  kind: 'item' | 'theme' | 'prop' | 'messageTheme'
+  id: Id
+  /** Its name as the draft had it, for the list it is offered back in. */
+  name: string
+  /** The editor's document (overlays/editor/drafts.ts EditorDoc). */
+  doc: unknown
+  /** When it last changed, ms. */
+  at: number
 }
 
 export interface UpdateStatus {

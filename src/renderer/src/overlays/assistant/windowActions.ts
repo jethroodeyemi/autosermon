@@ -230,6 +230,12 @@ const openWindow = (which: string): UiOutcome => {
     case 'shortcuts':
       st.setOverlay({ shortcutsOpen: true })
       return done('Opened the shortcuts')
+    case 'quick_timer':
+      st.setOverlay({ quickTimerOpen: true })
+      return done('Opened Quick timer')
+    case 'recovered_changes':
+      st.setOverlay({ draftRecoveryOpen: true })
+      return done('Opened Recovered changes')
     case 'tour':
       st.setOverlay({ tourOpen: true })
       return done('Started the tour')

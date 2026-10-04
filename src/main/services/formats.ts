@@ -15,6 +15,7 @@ import { coerceScroll } from '@shared/props'
 import { coerceDismiss } from '@shared/messages'
 import { MEDIA_FITS, coerceCrop, isMediaFit } from '@shared/media-fit'
 import { coerceSlideActions } from '@shared/slide-actions'
+import { isLayerEntrance } from '@shared/entrance'
 import { AUTO_LIVE_KINDS, SEGMENT_KINDS as ALL_SEGMENT_KINDS } from '@shared/types'
 import type {
   AutoLiveKind,
@@ -256,7 +257,8 @@ export const coerceLayer = (v: unknown): Layer | null => {
     rotation: num(v.rotation, 0),
     opacity: clamp(num(v.opacity, 1), 0, 1),
     visible: bool(v.visible, true),
-    locked: bool(v.locked, false)
+    locked: bool(v.locked, false),
+    ...(isLayerEntrance(v.entrance) ? { entrance: v.entrance } : {})
   }
   switch (kind) {
     case 'text': {
@@ -484,6 +486,10 @@ export const coerceTheme = (v: unknown): Theme | null => {
    */
   if (isRecord(v.textRect)) theme.textRect = coerceRect(v.textRect)
   else if (v.textRect === null) theme.textRect = null
+  // How the words look beyond their style: kept when the theme says, absent otherwise (each slide's own).
+  if (typeof v.textOpacity === 'number' && Number.isFinite(v.textOpacity)) theme.textOpacity = clamp(v.textOpacity, 0, 1)
+  if (typeof v.textRotation === 'number' && Number.isFinite(v.textRotation)) theme.textRotation = v.textRotation
+  if (isLayerEntrance(v.textEntrance)) theme.textEntrance = v.textEntrance
   return theme
 }
 

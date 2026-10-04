@@ -13,7 +13,7 @@
  * @shared/theming; it is re-exported here for the renderer.
  */
 import type { Layer, Slide, Theme } from '@shared/types'
-import { isThemeLayer, primaryTextId } from '@shared/theming'
+import { isThemeLayer, primaryTextId, themeWords } from '@shared/theming'
 
 export {
   copiedLayerId,
@@ -45,7 +45,8 @@ export function applyThemeToSlide(slide: Slide, theme: Theme | null | undefined)
              * reference in the corner would have them all stacked in the same
              * band, on top of each other.
              */
-            rect: theme.textRect && l.id === primaryTextId(slide) ? { ...theme.textRect } : l.rect
+            rect: theme.textRect && l.id === primaryTextId(slide) ? { ...theme.textRect } : l.rect,
+            ...(l.id === primaryTextId(slide) ? themeWords(theme) : {})
           }
         : l
     ),

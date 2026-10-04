@@ -40,6 +40,17 @@ export const primaryTextId = (slide: Slide): string | null =>
  * the words sit, and the theme's own layers on top. The layers used to be left
  * off, so a logo shown as "added to every slide" was added to none.
  */
+/**
+ * What a theme says about its words beyond their style: their opacity, turn
+ * and entrance, each only when the theme sets it (absent leaves the slide's).
+ * For the first text box, as the theme's place for the words is.
+ */
+export const themeWords = (theme: Theme): Partial<Pick<Layer, 'opacity' | 'rotation' | 'entrance'>> => ({
+  ...(typeof theme.textOpacity === 'number' ? { opacity: theme.textOpacity } : {}),
+  ...(typeof theme.textRotation === 'number' ? { rotation: theme.textRotation } : {}),
+  ...(theme.textEntrance ? { entrance: theme.textEntrance } : {})
+})
+
 export function themeItemSlide(slide: Slide, theme: Theme): Slide {
   const own = slide.layers.filter((l) => !isThemeLayer(l))
   const primary = own.find((l) => l.kind === 'text')?.id ?? null
@@ -57,7 +68,8 @@ export function themeItemSlide(slide: Slide, theme: Theme): Slide {
                * means the words of the slide, not a caption or a reference in
                * the corner, which would otherwise be stacked on top of them.
                */
-              rect: theme.textRect && l.id === primary ? { ...theme.textRect } : l.rect
+              rect: theme.textRect && l.id === primary ? { ...theme.textRect } : l.rect,
+              ...(l.id === primary ? themeWords(theme) : {})
             }
           : l
       ),

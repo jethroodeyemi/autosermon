@@ -15,6 +15,8 @@ import { CommandPalette } from '@/overlays/CommandPalette'
 import { TranslationsModal } from '@/overlays/TranslationsModal'
 import { MediaModal } from '@/overlays/MediaModal'
 import { QuickImportModal } from '@/overlays/QuickImportModal'
+import { QuickTimerModal } from '@/overlays/QuickTimerModal'
+import { DraftRecoveryModal } from '@/overlays/DraftRecoveryModal'
 import { TranscriptHistoryModal } from '@/overlays/TranscriptHistoryModal'
 import { CompareModal } from '@/overlays/CompareModal'
 import { ShortcutsModal } from '@/overlays/ShortcutsModal'
@@ -263,6 +265,8 @@ const AppInner: React.FC = () => {
       <TranslationsModal />
       <MediaModal />
       <QuickImportModal />
+      <QuickTimerModal />
+      <DraftRecoveryModal />
       <TranscriptHistoryModal />
       <CompareModal />
       <ShortcutsModal />

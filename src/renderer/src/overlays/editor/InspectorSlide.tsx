@@ -263,6 +263,34 @@ export const InspectorSlide: React.FC<InspectorSlideProps> = ({
               crop={bg?.crop}
               onChange={(patch, coalesce) => onBackground({ ...(bg as Background), ...patch }, coalesce && `bg:${coalesce}`)}
             />
+            {kind === 'video' && (
+              <>
+                <label className={s.check}>
+                  <input
+                    type="checkbox"
+                    checked={bg?.autoplay !== false}
+                    onChange={(e) => onBackground({ ...(bg as Background), autoplay: e.target.checked })}
+                  />
+                  Autoplay video
+                </label>
+                <label className={s.check}>
+                  <input
+                    type="checkbox"
+                    checked={bg?.loop !== false}
+                    onChange={(e) => onBackground({ ...(bg as Background), loop: e.target.checked })}
+                  />
+                  Loop
+                </label>
+                <label className={s.check} title="Heard from the audience screens; previews and stage screens stay silent">
+                  <input
+                    type="checkbox"
+                    checked={bg?.muted === false}
+                    onChange={(e) => onBackground({ ...(bg as Background), muted: !e.target.checked })}
+                  />
+                  Play sound
+                </label>
+              </>
+            )}
             <div className={s.fieldLabel}>
               <div className={s.rowBetween}>
                 Dim

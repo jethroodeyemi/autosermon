@@ -164,9 +164,9 @@ const CASES: Case[] = [
     setup: async () => {
       await goTo(h.page, 'service')
     },
-    read: () => store<string>('screen'),
+    read: () => store<boolean>('quickTimerOpen'),
     after: async () => {
-      await goTo(h.page, 'service')
+      await h.page.keyboard.press('Escape')
     }
   },
   {

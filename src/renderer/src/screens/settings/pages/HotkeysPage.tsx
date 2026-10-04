@@ -37,7 +37,7 @@ const LABELS: Record<string, { label: string; desc?: string }> = {
   clearMessagesLayer: { label: 'Clear messages' },
   stageGoNext: { label: 'Stage go next', desc: 'Start the next schedule item' },
   toggleStageTimer: { label: 'Start / pause stage timer' },
-  quickTimer: { label: 'Quick timer' },
+  quickTimer: { label: 'Quick timer', desc: 'A countdown from any screen' },
   quickImport: { label: 'Quick import', desc: 'Paste text to make slides' },
   slideSearch: { label: 'Slide search', desc: 'Search titles, artists and slide text' },
   openAssistant: { label: 'Open AI assistant' },

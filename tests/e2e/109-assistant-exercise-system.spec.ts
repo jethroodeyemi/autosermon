@@ -581,6 +581,14 @@ test.describe('the stream', () => {
 
     await d.exercise('atem_transition', { style: 'dip', seconds: 1, key: 1, keyOn: true })
     await expect.poll(async () => (await atem()).me).toMatchObject({ style: 'dip', rate: 30, next: { background: true, keys: [true, false, false, false] } })
+    // The fader by hand: held half way, then taken to air, after which the bar goes home and Preview is on Program.
+    const cut = await atem()
+    await d.exercise('atem_fader', { percent: 50 }, { explicit: true })
+    await expect.poll(async () => (await atem()).me?.position).toBeCloseTo(0.5, 2)
+    await d.exercise('atem_fader', { percent: 100 }, { explicit: true })
+    await expect.poll(async () => (await atem()).me?.program, { timeout: 5000 }).toBe(cut.me?.preview)
+    await expect.poll(async () => (await atem()).me?.position).toBe(0)
+    await d.exercise('atem_fader', { percent: 140 }, { refuses: true, explicit: true })
     await d.exercise('atem_key', { key: 2, on: true }, { explicit: true })
     await expect.poll(async () => (await atem()).me?.keys[1]?.onAir).toBe(true)
     await d.exercise('atem_downstream_key', { dsk: 1, action: 'on' }, { explicit: true })

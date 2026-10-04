@@ -145,13 +145,14 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Layers',
-          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one; right-click it to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked.',
+          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked.',
           list: [
             'Arrow keys nudge the selected layers; hold Shift to move ten times as far.',
             'Ctrl+A (⌘A on Mac) selects every layer on the slide.',
             'Ctrl+D (⌘D on Mac) duplicates the selection; Delete or Backspace removes it.',
             'Ctrl+] and Ctrl+[ (⌘] and ⌘[ on Mac) move a layer forward and backward; add Shift for front and back.',
-            'Pictures and videos have Fit in the Layer tab: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur or Custom Fit. Videos also have Autoplay video and Loop.'
+            'Rotation, in the Layer tab, turns a layer clockwise by the degrees you type. Or drag the round handle above a selected layer; hold Shift for 15° steps.',
+            'Pictures and videos have Fit in the Layer tab: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur or Custom Fit. Videos also have Autoplay video, Loop and Play sound. Sound plays from the audience screens only; the editor, previews and stage screens stay silent.'
           ]
         },
         {
@@ -160,7 +161,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Slide settings and notes',
-          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient, Image or Video, with Dim. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations sets the slide transition and its duration, and layer entrances that preview in the editor only.',
+          p: 'The Slide tab holds the item’s Title, Artist, Copyright and CCLI #, and the slide’s background: Solid, Gradient, Image or Video, with Dim. A video background has Autoplay video, Loop and Play sound. With Fill off, the slide is transparent and the media layer shows through. It also sets the Highlight colour and lists the slide’s Actions. Animations sets the slide transition and its duration, and each layer’s entrance (Fade, Rise or Zoom), played on the screens as the slide appears.',
           note: 'To follow a presentation named in the order of service, Auto matches what is said against each slide’s notes, under the canvas. Write the point each slide makes, or the verse it leads to.'
         },
         {
@@ -173,6 +174,7 @@ export const SERVICE: DocGroup = {
             'Save (Ctrl+S, ⌘S on Mac) saves and keeps the editor open.',
             'Save ▾ has Save and close, Save as theme… and Discard changes.',
             '← Back or Esc closes the editor, asking first if there are unsaved changes.',
+            'Unsaved changes are kept as you work. If AutoSermon closes before you save them, in a crash or a power cut, the next start lists them in Recovered changes: Open restores them in the editor, Discard drops them, and Later keeps them for the editor to offer when you open that item again.',
             'Undo and redo: Ctrl+Z and Ctrl+Shift+Z (⌘Z and ⇧⌘Z on Mac).',
             'The ↓ button above the slide list saves, then exports the slides as PNG images into a folder named after the item, in the folder you choose. Images are 1920×1080, or 3840×2160 on Pro.',
             '··· → Download slide images, on the Presentation screen, exports without opening the editor.'
@@ -221,7 +223,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Editing a theme',
-          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the sample text to where the words should go, add any layers, and save.'
+          p: 'A theme opens in the slide editor as one sample slide, marked Editing theme. Set the background in the Slide tab and the text style in the Text tab, move the sample text to where the words should go, add any layers, and save. The sample text’s opacity, rotation and entrance are kept too, and every slide that takes the theme gets them.'
         },
         {
           h: 'Text import templates',
@@ -453,7 +455,7 @@ export const SERVICE: DocGroup = {
             '.asitem: one song or presentation, from Export… under ··· above the slides or on the item’s right-click menu.',
             '.astheme and .astpl: a theme or a text import template, exported from Settings → Themes and Settings → Text import templates.',
             '.assched: an order of service. .aslayout: a scripture or AI notes theme, from Export… on its right-click menu in the theme editor.',
-            '.asbak: the whole library, from File → Back Up… (Ctrl+Alt+B, ⌥⌘B on Mac).',
+            '.asbak: the whole library, from File → Back Up… (⌥⌘B on a Mac).',
             '.asbible: a Bible translation, imported on the Import tab of the Bible translations window rather than here.'
           ],
           note: 'Opening a .asbak with Import adds it alongside your library. To replace the library with it, use File → Restore from Backup….'

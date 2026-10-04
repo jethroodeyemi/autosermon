@@ -2,37 +2,35 @@
  * The editor stage: a real direct-manipulation canvas.
  *
  * Everything on screen is measured in *document units* — the 1920x1080 space
- * `Rect` is defined in — and mapped onto the chosen design surface, so the
- * numbers in the inspector always mean the same thing no matter the zoom or
- * the surface. Dragging, resizing, marquee selection, snapping and the
+ * `Rect` is defined in, which is what every screen shows — so the numbers in
+ * the inspector always mean the same thing at any zoom. Dragging, resizing,
+ * marquee selection, snapping and the
  * entrance preview all run against those units and hand finished layers back
  * to the editor, which owns undo.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Layer, Rect, Slide } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
 import { SlideView } from '@/components/slide/SlideView'
+import { SilentMedia } from '@/components/slide/MediaFrame'
 import s from './editor.module.css'
+import { angleAbout, centreOf, hitsTurned, resizeTurned, snapAngle, turnedBounds, type Point } from './rotate'
 
 /* ------------------------------------------------------------ surfaces */
 
-export type SurfaceId = 'hd' | 'uhd' | 'portrait'
-
 export interface Surface {
-  id: SurfaceId
-  label: string
   /** Output pixels of the surface being designed for. */
   width: number
   height: number
 }
 
-export const SURFACES: Surface[] = [
-  { id: 'hd', label: '1920×1080 (16:9)', width: 1920, height: 1080 },
-  { id: 'uhd', label: '3840×2160 (4K)', width: 3840, height: 2160 },
-  { id: 'portrait', label: '1080×1920 (portrait)', width: 1080, height: 1920 }
-]
-
-export const surfaceById = (id: SurfaceId): Surface => SURFACES.find((x) => x.id === id) ?? SURFACES[0]
+/**
+ * The one surface: the 1920×1080 slide every screen shows. A choice of 4K or
+ * portrait once reframed the editor alone, while every screen still showed
+ * 16:9, so it promised a slide no screen would get.
+ */
+export const SURFACE: Surface = { width: CANVAS.width, height: CANVAS.height }
 
 export type ZoomMode = 'fit' | 0.5 | 1 | 2
 
@@ -55,7 +53,11 @@ interface Mapping {
 
 const mappingFor = (surface: Surface): Mapping => {
   const k = Math.min(surface.width / CANVAS.width, surface.height / CANVAS.height)
-  return { k, ox: (surface.width - CANVAS.width * k) / 2, oy: (surface.height - CANVAS.height * k) / 2 }
+  return {
+    k,
+    ox: (surface.width - CANVAS.width * k) / 2,
+    oy: (surface.height - CANVAS.height * k) / 2
+  }
 }
 
 /* ------------------------------------------------------------- geometry */
@@ -65,8 +67,6 @@ const CENTER_SNAP = 8
 const MIN_SIZE = 24
 /** Screen pixels a press has to travel before it is a drag: a click with a hand that is not quite still moves nothing. */
 const DRAG_SLOP = 3
-const ENTRANCE_MS = 520
-const ENTRANCE_STAGGER = 120
 
 type HandleId = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
@@ -84,12 +84,14 @@ const HANDLES: Array<{ id: HandleId; x: number; y: number; cursor: string }> = [
 const round = (n: number): number => Math.round(n * 100) / 100
 const snapTo = (n: number, on: boolean): number => (on ? Math.round(n / GRID) * GRID : round(n))
 
+/** The upright box the layers cover on the slide, each as it is turned. */
 export const boundsOf = (layers: Layer[]): Rect | null => {
   if (layers.length === 0) return null
-  const x = Math.min(...layers.map((l) => l.rect.x))
-  const y = Math.min(...layers.map((l) => l.rect.y))
-  const r = Math.max(...layers.map((l) => l.rect.x + l.rect.w))
-  const b = Math.max(...layers.map((l) => l.rect.y + l.rect.h))
+  const boxes = layers.map((l) => turnedBounds(l.rect, l.rotation ?? 0))
+  const x = Math.min(...boxes.map((b) => b.x))
+  const y = Math.min(...boxes.map((b) => b.y))
+  const r = Math.max(...boxes.map((b) => b.x + b.w))
+  const b = Math.max(...boxes.map((bx) => bx.y + bx.h))
   return { x, y, w: r - x, h: b - y }
 }
 
@@ -123,6 +125,14 @@ type Drag =
       rect: Rect
       moved: boolean
     }
+  | {
+      kind: 'rotate'
+      id: string
+      /** The layer's centre on the slide, which it turns about. */
+      centre: Point
+      origin: { x: number; y: number }
+      moved: boolean
+    }
   | { kind: 'marquee'; start: { x: number; y: number }; additive: boolean }
   | { kind: 'pan'; startX: number; startY: number; left: number; top: number }
 
@@ -142,7 +152,6 @@ export interface EditorCanvasProps {
   resolveAsset: (id: string) => string | undefined
   /** Bumped by the Animations popover to replay the entrance preview. */
   playToken: number
-  entrances: Record<string, Entrance>
   onSelect: (ids: string[]) => void
   onEditLayer: (id: string | null) => void
   onEditText: (id: string, text: string) => void
@@ -168,7 +177,6 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   timerActive,
   resolveAsset,
   playToken,
-  entrances,
   onSelect,
   onEditLayer,
   onEditText,
@@ -183,7 +191,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   const dragRef = useRef<Drag | null>(null)
   const [avail, setAvail] = useState({ w: 0, h: 0 })
   const [marquee, setMarquee] = useState<Rect | null>(null)
-  const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({ v: false, h: false })
+  const [guides, setGuides] = useState<{ v: boolean; h: boolean }>({
+    v: false,
+    h: false
+  })
   const [playT, setPlayT] = useState<number | null>(null)
 
   /* ------------------------------------------------------- measurement */
@@ -228,7 +239,10 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     (clientX: number, clientY: number): { x: number; y: number } => {
       const r = frameRef.current?.getBoundingClientRect()
       if (!r || scale === 0) return { x: 0, y: 0 }
-      return { x: (clientX - r.left - offX) / scale, y: (clientY - r.top - offY) / scale }
+      return {
+        x: (clientX - r.left - offX) / scale,
+        y: (clientY - r.top - offY) / scale
+      }
     },
     [scale, offX, offY]
   )
@@ -244,8 +258,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     for (let i = list.length - 1; i >= 0; i--) {
       const l = list[i]
       if (!l.visible) continue
-      const { x, y, w, h } = l.rect
-      if (pt.x >= x && pt.x <= x + w && pt.y >= y && pt.y <= y + h) return l
+      // Where it is drawn: a turned layer is hit on its turned box.
+      if (hitsTurned(pt, l.rect, l.rotation ?? 0)) return l
     }
     return null
   }, [])
@@ -318,28 +332,55 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         return
       }
 
+      if (d.kind === 'rotate') {
+        if (!d.moved && Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) < DRAG_SLOP) return
+        d.moved = true
+        // Shift holds it to 15 degree steps, as the slide's own edges are found at 0 and 90.
+        const angle = e.shiftKey ? snapAngle(angleAbout(pt, d.centre)) : Math.round(angleAbout(pt, d.centre) * 10) / 10
+        const now = layersRef.current.find((l) => l.id === d.id)
+        if (!now || (now.rotation ?? 0) === angle) return
+        onLayersChange(
+          layersRef.current.map((l) => (l.id === d.id ? ({ ...l, rotation: angle } as Layer) : l)),
+          `rotate:${d.id}`
+        )
+        return
+      }
+
       // resize
       if (!d.moved && Math.hypot(e.clientX - d.origin.x, e.clientY - d.origin.y) < DRAG_SLOP) return
       d.moved = true
       const r = d.rect
-      let { x, y, w, h } = r
-      const right = r.x + r.w
-      const bottom = r.y + r.h
-      if (d.handle.includes('w')) {
-        x = Math.min(snapTo(pt.x, snap), right - MIN_SIZE)
-        w = right - x
+      const turned = layersRef.current.find((l) => l.id === d.id)?.rotation ?? 0
+      // The grid is the slide's: a turned layer's edges are not on it, so it is not snapped.
+      const grid = snap && !turned
+      const upright = (p: Point): Rect => {
+        let { x, y, w, h } = r
+        const right = r.x + r.w
+        const bottom = r.y + r.h
+        if (d.handle.includes('w')) {
+          x = Math.min(snapTo(p.x, grid), right - MIN_SIZE)
+          w = right - x
+        }
+        if (d.handle.includes('e')) {
+          w = Math.max(MIN_SIZE, snapTo(p.x, grid) - r.x)
+        }
+        if (d.handle.includes('n')) {
+          y = Math.min(snapTo(p.y, grid), bottom - MIN_SIZE)
+          h = bottom - y
+        }
+        if (d.handle.includes('s')) {
+          h = Math.max(MIN_SIZE, snapTo(p.y, grid) - r.y)
+        }
+        return { x, y, w, h }
       }
-      if (d.handle.includes('e')) {
-        w = Math.max(MIN_SIZE, snapTo(pt.x, snap) - r.x)
+      const handle = HANDLES.find((hd) => hd.id === d.handle)!
+      const sized = resizeTurned(r, turned, pt, { fx: 1 - handle.x, fy: 1 - handle.y }, upright)
+      const rect: Rect = {
+        x: round(sized.x),
+        y: round(sized.y),
+        w: round(sized.w),
+        h: round(sized.h)
       }
-      if (d.handle.includes('n')) {
-        y = Math.min(snapTo(pt.y, snap), bottom - MIN_SIZE)
-        h = bottom - y
-      }
-      if (d.handle.includes('s')) {
-        h = Math.max(MIN_SIZE, snapTo(pt.y, snap) - r.y)
-      }
-      const rect: Rect = { x: round(x), y: round(y), w: round(w), h: round(h) }
       const now = layersRef.current.find((l) => l.id === d.id)?.rect
       if (now && now.x === rect.x && now.y === rect.y && now.w === rect.w && now.h === rect.h) return
       onLayersChange(
@@ -359,7 +400,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           h: Math.abs(toDoc(e.clientX, e.clientY).y - d.start.y)
         }
         if (box.w > 4 || box.h > 4) {
-          const hits = layersRef.current.filter((l) => l.visible && !l.locked && intersects(l.rect, box)).map((l) => l.id)
+          const hits = layersRef.current
+            .filter((l) => l.visible && !l.locked && intersects(turnedBounds(l.rect, l.rotation ?? 0), box))
+            .map((l) => l.id)
           onSelect(d.additive ? Array.from(new Set([...selectionRef.current, ...hits])) : hits)
         }
       }
@@ -420,6 +463,18 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     [hand, editingLayerId, onSelect, toDoc]
   )
 
+  const startRotate = (layer: Layer) => (e: React.PointerEvent) => {
+    e.stopPropagation()
+    e.preventDefault()
+    dragRef.current = {
+      kind: 'rotate',
+      id: layer.id,
+      centre: centreOf(layer.rect),
+      origin: { x: e.clientX, y: e.clientY },
+      moved: false
+    }
+  }
+
   const startResize = (handle: HandleId, rect: Rect, id: string) => (e: React.PointerEvent) => {
     e.stopPropagation()
     e.preventDefault()
@@ -440,13 +495,23 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     if (hand) {
       const el = scrollRef.current
       if (!el) return
-      dragRef.current = { kind: 'pan', startX: e.clientX, startY: e.clientY, left: el.scrollLeft, top: el.scrollTop }
+      dragRef.current = {
+        kind: 'pan',
+        startX: e.clientX,
+        startY: e.clientY,
+        left: el.scrollLeft,
+        top: el.scrollTop
+      }
       return
     }
     if (editingLayerId) onEditLayer(null)
     const adding = e.shiftKey || e.metaKey || e.ctrlKey
     if (!adding) onSelect([])
-    dragRef.current = { kind: 'marquee', start: toDoc(e.clientX, e.clientY), additive: adding }
+    dragRef.current = {
+      kind: 'marquee',
+      start: toDoc(e.clientX, e.clientY),
+      additive: adding
+    }
     setMarquee({ ...toDoc(e.clientX, e.clientY), w: 0, h: 0 })
   }
 
@@ -473,7 +538,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
   useEffect(() => {
     if (!playToken || !slide) return
     const count = slide.layers.length
-    const total = ENTRANCE_MS + ENTRANCE_STAGGER * Math.max(0, count - 1)
+    const total = ENTRANCE_MS + ENTRANCE_STAGGER_MS * Math.max(0, count - 1)
     const start = performance.now()
     let raf = 0
     const step = (now: number): void => {
@@ -500,14 +565,15 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
     return {
       ...slide,
       layers: slide.layers.map((l, i) => {
-        const kind = entrances[l.id] ?? 'none'
-        if (kind === 'none') return l
-        const p = eased((playT - i * ENTRANCE_STAGGER) / ENTRANCE_MS)
+        // The layer's own entrance, by the numbers the screens use (shared/entrance.ts).
+        const kind = l.entrance
+        if (!kind) return l
+        const p = eased((playT - i * ENTRANCE_STAGGER_MS) / ENTRANCE_MS)
         const opacity = l.opacity * p
         if (kind === 'fade') return { ...l, opacity } as Layer
         if (kind === 'rise')
-          return { ...l, opacity, rect: { ...l.rect, y: l.rect.y + (1 - p) * 80 } } as Layer
-        const k = 0.85 + 0.15 * p
+          return { ...l, opacity, rect: { ...l.rect, y: l.rect.y + (1 - p) * ENTRANCE_RISE } } as Layer
+        const k = ENTRANCE_ZOOM_FROM + (1 - ENTRANCE_ZOOM_FROM) * p
         return {
           ...l,
           opacity,
@@ -520,7 +586,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         } as Layer
       })
     }
-  }, [slide, playT, entrances])
+  }, [slide, playT])
 
   /* ------------------------------------------------------------ render */
 
@@ -557,13 +623,28 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
           </button>
         </div>
       ) : (
-        <div className={s.canvasHolder} style={{ width: frameW, marginTop: rulers ? 20 : 0, marginLeft: rulers ? 20 : 0 }}>
+        <div
+          className={s.canvasHolder}
+          style={{
+            width: frameW,
+            marginTop: rulers ? 20 : 0,
+            marginLeft: rulers ? 20 : 0
+          }}
+        >
           {rulers && (
             <>
               <div className={`${s.ruler} ${s.rulerX}`} data-editor-ruler="x" aria-hidden>
                 {Array.from({ length: Math.floor(surface.width / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
-                    <span className={s.tick} style={{ left: v * viewScale, bottom: 0, width: 1, height: 5 }} />
+                    <span
+                      className={s.tick}
+                      style={{
+                        left: v * viewScale,
+                        bottom: 0,
+                        width: 1,
+                        height: 5
+                      }}
+                    />
                     <span className={s.tickLabel} style={{ left: v * viewScale + 3, top: 3 }}>
                       {v}
                     </span>
@@ -610,7 +691,9 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   } as React.CSSProperties
                 }
               >
+                {/* A preview, as the desk's are: a clip with sound is heard from the audience screens alone. */}
                 {previewSlide && (
+                  <SilentMedia.Provider value>
                   <SlideView transparency
                     slide={previewSlide}
                     width={docW}
@@ -635,6 +718,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                     editingLayerId={editingLayerId}
                     onEditText={onEditText}
                   />
+                  </SilentMedia.Provider>
                 )}
               </div>
 
@@ -691,16 +775,30 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {guides.v && <span data-editor-guide="v" className={s.guideV} style={{ left: offX + docW / 2 }} />}
                 {guides.h && <span data-editor-guide="h" className={s.guideH} style={{ top: offY + docH / 2 }} />}
 
-                {selBounds && (
+                {/* One picked: outlined as it is drawn, turned with it. Several: the box they all fit in. */}
+                {single ? (
                   <div
-                    className={`${s.selBox} ${selected.length > 1 ? s.selBoxMulti : ''}`}
+                    className={s.selBox}
                     style={{
-                      left: offX + selBounds.x * scale,
-                      top: offY + selBounds.y * scale,
-                      width: selBounds.w * scale,
-                      height: selBounds.h * scale
+                      left: offX + single.rect.x * scale,
+                      top: offY + single.rect.y * scale,
+                      width: single.rect.w * scale,
+                      height: single.rect.h * scale,
+                      transform: single.rotation ? `rotate(${single.rotation}deg)` : undefined
                     }}
                   />
+                ) : (
+                  selBounds && (
+                    <div
+                      className={`${s.selBox} ${s.selBoxMulti}`}
+                      style={{
+                        left: offX + selBounds.x * scale,
+                        top: offY + selBounds.y * scale,
+                        width: selBounds.w * scale,
+                        height: selBounds.h * scale
+                      }}
+                    />
+                  )
                 )}
 
                 {/* Several picked: each one outlined inside the group's dashed box, so it is plain which they are. */}
@@ -714,7 +812,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                         left: offX + l.rect.x * scale,
                         top: offY + l.rect.y * scale,
                         width: l.rect.w * scale,
-                        height: l.rect.h * scale
+                        height: l.rect.h * scale,
+                        transform: l.rotation ? `rotate(${l.rotation}deg)` : undefined
                       }}
                     />
                   ))}
@@ -726,9 +825,17 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                       left: offX + single.rect.x * scale,
                       top: offY + single.rect.y * scale,
                       width: single.rect.w * scale,
-                      height: single.rect.h * scale
+                      height: single.rect.h * scale,
+                      transform: single.rotation ? `rotate(${single.rotation}deg)` : undefined
                     }}
                   >
+                    <span className={s.rotStem} aria-hidden />
+                    <span
+                      data-editor-rotate
+                      className={s.rotHandle}
+                      title="Rotate (Shift for 15° steps)"
+                      onPointerDown={startRotate(single)}
+                    />
                     {HANDLES.map((h) => (
                       <span
                         key={h.id}

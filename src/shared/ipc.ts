@@ -9,6 +9,7 @@
 
 import type { AppMenuItem, EditCommand } from './chrome'
 import type {
+  EditorDraftRecord,
   AiCompletionRequest,
   AiCompletionResponse,
   AiProviderId,
@@ -349,6 +350,12 @@ export interface ApiSchema {
   'app:quit': () => Promise<void>
   /** An editor says whether it holds edits not yet saved: closing the window, or Exit, asks the renderer first. */
   'app:setUnsaved': (on: boolean) => Promise<void>
+  /** An editor's unsaved draft, written as it changes so a crash does not lose it. */
+  'editor:keepDraft': (draft: EditorDraftRecord) => Promise<void>
+  /** Takes a draft away: it was saved, or discarded. */
+  'editor:dropDraft': (key: string) => Promise<void>
+  /** The drafts kept, newest first. */
+  'editor:drafts': () => Promise<EditorDraftRecord[]>
   'app:relaunch': () => Promise<void>
   'app:openExternal': (url: string) => Promise<void>
   'app:showItemInFolder': (path: string) => Promise<void>
@@ -955,7 +962,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:setUnsaved', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
+  'app:info', 'app:quit', 'app:setUnsaved', 'editor:keepDraft', 'editor:dropDraft', 'editor:drafts', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick', 'app:edit',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',

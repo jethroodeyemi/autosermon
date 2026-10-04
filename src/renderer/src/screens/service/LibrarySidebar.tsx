@@ -27,7 +27,7 @@ import {
   readSplit,
   shownList
 } from '@/lib/librarySidebar'
-import { Button, ConfirmDialog, Dot, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { Button, ConfirmDialog, PromptDialog, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { AiNotesPanel } from './AiNotesPanel'
 import s from './service.module.css'
 
@@ -803,7 +803,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
               ])
             }
           >
-            <Dot color={it.color} />
             <span className={s.rowName}>{it.name}</span>
             <span className={s.rowCount}>{it.slides.length}</span>
           </button>
@@ -844,7 +843,6 @@ const LibrarySidebarView: React.FC<LibrarySidebarProps> = ({ onAddContent, itemM
           ])
         }
       >
-        <Dot color={it.color} />
         <span className={s.rowName}>{it.name}</span>
         <span className={s.rowCount}>{itemCount(it.id)}</span>
       </button>

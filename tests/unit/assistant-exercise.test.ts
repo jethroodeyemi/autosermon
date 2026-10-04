@@ -201,8 +201,8 @@ describe('library', () => {
     expect(created).toMatchObject({ name: 'Ex item', kind: 'presentation', folderId: folder.id })
     expect(created.slides.map(words)).toEqual(['One', 'Two'])
 
-    await exercise('update_item', { itemId, name: 'Ex item 2', color: '#123456', tags: ['ex'], artist: 'Someone' })
-    expect(await item(itemId)).toMatchObject({ name: 'Ex item 2', color: '#123456', tags: ['ex'], artist: 'Someone' })
+    await exercise('update_item', { itemId, name: 'Ex item 2', tags: ['ex'], artist: 'Someone' })
+    expect(await item(itemId)).toMatchObject({ name: 'Ex item 2', tags: ['ex'], artist: 'Someone' })
 
     await exercise('duplicate_item', { itemId })
     const copy = (await items()).find((i) => i.name === 'Ex item 2 copy')
@@ -333,6 +333,16 @@ describe('slides and layers', () => {
     expect(reworded.card).toMatch(/Replace the words of “Ex slides” slide 1: “First” → “First, reworded”/)
     expect((await item(itemId)).slides[0]).toMatchObject({ notes: 'Read slowly.' })
     expect(words((await item(itemId)).slides[0])).toBe('First, reworded')
+
+    // A video background, then only how it plays: the clip stays, and its sound comes on for the audience screens.
+    const clipFile = join(dir, 'ex-clip.mp4')
+    writeFileSync(clipFile, Buffer.from('not really a clip'))
+    const [clip] = await app.call<Array<{ id: string; kind: string }>>('media:import', [clipFile])
+    expect(clip.kind).toBe('video')
+    await exercise('update_slide', { itemId, slide: 1, background: { assetId: clip.id, loop: true, autoplay: true } })
+    expect((await item(itemId)).slides[1].background).toMatchObject({ type: 'video', assetId: clip.id, loop: true, autoplay: true })
+    await exercise('update_slide', { itemId, slide: 1, background: { muted: false, loop: false } })
+    expect((await item(itemId)).slides[1].background).toMatchObject({ type: 'video', assetId: clip.id, loop: false, autoplay: true, muted: false })
   })
 
   it('delete_slides, move_slide, duplicate_slide', async () => {
@@ -367,6 +377,14 @@ describe('slides and layers', () => {
     const changed = await exercise('update_layer', { itemId, slide: 0, layerId: 'Caption', changes: { text: 'Caption, changed' } })
     expect(changed.card).toMatch(/Replace the words of “Caption”/)
     expect(await layerOf()).toMatchObject({ text: 'Caption, changed' })
+
+    // Turned, locked in place and given an entrance; then the entrance and the lock taken off again.
+    await exercise('update_layer', { itemId, slide: 0, layerId: 'Caption', changes: { rotation: 15, locked: true, entrance: 'rise' } })
+    expect(await layerOf()).toMatchObject({ rotation: 15, locked: true, entrance: 'rise' })
+    await exercise('update_layer', { itemId, slide: 0, layerId: 'Caption', changes: { entrance: 'none', locked: false } })
+    const plain = await layerOf()
+    expect(plain).toMatchObject({ rotation: 15, locked: false })
+    expect(plain && 'entrance' in plain).toBe(false)
 
     await exercise('arrange_layer', { itemId, slide: 0, layerId: 'Caption', to: 'back' })
     expect((await item(itemId)).slides[0].layers[0].name).toBe('Caption')
@@ -404,6 +422,10 @@ describe('slide themes', () => {
     expect(updated.card).toMatch(/fontSize 90 → 100/)
     expect((await theme(themeId))?.textStyle.fontSize).toBe(100)
 
+    // The words' opacity, turn and entrance: kept by the theme, and given to the slides that wear it.
+    await exercise('update_theme', { themeId, textOpacity: 0.8, textRotation: 5, textEntrance: 'fade' })
+    expect(await theme(themeId)).toMatchObject({ textOpacity: 0.8, textRotation: 5, textEntrance: 'fade' })
+
     const copy = await exercise('duplicate_theme', { themeId, name: 'Ex theme copy' })
     expect(await theme(copy.result.themeId as string)).toMatchObject({ name: 'Ex theme copy', system: false })
 
@@ -413,6 +435,13 @@ describe('slide themes', () => {
     const themed = await item(target.result.itemId)
     expect(themed.themeId).toBe(themeId)
     expect(themed.slides[0].background).toMatchObject({ type: 'solid', value: '#0b1d3a' })
+    expect(themed.slides[0].layers.find((l) => l.kind === 'text')).toMatchObject({ opacity: 0.8, rotation: 5, entrance: 'fade' })
+
+    // null (or none) hands each back to the slide.
+    await exercise('update_theme', { themeId, textRotation: null, textEntrance: 'none' })
+    const plainer = await theme(themeId)
+    expect(plainer?.textOpacity).toBe(0.8)
+    expect(plainer && ('textRotation' in plainer || 'textEntrance' in plainer)).toBe(false)
 
     await exercise('delete_theme', { themeId: copy.result.themeId })
     expect(await theme(copy.result.themeId as string)).toBeUndefined()

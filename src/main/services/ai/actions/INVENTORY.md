@@ -4,7 +4,7 @@ Everything a person can do through AutoSermon’s screens, and how the assistant
 
 Risk: `read` looks only; `change` changes the library or settings; `live` changes what the screens show (needs `explicit`, else the operator is asked); `destructive` deletes or overwrites (always asked); `external` leaves the app. "asks" marks the few others that are put to the operator (signing out, restarting).
 
-## Actions (253)
+## Actions (254)
 
 ### library — Library: items, folders, playlists, recovery, text import templates
 
@@ -243,6 +243,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `atem_key` | live | main | Put an ATEM upstream key on air or take it off (key 1 is the first). | `atem:command` |
 | `atem_downstream_key` | live | main | An ATEM downstream key: on, off, auto (fade it in or out), tie or untie (to go with the next transition). | `atem:command` |
 | `atem_transition` | change | main | The ATEM’s next transition: its style, its rate (seconds), and what it takes (background, keys). | `atem:command` |
+| `atem_fader` | live | main | Move the ATEM’s fader bar to a point of the transition, as a hand on the T-bar does: 100 takes it to air. | `atem:command` |
 | `run_atem_macro` | live | main | Run one of the ATEM’s macros by name or number, or stop the one running. | `atem:command` |
 | `atem_recording` | change | main | Start or stop recording on the ATEM itself (to its USB drive). | `atem:command` |
 | `atem_audio` | live | main | The ATEM’s audio mixer: an input on, off or audio-follow-video, and its level in dB. | `atem:command` |
@@ -358,7 +359,7 @@ Risk: `read` looks only; `change` changes the library or settings; `live` change
 | `open_layout_editor` | read | renderer | Open the scripture and AI notes look editor (for a screen). | store.setOverlay |
 | `open_playlist` | read | renderer | Open a playlist in the Library tab. | store.showPlaylist, store.setActivePlaylist |
 | `open_folder` | read | renderer | Show a folder’s items in the Library tab. | store.setLibraryView |
-| `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, the tour, what’s new. | store.setOverlay |
+| `open_window` | read | renderer | Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new. | store.setOverlay |
 | `close_windows` | read | renderer | Close every open window and editor, except an editor with unsaved edits. | store.closeOverlays |
 | `set_view` | change | renderer | Show slides as a grid or a list, and how big the thumbnails are. | store.setView, store.setThumbWidth |
 | `set_bible_tab` | read | renderer | Switch the Bible screen between its chapter browser and the chat search. | store.setVerseTab, store.setScreen |
@@ -445,6 +446,9 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `app:info` | `open_app_folder`, read `app` |  |
 | `app:quit` | `quit_app` |  |
 | `app:setUnsaved` | — | An editor saying it holds unsaved edits, so closing the window asks first; not an operator act. |
+| `editor:keepDraft` | — | The editor keeping its own unsaved draft on disk as it changes, so a crash does not lose it; not an operator act. |
+| `editor:dropDraft` | — | The editor letting its kept draft go once it is saved or discarded; not an operator act. |
+| `editor:drafts` | — | The drafts kept for the next start to offer back (the editor and the recovery window read them); not an operator act. |
 | `app:relaunch` | `restart_app` |  |
 | `app:openExternal` | `open_billing`, `upgrade_plan`, `open_url` |  |
 | `app:showItemInFolder` | `show_in_folder` |  |
@@ -658,7 +662,7 @@ Still answered when a model calls them by name: `navigate` → `open_screen`, `c
 | `stream:engineFrame` | — | The stream window sending a still to the online vision model; plumbing between windows. |
 | `atem:connect` | `connect_atem` |  |
 | `atem:disconnect` | `disconnect_atem` |  |
-| `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |
+| `atem:command` | `atem_fade_to_black`, `atem_key`, `atem_downstream_key`, `atem_transition`, `atem_fader`, `run_atem_macro`, `atem_recording`, `atem_audio`, `atem_multiview_window` |  |
 | `ai:providers` | read `ai` |  |
 | `ai:models` | read `ai` |  |
 | `ai:complete` | — | The assistant’s own model calls. |

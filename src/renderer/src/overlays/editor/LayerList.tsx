@@ -1,11 +1,12 @@
 /**
  * Layer stack for the current slide. The list order *is* the z-order in
  * `slide.layers`: the last row draws on top, dragging a row rewrites the
- * array, and the eye really removes the layer from the render.
+ * array, the eye really removes the layer from the render, and the padlock
+ * keeps it where it is on the canvas (no move, resize, rotate or Delete key).
  */
 import React, { useState } from 'react'
 import type { Layer, LayerKind } from '@shared/types'
-import { cx } from '@/components/ui'
+import { LockIcon, cx } from '@/components/ui'
 import s from './editor.module.css'
 import { pickHow, type PickHow } from './layer-select'
 
@@ -22,11 +23,12 @@ export const LAYER_GLYPH: Record<LayerKind, string> = {
 export interface LayerListProps {
   layers: Layer[]
   selection: string[]
-  /** Layers that are always shown: their eye is off. */
+  /** Layers that are always shown and never locked (a theme's own words): their eye and padlock are off. */
   held?: string[]
   /** Command or Ctrl toggles a layer, Shift takes a run of them: see layer-select. */
   onSelect: (id: string, how: PickHow) => void
   onToggleVisible: (id: string) => void
+  onToggleLock: (id: string) => void
   onReorder: (from: number, to: number) => void
   onContextMenu: (id: string, e: React.MouseEvent) => void
 }
@@ -37,6 +39,7 @@ export const LayerList: React.FC<LayerListProps> = ({
   held = [],
   onSelect,
   onToggleVisible,
+  onToggleLock,
   onReorder,
   onContextMenu
 }) => {
@@ -77,6 +80,7 @@ export const LayerList: React.FC<LayerListProps> = ({
                 s.layerRow,
                 selection.includes(l.id) && s.layerRowOn,
                 !l.visible && s.layerHidden,
+                l.locked && s.layerLocked,
                 drag === i && s.dragging,
                 over?.i === i && (over.after ? s.dropAfter : s.dropBefore)
               )}
@@ -121,6 +125,20 @@ export const LayerList: React.FC<LayerListProps> = ({
               >
                 <span className={s.layerGlyph}>{LAYER_GLYPH[l.kind]}</span>
                 <span className={s.layerName}>{l.name}</span>
+              </button>
+              <button
+                type="button"
+                className={cx(s.lockBtn, l.locked && s.lockBtnOn)}
+                title={l.locked ? 'Locked: it stays where it is. Click to unlock' : 'Lock in place'}
+                aria-label={l.locked ? `Unlock ${l.name}` : `Lock ${l.name}`}
+                aria-pressed={l.locked}
+                disabled={held.includes(l.id)}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleLock(l.id)
+                }}
+              >
+                <LockIcon open={!l.locked} />
               </button>
             </div>
           ))

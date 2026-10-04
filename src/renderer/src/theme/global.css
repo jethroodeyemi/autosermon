@@ -238,6 +238,25 @@ input[type='radio'] {
    `fadeIn` above carries a 4px lift that suits UI panels but reads as a
    wobble at projector scale, so the output fade is opacity only.            */
 
+/* A layer's entrance as its slide appears (shared/entrance.ts; SlideView sets the length, the ease and the wait). */
+@keyframes layerEnter-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes layerEnter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--enter-rise, 40px));
+  }
+}
+@keyframes layerEnter-zoom {
+  from {
+    opacity: 0;
+    transform: scale(var(--enter-zoom, 0.85));
+  }
+}
+
 @keyframes programFade {
   from {
     opacity: 0;

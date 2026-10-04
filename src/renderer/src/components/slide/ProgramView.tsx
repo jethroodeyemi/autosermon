@@ -327,6 +327,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
         <SlideView
           slide={applyThemeToSlide(content.slide, theme)}
           width={width}
+          entrances={!preview}
           clock={state.contentAt}
           timerSeconds={timerSeconds}
           timerLabel={timerLabel}
@@ -511,6 +512,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             <SlideView
               slide={prop.slide}
               width={width}
+              entrances={!preview}
               clock={prop.at}
               timerSeconds={timerSeconds}
               timerLabel={timerLabel}
@@ -532,6 +534,7 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
             <SlideView
               slide={message.slide}
               width={width}
+              entrances={!preview}
               clock={message.at}
               message={{ layerId: message.textLayerId, text: message.text, values: message.values }}
               timerSeconds={timerSeconds}

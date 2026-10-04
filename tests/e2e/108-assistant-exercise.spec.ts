@@ -204,6 +204,15 @@ test.describe('the window and its editors', () => {
     await d.exercise('open_window', { window: 'shortcuts' })
     expect(await ui<boolean>('shortcutsOpen')).toBe(true)
     await close()
+
+    await d.exercise('open_window', { window: 'quick_timer' })
+    expect(await ui<boolean>('quickTimerOpen')).toBe(true)
+    await close()
+
+    await d.exercise('open_window', { window: 'recovered_changes' })
+    expect(await ui<boolean>('draftRecoveryOpen')).toBe(true)
+    await expect(h.page.getByRole('dialog', { name: 'Recovered changes' })).toContainText('No unsaved changes were kept.')
+    await close()
   })
 
   test('open_playlist, open_folder', async () => {

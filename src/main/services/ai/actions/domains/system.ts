@@ -1039,11 +1039,11 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'open_window',
     domain: 'ui',
-    summary: 'Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, the tour, what’s new.',
+    summary: 'Open a window: media, translations, quick import, the AI slide builder, transcript history, shortcuts, quick timer, recovered changes, the tour, what’s new.',
     risk: 'read',
     runs: 'renderer',
     store: ['setOverlay'],
-    args: object({ window: oneOf(['media', 'translations', 'quick_import', 'new_song', 'ai_slides', 'transcript_history', 'shortcuts', 'tour', 'whats_new', 'search'], 'Which window.') })
+    args: object({ window: oneOf(['media', 'translations', 'quick_import', 'new_song', 'ai_slides', 'transcript_history', 'shortcuts', 'quick_timer', 'recovered_changes', 'tour', 'whats_new', 'search'], 'Which window.') })
   },
   {
     name: 'close_windows',

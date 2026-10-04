@@ -124,7 +124,12 @@ export function buildMenu(ctx: ServiceContext): void {
       { type: 'separator' },
       { label: 'Import…', accelerator: 'CmdOrCtrl+O', click: send('doc:import') },
       { label: 'Export…', accelerator: 'CmdOrCtrl+Shift+E', click: send('doc:export') },
-      { label: 'Back Up…', accelerator: 'CmdOrCtrl+Alt+B', click: send('doc:backup') },
+      /*
+       * A Mac's ⌥⌘B only. On Windows and Linux Ctrl+Alt is AltGr, which types
+       * characters on many keyboards (AltGr+B is "{" in Hungarian), and a menu's
+       * key is answered even in a text box: typing one backed the library up.
+       */
+      { label: 'Back Up…', ...(isMac ? { accelerator: 'Cmd+Alt+B' } : {}), click: send('doc:backup') },
       { type: 'separator' },
       { label: 'Restore from Backup…', click: send('doc:restore') },
       ...(isMac

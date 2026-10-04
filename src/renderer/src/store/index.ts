@@ -491,6 +491,12 @@ export interface AppState {
   translationsModal: boolean
   /** Quick import, open as itself, as New song, or as the AI slide builder. */
   quickImportOpen: boolean | 'song' | 'ai'
+  /** Quick timer: a countdown started from any screen (QuickTimerModal). */
+  quickTimerOpen: boolean
+  /** A kept draft the editor opening now restores at once, chosen in the recovery window (DraftRecoveryModal). */
+  recoverDraftKey: string | null
+  /** Recovered changes: the unsaved drafts kept from before, offered back at start (DraftRecoveryModal). */
+  draftRecoveryOpen: boolean
   /** A menu-bar command waiting for the screen that carries it out (New playlist, New item). */
   menuRequest: 'playlist:new' | 'item:new' | null
   transcriptHistoryOpen: boolean
@@ -685,7 +691,7 @@ export interface AppActions {
   /* overlays */
   setOverlay: (patch: Partial<Pick<AppState,
     | 'searchOpen' | 'editorOpen' | 'layoutOpen' | 'layoutOutputId' | 'assistantOpen' | 'mediaModal'
-    | 'translationsModal' | 'quickImportOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
+    | 'translationsModal' | 'quickImportOpen' | 'quickTimerOpen' | 'recoverDraftKey' | 'draftRecoveryOpen' | 'transcriptHistoryOpen' | 'compareOpen' | 'quickEdit' | 'menuRequest'
     | 'shortcutsOpen' | 'onboardingOpen' | 'tourOpen' | 'editorItemId' | 'editorThemeId'
     | 'addSlideTo' | 'updateOpen' | 'unsavedWork'>>) => void
   /** Closes every overlay; `keepUnsaved` leaves the slide editor open while it holds edits not yet saved. */
@@ -879,6 +885,9 @@ export const useStore = create<Store>()(
     mediaModal: null,
     translationsModal: false,
     quickImportOpen: false,
+    quickTimerOpen: false,
+    recoverDraftKey: null,
+    draftRecoveryOpen: false,
     menuRequest: null,
     transcriptHistoryOpen: false,
     compareOpen: null,
@@ -2064,6 +2073,8 @@ export const useStore = create<Store>()(
         mediaModal: null,
         translationsModal: false,
         quickImportOpen: false,
+        quickTimerOpen: false,
+        draftRecoveryOpen: false,
         transcriptHistoryOpen: false,
         compareOpen: null,
         quickEdit: null,

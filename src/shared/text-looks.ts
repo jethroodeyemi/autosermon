@@ -1,9 +1,17 @@
-/** The Text look presets: each sets the style fields it owns and leaves the rest to the operator. */
+/**
+ * The Text look presets: each sets how the type looks and leaves the rest to
+ * the operator.
+ *
+ * A look owns the same six fields, every one of them: colour, weight, case,
+ * spacing, outline and glow. So any look replaces the one before entirely, and
+ * Manual takes a look off. None touches the font, the alignment or the line
+ * height: those are the operator's, and a look that set them (Hero split's
+ * left and bottom, Hollow + serif's Georgia) left them behind when changed.
+ */
 import type { TextStyle } from './types'
 
 /** The style fields a look owns; anything not listed is left to the operator. */
-export type LookPatch = Pick<TextStyle, 'color' | 'fontWeight' | 'textTransform' | 'letterSpacing' | 'stroke' | 'shadow'> &
-  Partial<Pick<TextStyle, 'fontFamily' | 'align' | 'verticalAlign' | 'lineHeight'>>
+export type LookPatch = Pick<TextStyle, 'color' | 'fontWeight' | 'textTransform' | 'letterSpacing' | 'stroke' | 'shadow'>
 
 export interface TextLook {
   name: string
@@ -42,10 +50,9 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Hollow + serif',
-    tip: 'Georgia, outlined in warm amber',
+    name: 'Hollow amber',
+    tip: 'Hollow letters outlined in warm amber',
     patch: {
-      fontFamily: 'Georgia',
       color: 'transparent',
       fontWeight: 700,
       textTransform: 'none',
@@ -79,18 +86,15 @@ export const TEXT_LOOKS: TextLook[] = [
     }
   },
   {
-    name: 'Hero split',
-    tip: 'Left-aligned, bottom-anchored hero type',
+    name: 'Hero',
+    tip: 'Heavy capitals over a soft shadow',
     patch: {
       color: '#ffffff',
       fontWeight: 800,
       textTransform: 'uppercase',
       letterSpacing: -0.01,
       stroke: null,
-      shadow: { x: 0, y: 4, blur: 18, color: 'rgba(0,0,0,.5)' },
-      align: 'left',
-      verticalAlign: 'bottom',
-      lineHeight: 1.05
+      shadow: { x: 0, y: 4, blur: 18, color: 'rgba(0,0,0,.5)' }
     }
   },
   {

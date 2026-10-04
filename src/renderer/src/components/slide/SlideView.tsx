@@ -10,6 +10,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Autofit, Background, Layer, Slide, TextLayer, TimerLayer } from '@shared/types'
 import { CANVAS } from '@shared/defaults'
+import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '@shared/entrance'
 import { activeScroll, scrollingText } from '@shared/props'
 import {
   fieldValue,
@@ -62,6 +63,12 @@ export interface SlideViewProps {
    * watching it move.
    */
   still?: boolean
+  /**
+   * Layers come in with their entrances as the slide appears (shared/entrance.ts).
+   * The screens' own drawing only: the editor, thumbnails and previews show
+   * every layer where it rests.
+   */
+  entrances?: boolean
   /**
    * Text is fitted only once the slide comes near the visible part of the
    * list it scrolls in. For long thumbnail lists: a deck of three hundred
@@ -865,6 +872,7 @@ export const SlideView: React.FC<SlideViewProps> = ({
   resolveAsset,
   transparency,
   still,
+  entrances,
   deferFit,
   selectedLayerId,
   onSelectLayer,
@@ -924,9 +932,28 @@ export const SlideView: React.FC<SlideViewProps> = ({
         <div style={{ position: 'absolute', inset: '6%', border: '1px dashed rgba(255,255,255,.15)', pointerEvents: 'none' }} />
       )}
 
-      {slide.layers
-        .filter((l) => l.visible)
-        .map((layer) => (
+      {slide.layers.map((layer, order) => {
+        if (!layer.visible) return null
+        // Back to front, one after another, as the editor's preview plays them.
+        const enter = entrances && !still && layer.entrance ? layer.entrance : null
+        const view = (
+          <LayerView
+            layer={layer}
+            scale={scale}
+            timerSeconds={timerSeconds}
+            timerLabel={timerLabel}
+            timerActive={timerActive}
+            timerHidden={timerHidden}
+            resolveAsset={resolveAsset}
+            editing={editingLayerId === layer.id}
+            onEditText={onEditText}
+            clock={clock}
+            message={message && layer.id === messageLayerId ? message : undefined}
+            still={still}
+            deferFit={deferFit}
+          />
+        )
+        return (
           <div
             key={layer.id}
             data-slide-layer={layer.id}
@@ -952,23 +979,27 @@ export const SlideView: React.FC<SlideViewProps> = ({
               pointerEvents: onSelectLayer ? 'auto' : 'none'
             }}
           >
-            <LayerView
-              layer={layer}
-              scale={scale}
-              timerSeconds={timerSeconds}
-              timerLabel={timerLabel}
-              timerActive={timerActive}
-              timerHidden={timerHidden}
-              resolveAsset={resolveAsset}
-              editing={editingLayerId === layer.id}
-              onEditText={onEditText}
-              clock={clock}
-              message={message && layer.id === messageLayerId ? message : undefined}
-              still={still}
-              deferFit={deferFit}
-            />
+            {enter ? (
+              <div
+                data-layer-entrance={enter}
+                style={
+                  {
+                    position: 'absolute',
+                    inset: 0,
+                    animation: `layerEnter-${enter} ${ENTRANCE_MS}ms ${ENTRANCE_EASING} ${order * ENTRANCE_STAGGER_MS}ms both`,
+                    '--enter-rise': `${ENTRANCE_RISE * scale}px`,
+                    '--enter-zoom': String(ENTRANCE_ZOOM_FROM)
+                  } as React.CSSProperties
+                }
+              >
+                {view}
+              </div>
+            ) : (
+              view
+            )}
           </div>
-        ))}
+        )
+      })}
     </div>
   )
 }

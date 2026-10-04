@@ -1290,7 +1290,8 @@ test.describe('the shortcut sheet', () => {
       ['New item', ['File', 'New Item']],
       ['Import…', ['File', 'Import…']],
       ['Export…', ['File', 'Export…']],
-      ['Back up…', ['File', 'Back Up…']],
+      // Ctrl+Alt is AltGr on Windows and Linux, so Back Up has a key on a Mac alone.
+      ...(process.platform === 'darwin' ? ([['Back up…', ['File', 'Back Up…']]] as Array<[string, string[]]>) : []),
       ['Output on', ['Output', 'Output On']],
       ['Clear output', ['Output', 'Clear Output']],
       ['Blackout', ['Output', 'Blackout']]

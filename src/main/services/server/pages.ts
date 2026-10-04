@@ -9,6 +9,8 @@
  * substituted by `fill()`.
  */
 
+import { ENTRANCE_EASING, ENTRANCE_MS, ENTRANCE_RISE, ENTRANCE_STAGGER_MS, ENTRANCE_ZOOM_FROM } from '../../../shared/entrance'
+
 /** HTML-escape for text interpolated into a page. */
 export const escapeHtml = (value: unknown): string =>
   String(value ?? '')
@@ -245,6 +247,11 @@ span.vni{font-size:.6em;opacity:.72;font-weight:500;margin-right:.22em}
 .ov{position:absolute;inset:0}
 @keyframes ovIn{from{opacity:0}to{opacity:1}}
 @keyframes ovOut{from{opacity:1}to{opacity:0}}
+/* A layer's entrance as its slide appears (shared/entrance.ts): the wrapper turns about the layer's own centre. */
+.enter{position:absolute;inset:0}
+@keyframes le-fade{from{opacity:0}}
+@keyframes le-rise{from{opacity:0;transform:translateY(var(--rise))}}
+@keyframes le-zoom{from{opacity:0;transform:scale(var(--zoom))}}
 </style></head><body>
 <div id="stage"><div id="medial"></div><div class="scene" id="s0"></div><div class="scene" id="s1"></div><div id="propl"></div><div id="msgl"></div><div id="tbar"></div><div id="black"></div></div>
 <div id="net"><i></i><span>Reconnecting</span></div>
@@ -642,7 +649,16 @@ function startScroll(el,clock){
     ' linear '+secs(ld)+' infinite both">'+copies+'</div></div>';
 }
 
-function layer(l,fill){
+/* A layer with an entrance comes in as the app's screens bring it in: after the
+   ones under it, by the same numbers (CFG.entrance). */
+function layer(l,fill,order){
+  var h=layerBody(l,fill),e=CFG.entrance;
+  if(!h||!e||!l.entrance||!/^(fade|rise|zoom)$/.test(l.entrance))return h;
+  var r=l.rect||{},cx=num(r.x,0)+num(r.w,W)/2,cy=num(r.y,0)+num(r.h,H)/2;
+  return '<div class="enter" style="transform-origin:'+cx+'px '+cy+'px;--rise:'+e.rise+'px;--zoom:'+e.zoomFrom+
+    ';animation:le-'+l.entrance+' '+e.ms+'ms '+e.easing+' '+(num(order,0)*e.stagger)+'ms both">'+h+'</div>';
+}
+function layerBody(l,fill){
   if(!l||l.visible===false)return '';
   var b=box(l),h='';
   if(l.kind==='text'){
@@ -716,7 +732,7 @@ function slideHtml(s,fill){
   var dim=num(bg.dim,0);
   if(dim>0)h+='<div class="dim" style="opacity:'+Math.min(1,dim)+'"></div>';
   var ls=s.layers||[];
-  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill);
+  for(var i=0;i<ls.length;i++)h+=layer(ls[i],fill,i);
   return h;
 }
 function scriptureHtml(c){
@@ -1057,7 +1073,13 @@ connect();
 </script></body></html>`
 
 export const displayPage = (v: DisplayVars): string =>
-  fill(DISPLAY, { CFG: embed({ version: v.version, display: v.display }) })
+  fill(DISPLAY, {
+    CFG: embed({
+      version: v.version,
+      display: v.display,
+      entrance: { ms: ENTRANCE_MS, stagger: ENTRANCE_STAGGER_MS, rise: ENTRANCE_RISE, zoomFrom: ENTRANCE_ZOOM_FROM, easing: ENTRANCE_EASING }
+    })
+  })
 
 /* -------------------------------------------------------------- remote */
 

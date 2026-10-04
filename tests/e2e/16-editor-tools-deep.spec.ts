@@ -192,7 +192,7 @@ test.describe('text layer options', () => {
 
   test('the text-look presets are all offered and applying one keeps the layer', async () => {
     const panel = h.page.locator('[class*="rightPane"]')
-    for (const preset of ['Neon street', 'Outline pop', 'Hero split', 'Soft glow']) {
+    for (const preset of ['Neon street', 'Outline pop', 'Hero', 'Soft glow']) {
       await expect(panel.getByText(new RegExp(`^${preset}$`, 'i')).first()).toBeVisible()
     }
     const before = await layerCount()

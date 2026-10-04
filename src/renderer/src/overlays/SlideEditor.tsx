@@ -32,7 +32,8 @@ import type {
   TextStyle,
   Theme,
   TimerLayer,
-  TransitionKind
+  TransitionKind,
+  EditorDraftRecord
 } from '@shared/types'
 import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared/defaults'
 import { withActions } from '@shared/slide-actions'
@@ -56,7 +57,7 @@ import {
   type MenuItemSpec
 } from '@/components/ui'
 import { PanelGroup, useLocalPanelSizes } from '@/components/layout/Panels'
-import { EditorCanvas, ENTRANCES, SURFACES, surfaceById, type Entrance, type SurfaceId, type ZoomMode } from './editor/EditorCanvas'
+import { EditorCanvas, ENTRANCES, SURFACE, type Entrance, type ZoomMode } from './editor/EditorCanvas'
 import { SlideList } from './editor/SlideList'
 import { EntryList, type EntryRow } from './editor/EntryList'
 import { LAYER_GLYPH, LayerList } from './editor/LayerList'
@@ -126,7 +127,6 @@ const panelForKind = (kind: Layer['kind']): Panel =>
 /* ------------------------------------------------------- local prefs */
 
 interface Prefs {
-  surface: SurfaceId
   safeArea: boolean
   snap: boolean
   rulers: boolean
@@ -137,13 +137,12 @@ interface Prefs {
 const PREFS_KEY = 'autosermon.editor.prefs'
 
 const readPrefs = (): Prefs => {
-  const fallback: Prefs = { surface: 'hd', safeArea: true, snap: true, rulers: false, notesHeight: 120 }
+  const fallback: Prefs = { safeArea: true, snap: true, rulers: false, notesHeight: 120 }
   try {
     const raw = window.localStorage.getItem(PREFS_KEY)
     if (!raw) return fallback
     const parsed = JSON.parse(raw) as Partial<Prefs>
     return {
-      surface: SURFACES.some((x) => x.id === parsed.surface) ? (parsed.surface as SurfaceId) : fallback.surface,
       safeArea: parsed.safeArea ?? fallback.safeArea,
       snap: parsed.snap ?? fallback.snap,
       rulers: parsed.rulers ?? fallback.rulers,
@@ -183,10 +182,11 @@ const themeToSlide = (theme: Theme): Slide => ({
       name: 'Sample text',
       // Where the theme puts the words, so a lower third is edited as one.
       rect: theme.textRect ? { ...theme.textRect } : { ...THEME_TEXT_RECT },
-      rotation: 0,
-      opacity: 1,
+      rotation: theme.textRotation ?? 0,
+      opacity: theme.textOpacity ?? 1,
       visible: true,
       locked: false,
+      ...(theme.textEntrance ? { entrance: theme.textEntrance } : {}),
       text: theme.sampleText || 'This is a line of text',
       style: theme.textStyle,
       highlights: [],
@@ -211,11 +211,12 @@ const buildDoc = (item: ServiceItem | null, theme: Theme | null): EditorDoc =>
 const isSampleLayer = (l: Layer): l is TextLayer => l.kind === 'text' && l.id.startsWith('theme:') && l.id.endsWith(':text')
 
 /**
- * A theme keeps its sample's words, style and place, its background and its
- * extra layers, and nothing else: no transition, and the sample cannot be
- * hidden, renamed, faded, linked, highlighted or scrolled. An edit to those
- * was shown, marked unsaved, "saved" and gone on reopening, so a theme
- * document is held to what a theme can store after every edit.
+ * A theme keeps its sample's words, style, place, opacity, turn and entrance,
+ * its background and its extra layers, and nothing else: no transition, and
+ * the sample cannot be hidden, renamed, locked, linked, highlighted or
+ * scrolled. An edit to those was shown, marked unsaved, "saved" and gone on
+ * reopening, so a theme document is held to what a theme can store after
+ * every edit.
  */
 const settledTheme = (doc: EditorDoc): EditorDoc => {
   let changed = false
@@ -223,12 +224,11 @@ const settledTheme = (doc: EditorDoc): EditorDoc => {
     const layers = sl.layers.map((l) => {
       if (!isSampleLayer(l)) return l
       const whole =
-        l.name === 'Sample text' && l.visible && !l.locked && l.opacity === 1 && l.rotation === 0 &&
-        l.linkedKey === null && l.highlights.length === 0 && !l.scroll
+        l.name === 'Sample text' && l.visible && !l.locked && l.linkedKey === null && l.highlights.length === 0 && !l.scroll
       if (whole) return l
       changed = true
       const { scroll: _scroll, ...rest } = l
-      return { ...rest, name: 'Sample text', visible: true, locked: false, opacity: 1, rotation: 0, linkedKey: null, highlights: [] } as Layer
+      return { ...rest, name: 'Sample text', visible: true, locked: false, linkedKey: null, highlights: [] } as Layer
     })
     const fade = sl.transition.kind === 'fade' && sl.transition.duration === 220
     if (!fade) changed = true
@@ -254,12 +254,28 @@ const themeFrom = (base: Theme, doc: EditorDoc): Theme => {
     textStyle: primary?.style ?? base.textStyle,
     sampleText: primary?.text ?? base.sampleText,
     ...(placed ? { textRect: { ...primary.rect } } : {}),
+    /*
+     * The words' opacity, turn and entrance: kept as the theme's once its
+     * sample shows one, so a theme that never set them goes on leaving each
+     * slide its own.
+     */
+    ...wordsFrom(base, primary),
     layers: (slide?.layers ?? []).filter((l) => !isSampleLayer(l)),
     updatedAt: Date.now()
   }
 }
 
 const sameRect = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+
+/** The theme's word fields from its sample: set where the sample shows one, or the theme already had one. */
+const wordsFrom = (base: Theme, sample: TextLayer | undefined): Partial<Theme> => {
+  if (!sample) return {}
+  return {
+    textOpacity: typeof base.textOpacity === 'number' || sample.opacity !== 1 ? sample.opacity : undefined,
+    textRotation: typeof base.textRotation === 'number' || sample.rotation !== 0 ? sample.rotation : undefined,
+    textEntrance: sample.entrance
+  }
+}
 
 /* --------------------------------------------------- layer factories */
 
@@ -567,7 +583,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [prefs, setPrefsState] = useState<Prefs>(readPrefs)
   const [pop, setPop] = useState<null | 'icon' | 'shape' | 'anim'>(null)
   const [iconQuery, setIconQuery] = useState('')
-  const [entrances, setEntrances] = useState<Record<string, Entrance>>({})
   const [playToken, setPlayToken] = useState(0)
   const [exporting, setExporting] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -631,6 +646,89 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.slides, saveSettled])
+
+  /* -------------------------------------------------- draft recovery */
+
+  /*
+   * Unsaved drafts are kept on disk as they change (main/services/app.ts), so
+   * a window that crashes or an app that ends without its question answered
+   * loses nothing: the next start offers them back. A Save or a Discard takes
+   * them away at once; a kept one is written a moment after the edit, not at
+   * every keystroke.
+   */
+  const itemId = item?.id ?? null
+  const recoveryKey = useCallback(
+    (key: string): string | null => (kind ? `${kind}:${key}` : itemId ? `item:${itemId}` : null),
+    [kind, itemId]
+  )
+  const kept = useRef(new Set<string>())
+  /** A draft left from before, offered back when its document comes into view. */
+  const [offer, setOffer] = useState<EditorDraftRecord | null>(null)
+  const dirtyList = history.dirtyKeys.join('|')
+  useEffect(() => {
+    const now = new Set(history.dirtyKeys.map(recoveryKey).filter((k): k is string => k !== null))
+    for (const rk of [...kept.current]) {
+      if (now.has(rk)) continue
+      kept.current.delete(rk)
+      // Saved, or undone back to the library's: the draft on disk, and any offer of it, go.
+      setOffer((o) => (o && o.key === rk ? null : o))
+      void window.autosermon['editor:dropDraft'](rk).catch(() => undefined)
+    }
+    if (now.size === 0) return
+    // Counted at once, so a Save or a Discard before the write below still lets the one on disk go.
+    for (const rk of now) kept.current.add(rk)
+    const timer = window.setTimeout(() => {
+      for (const key of history.dirtyKeys) {
+        const rk = recoveryKey(key)
+        const d = history.draft(key)
+        if (!rk || !d) continue
+        void window.autosermon['editor:keepDraft']({
+          key: rk,
+          kind: kind ?? 'item',
+          id: kind ? key : (itemId ?? key),
+          name: d.name.trim() || 'Untitled',
+          doc: d,
+          at: Date.now()
+        }).catch(() => undefined)
+      }
+    }, 800)
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dirtyList, doc])
+  /** Lets every kept draft go: the operator chose to discard them. */
+  const dropKept = useCallback(async (): Promise<void> => {
+    const all = [...kept.current]
+    kept.current.clear()
+    await Promise.all(all.map((rk) => window.autosermon['editor:dropDraft'](rk).catch(() => undefined)))
+  }, [])
+
+  useEffect(() => {
+    setOffer(null)
+    const rk = recoveryKey(history.key)
+    if (!rk) return
+    let gone = false
+    void window.autosermon['editor:drafts']()
+      .then((list) => {
+        if (gone || kept.current.has(rk)) return
+        const chosen = useStore.getState().recoverDraftKey === rk
+        if (chosen) setOverlay({ recoverDraftKey: null })
+        const found = list.find((d) => d.key === rk)
+        if (!found) return
+        // Nothing in it the library does not already hold: nothing to offer.
+        if (JSON.stringify(found.doc) === JSON.stringify(history.draft(history.key))) {
+          void window.autosermon['editor:dropDraft'](rk).catch(() => undefined)
+          return
+        }
+        // Chosen in the recovery window: restored without asking again.
+        if (chosen) commit(found.doc as EditorDoc)
+        else setOffer(found)
+      })
+      .catch(() => undefined)
+    return () => {
+      gone = true
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [history.key, recoveryKey])
 
   /* -------------------------------------------------- media resolve */
 
@@ -882,7 +980,11 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const deleteLayers = useCallback(
     (ids: string[]) => {
-      const going = ids.filter((id) => !(themeMode && layers.some((l) => l.id === id && isSampleLayer(l))))
+      // A locked layer stays, as on the canvas; a theme's own words stay whatever is picked.
+      const going = ids.filter((id) => {
+        const l = layers.find((x) => x.id === id)
+        return !!l && !l.locked && !(themeMode && isSampleLayer(l))
+      })
       if (going.length === 0) return
       setLayers(layers.filter((l) => !going.includes(l.id)))
       setSelection([])
@@ -1761,12 +1863,26 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
             )
         }
       })(),
+      (() => {
+        // Locked unless every one is: a mixed pick is locked first, and unlocked by the next.
+        const unlock = picked.every((x) => x.locked)
+        return {
+          label: unlock ? 'Unlock' : 'Lock',
+          disabled: picked.every((x) => heldIds.includes(x.id)),
+          onSelect: () =>
+            setLayers(
+              layers.map((x) =>
+                ids.includes(x.id) && !heldIds.includes(x.id) && x.locked === unlock ? ({ ...x, locked: !unlock } as Layer) : x
+              )
+            )
+        }
+      })(),
       { sep: true },
       {
         label: 'Delete',
         danger: true,
         right: '⌫',
-        disabled: picked.every((x) => heldIds.includes(x.id)),
+        disabled: picked.every((x) => heldIds.includes(x.id) || x.locked),
         onSelect: () => deleteLayers(ids)
       }
     ]
@@ -1820,7 +1936,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
 
   const { initialSizes, onSizes } = useLocalPanelSizes('editor', settings?.panels, savePanelSizes, PANEL_IDS)
 
-  const surface = surfaceById(prefs.surface)
+  const surface = SURFACE
   // What is on the wall, not what this window last sent: see lib/live.ts.
   const liveIndex = liveSlideIndex(program, item?.id ?? null)
   const sessionName = schedule?.sessions.find((x) => x.id === timer.currentSessionId)?.name
@@ -1933,6 +2049,9 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           onRect={(rect, coalesce) =>
             primaryLayer && updateLayer(primaryLayer.id, (l) => ({ ...l, rect } as Layer), coalesce)
           }
+          onRotation={(rotation, coalesce) =>
+            primaryLayer && updateLayer(primaryLayer.id, (l) => ({ ...l, rotation } as Layer), coalesce)
+          }
           onOpacity={(opacity) => primaryLayer && updateLayer(primaryLayer.id, (l) => ({ ...l, opacity } as Layer), `op:${primaryLayer.id}`)}
           onFill={(color) => {
             if (!primaryLayer) return
@@ -2015,10 +2134,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       )
     return (
       <InspectorCanvas
-        surfaceId={prefs.surface}
         safeArea={prefs.safeArea}
         snap={prefs.snap}
-        onSurface={(id) => setPrefs({ surface: id })}
         onSafeArea={(on) => setPrefs({ safeArea: on })}
         onSnap={(on) => setPrefs({ snap: on })}
       />
@@ -2227,10 +2344,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
                       {l.name}
                     </span>
                     <Select
-                      value={entrances[l.id] ?? 'none'}
+                      value={l.entrance ?? 'none'}
                       title={`Entrance for ${l.name}`}
                       style={{ height: 26, width: 110 }}
-                      onChange={(e) => setEntrances((prev) => ({ ...prev, [l.id]: e.target.value as Entrance }))}
+                      onChange={(e) => {
+                        const next = e.target.value as Entrance
+                        updateLayer(l.id, (x) => {
+                          const { entrance: _was, ...rest } = x
+                          return (next === 'none' ? rest : { ...rest, entrance: next }) as Layer
+                        })
+                      }}
                       options={ENTRANCES.map((x) => ({ value: x.value, label: x.label }))}
                     />
                   </div>
@@ -2238,7 +2361,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               </div>
             )}
             <p className={s.note} style={{ paddingTop: 8 }}>
-              Entrances preview in the editor only
+              Played on the screens as the slide appears
             </p>
             <Button block size="md" style={{ marginTop: 8 }} onClick={() => setPlayToken((t) => t + 1)}>
               ▶ Play preview
@@ -2276,6 +2399,33 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           </button>
         </div>
       </header>
+
+      {offer && !noTarget && (
+        <div className={s.recoverBar} role="note" data-editor-recover>
+          <span className={s.recoverText}>
+            Unsaved changes from {new Date(offer.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} were kept
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              commit(offer.doc as EditorDoc)
+              setOffer(null)
+            }}
+          >
+            Restore
+          </Button>
+          <Button
+            size="sm"
+            onClick={() => {
+              void window.autosermon['editor:dropDraft'](offer.key).catch(() => undefined)
+              setOffer(null)
+            }}
+          >
+            Discard
+          </Button>
+        </div>
+      )}
 
       {noTarget ? (
         <div className={s.errorPane}>
@@ -2347,6 +2497,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               }}
               held={heldIds}
               onToggleVisible={(id) => updateLayer(id, (l) => ({ ...l, visible: !l.visible } as Layer))}
+              onToggleLock={(id) => updateLayer(id, (l) => ({ ...l, locked: !l.locked } as Layer))}
               onReorder={reorderLayer}
               onContextMenu={(id, e) => {
                 if (!selection.includes(id)) selectLayer([id])
@@ -2371,7 +2522,6 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               timerActive={timer.running}
               resolveAsset={resolveAsset}
               playToken={playToken}
-              entrances={entrances}
               onSelect={selectLayer}
               onEditLayer={setEditingLayerId}
               onEditText={(id, text) =>
@@ -2478,7 +2628,10 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         message={unsavedNote}
         confirmLabel="Discard and close"
         danger
-        onConfirm={close}
+        onConfirm={() => {
+          void dropKept()
+          close()
+        }}
         onClose={() => setConfirmClose(false)}
       />
 
@@ -2488,7 +2641,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         message={unsavedNote}
         confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
         danger
-        onConfirm={() => void leaveNow(leaving?.quit ?? true)}
+        onConfirm={() => void dropKept().then(() => leaveNow(leaving?.quit ?? true))}
         onClose={() => setLeaving(null)}
       />
 

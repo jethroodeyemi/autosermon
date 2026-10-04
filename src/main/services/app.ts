@@ -8,8 +8,10 @@
 import { app, BrowserWindow, clipboard, Notification, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { UpdateStatus } from '../../shared/types'
+import type { EditorDraftRecord, UpdateStatus } from '../../shared/types'
+import { writeJsonAtomic } from './formats'
 import { initCloseGuard, quitWhenAgreed, setUnsavedWork } from '../closeGuard'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
@@ -315,6 +317,59 @@ const mod: ServiceModule = {
     ctx.handle('app:setUnsaved', async (on) => {
       setUnsavedWork(on === true)
     })
+
+    /*
+     * The editors' unsaved drafts, on disk as they change. A window that
+     * crashes, or an app that ends without its "Discard unsaved changes?"
+     * answered, leaves them here, and the next start offers them back. A
+     * month-old one is let go; so is a list longer than anyone would use.
+     */
+    const draftsFile = (): string => join(ctx.paths.root, 'editor-drafts.json')
+    const DRAFT_KINDS = new Set(['item', 'theme', 'prop', 'messageTheme'])
+    const DRAFT_DAYS = 30
+    const MAX_DRAFTS = 30
+    const isDraft = (d: unknown): d is EditorDraftRecord => {
+      if (!d || typeof d !== 'object') return false
+      const r = d as Record<string, unknown>
+      return (
+        typeof r.key === 'string' && typeof r.id === 'string' && typeof r.name === 'string' &&
+        typeof r.kind === 'string' && DRAFT_KINDS.has(r.kind) && typeof r.at === 'number' &&
+        !!r.doc && typeof r.doc === 'object'
+      )
+    }
+    let drafts: EditorDraftRecord[] | null = null
+    const readDrafts = async (): Promise<EditorDraftRecord[]> => {
+      if (drafts) return drafts
+      try {
+        const raw = JSON.parse(await readFile(draftsFile(), 'utf8')) as { drafts?: unknown }
+        const since = Date.now() - DRAFT_DAYS * 86_400_000
+        drafts = (Array.isArray(raw.drafts) ? raw.drafts : []).filter(isDraft).filter((d) => d.at >= since)
+      } catch {
+        drafts = []
+      }
+      return drafts
+    }
+    let writing: Promise<void> = Promise.resolve()
+    const writeDrafts = (): Promise<void> => {
+      const snapshot = drafts ?? []
+      writing = writing
+        .then(() => writeJsonAtomic(draftsFile(), { version: 1, drafts: snapshot }))
+        .catch((err) => log.warn('app: could not keep the editor drafts', err))
+      return writing
+    }
+    ctx.handle('editor:keepDraft', async (draft) => {
+      if (!isDraft(draft)) return
+      const list = await readDrafts()
+      drafts = [draft, ...list.filter((d) => d.key !== draft.key)].slice(0, MAX_DRAFTS)
+      await writeDrafts()
+    })
+    ctx.handle('editor:dropDraft', async (key) => {
+      const list = await readDrafts()
+      if (!list.some((d) => d.key === key)) return
+      drafts = list.filter((d) => d.key !== key)
+      await writeDrafts()
+    })
+    ctx.handle('editor:drafts', async () => (await readDrafts()).slice().sort((a, b) => b.at - a.at))
 
     ctx.handle('app:relaunch', async () => {
       log.info('app: relaunch requested by the renderer')
