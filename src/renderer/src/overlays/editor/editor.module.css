@@ -828,6 +828,8 @@
 
 .group {
   display: flex;
+  /* A tall inspector must not squeeze the tab bar out of sight: overflow hidden lets a flex item shrink to nothing. */
+  flex-shrink: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--r);
   overflow: hidden;

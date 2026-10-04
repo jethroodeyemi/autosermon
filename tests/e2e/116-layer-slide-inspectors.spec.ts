@@ -1536,3 +1536,190 @@ test('the slide transition: Animations and the slide menu set the kind and the l
   await expect(kindButton('Fade')).toHaveClass(/groupBtnOn/)
   await expect(length).toHaveValue('480')
 })
+
+/* ------------------------------------------------------ tabs and Canvas tab */
+
+const CV_ITEM = `${P}-canvas`
+const CVT = `${P}-cvt`
+const CVS = `${P}-cvs`
+
+test('the inspector tabs and the Canvas tab: size, safe-area guides and snap to grid', async () => {
+  test.setTimeout(600_000)
+  const start: Rect = { x: 1003, y: 401, w: 300, h: 200 }
+  await rig.putItem(CV_ITEM, `${P} Canvas`, [
+    slideOf(`${P}-cv0`, [
+      textLayer(CVT, 'Canvas tab', { fontSize: 60 }, { rect: { x: 100, y: 100, w: 700, h: 200 } }),
+      shapeLayer(CVS, 'rectangle', start)
+    ])
+  ])
+  await rig.openEditor(CV_ITEM)
+
+  /* ------------------------------------------------------------- the five tabs */
+
+  const tabs = ['Text', 'Layer', 'Slide', 'HTML', 'Canvas'] as const
+  const marker: Record<(typeof tabs)[number], () => Promise<void>> = {
+    Text: () => expect(rig.pane.getByLabel('Font size', { exact: true })).toBeVisible(),
+    Layer: () => expect(rig.pane.getByLabel('Layer opacity', { exact: true })).toBeVisible(),
+    Slide: () => expect(rig.pane.getByLabel('Fill', { exact: true })).toBeVisible(),
+    HTML: () => expect(rig.pane.getByText('No HTML layer selected', { exact: true })).toBeVisible(),
+    Canvas: () => expect(rig.pane.getByText('Canvas size')).toBeVisible()
+  }
+  await rig.select(CVT)
+  for (const name of tabs) {
+    // The bar keeps its height however tall the panel under it is (it once shrank to a line on Text).
+    const bar = (await rig.page.getByRole('button', { name: 'Text', exact: true }).locator('..').boundingBox())!
+    expect(bar.height, `tab bar on ${name}`).toBeGreaterThanOrEqual(26)
+    await rig.tab(name)
+    for (const other of tabs) {
+      await expect(rig.page.getByRole('button', { name: other, exact: true })).toHaveAttribute(
+        'aria-pressed',
+        other === name ? 'true' : 'false'
+      )
+    }
+    await marker[name]()
+  }
+  // Picking a layer brings the tab for what it is: Text for words, Layer for a shape.
+  await rig.select(CVS)
+  await expect(rig.page.getByRole('button', { name: 'Layer', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await rig.select(CVT)
+  await expect(rig.page.getByRole('button', { name: 'Text', exact: true })).toHaveAttribute('aria-pressed', 'true')
+
+  /* ----------------------------------------------------------------- Canvas tab */
+
+  await rig.tab('Canvas')
+  const size = rig.pane.locator('label', { hasText: 'Canvas size' }).locator('select')
+  const safe = rig.pane.getByLabel('Show safe-area guides')
+  const snap = rig.pane.getByLabel('Snap to grid')
+  const dims = rig.page.locator('span[title="Canvas size"]')
+  const frame = rig.page.locator('[class*="frameClip"]').first()
+  const guides = (): Promise<{ safe: number; grid: number; outputArea: number }> =>
+    rig.page.evaluate(() => {
+      const layer = document.querySelector('[class*="overlayLayer"]')
+      const safeBoxes = Array.from(layer?.querySelectorAll<HTMLElement>(':scope > div') ?? []).filter((d) => {
+        const cs = getComputedStyle(d)
+        return cs.borderTopStyle === 'dashed' && cs.borderTopColor === 'rgba(255, 255, 255, 0.15)'
+      })
+      return {
+        safe: safeBoxes.length,
+        grid: document.querySelectorAll('[class*="gridOverlay"]').length,
+        outputArea: document.querySelectorAll('[title="16:9 output area"]').length
+      }
+    })
+
+  // Canvas size: the editor's frame takes the shape of the surface; the slide and the output do not change.
+  await expect(size).toHaveValue('hd')
+  await expect(dims).toHaveText('1920×1080')
+  const ratio = async (): Promise<number> => {
+    const b = (await frame.boundingBox())!
+    return b.width / b.height
+  }
+  near(await ratio(), 16 / 9, 0.01)
+  for (const [value, text, aspect, letterboxed] of [
+    ['uhd', '3840×2160', 16 / 9, 0],
+    ['portrait', '1080×1920', 9 / 16, 1],
+    ['hd', '1920×1080', 16 / 9, 0]
+  ] as const) {
+    await size.selectOption(value)
+    await expect(dims).toHaveText(text)
+    await expect.poll(async () => Math.abs((await ratio()) - aspect) < 0.01).toBe(true)
+    // A surface that is not 16:9 shows where the 16:9 output lands inside it.
+    expect((await guides()).outputArea, value).toBe(letterboxed)
+    await rig.push()
+    expect((await rig.savedLayer(CVS)).rect, `${value} leaves the slide as it is`).toEqual(start)
+    boxIs(await rig.onOutput(CVS), start)
+    await rig.tab('Canvas')
+  }
+  // The choice is kept for the next time the editor opens.
+  await size.selectOption('portrait')
+  await rig.openEditor(CV_ITEM)
+  await rig.tab('Canvas')
+  await expect(size).toHaveValue('portrait')
+  await expect(dims).toHaveText('1080×1920')
+  await size.selectOption('hd')
+
+  // Safe-area guides: a dashed frame inset 6% on every side, on or off.
+  await expect(safe).toBeChecked()
+  expect((await guides()).safe).toBe(1)
+  await safe.uncheck()
+  await expect.poll(async () => (await guides()).safe).toBe(0)
+  await safe.check()
+  await expect.poll(async () => (await guides()).safe).toBe(1)
+  const inner = await rig.page.evaluate(() => {
+    const layer = document.querySelector('[class*="overlayLayer"]')!
+    const d = Array.from(layer.querySelectorAll<HTMLElement>(':scope > div')).find(
+      (e) => getComputedStyle(e).borderTopStyle === 'dashed' && getComputedStyle(e).borderTopColor === 'rgba(255, 255, 255, 0.15)'
+    )!
+    const f = document.querySelector('[class*="frameClip"]')!.getBoundingClientRect()
+    const r = d.getBoundingClientRect()
+    return { w: r.width / f.width, h: r.height / f.height, left: (r.left - f.left) / f.width, top: (r.top - f.top) / f.height }
+  })
+  near(inner.w, 0.88, 0.01)
+  near(inner.h, 0.88, 0.01)
+  near(inner.left, 0.06, 0.01)
+  near(inner.top, 0.06, 0.01)
+  // Guides are for the editor only: the output holds no frame of them.
+  expect(await rig.out.locator(`${OUTPUT} [style*="dashed"]`).count()).toBe(0)
+
+  // Snap to grid: a grid over the slide, the arrow keys in steps of 10 (Shift 100), and a dragged layer on the grid.
+  const place = async (): Promise<Rect> => {
+    await rig.save()
+    return (await rig.savedLayer(CVS)).rect
+  }
+  await expect(snap).toBeChecked()
+  expect((await guides()).grid).toBe(1)
+  await rig.select(CVS)
+  await rig.page.keyboard.press('ArrowRight')
+  await rig.page.keyboard.press('ArrowDown')
+  expect(await place()).toEqual({ ...start, x: start.x + 10, y: start.y + 10 })
+  await rig.page.keyboard.press('Shift+ArrowLeft')
+  expect((await place()).x).toBe(start.x + 10 - 100)
+  await rig.page.keyboard.press('Shift+ArrowRight')
+
+  const drag = async (dxUnits: number, dyUnits: number): Promise<Rect> => {
+    const probe = await rig.onCanvas(CVS)
+    const box = (await rig.page.locator(`${CANVAS} [data-slide-layer="${CVS}"]`).boundingBox())!
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    await rig.page.mouse.move(x, y)
+    await rig.page.mouse.down()
+    for (let i = 1; i <= 8; i += 1) {
+      await rig.page.mouse.move(x + (dxUnits * probe.unit * i) / 8, y + (dyUnits * probe.unit * i) / 8)
+    }
+    await rig.page.mouse.up()
+    return place()
+  }
+  const before = await place()
+  const snapped = await drag(119, 61)
+  expect(snapped.x % 10, `x ${snapped.x} is on the grid`).toBe(0)
+  expect(snapped.y % 10, `y ${snapped.y} is on the grid`).toBe(0)
+  near(snapped.x, before.x + 119, 6)
+  near(snapped.y, before.y + 61, 6)
+  boxIs(await rig.onCanvas(CVS), snapped)
+
+  // Off: no grid, single steps, and the layer lands where it is dropped.
+  await rig.tab('Canvas')
+  await snap.uncheck()
+  await expect.poll(async () => (await guides()).grid).toBe(0)
+  await rig.select(CVS)
+  const free = await place()
+  await rig.page.keyboard.press('ArrowRight')
+  await rig.page.keyboard.press('ArrowDown')
+  expect(await place()).toEqual({ ...free, x: free.x + 1, y: free.y + 1 })
+  await rig.page.keyboard.press('Shift+ArrowRight')
+  expect((await place()).x).toBe(free.x + 1 + 10)
+  const dropped = await place()
+  const loose = await drag(119, 61)
+  near(loose.x, dropped.x + 119, 2)
+  near(loose.y, dropped.y + 61, 2)
+  expect(loose.x % 10 !== 0 || loose.y % 10 !== 0, `dropped at ${loose.x}, ${loose.y} is not on the grid`).toBe(true)
+  await rig.push()
+  boxIs(await rig.onOutput(CVS), loose)
+
+  // The three choices are kept; put them back to what a new editor has.
+  await rig.openEditor(CV_ITEM)
+  await rig.tab('Canvas')
+  await expect(snap).not.toBeChecked()
+  await expect(safe).toBeChecked()
+  await snap.check()
+  await expect.poll(async () => (await guides()).grid).toBe(1)
+})
