@@ -119,6 +119,22 @@ export async function recordShell(h: Harness): Promise<void> {
   })
 }
 
+/**
+ * Answers the next native open-file dialog with `paths`, for the one caller
+ * (the Bible translations window's "Import files") that asks Electron's
+ * `dialog` directly rather than through `doc:openDialog` and its
+ * `AUTOSERMON_E2E_OPEN_PATHS` stub. Restores itself after that one call.
+ */
+export async function stubNextOpenDialog(h: Harness, paths: string[]): Promise<void> {
+  await h.app.evaluate(({ dialog }, p) => {
+    const real = dialog.showOpenDialog.bind(dialog)
+    dialog.showOpenDialog = (async () => {
+      dialog.showOpenDialog = real
+      return { canceled: p.length === 0, filePaths: p }
+    }) as typeof dialog.showOpenDialog
+  }, paths)
+}
+
 /** What the shell was asked to open since `recordShell`. */
 export const shellCalls = (h: Harness): Promise<{ external: string[]; paths: string[] }> =>
   h.app.evaluate(() => (globalThis as unknown as { __SHELL__?: { external: string[]; paths: string[] } }).__SHELL__ ?? { external: [], paths: [] })
