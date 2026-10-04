@@ -234,6 +234,50 @@ interface OpenParams {
 const constraint = (id: string | undefined, exact: boolean): MediaTrackConstraints | boolean =>
   !id || id === 'default' ? true : exact ? { deviceId: { exact: id } } : { deviceId: id }
 
+/** The device a track really came from; empty when the browser does not say. */
+const deviceOf = (track: MediaStreamTrack | undefined): string => {
+  try {
+    return track?.getSettings().deviceId ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** What was last said about a substitute, so opening the screen again does not repeat it. */
+const toldAbout: Record<CaptureKind, string> = { video: '', audio: '' }
+
+/*
+ * The attempts above relax step by step, down to "any camera". An operator who
+ * chose the camera on the lectern and unplugged it would record the sermon from
+ * whatever else is attached, with the screen saying READY. Say so.
+ */
+const warnOfSubstitute = (kind: CaptureKind, stream: MediaStream, params: OpenParams): void => {
+  const missing: string[] = []
+  const named = (id: string | undefined): id is string => !!id && id !== 'default'
+  if (kind === 'video' && named(params.videoDeviceId)) {
+    const got = deviceOf(stream.getVideoTracks()[0])
+    if (got && got !== params.videoDeviceId) missing.push('camera')
+  }
+  if (named(params.audioDeviceId)) {
+    const got = deviceOf(stream.getAudioTracks()[0])
+    if (got && got !== params.audioDeviceId) missing.push('microphone')
+  }
+  const said = missing.join()
+  if (!said) {
+    toldAbout[kind] = ''
+    return
+  }
+  if (toldAbout[kind] === said) return
+  toldAbout[kind] = said
+  notify(
+    kind,
+    'warn',
+    missing.length === 1
+      ? `${missing[0] === 'camera' ? 'Camera' : 'Microphone'} not found. Using the default ${missing[0]}.`
+      : 'Camera and microphone not found. Using the defaults.'
+  )
+}
+
 const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void> => {
   ensureFormatProbe()
   const e = entries[kind]
@@ -255,15 +299,23 @@ const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void>
   const audio = constraint(params.audioDeviceId, true)
   const video = kind === 'video' ? constraint(params.videoDeviceId, true) : false
 
-  const attempts: MediaStreamConstraints[] =
+  /*
+   * Each step gives up one thing: first the exact camera, then the exact
+   * microphone, then both choices, then the sound. A camera that is missing
+   * must not cost the chosen microphone, nor the other way round.
+   */
+  const steps: MediaStreamConstraints[] =
     kind === 'video'
       ? [
           { video, audio },
-          { video: constraint(params.videoDeviceId, false), audio: true },
+          { video: constraint(params.videoDeviceId, false), audio },
+          { video: constraint(params.videoDeviceId, false), audio: constraint(params.audioDeviceId, false) },
           { video: true, audio: true },
           { video: true, audio: false }
         ]
       : [{ audio }, { audio: constraint(params.audioDeviceId, false) }, { audio: true }]
+  // With the default devices most steps are the same request; ask once.
+  const attempts = steps.filter((step, i) => i === 0 || JSON.stringify(step) !== JSON.stringify(steps[i - 1]))
 
   let stream: MediaStream | null = null
   let lastError: unknown = null
@@ -296,6 +348,7 @@ const openCapture = async (kind: CaptureKind, params: OpenParams): Promise<void>
   e.key = params.key
   e.status = 'live'
   e.error = null
+  warnOfSubstitute(kind, stream, params)
   attachAnalyser(e, stream)
   // A device unplugged mid-service should surface as an error, not a frozen frame.
   stream.getTracks().forEach((t) => {
@@ -525,6 +578,14 @@ const startRecording = async (
       notify(kind, 'error', `Recording could not start. ${err instanceof Error ? err.message : String(err)}`)
       return
     }
+    /*
+     * The main process announces the take before it answers, and the capture
+     * follows announcements from anywhere (the effect in useMediaCapture): by
+     * now it may already have started an encoder for this very take. A second
+     * one here wrote into the same file, two streams interleaved, and only
+     * this one heard Stop.
+     */
+    if (entries[kind].recorder) return
   }
 
   const config: MediaRecorderOptions = {}
@@ -777,7 +838,8 @@ export interface MediaDevices {
   microphones: MediaDeviceOption[]
   /** Set when the device list itself could not be read. */
   error: string | null
-  refresh: () => Promise<void>
+  /** Reads the lists again; false when they could not be read. */
+  refresh: () => Promise<boolean>
 }
 
 /** Live device lists straight from the browser, refreshed on devicechange. */
@@ -786,10 +848,10 @@ export function useMediaDevices(): MediaDevices {
   const [microphones, setMicrophones] = useState<MediaDeviceOption[]>([])
   const [error, setError] = useState<string | null>(null)
 
-  const refresh = useCallback(async (): Promise<void> => {
+  const refresh = useCallback(async (): Promise<boolean> => {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) {
       setError('Not supported on this computer.')
-      return
+      return false
     }
     try {
       const all = await navigator.mediaDevices.enumerateDevices()
@@ -798,8 +860,10 @@ export function useMediaDevices(): MediaDevices {
       setCameras(map(all.filter((d) => d.kind === 'videoinput'), 'Camera'))
       setMicrophones(map(all.filter((d) => d.kind === 'audioinput'), 'Microphone'))
       setError(null)
+      return true
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      return false
     }
   }, [])
 

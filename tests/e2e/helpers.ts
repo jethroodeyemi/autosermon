@@ -108,7 +108,7 @@ export const devModels = (): string => {
 export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
 export async function launch(
-  options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean } = {}
+  options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean; args?: string[] } = {}
 ): Promise<Harness> {
   /*
    * A caller may hand back a profile from an earlier launch, which is how a
@@ -145,6 +145,7 @@ export async function launch(
       ...(options.fakeAudio
         ? ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream']
         : []),
+      ...(options.args ?? []),
       `--user-data-dir=${userData}`
     ].filter((arg, i, all) => all.indexOf(arg) === i),
     env: {
