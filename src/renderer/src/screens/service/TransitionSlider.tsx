@@ -5,11 +5,13 @@
  */
 import React, { useEffect, useRef, useState } from 'react'
 import { useStore } from '@/store'
+import { useToast } from '@/components/ui'
 import r from './rail.module.css'
 
 export const TransitionSlider: React.FC = () => {
   const fadeMs = useStore((st) => st.settings?.props?.fadeMs ?? 600)
   const patchSettings = useStore((st) => st.patchSettings)
+  const { push } = useToast()
   const [draft, setDraft] = useState<number | null>(null)
   const pending = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(pending.current), [])
@@ -30,7 +32,11 @@ export const TransitionSlider: React.FC = () => {
           setDraft(ms)
           window.clearTimeout(pending.current)
           pending.current = window.setTimeout(() => {
-            void patchSettings({ props: { fadeMs: ms } }).finally(() => setDraft(null))
+            void patchSettings({ props: { fadeMs: ms } })
+              .catch((err: unknown) =>
+                push('error', `Could not change the transition. ${err instanceof Error ? err.message : String(err)}`)
+              )
+              .finally(() => setDraft(null))
           }, 250)
         }}
       />
