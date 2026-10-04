@@ -91,6 +91,7 @@ class Desk {
         channel === 'program' ? { state: this.program } : channel === 'timer' ? { state: this.timer } : {},
       hello: () => ({ app: 'AutoSermon' }),
       allowOrigin: () => true,
+      allowTranscript: () => true,
       allowSyncClients: () => this.mode === 'master' || this.mode === 'peer',
       log: () => undefined
     })

@@ -7,7 +7,7 @@
  * `HubMessage`. Sockets that miss two heartbeats are dropped — projectors on a
  * flaky church wifi disappear without a close frame all the time.
  */
-import type { IncomingMessage, Server as HttpServer } from 'node:http'
+import type { IncomingHttpHeaders, IncomingMessage, Server as HttpServer } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { WebSocket, WebSocketServer, type RawData } from 'ws'
 
@@ -16,6 +16,14 @@ export type Channel = (typeof CHANNELS)[number]
 
 export const isChannel = (value: unknown): value is Channel =>
   typeof value === 'string' && (CHANNELS as readonly string[]).includes(value)
+
+/** Who is on the other end of a connection, as far as the hub can tell. */
+export interface Caller {
+  ip: string
+  headers: IncomingHttpHeaders
+  /** The `token` in the address it connected to, for a client that cannot send a header. */
+  token: string | null
+}
 
 export interface HubMessage {
   ch: Channel | 'hello'
@@ -33,8 +41,13 @@ export interface HubOptions {
   snapshot: (channel: Channel) => unknown
   /** Payload for the hello frame. */
   hello: () => unknown
-  /** Reject upgrades from origins we do not serve. */
-  allowOrigin: (origin: string | undefined) => boolean
+  /**
+   * Reject upgrades from origins we do not serve. `host` is the Host header the
+   * page was reached by, so a page opened by a name (booth.local) is its own origin.
+   */
+  allowOrigin: (origin: string | undefined, host: string | undefined) => boolean
+  /** Whether this caller may read the live transcript: it is what is being preached. */
+  allowTranscript: (caller: Caller) => boolean
   /**
    * Whether another AutoSermon may follow this desk.
    *
@@ -53,6 +66,7 @@ interface Client {
   subs: Set<Channel>
   alive: boolean
   ip: string
+  caller: Caller
   /**
    * Another AutoSermon following this desk, rather than a display or a phone
    * remote. The sync mode decides whether these are served at all, and they
@@ -85,8 +99,13 @@ export class SocketHub {
       } catch {
         path = '/'
       }
-      if (path !== '/ws') return
-      if (!this.opts.allowOrigin(req.headers.origin)) {
+      if (path !== '/ws') {
+        // Nothing else upgrades here; left alone the socket would sit open for ever.
+        socket.write('HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n')
+        socket.destroy()
+        return
+      }
+      if (!this.opts.allowOrigin(req.headers.origin, req.headers.host)) {
         socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
         socket.destroy()
         return
@@ -126,12 +145,20 @@ export class SocketHub {
   }
 
   private accept(socket: WebSocket, req: IncomingMessage): void {
+    let token: string | null = null
+    try {
+      token = new URL(req.url ?? '/', 'http://local').searchParams.get('token')
+    } catch {
+      token = null
+    }
+    const ip = req.socket.remoteAddress ?? '?'
     const client: Client = {
       socket,
       subs: new Set<Channel>(),
       sync: false,
       alive: true,
-      ip: req.socket.remoteAddress ?? '?'
+      ip,
+      caller: { ip, headers: req.headers, token }
     }
     this.clients.set(socket, client)
     socket.on('pong', () => {
@@ -178,9 +205,15 @@ export class SocketHub {
     }
 
     const subs = msg.sub
+    const denied: Channel[] = []
     if (Array.isArray(subs)) {
       for (const entry of subs) {
         if (!isChannel(entry) || client.subs.has(entry)) continue
+        // The sermon as it is spoken is not for whoever is on the wi-fi: it needs the token or a signed-in phone.
+        if (entry === 'transcript' && !this.opts.allowTranscript(client.caller)) {
+          if (!denied.includes(entry)) denied.push(entry)
+          continue
+        }
         client.subs.add(entry)
         if (refused) continue
         const cached = this.last.get(entry)
@@ -192,6 +225,9 @@ export class SocketHub {
           data
         })
       }
+    }
+    if (denied.length > 0) {
+      this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: { denied } })
     }
     const unsubs = msg.unsub
     if (Array.isArray(unsubs)) {

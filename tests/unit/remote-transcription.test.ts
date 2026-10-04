@@ -53,7 +53,9 @@ const context = (settings: ReturnType<typeof defaultSettings>, models = ''): Ser
   }) as unknown as ServiceContext
 
 /** The hub exactly as server/index.ts builds it, with a hook for "a client subscribed". */
-const startHub = async (): Promise<{ hub: SocketHub; port: number; subscribed: Promise<void> }> => {
+const startHub = async (
+  allowTranscript: () => boolean = () => true
+): Promise<{ hub: SocketHub; port: number; subscribed: Promise<void> }> => {
   let announce: () => void = () => undefined
   const subscribed = new Promise<void>((resolve) => {
     announce = resolve
@@ -66,6 +68,7 @@ const startHub = async (): Promise<{ hub: SocketHub; port: number; subscribed: P
     },
     hello: () => ({ app: 'AutoSermon' }),
     allowOrigin: (origin) => !origin,
+    allowTranscript,
     allowSyncClients: () => false,
     log: () => undefined
   })
@@ -83,13 +86,15 @@ const startHub = async (): Promise<{ hub: SocketHub; port: number; subscribed: P
 const say = (hub: SocketHub, text: string, final: boolean, ahead = false): void =>
   hub.broadcast('transcript', { state: { text, final, ahead } })
 
-const remoteDriver = async (address: string, heard: Heard[]) => {
+const remoteDriver = async (address: string, heard: Heard[], states: string[] = []) => {
   const host = {
     ctx: context(settingsWith({ mode: 'remote', remoteUrl: address })),
     emitLine: (text: string, final: boolean, _at?: number, _heard?: number, ahead?: boolean) => {
       heard.push({ text, final, ahead })
     },
-    setState: () => undefined
+    setState: (state: string, message?: string) => {
+      states.push(message ? `${state}: ${message}` : state)
+    }
   }
   const driver = await modes.createDriver('remote', host)
   cleanups.push(() => driver.stop())
@@ -170,6 +175,43 @@ describe('Remote mode reading another AutoSermon', () => {
     await expect(remoteDriver(`127.0.0.1:${port}`, [])).rejects.toThrow(
       /No AutoSermon answered at 127\.0\.0\.1:\d+\. Turn on its local server in Settings → Network/
     )
+  })
+})
+
+describe('a desk that keeps its transcript back', () => {
+  it('is said so, with what to add to the address, instead of listening to nothing', async () => {
+    const { hub, port } = await startHub(() => false)
+    const heard: Heard[] = []
+    const states: string[] = []
+    await remoteDriver(`127.0.0.1:${port}`, heard, states)
+
+    await until(() => states.some((s) => s.startsWith('error')))
+    expect(states.find((s) => s.startsWith('error'))).toBe(
+      'error: That computer needs its API token. Add ?token= and the token to the address.'
+    )
+    // And nothing it says afterwards is taken for a line.
+    say(hub, 'not for you', true)
+    await new Promise((resolve) => setTimeout(resolve, 150))
+    expect(heard).toEqual([])
+  })
+
+  it('is told by the Test button too, not "connected"', async () => {
+    const { port } = await startHub(() => false)
+    expect(await modes.testRemote(`127.0.0.1:${port}`)).toEqual({
+      ok: false,
+      error: 'That computer needs its API token. Add ?token= and the token to the address.'
+    })
+  })
+
+  it('is read as before once the address carries what it asks for', async () => {
+    const { hub, port, subscribed } = await startHub(() => true)
+    const heard: Heard[] = []
+    const states: string[] = []
+    await remoteDriver(`127.0.0.1:${port}/ws?token=abc`, heard, states)
+    await subscribed
+    say(hub, 'open to you', true)
+    await until(() => heard.length === 1)
+    expect(states.some((s) => s.startsWith('error'))).toBe(false)
   })
 })
 

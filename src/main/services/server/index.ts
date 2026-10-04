@@ -30,9 +30,19 @@ import { slidePosition } from '../../../shared/stage'
 import type { ServiceContext, ServiceModule } from '../../context'
 import { log } from '../../log'
 import { mediaStore } from '../media'
-import { createHttpApp, orderedSlides, type Controls } from './http'
+import {
+  cookieJar,
+  createHttpApp,
+  hostOf,
+  isListedPeer,
+  orderedSlides,
+  remoteSessionValid,
+  safeEqual,
+  type Controls,
+  type Sessions
+} from './http'
 import { lanAddresses } from './lan'
-import { SocketHub, isChannel, type Channel } from './sockets'
+import { SocketHub, isChannel, type Caller, type Channel } from './sockets'
 import { SyncManager } from './sync'
 import { appVersion } from '../../version'
 
@@ -60,9 +70,10 @@ let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
 
-/** Phones signed in to /remote with the remote PIN: token → the PIN it was given for. Cleared on every start. */
-const remoteSessions = new Map<string, string>()
-const mediaSessions = new Set<string>()
+/** Phones signed in to /remote with the remote PIN: token → the PIN it was given for, and when. Cleared on every start. */
+const remoteSessions: Sessions = new Map()
+/** The same for the upload page and its PIN. */
+const mediaSessions: Sessions = new Map()
 
 const ctxOrThrow = (): ServiceContext => {
   if (!ctxRef) throw new Error('The server service is not registered yet.')
@@ -462,15 +473,45 @@ const snapshotFor = (channel: Channel): unknown => {
     : { session: null, lines: [] }
 }
 
-const allowOrigin = (origin: string | undefined): boolean => {
+const allowOrigin = (origin: string | undefined, host: string | undefined): boolean => {
   // Native clients and same-origin page scripts send no Origin header.
   if (!origin) return true
   const allowed = new Set<string>()
-  for (const host of ['localhost', '127.0.0.1', ...addresses()]) {
-    allowed.add(`http://${host}:${port()}`)
-    allowed.add(`https://${host}:${port()}`)
+  for (const name of ['localhost', '127.0.0.1', ...addresses()]) {
+    allowed.add(`http://${name}:${port()}`)
+    allowed.add(`https://${name}:${port()}`)
   }
-  return allowed.has(origin)
+  /*
+   * The page's own address, as it was reached: a computer opened by name
+   * (booth.local) or by a link-local address is not in the list above, and the
+   * pages are served to it. The pages' HTTP side has always accepted this; the
+   * socket refusing it left those pages on "Reconnecting".
+   */
+  return allowed.has(origin) || (host !== undefined && origin === `http://${host}`)
+}
+
+/**
+ * Whether a connection may read the live transcript.
+ *
+ * A desk that has turned the control API on has asked for a token, and the
+ * transcript is as private as anything that token opens: a caller needs the
+ * token (as a bearer header, or `?token=` in the address, for a client that
+ * cannot send one), a /remote sign-in, to be this computer, or to be a listed
+ * peer. A desk with the API off has nothing set to ask for, which is how
+ * Settings → Transcription → Remote reads another desk with no setup.
+ */
+const allowTranscript = (caller: Caller): boolean => {
+  const settings = ctxRef?.settings()
+  if (!settings) return false
+  const api = settings.network.api
+  if (!api.enabled || !api.token) return true
+  if (hostOf(caller.ip) === '127.0.0.1') return true
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(caller.headers.authorization ?? ''))?.[1]?.trim() ?? ''
+  if (bearer && safeEqual(bearer, api.token)) return true
+  if (caller.token && safeEqual(caller.token, api.token)) return true
+  const session = String(caller.headers['x-autosermon-remote'] ?? '') || cookieJar(caller.headers.cookie)['as_remote']
+  if (remoteSessionValid(remoteSessions, session, settings)) return true
+  return isListedPeer(caller.ip, settings.network.syncPeers)
 }
 
 const broadcast = (channel: string, payload: unknown): void => {
@@ -542,6 +583,7 @@ const startServer = async (): Promise<ServerStatus> => {
         display: displayConfig()
       }),
       allowOrigin,
+      allowTranscript,
       /*
        * Which sync modes feed other AutoSermons.
        *
@@ -741,7 +783,10 @@ const scanTargets = (): Array<{ host: string; port: number }> => {
     targets.set(key, { host, port: target })
   }
 
-  for (const entry of settings?.network.syncPeers ?? []) {
+  const listed: unknown = settings?.network.syncPeers
+  for (const entry of Array.isArray(listed) ? listed : []) {
+    // A settings file edited by hand can hold anything; an entry that is not text lists nobody.
+    if (typeof entry !== 'string') continue
     const raw = entry.trim()
     if (!raw) continue
     try {

@@ -335,7 +335,10 @@ describe('another desk', () => {
       ...before,
       content: live([{ kind: 'timer', op: 'start' }, { kind: 'stage-message', text: 'From the peer' }], 'peer-slide')
     }
-    ;(sync as unknown as { onFrame: (text: string) => void }).onFrame(
+    // A frame comes in on a link to the other desk, and is only mirrored while the manager runs.
+    sync.start()
+    ;(sync as unknown as { onFrame: (link: object, text: string) => void }).onFrame(
+      { refused: false, socket: null },
       JSON.stringify({ ch: 'program', origin: 'other-desk', at: Date.now() + 1000, data: { state: peer } })
     )
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -386,7 +389,7 @@ describe('the LAN API', () => {
         addresses: () => ['127.0.0.1'],
         port: () => 0,
         remoteSessions: new Map(),
-        mediaSessions: new Set(),
+        mediaSessions: new Map(),
         displayConfig: () => ({}),
         registerMedia: async () => 0,
         log: () => undefined
