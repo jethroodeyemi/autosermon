@@ -7,7 +7,7 @@
  * it is dismissed are set — and where the values for its fill-ins are typed
  * before it is shown.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { Message } from '@shared/types'
 import { DISMISS_MAX_SECONDS, FIELD_VALUE_MAX, messageFields, messageTextLayerId, missingFields } from '@shared/messages'
 import { useStore } from '@/store'
@@ -260,6 +260,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }
   const { push } = useToast()
   const { menu, openUnder } = useMenu()
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const textId = useId()
   const boxRef = useRef<HTMLDivElement>(null)
 
   // Opened below the list, which in a short pane is out of sight: brought into view.
@@ -377,9 +378,10 @@ const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }
         />
       </label>
 
-      <label className={r.field}>
+      {/* A div, not a label: a label wrapping the Insert button labels the button, and a click on the caption opened the menu. */}
+      <div className={r.field}>
         <span className={r.inline} style={{ justifyContent: 'space-between' }}>
-          Text
+          <label htmlFor={textId}>Text</label>
           <button
             type="button"
             className={r.iconBtn}
@@ -401,6 +403,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }
         </span>
         <textarea
           ref={textRef}
+          id={textId}
           className={r.textarea}
           value={text}
           aria-label="Message text"
@@ -411,7 +414,7 @@ const MessageDetail: React.FC<{ message: Message; up: boolean; ask: Ask | null }
             if (text !== message.text) save({ text })
           }}
         />
-      </label>
+      </div>
 
       {fields.map((field) => (
         <label key={field} className={r.field}>

@@ -36,6 +36,7 @@ const ROUND = `${P}-round`
 const HTML = `${P}-html`
 const WORDS = `${P}-words`
 const TRI = `${P}-tri`
+const BOXED = `${P}-boxed`
 
 const RECTS: Record<string, Rect> = {
   [RED]: { x: 100, y: 100, w: 400, h: 300 },
@@ -43,7 +44,9 @@ const RECTS: Record<string, Rect> = {
   [ROUND]: { x: 1100, y: 100, w: 400, h: 300 },
   [HTML]: { x: 100, y: 500, w: 600, h: 300 },
   [WORDS]: { x: 800, y: 500, w: 700, h: 300 },
-  [TRI]: { x: 1600, y: 450, w: 250, h: 250 }
+  [TRI]: { x: 1600, y: 450, w: 250, h: 250 },
+  // Clear of every other box, and of the text itself, so a sampled pixel is the fill alone.
+  [BOXED]: { x: 100, y: 850, w: 500, h: 180 }
 }
 
 const htmlLayer = (id: string, html: string, css: string, rect: Rect): HtmlLayer => ({
@@ -73,7 +76,9 @@ const shapesSlide = (id: string): Slide => ({
       RECTS[HTML]
     ),
     textLayer(WORDS, 'Hello world', { fontSize: 120, color: '#ffffff', highlightColor: '#ff0000' }, { rect: RECTS[WORDS], highlights: ['world'] }),
-    shapeLayer(TRI, 'triangle', RECTS[TRI], { fill: '#ff8800' })
+    shapeLayer(TRI, 'triangle', RECTS[TRI], { fill: '#ff8800' }),
+    // An empty text box so its own box fill is the only thing a sampled pixel can be.
+    textLayer(BOXED, '', { boxBackground: '#ff00ff', boxOpacity: 50 }, { rect: RECTS[BOXED] })
   ], { type: 'solid', value: '#204060' })
 })
 
@@ -139,10 +144,11 @@ const checkShapes = async (rig: Rig, file: string, k: number, narrowed = false):
     at(RECTS[ROUND].x + 3, RECTS[ROUND].y + 3), // the very corner of a box with a 100 radius
     centre(RECTS[HTML], k),
     at(1725, 600), // inside the triangle
-    at(RECTS[TRI].x + 5, RECTS[TRI].y + 5) // the corner of its box the triangle leaves out
+    at(RECTS[TRI].x + 5, RECTS[TRI].y + 5), // the corner of its box the triangle leaves out
+    centre(RECTS[BOXED], k) // a text box's own background, at its Box opacity
   ])
   expect([got.width, got.height]).toEqual([1920 * k, 1080 * k])
-  const [slide, red, redEdge, half, round, corner, html, tri, triCorner] = got.px
+  const [slide, red, redEdge, half, round, corner, html, tri, triCorner, boxed] = got.px
   closeTo(slide, BG)
   closeTo(red, [255, 0, 0])
   // A box at half opacity is half its colour over the slide.
@@ -152,6 +158,8 @@ const checkShapes = async (rig: Rig, file: string, k: number, narrowed = false):
   closeTo(html, [255, 255, 0])
   closeTo(tri, [255, 136, 0])
   closeTo(triCorner, BG)
+  // A text box's fill is its Box opacity's share of magenta over the slide, same as the canvas and the output.
+  closeTo(boxed, [(255 + BG[0]) / 2, (0 + BG[1]) / 2, (255 + BG[2]) / 2], 3)
   // The red box is as wide as the editor had it, not as wide as the last save.
   closeTo(redEdge, narrowed ? BG : [255, 0, 0])
   // Hello world, with the phrase in its own colour.
