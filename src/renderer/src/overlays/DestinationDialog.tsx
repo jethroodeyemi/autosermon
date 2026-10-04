@@ -104,7 +104,8 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
     const st = useStore.getState()
     const current = st.items.find((i) => i.id === st.activeItemId)
     const remembered = lastFolder && st.folders.some((f) => f.id === lastFolder) ? lastFolder : null
-    setFolderId(remembered ?? (pickItem ? current?.folderId ?? null : null) ?? st.folders[0]?.id ?? '')
+    const working = pickItem && current?.folderId && st.folders.some((f) => f.id === current.folderId) ? current.folderId : null
+    setFolderId(remembered ?? working ?? st.folders[0]?.id ?? '')
     const playlist = lastPlaylist && st.playlists.some((p) => p.id === lastPlaylist) ? lastPlaylist : null
     setPlaylistId(playlist ?? st.activePlaylistId ?? NO_PLAYLIST)
     setItemId(pickItem && current ? current.id : NEW_ITEM)
@@ -117,7 +118,14 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
     [items, folderId, kind]
   )
 
-  const makingNew = itemId === NEW_ITEM
+  /*
+   * The item the slides will go into: only one the Item list shows. The item
+   * the operator was working in is seeded, but the remembered folder can be a
+   * different one, and then the list offers "New item…" while the old id was
+   * still the one sent — slides landed in an item nobody was looking at.
+   */
+  const chosenItem = itemId !== NEW_ITEM && inFolder.some((i) => i.id === itemId) ? itemId : NEW_ITEM
+  const makingNew = chosenItem === NEW_ITEM
   const ready = folderId !== '' && (!pickItem || !makingNew || newName.trim().length > 0)
 
   const submit = (): void => {
@@ -127,7 +135,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
     onConfirm({
       folderId,
       playlistId: playlistId === NO_PLAYLIST ? null : playlistId,
-      itemId: pickItem && !makingNew ? itemId : null,
+      itemId: pickItem && !makingNew ? chosenItem : null,
       newItemName: newName.trim() || what
     })
     onClose()
@@ -184,7 +192,7 @@ export const DestinationDialog: React.FC<DestinationDialogProps> = ({
             {pickItem && (
               <div style={row}>
                 <span style={label}>Item</span>
-                <select style={select} value={itemId} aria-label="Item" onChange={(e) => setItemId(e.target.value)}>
+                <select style={select} value={chosenItem} aria-label="Item" onChange={(e) => setItemId(e.target.value)}>
                   <option value={NEW_ITEM}>New item…</option>
                   {inFolder.map((i) => (
                     <option key={i.id} value={i.id}>
