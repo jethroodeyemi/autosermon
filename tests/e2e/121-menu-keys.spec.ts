@@ -1373,10 +1373,26 @@ test.describe('the shortcut sheet', () => {
     await expect(dialog()).toBeVisible()
     await h.page.keyboard.press('Escape')
     await expect(dialog()).toBeHidden()
-    await nativeKey(h, '/', [MOD])
+    /*
+     * Ctrl+/ is the Help menu's. On a Mac a key sent from a test does not
+     * reach the system menu once it has been rebuilt, so there the entry's key
+     * is checked and the entry run as its accelerator runs it.
+     */
+    const pressShortcutsKey = async (): Promise<void> => {
+      if (process.platform !== 'darwin') return nativeKey(h, '/', [MOD])
+      expect(await menuItem<string>(['Help', 'Keyboard Shortcuts'], 'accelerator')).toBe('CmdOrCtrl+/')
+      await h.app.evaluate(({ Menu, BrowserWindow }) => {
+        const item = Menu.getApplicationMenu()
+          ?.items.find((m) => m.label.replace(/&/g, '') === 'Help')
+          ?.submenu?.items.find((m) => m.label === 'Keyboard Shortcuts')
+        const win = BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon') ?? BrowserWindow.getAllWindows()[0]
+        setImmediate(() => item?.click({ triggeredByAccelerator: true } as never, win, win.webContents))
+      })
+    }
+    await pressShortcutsKey()
     await expect(dialog()).toBeVisible()
     // The menu's key only opens it.
-    await nativeKey(h, '/', [MOD])
+    await pressShortcutsKey()
     await expect(dialog()).toBeVisible()
   })
 })
