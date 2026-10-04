@@ -1092,3 +1092,21 @@ test('a theme decides where content lands, and each output can have a different 
   await invoke(h.page, 'library:deleteLayout', lower.id).catch(() => undefined)
   await invoke(h.page, 'library:deleteLayout', upper.id).catch(() => undefined)
 })
+
+test('an output window carries a Content-Security-Policy, the same one the operator window has', async () => {
+  // projection.html shipped with none at all, while index.html has had one since
+  // the app's first release — a gap widened by html layers, which write real
+  // markup into the window with innerHTML.
+  const foyer = await placeholder(`${P} CSP`)
+  await invoke(h.page, 'program:setLive', true)
+  const win = await awaitWindow(foyer.id, 'the csp check output')
+
+  const csp = await win.evaluate(
+    () => document.querySelector('meta[http-equiv="Content-Security-Policy"]')?.getAttribute('content') ?? null
+  )
+  expect(csp, 'the output window has no Content-Security-Policy').not.toBeNull()
+  expect(csp).toMatch(/default-src 'self'/)
+  expect(csp).toMatch(/script-src 'self'/)
+
+  await invoke(h.page, 'program:removeOutput', foyer.id)
+})

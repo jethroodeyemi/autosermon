@@ -289,13 +289,17 @@ function css(v){return String(v==null?'':v).replace(/[<>;{}"]/g,'')}
 /* The app brings its slide fonts with it; this page is opened in whatever
    browser the screen has, which may not have them. Each falls back to the
    nearest face most computers do have, so a slide keeps its character. */
-var NEAR={'anton':'Impact,Haettenschweiler,"Arial Narrow Bold",sans-serif',
-  'playfair display':'Georgia,"Times New Roman",serif','georgia':'serif','times new roman':'serif',
+/* Font names here are single-quoted, never double: every style this builds sits
+   inside a double-quoted HTML attribute, and a literal " in it ends the
+   attribute right there, dropping every rule written after (css() strips "
+   from a dynamic value for the same reason; these are the fixed ones). */
+var NEAR={'anton':"Impact,Haettenschweiler,'Arial Narrow Bold',sans-serif",
+  'playfair display':"Georgia,'Times New Roman',serif",'georgia':'serif','times new roman':'serif',
   'geist mono':'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace','courier new':'monospace'};
 function ff(v){
   var n=String(v==null?'':v).replace(/[^0-9A-Za-z ._-]/g,'');
   var near=NEAR.hasOwnProperty(n.toLowerCase())?NEAR[n.toLowerCase()]:'';
-  return (n?'"'+n+'",':'')+(near||'ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif');
+  return (n?"'"+n+"',":'')+(near||"ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif");
 }
 /* How media fits its frame: the five modes of src/shared/media-fit.ts, ported
    and pinned to it by the unit tests. Scale + Blur and Custom Fit are
@@ -408,6 +412,35 @@ function bgCss(b){
 var VA={top:'flex-start',middle:'center',bottom:'flex-end'};
 var AL={left:1,center:1,right:1,justify:1};
 var TT={none:1,uppercase:1,lowercase:1,capitalize:1};
+/* colour with its alpha multiplied by factor (0-1); mirrors shared/box-fill.ts
+   so a box's fill reads the same here as in the app's own output windows. */
+function fillAlpha(colour,factor){
+  var f=Math.min(1,Math.max(0,factor)),v=String(colour).trim(),m;
+  if((m=v.match(/^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i))){
+    var h=m[1];
+    if(h.length<=4)h=h.split('').map(function(c){return c+c}).join('');
+    var r=parseInt(h.slice(0,2),16),g=parseInt(h.slice(2,4),16),b=parseInt(h.slice(4,6),16);
+    var a=h.length===8?parseInt(h.slice(6,8),16)/255:1;
+    return 'rgba('+r+','+g+','+b+','+(a*f)+')';
+  }
+  if((m=v.match(/^rgba?\(([^)]*)\)$/i))){
+    var p=m[1].split(/[\s,/]+/).filter(Boolean);
+    if(p.length>=3)return 'rgba('+p[0]+','+p[1]+','+p[2]+','+(p.length>=4?Number(p[3])*f:f)+')';
+  }
+  if((m=v.match(/^hsla?\(([^)]*)\)$/i))){
+    var q=m[1].split(/[\s,/]+/).filter(Boolean);
+    if(q.length>=3)return 'hsla('+q[0]+','+q[1]+','+q[2]+','+(q.length>=4?Number(q[3])*f:f)+')';
+  }
+  if(/^transparent$/i.test(v))return 'transparent';
+  return 'color-mix(in srgb, '+v+' '+(f*100)+'%, transparent)';
+}
+/* A text box's fill at its Box opacity — the fill's alpha, not the whole
+   box's, so the words themselves are never faded by it. */
+function boxFillCss(st){
+  if(!st.boxBackground)return '';
+  var op=Math.min(1,Math.max(0,num(st.boxOpacity,100)/100));
+  return op>=1?css(st.boxBackground):fillAlpha(css(st.boxBackground),op);
+}
 function tCss(st){
   st=st||{};
   var o='justify-content:'+(VA[st.verticalAlign]||'center')+';';
@@ -423,7 +456,7 @@ function tCss(st){
   o+='letter-spacing:'+num(st.letterSpacing,0)+'em;';
   o+='text-transform:'+(TT[st.textTransform]?st.textTransform:'none')+';';
   o+='padding:'+Math.max(0,num(st.padding,0))+'px;';
-  if(st.boxBackground)o+='background:'+css(st.boxBackground)+';border-radius:14px;';
+  if(st.boxBackground)o+='background:'+boxFillCss(st)+';';
   if(st.stroke&&num(st.stroke.width,0)>0)
     o+='-webkit-text-stroke:'+num(st.stroke.width,0)+'px '+(css(st.stroke.color)||'#000')+';';
   if(st.shadow)
