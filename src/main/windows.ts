@@ -390,7 +390,9 @@ export function createProjectionWindow(
   loadPage(win, 'projection', outputId)
 
   projectionWindows.set(outputId, win)
-  outputDisplays.set(outputId, displayId)
+  // A movable window belongs to no monitor, whatever monitor it was opened on:
+  // unplugging that one must not close it, nor drag it back when it is moved.
+  outputDisplays.set(outputId, windowed ? null : displayId)
   return win
 }
 
