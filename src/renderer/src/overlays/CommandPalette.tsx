@@ -4,7 +4,9 @@
  * One search box over everything the operator can reach: service items,
  * playlists, individual slides, themes, text templates, schedule sessions and —
  * when the query reads like scripture — actual verses. Enter opens a result on
- * the right screen, Shift+Enter sends it straight to the program output.
+ * the right screen, Shift+Enter sends it straight to the program output —
+ * a slide, a verse, a playlist's first item or a schedule item's countdown.
+ * Themes and templates have nothing to put live, so Shift+Enter opens them.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
@@ -22,6 +24,8 @@ interface Hit {
   sub: string
   color: string
   slideIndex?: number
+  /** A session's schedule: `id` is then the session's own. */
+  scheduleId?: string
 }
 
 type Row = { key: string; hit: Hit } | { key: string; verse: SearchResult }
@@ -224,26 +228,29 @@ export const CommandPalette: React.FC = () => {
       writeRecent(hit)
       switch (hit.kind) {
         case 'playlist': {
+          // The first song, not a heading: a running order holds both.
           const pl = st.playlists.find((p) => p.id === hit.id)
-          if (live && pl?.itemIds[0]) await st.goLiveSlide(pl.itemIds[0], 0)
-          else st.showPlaylist(hit.id)
+          const first = pl?.itemIds.find((id) => st.items.some((i) => i.id === id))
+          st.showPlaylist(hit.id)
           st.setScreen('service')
+          if (live && first) await st.goLiveSlide(first, 0)
           break
         }
-        case 'theme': {
-          const theme = st.themes.find((t) => t.id === hit.id)
-          if (live && theme) await st.goLive({ type: 'message', text: theme.sampleText })
-          else st.setSettingsPage('themes')
+        case 'theme':
+          st.setSettingsPage('themes')
           break
-        }
         case 'template':
           st.setSettingsPage('templates')
           break
         case 'session':
-        case 'schedule':
-          if (live) await window.autosermon['timer:startSession'](hit.id)
+        case 'schedule': {
+          // The Timer shows one schedule: bring this item's up before starting it.
+          const schedule = st.schedules.find((x) => x.id === (hit.scheduleId ?? hit.id))
+          if (schedule && st.schedule?.id !== schedule.id) await st.saveSchedule(schedule)
           st.setScreen('timer')
+          if (live && hit.scheduleId) await window.autosermon['timer:startSession'](hit.id)
           break
+        }
         default: {
           const index = hit.slideIndex ?? 0
           if (live) {

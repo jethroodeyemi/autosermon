@@ -476,6 +476,8 @@ interface SearchHit {
   sub: string
   color: string
   slideIndex?: number
+  /** A session's schedule: its `id` is the session's own. */
+  scheduleId?: Id
 }
 
 interface SearchEntry extends SearchHit {
@@ -1572,11 +1574,28 @@ class LibraryStore {
       })
     }
 
+    // The palette opens these on Settings → Text import templates.
+    for (const template of this.templates) {
+      const sub = 'Text import template'
+      entries.push({
+        id: template.id,
+        kind: 'template',
+        title: template.name,
+        sub,
+        color: template.color || '#8b9cf5',
+        titleKey: template.name.toLowerCase(),
+        subKey: sub.toLowerCase(),
+        bodyKey: '',
+        boost: 10
+      })
+    }
+
     for (const schedule of this.schedules) {
       for (const session of schedule.sessions) {
         const sub = `${schedule.name}${session.start ? ` · ${session.start}` : ''}`
         entries.push({
-          id: schedule.id,
+          id: session.id,
+          scheduleId: schedule.id,
           kind: 'session',
           title: session.name,
           sub,
@@ -1613,6 +1632,7 @@ class LibraryStore {
         color: entry.color
       }
       if (entry.slideIndex !== undefined) hit.slideIndex = entry.slideIndex
+      if (entry.scheduleId !== undefined) hit.scheduleId = entry.scheduleId
       return hit
     })
   }
