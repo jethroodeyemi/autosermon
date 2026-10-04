@@ -218,9 +218,8 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
   win.once('ready-to-show', () => {
     if (!win.isDestroyed()) win.show()
   })
-  win.webContents.on('render-process-gone', (_event, details) => {
-    log.error(`windows: renderer gone (${details.reason})`)
-  })
+  // A crashed desk comes back on its own, with the service as the main process holds it.
+  reviveOnCrash(win, 'main window')
   // Edits an editor holds are asked about before the window goes (closeGuard.ts).
   guardClose(win)
   // Chromium keeps page zoom per origin across a reload; the window buttons meet it again here.
@@ -312,9 +311,7 @@ export function openStreamWindow(width: number, height: number): BrowserWindow {
   })
   // The overlay's videos would play their sound a second time through the speakers.
   win.webContents.setAudioMuted(true)
-  win.webContents.on('render-process-gone', (_event, details) => {
-    log.error(`windows: stream window gone (${details.reason})`)
-  })
+  reviveOnCrash(win, 'stream window')
   win.on('closed', () => {
     if (streamWindow === win) streamWindow = null
   })

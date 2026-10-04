@@ -11,8 +11,15 @@ import type { MainEvent } from '../shared/types'
 
 const api = {} as Record<string, unknown>
 
+/** Electron wraps a main-process throw as "Error invoking remote method '…': Error: <reason>"; the reason is what a person reads. */
+const plainReason = (err: unknown): Error =>
+  new Error(err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (?:\w*Error: )?/, '') : String(err))
+
 for (const key of API_KEYS) {
-  api[key] = (...args: unknown[]) => ipcRenderer.invoke(IPC_INVOKE, key as ApiKey, ...args)
+  api[key] = (...args: unknown[]) =>
+    ipcRenderer.invoke(IPC_INVOKE, key as ApiKey, ...args).catch((err: unknown) => {
+      throw plainReason(err)
+    })
 }
 
 /**

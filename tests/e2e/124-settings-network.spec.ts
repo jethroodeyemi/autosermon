@@ -346,6 +346,24 @@ test.describe('Network → Available computers', () => {
     await expect.poll(async () => (await shellCalls(h)).external).toEqual([`${url}/`])
   })
 
+  test('a found computer: Add peer adds it to the sync peers, and is greyed while it is one', async () => {
+    await patchNetwork({ syncPeers: [`127.0.0.1:${PEER_PORT}`] })
+    const media = card(h.page, 'Remote media')
+    await button(rowOf(media, 'Available computers'), /^Scan/).click()
+    const url = `http://127.0.0.1:${PEER_PORT}`
+    const found = media.getByText(url, { exact: true }).locator('xpath=ancestor::div[1]')
+    await expect(found).toBeVisible({ timeout: 60_000 })
+    await expect(button(found, 'Add peer')).toBeDisabled()
+    await expect(button(found, 'Add peer')).toHaveAttribute('title', 'Already in the list')
+
+    await patchNetwork({ syncPeers: [] })
+    await expect(button(found, 'Add peer')).toBeEnabled()
+    await button(found, 'Add peer').click()
+    await expect.poll(() => setting<string[]>(h, 'network.syncPeers')).toEqual([url])
+    await expect(button(found, 'Add peer')).toBeDisabled()
+    await expect(card(h.page, 'Network sync')).toContainText(url)
+  })
+
   test('a scan that fails says so and shows no computers', async () => {
     const media = card(h.page, 'Remote media')
     await failIpc(h, 'server:scan')

@@ -289,24 +289,37 @@ export const NetworkPage: React.FC = () => {
             onClick={() => void scan()}
           />
           {found && found.length > 0
-            ? found.map((f) => (
-                <div key={f.url} className={c.listRow}>
-                  <span className={c.listMain}>
-                    {f.name}
-                    <span className={c.listSub}>{f.url}</span>
-                  </span>
-                  <Button size="sm" onClick={() => void copy(f.url, 'URL')}>
-                    Copy
-                  </Button>
-                  <Button
-                    size="sm"
-                    onClick={() => void window.autosermon['app:openExternal'](f.url)}
-                    title="Open in browser"
-                  >
-                    Open
-                  </Button>
-                </div>
-              ))
+            ? found.map((f) => {
+                const asPeer = checkPeer(f.url, net.syncPeers, net.port)
+                return (
+                  <div key={f.url} className={c.listRow}>
+                    <span className={c.listMain}>
+                      {f.name}
+                      <span className={c.listSub}>{f.url}</span>
+                    </span>
+                    <Button size="sm" onClick={() => void copy(f.url, 'URL')}>
+                      Copy
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => void window.autosermon['app:openExternal'](f.url)}
+                      title="Open in browser"
+                    >
+                      Open
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={!asPeer.ok}
+                      title={asPeer.ok ? 'Add as a sync peer' : asPeer.reason}
+                      onClick={() => {
+                        if (asPeer.ok) void patchSettings({ network: { syncPeers: [...net.syncPeers, asPeer.entry] } })
+                      }}
+                    >
+                      Add peer
+                    </Button>
+                  </div>
+                )
+              })
             : null}
         </Card>
 
