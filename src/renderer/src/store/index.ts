@@ -1686,15 +1686,19 @@ export const useStore = create<Store>()(
       const pl: Playlist = { id: newId(), name, itemIds: [], createdAt: now, updatedAt: now }
       const saved = await api()['library:savePlaylist'](pl)
       /*
-       * Added to the list and nothing else.
+       * Shown in the sidebar, but the deck is left alone.
        *
-       * Opening it at once used to null the active item to match its empty
-       * running order — blanking the deck of whatever was on it, live service
-       * or not, for a playlist the operator had not asked to see yet. It
-       * shows in the Playlists list, ready to be opened when they are ready
-       * to fill it.
+       * This used to also null the active item to match the new playlist's
+       * empty running order — blanking the deck of whatever was on it, live
+       * service or not, for a playlist that has nothing to put there yet. The
+       * running order below follows the new playlist, as an operator about to
+       * fill it wants; the stage keeps showing whatever it was showing.
        */
-      set((st) => ({ playlists: [...st.playlists, saved] }))
+      set((st) => ({
+        playlists: [...st.playlists, saved],
+        activePlaylistId: saved.id,
+        libraryView: { kind: 'playlist' }
+      }))
       return saved
     },
 

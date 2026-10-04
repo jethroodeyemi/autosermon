@@ -437,7 +437,12 @@ export const VerseCard: React.FC<VerseCardProps> = ({
         // congregation. Modifiers are left alone for future range selection.
         if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive(cur)
       }}
-      onDoubleClick={() => onGoLive(cur)}
+      /*
+       * Stopped here, not sent live again: the click above already fires for
+       * both clicks of a double-click, so going live a third time on the
+       * dblclick as well sent one double-click's verse live three times.
+       */
+      onDoubleClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => onMenu(e, cur)}
     >
       <div className={s.cardHead}>

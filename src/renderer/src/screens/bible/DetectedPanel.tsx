@@ -573,7 +573,12 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
       // there is no preview stage, so the click sends it.
       if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
     }}
-    onDoubleClick={onGoLive}
+    /*
+     * Stopped here, not sent live again: the click above already fires for
+     * both clicks of a double-click, so going live a third time on the
+     * dblclick as well sent one double-click's detection live three times.
+     */
+    onDoubleClick={(e) => e.stopPropagation()}
     onContextMenu={onMenu}
   >
     <span className={s.detRule} style={{ background: color }} aria-hidden />
@@ -631,6 +636,7 @@ const DetectionRow: React.FC<DetectionRowProps> = ({
           e.stopPropagation()
           onGoLive()
         }}
+        onDoubleClick={(e) => e.stopPropagation()}
       >
         Go live
       </Button>
@@ -683,7 +689,8 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
       // there is no preview stage, so the click sends it.
       if (!e.shiftKey && !e.metaKey && !e.ctrlKey) onGoLive()
     }}
-    onDoubleClick={onGoLive}
+    // Same fix as the detection row: not sent live a third time on dblclick.
+    onDoubleClick={(e) => e.stopPropagation()}
     onContextMenu={onMenu}
   >
     <span className={s.detRule} style={{ background: 'var(--info)' }} aria-hidden />
@@ -723,6 +730,7 @@ const NoteRow: React.FC<NoteRowProps> = ({ note, selected, live, onSelect, onGoL
           e.stopPropagation()
           onGoLive()
         }}
+        onDoubleClick={(e) => e.stopPropagation()}
       >
         Go live
       </Button>

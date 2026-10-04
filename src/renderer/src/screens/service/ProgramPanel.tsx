@@ -364,6 +364,7 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
       <div ref={areaRef} className={s.previewArea}>
       <div
         className={s.preview}
+        data-program-preview=""
         onContextMenu={(e) => openAt(e, previewItems())}
         style={previewWidth ? { width: previewWidth } : { width: '100%', aspectRatio: '16 / 9' }}
       >
