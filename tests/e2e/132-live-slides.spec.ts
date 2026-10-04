@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { goTo, invoke, launch, type Harness } from './helpers'
 import type { ServerStatus } from '../../src/shared/ipc'
+import type { Settings } from '../../src/shared/types'
 
 test.describe.configure({ mode: 'serial' })
 
@@ -59,6 +60,22 @@ async function liveSlides(h: Harness): Promise<void> {
   await h.page.getByRole('menuitem', { name: 'Live slides' }).click()
 }
 
+const webEnabled = async (h: Harness): Promise<boolean> =>
+  (await invoke<Settings>(h.page, 'settings:get')).display.web.enabled
+
+/** Settings → Display → Web display, where the Local server row is. */
+async function openWebDisplayPage(h: Harness): Promise<void> {
+  await h.page.evaluate(() =>
+    (
+      window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, t?: string) => void } } }
+    ).__STORE__
+      .getState()
+      .setSettingsPage('display', 'Web display')
+  )
+  await expect(h.page.locator('button[title="Start the local server"], button[title="Stop the local server"]')).toBeVisible()
+}
+const serverButton = (h: Harness, verb: 'Start' | 'Stop') => h.page.locator(`button[title="${verb} the local server"]`)
+
 test.describe('below the plan', () => {
   let free: Harness
   test.beforeAll(async () => {
@@ -77,6 +94,19 @@ test.describe('below the plan', () => {
     await free.page.waitForTimeout(800)
     expect((await status(free)).running, 'the server was started for a page the plan refuses').toBe(false)
     expect(await opened(free)).toEqual([])
+  })
+
+  test("Settings → Display's Local server row starts and stops the server on any plan", async () => {
+    // The server carries the remote, messages, uploads and the API; none of that is a paid feature.
+    await openWebDisplayPage(free)
+    await serverButton(free, 'Start').click()
+    await expect(toast(free, 'Local server started')).toBeVisible()
+    await expect.poll(async () => (await status(free)).running, { timeout: 8000 }).toBe(true)
+    expect(await webEnabled(free), 'starting the server must not switch the web display on').toBe(false)
+    await expect(toast(free, /Web output needs an AutoSermon account/)).toHaveCount(0)
+
+    await serverButton(free, 'Stop').click()
+    await expect.poll(async () => (await status(free)).running, { timeout: 8000 }).toBe(false)
   })
 })
 
@@ -119,5 +149,19 @@ test.describe('on Standard', () => {
     await expect.poll(async () => (await opened(pro)).length, { timeout: 5000 }).toBe(1)
     expect((await opened(pro))[0]).toBe(now.displayUrl)
     expect(now.displayUrl).toMatch(new RegExp(`:${PORT}/display$`))
+  })
+
+  test("the Local server row's Stop also leaves the web display off, and Start does not turn it on", async () => {
+    await invoke(pro.page, 'settings:patch', { display: { web: { enabled: true } } })
+    await openWebDisplayPage(pro)
+    await expect(serverButton(pro, 'Stop')).toBeVisible()
+
+    await serverButton(pro, 'Stop').click()
+    await expect.poll(async () => (await status(pro)).running, { timeout: 8000 }).toBe(false)
+    expect(await webEnabled(pro), 'nothing is serving the display, so the switch is off').toBe(false)
+
+    await serverButton(pro, 'Start').click()
+    await expect.poll(async () => (await status(pro)).running, { timeout: 8000 }).toBe(true)
+    expect(await webEnabled(pro), 'starting the server is not turning the display on').toBe(false)
   })
 })
