@@ -38,6 +38,8 @@ const MIN_W = 6
 const MIN_H = 4
 /** How close (in percent) a centre has to be before it snaps. */
 const SNAP = 1.4
+/** How far the pointer has to travel before a press becomes a drag, so a click that wobbles moves nothing. */
+const DRAG_SLOP = 3
 
 const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n))
 
@@ -98,6 +100,8 @@ export interface RegionBoxProps {
   onChange: (rect: Rect) => void
   onSnap: (snap: SnapState) => void
   onContextMenu: (e: React.MouseEvent) => void
+  /** The grid a drag lands on, in percent of the canvas (1 when left out; 0 follows the pointer freely). */
+  step?: number
   children: React.ReactNode
 }
 
@@ -112,14 +116,15 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
   onChange,
   onSnap,
   onContextMenu,
+  step = 1,
   children
 }) => {
-  const gesture = useRef<{ handle: HandleId | null; x: number; y: number; rect: Rect } | null>(null)
+  const gesture = useRef<{ handle: HandleId | null; x: number; y: number; rect: Rect; moved: boolean } | null>(null)
   const [busy, setBusy] = useState(false)
 
   // Keep the live callbacks in a ref so the window listeners stay stable.
-  const latest = useRef({ onChange, onSnap, stage })
-  latest.current = { onChange, onSnap, stage }
+  const latest = useRef({ onChange, onSnap, stage, step })
+  latest.current = { onChange, onSnap, stage, step }
 
   useEffect(() => {
     if (!busy) return
@@ -130,14 +135,22 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       if (!g || !host) return
       const box = host.getBoundingClientRect()
       if (box.width === 0 || box.height === 0) return
+      if (!g.moved) {
+        if (Math.hypot(e.clientX - g.x, e.clientY - g.y) < DRAG_SLOP) return
+        g.moved = true
+      }
       const dx = ((e.clientX - g.x) / box.width) * 100
       const dy = ((e.clientY - g.y) / box.height) * 100
       const snap: SnapState = { v: false, h: false }
+      const grid = (n: number): number => {
+        const unit = latest.current.step
+        return unit > 0 ? Math.round(n / unit) * unit : n
+      }
 
       let next: Rect
       if (!g.handle) {
-        let x = Math.round(g.rect.x + dx)
-        let y = Math.round(g.rect.y + dy)
+        let x = grid(g.rect.x + dx)
+        let y = grid(g.rect.y + dy)
         if (Math.abs(x + g.rect.w / 2 - 50) <= SNAP) {
           x = 50 - g.rect.w / 2
           snap.v = true
@@ -161,17 +174,17 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
 
         if (hx === -1) {
           const right = x + w
-          x = clamp(Math.round(x + dx), 0, right - MIN_W)
+          x = clamp(grid(x + dx), 0, right - MIN_W)
           w = right - x
         } else if (hx === 1) {
-          w = clamp(Math.round(w + dx), MIN_W, 100 - x)
+          w = clamp(grid(w + dx), MIN_W, 100 - x)
         }
         if (hy === -1) {
           const bottom = y + h
-          y = clamp(Math.round(y + dy), 0, bottom - MIN_H)
+          y = clamp(grid(y + dy), 0, bottom - MIN_H)
           h = bottom - y
         } else if (hy === 1) {
-          h = clamp(Math.round(h + dy), MIN_H, 100 - y)
+          h = clamp(grid(h + dy), MIN_H, 100 - y)
         }
 
         // Grab the centre lines by nudging only the edge being dragged.
@@ -234,7 +247,7 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       e.preventDefault()
       e.stopPropagation()
       onSelect(e)
-      gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect } }
+      gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect }, moved: false }
       document.body.style.userSelect = 'none'
       setBusy(true)
     }
@@ -288,8 +301,11 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       onPointerDown={begin(null)}
       onContextMenu={onContextMenu}
       onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return
         if (e.key === 'Enter' || e.key === ' ') {
+          // Space is also the live deck's next-slide key.
           e.preventDefault()
+          e.stopPropagation()
           onSelect(e)
         }
       }}

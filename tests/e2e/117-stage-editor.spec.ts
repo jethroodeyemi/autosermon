@@ -10,7 +10,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { invoke, launch, type Harness } from './helpers'
+import { goTo, invoke, launch, type Harness } from './helpers'
 import type { Output, ProgramState, StageLayout } from '../../src/shared/types'
 
 let h: Harness
@@ -21,6 +21,7 @@ const switchedOff: string[] = []
 
 const P = '117'
 const LAYOUT = `${P}-layout`
+const LAYOUT2 = `${P}-layout-two`
 
 const program = (): Promise<ProgramState> => invoke<ProgramState>(h.page, 'program:state')
 
@@ -51,6 +52,14 @@ const words = (id: string, text: string, x: number, y = 100): Record<string, unk
   style: {},
   visible: true
 })
+/** An object of a kind, with its box and nothing else set. */
+const object = (id: string, kind: string, x: number, y: number, w = 300, h = 150): Record<string, unknown> => ({
+  id,
+  kind,
+  rect: { x, y, w, h },
+  style: {},
+  visible: true
+})
 const layoutOf = (id: string, name: string, objects: unknown[]): Record<string, unknown> => ({
   id,
   name,
@@ -75,12 +84,37 @@ const blank = async (): Promise<void> => {
   await editor().locator('[data-stage-canvas]').click({ position: { x: 20, y: 20 } })
 }
 
-async function openEditor(id: string): Promise<void> {
-  await h.page.evaluate((layoutId) => {
-    const S = (window as unknown as { __STORE__: { getState: () => { openStageEditor: (id: string) => void } } }).__STORE__
-    S.getState().openStageEditor(layoutId)
-  }, id)
+/** Opens the editor on a layout, as Edit layout on a screen does when given that screen. */
+async function openEditor(id: string, outputId: string | null = null): Promise<void> {
+  await h.page.evaluate(
+    ([layoutId, output]) => {
+      const S = (window as unknown as { __STORE__: { getState: () => { openStageEditor: (id: string, out: string | null) => void } } }).__STORE__
+      S.getState().openStageEditor(layoutId!, output)
+    },
+    [id, outputId] as const
+  )
   await expect(editor().locator(`[data-stage-layout="${id}"]`)).toHaveAttribute('aria-pressed', 'true')
+}
+
+/** Counts the Space presses that reach the window, where the app's own shortcuts (next slide) listen. */
+async function countSpaces(): Promise<void> {
+  await h.page.evaluate(() => {
+    const w = window as unknown as { __spaces?: number; __counting?: boolean }
+    w.__spaces = 0
+    if (w.__counting) return
+    w.__counting = true
+    window.addEventListener('keydown', (e) => {
+      if (e.key === ' ') w.__spaces = (w.__spaces ?? 0) + 1
+    })
+  })
+}
+const spaces = (): Promise<number> => h.page.evaluate(() => (window as unknown as { __spaces?: number }).__spaces ?? 0)
+
+/** The selected object's box as the caption under the canvas reads it. */
+async function box(): Promise<{ x: number; y: number; w: number; h: number }> {
+  const m = /x (-?[\d.]+) y (-?[\d.]+) w ([\d.]+) h ([\d.]+)/.exec((await rect().innerText()) ?? '')
+  if (!m) throw new Error('no object is selected')
+  return { x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), h: Number(m[4]) }
 }
 
 /** Leaves the editor with nothing kept, whatever state it is in. */
@@ -105,8 +139,19 @@ test.beforeAll(async () => {
   }
   STAGE = await invoke<Output>(h.page, 'program:addOutput', `${P} Stage`, null, { windowed: true })
   AUDIENCE = await invoke<Output>(h.page, 'program:addOutput', `${P} Audience`, null, { windowed: true })
-  await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'stage', stageLayoutId: LAYOUT })
-  await invoke(h.page, 'library:saveStageLayout', layoutOf(LAYOUT, `${P} Layout`, [words('a', 'One', 100), words('b', 'Two', 600)]))
+  await invoke(h.page, 'program:updateOutput', STAGE.id, { role: 'stage' })
+  await invoke(
+    h.page,
+    'library:saveStageLayout',
+    layoutOf(LAYOUT, `${P} Layout`, [
+      words('a', 'One', 100),
+      words('b', 'Two', 600),
+      object('o1', 'output', 1100, 100),
+      object('tm', 'timer', 100, 500, 500, 200)
+    ])
+  )
+  await invoke(h.page, 'library:saveStageLayout', layoutOf(LAYOUT2, `${P} Layout two`, [object('o2', 'output', 100, 100)]))
+  await invoke(h.page, 'program:stageLayout', STAGE.id, LAYOUT)
   await invoke(h.page, 'program:setLive', true)
   await awaitWindow(STAGE.id)
   await awaitWindow(AUDIENCE.id)
@@ -158,4 +203,169 @@ test('with a menu or a dialog open, the editor keeps the app’s keys from the l
   await h.page.waitForTimeout(300)
   expect((await program()).blackout).toBe(false)
   await leaveEditor()
+})
+
+test('Enter and Space on a focused box select it, and Space does not step the live deck', async () => {
+  await openEditor(LAYOUT)
+  await countSpaces()
+  await blank()
+  const rowOf = (id: string): Locator => editor().locator(`[data-stage-object-row-id="${id}"]`)
+  await expect(rowOf('a')).toHaveAttribute('aria-selected', 'false')
+
+  await region('One').focus()
+  await h.page.keyboard.press('Enter')
+  await expect(rowOf('a')).toHaveAttribute('aria-selected', 'true')
+
+  await blank()
+  await region('Two').focus()
+  await h.page.keyboard.press('Space')
+  await expect(rowOf('b')).toHaveAttribute('aria-selected', 'true')
+  await expect(rowOf('a')).toHaveAttribute('aria-selected', 'false')
+
+  // A button in the editor takes Space for itself, and the deck does not hear it.
+  await editor().locator('[data-stage-add="clock"]').focus()
+  await h.page.keyboard.press('Space')
+  await expect(editor().locator('[data-stage-object-row="clock"]')).toHaveCount(1)
+  expect(await spaces(), 'Space reached the app’s next-slide key').toBe(0)
+  await leaveEditor()
+})
+
+test('Ctrl+B, Ctrl+I and Ctrl+U style the selected text', async () => {
+  await openEditor(LAYOUT)
+  await row('a').click()
+  const style = (): Promise<{ weight: string; italic: string; underline: string }> =>
+    editor()
+      .locator('[data-stage-canvas] [data-stage-object-id="a"] > div')
+      .evaluate((el) => {
+        const cs = getComputedStyle(el)
+        return { weight: cs.fontWeight, italic: cs.fontStyle, underline: cs.textDecorationLine }
+      })
+  const before = await style()
+  await h.page.keyboard.press('Control+B')
+  await expect.poll(async () => (await style()).weight).toBe(Number(before.weight) >= 600 ? '400' : '700')
+  await h.page.keyboard.press('Control+I')
+  await expect.poll(async () => (await style()).italic).toBe(before.italic === 'italic' ? 'normal' : 'italic')
+  await h.page.keyboard.press('Control+U')
+  await expect.poll(async () => (await style()).underline).toBe(before.underline.includes('underline') ? 'none' : 'underline')
+
+  // Bold goes back and forth as the B button does: 400 (regular) and 700 (bold).
+  await h.page.keyboard.press('Control+B')
+  await expect.poll(async () => (await style()).weight).toBe(Number(before.weight) >= 600 ? '700' : '400')
+  expect((await program()).blackout).toBe(false)
+  await leaveEditor()
+})
+
+test('a box follows the pointer to the pixel, and a click that wobbles moves nothing', async () => {
+  await openEditor(LAYOUT)
+  await row('a').click()
+  expect(await box()).toMatchObject({ x: 100, y: 100 })
+  const canvas = await editor().locator('[data-stage-canvas]').boundingBox()
+  const at = await region('One').boundingBox()
+  expect(canvas && at).toBeTruthy()
+  const per = canvas!.width / 1920
+  const cx = at!.x + at!.width / 2
+  const cy = at!.y + at!.height / 2
+
+  // One screen pixel is a few canvas pixels: not enough to be a drag.
+  await h.page.mouse.move(cx, cy)
+  await h.page.mouse.down()
+  await h.page.mouse.move(cx + 1, cy + 1)
+  await h.page.mouse.up()
+  expect(await box()).toMatchObject({ x: 100, y: 100 })
+  await expect(editor().getByText('Unsaved', { exact: true })).toHaveCount(0)
+
+  // 48 canvas pixels is not on the 1% grid (19.2), and lands where the pointer put it.
+  await h.page.mouse.move(cx, cy)
+  await h.page.mouse.down()
+  await h.page.mouse.move(cx + 48 * per, cy, { steps: 8 })
+  await h.page.mouse.up()
+  const moved = await box()
+  expect(moved.x).toBeGreaterThanOrEqual(147)
+  expect(moved.x).toBeLessThanOrEqual(149)
+  expect(moved.y).toBe(100)
+  await leaveEditor()
+})
+
+test('a hex field keeps what is typed and stores only a whole colour', async () => {
+  await openEditor(LAYOUT)
+  const canvas = editor().locator('[data-stage-canvas]')
+  const hex = inspector().getByLabel('Background color', { exact: true })
+  await hex.click()
+  await hex.press('Control+A')
+  await hex.pressSequentially('#33', { delay: 30 })
+  // Half a colour is not stored, and not replaced under the caret.
+  await expect(hex).toHaveValue('#33')
+  await expect(canvas).toHaveCSS('background-color', 'rgb(0, 0, 0)')
+  await hex.pressSequentially('6699', { delay: 30 })
+  await expect(hex).toHaveValue('#336699')
+  await expect(canvas).toHaveCSS('background-color', 'rgb(51, 102, 153)')
+
+  // Something that is not a colour is put back on leaving the field.
+  await hex.press('Control+A')
+  await hex.pressSequentially('zz', { delay: 30 })
+  await expect(canvas).toHaveCSS('background-color', 'rgb(51, 102, 153)')
+  await hex.press('Tab')
+  await expect(hex).toHaveValue('#336699')
+
+  // Three digits are a colour too, and the Fill box's field behaves the same (at its default 72% opacity).
+  await row('a').click()
+  await inspector().getByLabel('Fill', { exact: true }).check()
+  const fill = inspector().getByLabel('Fill color', { exact: true })
+  await fill.click()
+  await fill.press('Control+A')
+  await fill.pressSequentially('f00', { delay: 30 })
+  await expect(editor().locator('[data-stage-canvas] [data-stage-object-id="a"] > div')).toHaveCSS('background-color', 'rgba(255, 0, 0, 0.72)')
+  await leaveEditor()
+})
+
+test('the editor opened for a screen stops treating it as the host once another layout is open', async () => {
+  await openEditor(LAYOUT, STAGE.id)
+  const options = (): Promise<string[]> =>
+    inspector().locator('select[title="Output"] option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))
+
+  await row('o1').click()
+  // The screen being edited is not offered inside its own layout.
+  const here = await options()
+  expect(here).not.toContain(STAGE.id)
+  expect(here).toContain(AUDIENCE.id)
+
+  // Another layout is not on that screen, so it is offered there.
+  await editor().locator(`[data-stage-layout="${LAYOUT2}"]`).click()
+  await expect(editor().locator(`[data-stage-layout="${LAYOUT2}"]`)).toHaveAttribute('aria-pressed', 'true')
+  await row('o2').click()
+  expect(await options()).toContain(STAGE.id)
+  await leaveEditor()
+})
+
+test('the timer paints the session name in the editor and its thumbnails, until Show session name is off', async () => {
+  const schedule = {
+    id: `${P}-schedule`,
+    name: `${P} Schedule`,
+    sessions: [{ id: `${P}-s1`, name: `${P} Welcome`, start: '09:00', duration: 300, triggered: false }],
+    createdAt: Date.now(),
+    updatedAt: Date.now()
+  }
+  await invoke(h.page, 'timer:setSchedule', schedule)
+  await invoke(h.page, 'timer:startSession', schedule.sessions[0]!.id)
+  await invoke(h.page, 'timer:pause')
+
+  await openEditor(LAYOUT)
+  const label = editor().locator('[data-stage-canvas] [data-stage-object-id="tm"] [data-stage-timer-label]')
+  await expect(label).toHaveText(`${P} Welcome`)
+  await row('tm').click()
+  await inspector().getByLabel('Show session name').uncheck()
+  await expect(label).toHaveCount(0)
+  await inspector().getByLabel('Show session name').check()
+  await expect(label).toHaveText(`${P} Welcome`)
+  await leaveEditor()
+
+  // The rail's Stage tab and Settings › Themes › Stage paint it too.
+  await goTo(h.page, 'service')
+  await h.page.locator('[data-rail-pane] [role="tab"]', { hasText: 'Stage' }).click()
+  await expect(h.page.locator(`[data-stage-screen="${STAGE.id}"] [data-stage-timer-label]`)).toHaveText(`${P} Welcome`)
+  await h.page.evaluate(() => {
+    const S = (window as unknown as { __STORE__: { getState: () => { setSettingsPage: (p: string, tab?: string) => void } } }).__STORE__
+    S.getState().setSettingsPage('themes', 'Stage')
+  })
+  await expect(h.page.locator(`[data-stage-layout-card="${LAYOUT}"] [data-stage-timer-label]`)).toHaveText(`${P} Welcome`)
 })

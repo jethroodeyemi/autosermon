@@ -109,6 +109,7 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
                       layouts={layouts}
                       timerSeconds={timer.remaining}
                       timerActive={timer.running}
+                      timerLabel={timer.currentSessionName ?? undefined}
                       resolveAsset={resolveAsset}
                       itemName={itemName}
                       preview
@@ -153,8 +154,9 @@ export const StageLayoutsTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) =
         defaultValue={renaming?.name ?? ''}
         confirmLabel="Rename"
         onSubmit={(name) => {
-          if (renaming && name.trim()) {
-            void saveStageLayout({ ...renaming, name: name.trim() }).catch((err: unknown) =>
+          const stored = renaming ? stageLayouts.find((x) => x.id === renaming.id) : undefined
+          if (stored && name.trim()) {
+            void saveStageLayout({ ...stored, name: name.trim() }).catch((err: unknown) =>
               push('error', `Could not rename. ${errorText(err)}`)
             )
           }
