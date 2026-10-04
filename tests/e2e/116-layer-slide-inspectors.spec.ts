@@ -641,3 +641,162 @@ test('a video layer: library clip, Choose media, Autoplay video and Loop', async
   )
 
 })
+
+/* ------------------------------------------------------------ several layers */
+
+const MULTI_ITEM = `${P}-multi`
+const MA_ = `${P}-ma`
+const MB_ = `${P}-mb`
+const MC_ = `${P}-mc`
+const MD_ = `${P}-md`
+
+test('several layers selected: align, opacity, duplicate and delete', async () => {
+  test.setTimeout(480_000)
+  const startA: Rect = { x: 100, y: 100, w: 300, h: 200 }
+  const startB: Rect = { x: 700, y: 300, w: 500, h: 400 }
+  const startC: Rect = { x: 1400, y: 700, w: 200, h: 100 }
+  const startD: Rect = { x: 1000, y: 50, w: 100, h: 100 }
+  await rig.putItem(MULTI_ITEM, `${P} Several`, [
+    slideOf(`${P}-ms0`, [
+      shapeLayer(MA_, 'rectangle', startA),
+      shapeLayer(MB_, 'rectangle', startB),
+      shapeLayer(MC_, 'rectangle', startC),
+      shapeLayer(MD_, 'rectangle', startD, { locked: true })
+    ])
+  ])
+  await rig.openEditor(MULTI_ITEM)
+  await rig.select(MA_)
+  await rig.select(MB_, true)
+  await rig.select(MC_, true)
+  await rig.select(MD_, true)
+  await rig.tab('Layer')
+  await expect(rig.pane.getByText('4 layers selected', { exact: true })).toBeVisible()
+
+  const align = (name: string) => rig.pane.getByRole('button', { name: `Align ${name}`, exact: true })
+  const rectsAre = async (want: Record<string, Rect>): Promise<void> => {
+    for (const [id, rect] of Object.entries(want)) {
+      await expect(async () => boxIs(await rig.onCanvas(id), rect), `${id} on the canvas`).toPass({ timeout: 5_000 })
+    }
+    await rig.push()
+    const saved = (await rig.savedSlide()).layers
+    for (const [id, rect] of Object.entries(want)) {
+      expect(saved.find((l) => l.id === id)!.rect, `${id} saved`).toEqual(rect)
+      boxIs(await rig.onOutput(id), rect)
+    }
+  }
+  const D = { [MD_]: startD }
+
+  // Each button lines the unlocked layers up with the box around them; the locked one stays where it is.
+  await align('left').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 100 },
+    [MB_]: { ...startB, x: 100 },
+    [MC_]: { ...startC, x: 100 },
+    ...D
+  })
+  await align('right').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 300 },
+    [MB_]: { ...startB, x: 100 },
+    [MC_]: { ...startC, x: 400 },
+    ...D
+  })
+  await align('center').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 200 },
+    [MB_]: { ...startB, x: 100 },
+    [MC_]: { ...startC, x: 250 },
+    ...D
+  })
+  await align('top').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 200, y: 100 },
+    [MB_]: { ...startB, x: 100, y: 100 },
+    [MC_]: { ...startC, x: 250, y: 100 },
+    ...D
+  })
+  await align('middle').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 200, y: 200 },
+    [MB_]: { ...startB, x: 100, y: 100 },
+    [MC_]: { ...startC, x: 250, y: 250 },
+    ...D
+  })
+  await align('bottom').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 200, y: 300 },
+    [MB_]: { ...startB, x: 100, y: 100 },
+    [MC_]: { ...startC, x: 250, y: 400 },
+    ...D
+  })
+
+  // One unlocked layer in the selection has no other to line up with, so it lines up with the slide.
+  await rig.select(MA_)
+  await rig.select(MD_, true)
+  await expect(rig.pane.getByText('2 layers selected', { exact: true })).toBeVisible()
+  await align('center').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 810, y: 300 },
+    [MB_]: { ...startB, x: 100, y: 100 },
+    [MC_]: { ...startC, x: 250, y: 400 },
+    ...D
+  })
+  await align('bottom').click()
+  await rectsAre({
+    [MA_]: { ...startA, x: 810, y: 880 },
+    [MB_]: { ...startB, x: 100, y: 100 },
+    [MC_]: { ...startC, x: 250, y: 400 },
+    ...D
+  })
+
+  // Opacity: one slider for the selection, and "Mixed" when the layers differ.
+  await rig.select(MA_)
+  await rig.pane.getByLabel('Layer opacity').fill('20')
+  await rig.select(MB_, true)
+  const slider = rig.pane.getByLabel('Opacity of the selected layers')
+  await expect(rig.pane.getByText('Mixed', { exact: true })).toBeVisible()
+  const opacityIs = async (want: Record<string, number>): Promise<void> => {
+    for (const [id, value] of Object.entries(want)) {
+      await expect(async () => expect((await rig.onCanvas(id)).wrap.opacity).toBe(String(value)), `${id} on the canvas`).toPass({
+        timeout: 5_000
+      })
+    }
+    await rig.push()
+    const saved = (await rig.savedSlide()).layers
+    for (const [id, value] of Object.entries(want)) {
+      expect(saved.find((l) => l.id === id)!.opacity, `${id} saved`).toBe(value)
+      expect((await rig.onOutput(id)).wrap.opacity).toBe(String(value))
+    }
+  }
+  await slider.fill('70')
+  await expect(rig.pane.getByText('70%', { exact: true })).toBeVisible()
+  await expect(rig.pane.getByText('Mixed', { exact: true })).toHaveCount(0)
+  await opacityIs({ [MA_]: 0.7, [MB_]: 0.7, [MC_]: 1 })
+  await slider.fill('100')
+  await opacityIs({ [MA_]: 1, [MB_]: 1, [MC_]: 1 })
+
+  // Duplicate copies every selected layer, selects the copies, and leaves the originals.
+  const count = {
+    canvas: (): Promise<number> => rig.page.locator(`${CANVAS} [data-slide-layer]`).count(),
+    output: (): Promise<number> => rig.out.locator(`${OUTPUT} [data-slide-layer]`).count()
+  }
+  await rig.pane.locator('button[title^="Duplicate layers ("]').click()
+  await rig.push()
+  const doubled = (await rig.savedSlide()).layers
+  expect(doubled).toHaveLength(6)
+  expect(doubled.slice(0, 4).map((l) => l.id)).toEqual([MA_, MB_, MC_, MD_])
+  const copies = doubled.slice(4)
+  expect(copies.map((l) => l.name)).toEqual([`${MA_} copy`, `${MB_} copy`])
+  expect(copies[0].rect).toEqual({ x: 810 + 24, y: 880 + 24, w: 300, h: 200 })
+  await expect.poll(count.canvas).toBe(6)
+  expect(await count.output()).toBe(6)
+  await expect(rig.pane.getByText('2 layers selected', { exact: true })).toBeVisible()
+
+  // The copies are what is selected, so Delete takes them and nothing else.
+  await rig.pane.locator('button[title="Delete layers (Del)"]').click()
+  await rig.push()
+  expect((await rig.savedSlide()).layers.map((l) => l.id)).toEqual([MA_, MB_, MC_, MD_])
+  await expect.poll(count.canvas).toBe(4)
+  expect(await count.output()).toBe(4)
+  await expect(rig.pane.getByText('layers selected')).toHaveCount(0)
+})
