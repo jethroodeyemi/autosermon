@@ -318,6 +318,59 @@ test('a hex field keeps what is typed and stores only a whole colour', async () 
   await leaveEditor()
 })
 
+test('Border, Shadow, Corner radius and Opacity paint on the box, saved and on the real stage', async () => {
+  await openEditor(LAYOUT)
+  await row('a').click()
+  const obj = editor().locator('[data-stage-canvas] [data-stage-object-id="a"]')
+
+  // The canvas is scaled to fit the panel, so a width or offset in pixels
+  // reads smaller there than what is typed; colour and the saved record do not scale.
+  await inspector().getByLabel('Border', { exact: true }).check()
+  const borderWidth = inspector().getByLabel('Border width', { exact: true })
+  await borderWidth.fill('10')
+  await borderWidth.press('Enter')
+  const borderColor = inspector().getByLabel('Border color', { exact: true })
+  await borderColor.click()
+  await borderColor.press('Control+A')
+  await borderColor.pressSequentially('00ff00', { delay: 20 })
+  await borderColor.press('Tab')
+  await expect(obj).not.toHaveCSS('border-width', '0px')
+  await expect(obj).toHaveCSS('border-color', 'rgb(0, 255, 0)')
+
+  await inspector().getByLabel('Shadow', { exact: true }).check()
+  const shadowX = inspector().getByLabel('Shadow X', { exact: true })
+  await shadowX.fill('5')
+  await shadowX.press('Enter')
+  const shadowColor = inspector().getByLabel('Shadow color', { exact: true })
+  await shadowColor.click()
+  await shadowColor.press('Control+A')
+  await shadowColor.pressSequentially('0000ff', { delay: 20 })
+  await shadowColor.press('Tab')
+  await expect(obj).toHaveCSS('box-shadow', /rgb\(0, 0, 255\)/)
+
+  const radius = inspector().getByLabel('Corner radius', { exact: true })
+  await radius.fill('20')
+  await radius.press('Enter')
+  await expect(obj).not.toHaveCSS('border-radius', '0px')
+
+  const opacity = inspector().getByLabel('Opacity', { exact: true })
+  await opacity.fill('50')
+  await expect(obj).toHaveCSS('opacity', '0.5')
+  await opacity.fill('100')
+  await expect(obj).not.toHaveAttribute('style', /opacity/)
+
+  await h.page.keyboard.press('Control+s')
+  await expect
+    .poll(async () => (await savedLayout(LAYOUT))?.objects.find((o) => o.id === 'a'))
+    .toMatchObject({ border: { width: 10, color: '#00ff00' }, radius: 20 })
+  await leaveEditor()
+
+  const liveObj = (await awaitWindow(STAGE.id)).locator('[data-stage-object-id="a"]')
+  await expect(liveObj).not.toHaveCSS('border-width', '0px')
+  await expect(liveObj).toHaveCSS('border-color', 'rgb(0, 255, 0)')
+  await expect(liveObj).not.toHaveCSS('border-radius', '0px')
+})
+
 test('the editor opened for a screen stops treating it as the host once another layout is open', async () => {
   await openEditor(LAYOUT, STAGE.id)
   const options = (): Promise<string[]> =>
