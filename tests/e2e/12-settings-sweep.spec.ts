@@ -168,7 +168,7 @@ test.describe('every setting round-trips', () => {
     expect(after.bible.defaultTranslation).toBe(before.bible.defaultTranslation)
     expect(after.bible.paraphrase).toEqual(before.bible.paraphrase)
     expect(after.transcription).toEqual(before.transcription)
-    expect(after.display.web.port).toBe(before.display.web.port)
+    expect(after.network.port).toBe(before.network.port)
 
     await patch({ bible: { threshold: before.bible.threshold } })
   })

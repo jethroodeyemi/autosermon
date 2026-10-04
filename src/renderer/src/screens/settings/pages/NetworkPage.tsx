@@ -171,7 +171,7 @@ export const NetworkPage: React.FC = () => {
             min={1024}
             max={65535}
             onCommit={(port) => {
-              void patchSettings({ network: { port }, display: { web: { port } } })
+              void patchSettings({ network: { port } })
               if (server.running) setPortDirty(true)
             }}
           />

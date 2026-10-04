@@ -246,7 +246,7 @@ const WebTab: React.FC = () => {
           value={settings.network.port}
           min={1024}
           max={65535}
-          onCommit={(port) => void patchSettings({ network: { port }, display: { web: { port } } })}
+          onCommit={(port) => void patchSettings({ network: { port } })}
           right={
             <Button size="sm" onClick={() => setSettingsPage('network')}>
               Network settings

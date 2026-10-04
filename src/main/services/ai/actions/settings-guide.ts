@@ -77,7 +77,6 @@ export const SETTINGS_GUIDE: Record<string, SettingGuide> = {
 
   /* Outputs */
   'display.web.enabled': g('display', 'The web display: the program in any browser on the network.'),
-  'display.web.port': g('display', 'Web display port.', { min: 1024, max: 65535 }),
   'display.web.outputId': g('display', 'The screen whose look the web display copies (null: the first that is on).'),
   'display.timer.show': g('display', 'Show the timer on the audience screens.'),
   'display.timer.fontSize': g('display', 'Timer size in pixels on a 1920×1080 screen.', { min: 20, max: 600 }),

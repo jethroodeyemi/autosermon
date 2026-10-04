@@ -78,7 +78,7 @@ const freePort = (): Promise<number> =>
 /** Starts the LAN server on a free port and returns its loopback origin. */
 async function startServerHere(): Promise<string> {
   const port = await freePort()
-  await patch({ network: { port }, display: { web: { port } } })
+  await patch({ network: { port } })
   await invoke(h.page, 'server:start')
   await expect
     .poll(async () => (await invoke<ServerStatus>(h.page, 'server:status')).running, { timeout: 15_000 })
@@ -113,7 +113,6 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  { path: ['display', 'web', 'port'], lo: 1024, hi: 65535 },
   { path: ['recovery', 'retentionDays'], lo: 0, hi: 3650 },
   { path: ['ui', 'thumbWidth'], lo: 120, hi: 640 }
 ]
@@ -169,15 +168,15 @@ test.describe('validation: numbers', () => {
     // The clamp exists so a bad value cannot make the server unstartable:
     // port 0 binds a random port nobody was told about, 99999 throws, and 80
     // needs privileges the app does not have.
-    await patch({ network: { port: 99_999 }, display: { web: { port: 99_999 } } })
+    await patch({ network: { port: 99_999 } })
     const high = (await get()).network.port
     expect(high).toBeLessThanOrEqual(65_535)
     expect(high).toBeGreaterThanOrEqual(1024)
 
-    await patch({ network: { port: 80 }, display: { web: { port: 80 } } })
+    await patch({ network: { port: 80 } })
     expect((await get()).network.port).toBeGreaterThanOrEqual(1024)
 
-    await patch({ network: { port: 9876 }, display: { web: { port: 9876 } } })
+    await patch({ network: { port: 9876 } })
   })
 
   test('numbers the settings pages bound are bounded in the service too', async () => {
@@ -769,7 +768,7 @@ test.describe('import', () => {
     expect(after.transcription.historyDays).toBeLessThanOrEqual(3650)
     expect(after.network.port).toBeGreaterThanOrEqual(1024)
     expect(['off', 'master', 'slave', 'peer']).toContain(after.network.syncMode)
-    expect(after.display.web.port).toBeLessThanOrEqual(65_535)
+    expect(after.network.port).toBeLessThanOrEqual(65_535)
 
     // And the app is still usable afterwards, which is the whole point.
     await expect.poll(() => h.page.evaluate(() => document.documentElement.dataset.theme)).toBe(after.ui.theme)

@@ -2169,7 +2169,6 @@ export interface Settings {
     displayId: number | null
     web: {
       enabled: boolean
-      port: number
       /**
        * The screen the browser display mirrors, for its theme.
        *

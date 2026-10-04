@@ -461,7 +461,6 @@ const RANGES: Array<{ path: string[]; lo: number; hi: number }> = [
   { path: ['transcription', 'silenceTimeout'], lo: 0, hi: 120 },
   { path: ['transcription', 'historyDays'], lo: 0, hi: 3650 },
   { path: ['network', 'port'], lo: 1024, hi: 65535 },
-  { path: ['display', 'web', 'port'], lo: 1024, hi: 65535 },
   // Was ['display','timerFontSize'], a path that has never existed: the bound
   // silently applied to nothing, and a hand-edited file could put 1,000,000pt
   // type on the congregation's screen.
