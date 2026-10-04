@@ -140,3 +140,22 @@ test('a screen made a movable window outlives its monitor, and keeps its place w
   expect(after.live, 'a movable window going with a monitor took the program off air').toBe(true)
   expect(await boundsOf(first.id)).toEqual(dragged)
 })
+
+test('one screen change is announced to the desk once', async () => {
+  await h.page.evaluate(() => {
+    const w = window as unknown as { __DC__?: number; autosermon: { on: (cb: (e: { type: string }) => void) => () => void } }
+    w.__DC__ = 0
+    w.autosermon.on((e) => {
+      if (e.type === 'displays:changed') w.__DC__ = (w.__DC__ ?? 0) + 1
+    })
+  })
+  const heard = (): Promise<number> => h.page.evaluate(() => (window as unknown as { __DC__?: number }).__DC__ ?? 0)
+
+  await plug(FAKE_B)
+  await h.page.waitForTimeout(1000)
+  expect(await heard(), 'plugging a monitor in').toBe(1)
+
+  await unplug(FAKE_B)
+  await h.page.waitForTimeout(1000)
+  expect(await heard(), 'taking it out again').toBe(2)
+})

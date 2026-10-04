@@ -915,7 +915,7 @@ const relocate = async (): Promise<void> => {
 const onDisplaysChanged = (): void => {
   if (!ctx) return
   const all = displays()
-  ctx.emit({ type: 'displays:changed', displays: all })
+  // The desk is told once, by windows.ts, when it has settled its own windows.
 
   const connected = new Set(all.map((d) => d.id))
   // The monitors as they were before this change; ensureOutputs() moves it on.
