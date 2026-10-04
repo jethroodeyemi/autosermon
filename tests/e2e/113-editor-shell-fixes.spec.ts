@@ -641,3 +641,59 @@ test('a copy of a linked text box is not linked, so the other slides are not ove
   await expect.poll(() => layerIds(scope)).toHaveLength(5)
   await expect(linked).not.toBeChecked()
 })
+
+/* ----------------------------------------------------------- title bar */
+
+test.describe('the title bar’s menus', () => {
+  test.skip(process.platform === 'darwin', 'A Mac keeps its menus at the top of the screen.')
+
+  const bar = (): Locator => h.page.getByRole('menubar', { name: 'Application menu' })
+  const menuButton = (name: string): Locator => bar().getByRole('menuitem', { name, exact: true })
+  const dropdown = (name: string): Locator => h.page.getByRole('menu', { name, exact: true })
+
+  test('an open menu reads its arrows and Escape, and the editor behind it keeps its layer and its place', async () => {
+    const scope = await openItemEditor()
+    await pickRows(scope, [`${P}-a`])
+    await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`])
+
+    await menuButton('File').click()
+    await expect(dropdown('File')).toBeVisible()
+    await h.page.keyboard.press('ArrowDown')
+    await expect(dropdown('File').locator('[class*="menuItemActive"]'), 'the arrow did not move down the menu').toHaveCount(1)
+    await h.page.waitForTimeout(300)
+    expect(await unsaved(scope).count(), 'the arrow that was for the menu nudged the layer').toBe(0)
+
+    // Escape closes the menu and goes no further: the editor is still open, on the same layer.
+    await h.page.keyboard.press('Escape')
+    await expect(dropdown('File')).toBeHidden()
+    await h.page.waitForTimeout(300)
+    await expect(editor(), 'Escape for the menu closed the editor').toBeVisible()
+    expect(await pickedRows(scope)).toEqual([`${P}-a`])
+
+    // With the menu shut the same arrow is the editor's again.
+    await h.page.keyboard.press('ArrowDown')
+    await expect(unsaved(scope)).toBeVisible()
+  })
+
+  test('Alt and H opens Help and leaves the Hand tool as it was', async () => {
+    const scope = await openItemEditor()
+    const hand = scope.getByRole('button', { name: 'Hand', exact: true })
+    await expect(hand).toHaveAttribute('aria-pressed', 'false')
+
+    // Once a menu has been opened and shut the bar listens again, behind the editor.
+    await menuButton('File').click()
+    await expect(dropdown('File')).toBeVisible()
+    await h.page.keyboard.press('Escape')
+    await expect(dropdown('File')).toBeHidden()
+
+    await h.page.keyboard.press('Alt+h')
+    await expect(dropdown('Help'), 'Alt+H did not open the Help menu').toBeVisible()
+    await expect(hand, 'Alt+H switched the Hand tool').toHaveAttribute('aria-pressed', 'false')
+
+    await h.page.keyboard.press('Escape')
+    await expect(dropdown('Help')).toBeHidden()
+    // With no menu open, H alone is still the Hand tool.
+    await h.page.keyboard.press('h')
+    await expect(hand).toHaveAttribute('aria-pressed', 'true')
+  })
+})
