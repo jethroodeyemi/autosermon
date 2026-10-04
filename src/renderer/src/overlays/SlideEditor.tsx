@@ -336,7 +336,9 @@ const cloneLayer = (l: Layer): Layer => ({
   ...l,
   id: newId(),
   name: `${l.name} copy`,
-  rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 }
+  rect: { ...l.rect, x: l.rect.x + 24, y: l.rect.y + 24 },
+  // A copy on the same slide is a second box, not the linked one: two boxes sharing a key would overwrite each other across the deck.
+  ...(l.kind === 'text' ? { linkedKey: null } : {})
 })
 
 /* ============================================================== shell */
@@ -1246,8 +1248,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       // The exporter reads the library, so unsaved edits are written first —
       // otherwise the PNGs would not match what is on the canvas.
       if (dirty) await saveNow(false)
-      const res = await window.autosermon['doc:exportSlideImages'](item.id)
-      if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+      // The export says where it went in its own toast.
+      await window.autosermon['doc:exportSlideImages'](item.id)
     } catch (err) {
       push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
     } finally {
@@ -1723,17 +1725,24 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
               return l
             }, `fill:${primaryLayer.id}`)
           }}
-          onStroke={(stroke) => {
+          onStroke={(stroke, coalesce) => {
             if (!primaryLayer) return
-            updateLayer(primaryLayer.id, (l) => {
-              if (l.kind === 'shape') return { ...l, stroke }
-              if (l.kind === 'text' || l.kind === 'timer') return { ...l, style: { ...l.style, stroke } } as Layer
-              return l
-            })
+            updateLayer(
+              primaryLayer.id,
+              (l) => {
+                if (l.kind === 'shape') return { ...l, stroke }
+                if (l.kind === 'text' || l.kind === 'timer') return { ...l, style: { ...l.style, stroke } } as Layer
+                return l
+              },
+              coalesce
+            )
           }}
-          onRadius={(radius) =>
-            primaryLayer && updateLayer(primaryLayer.id, (l) =>
-              l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' ? ({ ...l, radius } as Layer) : l
+          onRadius={(radius, coalesce) =>
+            primaryLayer &&
+            updateLayer(
+              primaryLayer.id,
+              (l) => (l.kind === 'shape' || l.kind === 'image' || l.kind === 'video' ? ({ ...l, radius } as Layer) : l),
+              coalesce
             )
           }
           onMedia={(patch, coalesce) =>
@@ -1764,7 +1773,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           slide={slide}
           media={media}
           highlightColor={highlightColor}
-          hasTextLayer={layers.some((l) => l.kind === 'text')}
+          hasHighlights={layers.some((l) => l.kind === 'text' && l.highlights.length > 0)}
           onMeta={(patch, coalesce) => commit((d) => ({ ...d, ...patch }), coalesce)}
           onBackground={(background: Background, coalesce?: string) =>
             updateSlideAt(slideIndex, (sl) => ({ ...sl, background }), coalesce)
