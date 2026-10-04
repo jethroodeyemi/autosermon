@@ -260,6 +260,16 @@ const nowStamp = (): number => Date.now()
 
 const isE2E = (): boolean => process.env.AUTOSERMON_E2E === '1'
 
+/** A spec's answer to a file picker: JSON paths in the environment, none meaning "cancelled". */
+const e2ePickedPaths = (): string[] => {
+  try {
+    const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
+    return Array.isArray(stub) ? stub.filter((p): p is string => typeof p === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 /** Deterministic output root used instead of an OS dialog under test. */
 const e2eDir = (): string => join(tmpdir(), 'autosermon-e2e-out')
 
@@ -2917,6 +2927,8 @@ const mod: ServiceModule = {
         created.templates.length +
         created.schedules.length
 
+      // Nothing made and nothing said would leave the operator with no answer at all.
+      if (total === 0 && problems.length === 0) problems.push('Nothing could be imported from that file.')
       if (total > 0) {
         ctx.toast('success', `Imported ${total} item${total === 1 ? '' : 's'} from ${paths.length} file${paths.length === 1 ? '' : 's'}.`)
       }
@@ -2942,12 +2954,14 @@ const mod: ServiceModule = {
     ctx.handle('service:import', async (paths, options) => {
       let chosen = Array.isArray(paths) ? paths.filter((p): p is string => typeof p === 'string') : []
       if (chosen.length === 0) {
-        if (isE2E()) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
-        chosen = await openDialogFor(ctx, {
-          title: 'Import a service',
-          properties: ['openFile', 'multiSelections'],
-          filters: SERVICE_FILTERS
-        })
+        // Under a spec the picker answers from the environment, so + Add content → Import a service… can be driven.
+        chosen = isE2E()
+          ? e2ePickedPaths()
+          : await openDialogFor(ctx, {
+              title: 'Import a service',
+              properties: ['openFile', 'multiSelections'],
+              filters: SERVICE_FILTERS
+            })
       }
       if (chosen.length === 0) return { ok: false, created: emptyCreated(), warnings: ['Cancelled'] }
 
@@ -3343,13 +3357,7 @@ const mod: ServiceModule = {
     ctx.handle('doc:openDialog', async (filters, multi) => {
       if (isE2E()) {
         // A spec hands the dialog its answer as JSON paths; with none, it is cancelled.
-        let paths: string[] = []
-        try {
-          const stub = JSON.parse(process.env.AUTOSERMON_E2E_OPEN_PATHS ?? '[]') as unknown
-          if (Array.isArray(stub)) paths = stub.filter((p): p is string => typeof p === 'string')
-        } catch {
-          paths = []
-        }
+        const paths = e2ePickedPaths()
         return { canceled: paths.length === 0, paths } satisfies OpenDialogResult
       }
       const safeFilters = Array.isArray(filters)

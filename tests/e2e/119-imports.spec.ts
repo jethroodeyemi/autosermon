@@ -1,0 +1,350 @@
+/**
+ * "+ Add content" import paths and Paste on the Presentation screen.
+ *
+ * Driven the way an operator does it: the menu, the "Import into" question, the
+ * file picker (answered by the environment, since a native dialog cannot be
+ * clicked), and the clipboard of the machine. Each case checks what ended up in
+ * the library, not that a function ran.
+ */
+import { expect, test, type Locator } from '@playwright/test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { goTo, invoke, launch, type Harness } from './helpers'
+import type { LibrarySnapshot } from '../../src/shared/ipc'
+import type { Slide } from '../../src/shared/types'
+
+let h: Harness
+let scratch: string
+const MOD = process.platform === 'darwin' ? 'Meta' : 'Control'
+const FIXTURES = join(__dirname, '..', 'unit', 'fixtures')
+
+const snapshot = (): Promise<LibrarySnapshot> => invoke<LibrarySnapshot>(h.page, 'library:snapshot')
+const toasts = (): Locator => h.page.getByRole('status')
+
+test.beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), 'autosermon-119i-'))
+  h = await launch()
+  await goTo(h.page, 'service')
+})
+test.afterAll(async () => {
+  await h?.close()
+  rmSync(scratch, { recursive: true, force: true })
+})
+
+/** Answers the next file picker with these paths (or cancels it when none). */
+async function pick(paths: string[]): Promise<void> {
+  await h.app.evaluate((_, p) => {
+    if (p) process.env.AUTOSERMON_E2E_OPEN_PATHS = p
+    else delete process.env.AUTOSERMON_E2E_OPEN_PATHS
+  }, paths.length ? JSON.stringify(paths) : '')
+}
+
+const textOf = (slide: Slide): string =>
+  slide.layers.map((l) => (l.kind === 'text' ? l.text : '')).join('\n').trim()
+
+async function addContent(entry: string): Promise<void> {
+  await h.page.getByRole('button', { name: /Add content/ }).first().click()
+  await h.page.getByRole('menuitem', { name: entry, exact: true }).click()
+}
+
+const clipboard = (): Promise<string> => h.app.evaluate(({ clipboard: c }) => c.readText())
+const setClipboard = (text: string): Promise<void> => h.app.evaluate(({ clipboard: c }, t) => c.writeText(t), text)
+
+test.describe('paste', () => {
+  let itemId: string
+  const cards = (): Locator => h.page.locator('[data-slide-index]')
+  const slideTexts = async (): Promise<string[]> =>
+    ((await snapshot()).items.find((i) => i.id === itemId)?.slides ?? []).map(textOf)
+
+  test.beforeAll(async () => {
+    const made = await invoke<{ slides: Slide[] }>(h.page, 'doc:importText', 'alpha slide\n\nbeta slide\n\ngamma slide', null)
+    expect(made.slides).toHaveLength(3)
+    itemId = await h.page.evaluate(async (s) => {
+      const store = (window as unknown as {
+        __STORE__: {
+          getState: () => {
+            createItem: (p: unknown) => Promise<{ id: string }>
+            addNewSlides: (id: string, slides: unknown[]) => Promise<void>
+            setActiveItem: (id: string) => void
+          }
+        }
+      }).__STORE__
+      const item = await store.getState().createItem({ name: '119 Paste item', playlistId: null })
+      await store.getState().addNewSlides(item.id, s)
+      store.getState().setActiveItem(item.id)
+      return item.id
+    }, made.slides)
+    await expect(cards()).toHaveCount(3)
+  })
+
+  test('Paste with nothing copied says so and adds nothing', async () => {
+    await setClipboard('')
+    await cards().first().click()
+    await h.page.keyboard.press(`${MOD}+v`)
+    await expect(toasts().filter({ hasText: 'Nothing to paste' }).last()).toBeVisible()
+    expect(await slideTexts()).toHaveLength(3)
+  })
+
+  test('Copy then Paste duplicates the slide', async () => {
+    await cards().nth(1).click()
+    await h.page.keyboard.press(`${MOD}+c`)
+    await expect(toasts().filter({ hasText: 'Slide copied' }).last()).toBeVisible()
+    expect(await clipboard(), 'the slide\'s words were not put on the clipboard').toBe('beta slide')
+
+    await h.page.keyboard.press(`${MOD}+v`)
+    await expect(toasts().filter({ hasText: 'Pasted 1 slide' }).last()).toBeVisible()
+    await expect.poll(slideTexts, { timeout: 6000 }).toHaveLength(4)
+    expect((await slideTexts()).filter((t) => t === 'beta slide')).toHaveLength(2)
+  })
+
+  test('text copied somewhere else after a slide is what Paste inserts', async () => {
+    await cards().first().click()
+    await h.page.keyboard.press(`${MOD}+c`)
+    await expect(toasts().filter({ hasText: 'Slide copied' }).last()).toBeVisible()
+
+    // The operator copies a line from another window.
+    await setClipboard('A line from the sermon notes')
+    await cards().first().click()
+    await h.page.keyboard.press(`${MOD}+v`)
+    await expect(toasts().filter({ hasText: 'Pasted as a new slide' }).last()).toBeVisible()
+    await expect
+      .poll(async () => (await slideTexts()).includes('A line from the sermon notes'), { timeout: 6000 })
+      .toBe(true)
+    const texts = await slideTexts()
+    expect(texts, 'the old copy was pasted instead of what is on the clipboard').toHaveLength(5)
+    expect(texts.filter((t) => t === 'alpha slide'), 'the copied slide was pasted').toHaveLength(1)
+  })
+
+  test('the grid menu pastes text from the clipboard', async () => {
+    await setClipboard('Pasted through the menu')
+    // The grid's own menu, on empty space below the cards.
+    const grid = h.page.locator('[data-tour="slides"]')
+    const box = await grid.boundingBox()
+    expect(box, 'the slide grid has no box').toBeTruthy()
+    await grid.click({ button: 'right', position: { x: box!.width - 6, y: box!.height - 6 } })
+    await h.page.getByRole('menuitem', { name: /Paste slide/ }).click()
+    await expect
+      .poll(async () => (await slideTexts()).includes('Pasted through the menu'), { timeout: 6000 })
+      .toBe(true)
+  })
+
+  test('Copy slides on an item puts all its slides on the clipboard and Paste adds them', async () => {
+    const before = (await slideTexts()).length
+    await h.page.getByRole('button', { name: 'Service item options' }).click()
+    await h.page.getByRole('menuitem', { name: 'Copy slides' }).click()
+    await expect(toasts().filter({ hasText: `${before} slides copied` }).last()).toBeVisible()
+    expect((await clipboard()).split('\n\n')).toHaveLength(before)
+
+    await cards().first().click()
+    await h.page.keyboard.press(`${MOD}+v`)
+    await expect(toasts().filter({ hasText: `Pasted ${before} slides` }).last()).toBeVisible()
+    await expect.poll(async () => (await slideTexts()).length, { timeout: 6000 }).toBe(before * 2)
+  })
+})
+
+test.describe('Song files…', () => {
+  const lyrics = (dir: string, name: string, text: string): string => {
+    mkdirSync(dir, { recursive: true })
+    const file = join(dir, name)
+    writeFileSync(file, text)
+    return file
+  }
+
+  test('a lyrics file becomes a song in the folder and playlist chosen', async () => {
+    const file = lyrics(
+      scratch,
+      '119 Plain Lyrics.txt',
+      'Amazing grace how sweet the sound\nThat saved a wretch like me\n\nI once was lost but now am found\nWas blind but now I see'
+    )
+    const before = await snapshot()
+    const known = new Set(before.items.map((i) => i.id))
+    const songs = before.folders.find((f) => f.name === 'Songs')!
+    const playlist = before.playlists[0]
+    await pick([file])
+
+    await goTo(h.page, 'service')
+    await addContent('Song files…')
+    const ask = h.page.getByRole('dialog', { name: 'Import into' })
+    await expect(ask).toBeVisible()
+    await ask.locator('select[aria-label="Library folder"]').selectOption(songs.id)
+    await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
+    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+
+    // Settled: the song is made, is a song, and is in the playlist.
+    await expect
+      .poll(
+        async () => {
+          const s = await snapshot()
+          const m = s.items.find((i) => !known.has(i.id))
+          return Boolean(m && m.kind === 'song' && m.folderId === songs.id && s.playlists.find((x) => x.id === playlist.id)?.itemIds.includes(m.id))
+        },
+        { timeout: 15_000 }
+      )
+      .toBe(true)
+    await expect(toasts().filter({ hasText: 'Imported 1 item' }).first()).toBeVisible()
+    await h.page.waitForTimeout(500)
+    expect(await toasts().filter({ hasText: /^Imported/ }).count(), 'the import was announced twice').toBe(1)
+    const after = await snapshot()
+    const made = after.items.filter((i) => !known.has(i.id))
+    expect(made).toHaveLength(1)
+    expect(made[0].name).toBe('119 Plain Lyrics')
+    expect(made[0].kind, 'a song file was filed as a presentation').toBe('song')
+    expect(made[0].folderId).toBe(songs.id)
+    expect(made[0].slides.length).toBeGreaterThan(0)
+    expect(after.playlists.find((p) => p.id === playlist.id)!.itemIds).toContain(made[0].id)
+    expect(await h.page.evaluate(() => (window as unknown as { __STORE__: { getState: () => { activeItemId: string } } }).__STORE__.getState().activeItemId)).toBe(
+      made[0].id
+    )
+  })
+
+  test('several files make several songs', async () => {
+    const one = lyrics(scratch, '119 Many One.txt', 'Holy holy holy\nLord God almighty')
+    const two = lyrics(scratch, '119 Many Two.txt', 'Great is thy faithfulness\nO God my father')
+    const before = await snapshot()
+    const known = new Set(before.items.map((i) => i.id))
+    await pick([one, two])
+
+    await addContent('Song files…')
+    const ask = h.page.getByRole('dialog', { name: 'Import into' })
+    await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect
+      .poll(async () => (await snapshot()).items.filter((i) => !known.has(i.id) && i.kind === 'song').map((i) => i.name).sort(), {
+        timeout: 15_000
+      })
+      .toEqual(['119 Many One', '119 Many Two'])
+  })
+
+  test('a file already read as a song stays one', async () => {
+    const file = lyrics(scratch, '119 Labelled.txt', '[Verse 1]\nLine one of the verse\nLine two of the verse\n\n[Chorus]\nSing it out')
+    const known = new Set((await snapshot()).items.map((i) => i.id))
+    await pick([file])
+    await addContent('Song files…')
+    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect
+      .poll(async () => (await snapshot()).items.find((i) => !known.has(i.id))?.kind, { timeout: 15_000 })
+      .toBe('song')
+    const made = (await snapshot()).items.find((i) => !known.has(i.id))!
+    expect(made.slides.some((s) => s.group)).toBe(true)
+  })
+
+  test('cancelling the question or the picker imports nothing', async () => {
+    const file = lyrics(scratch, '119 Never.txt', 'Never imported\nNot at all')
+    const before = (await snapshot()).items.length
+
+    await pick([file])
+    await addContent('Song files…')
+    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Cancel' }).click()
+    await expect(h.page.getByRole('dialog', { name: 'Import into' })).toHaveCount(0)
+
+    // The question answered, the picker cancelled.
+    await pick([])
+    await addContent('Song files…')
+    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await expect(h.page.getByRole('dialog', { name: 'Import into' })).toHaveCount(0)
+    await h.page.waitForTimeout(500)
+    expect((await snapshot()).items.length).toBe(before)
+    expect(await toasts().filter({ hasText: /Cancelled|failed/i }).count(), 'cancelling raised an error').toBe(0)
+  })
+
+  test('a file that holds nothing readable says so', async () => {
+    const file = lyrics(scratch, '119 Empty.txt', '')
+    const before = (await snapshot()).items.length
+    await pick([file])
+    await addContent('Song files…')
+    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    const why = toasts().filter({ hasText: '119 Empty.txt' })
+    await expect(why.first()).toBeVisible({ timeout: 15_000 })
+    await h.page.waitForTimeout(500)
+    expect(await why.count(), 'the problem was reported twice').toBe(1)
+    expect((await snapshot()).items.length).toBe(before)
+  })
+})
+
+test.describe('PowerPoint…', () => {
+  test('cancelling the picker imports nothing', async () => {
+    const before = (await snapshot()).items.length
+    await pick([])
+    await addContent('PowerPoint…')
+    await h.page.getByRole('dialog', { name: 'Import into' }).getByRole('button', { name: 'Continue', exact: true }).click()
+    await h.page.waitForTimeout(600)
+    expect((await snapshot()).items.length).toBe(before)
+    expect(await toasts().filter({ hasText: /Cancelled|failed/i }).count()).toBe(0)
+  })
+
+  test('a deck is a presentation in the playlist chosen', async () => {
+    const before = await snapshot()
+    const known = new Set(before.items.map((i) => i.id))
+    const playlist = before.playlists[0]
+    await pick([join(__dirname, 'fixtures', 'faith-sermon.pptx')])
+    try {
+      await addContent('PowerPoint…')
+      const ask = h.page.getByRole('dialog', { name: 'Import into' })
+      await ask.locator('select[aria-label="Playlist"]').selectOption(playlist.id)
+      await ask.getByRole('button', { name: 'Continue', exact: true }).click()
+      await expect
+        .poll(
+          async () => {
+            const s = await snapshot()
+            const m = s.items.find((i) => !known.has(i.id))
+            return Boolean(m && s.playlists.find((x) => x.id === playlist.id)?.itemIds.includes(m.id))
+          },
+          { timeout: 60_000 }
+        )
+        .toBe(true)
+      const after = await snapshot()
+      const made = after.items.find((i) => !known.has(i.id))!
+      expect(made.kind).toBe('presentation')
+      expect(after.playlists.find((p) => p.id === playlist.id)!.itemIds).toContain(made.id)
+    } finally {
+      await pick([])
+    }
+  })
+})
+
+test.describe('Import a service…', () => {
+  test('cancelling the picker changes nothing and shows no error', async () => {
+    const before = await snapshot()
+    await pick([])
+    await addContent('Import a service…')
+    await h.page.waitForTimeout(600)
+    const after = await snapshot()
+    expect(after.playlists.length).toBe(before.playlists.length)
+    expect(after.items.length).toBe(before.items.length)
+    expect(await toasts().filter({ hasText: /Cancelled|could not/i }).count()).toBe(0)
+  })
+
+  test('a run sheet makes a playlist per service and opens the first', async () => {
+    const before = await snapshot()
+    const known = new Set(before.playlists.map((p) => p.id))
+    await pick([join(FIXTURES, 'order-of-service.pdf'), join(FIXTURES, 'songs-first-service.pdf')])
+    try {
+      await addContent('Import a service…')
+      await expect
+        .poll(async () => (await snapshot()).playlists.filter((p) => !known.has(p.id)).length, { timeout: 30_000 })
+        .toBeGreaterThanOrEqual(2)
+      const made = (await snapshot()).playlists.filter((p) => !known.has(p.id))
+      const names = made.map((p) => p.name).join('|')
+      expect(names).toMatch(/1st Service/)
+      expect(names).toMatch(/2nd Service/)
+      const active = await h.page.evaluate(
+        () => (window as unknown as { __STORE__: { getState: () => { activePlaylistId: string | null } } }).__STORE__.getState().activePlaylistId
+      )
+      expect(made.map((p) => p.id), 'the operator was not taken to a service that was read').toContain(active)
+    } finally {
+      await pick([])
+    }
+  })
+
+  test('a file that is not a service is reported', async () => {
+    const file = join(scratch, '119 not a service.txt')
+    writeFileSync(file, '')
+    await pick([file])
+    try {
+      await addContent('Import a service…')
+      await expect(toasts().filter({ hasText: /119 not a service|service|read/i }).last()).toBeVisible({ timeout: 15_000 })
+    } finally {
+      await pick([])
+    }
+  })
+})

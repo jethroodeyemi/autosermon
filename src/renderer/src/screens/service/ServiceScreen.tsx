@@ -79,6 +79,10 @@ const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
 
 const QUICK_OUTPUTS = 'Quick outputs'
 
+/** The colours the importers give a presentation and a song. */
+const PRESENTATION_COLOR = '#8b9cf5'
+const SONG_COLOR = '#e0407a'
+
 /** Song files the importers read as songs; see importers.ts. */
 const SONG_FILES = { name: 'Song files', extensions: ['txt', 'md', 'xml', 'pro', 'pro6', 'pro5', 'pdf', 'docx'] }
 
@@ -90,6 +94,18 @@ const ITEM_TYPES: Array<{ kind: ItemKind; label: string }> = [
 
 /** Slides copied inside the app keep their full fidelity, unlike text on the OS clipboard. */
 let slideClipboard: Slide[] = []
+/** What that copy wrote to the OS clipboard: a different clipboard now means something newer was copied. */
+let slideClipboardText = ''
+
+const clipboardText = (text: string): string => text.replace(/\r\n/g, '\n').trim()
+
+/** Copies slides: whole inside the app, as their text for everything else. */
+function copySlideObjects(slides: Slide[]): void {
+  slideClipboard = slides
+  const text = slides.map(slideText).filter(Boolean).join('\n\n')
+  slideClipboardText = clipboardText(text)
+  void window.autosermon['system:clipboardWrite'](text)
+}
 
 const replaceFirstText = (slide: Slide, text: string): Slide => {
   let done = false
@@ -310,8 +326,7 @@ export const ServiceScreen: React.FC = () => {
       if (!item) return
       const picked = indices.map((i) => item.slides[i]).filter(Boolean)
       if (picked.length === 0) return
-      slideClipboard = picked
-      void window.autosermon['system:clipboardWrite'](picked.map(slideText).filter(Boolean).join('\n\n'))
+      copySlideObjects(picked)
       push('info', picked.length === 1 ? 'Slide copied.' : `${picked.length} slides copied.`)
     },
     [item, push]
@@ -320,12 +335,17 @@ export const ServiceScreen: React.FC = () => {
   const pasteSlides = useCallback(
     async (at?: number): Promise<void> => {
       if (!item) return
-      if (slideClipboard.length) {
+      const text = clipboardText(await window.autosermon['system:clipboardRead']())
+      /*
+       * Copied slides win only while the clipboard still holds what they wrote.
+       * Text copied from anywhere else since is what was meant, and used to be
+       * ignored for the slides copied minutes before.
+       */
+      if (slideClipboard.length && text === slideClipboardText) {
         await addSlides(item.id, slideClipboard.map(cloneSlide), at)
         push('success', `Pasted ${slideClipboard.length} slide${slideClipboard.length === 1 ? '' : 's'}.`)
         return
       }
-      const text = (await window.autosermon['system:clipboardRead']()).trim()
       if (!text) {
         push('info', 'Nothing to paste.')
         return
@@ -552,8 +572,7 @@ export const ServiceScreen: React.FC = () => {
       {
         label: 'Copy slides',
         onSelect: () => {
-          slideClipboard = target.slides
-          void window.autosermon['system:clipboardWrite'](target.slides.map(slideText).filter(Boolean).join('\n\n'))
+          copySlideObjects(target.slides)
           push('info', `${target.slides.length} slides copied.`)
         }
       },
@@ -610,7 +629,7 @@ export const ServiceScreen: React.FC = () => {
    * to whatever the import produced.
    */
   const importDocuments = useCallback(
-    async (destination?: Destination, only?: { name: string; extensions: string[] }): Promise<void> => {
+    async (destination?: Destination, only?: { name: string; extensions: string[] }, kind?: ItemKind): Promise<void> => {
       try {
         // A kind of file asked for by name gets a picker showing only that kind.
         let paths: string[] | undefined
@@ -619,14 +638,23 @@ export const ServiceScreen: React.FC = () => {
           if (picked.canceled || picked.paths.length === 0) return
           paths = picked.paths
         }
+        // The import says what went wrong itself, in a toast of its own.
         const res = await window.autosermon['doc:import'](paths)
-        if (!res.ok) {
-          if (res.error) push('error', res.error)
-          return
-        }
+        if (!res.ok) return
         // The new items first: updateItem skips one it has not loaded, so filing
         // before this left every import in its default folder.
         await refreshLibrary()
+        /*
+         * Song files are songs. A lyrics file without section labels is read as
+         * a presentation, and only a song is followed while the service runs.
+         */
+        if (kind === 'song') {
+          for (const id of res.created.items) {
+            await updateItem(id, (it) =>
+              it.kind === 'song' ? it : { ...it, kind: 'song', color: it.color === PRESENTATION_COLOR ? SONG_COLOR : it.color }
+            )
+          }
+        }
         if (destination) {
           for (const id of res.created.items) {
             await updateItem(id, (it) => ({ ...it, folderId: destination.folderId }))
@@ -639,8 +667,7 @@ export const ServiceScreen: React.FC = () => {
             }
           }
         }
-        const created = res.created.items.length
-        push('success', created ? `Imported ${created} item${created === 1 ? '' : 's'}.` : 'Import finished.')
+        // The import already said what it made; a second toast here repeated it.
         if (res.created.items[0]) setActiveItem(res.created.items[0])
       } catch (err) {
         push('error', `Import failed. ${err instanceof Error ? err.message : ''}`.trim())
@@ -680,7 +707,7 @@ export const ServiceScreen: React.FC = () => {
         title: 'Import into',
         what: 'Imported',
         kind,
-        run: (destination) => importDocuments(destination, only)
+        run: (destination) => importDocuments(destination, only, kind)
       }),
     [importDocuments]
   )
