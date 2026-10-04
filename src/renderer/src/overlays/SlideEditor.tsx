@@ -1719,7 +1719,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         <InspectorLayers
           layers={selectedLayers}
           onAlign={(edge) => {
-            const next = aligned(layers, selection, edge, { w: surface.width, h: surface.height })
+            // The slide's own size: layers are placed in it whatever surface the canvas is drawn for.
+            const next = aligned(layers, selection, edge, { w: CANVAS.width, h: CANVAS.height })
             if (next !== layers) setLayers(next)
           }}
           onOpacity={(opacity) =>

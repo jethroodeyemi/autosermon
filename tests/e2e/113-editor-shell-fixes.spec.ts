@@ -132,6 +132,8 @@ async function reset(): Promise<void> {
     s.setActiveItem(id)
     s.setScreen('service')
     await s.clearLive()
+    // The canvas size the last test chose is remembered by the editor.
+    window.localStorage.removeItem('autosermon.editor.prefs')
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
   }, ITEM)
   await expect.poll(async () => (await storeState<Prop[]>(h.page, 'props')).some((p) => p.id === PROP)).toBe(true)
@@ -385,3 +387,99 @@ for (const c of DIALOGS) {
     await expect.poll(wall, 'the control key did not move the deck either').toBe(`${ITEM}:1`)
   })
 }
+
+/* --------------------------------------------------------------- align */
+
+/** Picks layers from the list the way a user does: a click, then Ctrl-clicks. */
+async function pickRows(scope: Locator, ids: string[]): Promise<void> {
+  for (const [n, id] of ids.entries()) {
+    await scope.locator(`[data-editor-layer="${id}"] button[class*="layerMain"]`).click({ modifiers: n === 0 ? [] : ['Control'] })
+  }
+}
+
+const saveButton = (scope: Locator): Locator => scope.getByRole('button', { name: 'Save', exact: true })
+
+test('Align puts a layer against the slide, whatever canvas size is chosen', async () => {
+  // B is locked, so the pair aligns A alone: against the slide, not against B.
+  const item = seedItem()
+  item.slides[0].layers = item.slides[0].layers.map((l) => (l.id === `${P}-b` ? ({ ...l, locked: true } as Layer) : l))
+  await invoke(h.page, 'library:saveItem', item)
+  await h.page.evaluate(() => (window as unknown as Win).__STORE__.getState().refreshLibrary())
+
+  const scope = await openItemEditor()
+  await scope.getByRole('button', { name: 'Canvas', exact: true }).click()
+  await scope.getByLabel('Canvas size').selectOption('uhd')
+  await expect(scope.getByText('3840×2160', { exact: true })).toBeVisible()
+
+  await pickRows(scope, [`${P}-a`, `${P}-b`])
+  await expect(scope.getByText('2 layers selected')).toBeVisible()
+  await scope.getByRole('button', { name: 'Align right' }).click()
+  await saveButton(scope).click()
+  await expect(toast('Saved 2 slides')).toBeVisible()
+
+  const saved = (await savedItem()).slides[0].layers
+  expect(saved.find((l) => l.id === `${P}-a`)?.rect.x, 'A is not against the right edge of the 1920 wide slide').toBe(1920 - 300)
+  expect(saved.find((l) => l.id === `${P}-b`)?.rect.x, 'the locked layer moved').toBe(700)
+})
+
+/* -------------------------------------------------------------- canvas */
+
+/** Where a point of the 1920 by 1080 slide is on the screen (the default canvas size draws it at the frame's size). */
+async function onScreen(x: number, y: number): Promise<{ x: number; y: number }> {
+  const box = await h.page.locator('[class*="frameClip"]').first().boundingBox()
+  if (!box) throw new Error('the canvas is not on screen')
+  const k = box.width / 1920
+  return { x: box.x + x * k, y: box.y + y * k }
+}
+
+const pickedRows = (scope: Locator): Promise<string[]> =>
+  scope.locator('[data-editor-layer][data-selected]').evaluateAll((els) => els.map((el) => el.getAttribute('data-editor-layer') ?? ''))
+
+// Layer A sits at 100,500 and is 300 by 200; B is 700,500, same size.
+const INSIDE_A = [250, 600] as const
+const INSIDE_B = [850, 600] as const
+
+test('a click on a layer, with the hand not quite still, does not make unsaved work', async () => {
+  const scope = await openItemEditor()
+  const at = await onScreen(...INSIDE_A)
+  await h.page.mouse.move(at.x, at.y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(at.x + 1, at.y + 1)
+  await h.page.mouse.move(at.x + 2, at.y)
+  await h.page.mouse.up()
+
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`])
+  expect(await unsaved(scope).count(), 'a click marked the slide unsaved').toBe(0)
+  expect(await scope.getByRole('button', { name: 'Undo' }).isDisabled(), 'a click made an undo step').toBe(true)
+
+  // A drag that goes somewhere still moves the layer.
+  await h.page.mouse.move(at.x, at.y)
+  await h.page.mouse.down()
+  await h.page.mouse.move(at.x + 40, at.y + 10, { steps: 6 })
+  await h.page.mouse.move(at.x + 120, at.y + 10, { steps: 6 })
+  await h.page.mouse.up()
+  await expect(unsaved(scope)).toBeVisible()
+  await saveButton(scope).click()
+  await expect(toast('Saved 2 slides')).toBeVisible()
+  const moved = (await savedItem()).slides[0].layers.find((l) => l.id === `${P}-a`)
+  expect(moved?.rect.x, 'the drag did not move the layer to the right').toBeGreaterThan(100)
+})
+
+test('Ctrl-clicking a picked layer on the canvas takes it out of the selection', async () => {
+  const scope = await openItemEditor()
+  await pickRows(scope, [`${P}-a`, `${P}-b`])
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
+
+  const a = await onScreen(...INSIDE_A)
+  await h.page.keyboard.down('Control')
+  await h.page.mouse.click(a.x, a.y)
+  await h.page.keyboard.up('Control')
+  await expect.poll(() => pickedRows(scope), 'A was not taken out of the selection').toEqual([`${P}-b`])
+
+  // And Ctrl-clicking one that is not picked adds it.
+  await h.page.keyboard.down('Control')
+  await h.page.mouse.click(a.x, a.y)
+  await h.page.keyboard.up('Control')
+  await expect.poll(() => pickedRows(scope)).toEqual([`${P}-a`, `${P}-b`])
+  expect(await unsaved(scope).count(), 'picking layers marked the slide unsaved').toBe(0)
+})
