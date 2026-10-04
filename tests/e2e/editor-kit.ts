@@ -143,6 +143,19 @@ export interface LayerProbe {
   polygon: { points: string; stroke: string; strokeWidth: string; fill: string } | null
   /** The shape element's computed border and radius (rectangles, circles). */
   shape: { borderTopWidth: string; borderTopColor: string; borderRadius: string; background: string } | null
+  /** An icon layer: its glyph, colour and size. */
+  icon: { color: string; text: string; fontSize: number } | null
+  /**
+   * A picture or video layer's media element (the one MediaFrame marks `data-media="layer"`): the file it plays,
+   * its mode, its corner radius, and for a video the properties the browser holds.
+   */
+  media: {
+    tag: string
+    fit: string | null
+    src: string
+    radius: string
+    video: { autoplay: boolean; loop: boolean; muted: boolean } | null
+  } | null
   /** An HTML layer's shadow root text, and whether it has one. */
   html: { shadowText: string; hostWidth: number; hostTransform: string } | null
   /**
@@ -216,7 +229,22 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
       }
       const poly = wrap.querySelector('polygon')
       const html = wrap.querySelector<HTMLElement>('[data-html-layer]')
-      const shapeEl = !poly && !leafEl && !sc && !html && first ? first : null
+      const mediaEl = wrap.querySelector<HTMLElement>('[data-media="layer"]')
+      const mediaFront = mediaEl
+        ? mediaEl instanceof HTMLImageElement || mediaEl instanceof HTMLVideoElement
+          ? mediaEl
+          : mediaEl.querySelector<HTMLImageElement | HTMLVideoElement>(':scope > img:not([data-media-backdrop]), :scope > video')
+        : null
+      const iconEl =
+        first &&
+        !mediaEl &&
+        !html &&
+        !poly &&
+        getComputedStyle(first).display === 'grid' &&
+        getComputedStyle(first).placeItems.startsWith('center')
+          ? first
+          : null
+      const shapeEl = !poly && !leafEl && !sc && !html && !mediaEl && !iconEl && first ? first : null
       const timerEl =
         first && getComputedStyle(first).fontVariantNumeric.includes('tabular-nums') && first.querySelector('span') ? first : null
       const timerSpans = timerEl ? Array.from(timerEl.querySelectorAll<HTMLElement>(':scope > span')) : []
@@ -273,6 +301,25 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
               background: getComputedStyle(shapeEl).backgroundColor
             }
           : null,
+        icon: iconEl
+          ? {
+              color: getComputedStyle(iconEl).color,
+              text: iconEl.textContent ?? '',
+              fontSize: parseFloat(getComputedStyle(iconEl).fontSize)
+            }
+          : null,
+        media: mediaEl
+          ? {
+              tag: mediaEl.tagName,
+              fit: mediaEl.getAttribute('data-media-fit'),
+              src: mediaFront?.getAttribute('src') ?? '',
+              radius: getComputedStyle(mediaEl).borderTopLeftRadius,
+              video:
+                mediaFront instanceof HTMLVideoElement
+                  ? { autoplay: mediaFront.autoplay, loop: mediaFront.loop, muted: mediaFront.muted }
+                  : null
+            }
+          : null,
         html: html
           ? {
               shadowText: html.shadowRoot?.textContent ?? '',
@@ -295,6 +342,65 @@ export function probeLayer(page: Page, scope: string, id: string): Promise<Layer
     },
     [scope, id, BOX_PROPS] as const
   ) as Promise<LayerProbe | null>
+}
+
+export interface SlideProbe {
+  /** The slide's own box: what its background is painted on. */
+  backgroundColor: string
+  backgroundImage: string
+  backgroundSize: string
+  /** The dim overlay's alpha, or null when the slide has none. */
+  dim: number | null
+  /** A background painted as an element of its own (a video, or a picture in Scale + Blur or Custom Fit). */
+  media: { tag: string; fit: string | null; src: string; video: { autoplay: boolean; loop: boolean; muted: boolean } | null } | null
+}
+
+/** What the page paints for the slide itself (its background and dim) under `scope`, or null when it paints no slide. */
+export function probeSlide(page: Page, scope: string): Promise<SlideProbe | null> {
+  return page.evaluate((sel) => {
+    const scopeEl = document.querySelector(sel)
+    if (!scopeEl) return null
+    const layer = scopeEl.querySelector('[data-slide-layer]')
+    let root = layer?.parentElement ?? null
+    if (!root) {
+      root =
+        Array.from(scopeEl.querySelectorAll<HTMLElement>('div')).find((d) => {
+          const c = getComputedStyle(d)
+          const r = d.getBoundingClientRect()
+          return c.position === 'relative' && c.overflow === 'hidden' && r.width > 100 && Math.abs(r.width / r.height - 16 / 9) < 0.02
+        }) ?? null
+    }
+    if (!root) return null
+    const cs = getComputedStyle(root)
+    const overlay = Array.from(root.children).find(
+      (c) =>
+        !c.hasAttribute('data-slide-layer') &&
+        !c.hasAttribute('data-media') &&
+        /^rgba\(0, 0, 0, [\d.]+\)$/.test(getComputedStyle(c).backgroundColor)
+    )
+    const alpha = overlay ? Number(/rgba\(0, 0, 0, ([\d.]+)\)/.exec(getComputedStyle(overlay).backgroundColor)![1]) : null
+    const mediaEl = Array.from(root.children).find((c) => c.getAttribute('data-media') === 'background') as HTMLElement | undefined
+    const front = mediaEl
+      ? mediaEl instanceof HTMLImageElement || mediaEl instanceof HTMLVideoElement
+        ? mediaEl
+        : mediaEl.querySelector<HTMLImageElement | HTMLVideoElement>(':scope > img:not([data-media-backdrop]), :scope > video')
+      : null
+    return {
+      backgroundColor: cs.backgroundColor,
+      backgroundImage: cs.backgroundImage,
+      backgroundSize: cs.backgroundSize,
+      dim: alpha,
+      media: mediaEl
+        ? {
+            tag: mediaEl.tagName,
+            fit: mediaEl.getAttribute('data-media-fit'),
+            src: front?.getAttribute('src') ?? '',
+            video:
+              front instanceof HTMLVideoElement ? { autoplay: front.autoplay, loop: front.loop, muted: front.muted } : null
+          }
+        : null
+    }
+  }, scope) as Promise<SlideProbe | null>
 }
 
 /* ----------------------------------------------------------------- rig */
@@ -504,6 +610,20 @@ export class Rig {
   async onCanvas(layerId: string): Promise<LayerProbe> {
     const p = await probeLayer(this.page, CANVAS, layerId)
     if (!p) throw new Error(`the canvas paints no layer ${layerId}`)
+    return p
+  }
+
+  /** The slide itself, on the editor's canvas. */
+  async slideOnCanvas(): Promise<SlideProbe> {
+    const p = await probeSlide(this.page, CANVAS)
+    if (!p) throw new Error('the canvas paints no slide')
+    return p
+  }
+
+  /** The slide itself, on the audience output. */
+  async slideOnOutput(): Promise<SlideProbe> {
+    const p = await probeSlide(this.out, OUTPUT)
+    if (!p) throw new Error('the output paints no slide')
     return p
   }
 
