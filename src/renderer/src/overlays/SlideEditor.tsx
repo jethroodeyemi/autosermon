@@ -38,6 +38,7 @@ import { CANVAS, PRESET_BACKGROUNDS, defaultTextStyle, textSlide } from '@shared
 import { withActions } from '@shared/slide-actions'
 import type { SlideAction } from '@shared/types'
 import { useStore } from '@/store'
+import { leaveNow, markUnsavedWork, useUnsavedWork } from '@/hooks/useUnsavedWork'
 import { newId } from '@/lib/id'
 import { liveSlideIndex } from '@/lib/live'
 import { GROUPS } from '@/theme/tokens'
@@ -494,8 +495,15 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const itemTheme = themeMode ? null : themeById(themes, item?.themeId)
   const { push } = useToast()
   const { menu, openAt, openUnder, close: closeMenu, isOpen: menuOpen } = useMenu()
+  /** What this editor is called to the rest of the app while it holds unsaved edits (hooks/useUnsavedWork.ts). */
+  const unsavedKey = overlayMode ? 'overlay-editor' : 'slide-editor'
   /** Closes this editor: a prop or message theme editor closes on its own. */
-  const close = overlayMode ? closeOverlayEditor : closeOverlays
+  const close = useCallback((): void => {
+    // Whoever closes it has decided: the store keeps an editor with unsaved edits open otherwise.
+    markUnsavedWork(unsavedKey, false)
+    if (overlayMode) closeOverlayEditor()
+    else closeOverlays()
+  }, [closeOverlayEditor, closeOverlays, overlayMode, unsavedKey])
   const editorTitle =
     overlay?.kind === 'prop' ? 'Props editor' : overlay?.kind === 'messageTheme' ? 'Message theme editor' : 'Slide editor'
 
@@ -523,6 +531,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   const [entryRename, setEntryRename] = useState<{ id: string; name: string } | null>(null)
   const [entryDelete, setEntryDelete] = useState<{ id: string; name: string } | null>(null)
   const [confirmClose, setConfirmClose] = useState(false)
+  /** The window is being closed (or the app quit) over unsaved edits. */
+  const [leaving, setLeaving] = useState<{ quit: boolean } | null>(null)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const [themePrompt, setThemePrompt] = useState(false)
@@ -1313,6 +1323,20 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     else close()
   }, [anyDirty, close])
 
+  /*
+   * Closing the window, or Exit, over unsaved edits: the same question as
+   * leaving the editor, answered by quitting rather than by closing it. Main
+   * holds the window until this has said so (main/closeGuard.ts).
+   */
+  useUnsavedWork(
+    unsavedKey,
+    anyDirty,
+    useCallback((quit: boolean) => {
+      setConfirmClose(false)
+      setLeaving({ quit })
+    }, [])
+  )
+
   const exportImages = useCallback(async () => {
     if (!item) return
     setExporting(true)
@@ -1343,6 +1367,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
       st.mediaModal ||
       st.searchOpen ||
       confirmClose ||
+      leaving ||
       confirmDiscard ||
       renaming ||
       themePrompt ||
@@ -1544,7 +1569,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    * document, after the dialog's own handlers and before the window's, with
    * Ctrl and Cmd chords left alone (the palette and Settings stay global).
    */
-  const dialogOpen = confirmClose || confirmDiscard || !!renaming || themePrompt || !!entryRename || !!entryDelete
+  const dialogOpen = confirmClose || !!leaving || confirmDiscard || !!renaming || themePrompt || !!entryRename || !!entryDelete
   const dialogOpenRef = useRef(false)
   dialogOpenRef.current = dialogOpen
   useEffect(() => {
@@ -2359,6 +2384,16 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         danger
         onConfirm={close}
         onClose={() => setConfirmClose(false)}
+      />
+
+      <ConfirmDialog
+        open={leaving !== null}
+        title="Discard unsaved changes?"
+        message={unsavedNote}
+        confirmLabel={leaving?.quit ? 'Discard and quit' : 'Discard and close'}
+        danger
+        onConfirm={() => void leaveNow(leaving?.quit ?? true)}
+        onClose={() => setLeaving(null)}
       />
 
       <ConfirmDialog

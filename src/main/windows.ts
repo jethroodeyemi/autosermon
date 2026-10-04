@@ -13,6 +13,7 @@ import { Readable } from 'node:stream'
 import { fileURLToPath } from 'node:url'
 import type { DisplayInfo, MainEvent } from '../shared/types'
 import { TITLE_BAR_HEIGHT, titleBarColors } from '../shared/chrome'
+import { guardClose } from './closeGuard'
 import type { AppPaths } from './context'
 import { log } from './log'
 
@@ -178,6 +179,8 @@ export function createMainWindow(theme: 'dark' | 'light' = 'dark'): BrowserWindo
   win.webContents.on('render-process-gone', (_event, details) => {
     log.error(`windows: renderer gone (${details.reason})`)
   })
+  // Edits an editor holds are asked about before the window goes (closeGuard.ts).
+  guardClose(win)
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null
     /*

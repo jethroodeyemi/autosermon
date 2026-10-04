@@ -347,6 +347,8 @@ export interface ApiSchema {
     paths: Record<string, string>
   }>
   'app:quit': () => Promise<void>
+  /** An editor says whether it holds edits not yet saved: closing the window, or Exit, asks the renderer first. */
+  'app:setUnsaved': (on: boolean) => Promise<void>
   'app:relaunch': () => Promise<void>
   'app:openExternal': (url: string) => Promise<void>
   'app:showItemInFolder': (path: string) => Promise<void>
@@ -935,7 +937,7 @@ export const IPC_EVENT = 'autosermon:event'
 
 /** Enumerated so the preload can build the bridge without importing main code. */
 export const API_KEYS: ApiKey[] = [
-  'app:info', 'app:quit', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick',
+  'app:info', 'app:quit', 'app:setUnsaved', 'app:relaunch', 'app:openExternal', 'app:showItemInFolder', 'app:openPath', 'app:menu', 'app:menuClick',
   'app:checkUpdates', 'app:downloadUpdate', 'app:installUpdate',
   'account:state', 'account:signIn', 'account:cancelSignIn', 'account:signOut', 'account:refresh',
   'account:checkout', 'account:billingPortal',

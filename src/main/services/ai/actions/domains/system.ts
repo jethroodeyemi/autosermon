@@ -1025,7 +1025,7 @@ export const systemActions: ActionSpec[] = [
   {
     name: 'close_windows',
     domain: 'ui',
-    summary: 'Close every open window and editor.',
+    summary: 'Close every open window and editor, except an editor with unsaved edits.',
     risk: 'read',
     runs: 'renderer',
     store: ['closeOverlays'],

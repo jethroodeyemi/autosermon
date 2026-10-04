@@ -62,6 +62,7 @@ export const EXCLUDED_IPC: Partial<Record<ApiKey, string>> = {
   'account:formSubmitCode': 'A sign-in code is the operator’s to receive and type, in Settings › Account.',
   'account:formBeginReset': 'Password resets belong to the operator, in Settings › Account.',
   'account:formSubmitReset': 'Takes a new password. Secrets never pass through the assistant.',
+  'app:setUnsaved': 'An editor saying it holds unsaved edits, so closing the window asks first; not an operator act.',
   'window:close': 'Closing the window quits AutoSermon; quit_app asks first.',
   'window:isMaximized': 'Window chrome state, for the title bar’s button.',
   'window:isFullScreen': 'Window chrome state, for the room the Mac window buttons need.',
