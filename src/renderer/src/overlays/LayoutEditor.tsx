@@ -456,6 +456,9 @@ const Editor: React.FC = () => {
     const blocked =
       popoverOpen || confirmOpen || document.querySelector('[role="menu"],[role="dialog"]') !== null
 
+    const mod = e.metaKey || e.ctrlKey
+    const key = e.key.toLowerCase()
+
     if (e.key === 'Escape') {
       if (blocked) return
       e.preventDefault()
@@ -463,9 +466,16 @@ const Editor: React.FC = () => {
       requestClose()
       return
     }
-    if (blocked) return
-    const mod = e.metaKey || e.ctrlKey
-    const key = e.key.toLowerCase()
+    if (blocked) {
+      /*
+       * The editor's keys wait, and so do the app's: an arrow or Shift+B with
+       * a menu or a dialog open is not the live deck's. A field's typing and
+       * the palette and Settings pass, and the key is not cancelled, so Tab
+       * and a focused button still work.
+       */
+      if (!typing && !(mod && (key === 'k' || e.key === ','))) e.stopImmediatePropagation()
+      return
+    }
     // The slide editor's keys, where they apply: save, undo and redo.
     if (mod && key === 's') {
       e.preventDefault()

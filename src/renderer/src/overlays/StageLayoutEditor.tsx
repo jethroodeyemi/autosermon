@@ -532,19 +532,28 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
    */
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keyRef.current = (e: KeyboardEvent): void => {
-    // A menu or a dialog owns the keyboard while it is open.
-    const blocked =
-      confirmFor !== null ||
-      renaming !== null ||
-      deleting !== null ||
-      document.querySelector('[role="menu"],[role="dialog"]') !== null
-    if (blocked) return
     const typing = isTypingTarget(e.target)
     const mod = e.metaKey || e.ctrlKey
     const key = e.key.toLowerCase()
     const stop = (): void => {
       e.preventDefault()
       e.stopImmediatePropagation()
+    }
+    // A menu or a dialog owns the keyboard while it is open.
+    const blocked =
+      confirmFor !== null ||
+      renaming !== null ||
+      deleting !== null ||
+      document.querySelector('[role="menu"],[role="dialog"]') !== null
+    if (blocked) {
+      /*
+       * The editor's own keys wait, and so do the app's: an arrow or Shift+B
+       * with a menu open is not the live deck's. What the menu or the dialog
+       * takes itself — Escape, a field's typing — and the palette and Settings
+       * pass. The key is not cancelled, so Tab and a focused button still work.
+       */
+      if (!typing && e.key !== 'Escape' && !(mod && (key === 'k' || e.key === ','))) e.stopImmediatePropagation()
+      return
     }
 
     if (e.key === 'Escape') {
