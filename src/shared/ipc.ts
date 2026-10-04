@@ -485,7 +485,11 @@ export interface ApiSchema {
   'doc:import': (paths?: string[]) => Promise<ImportResult>
   'doc:exportSlideImages': (itemId: Id) => Promise<SaveDialogResult>
   'doc:importText': (text: string, templateId: Id | null) => Promise<{ slides: Slide[] }>
-  'doc:openDialog': (filters: Array<{ name: string; extensions: string[] }>, multi?: boolean) => Promise<OpenDialogResult>
+  /** `true` for several files; `{ directory: true }` for a folder picker. */
+  'doc:openDialog': (
+    filters: Array<{ name: string; extensions: string[] }>,
+    multi?: boolean | { multi?: boolean; directory?: boolean }
+  ) => Promise<OpenDialogResult>
   'doc:readTextFile': (path: string) => Promise<string>
   'doc:backup': () => Promise<SaveDialogResult>
   /** Restores from `path`, or opens a picker when none is given. */
@@ -864,7 +868,8 @@ export interface ApiSchema {
   'atem:command': (command: import('./types').AtemCommand) => Promise<void>
 
   /* ----- ai ----- */
-  'ai:providers': () => Promise<AiProviderInfo[]>
+  /** `fresh` asks every connected provider for its models again, past the five-minute cache. */
+  'ai:providers': (fresh?: boolean) => Promise<AiProviderInfo[]>
   'ai:models': (provider: AiProviderId) => Promise<AiProviderInfo>
   'ai:complete': (req: AiCompletionRequest) => Promise<AiCompletionResponse>
   'ai:cancel': (signalId: string) => Promise<void>

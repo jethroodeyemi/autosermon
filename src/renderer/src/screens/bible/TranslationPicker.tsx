@@ -4,12 +4,10 @@
  */
 import React, { useMemo, useState } from 'react'
 import type { BibleTranslation } from '@shared/types'
+import { MAX_STARRED } from '@shared/bible-search'
 import { Button, Popover, Spinner, cx, useToast } from '@/components/ui'
 import { useStore } from '@/store'
 import s from './bible.module.css'
-
-/** The design shows a "n/5" counter beside the starring hint. */
-export const MAX_STARRED = 5
 
 export interface TranslationPickerProps {
   open: boolean

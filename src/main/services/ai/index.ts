@@ -85,6 +85,7 @@ const keyed = new Set<AiProviderId>()
 let ollamaReachable = false
 let ollamaProbedAt = 0
 let probing: Promise<void> | null = null
+let stopWatchingOllama: (() => void) | null = null
 
 const ctxOrThrow = (): ServiceContext => {
   if (!ctxRef) throw new Error('The AI service is not registered yet.')
@@ -380,6 +381,23 @@ const mod: ServiceModule = {
   register(ctx: ServiceContext): void {
     ctxRef = ctx
 
+    /*
+     * A model list and a reachability answer belong to the server they came
+     * from. Pointing Ollama somewhere else left both describing the old address
+     * for minutes (lists are kept for five), so the page went on saying
+     * "Connected" about a server that was no longer in use.
+     */
+    let ollamaUrl = ctx.settings().ai.providers.ollama?.baseUrl
+    stopWatchingOllama = ctx.onSettingsChanged((next) => {
+      const url = next.ai.providers.ollama?.baseUrl
+      if (url === ollamaUrl) return
+      ollamaUrl = url
+      modelCache.delete('ollama')
+      ollamaReachable = false
+      ollamaProbedAt = 0
+      void probeOllama(true)
+    })
+
     // Slide tools first: the assistant borrows proofread and buildSlides.
     const slideTools = createSlideTools({ ctx, complete, defaults, configured, listModels })
     tools = slideTools
@@ -394,7 +412,12 @@ const mod: ServiceModule = {
 
     /* ------------------------------------------------------ providers */
 
-    ctx.handle('ai:providers', async (): Promise<AiProviderInfo[]> => {
+    ctx.handle('ai:providers', async (fresh?: boolean): Promise<AiProviderInfo[]> => {
+      if (fresh === true) {
+        // Refresh in Settings means "look again": a model pulled into Ollama a minute ago should show.
+        modelCache.clear()
+        ollamaProbedAt = 0
+      }
       await refreshConfigured()
       // Only providers that can actually answer are put on the wire, so the
       // Settings panel never stalls on five dead endpoints.
@@ -415,7 +438,8 @@ const mod: ServiceModule = {
       }
       if (provider === 'ollama') await probeOllama()
       const cached = modelCache.get(provider)
-      const fresh = cached && !cached.error && Date.now() - cached.at < MODEL_CACHE_MS
+      // An empty list is not worth keeping: Retry asks again because it was empty.
+      const fresh = cached && !cached.error && cached.models.length > 0 && Date.now() - cached.at < MODEL_CACHE_MS
       const entry = fresh ? cached : await fetchModels(provider)
       return providerInfo(provider, entry)
     })
@@ -674,6 +698,8 @@ const mod: ServiceModule = {
   },
 
   dispose(): void {
+    stopWatchingOllama?.()
+    stopWatchingOllama = null
     cancelAllSignals()
     assistant?.dispose()
     assistant = null

@@ -771,6 +771,7 @@ The screens’ store actions (`AppActions` in src/renderer/src/store/index.ts), 
 | `setBibleSearchLocal` | `set_setting` | |
 | `setUpdateHistory` | `set_setting` | |
 | `clearHistory` | — | Clears the Chat tab’s past searches on screen; nothing is kept to lose or change. |
+| `addToHistory` | — | Mirrors a found or sent-live verse into the Chat tab’s search history on its own, by the two settings that govern it; search_scripture is what a search asks for by hand. |
 | `refreshTimer` | — | The window following the Timer; it does so on every change. |
 | `setOverlay` | `open_window`, `open_layout_editor` | |
 | `closeOverlays` | `close_windows` | |

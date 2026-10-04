@@ -7,7 +7,7 @@
  * rather than pretending to enumerate ports from here.
  */
 import { mkdir, statfs } from 'node:fs/promises'
-import { shell, systemPreferences } from 'electron'
+import { net, shell, systemPreferences } from 'electron'
 import type { ServiceContext, ServiceModule } from '../context'
 import type { DeviceInfo, PermissionState } from '../../shared/ipc'
 
@@ -47,11 +47,26 @@ const mediaStatus = (kind: 'microphone' | 'camera'): PermissionState['microphone
   }
 }
 
+/**
+ * Whether the computer has a network connection to use.
+ *
+ * Nothing on any platform we ship stops a desktop app from using the network,
+ * so there is no permission to read; what an operator wants to know is whether
+ * Web display, AI providers and updates have a connection. Granted means there
+ * is one, denied means there is not.
+ */
+const networkStatus = (): PermissionState['network'] => {
+  try {
+    return net.isOnline() ? 'granted' : 'denied'
+  } catch {
+    return 'unknown'
+  }
+}
+
 const permissions = (): PermissionState => ({
   microphone: mediaStatus('microphone'),
   camera: mediaStatus('camera'),
-  // Desktop apps are not sandboxed away from the network on any platform we ship.
-  network: 'granted'
+  network: networkStatus()
 })
 
 const diskSpace = async (path: string): Promise<{ free: number; total: number }> => {

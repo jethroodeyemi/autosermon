@@ -11,6 +11,7 @@ import { detectGpu } from './gpu'
 import { createDetector, type Detector } from './detect'
 import { createNotes, type NotesEngine } from './notes'
 import { createSessionStore, type SessionStore } from './sessions'
+import { e2eOpenDialog, openDialogRequest } from '../library'
 import { createVoiceCommands, type VoiceCommands } from './voice'
 import { createRequests, type Requests } from './requests'
 import { createVersionFollower, type VersionFollower } from './version-named'
@@ -21,7 +22,7 @@ import { TARGET_RATE, anyLocalModelRunnable, benchmarkLocalModel, createDriver, 
 import { createModelSetup, type ModelSetupController } from './auto-model'
 import { QUIT_TIMEOUT_MS, endEngines } from './nvidia/engines'
 import { log } from '../../log'
-import { endsParagraph } from './paragraphs'
+import { endsParagraph, longestParagraph } from './paragraphs'
 import type { ServiceContext, ServiceModule } from '../../context'
 import type {
   AiNote,
@@ -77,8 +78,6 @@ let audioBaseSeconds = 0
 let lastAudioSeconds: number | null = null
 /** Audio time the open paragraph began, so a long one can be ended. */
 let activeLineAt: number | null = null
-/** As long as a paragraph may run without a pause to break it. */
-const MAX_PARAGRAPH_SECONDS = 25
 let lastAudioAt = 0
 let lastResultAt = 0
 let meter = 0
@@ -360,7 +359,7 @@ const handleResult = (text: string, final: boolean, atSeconds?: number, heardAt?
    * operator scrolls to find something.
    */
   const overlong =
-    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > MAX_PARAGRAPH_SECONDS
+    activeLine !== null && at !== undefined && at - (activeLineAt ?? at) > longestParagraph(silence)
   /*
    * Unless the provisional text runs ahead of the finals (see DriverHost).
    *
@@ -505,7 +504,9 @@ const onDetection = (detection: Detection): void => {
   const ctx = ctxRef
   trace('detector-said', { ref: detection.ref, kind: detection.kind })
   if (!ctx) return
-  if (session && ctx.settings().bible.general.addDetectedToHistory) {
+  // The session keeps every detection, whatever the search-history switch says:
+  // that switch is about the Chat tab, and the recap and the export read these.
+  if (session) {
     session.detections.push(detection)
     store?.save(session)
   }
@@ -808,13 +809,8 @@ const mod: ServiceModule = {
     // has no access, so an empty list is the honest answer.
     ctx.handle('transcribe:devices', async () => [])
 
-    ctx.handle('transcribe:localModels', async () => {
-      try {
-        return await listLocalModels(ctx, driver?.modelId ?? null)
-      } catch {
-        return []
-      }
-    })
+    // A failure is left to reach the page, which says so with a Retry; an empty list reads as "no models for this computer".
+    ctx.handle('transcribe:localModels', async () => listLocalModels(ctx, driver?.modelId ?? null))
 
     ctx.handle('transcribe:removeLocalModel', async (id: string) => {
       const result = await removeLocalModel(ctx, id, driver?.modelId ?? null)
@@ -844,7 +840,7 @@ const mod: ServiceModule = {
       await ctx.patchSettings({
         transcription: { modelSpeed: { ...current, [id]: result.speed } }
       })
-      return { ok: true, ms: result.speed.ms, ratio: result.speed.ratio }
+      return { ok: true, ms: result.speed.ms, seconds: result.speed.seconds, ratio: result.speed.ratio }
     })
 
     /*
@@ -868,7 +864,13 @@ const mod: ServiceModule = {
             ? [{ name: 'Programs', extensions: ['exe'] }]
             : [{ name: 'All files', extensions: ['*'] }]
       }
-      const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+      // Under E2E the answer is the one a spec hands in, and what was asked is kept (see e2eOpenDialog).
+      const stub = process.env.AUTOSERMON_E2E === '1' ? e2eOpenDialog({ ...openDialogRequest(false), title: options.title }) : null
+      const result = stub
+        ? { canceled: stub.canceled, filePaths: stub.paths }
+        : win
+          ? await dialog.showOpenDialog(win, options)
+          : await dialog.showOpenDialog(options)
       const file = result.filePaths[0]
       if (result.canceled || !file) return { ...(await localEngine(ctx)), error: 'Cancelled' }
 

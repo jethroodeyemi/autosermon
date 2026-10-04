@@ -66,7 +66,7 @@ export const PRIVACY: LegalDoc = {
       ],
       points: [
         'A random id the app made on its first run. It is the same installation id a signed-in computer is listed by, and it is not made from anything about you or the machine.',
-        'The app version and its update channel, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
+        'The app version, the operating system and processor type, and whether it was installed from our website or the Microsoft Store.',
         'Whether someone is signed in on it, but not who.',
         'The country the check-in came from, worked out from the connection when it arrives. The IP address is not stored.'
       ],

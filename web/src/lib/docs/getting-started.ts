@@ -63,7 +63,6 @@ export const GETTING_STARTED: DocGroup = {
             'To check now: Help → Check for Updates… (on a Mac, AutoSermon → Check for Updates…), or Settings → Version → Check now.',
             'In Settings → Version, Update status offers Download, then Install and restart. Release notes shows what changed.',
             'If the button reads Download on a Mac, it opens the new version in your browser. Quit AutoSermon, open the download and drag AutoSermon into Applications.',
-            'Update channel, in Settings → Version: Main, Beta or Nightly. Beta and Nightly get new versions sooner and are less stable.',
             'A Microsoft Store copy is updated by the Store.'
           ],
           note: 'Updating restarts the app, which stops transcription and blanks the screens. During a service, choose Later.'
