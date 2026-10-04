@@ -15,6 +15,7 @@ import { createWriteStream, type WriteStream } from 'node:fs'
 import { access, mkdir, rm, statfs } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { shell } from 'electron'
+import { addLeaveCheck } from '../closeGuard'
 import { log } from '../log'
 import { explorerPath } from '../paths'
 import type { ServiceContext, ServiceModule } from '../context'
@@ -210,6 +211,8 @@ const buildStatus = (free: number, total: number): RecorderStatus => ({
   diskTotal: total
 })
 
+let leaveCheckAdded = false
+
 const anyActive = (): boolean => tracks.video.state !== 'idle' || tracks.audio.state !== 'idle'
 
 const emitStatus = async (): Promise<void> => {
@@ -354,6 +357,10 @@ const mod: ServiceModule = {
 
   register(context: ServiceContext): void {
     ctx = context
+    if (!leaveCheckAdded) {
+      leaveCheckAdded = true
+      addLeaveCheck(() => (anyActive() ? 'the recording' : null))
+    }
 
     context.handle('recorder:start', async (what, mimeTypes) => {
       lowDiskWarned = false

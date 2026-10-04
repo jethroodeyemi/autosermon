@@ -29,6 +29,7 @@ import type {
 import { decide, emptyMemory, heldBack, noteCut, noteEvent, observe, resolveRules, wanted, type SourceSignal, type SwitchChoice } from '../../../shared/autoswitch'
 import { RESOLUTIONS, YOUTUBE_RTMP, ingestUrl, sourceName } from '../../../shared/stream'
 import { closeStreamWindow, getStreamWindow, openStreamWindow } from '../../windows'
+import { addLeaveCheck } from '../../closeGuard'
 import { log } from '../../log'
 import { AtemController, type AtemLike } from './atem'
 import { offView } from './atem-view'
@@ -64,6 +65,7 @@ let publishQueued = false
 let pageOpen = false
 /** The operator asked for the stream to be on: a dropped connection is retried, not given up. */
 let wantLive = false
+let leaveCheckAdded = false
 let retries = 0
 let generation = 0
 let memory = emptyMemory()
@@ -635,6 +637,10 @@ const mod: ServiceModule = {
   register(context) {
     ctx = context
     state = initialState()
+    if (!leaveCheckAdded) {
+      leaveCheckAdded = true
+      addLeaveCheck(() => (wantLive ? 'the stream' : null))
+    }
     memory = emptyMemory()
     const createAtem = async (): Promise<AtemLike> => {
       if (process.env.AUTOSERMON_FAKE_ATEM === '1') {

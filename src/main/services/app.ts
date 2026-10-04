@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateStatus } from '../../shared/types'
-import { initCloseGuard, setUnsavedWork } from '../closeGuard'
+import { initCloseGuard, quitWhenAgreed, setUnsavedWork } from '../closeGuard'
 import type { ServiceContext, ServiceModule } from '../context'
 import { log } from '../log'
 import { explorerPath } from '../paths'
@@ -303,8 +303,8 @@ const mod: ServiceModule = {
 
     ctx.handle('app:quit', async () => {
       log.info('app: quit requested by the renderer')
-      // Let the invoke reply reach the renderer before the window tears down.
-      setImmediate(() => app.quit())
+      // Let the invoke reply reach the renderer before the window tears down; a recording or stream asks first.
+      setImmediate(() => quitWhenAgreed(ctx.mainWindow()))
     })
 
     /*
