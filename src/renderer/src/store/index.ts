@@ -565,7 +565,8 @@ export interface AppActions {
    */
   refreshLibrary: (collections?: LibraryCollection[], itemIds?: Id[] | null) => Promise<void>
   saveItem: (item: ServiceItem) => Promise<void>
-  updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<void>
+  /** Resolves to the item as the library stored it, or undefined when there was no such item. */
+  updateItem: (id: Id, mutate: (item: ServiceItem) => ServiceItem) => Promise<ServiceItem | undefined>
   deleteItem: (id: Id) => Promise<void>
   duplicateItem: (id: Id) => Promise<void>
   /**
@@ -1477,7 +1478,7 @@ export const useStore = create<Store>()(
       if (!item) return
       const next = { ...mutate(item), updatedAt: Date.now() }
       set((st) => ({ items: st.items.map((i) => (i.id === id ? next : i)) }))
-      await api()['library:saveItem'](next)
+      return api()['library:saveItem'](next)
     },
 
     async deleteItem(id) {
