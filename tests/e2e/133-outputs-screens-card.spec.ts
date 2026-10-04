@@ -141,6 +141,60 @@ test('Default themes: the Scripture select changes what an output with no theme 
   await invoke(h.page, 'library:deleteLayout', alt.id)
 })
 
+test('Default themes: the AI notes select changes what an output with no notes theme of its own falls back to', async () => {
+  const out = await placeholder(`${P} notes screen`)
+  const snap = await invoke<{ layouts: DisplayLayout[] }>(h.page, 'library:snapshot')
+  const base = snap.layouts.find((l) => l.target === 'notes')!
+  // The shipped default leaves out the note's kind; the alt names it.
+  const alt = { ...base, id: `${P}-alt-notes`, name: `${P} With kind`, showNoteType: true }
+  await invoke(h.page, 'library:saveLayout', alt)
+
+  const select = h.page.locator('select[title="AI notes"]')
+  await expect(select).toBeVisible()
+  await expect(select).toHaveValue(base.id)
+
+  await invoke(h.page, 'program:setLive', true)
+  const win = await awaitWindow(out.id, 'the notes screen')
+  const note = { id: `${P}-note`, text: `${P} grace is not earned`, type: 'point', at: Date.now(), starred: false, shared: false }
+
+  await select.selectOption(alt.id)
+  expect(await invoke<{ display: { notesLayoutId: string } }>(h.page, 'settings:get').then((s) => s.display.notesLayoutId)).toBe(alt.id)
+  await invoke(h.page, 'program:show', { type: 'note', note })
+  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && /point/i.test(t), 'the AI notes select never changed the default fallback')
+
+  await select.selectOption(base.id)
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:show', { type: 'note', note })
+  await until(() => paintedText(win), (t) => t.includes('grace is not earned') && !/point/i.test(t), 'switching back to the shipped default never reached the output')
+
+  await invoke(h.page, 'program:clear')
+  await invoke(h.page, 'program:setLive', false)
+  await invoke(h.page, 'program:removeOutput', out.id)
+  await invoke(h.page, 'library:deleteLayout', alt.id)
+})
+
+test('Automatic slides: Clear after is saved as typed, held to its range, and reads "off" at 0', async () => {
+  const field = h.page.locator('input[title="Clear after (0–3600)"]')
+  const saved = () => invoke<{ display: { autoClearSeconds: number } }>(h.page, 'settings:get').then((s) => s.display.autoClearSeconds)
+  const unit = h.page.locator('section').filter({ has: h.page.getByText('Automatic slides', { exact: true }) }).last()
+
+  await field.fill('45')
+  await field.press('Enter')
+  await until(saved, (v) => v === 45, 'Clear after never saved what was typed')
+  await expect(unit).toContainText('seconds')
+
+  await field.fill('99999')
+  await field.press('Enter')
+  await until(saved, (v) => v === 3600, 'Clear after was not held to 3600')
+
+  await field.fill('0')
+  await field.press('Enter')
+  await until(saved, (v) => v === 0, 'Clear after never took 0')
+  await expect(unit).toContainText('off')
+
+  await invoke(h.page, 'settings:patch', { display: { autoClearSeconds: 120 } })
+})
+
 test('B6: Default themes "Theme editor" always opens the default, not whatever screen a right-click last edited', async () => {
   const out = await placeholder(`${P} edited screen`)
   await block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
@@ -280,7 +334,26 @@ test('a Stage output: the Type switch, the Stage layout select, and "Edit stage 
     'the stage window never painted the selected layout'
   )
 
+  // Back to Audience: the same window stops painting the stage layout and paints the program.
+  await invoke(h.page, 'program:show', {
+    type: 'scripture',
+    verses: [{ book: 'John', chapter: 3, verse: 16, text: `${P} audience again` }],
+    ref: 'John 3:16',
+    translation: 'KJV'
+  })
+  await block(out.id).getByRole('tab', { name: 'Audience', exact: true }).click()
+  await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.role), (r) => r === 'audience', 'the Type switch never made it an audience screen again')
+  await until(
+    () => win.evaluate(() => document.querySelector('[data-stage-view]') === null),
+    (gone) => gone,
+    'the window kept painting the stage layout after Audience'
+  )
+  await until(() => paintedText(win), (t) => t.includes(`${P} audience again`), 'the audience screen never painted the program')
+  await expect(block(out.id).locator('select[title="Stage layout"]')).toHaveCount(0)
+  await invoke(h.page, 'program:clear')
   await invoke(h.page, 'program:setLive', false)
+  await block(out.id).getByRole('tab', { name: 'Stage', exact: true }).click()
+  await until(() => program().then((p) => p.outputs.find((o) => o.id === out.id)?.role), (r) => r === 'stage', 'the Type switch never made it a stage screen again')
 
   await block(out.id).click({ button: 'right', position: { x: 8, y: 8 } })
   const menu = h.page.locator('[role="menu"]').last()

@@ -254,6 +254,25 @@ test('B8: changing the Port while the server runs shows a restart note, and Rest
   await until(() => status().then((s) => s.port), (p) => p === PORT, 'restoring the port never took effect')
 })
 
+test('#34: Local server Stop stops the server and leaves the web display off; Start starts it alone', async () => {
+  expect((await status()).running).toBe(true)
+  expect((await settingsOf()).display.web.enabled).toBe(true)
+
+  await h.page.locator('button[title="Stop the local server"]').click()
+  await until(() => status().then((s) => s.running), (v) => v === false, 'Stop never stopped the server')
+  expect((await settingsOf()).display.web.enabled, 'with no server there is nothing to show').toBe(false)
+  await expect(switchRow(h.page, 'Web display')).toHaveAttribute('title', 'Web display — currently off')
+
+  await h.page.locator('button[title="Start the local server"]').click()
+  await until(() => status().then((s) => s.running), (v) => v === true, 'Start never started the server')
+  expect((await settingsOf()).display.web.enabled, 'starting the server does not turn the web display on').toBe(false)
+  const res = await fetch(`http://127.0.0.1:${PORT}/display`)
+  expect(res.status, 'the display stays refused while its switch is off').toBe(403)
+
+  await switchRow(h.page, 'Web display').click()
+  await until(() => settingsOf().then((s) => s.display.web.enabled), (v) => v === true, 'the Web display switch never came back on')
+})
+
 test('#39: Network settings opens the Network page', async () => {
   await h.page.getByRole('button', { name: 'Network settings' }).click()
   await expect(h.page.locator('section h1').first()).toHaveText('Network')
@@ -287,4 +306,25 @@ test('#41/#42: Show timer and Font size reach the browser display', async () => 
   await until(tbar, (v) => v?.opacity !== '1', 'turning Show timer off never hid the browser timer bar')
 
   await invoke(h.page, 'program:setLive', false)
+})
+
+test('with no audience screen to follow, the browser keeps to the program-wide Show timer', async () => {
+  const outputs = await invoke<Output[]>(h.page, 'program:outputs')
+  const roles = new Map(outputs.map((o) => [o.id, o.role]))
+  for (const o of outputs) await invoke(h.page, 'program:updateOutput', o.id, { role: 'stage' })
+
+  await invoke(h.page, 'program:setLive', true)
+  await invoke(h.page, 'timer:reset')
+  await invoke(h.page, 'timer:hide', false)
+  await invoke(h.page, 'settings:patch', { display: { timer: { show: true } } })
+
+  await display.goto(`http://127.0.0.1:${PORT}/display`)
+  const opacity = () => display.evaluate(() => getComputedStyle(document.getElementById('tbar')!).opacity)
+  await until(opacity, (v) => v === '1', 'with only stage screens, Show timer never reached the browser')
+
+  await invoke(h.page, 'settings:patch', { display: { timer: { show: false } } })
+  await until(opacity, (v) => v !== '1', 'with only stage screens, Show timer off never hid the browser timer')
+
+  await invoke(h.page, 'program:setLive', false)
+  for (const [id, role] of roles) await invoke(h.page, 'program:updateOutput', id, { role })
 })

@@ -482,7 +482,7 @@ test.describe('the UI blocks what Free cannot start', () => {
   test.afterAll(async () => {
     // Leave nothing switched on for the next describe, whatever happened above.
     await invoke(page, 'settings:patch', {
-      display: { web: { enabled: false }, ndi: { enabled: false } },
+      display: { web: { enabled: false } },
       ai: { defaultProvider: '' }
     })
     await invoke(page, 'server:stop').catch(() => undefined)

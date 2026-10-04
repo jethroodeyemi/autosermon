@@ -1,8 +1,8 @@
 /**
  * Outputs.
  *
- * Monitors are the real Electron display list, the web display really starts and
- * stops the local server, and NDI is honest about not existing yet.
+ * Monitors are the real Electron display list, and the web display really starts
+ * and stops the local server.
  */
 import React, { useState } from 'react'
 import type { DisplayInfo } from '@shared/types'

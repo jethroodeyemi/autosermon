@@ -18,18 +18,6 @@
  * settings pages use and then asks whatever consumes it — a keystroke, an HTTP
  * request to the LAN server, the filename the recorder opened — rather than
  * reading the value back.
- *
- * Four tests are written to the contract the product states for itself and
- * currently fail. They are left failing on purpose, not adjusted to match:
- *
- *   - two on validation (`sanitize`'s own promise that "the defaults are the
- *     fallback, so the app is always in a state it can run in"): midi.*,
- *     display.timer.fontSize, transcription.sampleRate and
- *     recorder.naming have no entry in its tables and are stored raw.
- *   - one on Display › Show timer, which does not reach the output until some
- *     unrelated program action republishes the state.
- *   - one on import, which adopts the deviceId out of the imported file — the
- *     identity 12-settings-sweep records as "assigned once at first run".
  */
 import { expect, test } from '@playwright/test'
 import { createServer } from 'node:net'
