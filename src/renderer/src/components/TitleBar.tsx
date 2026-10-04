@@ -44,6 +44,8 @@ interface Open {
 
 export const TitleBar: React.FC = () => {
   const [menus, setMenus] = useState<AppMenuItem[]>([])
+  const menusNow = useRef(menus)
+  menusNow.current = menus
   const [open, setOpen] = useState<Open | null>(null)
   const buttons = useRef<Array<HTMLButtonElement | null>>([])
   const panel = useRef<HTMLDivElement>(null)
@@ -73,9 +75,19 @@ export const TitleBar: React.FC = () => {
 
   const close = useCallback(() => setOpen(null), [])
 
-  /** Opens a menu, read afresh: a tick may have moved since it was last shown. */
+  /**
+   * Opens a menu at once, as it was last read, and reads it afresh behind it:
+   * a tick may have moved since. Waiting for that read first left a gap in
+   * which the next key (Alt+O, then the arrow) went to whatever was under the
+   * menu: a layer in the slide editor, or the live deck.
+   */
   const show = useCallback(
     async (menu: number, active = -1) => {
+      if (menusNow.current[menu]) {
+        setOpen({ menu, active, sub: null, subActive: -1 })
+        await load()
+        return
+      }
       const fresh = await load()
       if (!fresh[menu]) return
       setOpen({ menu, active, sub: null, subActive: -1 })
