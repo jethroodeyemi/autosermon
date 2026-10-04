@@ -313,7 +313,8 @@ test.describe('messages', () => {
     await box.getByText('Text', { exact: true }).click()
     await expect(text).toBeFocused()
     await expect(h.page.getByRole('menuitem', { name: /^Timer/ })).toHaveCount(0)
-    await text.press('End')
+    // The end of the text: End on Windows and Linux; a Mac's End only scrolls, Cmd+Down moves the caret.
+    await text.press(process.platform === 'darwin' ? 'Meta+ArrowDown' : 'End')
     await box.getByRole('button', { name: 'Insert', exact: true }).click()
     await h.page.getByRole('menuitem', { name: /^Timer/ }).click()
     await expect(text).toHaveValue('Welcome{Timer}')

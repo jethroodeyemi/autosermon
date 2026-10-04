@@ -70,8 +70,10 @@ test('the app can fetch a model, and reports it as installed', async () => {
   expect(before.some((m) => m.id === MODEL), `${MODEL} is not one of the models the app offers`).toBe(true)
 
   const res = await invoke<{ ok: boolean; error?: string }>(h.page, 'transcribe:installLocalModel', MODEL)
-  expect(res.error ?? '', 'installing the model failed').toBe('')
-  expect(res.ok).toBe(true)
+  expect(res.ok, `installing the model failed: ${res.error ?? ''}`).toBe(true)
+  // Where no engine build is published (a Mac), the model still lands, with a note on where the engine comes from.
+  if (await invoke<boolean>(h.page, 'transcribe:engineInstallable')) expect(res.error ?? '', 'the model came with a warning').toBe('')
+  else expect(res.error ?? '').toMatch(/No speech engine to download/)
 
   const after = await invoke<Array<{ id: string; installed: boolean }>>(h.page, 'transcribe:localModels')
   expect(after.find((m) => m.id === MODEL)?.installed, 'the model downloaded but is not reported installed').toBe(

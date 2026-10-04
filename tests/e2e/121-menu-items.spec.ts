@@ -185,11 +185,34 @@ test.describe('View', () => {
         return w.isFullScreen()
       })
     expect(await fullScreen()).toBe(false)
-    if (process.platform === 'darwin') await choose('View', 'Toggle Full Screen')
-    else await nativeKey(h, 'F11')
+    if (process.platform === 'darwin') {
+      /*
+       * On a Mac this is the system's own entry: macOS runs it, and Electron's
+       * item.click() does nothing for it. So the entry's role is checked, and
+       * the action the system menu sends is sent, as a click on it does.
+       */
+      const role = await h.app.evaluate(({ Menu }) =>
+        Menu.getApplicationMenu()
+          ?.items.find((m) => m.label.replace(/&/g, '') === 'View')
+          ?.submenu?.items.find((m) => m.label === 'Toggle Full Screen')?.role
+      )
+      expect(role).toBe('togglefullscreen')
+      const toggle = (): Promise<void> =>
+        h.app.evaluate(({ app, BrowserWindow, Menu }) => {
+          app.focus({ steal: true })
+          const w = BrowserWindow.getAllWindows().find((x) => x.getTitle() === 'AutoSermon' && !x.isDestroyed())
+          w?.focus()
+          Menu.sendActionToFirstResponder('toggleFullScreen:')
+        })
+      await toggle()
+      await expect.poll(fullScreen, { timeout: 8000 }).toBe(true)
+      await toggle()
+      await expect.poll(fullScreen, { timeout: 8000 }).toBe(false)
+      return
+    }
+    await nativeKey(h, 'F11')
     await expect.poll(fullScreen, { timeout: 8000 }).toBe(true)
-    if (process.platform === 'darwin') await choose('View', 'Toggle Full Screen')
-    else await nativeKey(h, 'F11')
+    await nativeKey(h, 'F11')
     await expect.poll(fullScreen, { timeout: 8000 }).toBe(false)
   })
 

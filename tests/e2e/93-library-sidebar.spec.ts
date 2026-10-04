@@ -248,13 +248,14 @@ test.describe('the divider', () => {
     const box = (await divider().boundingBox())!
     await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
     await h.page.mouse.down()
-    await h.page.mouse.move(box.x + box.width / 2, box.y + 100, { steps: 10 })
+    // Within the room a small window has: the lists below keep their least height.
+    await h.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 + 50, { steps: 10 })
     await h.page.mouse.up()
     await h.page.waitForTimeout(300)
 
     const after = await heightOf(top)
     expect(after, 'the folders and playlists did not get the room the divider was dragged to give').toBeGreaterThan(
-      before + 60
+      before + 30
     )
     const saved = await savedSplit()
     expect(saved, 'the split was not written to settings').toBeDefined()

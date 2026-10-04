@@ -18,7 +18,7 @@ test('closing the operator window quits, outputs and all', async () => {
     await expect.poll(() => h.app.windows().some((w) => w.url().includes('projection.html'))).toBe(true)
 
     const exited = new Promise<number | null>((done) => h.app.process().once('exit', (code) => done(code)))
-    await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']())
+    await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']()).catch(() => undefined) // the window can be gone before it answers
     const code = await Promise.race([exited, new Promise<'still running'>((done) => setTimeout(() => done('still running'), 15_000))])
     expect(code, 'AutoSermon was still running 15 s after its window closed').not.toBe('still running')
   } finally {

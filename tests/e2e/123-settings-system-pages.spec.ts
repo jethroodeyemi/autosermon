@@ -8,7 +8,7 @@
  * The shared row helpers are in settings-kit.ts.
  */
 import { expect, test } from '@playwright/test'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, normalize } from 'node:path'
 import { launch, invoke, storeState, type Harness } from './helpers'
@@ -441,7 +441,9 @@ test.describe('Version', () => {
 
     await button(h.page, 'Open folder').click()
 
-    await expect.poll(async () => (await shellCalls(h)).paths.map(normalize)).toEqual([normalize(h.userData)])
+    // The same folder however it is spelled: on a Mac the temporary folder is /var, which is /private/var.
+    const real = (p: string): string => normalize(realpathSync(p))
+    await expect.poll(async () => (await shellCalls(h)).paths.map(real)).toEqual([real(h.userData)])
   })
 
   test('Setup → Open and Tour → Start open the setup and the tour', async () => {

@@ -83,7 +83,7 @@ test.describe('closing the window or leaving the app', () => {
   test('the window’s Close asks before it takes the edits, and Cancel keeps them', async () => {
     const { h, scope } = await startWithUnsavedEdit()
     try {
-      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']())
+      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']()).catch(() => undefined) // the window can be gone before it answers
 
       await expect(question(h), 'the window closed over unsaved edits without asking').toBeVisible()
       expect(h.app.process().exitCode, 'the app went while the question was up').toBeNull()
@@ -96,7 +96,7 @@ test.describe('closing the window or leaving the app', () => {
       await expect(scope.getByText('Unsaved changes', { exact: true })).toBeVisible()
 
       // Closing again asks again, and Discard and quit ends the app.
-      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']())
+      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']()).catch(() => undefined) // the window can be gone before it answers
       await expect(question(h)).toBeVisible()
       const gone = exitWithin(h, 20_000)
       await h.page.getByRole('button', { name: 'Discard and quit' }).click()
@@ -139,7 +139,7 @@ test.describe('closing the window or leaving the app', () => {
       await expect.poll(async () => (await storeState<string[]>(h.page, 'unsavedWork')).length).toBe(0)
 
       const gone = exitWithin(h, 20_000)
-      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']())
+      await h.page.evaluate(() => void (window as unknown as { autosermon: Record<string, () => Promise<void>> }).autosermon['window:close']()).catch(() => undefined) // the window can be gone before it answers
       expect(await gone, 'closing a window with nothing unsaved did not quit').not.toBe('running')
     } finally {
       await h.close()

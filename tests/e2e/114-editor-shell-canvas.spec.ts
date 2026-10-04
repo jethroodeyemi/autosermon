@@ -265,7 +265,16 @@ const panelTab = (scope: Locator, label: string): Locator => rightPane(scope).ge
 
 /** Where a point of the 1920 by 1080 slide is on the screen (the default canvas size draws it at the frame's size). */
 async function onScreen(x: number, y: number): Promise<{ x: number; y: number }> {
-  const box = await h.page.locator('[class*="frameClip"]').first().boundingBox()
+  // The canvas fits itself to the pane as the editor opens: measured once it has stopped moving.
+  let box: { x: number; y: number; width: number; height: number } | null = null
+  let last = ''
+  for (let n = 0; n < 40; n++) {
+    box = await h.page.locator('[class*="frameClip"]').first().boundingBox()
+    const now = box ? [box.x, box.y, box.width].join(',') : ''
+    if (box && now === last) break
+    last = now
+    await h.page.waitForTimeout(50)
+  }
   if (!box) throw new Error('the canvas is not on screen')
   const k = box.width / 1920
   return { x: box.x + x * k, y: box.y + y * k }

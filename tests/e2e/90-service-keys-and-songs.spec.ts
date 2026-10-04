@@ -152,7 +152,8 @@ test.describe('songs made in the app', () => {
     await h.page.getByRole('button', { name: 'Service item options' }).click()
     await h.page.getByRole('menuitem').filter({ hasText: /^Type/ }).first().locator('xpath=..').hover()
     await h.page.waitForTimeout(400)
-    await h.page.getByRole('menu', { name: 'Type' }).getByRole('menuitem').filter({ hasText: /^Song/ }).first().click()
+    // The ticked kind makes the Type entries checkbox items.
+    await h.page.getByRole('menu', { name: 'Type' }).locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Song/ }).first().click()
     await expect
       .poll(async () => (await invoke<LibrarySnapshot>(h.page, 'library:snapshot')).items.find((i) => i.id === deck.id)?.kind)
       .toBe('song')

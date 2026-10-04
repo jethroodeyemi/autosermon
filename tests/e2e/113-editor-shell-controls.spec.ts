@@ -335,7 +335,9 @@ test.describe('Animations', () => {
     await expect.poll(async () => (await savedItem()).slides[0].transition.duration).toBe(600)
     expect((await savedItem()).slides[1].transition.duration, 'the other slide changed too').toBe(220)
 
-    // The slider's end stops are real: 0 is an instant cut. (Save shut the popover, so it is opened again.)
+    // The slider's end stops are real: 0 is an instant cut. (Save shut the popover, so it is opened again,
+    // once it has gone: pressed while it is still closing, the button would close it.)
+    await expect(slider).toBeHidden()
     await animations(scope).click()
     await slider.fill('0')
     await saveButton(scope).click()

@@ -29,7 +29,9 @@ export async function nativeKey(
   char: string | null = null
 ): Promise<void> {
   await h.app.evaluate(
-    ({ BrowserWindow }, [code, mods, text]) => {
+    ({ BrowserWindow, app }, [code, mods, text]) => {
+      // A Mac's menu takes its keys only while the app is in front, as it is for any key really pressed.
+      if (process.platform === 'darwin') app.focus({ steal: true })
       const win =
         BrowserWindow.getAllWindows().find((w) => w.getTitle() === 'AutoSermon' && !w.isDestroyed()) ??
         BrowserWindow.getAllWindows()[0]
