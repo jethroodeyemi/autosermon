@@ -657,8 +657,29 @@ function sanitize(next: Settings, previous?: Settings): Settings {
   return out as unknown as Settings
 }
 
+/**
+ * The web display is served by the local server, so the two ports are one.
+ *
+ * The server reads network.port. display.web.port was a second copy that the
+ * two pages kept in step by sending both, and that the assistant (and a settings
+ * import) could change alone: the setting took, and nothing listened there.
+ * A patch that names only the web port moves the server's; every other patch
+ * leaves the web port following the server's.
+ */
+function followServerPort(patch: unknown, next: Settings): void {
+  const named = (section: string, ...rest: string[]): boolean => {
+    let node: unknown = isRecord(patch) ? patch[section] : undefined
+    for (const key of rest.slice(0, -1)) node = isRecord(node) ? node[key] : undefined
+    return isRecord(node) && rest[rest.length - 1] in node
+  }
+  const webOnly = named('display', 'web', 'port') && !named('network', 'port')
+  if (webOnly) next.network.port = next.display.web.port
+  else next.display.web.port = next.network.port
+}
+
 async function applyPatch(patch: unknown): Promise<Settings> {
   const next = sanitize(deepMerge(current, patch), current)
+  followServerPort(patch, next)
   next.version = SETTINGS_VERSION
   current = syncHasKey(next)
   scheduleSave()
@@ -669,6 +690,7 @@ async function applyPatch(patch: unknown): Promise<Settings> {
 async function replaceAll(next: unknown): Promise<Settings> {
   const deviceId = current.account.deviceId
   const merged = sanitize(deepMerge(defaultSettings(), next))
+  merged.display.web.port = merged.network.port
   merged.version = SETTINGS_VERSION
   /*
    * The device id names this machine, not the file.
@@ -720,7 +742,9 @@ export async function initSettings(appPaths: AppPaths): Promise<SettingsStore> {
     // backup can hold values this build no longer accepts — a transcription
     // mode that has been removed, say — and those would otherwise start the
     // app in a state no control can produce.
-    current = syncHasKey(sanitize(deepMerge(defaultSettings(), migrateSettings(stored))))
+    const loaded = sanitize(deepMerge(defaultSettings(), migrateSettings(stored)))
+    loaded.display.web.port = loaded.network.port
+    current = syncHasKey(loaded)
   } else {
     current = syncHasKey(defaultSettings())
   }

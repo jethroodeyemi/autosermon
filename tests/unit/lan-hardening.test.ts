@@ -187,6 +187,29 @@ describe('what a settings file may hold', () => {
     expect((await store.patch({ network: { remoteMedia: { pin: '33x7' } } })).network.remoteMedia.pin).toBe('337')
   })
 
+  it('the web display port is the server port, whichever one is set', async () => {
+    const store = await profile()
+    // The assistant's "display.web.port" and a patch from the Network page both land.
+    const web = await store.patch({ display: { web: { port: 20_196 } } })
+    expect(web.network.port, 'the server listens on network.port, so a web port alone must move it').toBe(20_196)
+    expect(web.display.web.port).toBe(20_196)
+
+    const server = await store.patch({ network: { port: 20_197 } })
+    expect(server.display.web.port, 'the web port follows the server').toBe(20_197)
+
+    // Both sent together, as the two pages do, agree.
+    const both = await store.patch({ network: { port: 20_198 }, display: { web: { port: 20_198 } } })
+    expect([both.network.port, both.display.web.port]).toEqual([20_198, 20_198])
+
+    // Another web setting does not disturb either.
+    const other = await store.patch({ display: { web: { outputId: null } } })
+    expect([other.network.port, other.display.web.port]).toEqual([20_198, 20_198])
+
+    // A port out of range is held at the limit on both.
+    const high = await store.patch({ display: { web: { port: 70_000 } } })
+    expect([high.network.port, high.display.web.port]).toEqual([65_535, 65_535])
+  })
+
   it('an imported file is held to the same rules', async () => {
     const store = await profile()
     const next = defaultSettings()
