@@ -46,7 +46,8 @@ export const FIXED_CHORDS: FixedChord[] = [
   { chord: 'Mod+X', use: 'Cut' },
   { chord: 'Mod+C', use: 'Copy' },
   { chord: 'Mod+V', use: 'Paste' },
-  { chord: 'Mod+Shift+V', use: 'Paste and Match Style', platforms: ['darwin'] },
+  // macOS's own ⌥⇧⌘V, which Electron gives the role.
+  { chord: 'Mod+Shift+Alt+V', use: 'Paste and Match Style', platforms: ['darwin'] },
   { chord: 'Mod+A', use: 'Select All' },
   { chord: 'Mod+0', use: 'Actual Size' },
   { chord: 'Mod+=', use: 'Zoom In' },
