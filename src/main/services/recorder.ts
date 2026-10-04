@@ -454,7 +454,18 @@ const mod: ServiceModule = {
         const actual = sniffExtension(buf)
         const named = track.file?.split('.').pop()?.toLowerCase()
         if (actual && named && actual !== named) {
-          log.warn(`recorder: ${what} take is ${actual} but named .${named}; the caller declared the wrong container`)
+          /*
+           * Renamed for what the bytes are, while nothing is written yet: a
+           * Chromium on Linux says it records MP4 audio and hands over WebM,
+           * and a .mp4 holding WebM is refused by players that trust the name.
+           */
+          log.warn(`recorder: ${what} take is ${actual} but was named .${named}; renamed before writing`)
+          const empty = track.file
+          await closeStream(track)
+          if (empty) await rm(empty, { force: true }).catch(() => undefined)
+          track.file = await nextFreePath(what, actual)
+          openTrackFile(what)
+          void emitStatus()
         }
       }
 
