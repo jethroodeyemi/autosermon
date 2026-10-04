@@ -9,7 +9,8 @@
  * it first and the menu gets what the page leaves.
  */
 import { expect, test } from '@playwright/test'
-import { makeId, textSlide } from '../../src/shared/defaults'
+import { chordToAccelerator } from '../../src/shared/accelerator'
+import { DEFAULT_HOTKEYS, makeId, textSlide } from '../../src/shared/defaults'
 import type { ProgramState, ServiceItem, Slide } from '../../src/shared/types'
 import { goTo, invoke, launch, storeState, type Harness } from './helpers'
 import { MOD, blurFocus, nativeKey } from './keys'
@@ -231,6 +232,104 @@ test.describe('Ctrl+Enter is Output On', () => {
       setImmediate(() => item?.click())
     })
     await expect.poll(live).toBe(true)
+  })
+})
+
+test.describe('Find Slide and Settings follow Settings → Hotkeys', () => {
+  const accelerator = (menu: string, label: string): Promise<string | undefined> =>
+    menuItem<string | undefined>([menu, label], 'accelerator')
+  const bind = (name: 'slideSearch' | 'openSettings', binding: { key?: string; enabled?: boolean }): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', { hotkeys: { [name]: binding } })
+  const reset = (): Promise<unknown> =>
+    invoke(h.page, 'settings:patch', {
+      hotkeys: { slideSearch: DEFAULT_HOTKEYS.slideSearch, openSettings: DEFAULT_HOTKEYS.openSettings }
+    })
+  const searchOpen = (): Promise<boolean> => storeState<boolean>(h.page, 'searchOpen')
+  const screen = (): Promise<string> => storeState<string>(h.page, 'screen')
+
+  test.beforeEach(async () => {
+    await reset()
+    await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBe('CmdOrCtrl+K')
+    await store('closeOverlays')
+    await goTo(h.page, 'service')
+    await blurFocus(h.page)
+    await actions()
+  })
+  test.afterAll(async () => {
+    await reset()
+    await store('closeOverlays')
+  })
+
+  test('Ctrl+K opens the slide search, and Ctrl+, opens Settings', async () => {
+    await nativeKey(h, 'K', [MOD])
+    await expect.poll(searchOpen).toBe(true)
+    await store('closeOverlays')
+    await nativeKey(h, ',', [MOD])
+    await expect.poll(screen).toBe('settings')
+  })
+
+  test('with the hotkey off, its old key does nothing and the menu shows none', async () => {
+    await bind('slideSearch', { enabled: false })
+    await bind('openSettings', { enabled: false })
+    await h.page.waitForTimeout(400)
+    await nativeKey(h, 'K', [MOD])
+    await nativeKey(h, ',', [MOD])
+    await h.page.waitForTimeout(400)
+    expect(await searchOpen(), 'Ctrl+K opened the search with Slide search off').toBe(false)
+    expect(await screen(), 'Ctrl+, opened Settings with Settings off').toBe('service')
+    expect(await actions(), 'the menu ran an entry whose hotkey is off').toEqual([])
+    await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBeFalsy()
+    await expect.poll(() => accelerator('File', 'Settings…')).toBeFalsy()
+  })
+
+  test('rebound, the new key works, the old one does not, and the menu shows the new one', async () => {
+    await bind('slideSearch', { key: 'Mod+Shift+F' })
+    await bind('openSettings', { key: 'Mod+Shift+J' })
+    await h.page.waitForTimeout(400)
+
+    await nativeKey(h, 'K', [MOD])
+    await nativeKey(h, ',', [MOD])
+    await h.page.waitForTimeout(400)
+    expect(await searchOpen(), 'the old Ctrl+K still opened the search').toBe(false)
+    expect(await screen(), 'the old Ctrl+, still opened Settings').toBe('service')
+
+    await nativeKey(h, 'F', [MOD, 'shift'])
+    await expect.poll(searchOpen).toBe(true)
+    await store('closeOverlays')
+    await nativeKey(h, 'J', [MOD, 'shift'])
+    await expect.poll(screen).toBe('settings')
+    await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBe('CmdOrCtrl+Shift+F')
+    await expect.poll(() => accelerator('File', 'Settings…')).toBe('CmdOrCtrl+Shift+J')
+  })
+
+  test('a key it cannot spell leaves the entry without one, and the menu still builds', async () => {
+    await bind('slideSearch', { key: 'Mod+é' })
+    await expect.poll(() => accelerator('Edit', 'Find Slide…')).toBeFalsy()
+    // The menu was built, with the rest of it as it was.
+    expect(await accelerator('Output', 'Blackout')).toBe('CmdOrCtrl+Shift+B')
+  })
+
+  test('every key the menu is willing to show is one it can build with', async () => {
+    const chords = [
+      'Mod+K', 'Mod+,', 'Mod+.', 'Mod+/', 'Mod+;', "Mod+'", 'Mod+[', 'Mod+]', 'Mod+\\', 'Mod+-', 'Mod+=', 'Mod+`',
+      'Mod+Enter', 'Mod+Space', 'Mod+Escape', 'Mod+Backspace', 'Mod+Delete', 'Mod+Tab', 'Mod+Home', 'Mod+End',
+      'Mod+PageUp', 'Mod+PageDown', 'Mod+Insert', 'Mod+ArrowUp', 'Mod+ArrowDown', 'Mod+ArrowLeft', 'Mod+ArrowRight',
+      'Mod++', 'Mod+0', 'Mod+9', 'F1', 'F12', 'F24', 'Shift+F5', 'Alt+K', 'Mod+Shift+Alt+K', 'Alt+Enter'
+    ]
+    const spelled = chords.map((c) => chordToAccelerator(c))
+    expect(spelled.every((a) => a !== null), `unspelled: ${chords.filter((_, i) => spelled[i] === null).join(' ')}`).toBe(true)
+    const refused = await h.app.evaluate(({ Menu }, accelerators) => {
+      const bad: string[] = []
+      for (const accelerator of accelerators as string[]) {
+        try {
+          Menu.buildFromTemplate([{ label: 'A', submenu: [{ label: 'B', accelerator }] }])
+        } catch {
+          bad.push(accelerator)
+        }
+      }
+      return bad
+    }, spelled as string[])
+    expect(refused, 'the menu refused these').toEqual([])
   })
 })
 

@@ -8,6 +8,7 @@
  * Output ▸ Choose display submenu stays truthful.
  */
 import { app, Menu, shell, type BrowserWindow, type MenuItem, type MenuItemConstructorOptions } from 'electron'
+import { chordToAccelerator } from '../shared/accelerator'
 import type { AppMenuItem } from '../shared/chrome'
 import type { ServiceContext } from './context'
 import { onMainEvent } from './ipc'
@@ -25,9 +26,14 @@ function openExternal(url: string): void {
   shell.openExternal(url).catch((err) => log.error(`menu: could not open ${url}`, err))
 }
 
-/** The looks as the menu shows them: a change here is a menu to rebuild. */
+/** What the menu shows of the settings: a change here is a menu to rebuild. */
 const looksKey = (settings: ReturnType<ServiceContext['settings']>): string =>
-  JSON.stringify([settings.display.liveLookId, (settings.display.looks ?? []).map((l) => [l.id, l.name])])
+  JSON.stringify([
+    settings.display.liveLookId,
+    (settings.display.looks ?? []).map((l) => [l.id, l.name]),
+    // The two entries that are also hotkeys show, and answer to, the key set in Settings → Hotkeys.
+    [settings.hotkeys?.slideSearch, settings.hotkeys?.openSettings]
+  ])
 
 /** Blackout's tick, set to how the program is now: it is switched from the keys, the header and MIDI as well. */
 function tickBlackout(on: boolean): void {
@@ -68,6 +74,19 @@ export function buildMenu(ctx: ServiceContext): void {
 
   const settings = ctx.settings()
   const activeDisplayId = settings.display.displayId
+
+  /*
+   * The shortcut of an entry that is also a hotkey: the key set for it, and none
+   * when it is off. The window answers to the key itself (useHotkeys), so on
+   * Windows and Linux the menu only shows it; registering it as well is what
+   * kept Ctrl+K opening the search after the hotkey was turned off or moved.
+   */
+  const hotkeyShortcut = (name: string): Pick<MenuItemConstructorOptions, 'accelerator' | 'registerAccelerator'> => {
+    const binding = settings.hotkeys?.[name]
+    const accelerator = binding?.enabled ? chordToAccelerator(binding.key) : null
+    if (!accelerator) return {}
+    return isMac ? { accelerator } : { accelerator, registerAccelerator: false }
+  }
   const blackout = ctx.services.program?.state().blackout ?? false
 
   /*
@@ -106,7 +125,7 @@ export function buildMenu(ctx: ServiceContext): void {
         ? []
         : ([
             { type: 'separator' },
-            { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: send('settings:open') },
+            { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
             { type: 'separator' },
             { role: 'quit', label: 'Exit' }
           ] as MenuItemConstructorOptions[]))
@@ -132,7 +151,7 @@ export function buildMenu(ctx: ServiceContext): void {
           ] as MenuItemConstructorOptions[])
         : ([{ role: 'delete' }, { type: 'separator' }, { role: 'selectAll' }] as MenuItemConstructorOptions[])),
       { type: 'separator' },
-      { label: 'Find Slide…', accelerator: 'CmdOrCtrl+K', click: send('slide:search') }
+      { label: 'Find Slide…', ...hotkeyShortcut('slideSearch'), click: send('slide:search') }
     ]
   }
 
@@ -225,7 +244,7 @@ export function buildMenu(ctx: ServiceContext): void {
         { role: 'about', label: 'About AutoSermon' },
         { type: 'separator' },
         { label: 'Check for Updates…', click: send('app:checkUpdates') },
-        { label: 'Settings…', accelerator: 'Cmd+,', click: send('settings:open') },
+        { label: 'Settings…', ...hotkeyShortcut('openSettings'), click: send('settings:open') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
