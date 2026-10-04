@@ -734,4 +734,126 @@ test.describe('The slide rail and its menu', () => {
   })
 })
 
+/* ---------------------------------------------------------- Entry rail */
+
+const entry = (scope: Locator, id: string): Locator => scope.locator(`[data-editor-entry="${id}"]`)
+const messageThemes = (): Promise<MessageTheme[]> => storeState<MessageTheme[]>(h.page, 'messageThemes')
+const themesNow = (): Promise<Theme[]> => storeState<Theme[]>(h.page, 'themes')
+const messageThemeNamed = async (name: string): Promise<MessageTheme | undefined> => (await messageThemes()).find((t) => t.name === name)
+
+test.describe('The entry rail’s menu', () => {
+  test('Rename on a message theme asks for the name, renames the record at once, and a later Save keeps the new name', async () => {
+    const scope = await openMessageEditor(MTHEME_A)
+    await contextMenu(entry(scope, MTHEME_B))
+    await menuItem('Rename').click()
+    const dialog = h.page.getByRole('dialog', { name: 'Rename message theme' })
+    await expect(dialog.getByLabel('Name')).toHaveValue(`${P} Message B`)
+    await dialog.getByLabel('Name').fill(`${P} Other B`)
+    await dialog.getByLabel('Name').press('Enter')
+    await expect(dialog).toHaveCount(0)
+    await expect.poll(async () => (await messageThemes()).find((t) => t.id === MTHEME_B)?.name).toBe(`${P} Other B`)
+    await expect(entry(scope, MTHEME_B)).toHaveAttribute('aria-label', `${P} Other B`)
+    expect(await unsaved(scope).count(), 'a rename counted as unsaved work').toBe(0)
+
+    // The entry in view: its draft takes the name, so Save does not put the old one back.
+    await contextMenu(entry(scope, MTHEME_A))
+    await menuItem('Rename').click()
+    const again = h.page.getByRole('dialog', { name: 'Rename message theme' })
+    await again.getByLabel('Name').fill(`${P} Other A`)
+    await again.getByRole('button', { name: 'Rename' }).click()
+    await expect(entry(scope, MTHEME_A)).toHaveAttribute('aria-label', `${P} Other A`)
+    await tool(scope, 'Text box').click()
+    await saveButton(scope).click()
+    await expect(toast(`Saved “${P} Other A”`)).toBeVisible()
+    const saved = (await snapshot()).messageThemes.find((t) => t.id === MTHEME_A)
+    expect(saved?.name).toBe(`${P} Other A`)
+    expect(saved?.slide.layers, 'the edit was not saved with the new name').toHaveLength(2)
+  })
+
+  test('Duplicate on a message theme saves a copy of it as it stands here, unsaved changes and all, and opens it', async () => {
+    const scope = await openMessageEditor(MTHEME_A)
+    await tool(scope, 'Text box').click()
+    await expect(unsaved(scope)).toBeVisible()
+    await contextMenu(entry(scope, MTHEME_A))
+    await menuItem('Duplicate').click()
+
+    await expect.poll(async () => (await messageThemeNamed(`${P} Message A copy`))?.id, 'no copy was made').toBeTruthy()
+    const copy = (await messageThemeNamed(`${P} Message A copy`))!
+    expect(copy.slide.layers, 'the copy left the unsaved layer behind').toHaveLength(2)
+    expect(copy.slide.layers.map((l) => l.id), 'the copy shares layers with the original').not.toContain(`${MTHEME_A}-words`)
+    await expect(entry(scope, copy.id)).toHaveAttribute('aria-current', 'true')
+    await expect(entry(scope, MTHEME_A), 'the original lost its draft').toHaveAttribute('data-dirty', 'true')
+    expect((await snapshot()).messageThemes.find((t) => t.id === MTHEME_A)?.slide.layers, 'the original was saved by the copy').toHaveLength(1)
+  })
+
+  test('Delete on a message theme names the messages that will move, can be cancelled, and then removes it', async () => {
+    const scope = await openMessageEditor(MTHEME_B)
+    await contextMenu(entry(scope, MTHEME_A))
+    await menuItem('Delete').click()
+    const dialog = h.page.getByRole('dialog', { name: `Delete “${P} Message A”?` })
+    await expect(dialog.getByText('1 message will use the first theme left.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect((await messageThemes()).some((t) => t.id === MTHEME_A), 'Cancel deleted it').toBe(true)
+
+    await contextMenu(entry(scope, MTHEME_A))
+    await menuItem('Delete').click()
+    await h.page.getByRole('dialog', { name: `Delete “${P} Message A”?` }).getByRole('button', { name: 'Delete' }).click()
+    await expect.poll(async () => (await messageThemes()).some((t) => t.id === MTHEME_A)).toBe(false)
+    await expect(entry(scope, MTHEME_A)).toHaveCount(0)
+    await expect(entry(scope, MTHEME_B), 'the editor left the entry it was on').toHaveAttribute('aria-current', 'true')
+
+    // One no message uses says nothing about messages.
+    await contextMenu(entry(scope, MTHEME_B))
+    await menuItem('Delete').click()
+    const last = h.page.getByRole('dialog', { name: `Delete “${P} Message B”?` })
+    await expect(last.getByText('This cannot be undone.')).toBeVisible()
+    await expect(last.getByText(/will use the first theme/)).toHaveCount(0)
+    await last.getByRole('button', { name: 'Delete' }).click()
+    await expect.poll(async () => (await messageThemes()).some((t) => t.id === MTHEME_B)).toBe(false)
+    await expect(entry(scope, MTHEME_B)).toHaveCount(0)
+  })
+
+  test('Duplicate on a theme makes "name copy", a theme of its own, and opens it', async () => {
+    const scope = await openThemeEditor(THEME_A)
+    await contextMenu(entry(scope, THEME_A))
+    await menuItem('Duplicate').click()
+
+    await expect.poll(async () => (await themesNow()).some((t) => t.name === `${P} Theme A copy`), 'no copy was made').toBe(true)
+    const copy = (await themesNow()).find((t) => t.name === `${P} Theme A copy`)!
+    expect(copy.system).toBe(false)
+    expect(copy.id).not.toBe(THEME_A)
+    expect(copy.layers, 'the copy lost the theme’s layers').toHaveLength(1)
+    expect(copy.background).toMatchObject({ type: 'solid', value: '#202020' })
+    await expect(entry(scope, copy.id)).toHaveAttribute('aria-current', 'true')
+    await expect(entry(scope, THEME_A)).toBeVisible()
+  })
+
+  test('Delete on a theme asks, then removes it from the library and the rail', async () => {
+    const scope = await openThemeEditor(THEME_A)
+    await contextMenu(entry(scope, THEME_B))
+    await menuItem('Delete').click()
+    const dialog = h.page.getByRole('dialog', { name: `Delete “${P} Theme B”?` })
+    await expect(dialog.getByText('This cannot be undone.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Delete' }).click()
+    await expect.poll(async () => (await themesNow()).some((t) => t.id === THEME_B)).toBe(false)
+    await expect(entry(scope, THEME_B)).toHaveCount(0)
+    await expect(entry(scope, THEME_A), 'the editor moved off the theme it was on').toHaveAttribute('aria-current', 'true')
+  })
+
+  test('Export… on a theme writes its unsaved changes first, then exports and says where', async () => {
+    const scope = await openThemeEditor(THEME_A)
+    await row(scope, `${THEME_A}-box`).locator('button[class*="layerMain"]').click()
+    await h.page.keyboard.press('Delete')
+    await expect(row(scope, `${THEME_A}-box`)).toHaveCount(0)
+    await expect(unsaved(scope)).toBeVisible()
+
+    await contextMenu(entry(scope, THEME_A))
+    await menuItem('Export…').click()
+    await expect(toast(/^Exported to /)).toBeVisible()
+    await expect(unsaved(scope), 'the export left the changes unsaved').toHaveCount(0)
+    expect((await snapshot()).themes.find((t) => t.id === THEME_A)?.layers, 'the export read the old theme').toHaveLength(0)
+  })
+})
+
 /* @@next@@ */
