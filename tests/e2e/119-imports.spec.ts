@@ -348,3 +348,86 @@ test.describe('Import a service…', () => {
     }
   })
 })
+
+test.describe('media picker', () => {
+  /** The layer count the open slide editor currently shows, read from its own panel. */
+  const layerCount = async (): Promise<number> => {
+    const label = await h.page.locator('text=/^Layers \\(\\d+\\)$/i').first().textContent()
+    return Number(/\((\d+)\)/.exec(label ?? '')?.[1] ?? 0)
+  }
+
+  test('every file an upload brings in becomes its own layer, not just the first', async () => {
+    const made = await invoke<{ slides: Slide[] }>(h.page, 'doc:importText', '119 media slide', null)
+    await h.page.evaluate(async (slides) => {
+      const store = (window as unknown as {
+        __STORE__: {
+          getState: () => {
+            createItem: (p: unknown) => Promise<{ id: string }>
+            addNewSlides: (id: string, slides: unknown[]) => Promise<void>
+            setOverlay: (p: unknown) => void
+          }
+        }
+      }).__STORE__
+      const item = await store.getState().createItem({ name: '119 Media item', playlistId: null })
+      await store.getState().addNewSlides(item.id, slides)
+      store.getState().setOverlay({ editorOpen: true, editorItemId: item.id, mediaModal: 'media' })
+    }, made.slides)
+    await h.page.waitForSelector('text=Slide editor')
+
+    const upload = h.page.locator('button').filter({ hasText: 'Upload' }).first()
+    await expect(upload).toBeVisible()
+    const before = await layerCount()
+
+    const files = ['red', 'green', 'blue'].map((tag) => {
+      const file = join(scratch, `119 media ${tag}.png`)
+      writeFileSync(file, `not really a png, just ${tag} and distinct`)
+      return file
+    })
+    await pick(files)
+    try {
+      await upload.click()
+      // All three uploads land as layers on the slide being edited; the old
+      // code kept only the first and dropped the other two into the library.
+      await expect.poll(layerCount, { timeout: 8000 }).toBe(before + files.length)
+    } finally {
+      await pick([])
+      await h.page.evaluate(() =>
+        (window as unknown as { __STORE__: { getState: () => { setOverlay: (p: unknown) => void } } }).__STORE__
+          .getState()
+          .setOverlay({ editorOpen: false, mediaModal: null })
+      )
+      await h.page.waitForTimeout(250)
+    }
+  })
+
+  test('doc:openDialog without "several" only ever gives one path back', async () => {
+    // The media picker asks for one file when picking a slide's background or
+    // a layer's own file (MediaModal.tsx upload()); under E2E the environment
+    // would otherwise hand back everything a spec staged, several-or-not.
+    const files = ['one', 'two', 'three'].map((tag) => {
+      const file = join(scratch, `119 single-pick ${tag}.png`)
+      writeFileSync(file, `not really a png, just ${tag}`)
+      return file
+    })
+    await pick(files)
+    try {
+      const single = await invoke<{ canceled: boolean; paths: string[] }>(
+        h.page,
+        'doc:openDialog',
+        [{ name: 'Images', extensions: ['png'] }],
+        false
+      )
+      expect(single.paths).toEqual([files[0]])
+
+      const several = await invoke<{ canceled: boolean; paths: string[] }>(
+        h.page,
+        'doc:openDialog',
+        [{ name: 'Images', extensions: ['png'] }],
+        true
+      )
+      expect(several.paths).toEqual(files)
+    } finally {
+      await pick([])
+    }
+  })
+})
