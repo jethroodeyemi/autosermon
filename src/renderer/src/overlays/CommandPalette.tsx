@@ -16,6 +16,7 @@ import { useStore } from '@/store'
 import { Button, Kbd, SearchIcon, Spinner, cx } from '@/components/ui'
 import s from './overlays.module.css'
 import { keyLabel } from '@/lib/chord'
+import { pointerMoved } from '@/lib/pointer'
 
 /** What `library:search` hands back, plus the fields we need to act on it. */
 interface Hit {
@@ -411,7 +412,8 @@ export const CommandPalette: React.FC = () => {
                     aria-selected={idx === active}
                     className={cx(s.palRow, idx === active && s.palRowOn)}
                     title={title}
-                    onMouseEnter={() => setActive(idx)}
+                    // A real move only: the list redraws under a resting pointer as the query changes (lib/pointer.ts).
+                    onMouseMove={(e) => pointerMoved(e) && active !== idx && setActive(idx)}
                     onClick={(e) => run(row, e.shiftKey)}
                   >
                     <span className={s.palDot} style={{ background: color }} />

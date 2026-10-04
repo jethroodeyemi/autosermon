@@ -22,6 +22,7 @@ import { createPortal } from 'react-dom'
 import type { AppMenuItem } from '@shared/chrome'
 import { TITLE_BAR_HEIGHT } from '@shared/chrome'
 import { cx } from '@/components/ui'
+import { pointerMoved } from '@/lib/pointer'
 import { keyCaptureActive } from '@/lib/keyCapture'
 import u from '@/components/ui/ui.module.css'
 import s from './titlebar.module.css'
@@ -30,15 +31,6 @@ import s from './titlebar.module.css'
 const choosable = (item: AppMenuItem): boolean => item.type !== 'separator' && item.enabled
 
 const keepFocus = (e: React.MouseEvent): void => e.preventDefault()
-
-/**
- * Where the pointer last really was, noted after each move has been handled.
- * A menu that opens under a resting pointer is sent a mouse event at that same
- * place a moment later; taken as pointing at an entry, it moved the highlight
- * back from where the arrow keys had put it. Only a real move points.
- */
-let lastPointer = ''
-const pointerMoved = (e: React.MouseEvent): boolean => `${e.clientX},${e.clientY}` !== lastPointer
 
 interface Open {
   /** Which top-level menu. */
@@ -226,15 +218,6 @@ export const TitleBar: React.FC = () => {
     const onKey = (e: KeyboardEvent): void => keyHandler.current(e)
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
-
-  // After the entries have had the move (the window hears it last), so they compare with the one before.
-  useEffect(() => {
-    const note = (e: MouseEvent): void => {
-      lastPointer = `${e.clientX},${e.clientY}`
-    }
-    window.addEventListener('mousemove', note)
-    return () => window.removeEventListener('mousemove', note)
   }, [])
 
   const menu = open ? menus[open.menu] : null
