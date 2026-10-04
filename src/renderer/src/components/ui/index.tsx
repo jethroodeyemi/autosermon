@@ -558,7 +558,9 @@ const SubMenu: React.FC<{
           >
             <button
               type="button"
-              role="menuitem"
+              // A ticked entry says so to a screen reader too, as the top level does.
+              role={sub.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={sub.checked === undefined ? undefined : sub.checked}
               disabled={sub.disabled}
               className={cx(s.menuItem, sub.danger && s.menuItemDanger, openSub === j && s.menuItemActive)}
               onClick={(e) => {
