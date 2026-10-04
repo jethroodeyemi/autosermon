@@ -31,6 +31,15 @@ const choosable = (item: AppMenuItem): boolean => item.type !== 'separator' && i
 
 const keepFocus = (e: React.MouseEvent): void => e.preventDefault()
 
+/**
+ * Where the pointer last really was, noted after each move has been handled.
+ * A menu that opens under a resting pointer is sent a mouse event at that same
+ * place a moment later; taken as pointing at an entry, it moved the highlight
+ * back from where the arrow keys had put it. Only a real move points.
+ */
+let lastPointer = ''
+const pointerMoved = (e: React.MouseEvent): boolean => `${e.clientX},${e.clientY}` !== lastPointer
+
 interface Open {
   /** Which top-level menu. */
   menu: number
@@ -219,6 +228,15 @@ export const TitleBar: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
+  // After the entries have had the move (the window hears it last), so they compare with the one before.
+  useEffect(() => {
+    const note = (e: MouseEvent): void => {
+      lastPointer = `${e.clientX},${e.clientY}`
+    }
+    window.addEventListener('mousemove', note)
+    return () => window.removeEventListener('mousemove', note)
+  }, [])
+
   const menu = open ? menus[open.menu] : null
 
   return (
@@ -312,7 +330,7 @@ const Entries: React.FC<{
       item.type === 'separator' ? (
         <div key={i} className={u.menuSep} />
       ) : (
-        <div key={i} style={{ position: 'relative' }} onMouseEnter={() => onHover(i)}>
+        <div key={i} style={{ position: 'relative' }} onMouseMove={(e) => pointerMoved(e) && (active !== i || (item.type === 'submenu' && openSub !== i)) && onHover(i)}>
           <Entry item={item} active={active === i || openSub === i} onChoose={onChoose} />
           {openSub === i && item.submenu && (
             <div
@@ -325,7 +343,7 @@ const Entries: React.FC<{
                 sub.type === 'separator' ? (
                   <div key={j} className={u.menuSep} />
                 ) : (
-                  <div key={j} onMouseEnter={() => onSubHover(j)}>
+                  <div key={j} onMouseMove={(e) => pointerMoved(e) && subActive !== j && onSubHover(j)}>
                     <Entry item={sub} active={subActive === j} onChoose={onChoose} />
                   </div>
                 )
