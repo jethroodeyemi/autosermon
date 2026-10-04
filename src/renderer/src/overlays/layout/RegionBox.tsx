@@ -104,6 +104,8 @@ export interface RegionBoxProps {
   onContextMenu: (e: React.MouseEvent) => void
   /** The grid a drag lands on, in percent of the canvas (1 when left out; 0 follows the pointer freely). */
   step?: number
+  /** Keep the region's real (pixel) width:height ratio while a handle resizes it. */
+  locked?: boolean
   children: React.ReactNode
 }
 
@@ -119,14 +121,23 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
   onSnap,
   onContextMenu,
   step = 1,
+  locked = false,
   children
 }) => {
-  const gesture = useRef<{ handle: HandleId | null; x: number; y: number; rect: Rect; moved: boolean } | null>(null)
+  const gesture = useRef<{
+    handle: HandleId | null
+    x: number
+    y: number
+    rect: Rect
+    moved: boolean
+    /** The region's real (pixel) width:height ratio at the start of a handle drag, or null when not resizing. */
+    ratio: number | null
+  } | null>(null)
   const [busy, setBusy] = useState(false)
 
   // Keep the live callbacks in a ref so the window listeners stay stable.
-  const latest = useRef({ onChange, onSnap, stage, step })
-  latest.current = { onChange, onSnap, stage, step }
+  const latest = useRef({ onChange, onSnap, stage, step, locked })
+  latest.current = { onChange, onSnap, stage, step, locked }
 
   useEffect(() => {
     if (!busy) return
@@ -218,6 +229,36 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
             }
           }
         }
+
+        /*
+         * Lock ratio: percent-of-width and percent-of-height are not the same
+         * size in real pixels (the canvas is 16:9, not square), so the ratio
+         * to hold is computed in the host's own real pixels. The handle just
+         * dragged drives one dimension; the other follows it, anchored on
+         * whichever side that axis's own handle fixes (the opposite edge for
+         * an axis the handle touches, the centre for one it never does).
+         */
+        if (latest.current.locked && g.ratio) {
+          const drivesW = hx !== 0
+          const drivesH = hy !== 0
+          const dwPx = (Math.abs(w - g.rect.w) / 100) * box.width
+          const dhPx = (Math.abs(h - g.rect.h) / 100) * box.height
+          const driver: 'w' | 'h' = drivesW && drivesH ? (dwPx >= dhPx ? 'w' : 'h') : drivesW ? 'w' : 'h'
+          if (driver === 'w') {
+            const wPx = (w / 100) * box.width
+            const newH = clamp(((wPx / g.ratio) / box.height) * 100, MIN_H, 100)
+            y = hy === -1 ? g.rect.y + g.rect.h - newH : hy === 1 ? g.rect.y : g.rect.y + (g.rect.h - newH) / 2
+            h = newH
+            snap.h = false
+          } else {
+            const hPx = (h / 100) * box.height
+            const newW = clamp(((hPx * g.ratio) / box.width) * 100, MIN_W, 100)
+            x = hx === -1 ? g.rect.x + g.rect.w - newW : hx === 1 ? g.rect.x : g.rect.x + (g.rect.w - newW) / 2
+            w = newW
+            snap.v = false
+          }
+        }
+
         next = { x, y, w, h }
       }
 
@@ -249,7 +290,12 @@ export const RegionBox: React.FC<RegionBoxProps> = ({
       e.preventDefault()
       e.stopPropagation()
       onSelect(e)
-      gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect }, moved: false }
+      const box = stage?.getBoundingClientRect()
+      const ratio =
+        handle && box && box.width > 0 && box.height > 0 && region.rect.h > 0
+          ? ((region.rect.w / 100) * box.width) / ((region.rect.h / 100) * box.height)
+          : null
+      gesture.current = { handle, x: e.clientX, y: e.clientY, rect: { ...region.rect }, moved: false, ratio }
       document.body.style.userSelect = 'none'
       setBusy(true)
     }

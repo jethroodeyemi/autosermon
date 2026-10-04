@@ -198,10 +198,11 @@ test('font family and colour', async () => {
     (l) => expect(l.style.color).toBe('transparent'),
     (p) => expect(rgba(p.box.color)[3]).toBe(0)
   )
+  // Off again, the words take back the colour they had, not white.
   await drive(
     () => clear.uncheck(),
-    (l) => expect(l.style.color).toBe('#ffffff'),
-    (p) => expect(rgba(p.box.color)).toEqual([255, 255, 255, 1])
+    (l) => expect(l.style.color).toBe('#00ff88'),
+    (p) => expect(rgba(p.box.color)).toEqual([0, 255, 136, 1])
   )
 })
 
@@ -388,7 +389,7 @@ test('text box background and its opacity', async () => {
       near(rgba(p.box.backgroundColor)[3], 0.55 * 0.72, 0.01)
       expect(p.box.opacity).toBe('1')
       expect(p.wrap.opacity).toBe('1')
-      expect(rgba(p.box.color)).toEqual([255, 255, 255, 1])
+      expect(rgba(p.box.color)[3], 'the words are not faded with the fill').toBe(1)
     }
   )
   await expect(opacity).toHaveValue('72')

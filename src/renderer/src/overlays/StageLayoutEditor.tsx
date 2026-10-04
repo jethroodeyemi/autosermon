@@ -302,6 +302,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
   const [renaming, setRenaming] = useState<StageLayout | null>(null)
   const [deleting, setDeleting] = useState<StageLayout | null>(null)
   const [tab, setTab] = useState<'shape' | 'text'>('shape')
+  /** Keeps width:height while a selected object resizes, by typed fields or by a handle on the canvas. */
+  const [locked, setLocked] = useState(false)
 
   /** Runs `then` now, or once the operator has agreed to lose what is not saved. */
   const guard = (then: () => void): void => {
@@ -896,13 +898,14 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                     onChange={(rect) => moveFrom(obj.id, rect)}
                     onSnap={setSnap}
                     step={0}
+                    locked={locked}
                     onContextMenu={(e) => menuOn(obj.id, e)}
                   >
                     {null}
                   </RegionBox>
                 ))}
-                {snap.v && <span className={s.guideV} />}
-                {snap.h && <span className={s.guideH} />}
+                {snap.v && <span className={s.guideV} data-snap-guide="v" />}
+                {snap.h && <span className={s.guideH} data-snap-guide="h" />}
               </div>
 
               <p className={s.caption}>
@@ -984,6 +987,8 @@ const Editor: React.FC<{ initialId: Id | null; hostId: Id | null }> = ({ initial
                       obj={primary}
                       count={selection.length}
                       outputs={program.outputs.filter((o) => o.id !== host?.id)}
+                      locked={locked}
+                      onLockedChange={setLocked}
                       onOwn={setOwn}
                       onBox={setBox}
                       // The box's fill is every selected object's, pictures' too.
@@ -1227,14 +1232,15 @@ const ShapeTab: React.FC<{
   obj: StageObject
   count: number
   outputs: Output[]
+  locked: boolean
+  onLockedChange: (on: boolean) => void
   onOwn: (patch: Partial<StageObject>, coalesce?: string) => void
   onBox: (patch: Partial<StageObject>, coalesce?: string) => void
   onStyle: (patch: Partial<TextStyle>, coalesce?: string) => void
   onAlign: (edge: Parameters<typeof alignObjects>[2]) => void
   onRestack: (to: 'forward' | 'backward' | 'front' | 'back') => void
   onDelete: () => void
-}> = ({ obj, count, outputs, onOwn, onBox, onStyle, onAlign, onRestack, onDelete }) => {
-  const [locked, setLocked] = useState(false)
+}> = ({ obj, count, outputs, locked, onLockedChange, onOwn, onBox, onStyle, onAlign, onRestack, onDelete }) => {
   const r = obj.rect
   const ratio = r.w / Math.max(1, r.h)
 
@@ -1414,7 +1420,7 @@ const ShapeTab: React.FC<{
           <NumField label="Width" value={r.w} onCommit={(w) => setRect({ w })} />
           <NumField label="Height" value={r.h} onCommit={(h) => setRect({ h })} />
         </div>
-        <Check label="Lock ratio" checked={locked} onChange={setLocked} />
+        <Check label="Lock ratio" checked={locked} onChange={onLockedChange} />
         <div className={ed.two}>
           <NumField
             label="Rotation"

@@ -303,6 +303,83 @@ test.describe('messages', () => {
     expect((await saved(`${P}-msg`))?.name).toBe(`${P} Message`)
     await invoke(h.page, 'program:clear')
   })
+
+  test('Insert adds Timer, Clock and a named fill-in at the caret', async () => {
+    await invoke(h.page, 'messages:save', banner({ id: `${P}-insert`, name: `${P} Insert`, text: 'Welcome' }))
+    await pencil(`${P}-insert`).click()
+    const box = detail(`${P}-insert`)
+    const text = box.getByLabel('Message text')
+    // The caption is the text box's label, not the Insert button's.
+    await box.getByText('Text', { exact: true }).click()
+    await expect(text).toBeFocused()
+    await expect(h.page.getByRole('menuitem', { name: /^Timer/ })).toHaveCount(0)
+    await text.press('End')
+    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await h.page.getByRole('menuitem', { name: /^Timer/ }).click()
+    await expect(text).toHaveValue('Welcome{Timer}')
+    await expect.poll(async () => (await saved(`${P}-insert`))?.text).toBe('Welcome{Timer}')
+
+    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await h.page.getByRole('menuitem', { name: /^Clock/ }).click()
+    await expect(text).toHaveValue('Welcome{Timer}{Clock}')
+
+    await box.getByRole('button', { name: 'Insert', exact: true }).click()
+    await h.page.getByRole('menuitem', { name: 'Fill-in…', exact: true }).click()
+    await expect(h.page.getByRole('dialog')).toBeVisible()
+    await h.page.getByRole('dialog').getByRole('textbox').fill('Who')
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Add', exact: true }).click()
+    await expect(text).toHaveValue('Welcome{Timer}{Clock}{Who}')
+    await expect(box.locator('input[aria-label="Who"]')).toBeVisible()
+    await expect.poll(async () => (await saved(`${P}-insert`))?.text).toBe('Welcome{Timer}{Clock}{Who}')
+    await invoke(h.page, 'messages:delete', `${P}-insert`).catch(() => undefined)
+  })
+
+  test('Theme select changes the saved theme and the preview paints that theme', async () => {
+    await invoke(h.page, 'messages:save', banner({ id: `${P}-theme`, name: `${P} Theme`, text: 'Theme words' }))
+    await pencil(`${P}-theme`).click()
+    const box = detail(`${P}-theme`)
+    const preview = box.locator('[class*="preview"]')
+    await expect(preview).toContainText('Theme words')
+
+    await box.getByLabel('Theme').selectOption('msgtheme-alert')
+    await expect.poll(async () => (await saved(`${P}-theme`))?.themeId).toBe('msgtheme-alert')
+    // The preview is the theme just picked: still the same words, in its slide.
+    await expect(preview).toContainText('Theme words')
+    await invoke(h.page, 'messages:delete', `${P}-theme`).catch(() => undefined)
+  })
+
+  test('Dismiss: Manually keeps a message up; After + Seconds takes it down on its own', async () => {
+    const win = await awaitWindow(A.id)
+    await invoke(h.page, 'messages:save', banner({ id: `${P}-dismiss`, name: `${P} Dismiss`, text: 'Dismiss words' }))
+    await pencil(`${P}-dismiss`).click()
+    const box = detail(`${P}-dismiss`)
+    await expect(box.getByRole('tab', { name: 'Manually', exact: true })).toHaveAttribute('aria-selected', 'true')
+
+    await box.getByRole('tab', { name: 'After', exact: true }).click()
+    const seconds = box.getByLabel('Seconds', { exact: true })
+    await seconds.fill('1')
+    await seconds.press('Enter')
+    await expect.poll(async () => (await saved(`${P}-dismiss`))?.dismiss).toBe(1)
+
+    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await expect.poll(() => painted(win), { timeout: 10_000 }).toContain('Dismiss words')
+    expect(await upIds()).toContain(`${P}-dismiss`)
+    // Nobody asked for it to come down; the timer set up when it was shown does it.
+    await expect.poll(upIds, { timeout: 5_000 }).not.toContain(`${P}-dismiss`)
+    await expect.poll(() => painted(win), { timeout: 5_000 }).not.toContain('Dismiss words')
+
+    // Back to Manually: showing it again leaves it up until Hide is clicked.
+    await box.getByRole('tab', { name: 'Manually', exact: true }).click()
+    await expect.poll(async () => (await saved(`${P}-dismiss`))?.dismiss).toBe('manual')
+    await box.getByRole('button', { name: 'Show', exact: true }).click()
+    await expect.poll(upIds).toContain(`${P}-dismiss`)
+    await h.page.waitForTimeout(1500)
+    expect(await upIds(), 'a manual message came down on its own').toContain(`${P}-dismiss`)
+    await box.getByRole('button', { name: 'Hide', exact: true }).click()
+    await expect.poll(upIds).not.toContain(`${P}-dismiss`)
+    await expect.poll(() => painted(win)).not.toContain('Dismiss words')
+    await invoke(h.page, 'messages:delete', `${P}-dismiss`).catch(() => undefined)
+  })
 })
 
 test.describe('props', () => {
