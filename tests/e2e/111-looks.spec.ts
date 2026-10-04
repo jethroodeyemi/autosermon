@@ -212,6 +212,29 @@ test('Use this look puts it on every screen; editing the live look changes them 
   await expect.poll(async () => (await screen(livestream.id))?.layers.messages).toBe(true)
 })
 
+test('two checkboxes ticked before either save returns both stick', async () => {
+  // Real React change events, both dispatched before either IPC round trip
+  // lands: each used to build its Look from the same stale screens object, so
+  // the second save sent the first's own change back out as it was before.
+  await expect(layerBox('props', livestream.id)).toBeChecked()
+  await expect(layerBox('media', livestream.id)).not.toBeChecked()
+  await h.page.evaluate(
+    ([propsSel, mediaSel]) => {
+      document.querySelector<HTMLInputElement>(propsSel)!.click()
+      document.querySelector<HTMLInputElement>(mediaSel)!.click()
+    },
+    [`input[data-layer="props"][data-screen="${livestream.id}"]`, `input[data-layer="media"][data-screen="${livestream.id}"]`]
+  )
+  await expect.poll(async () => (await screen(livestream.id))?.layers.media).toBe(true)
+  expect((await screen(livestream.id))?.layers.props, 'the earlier, still-unsaved change to Props').toBe(false)
+  await expect(layerBox('props', livestream.id)).not.toBeChecked()
+
+  // Leave it as the next tests found it.
+  await layerBox('props', livestream.id).check()
+  await layerBox('media', livestream.id).uncheck()
+  await expect.poll(async () => (await screen(livestream.id))?.layers).toMatchObject({ props: true, media: false })
+})
+
 test('the program panel switches looks and ticks the live one', async () => {
   await closeSettings()
   await showItem()

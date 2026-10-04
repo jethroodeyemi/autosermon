@@ -12,7 +12,7 @@
  * Editing the live look changes the screens at once; editing another changes
  * only that look until it is used.
  */
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import type { Look, LookScreen, Output, OutputLayers } from '@shared/types'
 import { lookScreenOf } from '@shared/looks'
 import { makeId } from '@shared/defaults'
@@ -59,11 +59,38 @@ export const LooksCard: React.FC = () => {
   /** The screen as the look has it, or as it is now when the look was made before it. */
   const screenOf = (o: Output): LookScreen => look?.screens[o.id] ?? lookScreenOf(o)
 
-  const setScreen = (o: Output, patch: Partial<LookScreen>): void => {
+  /*
+   * One checkbox at a time, on the result of the one before it: two changes
+   * made before the first save returned both built their patch from the same
+   * stale screen (the store only hears of a save once the main process
+   * answers *and* broadcasts it back, which a second save does not wait
+   * for), so the second save sent the first's change back out as it was
+   * before. `patch` is a function of the screen it lands on, not a value
+   * read from the screen on screen at click time, so a layers patch merges
+   * against what the save before it just wrote, not what was on screen when
+   * both boxes were clicked.
+   */
+  const queue = useRef<Promise<unknown>>(Promise.resolve())
+  const chained = useRef<Look | null>(null)
+  const pending = useRef(0)
+  const setScreen = (o: Output, patch: Partial<LookScreen> | ((current: LookScreen) => Partial<LookScreen>)): void => {
     if (!look) return
-    const screen = screenOf(o)
-    const next: Look = { ...look, screens: { ...look.screens, [o.id]: { ...screen, ...patch } } }
-    void window.autosermon['program:saveLook'](next).catch(fail(`change ${look.name}`))
+    const name = look.name
+    const fallback = look
+    pending.current++
+    const run = queue.current.then(async () => {
+      const base = chained.current ?? fallback
+      const screen = base.screens[o.id] ?? lookScreenOf(o)
+      const applied = typeof patch === 'function' ? patch(screen) : patch
+      const next: Look = { ...base, screens: { ...base.screens, [o.id]: { ...screen, ...applied } } }
+      const saved = await window.autosermon['program:saveLook'](next)
+      chained.current = saved
+      return saved
+    })
+    queue.current = run.catch(() => undefined).finally(() => {
+      if (--pending.current === 0) chained.current = null
+    })
+    void run.catch(fail(`change ${name}`))
   }
 
   const use = (id: string): void => {
@@ -174,7 +201,10 @@ export const LooksCard: React.FC = () => {
                             aria-label={`${label} on ${o.name}`}
                             data-layer={layer}
                             data-screen={o.id}
-                            onChange={(e) => setScreen(o, { layers: { ...screenOf(o).layers, [layer]: e.target.checked } })}
+                            onChange={(e) => {
+                              const checked = e.target.checked
+                              setScreen(o, (current) => ({ layers: { ...current.layers, [layer]: checked } }))
+                            }}
                           />
                         </td>
                       )
