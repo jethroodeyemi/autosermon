@@ -296,7 +296,7 @@ test.describe('slide themes', () => {
     // Closing the picker is not an error.
     await importButton.click()
     await h.page.waitForTimeout(500)
-    await expect(h.page.getByText('Cancelled', { exact: true })).toHaveCount(0)
+    expect(await h.page.getByText('Cancelled').count(), 'a toast saying Cancelled').toBe(0)
     expect((await themes()).length).toBe(before)
 
     // The same theme is already in the library: there is nothing to bring in, and the page says so.
