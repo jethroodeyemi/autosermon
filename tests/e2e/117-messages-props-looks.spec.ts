@@ -385,3 +385,78 @@ test.describe('props', () => {
     await expect.poll(async () => (await propsLib()).some((p) => p.id === copy.id)).toBe(false)
   })
 })
+
+test.describe('messages pane', () => {
+  const PM = '117q'
+  const pane = (): Locator => h.page.locator('[data-rail-pane]')
+  const msgRow = (id: string): Locator => pane().locator(`[data-message-row="${id}"]`)
+  const contextMenu = (): Locator => h.page.getByRole('menu').last()
+
+  test.beforeAll(async () => {
+    await pane().locator('[role="tab"]', { hasText: 'Messages' }).click()
+    await invoke(h.page, 'messages:save', {
+      id: `${PM}-alpha`,
+      name: `${PM} Alpha`,
+      text: `${PM} alpha words`,
+      themeId: 'msgtheme-top-banner',
+      dismiss: 'manual',
+      values: {},
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    } satisfies Message)
+    await invoke(h.page, 'messages:save', {
+      id: `${PM}-beta`,
+      name: `${PM} Beta`,
+      text: `${PM} beta words`,
+      themeId: 'msgtheme-top-banner',
+      dismiss: 'manual',
+      values: {},
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    } satisfies Message)
+  })
+
+  test('Filter narrows the list to matching names or text', async () => {
+    await pane().getByPlaceholder('Filter').fill('Alpha')
+    await expect(msgRow(`${PM}-alpha`)).toBeVisible()
+    await expect(msgRow(`${PM}-beta`)).toHaveCount(0)
+    await pane().getByPlaceholder('Filter').fill('')
+    await expect(msgRow(`${PM}-beta`)).toBeVisible()
+  })
+
+  test('The menu Shows, Hides, Edits, Duplicates, Renames and Deletes a message', async () => {
+    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Show', exact: true }).click()
+    await expect.poll(upIds).toContain(`${PM}-alpha`)
+    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Hide', exact: true }).click()
+    await expect.poll(upIds).not.toContain(`${PM}-alpha`)
+
+    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Edit', exact: true }).click()
+    await expect(h.page.locator(`[data-message-detail="${PM}-alpha"]`)).toBeVisible()
+
+    const before = (await library()).length
+    await msgRow(`${PM}-alpha`).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Duplicate', exact: true }).click()
+    await expect.poll(async () => (await library()).length).toBe(before + 1)
+    const copy = (await library()).find((m) => m.id !== `${PM}-alpha` && m.id !== `${PM}-beta` && m.name.startsWith(PM))!
+
+    await msgRow(copy.id).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Rename', exact: true }).click()
+    await h.page.getByRole('dialog').getByRole('textbox').fill(`${PM} renamed`)
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Rename', exact: true }).click()
+    await expect(msgRow(copy.id)).toContainText(`${PM} renamed`)
+
+    await msgRow(copy.id).click({ button: 'right' })
+    await contextMenu().getByRole('menuitem', { name: 'Delete', exact: true }).click()
+    await h.page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
+    await expect.poll(async () => (await library()).some((m) => m.id === copy.id)).toBe(false)
+  })
+
+  test.afterAll(async () => {
+    for (const m of await library().catch(() => [] as Message[])) {
+      if (m.name.startsWith(PM)) await invoke(h.page, 'messages:delete', m.id).catch(() => undefined)
+    }
+  })
+})
