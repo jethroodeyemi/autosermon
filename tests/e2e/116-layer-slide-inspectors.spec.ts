@@ -13,9 +13,11 @@ import { expect, test, type Page } from '@playwright/test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, type LayerProbe } from './editor-kit'
+import { CANVAS, OUTPUT, Rig, near, rgba, shapeLayer, slideOf, type LayerProbe, type SlideProbe } from './editor-kit'
 import { invoke } from './helpers'
+import { PRESET_BACKGROUNDS } from '../../src/shared/defaults'
 import type {
+  Background,
   HtmlLayer,
   IconLayer,
   Layer,
@@ -973,4 +975,312 @@ test('an HTML layer: source, CSS, scoping, scaling, preview, duplicate, delete a
   expect(added[0].rect).toEqual({ x: 360, y: 340, w: 1200, h: 400 })
   expect((await rig.onOutput(added[0].id)).html!.text).toBe('Edit HTML in the inspector')
   await expect(rig.pane.locator('textarea[title="HTML source"]')).toHaveValue(/Edit HTML in the inspector/)
+})
+
+/* ------------------------------------------------------------ slide inspector */
+
+const SLIDE_ITEM = `${P}-slide`
+const SL1 = `${P}-sl1`
+
+test('the Slide tab names the item: title, artist, copyright and CCLI number', async () => {
+  test.setTimeout(240_000)
+  await rig.putItem(SLIDE_ITEM, `${P} Slide`, [slideOf(`${P}-sls0`, [shapeLayer(SL1, 'rectangle', { x: 600, y: 300, w: 400, h: 200 })])])
+  await rig.openEditor(SLIDE_ITEM)
+  await rig.tab('Slide')
+  const fields = {
+    name: rig.pane.getByLabel('Title', { exact: true }),
+    artist: rig.pane.getByLabel('Artist', { exact: true }),
+    copyright: rig.pane.getByLabel('Copyright', { exact: true }),
+    ccli: rig.pane.getByLabel('CCLI #', { exact: true })
+  }
+  await expect(fields.name).toHaveValue(`${P} Slide`)
+  await fields.name.fill('Amazing Grace')
+  await fields.artist.fill('John Newton')
+  await fields.copyright.fill('Public domain')
+  await fields.ccli.fill('4755360')
+  await rig.save()
+  expect(await rig.saved()).toMatchObject({
+    name: 'Amazing Grace',
+    artist: 'John Newton',
+    copyright: 'Public domain',
+    ccli: '4755360'
+  })
+
+  // The text boxes and the slide are as they were: only the item changed.
+  expect((await rig.savedSlide()).layers).toHaveLength(1)
+
+  // Emptying a field empties it on the item.
+  await fields.artist.fill('')
+  await rig.save()
+  expect((await rig.saved()).artist ?? '').toBe('')
+})
+
+const BG_ITEM = `${P}-background`
+const BGL = `${P}-bgl`
+const PRESETS = [
+  'rgb(11, 42, 82)',
+  'rgb(74, 16, 32)',
+  'rgb(11, 59, 44)',
+  'rgb(61, 42, 8)',
+  'rgb(42, 42, 42)'
+]
+
+test('the slide background: colour, gradient, picture, video, dim, presets and Fill', async () => {
+  test.setTimeout(900_000)
+  await rig.putItem(BG_ITEM, `${P} Background`, [
+    slideOf(`${P}-bgs0`, [shapeLayer(BGL, 'rectangle', { x: 760, y: 440, w: 400, h: 200 })], { type: 'solid', value: '#101820' }),
+    slideOf(`${P}-bgs1`, [shapeLayer(BGL, 'rectangle', { x: 760, y: 440, w: 400, h: 200 })], { type: 'none', value: '' })
+  ])
+  await rig.openEditor(BG_ITEM)
+  await rig.tab('Slide')
+
+  /** Drives one control, then reads the slide's background off the canvas, the saved slide and the output. */
+  const bg = async (
+    act: () => Promise<void>,
+    saved: (b: Background) => void,
+    painted: (s: SlideProbe, where: 'canvas' | 'output') => void
+  ): Promise<void> => {
+    await act()
+    await expect(async () => painted(await rig.slideOnCanvas(), 'canvas')).toPass({ timeout: 5_000 })
+    await rig.push()
+    saved((await rig.savedSlide()).background)
+    painted(await rig.slideOnOutput(), 'output')
+  }
+  const kindButton = (name: string) => rig.pane.getByRole('button', { name, exact: true })
+  const colorHex = hexField('Background color')
+  const gradient = rig.pane.getByLabel('CSS gradient')
+  const dim = rig.pane.getByLabel('Background dim')
+  const fit = rig.pane.locator('[data-fit-controls] select')
+  const files = (kind: 'Image' | 'Video') => rig.pane.locator(`select[title="${kind} from the media library"]`)
+  const fill = rig.pane.getByLabel('Fill', { exact: true })
+
+  // Where it starts: Solid, with the colour the fixture has.
+  await expect(kindButton('Solid')).toHaveAttribute('aria-pressed', 'true')
+  await expect(colorHex).toHaveValue('#101820')
+  await bg(
+    async () => undefined,
+    (b) => expect(b).toMatchObject({ type: 'solid', value: '#101820' }),
+    (s) => expect(rgba(s.backgroundColor)).toEqual([16, 24, 32, 1])
+  )
+
+  // A colour typed as hex, then picked from the swatch.
+  await bg(
+    () => colorHex.fill('#336699'),
+    (b) => expect(b).toMatchObject({ type: 'solid', value: '#336699' }),
+    (s) => expect(rgba(s.backgroundColor)).toEqual([51, 102, 153, 1])
+  )
+  await bg(
+    () => swatch('Background color').fill('#aa5500'),
+    (b) => expect(b).toMatchObject({ type: 'solid', value: '#aa5500' }),
+    (s) => expect(rgba(s.backgroundColor)).toEqual([170, 85, 0, 1])
+  )
+  await expect(colorHex).toHaveValue('#aa5500')
+
+  // Half a colour is not a colour: the slide keeps the one it has instead of snapping to black.
+  await colorHex.fill('#')
+  await expect(colorHex).toHaveValue('#')
+  expect(rgba((await rig.slideOnCanvas()).backgroundColor)).toEqual([170, 85, 0, 1])
+  await colorHex.fill('#12')
+  expect(rgba((await rig.slideOnCanvas()).backgroundColor)).toEqual([170, 85, 0, 1])
+  await colorHex.fill('#ff8800')
+  await expect.poll(async () => rgba((await rig.slideOnCanvas()).backgroundColor)).toEqual([255, 136, 0, 1])
+  await colorHex.blur()
+
+  // Gradient: the first preset to start with, then any CSS gradient the browser takes.
+  await bg(
+    () => kindButton('Gradient').click(),
+    (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[0] }),
+    (s) => expect(s.backgroundImage).toContain(PRESETS[0])
+  )
+  await expect(kindButton('Gradient')).toHaveAttribute('aria-pressed', 'true')
+  await bg(
+    () => gradient.fill('linear-gradient(90deg, #ff0000, #0000ff)'),
+    (b) => expect(b).toMatchObject({ type: 'gradient', value: 'linear-gradient(90deg, #ff0000, #0000ff)' }),
+    (s) => expect(s.backgroundImage).toBe('linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))')
+  )
+  // Half a gradient, or no gradient: nothing is applied and the field shows what was typed until it is left.
+  for (const typed of ['linear-gradient(90deg, #ff', 'not a gradient', '']) {
+    await gradient.fill(typed)
+    await expect(gradient).toHaveValue(typed)
+    expect((await rig.slideOnCanvas()).backgroundImage).toBe('linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))')
+  }
+  await gradient.blur()
+  await expect(gradient).toHaveValue('linear-gradient(90deg, #ff0000, #0000ff)')
+  // Pressing the kind already chosen leaves the gradient alone.
+  await kindButton('Gradient').click()
+  await expect(gradient).toHaveValue('linear-gradient(90deg, #ff0000, #0000ff)')
+  expect((await rig.slideOnCanvas()).backgroundImage).toBe('linear-gradient(90deg, rgb(255, 0, 0), rgb(0, 0, 255))')
+
+  // Solid again: black, then a colour.
+  await bg(
+    () => kindButton('Solid').click(),
+    (b) => expect(b).toMatchObject({ type: 'solid', value: '#000000' }),
+    (s) => {
+      expect(rgba(s.backgroundColor)).toEqual([0, 0, 0, 1])
+      expect(s.backgroundImage).toBe('none')
+    }
+  )
+
+  // Image: the first picture in the library, filling the slide. Cover, Contain and Stretch are the slide's own CSS
+  // background; Scale + Blur and Custom Fit are an element of their own over a black slide.
+  const sizeOf: Record<string, string> = { cover: 'cover', contain: 'contain', fill: '100% 100%' }
+  const pictureIs = (s: SlideProbe, asset: MediaAsset, fitName: string, where: string): void => {
+    if (fitName === 'blur' || fitName === 'custom') {
+      expect(s.media, `${fitName} on the ${where}`).toMatchObject({ tag: 'DIV', fit: fitName })
+      expect(s.media!.src).toBe(assetUrl(asset))
+      expect(s.backgroundImage).toBe('none')
+    } else {
+      expect(s.media, `${fitName} on the ${where}`).toBeNull()
+      expect(s.backgroundImage).toContain(assetUrl(asset))
+      expect(s.backgroundSize).toBe(sizeOf[fitName])
+    }
+  }
+  await kindButton('Image').click()
+  await expect(files('Image')).toBeVisible()
+  const first = await files('Image').inputValue()
+  const pictures = [pictureA, pictureB]
+  expect(pictures.map((a) => a.id)).toContain(first)
+  const firstAsset = pictures.find((a) => a.id === first)!
+  const otherAsset = pictures.find((a) => a.id !== first)!
+  await bg(
+    async () => undefined,
+    (b) => expect(b).toMatchObject({ type: 'image', assetId: first, fit: 'cover', dim: 0 }),
+    (s, where) => pictureIs(s, firstAsset, 'cover', where)
+  )
+  const imageNames = await files('Image').locator('option').allTextContents()
+  expect(imageNames).toContain(pictureA.name)
+  expect(imageNames).not.toContain(clipA.name)
+  await bg(
+    () => files('Image').selectOption(otherAsset.id).then(() => undefined),
+    (b) => expect(b).toMatchObject({ type: 'image', assetId: otherAsset.id }),
+    (s, where) => pictureIs(s, otherAsset, 'cover', where)
+  )
+  for (const value of ['contain', 'fill', 'blur', 'custom', 'cover']) {
+    await bg(
+      () => fit.selectOption(value).then(() => undefined),
+      (b) => expect(b.fit).toBe(value),
+      (s, where) => pictureIs(s, otherAsset, value, where)
+    )
+  }
+  // Custom Fit on a background: the picture moved and scaled inside the slide.
+  await fit.selectOption('custom')
+  await bg(
+    () => rig.pane.getByLabel('Scale (%)', { exact: true }).fill('200'),
+    (b) => expect(b.crop).toEqual({ scale: 2, x: 0, y: 0 }),
+    (s) => expect(s.media!.transform).toMatch(/^translate\(0%(, 0%)?\) scale\(2\)$/)
+  )
+  await bg(
+    () => rig.pane.getByLabel('X (%)', { exact: true }).fill('-30'),
+    (b) => expect(b.crop).toEqual({ scale: 2, x: -30, y: 0 }),
+    (s) => expect(s.media!.transform).toMatch(/^translate\(-30%(, 0%)?\) scale\(2\)$/)
+  )
+  await rig.pane.locator('[data-crop-fields]').getByRole('button', { name: 'Reset', exact: true }).click()
+  await bg(
+    async () => undefined,
+    (b) => expect(b.crop).toEqual({ scale: 1, x: 0, y: 0 }),
+    (s) => expect(s.media!.transform).toMatch(/^translate\(0%(, 0%)?\) scale\(1\)$/)
+  )
+  await fit.selectOption('cover')
+
+  // Dim: a black veil over the picture.
+  await bg(
+    () => dim.fill('40'),
+    (b) => expect(b.dim).toBe(0.4),
+    (s) => expect(s.dim).toBeCloseTo(0.4, 5)
+  )
+  await expect(rig.pane.getByText('40%', { exact: true })).toBeVisible()
+
+  // Choose media...: the library dialog asks for an image, and the pick goes on the background.
+  await chooseMedia(firstAsset, 'Choose image')
+  await bg(
+    async () => undefined,
+    (b) => expect(b).toMatchObject({ type: 'image', assetId: firstAsset.id, dim: 0.4 }),
+    (s, where) => pictureIs(s, firstAsset, 'cover', where)
+  )
+  await expect(files('Image')).toHaveValue(firstAsset.id)
+
+  // Video: the first clip, playing and looping without sound, under the same veil.
+  await kindButton('Video').click()
+  await expect.poll(async () => (await rig.slideOnCanvas()).media?.tag).toBe('VIDEO')
+  const clip = await files('Video').inputValue()
+  expect([clipA.id, clipB.id]).toContain(clip)
+  const otherClip = clip === clipA.id ? clipB : clipA
+  await bg(
+    async () => undefined,
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: clip, loop: true, autoplay: true, muted: true, fit: 'cover', dim: 0.4 }),
+    (s) => {
+      expect(s.media!.video).toEqual({ autoplay: true, loop: true, muted: true })
+      expect(s.dim).toBeCloseTo(0.4, 5)
+    }
+  )
+  const clipNames = await files('Video').locator('option').allTextContents()
+  expect(clipNames).toContain(clipB.name)
+  expect(clipNames).not.toContain(pictureA.name)
+  await bg(
+    () => files('Video').selectOption(otherClip.id).then(() => undefined),
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: otherClip.id }),
+    (s) => expect(s.media!.src).toBe(assetUrl(otherClip))
+  )
+  await chooseMedia(clip === clipA.id ? clipA : clipB, 'Choose video')
+  await bg(
+    async () => undefined,
+    (b) => expect(b).toMatchObject({ type: 'video', assetId: clip }),
+    (s) => expect(s.media!.src).toBe(assetUrl(clip === clipA.id ? clipA : clipB))
+  )
+  await bg(
+    () => dim.fill('0'),
+    (b) => expect(b.dim).toBe(0),
+    (s) => expect(s.dim).toBeNull()
+  )
+
+  // The five presets, each a gradient of its own.
+  const presets = rig.pane.locator('button[title="Apply preset background"]')
+  await expect(presets).toHaveCount(5)
+  for (let i = 0; i < 5; i += 1) {
+    await bg(
+      () => presets.nth(i).click(),
+      (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[i] }),
+      (s, where) => {
+        expect(s.backgroundImage, `preset ${i} on the ${where}`).toContain(PRESETS[i])
+        expect(s.media).toBeNull()
+      }
+    )
+  }
+  await expect(kindButton('Gradient')).toHaveAttribute('aria-pressed', 'true')
+
+  // Fill off leaves the slide transparent and the kinds disabled; on again brings back what it had.
+  await expect(fill).toBeChecked()
+  await bg(
+    () => fill.uncheck(),
+    (b) => expect(b).toMatchObject({ type: 'solid', value: 'transparent' }),
+    (s, where) => {
+      expect(s.backgroundImage).not.toContain(PRESETS[4])
+      // The editor shows the nothing as a chequerboard; the audience gets no fill at all.
+      if (where === 'output') {
+        expect(rgba(s.backgroundColor)[3]).toBe(0)
+        expect(s.backgroundImage).toBe('none')
+      } else expect(s.backgroundImage).toContain('conic-gradient')
+    }
+  )
+  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeDisabled()
+  await expect(colorHex).toHaveCount(0)
+  await expect(gradient).toHaveCount(0)
+  await bg(
+    () => fill.check(),
+    (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[4] }),
+    (s) => expect(s.backgroundImage).toContain(PRESETS[4])
+  )
+  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeEnabled()
+
+  // A slide that was never filled (what a theme writes) is unfilled here, and Fill gives it the first preset.
+  await rig.pickSlide(1)
+  await expect(fill).not.toBeChecked()
+  for (const name of ['Solid', 'Gradient', 'Image', 'Video']) await expect(kindButton(name)).toBeDisabled()
+  await bg(
+    () => fill.check(),
+    (b) => expect(b).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[0] }),
+    (s) => expect(s.backgroundImage).toContain(PRESETS[0])
+  )
+  // And the first slide kept its own.
+  expect((await rig.savedSlide(0)).background).toMatchObject({ type: 'gradient', value: PRESET_BACKGROUNDS[4] })
 })
