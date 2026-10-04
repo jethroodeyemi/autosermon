@@ -1,10 +1,15 @@
 /**
- * "+ Add content → Live slides" starts the local server and opens the web display.
+ * The Program panel's own Web display switch (Output to preview ▾ → Web display).
  *
  * It started the server on every plan, though the page is a Standard feature and
- * is refused below it, so a Free church got a browser tab onto a refusal and the
- * server running for nothing. And a port that was taken came back from the main
- * process as "not running", which the menu announced as "Live slides started".
+ * is refused below it. A port that was taken came back from the main process as
+ * "not running", which was announced as started, and left the switch on. And
+ * turning the display off stopped the whole local server — the phone remote,
+ * uploads, the API and sync with it — though only the display was asked to go.
+ *
+ * This used to be "+ Add content → Live slides", which promised content and
+ * added none; the switch lives with the outputs, under the same name it has in
+ * Settings → Outputs.
  */
 import { expect, test } from '@playwright/test'
 import { createServer, type Server } from 'node:net'
@@ -55,13 +60,16 @@ const opened = (h: Harness): Promise<string[]> =>
 const status = (h: Harness): Promise<ServerStatus> => invoke<ServerStatus>(h.page, 'server:status')
 const toast = (h: Harness, text: string | RegExp) => h.page.getByRole('status').filter({ hasText: text })
 
-async function liveSlides(h: Harness): Promise<void> {
-  await h.page.getByRole('button', { name: /Add content/ }).first().click()
-  await h.page.getByRole('menuitem', { name: 'Live slides' }).click()
+/** Output to preview ▾ → Web display, which turns the web display on or off. */
+async function webDisplaySwitch(h: Harness): Promise<void> {
+  await h.page.locator('button[title="Output to preview"]').click()
+  await h.page.locator('[role="menuitem"], [role="menuitemcheckbox"]').filter({ hasText: /^Web display/ }).first().click()
 }
 
 const webEnabled = async (h: Harness): Promise<boolean> =>
   (await invoke<Settings>(h.page, 'settings:get')).display.web.enabled
+
+const displayStatus = async (): Promise<number> => (await fetch(`http://127.0.0.1:${PORT}/display`)).status
 
 /** Settings → Display → Web display, where the Local server row is. */
 async function openWebDisplayPage(h: Harness): Promise<void> {
@@ -89,10 +97,11 @@ test.describe('below the plan', () => {
   })
 
   test('says the plan, starts no server and opens no browser', async () => {
-    await liveSlides(free)
+    await webDisplaySwitch(free)
     await expect(toast(free, /Web output needs an AutoSermon account/)).toBeVisible()
     await free.page.waitForTimeout(800)
     expect((await status(free)).running, 'the server was started for a page the plan refuses').toBe(false)
+    expect(await webEnabled(free)).toBe(false)
     expect(await opened(free)).toEqual([])
   })
 
@@ -120,39 +129,58 @@ test.describe('on Standard', () => {
     await recordOpened(pro)
   })
   test.afterAll(async () => {
+    await invoke(pro?.page, 'settings:patch', { network: { api: { enabled: false } } }).catch(() => undefined)
     await invoke(pro?.page, 'server:stop').catch(() => undefined)
     await new Promise<void>((resolve) => (squatter ? squatter.close(() => resolve()) : resolve()))
     await pro?.close()
   })
 
-  test('a port that is taken is reported, not announced as started', async () => {
+  test('a port that is taken is reported, not announced as started, and the switch goes back off', async () => {
     squatter = createServer()
     await new Promise<void>((resolve, reject) => {
       squatter!.once('error', reject)
       squatter!.listen(PORT, '0.0.0.0', resolve)
     })
-    await liveSlides(pro)
-    await expect(toast(pro, /Live slides could not start/)).toBeVisible()
-    await expect(toast(pro, /Live slides started|Live slides available/)).toHaveCount(0)
+    await webDisplaySwitch(pro)
+    await expect(toast(pro, /The web display could not start/)).toBeVisible()
+    await expect(toast(pro, /Web display on|Web display live/)).toHaveCount(0)
     expect((await status(pro)).running).toBe(false)
-    expect(await opened(pro), 'a browser was opened onto a server that is not there').toEqual([])
+    await expect.poll(() => webEnabled(pro), { message: 'the switch was left on with nothing behind it' }).toBe(false)
     await new Promise<void>((resolve) => squatter!.close(() => resolve()))
     squatter = null
   })
 
-  test('starts the server, says where, and opens the display', async () => {
-    await liveSlides(pro)
-    await expect(toast(pro, /Live slides available at http:\/\/.+\/display/)).toBeVisible()
+  test('starts the server and the display, and says where', async () => {
+    await webDisplaySwitch(pro)
+    await expect(toast(pro, /Web display live at http:\/\/.+\/display/)).toBeVisible()
     const now = await status(pro)
     expect(now.running).toBe(true)
     expect(now.port).toBe(PORT)
-    await expect.poll(async () => (await opened(pro)).length, { timeout: 5000 }).toBe(1)
-    expect((await opened(pro))[0]).toBe(now.displayUrl)
     expect(now.displayUrl).toMatch(new RegExp(`:${PORT}/display$`))
+    expect(await webEnabled(pro)).toBe(true)
+    expect(await displayStatus()).toBe(200)
+    expect(await opened(pro), 'the switch opens no browser').toEqual([])
+  })
+
+  test('off with the API in use leaves the server for it and refuses only the display; with nothing else, it stops', async () => {
+    await invoke(pro.page, 'settings:patch', { network: { api: { enabled: true } } })
+    await webDisplaySwitch(pro)
+    await expect(toast(pro, 'Web display off.')).toBeVisible()
+    expect(await webEnabled(pro)).toBe(false)
+    await pro.page.waitForTimeout(400)
+    expect((await status(pro)).running, 'turning the display off stopped the server the API runs on').toBe(true)
+    expect(await displayStatus()).toBe(403)
+
+    await invoke(pro.page, 'settings:patch', { network: { api: { enabled: false } } })
+    await webDisplaySwitch(pro)
+    await expect.poll(() => webEnabled(pro)).toBe(true)
+    await webDisplaySwitch(pro)
+    await expect.poll(async () => (await status(pro)).running, { timeout: 8000 }).toBe(false)
   })
 
   test("the Local server row's Stop also leaves the web display off, and Start does not turn it on", async () => {
     await invoke(pro.page, 'settings:patch', { display: { web: { enabled: true } } })
+    await invoke(pro.page, 'server:start')
     await openWebDisplayPage(pro)
     await expect(serverButton(pro, 'Stop')).toBeVisible()
 

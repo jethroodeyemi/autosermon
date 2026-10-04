@@ -10,7 +10,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ItemKind, MediaAsset, ServiceItem, Slide, Theme } from '@shared/types'
 import { PRESET_BACKGROUNDS, gradientBg, textSlide } from '@shared/defaults'
-import { useAiEntitlement, useEntitlement } from '@/hooks/useEntitlement'
+import { useAiEntitlement } from '@/hooks/useEntitlement'
 import { LockBadge } from '@/components/Locked'
 import { AI_PROVIDER_NEEDED } from '@/components/AiProviderNeeded'
 import { useAiProvider } from '@/hooks/useAiProvider'
@@ -26,11 +26,9 @@ import {
   Dot,
   Empty,
   InputGroup,
-  Modal,
   PromptDialog,
   SearchIcon,
   Segmented,
-  Spinner,
   useMenu,
   useToast,
   type MenuItemSpec
@@ -734,58 +732,6 @@ export const ServiceScreen: React.FC = () => {
     [importDocuments]
   )
 
-  /*
-   * The web display is a Standard feature: the Display page and the program panel
-   * both check, and the page itself is refused below the plan, so starting the
-   * server here only opened a browser tab onto a refusal. And the main handler
-   * answers a refused port with running: false rather than throwing, which this
-   * announced as success.
-   */
-  const webGate = useEntitlement('webOutput')
-  const startWebDisplay = useCallback(async (): Promise<void> => {
-    if (!webGate.allowed) {
-      push('info', webGate.message)
-      return
-    }
-    try {
-      const status = await window.autosermon['server:start']()
-      if (!status.running) {
-        push('error', 'Live slides could not start. Check the port in Settings → Network.')
-        return
-      }
-      push(
-        'success',
-        status.displayUrl ? `Live slides available at ${status.displayUrl}` : 'Live slides started.'
-      )
-      if (status.displayUrl) void window.autosermon['app:openExternal'](status.displayUrl)
-    } catch (err) {
-      push('error', `Could not start live slides. ${err instanceof Error ? err.message : ''}`.trim())
-    }
-  }, [push, webGate])
-
-  const [networkOpen, setNetworkOpen] = useState(false)
-  const [networkBusy, setNetworkBusy] = useState(false)
-  const [networkError, setNetworkError] = useState<string | null>(null)
-  const [networkSources, setNetworkSources] = useState<Array<{ name: string; url: string }>>([])
-
-  const scanNetwork = useCallback(async (): Promise<void> => {
-    setNetworkBusy(true)
-    setNetworkError(null)
-    try {
-      setNetworkSources(await window.autosermon['server:scan']())
-    } catch (err) {
-      setNetworkSources([])
-      setNetworkError(err instanceof Error ? err.message : 'The network could not be reached.')
-    } finally {
-      setNetworkBusy(false)
-    }
-  }, [])
-
-  const openNetwork = useCallback(() => {
-    setNetworkOpen(true)
-    void scanNetwork()
-  }, [scanNetwork])
-
   const newPresentation = useCallback(
     () =>
       setPlacing({
@@ -816,7 +762,9 @@ export const ServiceScreen: React.FC = () => {
 
   /*
    * One entry per thing it does. Three song entries used to open the same
-   * file picker, and Quick import sat here twice under two names.
+   * file picker, and Quick import sat here twice under two names. Only what
+   * adds content: the web display has its switch in the Program panel's menu,
+   * and other computers are listed in Settings → Network.
    */
   const addContentItems = useCallback(
     (): MenuItemSpec[] => [
@@ -836,11 +784,9 @@ export const ServiceScreen: React.FC = () => {
       { label: 'Song files…', onSelect: () => askThenImport('song', SONG_FILES) },
       { sep: true },
       { label: 'Media', onSelect: () => setOverlay({ mediaModal: 'media' }) },
-      { label: 'Bible verse', onSelect: () => setScreen('verses') },
-      { label: 'Live slides', onSelect: () => void startWebDisplay() },
-      { label: 'From network', onSelect: openNetwork }
+      { label: 'Bible verse', onSelect: () => setScreen('verses') }
     ],
-    [askThenImport, importService, newPresentation, openNetwork, setOverlay, setScreen, startWebDisplay]
+    [askThenImport, importService, newPresentation, setOverlay, setScreen]
   )
 
   const openAddContent = useCallback(
@@ -1358,71 +1304,6 @@ export const ServiceScreen: React.FC = () => {
         onConfirm={() => void confirmDeleteSlides()}
         onClose={() => setDeleteSlides(null)}
       />
-
-      <Modal
-        open={networkOpen}
-        onClose={() => setNetworkOpen(false)}
-        title="Add from network"
-        width={480}
-        footer={
-          <>
-            <Button onClick={() => setSettingsPage('network')}>Network settings…</Button>
-            <span className="spacer" />
-            <Button onClick={() => void scanNetwork()} disabled={networkBusy}>
-              {networkBusy ? 'Scanning…' : 'Scan again'}
-            </Button>
-          </>
-        }
-      >
-        {networkBusy ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, color: 'var(--fg-subtle)' }}>
-            <Spinner />
-            Scanning…
-          </div>
-        ) : networkError ? (
-          <p style={{ margin: 0, color: 'var(--danger)', lineHeight: 1.6 }} className="pretty">
-            {networkError}
-          </p>
-        ) : networkSources.length === 0 ? (
-          <Empty dashed>
-            <p style={{ margin: 0, maxWidth: 340 }} className="pretty">
-              No computers found. Turn on the network server on the other computer.
-            </p>
-          </Empty>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {networkSources.map((source) => (
-              <div
-                key={source.url}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 10,
-                  padding: '10px 12px',
-                  border: '1px solid var(--border-strong)',
-                  borderRadius: 'var(--r-lg)',
-                  background: 'var(--surface)'
-                }}
-              >
-                <Dot color="var(--success)" />
-                <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'block', fontWeight: 500 }}>{source.name}</span>
-                  <span className="mono" style={{ fontSize: 11, color: 'var(--fg-subtle)' }}>
-                    {source.url}
-                  </span>
-                </span>
-                <Button
-                  size="md"
-                  title="Open in browser"
-                  onClick={() => void window.autosermon['app:openExternal'](source.url)}
-                >
-                  Open
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </Modal>
 
       {slideActions.dialogs}
       {menu}
