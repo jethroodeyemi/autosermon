@@ -558,7 +558,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
         <div className={s.canvasHolder} style={{ width: frameW, marginTop: rulers ? 20 : 0, marginLeft: rulers ? 20 : 0 }}>
           {rulers && (
             <>
-              <div className={`${s.ruler} ${s.rulerX}`} aria-hidden>
+              <div className={`${s.ruler} ${s.rulerX}`} data-editor-ruler="x" aria-hidden>
                 {Array.from({ length: Math.floor(surface.width / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
                     <span className={s.tick} style={{ left: v * viewScale, bottom: 0, width: 1, height: 5 }} />
@@ -568,7 +568,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   </React.Fragment>
                 ))}
               </div>
-              <div className={`${s.ruler} ${s.rulerY}`} aria-hidden>
+              <div className={`${s.ruler} ${s.rulerY}`} data-editor-ruler="y" aria-hidden>
                 {Array.from({ length: Math.floor(surface.height / tickStep) + 1 }, (_, i) => i * tickStep).map((v) => (
                   <React.Fragment key={v}>
                     <span className={s.tick} style={{ top: v * viewScale, right: 0, height: 1, width: 5 }} />
@@ -641,6 +641,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {snap && (
                   <div
                     className={s.gridOverlay}
+                    data-editor-grid
                     style={{
                       position: 'absolute',
                       left: offX,
@@ -684,8 +685,8 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                   />
                 )}
 
-                {guides.v && <span className={s.guideV} style={{ left: offX + docW / 2 }} />}
-                {guides.h && <span className={s.guideH} style={{ top: offY + docH / 2 }} />}
+                {guides.v && <span data-editor-guide="v" className={s.guideV} style={{ left: offX + docW / 2 }} />}
+                {guides.h && <span data-editor-guide="h" className={s.guideH} style={{ top: offY + docH / 2 }} />}
 
                 {selBounds && (
                   <div
@@ -744,6 +745,7 @@ export const EditorCanvas: React.FC<EditorCanvasProps> = ({
                 {marquee && (marquee.w > 2 || marquee.h > 2) && (
                   <div
                     className={s.marquee}
+                    data-editor-marquee
                     style={{
                       left: offX + marquee.x * scale,
                       top: offY + marquee.y * scale,
