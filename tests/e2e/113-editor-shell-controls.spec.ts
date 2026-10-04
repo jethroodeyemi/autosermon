@@ -708,6 +708,26 @@ test.describe('The slide rail and its menu', () => {
     await expect(scope.getByRole('button', { name: 'Export slide images' }), 'nothing to export').toBeDisabled()
   })
 
+  test('Save keeps the undo history: an edit saved can still be undone, and is unsaved again', async () => {
+    const scope = await openItemEditor()
+    await contextMenu(slideRows(scope).nth(1))
+    await menuItem('Delete slide').click()
+    await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`])
+    await saveButton(scope).click()
+    await expect(unsaved(scope)).toHaveCount(0)
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s0`])
+    // The library's answer to the save has come back; give it a moment to reach the editor.
+    await h.page.waitForTimeout(500)
+
+    const undo = scope.getByRole('button', { name: 'Undo' })
+    await expect(undo, 'Save wiped the undo history').toBeEnabled()
+    await undo.click()
+    await expect.poll(() => slideIds(scope)).toEqual([`${P}-s0`, `${P}-s1`])
+    await expect(unsaved(scope), 'the undone slide is not yet saved').toBeVisible()
+    await saveButton(scope).click()
+    await expect.poll(async () => (await savedItem()).slides.map((s) => s.id)).toEqual([`${P}-s0`, `${P}-s1`])
+  })
+
   test('an item with no slides offers Add slide in the rail and on the canvas, and each makes the first one', async () => {
     await invoke(h.page, 'library:saveItem', { ...seedItem(), slides: [] })
     await refresh()
@@ -1278,11 +1298,14 @@ test.describe('Pictures and videos from the media window', () => {
     await expect(row(scope, picture)).toHaveAttribute('data-selected', 'true')
     await expect(scope.locator('select[title="Media library asset"]')).toHaveValue(pictureA.id)
 
+    const replacedBefore = await toastCount(`Replaced with ${pictureB.name}.`)
     await chooseMedia(scope).click()
     await takeFromLibrary('Choose image', pictureB)
 
     await expect(scope.locator('select[title="Media library asset"]'), 'the Layer tab still names the old file').toHaveValue(pictureB.id)
     expect(await layerIds(scope), 'the swap added a layer').toHaveLength(4)
+    // Said as it happened: a swap is not an addition.
+    await expect.poll(() => toastCount(`Replaced with ${pictureB.name}.`)).toBeGreaterThan(replacedBefore)
     await saveButton(scope).click()
     await expect
       .poll(async () => (await slideLayers()).find((l) => l.id === picture), 'the new file was not saved')
@@ -1322,11 +1345,13 @@ test.describe('Pictures and videos from the media window', () => {
     expect([pictureA.id, pictureB.id]).toContain(first)
     const wanted = first === pictureA.id ? pictureB : pictureA
 
+    const setBefore = await toastCount(`Background set to ${wanted.name}.`)
     await chooseMedia(scope).click()
     await takeFromLibrary('Choose image', wanted)
 
     await expect(library, 'the background still names the old file').toHaveValue(wanted.id)
     expect(await layerIds(scope), 'the background pick added a layer').toHaveLength(3)
+    await expect.poll(() => toastCount(`Background set to ${wanted.name}.`)).toBeGreaterThan(setBefore)
     await saveButton(scope).click()
     await expect
       .poll(async () => (await savedItem()).slides[0].background, 'the background was not saved')

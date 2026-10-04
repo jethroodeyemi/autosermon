@@ -16,7 +16,7 @@ import { assetFit } from '@shared/media-fit'
 import { useStore } from '@/store'
 import { Button, ConfirmDialog, Input, Modal, Spinner, useToast, cx } from '@/components/ui'
 import { bytes } from '@/lib/format'
-import { sendEditorMedia } from './editor/media-pick'
+import { sendEditorMedia, type PickOutcome } from './editor/media-pick'
 import { sendMediaPick } from '@/lib/mediaPick'
 import { showFirstFrame } from '@/components/slide/MediaFrame'
 import s from './overlays.module.css'
@@ -197,16 +197,28 @@ export const MediaModal: React.FC = () => {
        */
       if (st.editorOpen || st.overlayEditor) {
         // Every file chosen goes in, a layer each: an upload of three pictures was one picture.
+        const outcomes: PickOutcome[] = []
         for (const choice of choices) {
           const layer = choice.embed
             ? embedLayer(choice.name, choice.embed)
             : mediaLayer(choice.kind, choice.name, choice.assetId ?? null, choice.url ?? null)
-          if (!sendEditorMedia({ ...choice, layer })) {
+          const outcome = sendEditorMedia({ ...choice, layer })
+          if (!outcome) {
             push('error', 'Could not reach the slide editor; close it and try again.')
             return
           }
+          outcomes.push(outcome)
         }
-        push('success', choices.length === 1 ? `Added ${choices[0].name}.` : `Added ${choices.length} files.`)
+        // Said as it happened: the first pick may have replaced a picture or set the background.
+        const more = outcomes.length - 1
+        const lead =
+          outcomes[0] === 'replaced'
+            ? `Replaced with ${choices[0].name}.`
+            : outcomes[0] === 'background'
+              ? `Background set to ${choices[0].name}.`
+              : null
+        if (lead) push('success', more > 0 ? `${lead} Added ${more} more.` : lead)
+        else push('success', choices.length === 1 ? `Added ${choices[0].name}.` : `Added ${choices.length} files.`)
         return
       }
 

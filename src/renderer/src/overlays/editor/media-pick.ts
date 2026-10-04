@@ -21,7 +21,10 @@ export interface EditorMediaPick {
   layer: Layer
 }
 
-type Receiver = (pick: EditorMediaPick) => void
+/** What the editor did with a pick, so the media window can say so. */
+export type PickOutcome = 'added' | 'replaced' | 'background'
+
+type Receiver = (pick: EditorMediaPick) => PickOutcome
 
 let receiver: Receiver | null = null
 
@@ -33,9 +36,5 @@ export const receiveEditorMedia = (fn: Receiver): (() => void) => {
   }
 }
 
-/** Hands a pick to the open editor. False when no editor is listening. */
-export const sendEditorMedia = (pick: EditorMediaPick): boolean => {
-  if (!receiver) return false
-  receiver(pick)
-  return true
-}
+/** Hands a pick to the open editor: what it did with it, or null when no editor is listening. */
+export const sendEditorMedia = (pick: EditorMediaPick): PickOutcome | null => (receiver ? receiver(pick) : null)

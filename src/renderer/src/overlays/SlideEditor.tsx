@@ -68,7 +68,7 @@ import { InspectorHtml } from './editor/InspectorHtml'
 import { InspectorCanvas } from './editor/InspectorCanvas'
 import { useEditorHistory, type EditorDoc } from './editor/useEditorHistory'
 import { aligned, restacked, type Restack } from './editor/layer-order'
-import { receiveEditorMedia, type EditorMediaPick } from './editor/media-pick'
+import { receiveEditorMedia, type EditorMediaPick, type PickOutcome } from './editor/media-pick'
 import { copiedLayerId, themeById, themeNewSlides } from '@/lib/theme'
 import { blankMessageTheme, blankProp, copyMessageTheme, copyProp } from '@/lib/overlays'
 import { newTheme } from '@/screens/settings/pages/ThemesPage'
@@ -605,10 +605,14 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /* -------------------------------------------------- external sync */
 
   const externalRef = useRef(item?.slides)
+  /** The slides this editor last wrote, as text: the library's answer to a save is not someone else's change. */
+  const lastWritten = useRef<string | null>(null)
   useEffect(() => {
     if (themeMode || !item) return
     if (item.slides === externalRef.current) return
     externalRef.current = item.slides
+    // Our own save coming back keeps the undo history.
+    if (lastWritten.current !== null && JSON.stringify(item.slides) === lastWritten.current) return
     if (!dirty) {
       history.reset(buildDoc(item, null))
     } else {
@@ -657,7 +661,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
    * picture twice, and "Choose media…" added a layer where it meant replace.
    */
   const mediaFor = useRef<MediaPurpose>('layer')
-  const takePick = useRef<(pick: EditorMediaPick) => void>(() => undefined)
+  const takePick = useRef<(pick: EditorMediaPick) => PickOutcome>(() => 'added')
   useEffect(() => receiveEditorMedia((pick) => takePick.current(pick)), [])
   const pickMedia = (kind: 'image' | 'video', purpose: MediaPurpose): void => {
     mediaFor.current = purpose
@@ -748,7 +752,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   )
 
   // Renewed every render, so a pick lands on the slide and layer selected now.
-  takePick.current = (pick: EditorMediaPick): void => {
+  takePick.current = (pick: EditorMediaPick): PickOutcome => {
     const purpose = mediaFor.current
     mediaFor.current = 'layer'
     // A player from a YouTube or Vimeo link can only be a layer, whatever it was picked for.
@@ -764,7 +768,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
           ...(pick.kind === 'video' ? { loop: true, autoplay: true, muted: true } : {})
         }
       }))
-      return
+      return 'background'
     }
     const picture = primaryLayer
     if (!pick.embed && purpose === 'layerFile' && picture && (picture.kind === 'image' || picture.kind === 'video')) {
@@ -772,11 +776,12 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
         picture.id,
         (l) => ({ ...l, assetId: pick.assetId ?? null, url: pick.assetId ? null : (pick.url ?? null) }) as Layer
       )
-      return
+      return 'replaced'
     }
     insertLayer(
       pick.embed ? pick.layer : makeMedia(pick.kind, pick.assetId ?? null, pick.assetId ? null : (pick.url ?? null))
     )
+    return 'added'
   }
 
   const addSlide = useCallback(() => {
@@ -1313,6 +1318,7 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
            * else's.
            */
           externalRef.current = doc.slides
+          lastWritten.current = JSON.stringify(doc.slides)
           await updateItem(item.id, (it) => ({
             ...it,
             name: doc.name.trim() || it.name,
