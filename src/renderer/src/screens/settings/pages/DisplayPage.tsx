@@ -6,6 +6,7 @@
  */
 import React, { useState } from 'react'
 import type { DisplayInfo } from '@shared/types'
+import { serverNeededBesidesDisplay } from '@shared/web-display'
 import { useEntitlement } from '@/hooks/useEntitlement'
 import { LockNote } from '@/components/Locked'
 import { useStore } from '@/store'
@@ -166,7 +167,7 @@ const WebTab: React.FC = () => {
    * server. Turning the Web display off must not take them down with it —
    * the switch says only "Show the audience screen in a browser".
    */
-  const serverStillNeeded = net.remoteMedia.enabled || net.remote.pin.trim().length > 0 || net.api.enabled || net.syncMode !== 'off'
+  const serverStillNeeded = serverNeededBesidesDisplay(net)
   // A URL built while stopped would be copied and opened, and never answer.
   const url = server.running
     ? server.displayUrl ?? (server.addresses[0] ? `http://${server.addresses[0]}:${server.port}/display` : null)

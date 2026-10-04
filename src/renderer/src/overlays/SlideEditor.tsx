@@ -1205,8 +1205,8 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
     try {
       const d = id === entryId ? doc : history.draft(id)
       if (d && history.dirtyKeys.includes(id) && (await saveEntry(id, d)) !== null) history.markSaved({ [id]: d })
-      const res = await window.autosermon['doc:export']('theme', [id])
-      if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+      // Main names the file and its size when it is written.
+      await window.autosermon['doc:export']('theme', [id])
     } catch (err) {
       push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
     }

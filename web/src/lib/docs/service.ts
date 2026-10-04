@@ -35,10 +35,9 @@ export const SERVICE: DocGroup = {
             'PowerPoint…: a .pptx, .ppsx, .ppt or .pps deck.',
             'Song files…: text, OpenLP, OpenSong and ProPresenter song files, and song sheets in PDF or Word.',
             'Media: pictures and video as slides, from the media window.',
-            'Bible verse: opens the Bible screen.',
-            'Live slides: starts the web display and opens it in your browser. See Web display and phone pages.',
-            'From network: lists other computers running AutoSermon on your network; Open shows one in your browser.'
-          ]
+            'Bible verse: opens the Bible screen.'
+          ],
+          note: 'The web display is switched on from the program panel (Output to preview ▾ → Web display) or Settings → Outputs → Web display. Other computers running AutoSermon are listed under Settings → Network → Available computers.'
         },
         {
           h: 'Item options',

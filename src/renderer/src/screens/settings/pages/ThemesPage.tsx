@@ -164,8 +164,8 @@ const SlideThemesTab: React.FC<{ tabs: React.ReactNode }> = ({ tabs }) => {
 
   const exportTheme = async (t: Theme): Promise<void> => {
     try {
-      const res = await window.autosermon['doc:export']('theme', [t.id])
-      if (!res.canceled && res.path) push('success', `Exported to ${res.path}`)
+      // Main names the file and its size when it is written.
+      await window.autosermon['doc:export']('theme', [t.id])
     } catch (err) {
       push('error', `Export failed. ${errorText(err)}`)
     }

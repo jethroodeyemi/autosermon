@@ -669,18 +669,23 @@ export const Popover: React.FC<
      * (document order puts a React root below `document`), so a toggle
      * closes there and this only catches an actual outside click.
      */
+    /*
+     * Heard in the capture phase, so a control that stops its own click (Save,
+     * a menu entry) still closes it; and closed a tick later, after that
+     * control's handler, so a toggle that has just closed it is not undone.
+     */
     const onDown = (e: MouseEvent): void => {
-      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+      if (ref.current && !ref.current.contains(e.target as Node)) setTimeout(onClose, 0)
     }
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') onClose()
     }
     // Defer so the click that opened the popover does not immediately close it.
-    const t = setTimeout(() => document.addEventListener('click', onDown), 0)
+    const t = setTimeout(() => document.addEventListener('click', onDown, true), 0)
     document.addEventListener('keydown', onKey)
     return () => {
       clearTimeout(t)
-      document.removeEventListener('click', onDown)
+      document.removeEventListener('click', onDown, true)
       document.removeEventListener('keydown', onKey)
     }
   }, [open, onClose])

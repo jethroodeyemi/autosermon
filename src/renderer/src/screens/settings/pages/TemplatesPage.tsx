@@ -71,8 +71,8 @@ export const TemplatesPage: React.FC = () => {
       return
     }
     try {
-      const res = await window.autosermon['doc:export']('template', ids)
-      if (!res.canceled && res.path) push('success', `Exported ${ids.length} template${ids.length === 1 ? '' : 's'}.`)
+      // Main names the file and its size when it is written.
+      await window.autosermon['doc:export']('template', ids)
     } catch (err) {
       push('error', `Export failed. ${err instanceof Error ? err.message : String(err)}`)
     }
