@@ -97,7 +97,7 @@ export interface ServerStatus {
   sync: {
     mode: 'off' | 'master' | 'slave' | 'peer'
     /** `entry` is the address as typed in settings; `url` is what it resolved to. */
-    peers: Array<{ url: string; entry: string; connected: boolean }>
+    peers: Array<{ url: string; entry: string; connected: boolean; refused?: boolean }>
   }
 }
 

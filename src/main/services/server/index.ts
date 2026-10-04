@@ -54,6 +54,8 @@ let syncTicker: NodeJS.Timeout | null = null
 let unsubscribeSettings: (() => void) | null = null
 /** The sync settings the open connections were built from. */
 let syncShape = ''
+/** The last body put on each state channel, so a republish of the same state is not sent again. */
+const lastSent = new Map<string, string>()
 let listeningPort = 0
 let starting: Promise<ServerStatus> | null = null
 let stopping: Promise<ServerStatus> | null = null
@@ -195,6 +197,12 @@ const step = async (delta: number): Promise<{ ok: boolean; error?: string; itemI
   return { ok: true, itemId: content.itemId, slideIndex: index }
 }
 
+const timerOrThrow = (): NonNullable<ServiceContext['services']['timer']> => {
+  const timer = ctxOrThrow().services.timer
+  if (!timer) throw new Error('AutoSermon is still starting. Try again in a moment.')
+  return timer
+}
+
 const controls: Controls = {
   programState,
   timerState,
@@ -319,23 +327,32 @@ const controls: Controls = {
 
   step,
 
+  /*
+   * The clock is driven directly, not through the operator window: the phone
+   * remote, the API and a sync follower all use it, and that window can be
+   * closed (a Mac keeps running with none).
+   */
   timerStart: async (seconds) => {
+    const timer = timerOrThrow()
     if (typeof seconds === 'number' && seconds >= 0) {
-      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
-      await viaRenderer('timer:reset')
+      timer.set({ mode: 'countdown', duration: Math.round(seconds) })
+      timer.reset()
     }
-    await viaRenderer('timer:start')
+    timer.start()
   },
 
   timerPause: async () => {
-    await viaRenderer('timer:pause')
+    timerOrThrow().pause()
   },
 
   timerReset: async (seconds) => {
-    if (typeof seconds === 'number' && seconds >= 0) {
-      await viaRenderer('timer:set', { mode: 'countdown', duration: Math.round(seconds) })
-    }
-    await viaRenderer('timer:reset')
+    const timer = timerOrThrow()
+    if (typeof seconds === 'number' && seconds >= 0) timer.set({ mode: 'countdown', duration: Math.round(seconds) })
+    timer.reset()
+  },
+
+  timerAdopt: async (from) => {
+    timerOrThrow().adopt(from)
   },
 
   timerSession: async (sessionId) => {
@@ -461,9 +478,25 @@ const broadcast = (channel: string, payload: unknown): void => {
   // Program/timer/recorder publish on every state change; while the server is
   // off this has to be a silent no-op, never a throw.
   if (!active || !isChannel(channel)) return
-  const stamp = sync ? sync.stamp() : { origin: deviceId(), at: Date.now() }
   const data =
     channel === 'program' ? { state: payload, display: displayConfig() } : { state: payload }
+  /*
+   * A state that is the same as the one last sent is not news.
+   *
+   * The services publish on more than a change (a setting being saved is
+   * enough), and every frame is stamped as a write made now. To a desk
+   * following this one such a frame is the newest write there is, so a desk
+   * just switched to Peer, with nothing up, put its empty screens over the
+   * slide the other desk had been showing. The transcript is a stream of
+   * lines, not a state, and a repeated line is a repeated line.
+   */
+  if (channel === 'program' || channel === 'timer') {
+    // The display carries the moment it was read, which differs on every call.
+    const body = JSON.stringify(data, (key, value) => (key === 'serverNow' ? undefined : value))
+    if (lastSent.get(channel) === body) return
+    lastSent.set(channel, body)
+  }
+  const stamp = sync ? sync.stamp(channel) : { origin: deviceId(), at: Date.now() }
   try {
     active.broadcast(channel, data, stamp.origin, stamp.at)
   } catch (err) {
@@ -497,6 +530,7 @@ const startServer = async (): Promise<ServerStatus> => {
   starting = (async (): Promise<ServerStatus> => {
     remoteSessions.clear()
     mediaSessions.clear()
+    lastSent.clear()
 
     const nextHub = new SocketHub({
       origin: deviceId,

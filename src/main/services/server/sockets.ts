@@ -197,7 +197,16 @@ export class SocketHub {
     if (Array.isArray(unsubs)) {
       for (const entry of unsubs) if (isChannel(entry)) client.subs.delete(entry)
     }
-    if (msg.ping) this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data: { pong: true } })
+    /*
+     * A follower asks on a timer, and the answer says whether this desk is
+     * feeding it right now: a desk switched to Off after a link came up has
+     * no other way to tell the other end, which would go on reading
+     * "connected" while nothing came down it.
+     */
+    if (msg.ping) {
+      const data = client.sync ? { pong: true, syncRefused: refused } : { pong: true }
+      this.sendTo(client.socket, { ch: 'hello', at: Date.now(), origin: this.opts.origin(), data })
+    }
   }
 
   private sendTo(socket: WebSocket, message: HubMessage): void {

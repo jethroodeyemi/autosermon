@@ -109,6 +109,8 @@ export interface Controls {
   timerStart: (seconds?: number) => Promise<void>
   timerPause: () => Promise<void>
   timerReset: (seconds?: number) => Promise<void>
+  /** Becomes the clock another desk is running: its mode, length, target and place (sync). */
+  timerAdopt: (state: TimerState) => Promise<void>
   timerSession: (sessionId: Id) => Promise<void>
 }
 
