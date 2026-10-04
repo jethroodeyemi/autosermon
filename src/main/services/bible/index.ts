@@ -10,6 +10,10 @@
  * Anything expensive (fetching a KJV, building 31,000 vectors) is scheduled
  * from `ready` and reports through toasts.
  */
+import { dialog } from 'electron'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import os from 'node:os'
 import { parseReferences } from './parser'
 import { BibleStore, normaliseId } from './store'
 import {
@@ -33,6 +37,7 @@ import type {
   Verse,
   VerseRef
 } from '@shared/types'
+import type { SaveDialogResult } from '@shared/ipc'
 
 /** Neighbours to ask the vector index for when the caller did not say. */
 const DEFAULT_SEMANTIC_LIMIT = 5
@@ -319,6 +324,40 @@ const mod: ServiceModule = {
       })
       if (!result.ok) ctx.toast('error', 'Could not prepare verse matching.')
       return result
+    })
+
+    /*
+     * A native save dialog, not a browser download: the Detected panel used to
+     * trigger one with `<a download>` and toast success the instant it clicked
+     * the link, before the browser had written anything — a cancelled or
+     * failed save still read as "Exported". This reports what actually
+     * happened, the same way `doc:export` and `transcribe:exportSession` do.
+     */
+    ctx.handle('bible:exportDetections', async (text: string): Promise<SaveDialogResult> => {
+      const options = {
+        title: 'Export detected verses',
+        defaultPath: 'detected-verses.txt',
+        filters: [{ name: 'Text', extensions: ['txt'] }]
+      }
+      let target: string
+      if (process.env.AUTOSERMON_E2E === '1') {
+        const dir = path.join(os.tmpdir(), 'autosermon-e2e-out')
+        await fs.mkdir(dir, { recursive: true })
+        target = path.join(dir, 'detected-verses.txt')
+      } else {
+        const win = ctx.mainWindow()
+        const result = win ? await dialog.showSaveDialog(win, options) : await dialog.showSaveDialog(options)
+        if (result.canceled || !result.filePath) return { canceled: true, path: null }
+        target = result.filePath
+      }
+      try {
+        await fs.writeFile(target, text, 'utf8')
+        ctx.toast('success', `Exported to ${path.basename(target)}.`)
+        return { canceled: false, path: target }
+      } catch (err) {
+        ctx.toast('error', `Export failed: ${err instanceof Error ? err.message : String(err)}`)
+        return { canceled: true, path: null }
+      }
     })
 
     /* ------------------------------------------------ cross-service surface */

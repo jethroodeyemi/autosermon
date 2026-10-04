@@ -147,7 +147,7 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
       const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
       const st = useStore.getState()
       const verse = st.chapterVerses[st.currentVerseIndex]
       if (!verse) return
@@ -205,7 +205,20 @@ export const ChapterTab: React.FC<ChapterTabProps> = ({ translations, loading })
               setDraft(e.target.value)
               setRefError(null)
             }}
-            onBlur={() => setBibleRef(draft)}
+            // Only a reference that actually parses is saved: leaving an
+            // unfinished or invalid one in the box used to overwrite
+            // `bibleRef` anyway, so the next translation switch reloaded
+            // garbage, found nothing, and kept the old chapter up with no
+            // sign anything had failed.
+            onBlur={() => {
+              const text = draft.trim()
+              if (!text || text === bibleRef) return
+              void window.autosermon['bible:parseRef'](text)
+                .then((refs) => {
+                  if (refs[0]) setBibleRef(text)
+                })
+                .catch(() => undefined)
+            }}
           />
           <Button type="submit" className={s.loadBtn} disabled={!draft.trim()}>
             Load

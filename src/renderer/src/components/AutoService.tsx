@@ -46,10 +46,23 @@ export const AutoService: React.FC = () => {
    * Re-read whenever the operator loads a different order of service, so the
    * button names the one they are looking at. Only while idle: re-resolving
    * mid-service would move the service under them.
+   *
+   * A playlist chosen for the service — by the assistant's choose_service, or
+   * kept from a previous resolve below — stays chosen across this refresh
+   * when the schedule itself has not actually changed (this effect also
+   * fires on a mere edit to the loaded schedule, via `updatedAt`). It is
+   * only given up when the loaded schedule is genuinely a different one,
+   * matching start_service's own rule: "a playlist for another service does
+   * not stay chosen."
    */
   useEffect(() => {
     if (state?.enabled) return
-    void window.autosermon['director:use'](null, null).then(setState).catch(() => undefined)
+    const samePlaylist = loadedSchedule?.id === state?.scheduleId ? state?.playlistId ?? null : null
+    void window.autosermon['director:use'](null, samePlaylist).then(setState).catch(() => undefined)
+    // `state` is read for its current value at the moment this fires, not
+    // watched for its own sake — watching it would re-run this on every
+    // director push, including the one this call itself causes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadedSchedule?.id, loadedSchedule?.updatedAt, state?.enabled])
 
   /**
@@ -64,7 +77,10 @@ export const AutoService: React.FC = () => {
     async (target: HTMLElement): Promise<void> => {
       let fresh = state
       if (!state?.enabled) {
-        fresh = await window.autosermon['director:use'](null, null).catch(() => state)
+        // Not `(null, null)`: that threw away a playlist chosen for this
+        // service (by the assistant's choose_service, or kept from the last
+        // resolve) the moment the menu was opened to look at it.
+        fresh = await window.autosermon['director:use'](null, state?.playlistId ?? null).catch(() => state)
         if (fresh) setState(fresh)
       }
       openBelow(target, itemsFor(fresh), 260)
@@ -84,7 +100,9 @@ export const AutoService: React.FC = () => {
    * it afterwards would leave the first minute of the service unheard.
    */
   const start = useCallback(async (): Promise<void> => {
-    const resolved = await window.autosermon['director:use'](null, null)
+    // Keeps whatever playlist is already chosen for this service, rather than
+    // discarding it: see the reactive effect above for the same rule.
+    const resolved = await window.autosermon['director:use'](null, state?.playlistId ?? null)
     setState(resolved)
     if (!resolved.scheduleId) {
       push('warn', 'Load an order of service in Timer first.')
@@ -96,8 +114,16 @@ export const AutoService: React.FC = () => {
     }
 
     setBusy(true)
+    let transcriptionFailed = false
     try {
-      await window.autosermon['transcribe:start']().catch(() => undefined)
+      // Not swallowed: a service that cannot actually listen must not claim
+      // to be running one. transcribe:start already toasts why it failed, so
+      // this does not say so again — it only makes sure Auto live and the
+      // director never turn on behind that failure.
+      await window.autosermon['transcribe:start']().catch((err) => {
+        transcriptionFailed = true
+        throw err
+      })
       setAutoLive(true)
       const next = await window.autosermon['director:start']()
       setState(next)
@@ -105,20 +131,31 @@ export const AutoService: React.FC = () => {
         push('warn', 'No songs found in this order of service.')
       }
     } catch (err) {
-      push('error', err instanceof Error ? err.message : 'Could not start the service.')
+      if (!transcriptionFailed) push('error', err instanceof Error ? err.message : 'Could not start the service.')
     } finally {
       setBusy(false)
     }
-  }, [push, setAutoLive])
+  }, [push, setAutoLive, state])
 
+  /**
+   * Undoes everything Start turned on, not only the director.
+   *
+   * Start holds transcription and Auto live on for as long as the service
+   * runs, by the file's own design (see the top of this file) — so a Stop
+   * that left them running had the mic still open and the Auto live switch
+   * still lit with nothing actually following the service, which looks
+   * exactly like the app still working.
+   */
   const stop = useCallback(async (): Promise<void> => {
     setBusy(true)
     try {
       setState(await window.autosermon['director:stop']())
+      setAutoLive(false)
+      await window.autosermon['transcribe:stop']().catch(() => undefined)
     } finally {
       setBusy(false)
     }
-  }, [])
+  }, [setAutoLive])
 
   /**
    * Moves a running service onto the order of service the Timer has loaded.

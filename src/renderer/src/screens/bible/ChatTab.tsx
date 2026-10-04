@@ -11,7 +11,7 @@ import type { BibleTranslation, Verse } from '@shared/types'
 import { Button, Segmented, Spinner, cx, useMenu, useToast } from '@/components/ui'
 import { useStore } from '@/store'
 import { useAiEntitlement } from '@/hooks/useEntitlement'
-import { VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
+import { PercentField, VerseCard, useVerseActions, verseMenuItems } from './VerseCard'
 import { OfflineFallback } from './OfflineFallback'
 import s from './bible.module.css'
 
@@ -114,7 +114,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key !== 'Enter' || !e.shiftKey || e.defaultPrevented) return
       const el = e.target as HTMLElement | null
-      if (el && (el.tagName === 'TEXTAREA' || el.isContentEditable)) return
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return
       const st = useStore.getState()
       const verse = st.chatEntries
         .flatMap((en) => en.results)
@@ -127,7 +127,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
     return () => window.removeEventListener('keydown', onKey)
   }, [actions])
 
-  const search = async (raw: string): Promise<void> => {
+  const search = async (raw: string, forceOnline = false): Promise<void> => {
     const parsed = parseInlineTranslation(raw, known)
 
     if (parsed.compare && parsed.compare.length > 1) {
@@ -135,9 +135,12 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
         push('warn', 'Add a reference to compare, e.g. Pro 4:20 NLT/MSG.')
         return
       }
-      const first = parsed.compare[0]
-      if (first && first !== translation) await setTranslation(first)
-      actions.compare(parsed.text)
+      // Compare is a one-off view, not a translation switch: it used to call
+      // setTranslation(first), which saved the first version as the new
+      // default just to look at both, and the modal only ever showed the
+      // default plus whatever was starred — so "NLT/MSG" could silently
+      // become the service's translation while never actually showing MSG.
+      actions.compare(parsed.text, parsed.compare)
       push('info', `Comparing ${parsed.compare.join(' and ')}.`)
       return
     }
@@ -158,7 +161,7 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
     if (!parsed.text) return
     setBusy(true)
     try {
-      await runSearch(parsed.text)
+      await runSearch(parsed.text, forceOnline ? 'online' : undefined)
       if (!updateHistory) useStore.setState((st) => ({ chatEntries: st.chatEntries.slice(-1) }))
     } finally {
       setBusy(false)
@@ -268,10 +271,10 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
                   size="xs"
                   title={smartSearch.allowed ? 'Search again, matching by meaning' : smartSearch.message}
                   disabled={!bibleSearchLocal || !smartSearch.allowed}
-                  onClick={() => {
-                    setBibleSearchLocal(false)
-                    void search(entry.query)
-                  }}
+                  // This one retry, not the default: it used to call
+                  // setBibleSearchLocal(false), which saved Online as the
+                  // search mode for every search after, not just this one.
+                  onClick={() => void search(entry.query, true)}
                 >
                   Try online
                 </Button>
@@ -361,17 +364,10 @@ export const ChatTab: React.FC<ChatTabProps> = ({ translations }) => {
           <OfflineFallback when={!bibleSearchLocal && settings?.bible.paraphrase.mode !== 'offline'} />
           <label className={s.threshold} title="Minimum match score">
             Threshold
-            <input
-              type="number"
-              min={0}
-              max={100}
+            <PercentField
               value={threshold}
               aria-label="Match threshold, percent"
-              onChange={(e) =>
-                void patchSettings({
-                  bible: { threshold: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) }
-                })
-              }
+              onCommit={(v) => void patchSettings({ bible: { threshold: v } })}
             />
             <span className={s.thresholdPct}>%</span>
           </label>
