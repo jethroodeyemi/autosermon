@@ -46,6 +46,18 @@ vi.mock('../../src/main/paths', () => ({ explorerPath: (p: string) => p }))
 vi.mock('../../src/main/menu', () => ({ appMenuModel: () => [], runAppMenuItem: () => undefined }))
 vi.mock('../../src/main/version', () => ({ appVersion: () => '1.0.0' }))
 vi.mock('../../src/main/services/reopen', () => ({ reopenAfterInstall: () => undefined, reopenAfterMacUpdate: () => undefined }))
+/*
+ * On a Mac the service asks codesign whether the app is signed with a
+ * Developer ID before it offers to install; there is no app bundle here, so it
+ * would answer no and the button would open the download page instead (as an
+ * unsigned build does). The release build is signed: say so, and every
+ * platform runs the self-install path this file is about.
+ */
+vi.mock('node:child_process', async (original) => ({
+  ...(await original<typeof import('node:child_process')>()),
+  execFile: (_file: string, _args: string[], _options: unknown, done: (err: Error | null, out: string, details: string) => void) =>
+    done(null, '', 'Authority=Developer ID Application: Test')
+}))
 
 const { default: service } = await import('../../src/main/services/app')
 
