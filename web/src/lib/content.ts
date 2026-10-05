@@ -363,7 +363,7 @@ export interface Release {
 export const RELEASES: Release[] = [
   {
     v: '1.0.2',
-    date: 'October 3, 2026',
+    date: 'October 4, 2026',
     title: 'Streaming, looks, stage screens and an assistant that runs the app',
     items: [
       { kind: 'NEW', text: 'Stream: the app streams to YouTube or any RTMP server from the cameras on the computer, with the lyrics and scripture over the picture.' },
@@ -376,6 +376,11 @@ export const RELEASES: Release[] = [
       { kind: 'NEW', text: 'Fit modes for media: Fit, Fill, Stretch, Blur and Custom, set per file in the new media bin.' },
       { kind: 'NEW', text: 'The assistant can do anything you can do in the window, and asks before it removes or changes anything.' },
       { kind: 'NEW', text: 'Command or Ctrl picks several layers at once in the editors.' },
+      { kind: 'NEW', text: 'Lock a layer in place, and rotate one by typing the degrees or dragging its handle, in the slide editor.' },
+      { kind: 'NEW', text: 'A video on a slide can play its sound on the audience screens, and a video background has Autoplay, Loop and Play sound.' },
+      { kind: 'NEW', text: 'Layer entrances (Fade, Rise and Zoom) play on the screens as a slide appears.' },
+      { kind: 'NEW', text: 'Unsaved changes in the editors are kept as you work, and offered back after a crash or a power cut.' },
+      { kind: 'NEW', text: 'Quick timer (Shift+Space) starts a countdown of the length you choose without leaving the screen you are on.' },
       { kind: 'NEW', text: 'An anonymous daily check-in, with the version and country only, which you can turn off in Settings → Account.' },
       { kind: 'NEW', text: 'An update shows a window while it installs, so the app is not mistaken for closed.' },
       { kind: 'CHANGE', text: 'A screen keeps its setup while its monitor is unplugged, shown as disconnected, and takes it up again when the monitor is back.' },
@@ -384,6 +389,9 @@ export const RELEASES: Release[] = [
       { kind: 'CHANGE', text: 'A song sung before the sheet reaches its item is found in that item’s playlist.' },
       { kind: 'CHANGE', text: 'A sermon without slides stays on the sermon past its printed end while scripture is still being read.' },
       { kind: 'CHANGE', text: 'Shorter, plainer words across the app.' },
+      { kind: 'CHANGE', text: 'A theme keeps its words’ opacity, rotation and entrance, and a text look changes only the colour, weight, case, spacing, outline and shadow.' },
+      { kind: 'CHANGE', text: 'Back Up’s shortcut is ⌥⌘B on a Mac only; on Windows and Linux, Ctrl+Alt+B is AltGr+B on many keyboards.' },
+      { kind: 'CHANGE', text: 'The library and search no longer show a colour dot beside each item, and every slide is designed at 1920×1080.' },
       { kind: 'FIX', text: 'Two copies of one song no longer flip the screens back and forth, and testimonies and prayers no longer put a song up.' },
       { kind: 'FIX', text: 'A song still being sung stays up when the printed time moves the service on.' },
       { kind: 'FIX', text: 'Verses: the end of a range, a list of chapters, a corrected reference and a verse one said outright are read as they were meant.' },
@@ -391,7 +399,8 @@ export const RELEASES: Release[] = [
       { kind: 'FIX', text: 'A presentation’s slides reach every screen as designed, and a screen’s theme replaces only their background.' },
       { kind: 'FIX', text: 'On a Mac the header makes room for the window buttons again.' },
       { kind: 'FIX', text: 'From image makes a schedule of its own instead of replacing the open one, and Duplicate in the theme editor copies the theme you clicked.' },
-      { kind: 'FIX', text: 'A removed Bible no longer keeps its star, the open item is outlined in the library, and the transcript no longer covers the list.' }
+      { kind: 'FIX', text: 'A removed Bible no longer keeps its star, the open item is outlined in the library, and the transcript no longer covers the list.' },
+      { kind: 'FIX', text: 'Fixes across the settings, menus, editors and screens, found by testing every control on Windows, Mac and Linux.' }
     ]
   },
   {

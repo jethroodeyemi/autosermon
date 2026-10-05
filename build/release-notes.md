@@ -1,15 +1,17 @@
 ## Streaming, looks, stage screens and an assistant that runs the app
-- Stream to YouTube or any RTMP server from the cameras on the computer, with the lyrics and scripture over the picture.
+- Stream to YouTube or any RTMP server, with the lyrics and scripture over the cameras.
 - Run a Blackmagic ATEM from the Stream page, and switch cameras automatically by rules.
 - Looks: saved sets of layers and themes for every screen, switched from a slide.
 - ProPresenter presentations come in as designed, with their pictures, text and shapes as layers.
 - Stage screens: current and next slide, notes, clock, timer and a stage message.
 - Slide actions: clear a layer, start a timer, show a prop or message, or change the look or stage layout.
+- Slide editor: lock and rotate layers, play a video's sound, and layer entrances on the screens.
+- Unsaved edits are kept as you work, and offered back after a crash or a power cut.
 - Fit modes for media, set per file in the new media bin.
 - The assistant can do anything you can do in the window, and asks before it removes or changes anything.
 - A screen keeps its setup while its monitor is unplugged.
-- Lighter on small computers: quicker to start, and less memory and processor during a service.
+- Lighter on small computers: quicker to start, less memory and processor.
 - Songs: two copies of one song no longer flip back and forth, and testimonies and prayers no longer put a song up.
 - Verses: a range's end, a list of chapters and a corrected reference are read as they were meant.
 - An anonymous daily check-in you can turn off in Settings → Account.
-- Fixes: Stop when the speech engine is behind, the window buttons on a Mac, and From image replacing the open schedule.
+- Fixes found by testing every setting, menu and control on Windows, Mac and Linux.
