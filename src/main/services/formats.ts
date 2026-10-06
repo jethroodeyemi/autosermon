@@ -214,6 +214,8 @@ export const coerceTextStyle = (v: unknown): TextStyle => {
     o.boxBackground = nullableStr(v.boxBackground)
   }
   setNum(o, 'boxOpacity', v.boxOpacity)
+  // Square corners are no radius at all, so a style that never had one stays as it was.
+  if (typeof v.boxRadius === 'number' && Number.isFinite(v.boxRadius) && v.boxRadius > 0) o.boxRadius = Math.min(1000, v.boxRadius)
   o.stroke = coerceStroke(v.stroke)
   o.shadow = coerceShadow(v.shadow)
   setStr(o, 'highlightColor', v.highlightColor)

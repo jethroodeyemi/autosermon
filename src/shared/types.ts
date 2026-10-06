@@ -85,6 +85,8 @@ export interface TextStyle {
   /** Text-box background behind the glyphs. */
   boxBackground: string | null
   boxOpacity: number
+  /** The background's corner radius, canvas px; absent or 0 for square corners. */
+  boxRadius?: number
   stroke: { width: number; color: string } | null
   shadow: { x: number; y: number; blur: number; color: string } | null
   /** Colour applied to `highlights` ranges. */

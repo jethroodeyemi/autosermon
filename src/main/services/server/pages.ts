@@ -464,6 +464,7 @@ function tCss(st){
   o+='text-transform:'+(TT[st.textTransform]?st.textTransform:'none')+';';
   o+='padding:'+Math.max(0,num(st.padding,0))+'px;';
   if(st.boxBackground)o+='background:'+boxFillCss(st)+';';
+  if(st.boxBackground&&num(st.boxRadius,0)>0)o+='border-radius:'+num(st.boxRadius,0)+'px;';
   if(st.stroke&&num(st.stroke.width,0)>0)
     o+='-webkit-text-stroke:'+num(st.stroke.width,0)+'px '+(css(st.stroke.color)||'#000')+';';
   if(st.shadow)

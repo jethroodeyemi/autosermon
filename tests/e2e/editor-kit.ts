@@ -207,7 +207,8 @@ const BOX_PROPS = [
   'webkitTextStrokeColor',
   'textShadow',
   'opacity',
-  'display'
+  'display',
+  'borderTopLeftRadius'
 ] as const
 
 /** What the page paints for one layer under `scope`, or null when it paints none. */

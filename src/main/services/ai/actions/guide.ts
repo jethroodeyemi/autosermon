@@ -15,7 +15,7 @@ export const STYLE_GUIDE =
   'Text style fields (all optional; only the ones given change): fontFamily ("Geist", "Inter", "Playfair Display", "Geist Mono", any installed font), ' +
   'fontSize (pixels on the canvas, or null to fit the box), fontWeight (400 regular, 600, 700 bold, 800), italic, underline, strikethrough, color (CSS), ' +
   'align (left|center|right|justify), verticalAlign (top|middle|bottom), lineHeight (1.2), letterSpacing (em, 0.04), textTransform (none|uppercase|lowercase|capitalize), ' +
-  'list (none|bullet|number), autofit (off|both|shrink), padding (px), boxBackground (CSS colour behind the words, or null), boxOpacity (0–100), ' +
+  'list (none|bullet|number), autofit (off|both|shrink), padding (px), boxBackground (CSS colour behind the words, or null), boxOpacity (0–100), boxRadius (px, rounds the background’s corners), ' +
   'stroke ({width, color} or null), shadow ({x, y, blur, color} or null), highlightColor.'
 
 export const LAYER_GUIDE =

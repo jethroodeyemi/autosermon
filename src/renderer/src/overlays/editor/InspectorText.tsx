@@ -473,21 +473,46 @@ export const InspectorText: React.FC<InspectorTextProps> = ({
           Text box background
         </label>
         {st.boxBackground !== null && (
-          <div className={s.fieldLabel}>
-            <div className={s.rowBetween}>
-              Box opacity
-              <span className={s.mono}>{st.boxOpacity}%</span>
+          <>
+            <div className={s.inline}>
+              <span className={s.secLabel} style={{ width: 48, flex: 'none' }}>
+                Box
+              </span>
+              <ColorField
+                value={st.boxBackground}
+                title="Text box background color"
+                width={130}
+                onChange={(hex) => onStyle({ boxBackground: hex }, `boxbg:${layer.id}`)}
+              />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              value={st.boxOpacity}
-              aria-label="Text box background opacity"
-              onChange={(e) => onStyle({ boxOpacity: Number(e.target.value) }, `boxop:${layer.id}`)}
-              style={{ width: '100%' }}
-            />
-          </div>
+            <div className={s.fieldLabel}>
+              <div className={s.rowBetween}>
+                Box opacity
+                <span className={s.mono}>{st.boxOpacity}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={st.boxOpacity}
+                aria-label="Text box background opacity"
+                onChange={(e) => onStyle({ boxOpacity: Number(e.target.value) }, `boxop:${layer.id}`)}
+                style={{ width: '100%' }}
+              />
+            </div>
+            <label className={s.fieldLabel}>
+              Corner radius
+              <NumberInput
+                className={s.numInput}
+                aria-label="Text box corner radius"
+                value={st.boxRadius ?? 0}
+                min={0}
+                max={540}
+                decimals={0}
+                onCommit={(n) => n !== null && onStyle({ boxRadius: n }, `boxr:${layer.id}`)}
+              />
+            </label>
+          </>
         )}
       </div>
       )}

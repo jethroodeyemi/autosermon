@@ -280,5 +280,10 @@ test('a text layer’s style reaches the browser whole, its box fill at its Box 
   expect(style.background, 'the fill is not scaled by Box opacity').toBe('rgba(16, 24, 40, 0.4)')
   expect(style.radius, 'the browser rounds a filled box the app itself draws square').toBe('0px')
 
+  // A box with a corner radius is rounded here as in the app, in slide pixels.
+  const rounded = { ...slide, layers: slide.layers.map((l) => ({ ...l, style: { ...l.style, boxRadius: 24 } })) }
+  await invoke(h.page, 'program:show', { type: 'slide', itemId: '96-box-item', slideIndex: 0, slide: rounded })
+  await expect.poll(async () => (await boxStyle())?.radius, { timeout: 10_000 }).toBe('24px')
+
   await invoke(h.page, 'program:clear')
 })

@@ -184,6 +184,7 @@ const STYLE_KEYS: ReadonlyArray<keyof TextStyle> = [
   'padding',
   'boxBackground',
   'boxOpacity',
+  'boxRadius',
   'stroke',
   'shadow',
   'highlightColor'

@@ -145,7 +145,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'Layers',
-          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked.',
+          p: 'Every text box, picture and shape is a layer, listed under the slides from back to front. Click the eye to hide one, or the padlock to lock it in place: a locked layer cannot be moved, resized, turned or deleted until you unlock it. Right-click a layer to Rename, Duplicate, Bring forward, Bring to front, Send backward, Send to back, Hide, Lock or Delete it. Linked text (shared across slides), in the Text tab, keeps a text box’s words and style the same on every slide where it is linked. Text box background, also in the Text tab, puts a fill behind the words, with its Box colour, Box opacity and Corner radius.',
           list: [
             'Arrow keys nudge the selected layers; hold Shift to move ten times as far.',
             'Ctrl+A (⌘A on Mac) selects every layer on the slide.',

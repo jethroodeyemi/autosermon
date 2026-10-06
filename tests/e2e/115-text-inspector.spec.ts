@@ -369,7 +369,7 @@ test('list: off, bullets and numbers', async () => {
   )
 })
 
-test('text box background and its opacity', async () => {
+test('text box background: its colour, opacity and corner radius', async () => {
   test.setTimeout(180_000)
   const box = rig.pane.getByLabel('Text box background', { exact: true })
   const opacity = rig.pane.getByLabel('Text box background opacity')
@@ -415,12 +415,45 @@ test('text box background and its opacity', async () => {
     (p) => near(rgba(p.box.backgroundColor)[3], 0.55 * 0.5, 0.01)
   )
 
-  // Off again takes the fill away.
+  // Its colour, from the swatch, at the same opacity.
+  const boxSwatch = rig.pane.locator('input[type="color"][title="Text box background color"]')
+  await drive(
+    () => boxSwatch.fill('#1e3a8a'),
+    (l) => expect(l.style.boxBackground).toBe('#1e3a8a'),
+    (p) => {
+      const [r, g, b, a] = rgba(p.box.backgroundColor)
+      expect([r, g, b]).toEqual([30, 58, 138])
+      near(a, 0.5, 0.01)
+      expect(rgba(p.box.color)[3], 'the words keep their own colour').toBe(1)
+    }
+  )
+
+  // Rounded corners, in slide pixels, scaled with the slide on each surface.
+  const radius = rig.pane.getByLabel('Text box corner radius')
+  await expect(radius).toHaveValue('0')
+  await drive(
+    () => rig.type(radius, '24'),
+    (l) => expect(l.style.boxRadius).toBe(24),
+    (p) => near(parseFloat(p.box.borderTopLeftRadius), 24 * p.unit, 0.6)
+  )
+  // Square again: no radius kept at all.
+  await drive(
+    () => rig.type(radius, '0'),
+    (l) => expect(l.style.boxRadius ?? 0).toBe(0),
+    (p) => expect(p.box.borderTopLeftRadius).toBe('0px')
+  )
+  await rig.type(radius, '24')
+
+  // Off again takes the fill away, and its corners with it.
   await drive(
     () => box.uncheck(),
     (l) => expect(l.style.boxBackground).toBeNull(),
-    (p) => expect(rgba(p.box.backgroundColor)[3]).toBe(0)
+    (p) => {
+      expect(rgba(p.box.backgroundColor)[3]).toBe(0)
+      expect(p.box.borderTopLeftRadius).toBe('0px')
+    }
   )
+  await expect(rig.pane.getByLabel('Text box corner radius')).toHaveCount(0)
   await expect(opacity).toHaveCount(0)
 })
 
@@ -1131,7 +1164,8 @@ test('duplicate, delete and add text box', async () => {
   const afterAdd = await layers()
   expect(afterAdd).toHaveLength(2)
   const added = afterAdd[1] as TextLayer
-  expect(added).toMatchObject({ kind: 'text', text: 'New text', name: 'New text', linkedKey: null })
+  // Named Text, the name a theme's main box styles (shared/text-slots.ts).
+  expect(added).toMatchObject({ kind: 'text', text: 'New text', name: 'Text', linkedKey: null })
   expect(added.style).toMatchObject({ fontSize: 96, autofit: 'shrink' })
   // Centred on the 1920 x 1080 canvas.
   expect(added.rect).toEqual({ x: 360, y: 390, w: 1200, h: 300 })

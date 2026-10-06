@@ -37,5 +37,7 @@ export const textStyleToCss = (st: TextStyle, scale: number): React.CSSPropertie
  */
 export const slideTextCss = (st: TextStyle, scale: number): React.CSSProperties => ({
   ...textStyleToCss(st, scale),
-  background: boxFill(st)
+  background: boxFill(st),
+  // Rounded corners belong to the fill: a box without one has none to round.
+  ...(st.boxBackground && st.boxRadius ? { borderRadius: st.boxRadius * scale } : {})
 })
