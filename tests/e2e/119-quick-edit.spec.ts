@@ -127,7 +127,8 @@ test.describe('opening', () => {
     await page.locator('[data-slide-index="1"]').click()
     await page.keyboard.press('Enter')
     await expect(dialog()).toContainText(`Slide 2 of ${NAME}`)
-    await expect(box('Second slide')).toHaveValue('Second slide')
+    // A slide the app made calls its text box Text, the name a theme styles (shared/text-slots.ts).
+    await expect(box('Text')).toHaveValue('Second slide')
   })
 
   test('a slide with no text says so and has nothing to type into', async () => {
