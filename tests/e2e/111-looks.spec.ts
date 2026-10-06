@@ -197,6 +197,8 @@ test('Use this look puts it on every screen; editing the live look changes them 
   await expect.poll(liveName).toBe('Sermon')
   await expect(h.page.getByRole('button', { name: 'Use this look', exact: true })).toHaveCount(0)
   await expect(picker().locator('option:checked')).toHaveText('Sermon (live)')
+  // The list says which is live; nothing beside it says it again.
+  await expect(picker().locator('xpath=ancestor::*[.//button[normalize-space()="Rename"]][1]').getByText('Live', { exact: true })).toHaveCount(0)
   await expect.poll(() => screen(livestream.id)).toMatchObject({ themeId: theme.id, layers: { media: false } })
 
   await layerBox('props', livestream.id).uncheck()

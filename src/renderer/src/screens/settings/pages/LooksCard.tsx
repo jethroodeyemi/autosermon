@@ -18,7 +18,7 @@ import { lookScreenOf } from '@shared/looks'
 import { makeId } from '@shared/defaults'
 import { isStageOutput } from '@shared/stage'
 import { useStore } from '@/store'
-import { Badge, Button, Card, ConfirmDialog, PromptDialog, Select, useToast } from '@/components/ui'
+import { Button, Card, ConfirmDialog, PromptDialog, Select, useToast } from '@/components/ui'
 import { NoteRow, useSettings } from '../SettingsScreen'
 
 const ROWS: Array<[keyof OutputLayers, string]> = [
@@ -151,9 +151,8 @@ export const LooksCard: React.FC = () => {
               options={looks.map((l) => ({ value: l.id, label: l.id === liveLookId ? `${l.name} (live)` : l.name }))}
               style={{ maxWidth: 240 }}
             />
-            {live ? (
-              <Badge color="var(--danger)">Live</Badge>
-            ) : (
+            {/* The live one says so in the list itself: "(live)". */}
+            {!live && (
               <Button size="sm" variant="primary" onClick={() => use(look.id)}>
                 Use this look
               </Button>
