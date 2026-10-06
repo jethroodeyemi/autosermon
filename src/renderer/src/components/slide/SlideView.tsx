@@ -1011,7 +1011,8 @@ export const SlideView: React.FC<SlideViewProps> = ({
 export const SlideViewAuto: React.FC<Omit<SlideViewProps, 'width'>> = (props) => {
   const ref = useRef<HTMLDivElement>(null)
   const [w, setW] = useState(0)
-  useEffect(() => {
+  // Before the first paint, so a screen switched to shows its tiles at once rather than empty for a frame.
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const ro = new ResizeObserver(([entry]) => setW(entry.contentRect.width))

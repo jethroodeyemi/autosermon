@@ -108,7 +108,7 @@ export const devModels = (): string => {
 export const hasClerkKey = (): boolean => hasSecret('AUTOSERMON_CLERK_PUBLISHABLE_KEY')
 
 export async function launch(
-  options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean; args?: string[] } = {}
+  options: { seed?: boolean; env?: Record<string, string>; userData?: string; fakeAudio?: boolean; args?: string[]; gpu?: boolean } = {}
 ): Promise<Harness> {
   /*
    * A caller may hand back a profile from an earlier launch, which is how a
@@ -133,7 +133,7 @@ export async function launch(
       ...(!packaged && process.env.AUTOSERMON_E2E_KEYRING === '1' ? ['-r', join(ROOT, 'tests/e2e/keyring-preload.cjs')] : []),
       ...(packaged ? [] : [join(ROOT, 'out/main/index.js'), '--no-sandbox']),
       // Keep CI runners honest: no GPU, deterministic window size.
-      '--disable-gpu',
+      ...(options.gpu ? [] : ['--disable-gpu']),
       `--user-data-dir=${userData}`,
       /*
        * A microphone that is always there and always making a sound.

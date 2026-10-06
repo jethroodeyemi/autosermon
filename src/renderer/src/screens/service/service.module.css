@@ -719,12 +719,16 @@
 
 /* ------------------------------------------------------------- rail */
 
+/*
+ * The right column. No border of its own: the seam beside it is the line, as
+ * on the Bible screen, so the column sits on the same pixel on both and does
+ * not shift as they swap.
+ */
 .rail {
   display: flex;
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  border-left: 1px solid var(--border);
 }
 
 /* Fills the column's top panel, whose height the operator drags; the preview takes what the rows leave. */
@@ -748,7 +752,14 @@
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  overflow-x: hidden;
+  /*
+   * One screen is sized to fit, so it never scrolls: a scrollbar that showed
+   * while it was first laid out narrowed it, and the picture shifted a few
+   * pixels a frame later. Every screen tiled scrolls when there are more.
+   */
+  overflow: hidden;
+}
+.previewAreaScroll {
   overflow-y: auto;
 }
 

@@ -76,6 +76,43 @@ export const joinedTime = (startedAt: number | undefined, duration: number, loop
   return loop === false ? Math.min(elapsed, Math.max(0, duration - 0.05)) : elapsed % duration
 }
 
+/**
+ * Lets a video's decoder go the moment the element leaves the page.
+ *
+ * Chromium keeps a <video> taken off the page decoding until it is garbage
+ * collected. The desk draws its previews again on every page change, so
+ * switching between screens while a 1080p clip played on the media layer left
+ * dozens of hardware decoders running; the graphics card ran out, and the
+ * clip on the audience screen dropped to a few frames a second and stayed
+ * there after the desk was quiet again. Emptied and reloaded, an element
+ * hands its decoder back at once.
+ */
+export const releaseVideo = (video: HTMLVideoElement): void => {
+  try {
+    video.pause()
+    video.removeAttribute('src')
+    video.load()
+  } catch {
+    // Already gone: nothing to hand back.
+  }
+}
+
+/**
+ * Releases the video `ref` holds when it leaves the page. Called after
+ * useJoinedVideo, so its last frame is kept first (effects clean up in the
+ * order they were declared); a new source on the same element is not a
+ * leaving, since the element stays on the page.
+ */
+function useReleasedVideo(ref: React.RefObject<HTMLVideoElement>, src: string, isVideo: boolean): void {
+  useEffect(() => {
+    const video = ref.current
+    if (!video || !isVideo) return
+    return () => {
+      if (!video.isConnected) releaseVideo(video)
+    }
+  }, [ref, src, isVideo])
+}
+
 /** A playing video joins where the screens are, and leaves its last frame behind for next time. */
 function useJoinedVideo(
   ref: React.RefObject<HTMLVideoElement>,
@@ -142,6 +179,7 @@ export const MediaFrame: React.FC<MediaFrameProps> = ({
   const video = kind === 'video'
   const videoRef = useRef<HTMLVideoElement>(null)
   const joined = useJoinedVideo(videoRef, src, startedAt, loop, !video || still)
+  useReleasedVideo(videoRef, src, video)
   const silent = useContext(SilentMedia)
   // The same three rules SlideView's thumbnails follow: a still never plays and never makes a sound.
   const videoProps = {

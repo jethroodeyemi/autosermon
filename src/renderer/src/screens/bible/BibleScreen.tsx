@@ -5,12 +5,12 @@
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import type { BibleTranslation, MediaAsset } from '@shared/types'
-import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { PanelGroup, type PanelSpec } from '@/components/layout/Panels'
 import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from '@/screens/service/MediaDock'
 import { Button, Tabs, cx, useToast } from '@/components/ui'
 import { useStore, type VerseTab } from '@/store'
-import { RAIL_PANEL, RightRail, useRailPanelSizes } from '@/screens/service/RightRail'
+import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from '@/screens/service/RightRail'
 import { ChapterTab } from './ChapterTab'
 import { ChatTab } from './ChatTab'
 import { DetectedPanel } from './DetectedPanel'
@@ -19,7 +19,8 @@ import { TranslationPicker } from './TranslationPicker'
 import s from './bible.module.css'
 
 const PANELS: PanelSpec[] = [
-  { id: 'detected', defaultSize: 300, minSize: 240, maxSize: 460 },
+  // The left column, as wide as the Presentation screen's: see RightRail.
+  { id: 'detected', ...LEFT_COLUMN },
   { id: 'centre', flex: true },
   // The right column, shared with the Presentation screen: see RightRail.
   RAIL_PANEL
@@ -35,7 +36,8 @@ const PANEL_IDS = PANELS.map((p) => p.id)
  */
 const CENTRE_PANELS: PanelSpec[] = [
   { id: 'verses', flex: true },
-  { id: 'mediaDock', defaultSize: 170, minSize: 96, maxSize: 380 }
+  // As tall as the Presentation screen's: see RightRail.
+  MEDIA_DOCK
 ]
 const CENTRE_PANEL_IDS = CENTRE_PANELS.map((p) => p.id)
 
@@ -56,8 +58,6 @@ export const BibleScreen: React.FC = () => {
   const updateHistory = useStore((st) => st.updateHistory)
   const setUpdateHistory = useStore((st) => st.setUpdateHistory)
   const starred = useStore((st) => st.settings?.bible.starred ?? [])
-  const panels = useStore((st) => st.settings?.panels)
-  const savePanelSizes = useStore((st) => st.savePanelSizes)
   const translationsModal = useStore((st) => st.translationsModal)
   const setOverlay = useStore((st) => st.setOverlay)
 
@@ -66,8 +66,8 @@ export const BibleScreen: React.FC = () => {
   const [error, setError] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
 
-  const { initialSizes, onSizes } = useRailPanelSizes('bible', PANEL_IDS)
-  const centrePanels = useLocalPanelSizes('bibleCentre', panels, savePanelSizes, CENTRE_PANEL_IDS)
+  const { initialSizes, onSizes } = useRailPanelSizes('bible', PANEL_IDS, 'detected')
+  const centrePanels = useDockSizes('bibleCentre', CENTRE_PANEL_IDS)
 
   /**
    * A media file becomes a slide on whichever item is open.

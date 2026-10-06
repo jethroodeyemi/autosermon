@@ -8,6 +8,7 @@ import { TitleBar } from '@/components/TitleBar'
 import { isMac } from '@/lib/chord'
 import { syncMacLights } from '@/lib/macLights'
 import { ServiceScreen } from '@/screens/service/ServiceScreen'
+import { RightRailHost } from '@/screens/service/RightRail'
 import { BibleScreen } from '@/screens/bible/BibleScreen'
 import { lazyWithPreload, preloadLazy } from '@/lib/lazy'
 import { AssistantDrawer } from '@/overlays/AssistantDrawer'
@@ -255,6 +256,8 @@ const AppInner: React.FC = () => {
       {!isMac && <TitleBar />}
       <AppHeader />
       <Screens />
+      {/* The right column of the Presentation and Bible screens, kept across a switch between them (RightRail). */}
+      <RightRailHost />
 
       <AssistantDrawer />
       <SlideEditor />

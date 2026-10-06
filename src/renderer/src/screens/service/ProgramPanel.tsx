@@ -5,7 +5,8 @@
  * 16:9 card and the projector are the same renderer. Shared by the Service and
  * Bible screens, which is why it takes no required props.
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { DisplayInfo, Output } from '@shared/types'
 import { useStore } from '@/store'
 import { useEntitlement } from '@/hooks/useEntitlement'
@@ -14,7 +15,7 @@ import { MultiviewView } from '@/components/slide/MultiviewView'
 import { StageView } from '@/components/slide/StageView'
 import { isStageOutput, stageLayoutFor } from '@shared/stage'
 import { serverNeededBesidesDisplay } from '@shared/web-display'
-import { Dot, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
+import { Dot, cx, useMenu, useToast, type MenuItemSpec } from '@/components/ui'
 import { useAssetResolver } from './SlideCard'
 import s from './service.module.css'
 import { keyLabel } from '@/lib/chord'
@@ -28,14 +29,16 @@ import { keyLabel } from '@/lib/chord'
 function useMeasuredBox(): [React.RefObject<HTMLDivElement>, { w: number; h: number }] {
   const ref = useRef<HTMLDivElement>(null)
   const [box, setBox] = useState({ w: 0, h: 0 })
-  useEffect(() => {
+  // Measured before the first paint: measured after it, the screen showed the preview the wrong size for a frame.
+  useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
     const take = (w: number, h: number): void =>
       setBox((prev) => (Math.abs(prev.w - w) < 0.5 && Math.abs(prev.h - h) < 0.5 ? prev : { w, h }))
+    // Applied before the frame is painted, so a resized column is never drawn with the old size.
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect
-      if (r) take(r.width, r.height)
+      if (r) flushSync(() => take(r.width, r.height))
     })
     ro.observe(el)
     take(el.clientWidth, el.clientHeight)
@@ -366,12 +369,17 @@ export const ProgramPanel: React.FC<ProgramPanelProps> = ({ label = 'Program' })
         ))}
       </div>
 
-      <div ref={areaRef} className={s.previewArea}>
+      <div ref={areaRef} className={cx(s.previewArea, multiview && s.previewAreaScroll)}>
       <div
         className={s.preview}
         data-program-preview=""
         onContextMenu={(e) => openAt(e, previewItems())}
-        style={previewWidth ? { width: previewWidth } : { width: '100%', aspectRatio: '16 / 9' }}
+        /*
+         * Until the space is measured (before the first paint), nothing: a
+         * full-width 16:9 stand-in overflowed the column, a scrollbar narrowed
+         * it, and the picture was drawn a scrollbar narrower for a frame.
+         */
+        style={previewWidth ? { width: previewWidth } : { width: '100%', height: 0 }}
       >
         {previewWidth > 0 &&
           (multiview ? (

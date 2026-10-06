@@ -18,7 +18,7 @@ import { useStore } from '@/store'
 import { groupColor as GROUP_COLORS } from '@/theme/tokens'
 import { liveSlideIndex, programSlideIndex } from '@/lib/live'
 import { slideThemeId, themeItemSlide } from '@/lib/theme'
-import { PanelGroup, useLocalPanelSizes, type PanelSpec } from '@/components/layout/Panels'
+import { PanelGroup, type PanelSpec } from '@/components/layout/Panels'
 import {
   Badge,
   Button,
@@ -38,7 +38,7 @@ import { slideForAsset } from '@/components/media/shared'
 import { MediaDock } from './MediaDock'
 import { LibrarySidebar } from './LibrarySidebar'
 import { TranscriptColumn } from './TranscriptColumn'
-import { RAIL_PANEL, RightRail, useRailPanelSizes } from './RightRail'
+import { LEFT_COLUMN, MEDIA_DOCK, RAIL_PANEL, RightRail, useDockSizes, useRailPanelSizes } from './RightRail'
 import { SlideGrid, type SlideEntry } from './SlideGrid'
 import { cloneSlide, slideText } from './SlideCard'
 import { useStableCallback } from '@/lib/useStableCallback'
@@ -49,7 +49,8 @@ import { isMac, keyLabel } from '@/lib/chord'
 import { sectionTarget } from '@/lib/sections'
 
 const PANELS: PanelSpec[] = [
-  { id: 'sidebar', defaultSize: 272, minSize: 200, maxSize: 420 },
+  // The left column, as wide as the Bible screen's: see RightRail.
+  { id: 'sidebar', ...LEFT_COLUMN },
   { id: 'stage', flex: true },
   // The right column, shared with the Bible screen: see RightRail.
   RAIL_PANEL
@@ -66,13 +67,8 @@ const PANEL_IDS = PANELS.map((p) => p.id)
  */
 const STAGE_PANELS: PanelSpec[] = [
   { id: 'deck', flex: true },
-  /*
-   * The ceiling is deliberately well under the smallest supported window.
-   * Panels clamp to pixels and never consult the container, so a taller
-   * maximum would let the dock swallow the deck entirely at 1180x700 and
-   * leave the operator with no slides and no obvious way back.
-   */
-  { id: 'mediaDock', defaultSize: 190, minSize: 96, maxSize: 380 }
+  // As tall as the Bible screen's, under the same ceiling: see RightRail.
+  MEDIA_DOCK
 ]
 const STAGE_PANEL_IDS = STAGE_PANELS.map((p) => p.id)
 
@@ -128,10 +124,8 @@ export const ServiceScreen: React.FC = () => {
    * the whole deck, so subscribing to all of them re-rendered three hundred
    * thumbnails for a change to anything — a panel dragged on another screen.
    */
-  const panels = useStore((st) => st.settings?.panels)
   const songs = useStore((st) => st.settings?.songs)
   const defaultThemeId = useStore((st) => st.settings?.ui.defaultThemeId ?? null)
-  const savePanelSizes = useStore((st) => st.savePanelSizes)
   const items = useStore((st) => st.items)
   const playlists = useStore((st) => st.playlists)
   const themes = useStore((st) => st.themes)
@@ -170,20 +164,29 @@ export const ServiceScreen: React.FC = () => {
   const { menu, openAt, openUnder } = useMenu()
   const slideActions = useSlideActionMenu()
   const { push } = useToast()
-  const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS)
+  const { initialSizes, onSizes } = useRailPanelSizes('service', PANEL_IDS, 'sidebar')
   // Its own group id, so the dock's height is remembered apart from the
   // sidebar and rail widths.
-  const stagePanels = useLocalPanelSizes('serviceStage', panels, savePanelSizes, STAGE_PANEL_IDS)
+  const stagePanels = useDockSizes('serviceStage', STAGE_PANEL_IDS)
 
   const item = items.find((i) => i.id === activeItemId) ?? null
   const playlist = playlists.find((p) => p.id === activePlaylistId) ?? null
 
   /* ------------------------------------------------------- selection */
-  const [selection, setSelection] = useState<number[]>([0])
-  const anchor = useRef<number>(0)
+  /*
+   * The slide the store has selected, from the first paint. Started at the
+   * first slide and moved after it, the outline slid across the deck each
+   * time the screen was opened.
+   */
+  const [selection, setSelection] = useState<number[]>(() => [useStore.getState().selectedSlideIndex])
+  const anchor = useRef<number>(useStore.getState().selectedSlideIndex)
   const stageRef = useRef<HTMLDivElement>(null)
 
+  // Another item opened: its first slide. Not on opening the screen, which keeps the slide selected.
+  const openedItem = useRef(activeItemId)
   useEffect(() => {
+    if (openedItem.current === activeItemId) return
+    openedItem.current = activeItemId
     setSelection([0])
     anchor.current = 0
   }, [activeItemId])
