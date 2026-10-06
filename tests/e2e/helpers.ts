@@ -23,8 +23,6 @@ export interface Harness {
  * the only path this harness needs.
  */
 const ROOT = process.cwd()
-/** The ffmpeg the stream and video specs fetch once (stream/encoder.ts's layout), lent to every launch. */
-const CACHED_FFMPEG = join(ROOT, '.cache', 'e2e-stream', 'ffmpeg', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg')
 
 /**
  * Some shells export ELECTRON_RUN_AS_NODE, which makes the Electron binary
@@ -170,11 +168,11 @@ export async function launch(
        * Videos get lighter playback copies made with ffmpeg, fetched the first
        * time one is needed (main/services/media-playback.ts). A test profile
        * is new every launch, so every spec that imports a video would fetch it
-       * again: never here. The copy specs pass AUTOSERMON_FFMPEG themselves;
-       * the one this machine already has is used when there is one.
+       * again: never here. The copy specs pass AUTOSERMON_FFMPEG themselves.
+       * (Lending every launch the one this machine has would tell the Stream
+       * settings an encoder is installed, which their specs say is not.)
        */
       AUTOSERMON_FETCH_FFMPEG: '0',
-      ...(!process.env.AUTOSERMON_FFMPEG && existsSync(CACHED_FFMPEG) ? { AUTOSERMON_FFMPEG: CACHED_FFMPEG } : {}),
       ...(process.env.COVERAGE_DIR ? { NODE_V8_COVERAGE: process.env.COVERAGE_DIR } : {}),
       ...options.env
     },

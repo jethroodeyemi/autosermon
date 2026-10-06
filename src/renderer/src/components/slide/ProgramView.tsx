@@ -558,6 +558,8 @@ const ProgramPicture: React.FC<ProgramViewProps> = ({
       <div
         key={preview ? undefined : lane}
         data-program-content=""
+        // While one slide gives way to the next (handover.ts): the last one is still fading out.
+        data-changing={handover && (hand.outgoing || hand.fadeIn.size > 0 || hand.background) ? '' : undefined}
         style={{
           position: 'absolute',
           inset: 0,

@@ -590,6 +590,26 @@ const EditorShell: React.FC<{ overlay?: OverlayTarget }> = ({ overlay }) => {
   /** The entry in view, while the editor is on props or themes. */
   const entryId = kind ? history.key : null
 
+  /*
+   * Opened on an entry this window has not been told of yet — a prop or a
+   * theme the assistant made a moment ago — the editor started from nothing:
+   * "Untitled", no slides, and a Save would have written that over the entry.
+   * It takes the entry as soon as the library has it, unless something has
+   * been changed since.
+   */
+  const [openedBlank] = useState(() => Boolean(kind && openedId && !seedOf(openedId)))
+  const blankFilled = useRef(false)
+  const openedArrived = Boolean(kind && openedId && entryRecords.some((r) => r.id === openedId))
+  useEffect(() => {
+    if (!openedBlank || blankFilled.current || !openedArrived || !openedId) return
+    if (history.key !== openedId || dirty) return
+    const start = seedOf(openedId)
+    if (!start) return
+    blankFilled.current = true
+    history.reset(start)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openedBlank, openedArrived, openedId, history.key, dirty])
+
   const prop = kind === 'prop' ? (props.find((p) => p.id === entryId) ?? null) : null
   const messageTheme = kind === 'messageTheme' ? (messageThemes.find((t) => t.id === entryId) ?? null) : null
   const overlayRecord = prop ?? messageTheme

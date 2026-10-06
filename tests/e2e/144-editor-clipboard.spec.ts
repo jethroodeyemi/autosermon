@@ -132,6 +132,7 @@ test('a layer copied in one theme pastes into a prop, after the theme editor has
   await store('openOverlayEditor', 'prop', `${P}-prop`)
   editor = slideEditor('Props editor')
   await expect(editor).toBeVisible()
+  await expect(editor.getByText(`${P} Prop`, { exact: true }).first()).toBeVisible()
   await editor.locator(CANVAS).first().click({ button: 'right', position: { x: 20, y: 20 } })
   await menuItem('Paste').click()
   await expect(layerRow(editor, `${P} bar`)).toBeVisible()
@@ -217,4 +218,22 @@ test('a stage object dragged onto another layout is copied there', async () => {
     .poll(async () => (await snapshot()).stageLayouts.find((l) => l.id === `${P}-s2`)?.objects.some((o) => o.text === 'Alpha words'))
     .toBe(true)
   await store('closeStageEditor')
+})
+
+test('an editor opened on a prop that arrives a moment later takes it, rather than a blank page', async () => {
+  /*
+   * Seen on the Mac runner: the props editor opened before the window had the
+   * prop, showed "Untitled prop" with no slides, and never caught up — a Save
+   * there would have written an empty prop over it.
+   */
+  const id = `${P}-late`
+  await store('openOverlayEditor', 'prop', id)
+  const editor = slideEditor('Props editor')
+  await expect(editor).toBeVisible()
+  const now = Date.now()
+  await invoke(h.page, 'props:save', { id, name: `${P} Late`, slide: slideOf(id, [shape(`${P}-late-bar`, `${P} late bar`, '#3060c0')]), createdAt: now, updatedAt: now } as Prop)
+  await expect(editor.getByText(`${P} Late`, { exact: true }).first()).toBeVisible()
+  await expect(layerRow(editor, `${P} late bar`)).toBeVisible()
+  await expect(editor.getByText('Unsaved changes', { exact: true })).toHaveCount(0)
+  await closeSlideEditor('Props editor')
 })

@@ -125,6 +125,8 @@ async function settle(marker: string | null): Promise<void> {
       if (want === null ? text.trim() !== '' : !text.includes(want)) return false
       // FitText publishes its own state; measuring mid-fit reads a size that
       // was never painted.
+      // And the last slide has finished fading out under this one (components/slide/handover.ts).
+      if (root.hasAttribute('data-changing')) return false
       return Array.from(document.querySelectorAll('[data-fit]')).every(
         (el) => (el as HTMLElement).dataset.fit === 'settled'
       )
@@ -731,12 +733,32 @@ test.describe('all four transitions reach the projector', () => {
     )
 
     for (const [i, k] of KINDS.entries()) {
-      await show(asSlide(item, i), `Transition ${k.kind}`)
-      const css = await out.evaluate(() => {
-        const el = document.querySelector('[data-program-content]') as HTMLElement
-        const cs = getComputedStyle(el)
-        return { name: cs.animationName, duration: cs.animationDuration }
+      /*
+       * From a clear screen, so there is something to bring in: one slide to
+       * the next with only new words carries the box on and animates nothing
+       * (components/slide/handover.ts). Slide and Zoom move the whole slide; a
+       * Fade fades in its layers. What is read is the first animation to start.
+       */
+      await invoke(h.page, 'program:clear')
+      await out.evaluate(() => {
+        const w = window as unknown as { __started?: Array<{ name: string; duration: string }>; __listening?: boolean }
+        w.__started = []
+        if (w.__listening) return
+        w.__listening = true
+        document.addEventListener(
+          'animationstart',
+          (e) => {
+            const t = e.target as HTMLElement
+            if (!t.closest('[data-program-content]') || e.animationName === 'programFadeOut') return
+            w.__started?.push({ name: e.animationName, duration: getComputedStyle(t).animationDuration })
+          },
+          true
+        )
       })
+      await show(asSlide(item, i), `Transition ${k.kind}`)
+      const css = await out.evaluate(
+        () => (window as unknown as { __started?: Array<{ name: string; duration: string }> }).__started?.[0] ?? { name: 'none', duration: '0s' }
+      )
       expect(css.name, `${k.kind} should animate with ${k.animation}`).toBe(k.animation)
       if (k.kind !== 'none') expect(css.duration, `${k.kind} duration`).toBe('0.48s')
 

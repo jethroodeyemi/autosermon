@@ -1,8 +1,9 @@
-## Themes by name, a Timer tab and steadier screens
-- Themes style text boxes by name, as ProPresenter does: a Title box styles every slide's title, and names such as points-title and points-text line up without renaming.
-- The built-in themes have a Title box, and Save as theme makes a theme from a slide's own title and words.
-- A text box background has its own colour and rounded corners.
-- A Timer tab beside Props, Messages and Stage sets and starts the timer, and the schedule's sessions, without leaving the slides.
-- A video on the screens keeps playing smoothly while the desk is busy.
-- Switching between Presentation and Bible no longer flickers.
-- The assistant stays on AutoSermon and the service.
+## Smooth slide changes, media controls and lighter videos
+- Slide changes no longer dip: a text box stays and takes its new words at once, the same background keeps playing, and only what changes fades in.
+- Media controls above Props, Messages and Stage: play, pause, restart, skip, position, loop, sound and volume, on every screen.
+- Videos larger than 1080p play from a lighter copy made in the background, so a 4K background no longer freezes on two screens. Settings → Outputs → Screens → Video.
+- Copy a layer in one theme and paste it into another theme, a prop, a message theme or a slide. Text boxes go between stage layouts and themes too.
+- Rename a slide from its menu, or double-click its name in the editor.
+- New slides take the item's theme, or the default theme.
+- The scripture theme's text box can have rounded corners.
+- Lists of slide pictures no longer jump, and the program preview fills its space at once.

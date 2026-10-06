@@ -150,6 +150,8 @@ export const SERVICE: DocGroup = {
             'Arrow keys nudge the selected layers; hold Shift to move ten times as far.',
             'Ctrl+A (⌘A on Mac) selects every layer on the slide.',
             'Ctrl+D (⌘D on Mac) duplicates the selection; Delete or Backspace removes it.',
+            'Ctrl+C and Ctrl+V (⌘C and ⌘V on Mac), or Copy and Paste on a layer’s right-click menu, copy layers into any other editor: another theme, a prop, a message theme or a slide. Text boxes also go between stage layouts and themes.',
+            'In the theme, props and message theme editors, drag a layer from the layer list onto another one in the list on the left to copy it there.',
             'Ctrl+] and Ctrl+[ (⌘] and ⌘[ on Mac) move a layer forward and backward; add Shift for front and back.',
             'Rotation, in the Layer tab, turns a layer clockwise by the degrees you type. Or drag the round handle above a selected layer; hold Shift for 15° steps.',
             'Pictures and videos have Fit in the Layer tab: Scale to Fit, Scale to Fill, Stretch to Fill, Scale + Blur or Custom Fit. Videos also have Autoplay video, Loop and Play sound. Sound plays from the audience screens only; the editor, previews and stage screens stay silent.'
@@ -157,7 +159,7 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'The slide list',
-          p: 'Right-click a slide in the list for Go live, Copy slide, Duplicate, Group, Transition, Move up, Move down, Split on blank lines and Delete slide. The + above the list adds a slide.'
+          p: 'Right-click a slide in the list for Go live, Copy slide, Duplicate, Rename…, Group, Transition, Move up, Move down, Split on blank lines and Delete slide. Double-click a slide’s name to rename it; a slide with no name of its own is called by its group, or its number. The + above the list adds a slide.'
         },
         {
           h: 'Slide settings and notes',
@@ -351,11 +353,31 @@ export const SERVICE: DocGroup = {
         },
         {
           h: 'The media layer',
-          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while it is on screen. Video on the media layer plays muted and loops.',
+          p: 'Click a tile to send it to the media layer, under the slides. A background stays up while slides and verses change on top of it, and its tile is outlined in red while it is on screen. Video on the media layer starts muted and looping; the media controls change that.',
           list: [
             'Clear media (Shift+M), beside Clear all above the Program preview, takes the media down and leaves the slide. Clear all (Shift+X) takes everything down.',
             'Or right-click the live tile and choose Clear media layer.',
             'A slide can also put media up as it goes live: see Slide actions.'
+          ]
+        },
+        {
+          h: 'Media controls',
+          p: 'Above the Props, Messages, Stage and Timer tabs, the media controls show the video on the media layer, how far it has played and how long it is. Every audience screen and the browser display follow them. Drag the line above the tabs to make them taller or shorter.',
+          list: [
+            'Play and pause, Restart, and back or forward 10 seconds.',
+            'Drag the position bar to go to any point in the video.',
+            'Loop plays it again from the start when it ends; turn it off to play it once.',
+            'Sound plays its sound on the audience screens, at the volume beside it. Previews and stage screens stay silent.',
+            'The × takes the media down, as Clear media does.'
+          ]
+        },
+        {
+          h: 'Large videos',
+          p: 'A video larger than 1080p plays on the screens from a lighter copy that AutoSermon makes in the background, about a minute for a few minutes of 4K. The file in your library stays as it is. Until the copy is ready the original plays, and a video already on the screens moves to its copy at the start of its next loop.',
+          list: [
+            'Settings → Outputs → Screens → Video → Playback size: 1080p (the default), 720p for a computer that struggles with 1080p, or Original to play every file as it is.',
+            'Making copies needs a one-time download of the tool that makes them, the same one streaming uses, so the first copy needs an internet connection.',
+            'A video whose picture stops moving on a screen is started again where it was.'
           ]
         },
         {

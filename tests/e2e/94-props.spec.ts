@@ -441,7 +441,8 @@ test('the Bible screen has the same pane, and the right column is one size on bo
   await edge.focus()
   for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowLeft')
   await expect.poll(() => width('bible')).toBeCloseTo(before + 40, 0)
-  const split = page.locator('[data-panel-group="railSplit"] > [role="separator"]')
+  // The handle under the program; the media controls have their own under them.
+  const split = page.locator('[data-panel-group="railSplit"] > [role="separator"][aria-label="Resize program panel"]')
   const paneBefore = await paneHeight()
   await split.focus()
   for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowDown')

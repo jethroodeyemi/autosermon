@@ -69,7 +69,8 @@ export const OUTPUTS: DocGroup = {
             'Clear props (Shift+P) and Clear messages (Shift+E).',
             'Blackout (Shift+B, or Output → Blackout) hides everything on every audience screen, props and messages included, without clearing it. The header shows Blacked out; click it to bring the screens back.',
             'A screen blacked out on its own shows in the header too, such as Livestream blacked out. Clicking it ends every blackout.',
-            'Clear after, on the Automatic slides card in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.'
+            'Clear after, on the Automatic slides card in Settings → Outputs → Screens, takes down what the app put up by itself (verses, AI notes, song lines) once it has sat unchanged for that many seconds: 120 by default, 0 to turn it off. What you put up yourself stays.',
+            'Playback size, on the Video card in Settings → Outputs → Screens, is the largest video the screens play: a larger one plays from a lighter copy (see Media).'
           ]
         },
         {
