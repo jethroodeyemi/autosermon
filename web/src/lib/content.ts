@@ -281,7 +281,7 @@ export const FAQ: Array<[string, string]> = [
   ]
 ]
 
-export const APP_VERSION = '1.0.2'
+export const APP_VERSION = '1.0.3'
 
 export interface Download {
   os: string
@@ -361,6 +361,23 @@ export interface Release {
  * church received; it once held four invented ones, and must never again.
  */
 export const RELEASES: Release[] = [
+  {
+    v: '1.0.3',
+    date: 'October 5, 2026',
+    title: 'Themes by name, a Timer tab and steadier screens',
+    items: [
+      { kind: 'NEW', text: 'Themes style a slide’s text boxes by name, as ProPresenter does: Text, Title, Subtitle, Reference or your own names such as points-title, each with its own style and place.' },
+      { kind: 'NEW', text: 'A name that says what a box is lines up by itself: points-title takes the theme’s Title, points-text or Lyrics its words, so ProPresenter slides need no renaming.' },
+      { kind: 'NEW', text: 'The built-in themes have a Title box, and Save as theme makes a theme from a slide’s own title and words.' },
+      { kind: 'NEW', text: 'A text box background has its own colour and rounded corners.' },
+      { kind: 'NEW', text: 'A Timer tab beside Props, Messages and Stage sets, starts and resets the timer, and starts the schedule’s sessions, without leaving the slides.' },
+      { kind: 'CHANGE', text: 'Text boxes AutoSermon makes are named Text, and ProPresenter songs come in that way, so themes find them; songs already in the library are renamed once.' },
+      { kind: 'CHANGE', text: 'The assistant answers only about AutoSermon and the service.' },
+      { kind: 'CHANGE', text: 'The Looks card no longer shows a second Live label beside the look in use.' },
+      { kind: 'FIX', text: 'A video on the screens no longer freezes while the desk is busy switching screens or editing.' },
+      { kind: 'FIX', text: 'Switching between Presentation and Bible no longer flickers: the selected slide, the program preview and the columns stay where they are.' }
+    ]
+  },
   {
     v: '1.0.2',
     date: 'October 4, 2026',

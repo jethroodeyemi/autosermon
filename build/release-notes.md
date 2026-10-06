@@ -1,17 +1,8 @@
-## Streaming, looks, stage screens and an assistant that runs the app
-- Stream to YouTube or any RTMP server, with the lyrics and scripture over the cameras.
-- Run a Blackmagic ATEM from the Stream page, and switch cameras automatically by rules.
-- Looks: saved sets of layers and themes for every screen, switched from a slide.
-- ProPresenter presentations come in as designed, with their pictures, text and shapes as layers.
-- Stage screens: current and next slide, notes, clock, timer and a stage message.
-- Slide actions: clear a layer, start a timer, show a prop or message, or change the look or stage layout.
-- Slide editor: lock and rotate layers, play a video's sound, and layer entrances on the screens.
-- Unsaved edits are kept as you work, and offered back after a crash or a power cut.
-- Fit modes for media, set per file in the new media bin.
-- The assistant can do anything you can do in the window, and asks before it removes or changes anything.
-- A screen keeps its setup while its monitor is unplugged.
-- Lighter on small computers: quicker to start, less memory and processor.
-- Songs: two copies of one song no longer flip back and forth, and testimonies and prayers no longer put a song up.
-- Verses: a range's end, a list of chapters and a corrected reference are read as they were meant.
-- An anonymous daily check-in you can turn off in Settings → Account.
-- Fixes found by testing every setting, menu and control on Windows, Mac and Linux.
+## Themes by name, a Timer tab and steadier screens
+- Themes style text boxes by name, as ProPresenter does: a Title box styles every slide's title, and names such as points-title and points-text line up without renaming.
+- The built-in themes have a Title box, and Save as theme makes a theme from a slide's own title and words.
+- A text box background has its own colour and rounded corners.
+- A Timer tab beside Props, Messages and Stage sets and starts the timer, and the schedule's sessions, without leaving the slides.
+- A video on the screens keeps playing smoothly while the desk is busy.
+- Switching between Presentation and Bible no longer flickers.
+- The assistant stays on AutoSermon and the service.
